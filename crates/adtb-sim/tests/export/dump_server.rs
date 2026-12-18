@@ -52,7 +52,7 @@ fn opts(root: PathBuf) -> OpenOptions {
 /// Returns a file named after `root` holding [`ROWS`] and role `ops` holding `adhoc`,
 /// `capabilities`, `read` on [`DUMPED`], on both user relations when `reads` and on [`SCHEMA`]
 /// when `schema`.
-fn opened(
+fn serving(
     rt: &SimRuntime,
     root: &str,
     capabilities: &[Capability],
@@ -61,11 +61,11 @@ fn opened(
 ) -> Database<SimRuntime> {
     let opts = opts(root.into());
     let file = format!("{}.adt", root.replace('/', "_"));
-    let db = Database::open_in(rt.clone(), &file, &Log::new([APP]), &opts).unwrap();
+    let db = open::open(rt, &file, &Log::new([APP]), &opts).unwrap();
     db.role_authority().create_role("ops").unwrap();
     db.close().unwrap();
     let log = if reads { vec![APP, READS] } else { vec![APP] };
-    let db = Database::open_in(rt.clone(), &file, &Log::new(log), &opts).unwrap();
+    let db = open::open(rt, &file, &Log::new(log), &opts).unwrap();
     db.query_text(ROWS, &[], &CallOptions::default()).unwrap();
     let authority = db.role_authority();
     for capability in [&[Capability::Adhoc][..], capabilities].concat() {
@@ -130,21 +130,21 @@ fn each_missing_authority_refuses_a_dump_and_writes_nothing() {
             (Capability::WriteFiles, "role `ops` lacks `write_files`"),
         ] {
             let held: Vec<_> = OPS.into_iter().filter(|c| *c != lacking).collect();
-            let db = opened(&rt, lacking.name(), &held, true, true);
+            let db = serving(&rt, lacking.name(), &held, true, true);
             denied(api::task(&rt, &ops(&db), DUMP), detail);
             db.close().unwrap();
         }
-        let db = opened(&rt, "unread", &OPS, false, true);
+        let db = serving(&rt, "unread", &OPS, false, true);
         let detail = "role `ops` reads users.User and lacks read";
         denied(api::task(&rt, &ops(&db), DUMP), detail);
         db.close().unwrap();
-        let db = opened(&rt, "unschema", &OPS, true, false);
+        let db = serving(&rt, "unschema", &OPS, true, false);
         denied(
             api::task(&rt, &ops(&db), DUMP),
             "role `ops` may not run this text",
         );
         db.close().unwrap();
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         let authority = db.role_authority();
         let owner = authority.session("owner").unwrap();
         let mut got = Vec::new();
@@ -181,7 +181,7 @@ fn restored(rt: &SimRuntime) -> (adtb::Restored, Database<SimRuntime>) {
         &no_create,
     );
     let report = report.unwrap();
-    let copy = Database::open_in(rt.clone(), "copy.adt", &Log::new([APP, READS]), &no_create);
+    let copy = open::open(rt, "copy.adt", &Log::new([APP, READS]), &no_create);
     (report, copy.unwrap())
 }
 
@@ -202,7 +202,7 @@ const ROLES: &str = "from r in catalog::roles select r.name";
 fn a_role_holding_schema_dumps_what_restores_to_the_same_rows_and_roles() {
     let mut sim = Sim::new(542, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(
+        let db = serving(
             &rt,
             "data",
             &[&OPS[..], &[Capability::Schema]].concat(),
@@ -230,7 +230,7 @@ fn a_role_holding_schema_dumps_what_restores_to_the_same_rows_and_roles() {
 fn a_dump_by_a_role_without_schema_restores_the_owner_alone_and_its_log_grants_dormant() {
     let mut sim = Sim::new(543, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         api::task(&rt, &ops(&db), DUMP).unwrap();
         let src = every(&db);
         db.close().unwrap();
@@ -283,7 +283,7 @@ fn a_dump_by_a_role_without_schema_restores_the_owner_alone_and_its_log_grants_d
 fn a_dump_path_outside_the_export_roots_or_existing_is_refused() {
     let mut sim = Sim::new(544, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         for path in ["d", "out/../d", "out", "/d"] {
             denied(
                 api::task(&rt, &ops(&db), &format!("dump to \"{path}\"")),
@@ -315,7 +315,7 @@ fn a_dump_through_a_symlink_out_of_the_export_roots_is_refused() {
     let mut sim = Sim::new(545, Config::default());
     process::run(&mut sim, |rt| {
         let root = base.to_str().unwrap();
-        let db = opened(&rt, root, &OPS, true, true);
+        let db = serving(&rt, root, &OPS, true, true);
         denied(
             api::task(&rt, &ops(&db), "dump to \"out/link/d\""),
             "path `out/link/d` is outside export_roots",
@@ -346,7 +346,7 @@ fn args_hash(params: &[(&str, &str)]) -> String {
 fn a_text_that_does_not_parse_audits_only_the_names_of_its_parameters() {
     let mut sim = Sim::new(548, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         let key = [("k", Ty::Base(Base::Text), adtb::Value::text(PHRASE))];
         let broken = "dump to \"out/d\" encrypt k )";
         let detail = "expected an expression, found `)`";
@@ -370,7 +370,7 @@ fn a_text_that_does_not_parse_audits_only_the_names_of_its_parameters() {
 fn an_encrypted_dump_through_a_server_restores_and_audits_no_passphrase() {
     let mut sim = Sim::new(546, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         let key = [("k", Ty::Base(Base::Text), adtb::Value::text(PHRASE))];
         let text = "dump to \"out/d\" encrypt k";
         api::task_bound(&rt, &ops(&db), text, &key).unwrap();
@@ -416,7 +416,7 @@ fn an_encrypted_dump_through_a_server_restores_and_audits_no_passphrase() {
 fn a_file_quarantined_whole_dumps_through_a_server_and_refuses_every_other_text() {
     let mut sim = Sim::new(547, Config::default());
     process::run(&mut sim, |rt| {
-        let db = opened(&rt, "data", &OPS, true, true);
+        let db = serving(&rt, "data", &OPS, true, true);
         let src = every(&db);
         db.testing()
             .plant(Plant::Mark(Quarantine::Database))

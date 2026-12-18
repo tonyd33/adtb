@@ -1,5 +1,6 @@
 //! The capability each operational command needs when a role session issues it.
 
+use adtb_simkit::open;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
@@ -25,9 +26,8 @@ use adtb_testkit::process::{once, run};
 
 const SCHEMA: &str = "module example\nadd module example\nadd type Item = { id: Key items, value: I64 }\nadd relation items : Item key id\n";
 
-fn opened_schema(rt: &SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt.clone(), "commands.adt", &Log::new([SCHEMA]), &options(2))
-        .expect("schema database opens")
+fn schema_db(rt: &SimRuntime) -> Database<SimRuntime> {
+    open::open(rt, "commands.adt", &Log::new([SCHEMA]), &options(2)).expect("schema database opens")
 }
 
 /// Assert that `got` is a refusal as denied, with `detail`.
@@ -260,7 +260,7 @@ fn refused_and_audited(
 fn every_command_that_runs_checks_the_capability_the_catalog_part_names() {
     let mut sim = Sim::new(140, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_schema(&rt);
+        let db = schema_db(&rt);
         let authority = db.role_authority();
         authority.create_role("none").expect("role");
         authority.create_role("adhoc").expect("role");
@@ -338,7 +338,7 @@ const OWNER_ONLY_UNSUPPORTED: &[&str] = &["restore from \"a\" to \"b\""];
 fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() {
     let mut sim = Sim::new(141, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_schema(&rt);
+        let db = schema_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("role");
         let web = authority.session("web").expect("session");
@@ -388,9 +388,8 @@ fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() 
 
 const SECRETS: &str = "module example\nadd module example\nadd type Secret = { id: Key secrets, salary: I64 }\nadd relation secrets : Secret key id\n";
 
-fn opened_secrets(rt: &SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt.clone(), "secrets.adt", &Log::new([SECRETS]), &options(2))
-        .expect("schema database opens")
+fn secrets_db(rt: &SimRuntime) -> Database<SimRuntime> {
+    open::open(rt, "secrets.adt", &Log::new([SECRETS]), &options(2)).expect("schema database opens")
 }
 
 fn denied_detail(got: Result<(), Error>) -> String {
@@ -406,7 +405,7 @@ fn denied_detail(got: Result<(), Error>) -> String {
 fn a_refusal_on_a_dropped_role_session_is_audited() {
     let mut sim = Sim::new(151, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         let authority = db.role_authority();
         authority.create_role("w").expect("role");
         let w = authority.session("w").expect("session");
@@ -445,7 +444,7 @@ fn a_read_grant_revoked_while_queued_stops_the_text_with_its_audit_row() {
 fn the_in_process_api_runs_each_command_with_no_role() {
     let mut sim = Sim::new(145, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_schema(&rt);
+        let db = schema_db(&rt);
         for row in COMMANDS {
             for &(text, _) in row.forms {
                 jobs_ended(&rt, &db);
@@ -507,8 +506,8 @@ struct Queued {
 /// Returns a database of one worker that the owner's text holds on the gate.
 fn held(rt: &SimRuntime) -> Queued {
     let gate = Arc::new(Gate::default());
-    let db = Database::open_in(
-        rt.clone(),
+    let db = open::open(
+        rt,
         "queued.adt",
         &Log::new([GATED]),
         &gated_options(rt, &gate),
@@ -639,7 +638,7 @@ fn a_grant_kept_while_queued_runs_the_task() {
 fn a_revoke_after_the_call_ran_does_not_reach_it() {
     let mut sim = Sim::new(164, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         adhoc_and(&db, "dba", Capability::Maintain);
         let authority = db.role_authority();
         let dba = authority.session("dba").expect("session");
@@ -702,7 +701,7 @@ fn with_param(
 fn a_holder_sets_a_setting_to_a_parameter() {
     let mut sim = Sim::new(166, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         adhoc_and(&db, "ops", Capability::Configure);
         let ops = db.role_authority().session("ops").expect("session");
         with_param(&rt, &ops, "set setting RetryLimit = { retries: n }", "n", 7)
@@ -716,7 +715,7 @@ fn a_holder_sets_a_setting_to_a_parameter() {
 fn a_parameter_does_not_lift_a_read_inside_a_command_value() {
     let mut sim = Sim::new(168, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         adhoc_and(&db, "ops", Capability::Configure);
         let ops = db.role_authority().session("ops").expect("session");
         for text in [
@@ -735,7 +734,7 @@ fn a_parameter_does_not_lift_a_read_inside_a_command_value() {
 fn a_parameter_named_for_a_schema_name_answers_as_an_absent_name() {
     let mut sim = Sim::new(169, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         adhoc_and(&db, "ops", Capability::Configure);
         adhoc_and(&db, "viewer", Capability::Monitor);
         let authority = db.role_authority();
@@ -789,7 +788,7 @@ fn a_cancelled_queued_text_records_a_failed_call() {
 fn nothing_audits_under_a_database_quarantined_whole() {
     let mut sim = Sim::new(176, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         let owner = db.role_authority().session("owner").expect("session");
         db.testing()
             .plant(Plant::Mark(Quarantine::Database))
@@ -855,13 +854,8 @@ fn each_audit_mark(mut body: impl FnMut(u64, &SimRuntime, &Database<SimRuntime>)
     for (seed, mark) in [(180, call), (181, denied), (182, key)] {
         let mut sim = Sim::new(seed, Config::default());
         run(&mut sim, |rt| {
-            let db = Database::open_in(
-                rt.clone(),
-                "audited.adt",
-                &Log::new([GENERATED]),
-                &options(2),
-            )
-            .expect("schema database opens");
+            let db = open::open(&rt, "audited.adt", &Log::new([GENERATED]), &options(2))
+                .expect("schema database opens");
             write(&db, "insert secrets { salary: 1 }");
             db.testing().plant(Plant::Mark(mark(&db))).expect("mark");
             body(seed, &rt, &db);
@@ -903,7 +897,7 @@ fn an_audit_mark_stops_writes_and_lets_reads_refusals_and_verify_answer() {
 fn an_audit_mark_writes_no_row_and_leaves_refusals_denied() {
     let mut sim = Sim::new(183, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         adhoc_and(&db, "ops", Capability::Monitor);
         let ops = db.role_authority().session("ops").expect("session");
         let owner = db.role_authority().session("owner").expect("session");
@@ -1022,7 +1016,7 @@ fn a_refused_call_forces_no_rerun_of_another_roles_write() {
 fn a_parameter_that_does_not_print_as_its_type_refuses_with_its_row() {
     let mut sim = Sim::new(185, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_secrets(&rt);
+        let db = secrets_db(&rt);
         let owner = db.role_authority().session("owner").expect("session");
         let before = audit_calls(&db, "owner");
         let params = [("p", Ty::Base(Base::Text), Value::Int(1))];
@@ -1103,8 +1097,8 @@ const SETTING: &str = "set setting RetryLimit = { retries: 5 }";
 const ITEMS_OF_VALUE: &str = "module example\nadd module example\nadd type Item = { id: Key items, value: I64 }\nadd relation items : Item key id generate sequence\n";
 
 fn counted(rt: &SimRuntime, workers: usize) -> Database<SimRuntime> {
-    let db = Database::open_in(
-        rt.clone(),
+    let db = open::open(
+        rt,
         "counted.adt",
         &Log::new([ITEMS_OF_VALUE]),
         &options(workers),
@@ -1366,7 +1360,7 @@ fn doomed_at_commit(
             workers: Some(2),
             ..gated_options(&rt, &gate)
         };
-        let db = Database::open_in(rt.clone(), "counted.adt", &Log::new([COUNTED]), &options)
+        let db = open::open(&rt, "counted.adt", &Log::new([COUNTED]), &options)
             .expect("schema database opens");
         write(&db, "insert items { n: 1 }");
         let started = start(&rt, &db, text);
@@ -1717,13 +1711,8 @@ fn on_bundles(text: &str, end: Option<fn(adtb::AdHocTransaction<'_, SimRuntime>)
             registrations: vec![value_bundle("web-1.0"), value_bundle("web-1.1")],
             ..options(2)
         };
-        let db = Database::open_in(
-            rt.clone(),
-            "bundled.adt",
-            &Log::new([ITEMS_OF_VALUE]),
-            &options,
-        )
-        .expect("schema database opens");
+        let db = open::open(&rt, "bundled.adt", &Log::new([ITEMS_OF_VALUE]), &options)
+            .expect("schema database opens");
         results(&db, "insert items { value: 0 }");
         let session = db.role_authority().session("owner").expect("session");
         let before = xids_taken(&db);
@@ -1821,7 +1810,7 @@ fn refusal(got: Result<(), Error>) -> RejectReason {
 fn an_empty_text_after_adhoc_is_invalid_with_no_denied_row() {
     let mut sim = Sim::new(149, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_schema(&rt);
+        let db = schema_db(&rt);
         let authority = db.role_authority();
         authority.create_role("w").expect("role");
         authority
@@ -1845,7 +1834,7 @@ fn an_empty_text_after_adhoc_is_invalid_with_no_denied_row() {
 fn the_assert_capability_is_checked_before_the_asserted_value() {
     let mut sim = Sim::new(144, Config::default());
     run(&mut sim, |rt| {
-        let db = opened_schema(&rt);
+        let db = schema_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("role");
         for capability in [Capability::Adhoc, Capability::Maintain] {

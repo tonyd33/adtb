@@ -112,7 +112,7 @@ fn built(seed: u64) -> Sim {
     let files = files.get_or_insert_with(|| {
         let mut sim = Sim::new(0, Config::default());
         process::run(&mut sim, |rt| {
-            let db = Database::open_in(rt, FILE, &Log::new([SCHEMA]), &options())
+            let db = open::open(&rt, FILE, &Log::new([SCHEMA]), &options())
             .expect("the database opens");
             let t = "x".repeat(3000);
             let text: String = (1..=ROWS)
@@ -225,8 +225,8 @@ struct Ran {
 /// or blocked and then to its deadline, before the vacuum goes on.
 fn run(racer: Racer, seed: u64, (i, j): (usize, usize)) -> Ran {
     process::run(&mut built(seed), |rt| {
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([SCHEMA]), &options())
-            .expect("the database opens");
+        let db =
+            open::open(&rt, FILE, &Log::new([SCHEMA]), &options()).expect("the database opens");
         let mut first = Call::spawn(&rt, &db, "vacuum items", None);
         let mut second = Call::spawn(&rt, &db, racer.text(), Some(WAIT));
         let before = db.testing().rebuild_waits();
@@ -282,8 +282,8 @@ const PAUSES: usize = 10_000;
 fn waits_out(racer: Racer, seed: u64, i: usize) {
     let what = format!("{racer:?} at {i} with no deadline");
     process::run(&mut built(seed), |rt| {
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([SCHEMA]), &options())
-            .expect("the database opens");
+        let db =
+            open::open(&rt, FILE, &Log::new([SCHEMA]), &options()).expect("the database opens");
         let mut first = Call::spawn(&rt, &db, "vacuum items", None);
         let mut second = Call::spawn(&rt, &db, racer.text(), None);
         let [a, b] = Stop::set_each(

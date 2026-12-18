@@ -1,6 +1,7 @@
 //! Commands of ad hoc text run in process: explain among the items of a text.
 
 use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::process::once;
 
 use adtb::{Database, Log};
@@ -25,7 +26,7 @@ add relation identities : Identity key id generate sequence
 
 fn with_db<T>(body: impl FnOnce(&Database<SimRuntime>) -> T) -> T {
     once(0, |rt| {
-        let db = Database::open_in(rt, "commands.adt", &Log::new([SCHEMA]), &options(2))
+        let db = open::open(&rt, "commands.adt", &Log::new([SCHEMA]), &options(2))
             .expect("the database opens");
         results(
             &db,

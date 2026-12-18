@@ -70,7 +70,7 @@ fn every_op() -> Match {
 
 /// Open `FILE` without `create`, else create it, then commit a row. Returns the names of the
 /// users a later open reads.
-fn opened_or_retried<R: Runtime>(
+fn names_or_retried<R: Runtime>(
     open: impl Fn(&OpenOptions) -> Result<Database<R>, OpenError>,
 ) -> Vec<String> {
     let names = |db: &Database<R>| {
@@ -143,7 +143,7 @@ fn read_image(dir: &Path, at: &Path, into: &mut Files) {
 fn a_create_crashed_anywhere_is_retried() {
     let workload = |rt: &SimRuntime| {
         rt.arm(every_op());
-        let db = Database::open_in(rt.clone(), FILE, &log(), &open::options(2)).unwrap();
+        let db = open::open(rt, FILE, &log(), &open::options(2)).unwrap();
         rt.disarm();
         db.close().unwrap();
     };
@@ -169,7 +169,7 @@ fn a_create_crashed_anywhere_is_retried() {
             let logged = first_block(&image);
             let mut sim = Sim::with_files(at as u64, Config::default(), image);
             let names = process::run(&mut sim, |rt| {
-                opened_or_retried(|o| Database::open_in(rt.clone(), FILE, &log(), o))
+                names_or_retried(|o| Database::open_in(rt.clone(), FILE, &log(), o))
             });
             assert_eq!(vec![r#""ann""#], names, "event {at}, {stage:?}");
             let left = reserved(sim.files().into_keys().chain(sim.dirs()));
@@ -193,7 +193,7 @@ fn a_create_crashed_anywhere_is_retried() {
         let dir = scratch(&format!("{stage:?}"));
         write_image(&dir, &image);
         let path = dir.join(FILE);
-        let names = opened_or_retried(|o| adtb::open(&path, &log(), o));
+        let names = names_or_retried(|o| adtb::open(&path, &log(), o));
         assert_eq!(vec![r#""ann""#], names, "{stage:?} on the host");
         let left = std::fs::read_dir(&*dir)
             .unwrap()
@@ -248,7 +248,7 @@ fn created(seed: u64) -> Files {
     let files = made.entry(seed).or_insert_with(|| {
         let mut sim = Sim::new(seed, Config::default());
         process::run(&mut sim, |rt| {
-            let db = Database::open_in(rt, FILE, &log(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &log(), &open::options(2)).unwrap();
             db.close().unwrap();
         });
         sim.files()
@@ -284,7 +284,7 @@ fn built() -> (Files, [u8; 16]) {
 fn create_over(files: Files) -> (Result<(), OpenError>, Files) {
     let mut sim = Sim::with_files(1, Config::default(), files);
     let got = process::run(&mut sim, |rt| {
-        Database::open_in(rt, FILE, &log(), &open::options(2)).map(|db| db.close().unwrap())
+        open::open(&rt, FILE, &log(), &open::options(2)).map(|db| db.close().unwrap())
     });
     (got, sim.files())
 }
@@ -470,13 +470,13 @@ fn either_open() -> Vec<OpenOptions> {
 
 /// Open `FILE` over `files` on the simulator with each of [`either_open`]. Returns the files and
 /// the directories after each open.
-fn opened_over(files: &Files) -> Vec<(Files, BTreeSet<String>)> {
+fn over_each_option(files: &Files) -> Vec<(Files, BTreeSet<String>)> {
     either_open()
         .into_iter()
         .map(|options| {
             let mut sim = Sim::with_files(1, Config::default(), files.clone());
             process::run(&mut sim, |rt| {
-                let db = Database::open_in(rt, FILE, &log(), &options).expect("the open");
+                let db = open::open(&rt, FILE, &log(), &options).expect("the open");
                 db.close().unwrap();
             });
             (sim.files(), sim.dirs())
@@ -495,7 +495,7 @@ fn a_whole_open_removes_only_its_own_leftover_marker() {
     let mut torn = marker_bytes(&id);
     torn[10] ^= 1;
     let own = Files::from([(marker(FILE), marker_bytes(&id))]);
-    for (after, dirs) in opened_over(&created(1).into_iter().chain(own).collect()) {
+    for (after, dirs) in over_each_option(&created(1).into_iter().chain(own).collect()) {
         assert_eq!(
             Vec::<String>::new(),
             reserved(after.into_keys().chain(dirs))
@@ -533,7 +533,7 @@ fn a_whole_open_removes_only_its_own_leftover_marker() {
     let mut ran = 0;
     for (case, planted) in cases {
         let files: Files = created(1).into_iter().chain(planted).collect();
-        for (after, dirs) in opened_over(&files) {
+        for (after, dirs) in over_each_option(&files) {
             assert_eq!(under_reserved(&files), under_reserved(&after), "{case}");
             assert!(dirs.contains(&creating(FILE)), "{case}: {dirs:?}");
             ran += 1;

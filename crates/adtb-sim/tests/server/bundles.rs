@@ -105,7 +105,7 @@ fn with(regs: Vec<Registration>) -> OpenOptions {
     }
 }
 
-fn opened(rt: &SimRuntime, migrations: &[&str], regs: Vec<Registration>) -> Database<SimRuntime> {
+fn app_db(rt: &SimRuntime, migrations: &[&str], regs: Vec<Registration>) -> Database<SimRuntime> {
     open::open(rt, open::FILE, &log(migrations), &with(regs))
         .unwrap_or_else(|e| panic!("the database opens: {e:?}"))
 }
@@ -119,7 +119,7 @@ fn created(migrations: &[&str]) -> Files {
         .or_insert_with(|| {
             let mut sim = Sim::new(0, Config::default());
             run(&mut sim, |rt| {
-                opened(&rt, migrations, Vec::new())
+                app_db(&rt, migrations, Vec::new())
                     .close()
                     .expect("the created database closes");
             });
@@ -210,20 +210,20 @@ fn write(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
 }
 
 /// Returns the name and state of each bundle of the file `sim` holds, opened with no bundles.
-fn reopened_states(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Vec<String> {
+fn states_after_restart(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Vec<String> {
     let mut sim = Sim::with_files(seed, Config::default(), files);
-    run(&mut sim, |rt| states(&opened(&rt, &[V1], Vec::new())))
+    run(&mut sim, |rt| states(&app_db(&rt, &[V1], Vec::new())))
 }
 
 #[test]
 fn a_registration_and_a_retirement_survive_a_crash() {
     let mut sim = Sim::new(44, Config::default());
     run(&mut sim, |rt| {
-        opened(&rt, &[V1], Vec::new());
+        app_db(&rt, &[V1], Vec::new());
     });
     sim.crash_at(sim.now() + Duration::from_secs(1));
     let outcome = sim.run(|rt| {
-        let db = opened(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
+        let db = app_db(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
         db.query_text("retire bundle web-1.0", &[], &CallOptions::default())
             .expect("web-1.0 retires");
         sleep(&rt, Duration::from_secs(10));
@@ -231,7 +231,7 @@ fn a_registration_and_a_retirement_survive_a_crash() {
     });
     assert_eq!(Outcome::Crashed, outcome);
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], Vec::new());
+        let db = app_db(&rt, &[V1], Vec::new());
         assert_eq!(vec!["web-1.0 retired"], states(&db));
         assert_eq!(
             vec!["2"],
@@ -244,14 +244,14 @@ fn a_registration_and_a_retirement_survive_a_crash() {
 fn an_open_under_a_whole_mark_records_no_bundle_and_supersedes_none() {
     let mut sim = Sim::new(46, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
+        let db = app_db(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
         db.testing()
             .plant(Plant::Mark(Quarantine::Database))
             .unwrap();
         db.close().unwrap();
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], vec![bundle("app-1.0", &[V1], "", NAMES)]);
+        let db = app_db(&rt, &[V1], vec![bundle("app-1.0", &[V1], "", NAMES)]);
         db.testing()
             .plant(Plant::Unmark(Quarantine::Database))
             .unwrap();
@@ -270,7 +270,7 @@ fn an_open_under_a_whole_mark_refuses_a_downgrade_as_on_any_file() {
     let log = [V1, APPLE_ADD, APPLE_ENABLE];
     let mut sim = Sim::new(47, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &log, Vec::new());
+        let db = app_db(&rt, &log, Vec::new());
         db.testing()
             .plant(Plant::Mark(Quarantine::Database))
             .unwrap();
@@ -293,7 +293,7 @@ fn an_open_under_a_whole_mark_refuses_a_downgrade_as_on_any_file() {
 fn an_open_under_a_whole_mark_refuses_a_registration_as_on_any_file() {
     let mut sim = Sim::new(48, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], Vec::new());
+        let db = app_db(&rt, &[V1], Vec::new());
         db.testing()
             .plant(Plant::Mark(Quarantine::Database))
             .unwrap();
@@ -316,7 +316,7 @@ fn an_open_under_a_whole_mark_refuses_a_registration_as_on_any_file() {
         assert_eq!(("web-1.0".to_owned(), ahead), (bundle, reason));
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], Vec::new());
+        let db = app_db(&rt, &[V1], Vec::new());
         db.testing()
             .plant(Plant::Unmark(Quarantine::Database))
             .unwrap();
@@ -331,11 +331,11 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
     let mut sim = Sim::new(seed, Config::default());
     sim.record();
     run(&mut sim, |rt| {
-        opened(&rt, &[V1], Vec::new());
+        app_db(&rt, &[V1], Vec::new());
     });
     let start = sim.recording().len();
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
+        let db = app_db(&rt, &[V1], vec![bundle("web-1.0", &[V1], "", NAMES)]);
         db.query_text("retire bundle web-1.0", &[], &CallOptions::default())
             .expect("web-1.0 retires");
     });
@@ -344,7 +344,7 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
     let mut seen = Vec::new();
     for at in (start..n).step_by((n - start).div_ceil(12).max(1)) {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let got = reopened_states(seed + at as u64, files);
+        let got = states_after_restart(seed + at as u64, files);
         assert!(
             got.is_empty() || got == ["web-1.0 superseded"] || got == ["web-1.0 retired"],
             "at event {at}: {got:?}"
@@ -352,7 +352,7 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
         seen.push(got);
     }
     let files = recording.images(n, 1, seed).swap_remove(0);
-    assert_eq!(vec!["web-1.0 retired"], reopened_states(seed, files));
+    assert_eq!(vec!["web-1.0 retired"], states_after_restart(seed, files));
     let rank = |s: &Vec<String>| match s.first().map(String::as_str) {
         None => 0,
         Some("web-1.0 superseded") => 1,
@@ -367,7 +367,7 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
 #[test]
 fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
     once(61, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -455,7 +455,7 @@ fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
 
 fn admission_options_refusal(opts: &CallOptions, expected: &RejectReason) {
     once(63, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -523,7 +523,7 @@ fn admission_invalid_bookmark_does_not_renew() {
 #[test]
 fn admission_interactive_stops_do_not_renew() {
     once(64, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -575,7 +575,7 @@ fn admission_interactive_stops_do_not_renew() {
 #[test]
 fn admission_expired_transaction_does_not_renew() {
     once(65, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -615,7 +615,7 @@ fn admission_expired_transaction_does_not_renew() {
 #[test]
 fn admission_ended_transaction_does_not_renew() {
     once(66, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -670,7 +670,7 @@ fn admission_ended_transaction_does_not_renew() {
 #[test]
 fn admission_closed_database_refuses_interactive_call_before_renewal() {
     once(67, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[V1],
             vec![bundle("web-1.0", &[V1], " lease 1d", NAMES)],
@@ -898,7 +898,7 @@ fn a_conflict_branch_naming_old_reads_the_relation_unless_new_constructors_are_h
             if live {
                 let mut sim = from_created(seed, &before);
                 run(&mut sim, |rt| {
-                    opened(&rt, &before, registered());
+                    app_db(&rt, &before, registered());
                 });
                 run(&mut sim, |rt| {
                     let got = open::open(&rt, open::FILE, &self::log(&log), &with(registered()));
@@ -981,7 +981,7 @@ txn put () -> I64 =
     let mut ran = 0;
     for hidden in [false, true] {
         once(196, |rt| {
-            let db = opened(
+            let db = app_db(
                 &rt,
                 &log,
                 vec![bundle("web-1.0", &pin, " hide new constructors", body)],
@@ -1049,7 +1049,7 @@ txn put () -> I64 =
     let pin = [V1, ADD_NOTES];
     let log = [V1, ADD_NOTES, ADD_LINK, ENABLE_LINK, check];
     once(198, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &log,
             vec![bundle("web-1.0", &pin, " hide new constructors", body)],
@@ -1114,7 +1114,7 @@ fn key_answers(seed: u64, rel: &Section, op: Option<&Section>, bodies: &[&Sectio
     let case = format!("{} seed {seed}", rel.name[0]);
     let mut sim = from_created(seed, &pin);
     let pinned = run(&mut sim, |rt| {
-        let db = opened(&rt, &pin, bundled());
+        let db = app_db(&rt, &pin, bundled());
         key_rows(rel, &db, &case);
         op.is_none().then(|| {
             (1..=bodies.len() as u32)
@@ -1247,7 +1247,7 @@ impl Pinned<'_> {
             let case = format!("{} seed {seed}", self.op.name[0]);
             let pin = self.log(&[]);
             let pin: Vec<&str> = pin.iter().map(String::as_str).collect();
-            key_rows(self.op, &opened(&rt, &pin, self.bundled()), &case);
+            key_rows(self.op, &app_db(&rt, &pin, self.bundled()), &case);
         });
         sim.files()
     }
@@ -1259,7 +1259,7 @@ impl Pinned<'_> {
         let log: Vec<&str> = log.iter().map(String::as_str).collect();
         let mut sim = Sim::with_files(seed, Config::default(), files);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &log, self.bundled());
+            let db = app_db(&rt, &log, self.bundled());
             (1..=self.bodies.len() as u32)
                 .map(|i| key_answer(&db, i, self.op.part("observe")))
                 .collect()
@@ -1402,7 +1402,7 @@ fn assert_reader_blocks(
     let registered = || vec![bundle("web-1.0", &pin, clauses, &text)];
     if let Some(at_pin) = at_pin {
         run(&mut from_created(seed, &pin), |rt| {
-            let db = opened(&rt, &pin, registered());
+            let db = app_db(&rt, &pin, registered());
             reader_rows(&db, "Ink { depth: 7 }");
             assert_eq!(vec![at_pin.called], reader_called(&db), "{clauses}: {body}");
             assert_eq!(
@@ -1415,7 +1415,7 @@ fn assert_reader_blocks(
     if live {
         let mut sim = from_created(seed, &before);
         run(&mut sim, |rt| {
-            opened(&rt, &before, registered());
+            app_db(&rt, &before, registered());
         });
         run(&mut sim, |rt| {
             let (_, detail) = refused_migration(
@@ -1449,10 +1449,10 @@ fn assert_reader_runs(seed: u64, clauses: &str, body: &str, outcome: Option<Read
     let registered = || vec![bundle("web-1.0", &pin, clauses, &text)];
     let mut sim = from_created(seed, &pin);
     run(&mut sim, |rt| {
-        opened(&rt, &pin, registered());
+        app_db(&rt, &pin, registered());
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &log, registered());
+        let db = app_db(&rt, &log, registered());
         reader_rows(&db, r#"Dye { hue: "red" }"#);
         let got = reader_called(&db);
         if let Some(outcome) = outcome {
@@ -1882,18 +1882,18 @@ fn a_stored_value_keeps_its_constructor_when_a_removal_moves_its_position() {
         };
         let mut sim = Sim::new(seed, Config::default());
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[V1, STORED_TYPES, deprecate.as_str()], vec![]);
+            let db = app_db(&rt, &[V1, STORED_TYPES, deprecate.as_str()], vec![]);
             results(&db, &stored_insert(survivors[0], 1));
             results(&db, &stored_insert(survivors[1], 2));
         });
         run(&mut sim, |rt| {
-            let db = opened(&rt, &log, regs());
+            let db = app_db(&rt, &log, regs());
             results(&db, &stored_insert(survivors[0], 11));
             results(&db, &stored_insert(survivors[1], 12));
             call(&db, "write-1.0", 1, &[]);
         });
         run(&mut sim, |rt| {
-            let db = opened(&rt, &log, regs());
+            let db = app_db(&rt, &log, regs());
             let written = [(survivors[0], vec![1, 11]), (survivors[1], vec![2, 12, 21])];
             let all = written
                 .iter()
@@ -2013,7 +2013,7 @@ fn a_removal_is_refused_while_a_stored_field_of_each_shape_holds_the_constructor
         let log = [V1, STORED_TYPES, deprecate.as_str(), remove.as_str()];
         let mut sim = from_created(seed, &[V1, STORED_TYPES]);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[V1, STORED_TYPES], vec![]);
+            let db = app_db(&rt, &[V1, STORED_TYPES], vec![]);
             results(&db, &insert);
         });
         run(&mut sim, |rt| {
@@ -2035,13 +2035,13 @@ fn a_removal_is_refused_while_a_stored_field_of_each_shape_holds_the_constructor
     let log = [V1, STORED_TYPES, deprecate.as_str(), remove.as_str()];
     let mut sim = Sim::new(980, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[V1, STORED_TYPES], vec![]);
+        let db = app_db(&rt, &[V1, STORED_TYPES], vec![]);
         results(&db, &row(b, "val", a.var));
         results(&db, "delete h in hs where h.id == hs.key(1)");
         results(&db, &row(b, "", ""));
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &log, vec![]);
+        let db = app_db(&rt, &log, vec![]);
         assert_eq!(
             vec!["hs.key(1)".to_string()],
             query(&db, "from h in hs select h.id")
@@ -2083,7 +2083,7 @@ const REDEFINED_B: &str =
     "redefine fn f (t: Text) -> Text = host \"b\" version \"1.0\" deterministic";
 const CODED_PIN: [&str; 2] = [V1, CODED];
 
-fn coded_open(
+fn coded_db(
     rt: &SimRuntime,
     migrations: &[&str],
     regs: Vec<Registration>,
@@ -2092,7 +2092,7 @@ fn coded_open(
         host_fns: named_host_fns(&["a", "b", "c"]),
         ..with(regs)
     };
-    Database::open_in(rt.clone(), "app.adt", &log(migrations), &options)
+    open::open(rt, "app.adt", &log(migrations), &options)
 }
 
 fn coded_put(name: &str) -> Vec<Registration> {
@@ -2183,7 +2183,7 @@ fn holding(seed: u64, pin: &[&str], holder: Holder) -> Sim {
     let mut sim = Sim::new(seed, Config::default());
     let regs = || vec![bundle("web-1.0", pin, " lease 1d", CODED_READS)];
     run(&mut sim, |rt| {
-        let db = coded_open(&rt, pin, regs()).expect("the pin opens");
+        let db = coded_db(&rt, pin, regs()).expect("the pin opens");
         match holder {
             Holder::RetiredOmitted | Holder::RetiredPresented => {
                 query(&db, "retire bundle web-1.0");
@@ -2202,7 +2202,7 @@ fn holding(seed: u64, pin: &[&str], holder: Holder) -> Sim {
         Holder::SupersededOmitted | Holder::SupersededPresented
     ) {
         run(&mut sim, |rt| {
-            coded_open(&rt, pin, vec![]).expect("the pin opens without the bundle");
+            coded_db(&rt, pin, vec![]).expect("the pin opens without the bundle");
         });
     }
     sim
@@ -2232,7 +2232,7 @@ fn holds_or_admits(
     let held = pin.len() as u64 + 1;
     let was = std::cell::Cell::new(Vec::new());
     run(&mut sim, |rt| {
-        let got = coded_open(&rt, migrations, regs());
+        let got = coded_db(&rt, migrations, regs());
         if holder.live() {
             let (refused_by, detail) = refused_migration(got, held);
             let line = format!(
@@ -2262,13 +2262,13 @@ fn holds_or_admits(
     });
     if holder.live() {
         run(&mut sim, |rt| {
-            let db = coded_open(&rt, pin, regs()).expect("the log before the refused migration");
+            let db = coded_db(&rt, pin, regs()).expect("the log before the refused migration");
             was.set(stored_host_f(&db));
         });
         assert_eq!(vec![stored_before.to_string()], was.take(), "{migration}");
     } else if matches!(holder, Holder::RetiredPresented) {
         run(&mut sim, |rt| {
-            let db = coded_open(&rt, migrations, vec![]).expect("the log applies");
+            let db = coded_db(&rt, migrations, vec![]).expect("the log applies");
             was.set(stored_host_f(&db));
         });
         assert_eq!(vec![stored_after.to_string()], was.take(), "{migration}");
@@ -2326,23 +2326,23 @@ fn a_bundle_going_live_is_refused_at_other_host_code_and_admitted_at_the_same() 
             None => {
                 let mut sim = Sim::new(seed, Config::default());
                 run(&mut sim, |rt| {
-                    coded_open(&rt, &BARE_PIN, vec![]).expect("the pin opens");
+                    coded_db(&rt, &BARE_PIN, vec![]).expect("the pin opens");
                 });
                 sim
             }
         };
         let mut other = sim(seed);
         run(&mut other, |rt| {
-            let got = coded_open(&rt, &[BARE, CODED, TO_B], regs());
+            let got = coded_db(&rt, &[BARE, CODED, TO_B], regs());
             assert_eq!(refused, refusal(got, "web-1.0"), "{holder:?}");
         });
         run(&mut other, |rt| {
-            let db = coded_open(&rt, &[BARE, CODED, TO_B], vec![]).expect("the migration applied");
+            let db = coded_db(&rt, &[BARE, CODED, TO_B], vec![]).expect("the migration applied");
             assert_eq!(vec!["b 1.0"], stored_host_f(&db), "{holder:?}");
         });
         let mut same = sim(seed + 1);
         run(&mut same, |rt| {
-            let db = coded_open(&rt, &[BARE, CODED, TO_A], regs())
+            let db = coded_db(&rt, &[BARE, CODED, TO_A], regs())
                 .unwrap_or_else(|e| panic!("{holder:?}: {e:?}"));
             assert_eq!(vec!["web-1.0 active"], states(&db), "{holder:?}");
             assert_eq!(vec!["a 1.0"], stored_host_f(&db), "{holder:?}");
@@ -2357,13 +2357,13 @@ fn a_bundle_pinned_ahead_of_the_file_is_refused_at_other_host_code() {
     let pin = [BARE, CODED, define_g];
     let mut sim = Sim::new(1176, Config::default());
     run(&mut sim, |rt| {
-        coded_open(&rt, &BARE_PIN, vec![]).expect("the file opens behind the pin");
+        coded_db(&rt, &BARE_PIN, vec![]).expect("the file opens behind the pin");
     });
     run(&mut sim, |rt| {
         assert_eq!(
             other_code("web-1.0::q"),
             refusal(
-                coded_open(
+                coded_db(
                     &rt,
                     &[BARE, CODED, define_g, TO_B],
                     vec![bundle("web-1.0", &pin, " lease 1d", CODED_READS)]
@@ -2428,14 +2428,14 @@ fn wasm_and_extensions_change_no_pinned_code_because_the_engine_refuses_them() {
     let mut sim = holding(1130, &BARE_PIN, Holder::SupersededByThisOpen);
     run(&mut sim, |rt| {
         for (migrations, operator, detail) in cases {
-            let (refused_by, why) = refused_migration(coded_open(&rt, migrations, vec![]), 3);
+            let (refused_by, why) = refused_migration(coded_db(&rt, migrations, vec![]), 3);
             assert_eq!((operator, detail), (refused_by.as_str(), why.as_str()));
         }
     });
     let mut sim = holding(1150, &BARE_PIN, Holder::LivePresented);
     run(&mut sim, |rt| {
         let (refused_by, detail) = refused_migration(
-            coded_open(
+            coded_db(
                 &rt,
                 &[BARE, CODED, TO_WASM],
                 vec![bundle("web-1.0", &BARE_PIN, " lease 1d", CODED_READS)],
@@ -2460,10 +2460,7 @@ fn a_pin_holding_a_host_function_dropped_and_added_again_is_other_code() {
         once(seed, |rt| {
             assert_eq!(
                 other_code("web-1.0::put"),
-                refusal(
-                    coded_open(&rt, &migrations, coded_put("web-1.0")),
-                    "web-1.0"
-                ),
+                refusal(coded_db(&rt, &migrations, coded_put("web-1.0")), "web-1.0"),
                 "seed {seed}"
             );
         });
@@ -2475,7 +2472,7 @@ fn a_host_redefine_under_a_live_pin_is_refused_when_its_migration_does_not_resol
     let mut sim = holding(1151, &BARE_PIN, Holder::LivePresented);
     run(&mut sim, |rt| {
         let (_, detail) = refused_migration(
-            coded_open(
+            coded_db(
                 &rt,
                 &[BARE, CODED, BLAMELESS],
                 vec![bundle("web-1.0", &BARE_PIN, " lease 1d", CODED_READS)],
@@ -2632,7 +2629,7 @@ fn textual_across(ops: std::ops::Range<usize>) -> (usize, usize) {
     for (o, op) in TEXT_OPS.iter().enumerate().take(ops.end).skip(ops.start) {
         let later = format!("module auth\n{op}\n");
         once(1000 + o as u64, |rt| {
-            let db = opened(&rt, &[V1, CONTACT, &later], Vec::new());
+            let db = app_db(&rt, &[V1, CONTACT, &later], Vec::new());
             let authority = db.role_authority();
             let owner = authority.session("owner").expect("the owner's session");
             let mut kept = String::from("import auth\n");
@@ -2822,7 +2819,7 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
             bundle("keys-1.0", &[&schema], "", &body),
             bundle("sorted-1.0", &[&schema], "", &sorted),
         ];
-        let db = opened(&rt, &[&schema, &later], regs);
+        let db = app_db(&rt, &[&schema, &later], regs);
         let keys = db.registered("keys-1.0").expect("keys-1.0 binds");
         let run = |ordinal: usize, args: &[Value]| {
             keys.call(ordinal as u32, args, &CallOptions::default())

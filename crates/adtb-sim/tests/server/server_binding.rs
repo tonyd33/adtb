@@ -2,6 +2,7 @@
 //! submit and on leaving the queue, definer rights, audit rows and lease renewal.
 
 use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::process::once;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -164,21 +165,21 @@ fn bundle(name: &str, log: &[&str], body: &str) -> Registration {
 /// Returns the database at `log` with the roles `ann`, `web`, `fns` and `bob`.
 fn at(rt: &SimRuntime, log: &[&str]) -> Fixture {
     let gate = Arc::new(Gate::default());
-    let open = |log: &[&str]| {
-        Database::open_in(
-            rt.clone(),
+    let binding_at = |log: &[&str]| {
+        open::open(
+            rt,
             "binding.adt",
             &Log::new(log.iter().copied()),
             &gated(rt, &gate),
         )
         .expect("the database opens")
     };
-    let db = open(&log[..1]);
+    let db = binding_at(&log[..1]);
     for role in ["ann", "web", "fns", "bob"] {
         db.role_authority().create_role(role).expect("the role");
     }
     db.close().expect("close");
-    let db = open(log);
+    let db = binding_at(log);
     Fixture {
         db,
         rt: rt.clone(),

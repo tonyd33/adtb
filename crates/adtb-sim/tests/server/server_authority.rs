@@ -1,4 +1,5 @@
 use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::process::{once, run};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,9 +13,8 @@ use adtb_testkit::profile::{count, sweep};
 use adtb_simkit::open::options;
 use api::{result, sorted};
 
-fn opened(rt: &SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt.clone(), "roles.adt", &Log::default(), &options(2))
-        .expect("database opens")
+fn roles_db(rt: &SimRuntime) -> Database<SimRuntime> {
+    open::open(rt, "roles.adt", &Log::default(), &options(2)).expect("database opens")
 }
 
 /// Assert that `got` is a refusal as denied, with `detail`.
@@ -52,7 +52,7 @@ fn ids(db: &Database<SimRuntime>) -> Vec<Value> {
 fn the_embedded_owner_is_bootstrapped_once_and_has_every_capability() {
     let mut sim = Sim::new(101, Config::default());
     let before = run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let authority = db.role_authority();
         let owner = authority.session("owner").expect("owner session");
         for capability in [
@@ -76,7 +76,7 @@ fn the_embedded_owner_is_bootstrapped_once_and_has_every_capability() {
         role
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         assert_eq!(
             before,
             sorted(result(&db, "from r in catalog::roles select r"))
@@ -88,7 +88,7 @@ fn the_embedded_owner_is_bootstrapped_once_and_has_every_capability() {
 fn stale_and_foreign_sessions_cannot_gain_recreated_role_authority() {
     let mut sim = Sim::new(103, Config::default());
     let old_id = run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("create web");
         authority
@@ -130,7 +130,7 @@ fn stale_and_foreign_sessions_cannot_gain_recreated_role_authority() {
         old
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("create after restart");
         assert!(
@@ -154,7 +154,7 @@ fn ids_value(ids: &[Value]) -> i64 {
 #[test]
 fn refused_mutations_leave_roles_grants_and_audit_unchanged() {
     once(105, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("create web");
         let before = sorted(result(&db, "from a in catalog::audit select a"));
@@ -203,7 +203,7 @@ fn concurrent_capability_mutations_and_role_replacement_cannot_leave_authority_b
             },
         );
         let result = sim.run(|rt| {
-            let db = opened(&rt);
+            let db = roles_db(&rt);
             let authority = db.role_authority();
             authority.create_role("web").expect("create web");
             let session = authority.session("web").expect("web session");
@@ -283,7 +283,7 @@ fn a_crash_cannot_separate_a_capability_mutation_from_its_audit_record() {
     let mut sim = Sim::new(seed, Config::default());
     sim.record();
     run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         db.role_authority().create_role("web").expect("create web");
     });
     let population = sim.files();
@@ -291,7 +291,7 @@ fn a_crash_cannot_separate_a_capability_mutation_from_its_audit_record() {
     sim.record();
     let start = sim.recording().len();
     run(&mut sim, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         db.role_authority()
             .grant_capability("web", Capability::Assert, true)
             .expect("grant assert");
@@ -313,7 +313,7 @@ fn a_crash_cannot_separate_a_capability_mutation_from_its_audit_record() {
             .swap_remove(0);
         let mut recovered = Sim::with_files(seed + event as u64, Config::default(), files);
         run(&mut recovered, |rt| {
-            let db = opened(&rt);
+            let db = roles_db(&rt);
             let grants = sorted(result(&db, "count(g for g in catalog::grants)"));
             let audit = sorted(result(&db, "count(a for a in catalog::audit)"));
             assert!(
@@ -399,7 +399,7 @@ fn monitors(db: &Database<SimRuntime>) -> Vec<String> {
 #[test]
 fn a_stale_session_neither_grants_nor_revokes() {
     once(209, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let authority = db.role_authority();
         authority.create_role("web").expect("create");
         authority.create_role("bob").expect("create");
@@ -428,7 +428,7 @@ fn a_stale_session_neither_grants_nor_revokes() {
 #[test]
 fn a_session_of_another_database_neither_grants_nor_revokes() {
     once(210, |rt| {
-        let db = opened(&rt);
+        let db = roles_db(&rt);
         let other = Database::open_in(rt, "other.adt", &Log::default(), &options(2))
             .expect("the other database opens");
         let authority = db.role_authority();
@@ -491,13 +491,8 @@ fn bundle(name: &str, log: &[&str], body: &str) -> Registration {
 }
 
 fn at_log(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
-    Database::open_in(
-        rt.clone(),
-        "shop.adt",
-        &Log::new(log.iter().copied()),
-        &options(2),
-    )
-    .expect("the database opens")
+    open::open(rt, "shop.adt", &Log::new(log.iter().copied()), &options(2))
+        .expect("the database opens")
 }
 
 /// Returns the database at `[SHOP, OPTIONS]` with the roles `ann`, `bob` and `cid`.

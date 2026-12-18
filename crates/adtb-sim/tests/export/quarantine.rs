@@ -68,12 +68,12 @@ query through_fn () -> Set (Key identities) = every_id()
     )
 }
 
-fn open_app(rt: SimRuntime) -> Database<SimRuntime> {
+fn app_db(rt: SimRuntime) -> Database<SimRuntime> {
     let options = OpenOptions {
         registrations: vec![reads()],
         ..open::options(2)
     };
-    Database::open_in(rt, FILE, &Log::new([APP]), &options).expect("the database opens")
+    open::open(&rt, FILE, &Log::new([APP]), &options).expect("the database opens")
 }
 
 fn seed(db: &Database<SimRuntime>) {
@@ -151,7 +151,7 @@ fn user_index_mark(db: &Database<SimRuntime>) -> Quarantine {
 fn an_io_failure_sets_no_mark_and_stays_a_storage_failure() {
     let mut sim = Sim::new(17, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         db.testing()
             .plant(Plant::Refuse {
@@ -185,7 +185,7 @@ fn concurrent_readers_of_one_damaged_page_set_one_mark() {
     for seed_no in adtb_testkit::seeds::sweep(20..22) {
         let mut sim = Sim::new(seed_no, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             seed(&db);
             db.testing()
                 .plant(Plant::Refuse {
@@ -222,7 +222,7 @@ fn concurrent_readers_of_one_damaged_page_set_one_mark() {
 fn verify_findings_mark_the_index_they_name() {
     let mut sim = Sim::new(33, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let ix = t.index("app::identities", USER_INDEX).unwrap();
@@ -239,7 +239,7 @@ fn verify_findings_mark_the_index_they_name() {
     });
     let mut sim = Sim::new(34, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let heap = t.heap("app::identities", "Google").unwrap();
@@ -266,7 +266,7 @@ fn verify_findings_mark_the_index_they_name() {
 fn a_failed_mark_does_not_hide_the_damage() {
     let mut sim = Sim::new(37, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let marks_page = db.testing().root(Object::Marks).unwrap();
         db.testing()
@@ -319,7 +319,7 @@ fn two_finders_of_different_objects_keep_both_marks() {
     for s in adtb_testkit::seeds::sweep(0..6) {
         let mut sim = Sim::new(s, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             let finders: Vec<_> = (0..2u32)
                 .map(|i| {
                     let db = db.clone();
@@ -336,7 +336,7 @@ fn two_finders_of_different_objects_keep_both_marks() {
             db.close().unwrap();
         });
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             assert_eq!(2, marks(&db).len(), "seed {s}: {:?}", marks(&db));
         });
     }
@@ -347,7 +347,7 @@ fn a_second_finder_of_one_object_returns_with_the_mark_durable() {
     for s in adtb_testkit::seeds::sweep(0..6) {
         let mut sim = Sim::new(s, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             let finders: Vec<_> = (0..3u32)
                 .map(|i| {
                     let db = db.clone();
@@ -371,7 +371,7 @@ fn a_second_finder_of_one_object_returns_with_the_mark_durable() {
 fn two_damaged_pages_of_one_index_mark_the_index() {
     let mut sim = Sim::new(50, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         seed_many(&db, 900);
         let (_, pages) = index_pages(&db);
@@ -396,7 +396,7 @@ fn two_damaged_pages_of_one_index_mark_the_index() {
 fn a_damaged_root_and_leaf_of_one_index_mark_the_index() {
     let mut sim = Sim::new(62, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         seed_many(&db, 900);
         let (root, pages) = index_pages(&db);
@@ -422,7 +422,7 @@ fn a_damaged_root_and_leaf_of_one_index_mark_the_index() {
 fn an_io_failure_in_the_walk_marks_nothing() {
     let mut sim = Sim::new(64, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let heap = t.heap("app::identities", "Apple").unwrap();
@@ -461,7 +461,7 @@ fn an_io_failure_in_the_walk_marks_nothing() {
 fn rot_on_a_free_page_marks_nothing() {
     let mut sim = Sim::new(51, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let pid = t
@@ -489,7 +489,7 @@ fn rot_on_a_free_page_marks_nothing() {
 fn an_allocated_page_every_walk_misses_marks_the_database() {
     let mut sim = Sim::new(53, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let pid = db
             .testing()
@@ -515,7 +515,7 @@ fn an_allocated_page_every_walk_misses_marks_the_database() {
 fn rot_in_the_kept_store_is_a_finding_with_no_mark() {
     let mut sim = Sim::new(54, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         db.testing().plant(Plant::RefuseKeptStore).unwrap();
         let found = api::printed(db.verify(None).unwrap());
@@ -528,7 +528,7 @@ fn rot_in_the_kept_store_is_a_finding_with_no_mark() {
 fn an_io_failure_on_the_marks_page_fails_the_load_and_marks_nothing() {
     let mut sim = Sim::new(83, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         let t = db.testing();
         let page = t.root(Object::Marks).unwrap();
         t.plant(Plant::Mark(Quarantine::Index(5))).unwrap();
@@ -674,7 +674,7 @@ fn real_lists(name: &str) -> (Scratch, OsRuntime, Database) {
         workers: Some(2),
         ..OpenOptions::default()
     };
-    let db = Database::open_in(rt.clone(), "f.adt", &Log::new([LISTS]), &options).unwrap();
+    let db = open::open(&rt, "f.adt", &Log::new([LISTS]), &options).unwrap();
     (dir, rt, db)
 }
 
@@ -710,7 +710,7 @@ fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_
  {
     let mut sim = Sim::new(64, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         let long = "x".repeat(40_000);
         api::results(
             &db,
@@ -773,7 +773,7 @@ fn a_commit_after_a_mark_on_its_heap_or_a_sibling_heap_fails_and_leaves_nothing(
     for ctor in ["Google", "Apple", "EmailPass"] {
         let mut sim = Sim::new(91, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             seed(&db);
             let mark = mark_named(&db, "app::identities", ctor);
             let what = refused_commit(&db, GOOGLE_901, mark);
@@ -788,7 +788,7 @@ fn a_commit_after_a_mark_on_its_heap_or_a_sibling_heap_fails_and_leaves_nothing(
 fn a_commit_after_a_mark_its_write_checks_read_fails() {
     let mut sim = Sim::new(92, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let note = "insert notes { id: notes.key(901), about: users.key(1) }";
         let mark = mark_named(&db, "app::users", "User");
@@ -810,7 +810,7 @@ fn a_mark_on_a_constructor_a_constraint_does_not_read_leaves_its_check_to_judge_
     for ctor in ["Google", "EmailPass"] {
         let mut sim = Sim::new(94, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             seed(&db);
             api::results(&db, r#"insert users { id: users.key(99), name: "n" }"#);
             let mark = mark_named(&db, "app::identities", ctor);
@@ -856,7 +856,7 @@ fn a_mark_on_a_constructor_a_constraint_does_not_read_leaves_its_check_to_judge_
 fn a_transaction_that_only_read_commits_under_a_mark_on_what_it_read() {
     let mut sim = Sim::new(94, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let read_only = TxnOptions {
             read_only: true,
@@ -877,7 +877,7 @@ fn a_transaction_that_only_read_commits_under_a_mark_on_what_it_read() {
 fn transact_fails_once_when_a_mark_lands_before_its_commit() {
     let mut sim = Sim::new(96, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let mut attempts = 0;
         let got = db.transact(&TxnOptions::default(), 3, |t| {
@@ -906,7 +906,7 @@ fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after
         };
         let mut sim = Sim::new(seed_no, config);
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             seed(&db);
             let kept = Arc::new(Mutex::new(Vec::new()));
             let (between, refused) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
@@ -1012,7 +1012,7 @@ fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after
 fn a_commit_waits_for_a_mark_being_set_and_is_refused() {
     let mut sim = Sim::new(100, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed(&db);
         let (wrote, go, done) = (
             Arc::new(AtomicBool::new(false)),
@@ -1079,7 +1079,7 @@ fn a_commit_waits_for_a_mark_being_set_and_is_refused() {
 fn a_commit_writing_a_heap_whose_damage_is_recorded_and_not_yet_mapped_is_refused() {
     let mut sim = Sim::new(96, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let mut t = db.begin(&TxnOptions::default()).unwrap();
         api::in_txn_results(&mut t, GOOGLE_901);
@@ -1101,7 +1101,7 @@ fn a_commit_writing_a_heap_whose_damage_is_recorded_and_not_yet_mapped_is_refuse
 fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_the_database() {
     let mut sim = Sim::new(97, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed(&db);
         api::results(&db, "set setting RetentionWindow = { length: 1h }");
         api::results(&db, GOOGLE_901);
@@ -1147,7 +1147,7 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
     for step in profile::spread(&NAP_STEPS, profile::deep(3)) {
         let mut sim = Sim::new(0, Config::default());
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             seed(&db);
             let (google_page, leaf) = (google(&db), user_index(&db));
             let google = mark_named(&db, "app::identities", "Google");
@@ -1204,7 +1204,7 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
 fn a_record_whose_last_mapping_was_incomplete_is_walked_at_each_call_end_and_by_no_commit() {
     let mut sim = Sim::new(65, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let unheld = t
@@ -1260,7 +1260,7 @@ fn a_record_whose_last_mapping_was_incomplete_is_walked_at_each_call_end_and_by_
 fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
     let mut sim = Sim::new(99, Config::default());
     let (pid, google) = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let pid = google(&db);
         let mark = mark_named(&db, "app::identities", "Google");
@@ -1270,7 +1270,7 @@ fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
     adtb_testkit::common::run_then_crash(
         &mut sim,
         Box::new(|rt, _| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             db.testing()
                 .plant(Plant::Refuse {
                     page: pid,
@@ -1281,7 +1281,7 @@ fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
         }),
     );
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         assert_eq!(BTreeSet::from([google]), marks(&db));
         db.close().unwrap();
     });
@@ -1291,7 +1291,7 @@ fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
 fn an_insert_probes_again_when_its_orphan_entry_gives_way_to_a_row_of_its_key() {
     let mut sim = Sim::new(102, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let key = t.index("app::identities", "key id").unwrap();

@@ -2,6 +2,7 @@
 //! in-process API of the engine.
 
 use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::process::once;
 use adtb_testkit::scratch::Scratch;
 
@@ -60,8 +61,8 @@ fn with_db<T>(root: &Path, body: impl FnOnce(&Database<SimRuntime>) -> T) -> T {
             file_root: Some(root.to_path_buf()),
             ..options(2)
         };
-        let db = Database::open_in(rt, "files.adt", &Log::new([SCHEMA]), &opts)
-            .expect("the database opens");
+        let db =
+            open::open(&rt, "files.adt", &Log::new([SCHEMA]), &opts).expect("the database opens");
         results(
             &db,
             r#"insert users { id: users.key(1), name: "ann" }

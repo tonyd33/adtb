@@ -1,5 +1,6 @@
 //! Ad hoc text of a role: charged against its own grants, and revealing nothing it cannot read.
 
+use adtb_simkit::open;
 use adtb_testkit::process::run;
 use adtb_testkit::refused_as;
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,20 +123,14 @@ fn finish(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<Vec<String>, Error
     }
 }
 
-fn open_at(rt: &SimRuntime, opts: &OpenOptions, log: &[&str]) -> Database<SimRuntime> {
-    Database::open_in(
-        rt.clone(),
-        "adhoc.adt",
-        &Log::new(log.iter().copied()),
-        opts,
-    )
-    .expect("the database opens")
+fn adhoc_at(rt: &SimRuntime, opts: &OpenOptions, log: &[&str]) -> Database<SimRuntime> {
+    open::open(rt, "adhoc.adt", &Log::new(log.iter().copied()), opts).expect("the database opens")
 }
 
 /// Returns the database with every role holding `adhoc` and each its grants, and one row of each
 /// constructor and one secret.
-fn opened(rt: &SimRuntime, opts: &OpenOptions) -> Database<SimRuntime> {
-    let db = open_at(rt, opts, &[SCHEMA]);
+fn adhoc_db(rt: &SimRuntime, opts: &OpenOptions) -> Database<SimRuntime> {
+    let db = adhoc_at(rt, opts, &[SCHEMA]);
     let authority = db.role_authority();
     for role in ROLES {
         authority.create_role(role).expect("the role");
@@ -144,7 +139,7 @@ fn opened(rt: &SimRuntime, opts: &OpenOptions) -> Database<SimRuntime> {
             .expect("adhoc");
     }
     db.close().expect("close");
-    let db = open_at(rt, opts, &[SCHEMA, GRANTS]);
+    let db = adhoc_at(rt, opts, &[SCHEMA, GRANTS]);
     db.query_text(
         r#"insert docs.Draft { owner: "ann", body: "text" }
 insert docs.Sent { owner: "bob", to: "cid" }
@@ -211,7 +206,7 @@ fn allowed(rt: &SimRuntime, db: &Database<SimRuntime>, role: &str, text: &str) -
 fn scenario<T>(seed: u64, body: impl FnOnce(SimRuntime, Database<SimRuntime>) -> T) -> T {
     let mut sim = Sim::new(seed, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &options(2));
+        let db = adhoc_db(&rt, &options(2));
         body(rt, db)
     })
 }
@@ -486,7 +481,7 @@ fn export_writes_within_export_roots_and_needs_what_its_source_reads() {
             export_roots: vec![PathBuf::from("out")],
             ..options(2)
         };
-        let db = opened(&rt, &opts);
+        let db = adhoc_db(&rt, &opts);
         let text =
             "export (from d in docs.Draft select { o: d.owner, b: d.body }) to \"out/d.csv\"";
         detail(send(&rt, &db, "reader", text));
@@ -1065,7 +1060,7 @@ fn texts_at_their_height_and_size_limits_run_on_the_reduced_stack_and_those_past
                     export_roots: vec![PathBuf::from("out")],
                     ..options(2)
                 };
-                let db = opened(&rt, &opts);
+                let db = adhoc_db(&rt, &opts);
                 chains_and_nestings_run_to_their_limits(&rt, &db);
                 statements_at_the_height_limit_run(&rt, &db);
             });
@@ -1166,7 +1161,7 @@ fn a_chain_of_doubling_functions_is_refused() {
                 "define fn d{n} (x: I64) -> I64 = d{i}(x) + d{i}(x)\n"
             ));
         }
-        let db = open_at(&rt, &options(2), &[&log]);
+        let db = adhoc_at(&rt, &options(2), &[&log]);
         let got = format!("{:?}", send(&rt, &db, "owner", "d40(1)").map(drop));
         assert_eq!(answer_of(SPENT_NORMALISING), got);
     });
@@ -1232,7 +1227,7 @@ fn exporter(rt: &SimRuntime, base: &std::path::Path) -> Database<SimRuntime> {
         export_roots: vec![PathBuf::from("out")],
         ..options(2)
     };
-    let db = opened(rt, &opts);
+    let db = adhoc_db(rt, &opts);
     let authority = db.role_authority();
     for role in ["reader", "owner"] {
         authority
@@ -1377,7 +1372,7 @@ fn a_key_parameter_of_a_referenced_relation_shows_only_the_selection_a_field_sta
 fn a_text_past_the_normaliser_s_limit_answers_invalid() {
     let mut sim = Sim::new(675, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &options(2));
+        let db = adhoc_db(&rt, &options(2));
         let got = deep_answer(&rt, &db, "owner", "lambda", 200).map(drop);
         assert_eq!(answer_of(PAST_LIMITS), format!("{got:?}"));
         let got = deep_answer(&rt, &db, "reader", "lambda", 200).map(drop);

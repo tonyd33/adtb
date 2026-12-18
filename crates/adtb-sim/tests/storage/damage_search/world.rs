@@ -2,6 +2,7 @@
 //! across the processes its reopens, crashes and migration divide it into.
 
 use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, page};
+use adtb_simkit::open;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -363,13 +364,13 @@ pub(super) fn refused_marked(e: &OpenError) -> Option<u8> {
 /// with the file's own log. Under `retry`, do so once more when that open fails,
 /// as an operator would after a failure that may have cleared. Returns the open and the version of
 /// its log.
-pub(super) fn open_own<R: Runtime>(
+pub(super) fn own_db<R: Runtime>(
     rt: &R,
     version: u8,
     options: &OpenOptions,
     retry: bool,
 ) -> (Result<Database<R>, OpenError>, u8) {
-    let at = |v: u8| Database::open_in(rt.clone(), FILE, &log(v), options);
+    let at = |v: u8| open::open(rt, FILE, &log(v), options);
     let own = |v: u8| {
         let open = at(v);
         match open.as_ref().err().and_then(refused_marked) {
@@ -750,7 +751,7 @@ impl Runner<'_> {
             return;
         }
         self.note_opening(i.saturating_sub(1), i);
-        if let (Ok(db), _) = open_own(rt, self.acked.version, &options(), false) {
+        if let (Ok(db), _) = own_db(rt, self.acked.version, &options(), false) {
             self.settle(&db);
             if let Err(e) = db.close() {
                 self.failed.insert(i, format!("close: {e:?}"));
@@ -859,7 +860,7 @@ impl Runner<'_> {
         self.began.push((self.logged.len(), self.next));
         let crashed = self.next.saturating_sub(1);
         self.note_opening(crashed, crashed);
-        let opened = open_own(rt, self.acked.version, &options(), true);
+        let opened = own_db(rt, self.acked.version, &options(), true);
         let Some((mut db, at)) = self.failing(opened, self.next.saturating_sub(1)) else {
             return false;
         };
@@ -913,7 +914,7 @@ impl Runner<'_> {
                         self.acked.version
                     };
                     self.note_opening(i.saturating_sub(1), i);
-                    let opened = open_own(rt, version, &options(), true);
+                    let opened = own_db(rt, version, &options(), true);
                     let Some((again, opened_at)) = self.failing(opened, i) else {
                         return false;
                     };

@@ -3,6 +3,7 @@
 //! The open is refused with the quarantine exactly when the migration reads a marked constructor
 //! relation, and one that applies takes the mark of each index it drops with it.
 
+use adtb_simkit::open;
 use std::collections::BTreeSet;
 
 use adtb::testing::{Damage, Plant, Quarantine};
@@ -48,7 +49,7 @@ fn heap_name(rel: Rel) -> String {
 fn marked_file(seed: u64, marked: Marked) -> (Sim, Option<Quarantine>) {
     let mut sim = Sim::new(seed, Config::default());
     let set = process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, FILE, &world::log(1), &world::options()).unwrap();
+        let db = open::open(&rt, FILE, &world::log(1), &world::options()).unwrap();
         let run = |text: &str| db.query_text(text, &[], &CallOptions::default()).map(drop);
         run(r#"insert users { id: users.key(1), name: "a" }"#).unwrap();
         run(r#"insert tags { id: tags.key(1), label: "t" }"#).unwrap();

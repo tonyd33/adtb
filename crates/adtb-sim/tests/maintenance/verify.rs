@@ -37,8 +37,8 @@ const NAME: &str = "verify.adt";
 const PAGE_SIZE: usize = 8192;
 const DATA: DataFile = DataFile::new(NAME, PAGE_SIZE);
 
-fn open_app(rt: SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt, NAME, &Log::new([APP]), &open::options(2)).expect("the database opens")
+fn app_db(rt: SimRuntime) -> Database<SimRuntime> {
+    open::open(&rt, NAME, &Log::new([APP]), &open::options(2)).expect("the database opens")
 }
 
 fn seed_app(db: &Database<SimRuntime>) {
@@ -111,7 +111,7 @@ fn users_page(db: &Database<SimRuntime>) -> Pid {
 #[test]
 fn a_planted_insert_that_fails_leaves_nothing_of_its_transaction() {
     process::once(64, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
@@ -139,7 +139,7 @@ fn a_planted_insert_that_fails_leaves_nothing_of_its_transaction() {
 #[test]
 fn a_clean_database_has_no_findings() {
     process::once(40, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         api::results(
             &db,
@@ -187,7 +187,7 @@ fn a_retag_and_a_removed_constructor_leave_no_finding() {
 fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
     let mut sim = Sim::new(45, Config::default());
     let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let page = users_page(&db);
         db.close().unwrap();
@@ -199,7 +199,7 @@ fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
     adtb::testing::page::seal(page, bytes);
     let mut sim = Sim::with_files(45, Config::default(), files);
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         let problem = format!(
             "page {} holds LSN {}, which no record the log retains past LSN",
             page.0,
@@ -219,7 +219,7 @@ fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
 #[test]
 fn a_misordered_leaf_is_an_order_finding() {
     process::once(44, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let index = index(&db, "app::users", "index (name)");
         let t = db.testing();
@@ -234,7 +234,7 @@ fn a_misordered_leaf_is_an_order_finding() {
 #[test]
 fn a_dropped_entry_is_a_missing_finding() {
     process::once(45, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let ix = index(&db, "app::identities", "index (user)");
         let gone = entry(&db, ix, Value::I64(5));
@@ -253,7 +253,7 @@ fn a_dropped_entry_is_a_missing_finding() {
 #[test]
 fn an_entry_of_a_constructor_outside_its_set_is_an_orphan_finding() {
     process::once(46, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let ix = index(&db, "app::identities", "index (user) in Google");
         let mut stray = entry(&db, ix, Value::I64(5));
@@ -284,7 +284,7 @@ fn stray_ends(db: &Database<SimRuntime>, a: i64, b: i64) -> (Entry, Tid) {
 #[test]
 fn a_stray_next_to_a_version_that_is_not_heap_only_is_reported_with_no_false_missing() {
     process::once(146, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let (from, to) = stray_ends(&db, 9, 2);
         let t = db.testing();
@@ -301,7 +301,7 @@ fn a_stray_next_to_a_version_that_is_not_heap_only_is_reported_with_no_false_mis
 #[test]
 fn a_stray_next_lets_no_orphan_pass_on_the_row_it_names() {
     process::once(147, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let (from, to) = stray_ends(&db, 9, 2);
         let t = db.testing();
@@ -328,7 +328,7 @@ fn a_stray_next_lets_no_orphan_pass_on_the_row_it_names() {
 /// 5, and expect verify to report it and nothing else.
 fn stray_into_a_chain(seed: u64, from: i64) {
     process::once(seed, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         api::results(
             &db,
@@ -408,7 +408,7 @@ fn stray_under_one_writer(db: &Database<SimRuntime>, other: &str) {
 #[test]
 fn a_stray_next_from_a_version_its_writer_deleted_is_reported_once() {
     process::once(150, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         stray_under_one_writer(
             &db,
@@ -428,7 +428,7 @@ fn a_stray_next_from_a_version_its_writer_deleted_is_reported_once() {
 #[test]
 fn a_stray_next_from_a_version_its_writer_updated_is_reported_with_the_row_it_cuts_off() {
     process::once(151, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         stray_under_one_writer(
             &db,
@@ -452,7 +452,7 @@ fn a_stray_next_from_a_version_its_writer_updated_is_reported_with_the_row_it_cu
 #[test]
 fn a_holding_run_reports_a_stray_across_writers_once() {
     process::once(152, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let (from, to) = stray_ends(&db, 9, 2);
         let t = db.testing();
@@ -469,7 +469,7 @@ fn a_holding_run_reports_a_stray_across_writers_once() {
 #[test]
 fn verify_is_refused_and_audited_for_a_role_when_a_violation_holds_a_witness() {
     process::once(49, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_app(&db);
         let authority = db.role_authority();
         authority.create_role("dba").unwrap();
@@ -518,7 +518,7 @@ fn verify_is_refused_and_audited_for_a_role_when_a_violation_holds_a_witness() {
 fn a_role_reading_what_the_constraint_reads_sees_the_witness() {
     process::once(65, |rt| {
         let grant = "module app\ngrant read users to dba\n";
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         let authority = db.role_authority();
         authority.create_role("dba").unwrap();
         for capability in [Capability::Adhoc, Capability::Maintain] {
@@ -616,7 +616,7 @@ add check named on users (scalar_len(name) > 0)
 #[test]
 fn a_witness_refused_on_a_marked_database_is_denied_with_no_audit_row() {
     process::once(64, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_app(&db);
         let authority = db.role_authority();
         authority.create_role("dba").unwrap();
@@ -655,7 +655,7 @@ fn a_witness_refused_on_a_marked_database_is_denied_with_no_audit_row() {
 #[test]
 fn a_row_beneath_the_constraint_check_is_a_violation_with_it_as_witness() {
     process::once(48, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
@@ -697,7 +697,7 @@ fn a_row_beneath_the_constraint_check_is_a_violation_with_it_as_witness() {
 #[test]
 fn rows_sharing_a_key_are_a_violation_of_the_key_with_the_least_of_them_as_witness() {
     process::once(49, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
@@ -742,12 +742,12 @@ fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
 }
 
 /// Open the database over a pool small enough that the checks of a run read from the file.
-fn open_stressed(rt: SimRuntime) -> Database<SimRuntime> {
+fn stressed_db(rt: SimRuntime) -> Database<SimRuntime> {
     let options = adtb::OpenOptions {
         pool_bytes: Some(64 * PAGE_SIZE as u64),
         ..open::options(2)
     };
-    Database::open_in(rt, NAME, &Log::new([APP]), &options).expect("the database opens")
+    open::open(&rt, NAME, &Log::new([APP]), &options).expect("the database opens")
 }
 
 /// Returns whether `text` ran, or `false` when a finding of a run quarantined what it writes.
@@ -820,7 +820,7 @@ fn a_run_under_concurrent_writers_finds_nothing_when_nothing_is_wrong() {
     let mut during = 0;
     for seed in adtb_testkit::seeds::sweep(0..1) {
         stressed(seed, |rt| {
-            let db = open_stressed(rt.clone());
+            let db = stressed_db(rt.clone());
             seed_app(&db);
             during += with_writers(&rt, &db, || {
                 let got = verified(&db, None);
@@ -839,7 +839,7 @@ fn a_run_under_concurrent_writers_finds_exactly_the_one_fault_planted() {
     let mut during = 0;
     for seed in adtb_testkit::seeds::sweep(100..103) {
         stressed(seed, |rt| {
-            let db = open_stressed(rt.clone());
+            let db = stressed_db(rt.clone());
             seed_app(&db);
             during += with_writers(&rt, &db, || {
                 plant_orphan(&db, "app::users", "User");
@@ -856,7 +856,7 @@ fn a_run_under_concurrent_writers_finds_exactly_the_one_fault_planted() {
 #[test]
 fn a_run_replaces_only_the_findings_of_its_scope() {
     process::once(50, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let orphan = plant_orphan(&db, "app::users", "User");
         let kept = |db: &Database<SimRuntime>| {
@@ -887,7 +887,7 @@ fn a_run_replaces_only_the_findings_of_its_scope() {
 fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
     let mut sim = Sim::new(51, Config::default());
     let (kept, orphan) = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let orphan = plant_orphan(&db, "app::users", "User");
         assert_eq!(1, verified(&db, None).len());
@@ -898,7 +898,7 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
     });
     let mut sim = Sim::with_files(51, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         let marked = vec![USERS_KEY_MARKED.to_owned()];
         assert_eq!((marked, kept), crate::scrub::marks_apart(findings(&db)));
         let ix = index(&db, "app::users", "key id");
@@ -913,7 +913,7 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
     });
     let mut sim = Sim::with_files(51, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         let marked = vec![USERS_KEY_MARKED.to_owned()];
         let found = crate::scrub::marks_apart(findings(&db));
         assert_eq!((marked, Vec::new()), found, "the mark outlives the run");
@@ -923,7 +923,7 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
 #[test]
 fn a_running_verify_has_a_job_row_and_a_finished_one_none() {
     process::once(52, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_app(&db);
         let jobs = |db: &Database<SimRuntime>| {
             api::printed(api::result(db, "from j in sys::jobs select j.kind"))
@@ -952,7 +952,7 @@ fn repeated_runs_find_nothing_while_writers_delete_and_vacuum() {
     let mut during = 0;
     for seed in adtb_testkit::seeds::sweep(300..302) {
         stressed(seed, |rt| {
-            let db = open_stressed(rt.clone());
+            let db = stressed_db(rt.clone());
             seed_app(&db);
             let stop = Arc::new(AtomicBool::new(false));
             let rounds = Arc::new(AtomicUsize::new(0));
@@ -1014,7 +1014,7 @@ fn run_text(db: &Database<SimRuntime>, text: &str) {
 #[test]
 fn verify_is_refused_in_any_open_transaction_and_in_text_that_writes() {
     process::once(60, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         for options in [
             adtb::TxnOptions::default(),
@@ -1048,7 +1048,7 @@ fn verify_is_refused_in_any_open_transaction_and_in_text_that_writes() {
 #[test]
 fn two_runs_waiting_on_one_writer_have_a_job_row_each_and_both_finish() {
     process::once(61, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_app(&db);
         let jobs = |db: &Database<SimRuntime>| {
             api::printed(api::result(db, "from j in sys::jobs select j.id")).len()
@@ -1140,7 +1140,7 @@ fn a_vacuum_during_the_index_phase_leaves_no_false_orphan() {
     let mut during = 0;
     for seed in adtb_testkit::seeds::sweep(0..4) {
         stressed(seed, |rt| {
-            let db = open_stressed(rt.clone());
+            let db = stressed_db(rt.clone());
             let rows: String = (0..120)
                 .map(|i| {
                     format!(
@@ -1187,7 +1187,7 @@ fn a_vacuum_during_the_index_phase_leaves_no_false_orphan() {
 #[test]
 fn a_failed_store_write_returns_the_findings_and_says_they_were_not_kept() {
     process::once(63, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         plant_orphan(&db, "app::users", "User");
         db.testing().plant(Plant::RefuseKeptStore).unwrap();
@@ -1200,7 +1200,7 @@ fn a_failed_store_write_returns_the_findings_and_says_they_were_not_kept() {
 #[test]
 fn verify_r_runs_only_the_constraints_that_read_r() {
     process::once(65, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
@@ -1411,7 +1411,7 @@ fn a_file_after_evolution_and_history_holds_clean() {
 fn findings_survive_a_crash_and_a_later_migration() {
     let mut sim = Sim::new(71, Config::default());
     let kept = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_app(&db);
         plant_orphan(&db, "app::users", "User");
         assert_eq!(1, verified(&db, None).len());
@@ -1441,13 +1441,13 @@ fn a_file_after_a_crash_of_writers_and_vacuums_holds_clean() {
             ..Config::default()
         };
         let mut sim = Sim::new(seed, config);
-        let open =
-            |rt| Database::open_in(rt, NAME, &Log::new([BILLING]), &open::options(2)).unwrap();
-        process::run(&mut sim, |rt| open(rt).close().unwrap());
+        let billing_db =
+            |rt| open::open(&rt, NAME, &Log::new([BILLING]), &open::options(2)).unwrap();
+        process::run(&mut sim, |rt| billing_db(rt).close().unwrap());
         let outcome = crash::run_process(
             &mut sim,
             Box::new(|rt| {
-                let db = open(rt.clone());
+                let db = billing_db(rt.clone());
                 rt.crash_after(crash::crash_after(seed, 1, 2_000, 300_000));
                 let big = "x".repeat(30_000);
                 let mut n = 0i64;
@@ -1469,7 +1469,7 @@ fn a_file_after_a_crash_of_writers_and_vacuums_holds_clean() {
         );
         assert_eq!(Outcome::Crashed, outcome, "seed {seed}");
         process::run(&mut sim, |rt| {
-            let db = open(rt);
+            let db = billing_db(rt);
             assert_eq!(Vec::<String>::new(), verified(&db, None), "seed {seed}");
             let file = api::printed(db.testing().verify_holding().unwrap());
             assert_eq!(Vec::<String>::new(), file, "seed {seed}");
@@ -1500,13 +1500,7 @@ fn orphans_beside_vacuum(seed: u64) -> Vec<String> {
     };
     let mut sim = Sim::new(seed, config);
     process::run(&mut sim, |rt| {
-        let db = Database::open_in(
-            rt.clone(),
-            "hold.adt",
-            &Log::new([ROWS_LOG]),
-            &open::options(2),
-        )
-        .unwrap();
+        let db = open::open(&rt, "hold.adt", &Log::new([ROWS_LOG]), &open::options(2)).unwrap();
         let digit = "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]";
         api::results(
             &db,

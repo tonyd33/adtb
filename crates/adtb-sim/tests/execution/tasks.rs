@@ -2,6 +2,7 @@
 //! production that stops at the handoff, snapshots held until drained, and the outcome of
 //! cancel, idle expiry and drop against commit.
 
+use adtb_simkit::open;
 use adtb_testkit::scratch::Scratch;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -180,16 +181,21 @@ struct Fixture<R: Runtime> {
 }
 
 /// Returns a database with `rows` items whose tasks run on `workers` workers.
-fn open_with<R: Runtime>(rt: &R, rows: usize, workers: usize) -> Fixture<R> {
-    open_under(rt, rows, workers, None)
+fn fixture<R: Runtime>(rt: &R, rows: usize, workers: usize) -> Fixture<R> {
+    fixture_under(rt, rows, workers, None)
 }
 
 /// Returns a database with `rows` items whose tasks run on `workers` workers, each call's
 /// memory bounded by `memory`.
-fn open_under<R: Runtime>(rt: &R, rows: usize, workers: usize, memory: Option<u64>) -> Fixture<R> {
+fn fixture_under<R: Runtime>(
+    rt: &R,
+    rows: usize,
+    workers: usize,
+    memory: Option<u64>,
+) -> Fixture<R> {
     let (seen, gate) = (Arc::new(Seen::default()), Arc::new(Gate::default()));
-    let db = Database::open_in(
-        rt.clone(),
+    let db = open::open(
+        rt,
         "shop.adt",
         &Log::new([SCHEMA]),
         &OpenOptions {
@@ -424,7 +430,7 @@ fn drive_released<R: Runtime>(
 #[test]
 fn a_streamed_set_repeats_no_element_across_units() {
     sim_once(|rt| {
-        let f = open_with(rt, ROWS, 2);
+        let f = fixture(rt, ROWS, 2);
         let task = f.submit(6, read_opts());
         let (rows, held) = drive_released(rt, &task, 1);
         assert_eq!(rows.len(), ints(&rows).len(), "each element once");
@@ -441,7 +447,7 @@ fn a_streamed_set_repeats_no_element_across_units() {
 #[test]
 fn a_streamed_partitioned_join_returns_what_the_call_returns() {
     sim_once(|rt| {
-        let f = open_under(rt, 1000, 2, Some(256 << 10));
+        let f = fixture_under(rt, 1000, 2, Some(256 << 10));
         let want = ints(&called(&f.db, 7));
         let task = f.submit(7, read_opts());
         let (rows, held) = drive_released(rt, &task, 1);
@@ -460,7 +466,7 @@ fn a_streamed_partitioned_join_returns_what_the_call_returns() {
 #[test]
 fn an_arrow_task_returns_record_batches() {
     sim_once(|rt| {
-        let f = open_with(rt, 100, 2);
+        let f = fixture(rt, 100, 2);
         let task = f.submit(
             1,
             TaskOptions {
@@ -490,7 +496,7 @@ fn an_arrow_task_returns_record_batches() {
 /// A reader that supplies little capacity and takes nothing stops production short of the
 /// result: rows evaluated, not rows sent, stay within one unit of work past the capacity.
 fn a_slow_reader_stops_production<R: Runtime>(rt: &R) {
-    let f = open_with(rt, ROWS, 2);
+    let f = fixture(rt, ROWS, 2);
     let task = f.submit(1, read_opts());
     let (_, waker) = wakes(rt);
     task.supply(1);
@@ -530,7 +536,7 @@ fn a_slow_reader_stops_production_real() {
 #[test]
 fn observe_never_runs_a_statement() {
     sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
+        let f = fixture(rt, 3000, 2);
         let task = f.submit(1, read_opts());
         let (_, waker) = wakes(rt);
         let mut laid = false;
@@ -557,7 +563,7 @@ fn observe_never_runs_a_statement() {
 
 /// A pending observation registered before a batch is formed is woken.
 fn a_pending_observe_wakes<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 10, 2);
+    let f = fixture(rt, 10, 2);
     let task = f.submit(1, read_opts());
     let (count, waker) = wakes(rt);
     while !matches!(task.observe(&waker), Observation::Pending) {}
@@ -582,7 +588,7 @@ fn a_pending_observe_wakes_real() {
 
 /// Capacity supplied while production waits for it wakes production.
 fn a_supply_wakes_a_waiting_producer<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 1000, 2);
+    let f = fixture(rt, 1000, 2);
     let task = f.submit(1, read_opts());
     let (_, waker) = wakes(rt);
     let mut n = 0;
@@ -613,7 +619,7 @@ fn a_supply_wakes_a_waiting_producer_real() {
 #[test]
 fn a_transferred_batch_stays_charged_until_released() {
     sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
+        let f = fixture(rt, 3000, 2);
         let task = f.submit(1, read_opts());
         let (_, waker) = wakes(rt);
         task.supply(1);
@@ -634,7 +640,7 @@ fn a_transferred_batch_stays_charged_until_released() {
 /// A write that waits for a transaction which then commits fails its attempt with a
 /// serialization failure and reruns; only the committed attempt's result is handed out.
 fn a_retried_write_publishes_only_the_committed_attempt<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 0, 2);
+    let f = fixture(rt, 0, 2);
     let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
     txn.query_text(UPDATE, &[], &TxnCallOptions::default())
         .unwrap();
@@ -674,7 +680,7 @@ fn a_retried_write_publishes_only_the_committed_attempt_real() {
 
 /// A cancel racing the commit settles once: cancelled exactly when nothing was written.
 fn cancel_racing_commit_settles_once<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 0, 2);
+    let f = fixture(rt, 0, 2);
     for round in 0..4 {
         let before = f.items();
         let task = f.submit(3, read_opts());
@@ -708,7 +714,7 @@ fn cancel_racing_commit_settles_once_real() {
 #[test]
 fn a_drained_write_keeps_its_outcome() {
     sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
+        let f = fixture(rt, 0, 2);
         let task = f.submit(3, read_opts());
         let (rows, done) = drive(rt, &task);
         assert_eq!(1, rows.len());
@@ -737,7 +743,7 @@ fn a_drained_write_keeps_its_outcome() {
 #[test]
 fn a_drained_read_keeps_its_outcome() {
     sim_seeds("drained read", |rt| {
-        let f = open_with(rt, 100, 2);
+        let f = fixture(rt, 100, 2);
         let task = f.submit(1, read_opts());
         let (_, waker) = wakes(rt);
         task.supply(usize::MAX);
@@ -766,7 +772,7 @@ fn a_drained_read_keeps_its_outcome() {
 #[test]
 fn closing_the_database_stops_its_tasks() {
     sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
+        let f = fixture(rt, 3000, 2);
         let task = f.submit(1, read_opts());
         let (_, waker) = wakes(rt);
         task.supply(1);
@@ -789,7 +795,7 @@ fn closing_the_database_stops_its_tasks() {
 #[test]
 fn a_waiting_write_fails_at_its_statement_limit() {
     sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
+        let f = fixture(rt, 0, 2);
         let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
         txn.query_text(UPDATE, &[], &TxnCallOptions::default())
             .unwrap();
@@ -823,7 +829,7 @@ fn a_waiting_write_fails_at_its_statement_limit() {
 #[test]
 fn a_call_whose_grant_does_not_fit_waits_until_a_grant_is_released() {
     sim_once(|rt| {
-        let f = open_with(rt, 10, 5);
+        let f = fixture(rt, 10, 5);
         let held: Vec<Task<SimRuntime>> = (0..4).map(|_| f.submit(4, read_opts())).collect();
         while f.db.testing().granted_and_waiting() != (4 << 26, 0) {
             rt.yield_now();
@@ -852,7 +858,7 @@ fn a_call_whose_grant_does_not_fit_waits_until_a_grant_is_released() {
 #[test]
 fn writes_waiting_on_a_transaction_leave_its_next_statement_a_grant() {
     sim_once(|rt| {
-        let f = open_with(rt, 0, 5);
+        let f = fixture(rt, 0, 5);
         let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
         txn.query_text(UPDATE, &[], &TxnCallOptions::default())
             .unwrap();
@@ -881,7 +887,7 @@ fn writes_waiting_on_a_transaction_leave_its_next_statement_a_grant() {
 #[test]
 fn a_grant_wait_that_closes_a_cycle_refuses_one_blocked_write() {
     sim_once(|rt| {
-        let f = open_with(rt, 0, 5);
+        let f = fixture(rt, 0, 5);
         let (wrote, go, ran) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
@@ -1021,7 +1027,7 @@ pub(super) fn version_hash(migration: &str) -> String {
 #[test]
 fn calls_queued_for_a_grant_run_in_the_order_their_transactions_began() {
     sim_seeds_in(0..4, |rt| {
-        let f = open_under(rt, 0, 2, Some(64 << 20));
+        let f = fixture_under(rt, 0, 2, Some(64 << 20));
         let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (began, go) = (
             Arc::new(AtomicBool::new(false)),
@@ -1070,7 +1076,7 @@ fn calls_queued_for_a_grant_run_in_the_order_their_transactions_began() {
 #[test]
 fn a_finished_task_holds_no_memory_grant() {
     sim_seeds_in(0..4, |rt| {
-        let f = open_under(rt, 10, 2, Some(64 << 20));
+        let f = fixture_under(rt, 10, 2, Some(64 << 20));
         let mut finished: Vec<Task<SimRuntime>> = Vec::new();
         for n in 11..14 {
             let task = f.submit(3, read_opts());
@@ -1097,7 +1103,7 @@ fn a_finished_task_holds_no_memory_grant() {
 #[test]
 fn a_deferrable_read_task_waits_without_its_worker() {
     sim_seeds("deferrable task", |rt| {
-        let f = open_with(rt, 1, 1);
+        let f = fixture(rt, 1, 1);
         let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
         txn.query_text(UPDATE, &[], &TxnCallOptions::default())
             .unwrap();
@@ -1129,7 +1135,7 @@ fn a_deferrable_read_task_waits_without_its_worker() {
 #[test]
 fn a_slow_reader_is_no_statement_time() {
     sim_once(|rt| {
-        let f = open_with(rt, ROWS, 2);
+        let f = fixture(rt, ROWS, 2);
         let task = f.submit(
             1,
             TaskOptions {
@@ -1156,7 +1162,7 @@ fn a_slow_reader_is_no_statement_time() {
 #[test]
 fn a_call_stating_no_priority_runs_first_in_its_class() {
     sim_once(|rt| {
-        let f = open_with(rt, 1, 1);
+        let f = fixture(rt, 1, 1);
         let hold = f.submit(4, read_opts());
         hold.supply(usize::MAX);
         wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1182,7 +1188,7 @@ fn a_call_stating_no_priority_runs_first_in_its_class() {
 #[test]
 fn a_caller_token_stops_a_queued_task() {
     sim_once(|rt| {
-        let f = open_with(rt, 1, 1);
+        let f = fixture(rt, 1, 1);
         let hold = f.submit(4, read_opts());
         hold.supply(usize::MAX);
         wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1213,7 +1219,7 @@ fn a_caller_token_stops_a_queued_task() {
 #[test]
 fn a_caller_token_stops_a_waiting_task() {
     sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
+        let f = fixture(rt, 0, 2);
         let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
         txn.query_text(UPDATE, &[], &TxnCallOptions::default())
             .unwrap();
@@ -1315,7 +1321,7 @@ fn an_observer_closing_from_a_close_on_a_worker_returns() {
     sim_seeds(
         "an_observer_closing_from_a_close_on_a_worker_returns",
         |rt| {
-            let f = open_with(rt, 0, 1);
+            let f = fixture(rt, 0, 1);
             let hold = f.submit(4, read_opts());
             hold.supply(usize::MAX);
             wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1348,7 +1354,7 @@ fn an_observer_closing_on_a_worker_during_a_close_returns() {
     sim_seeds(
         "an_observer_closing_on_a_worker_during_a_close_returns",
         |rt| {
-            let f = open_with(rt, 0, 1);
+            let f = fixture(rt, 0, 1);
             let hold = f.submit(4, read_opts());
             hold.supply(usize::MAX);
             wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1389,7 +1395,7 @@ fn stopping_a_task_leaves_its_callers_token() {
     ];
     for (name, stop) in stops {
         sim_once(|rt| {
-            let f = open_with(rt, 1, 1);
+            let f = fixture(rt, 1, 1);
             let hold = f.submit(4, read_opts());
             hold.supply(usize::MAX);
             wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1428,7 +1434,7 @@ fn an_observer_closing_on_a_stop_outside_a_close_returns() {
     sim_seeds(
         "an_observer_closing_on_a_stop_outside_a_close_returns",
         |rt| {
-            let f = open_with(rt, 0, 1);
+            let f = fixture(rt, 0, 1);
             let hold = f.submit(4, read_opts());
             hold.supply(usize::MAX);
             wait_for(rt, || f.gate.entered.load(Ordering::Acquire));
@@ -1468,7 +1474,7 @@ fn an_observer_closing_on_a_cancel_of_a_waiting_task_returns() {
     sim_seeds(
         "an_observer_closing_on_a_cancel_of_a_waiting_task_returns",
         |rt| {
-            let f = open_with(rt, 3000, 1);
+            let f = fixture(rt, 3000, 1);
             let task = f.submit(1, read_opts());
             let (wakes, waker) = closer(rt, &f.db);
             let (_, parker) = self::wakes(rt);
@@ -1503,7 +1509,7 @@ fn a_task_carrying_a_cancelled_token_never_runs() {
             },
         );
         let outcome = sim.run(|rt| {
-            let f = open_with(&rt, 0, 2);
+            let f = fixture(&rt, 0, 2);
             let token = CancelToken::new();
             token.cancel();
             let task = f.submit(5, carrying(&token));
@@ -1535,7 +1541,7 @@ fn mark_items_key_index<R: Runtime>(db: &Database<R>) -> adtb::testing::Quaranti
 /// Check that a server call and an interactive transaction, each with a mark set after its write
 /// and before its commit, fail and leave nothing.
 fn a_mark_before_commit_refuses_both_commits<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 0, 2);
+    let f = fixture(rt, 0, 2);
     let write = "insert items { n: 1 }
 from n in [1] select gate(n)";
     let task = f.owner.submit_text(write, &[], read_opts()).unwrap();
@@ -1581,7 +1587,7 @@ fn a_mark_before_commit_refuses_both_commits_on_a_real_file() {
 
 /// Check that `verify` as a task runs under commit log damage and any other text fails.
 fn a_verify_task_runs_on_a_damaged_commit_log<R: Runtime>(rt: &R) {
-    let f = open_with(rt, 1, 2);
+    let f = fixture(rt, 1, 2);
     let status = *f
         .db
         .testing()

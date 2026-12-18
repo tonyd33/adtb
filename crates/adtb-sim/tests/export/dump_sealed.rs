@@ -2,7 +2,7 @@
 //! damaged, given the wrong passphrase or none.
 
 use adtb::Passphrase;
-use adtb::{ArchiveTarget, CallOptions, Database, Error, Log, RejectReason, RestorePoint, Value};
+use adtb::{ArchiveTarget, CallOptions, Error, Log, RejectReason, RestorePoint, Value};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim};
 use adtb_simkit::api;
@@ -29,7 +29,7 @@ const RELATIONS: [&str; 3] = ["app::users", "app::shapes", "catalog::roles"];
 fn dumped() -> Files {
     let mut sim = Sim::new(1, Config::default());
     process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, "app.adt", &Log::new([APP]), &open::options(2)).unwrap();
+        let db = open::open(&rt, "app.adt", &Log::new([APP]), &open::options(2)).unwrap();
         let rows = format!(
             "transact\n  insert users {{ name: \"{MARK}\" }}\n  insert shapes.Circle {{ name: \"c\", r: 2 }}"
         );
@@ -64,7 +64,7 @@ fn restored(files: &Files, source: &str, phrase: Option<&str>) -> Result<Vec<Str
             latest,
             &opts,
         )?;
-        let db = Database::open_in(rt, "c.adt", &Log::new([APP]), &opts).unwrap();
+        let db = open::open(&rt, "c.adt", &Log::new([APP]), &opts).unwrap();
         let rows = RELATIONS
             .iter()
             .flat_map(|r| api::sorted(api::result(&db, r)));

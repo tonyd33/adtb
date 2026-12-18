@@ -1,5 +1,6 @@
 //! The in-process API over a real file under the host's runtime, with no simulator.
 
+use adtb_simkit::open;
 use adtb_testkit::scratch::Scratch;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,7 @@ fn scratch(name: &str) -> Scratch {
 }
 
 /// Returns the files under `dir` this process holds open.
-fn open_under(dir: &Path) -> Vec<PathBuf> {
+fn fds_under(dir: &Path) -> Vec<PathBuf> {
     let dir = dir.canonicalize().expect("the directory");
     std::fs::read_dir("/proc/self/fd")
         .expect("the process's descriptors")
@@ -223,7 +224,7 @@ fn a_closed_database_holds_no_file_open() {
     db.close().expect("close");
     assert_eq!(
         Vec::<PathBuf>::new(),
-        open_under(&dir),
+        fds_under(&dir),
         "close closes the files whatever clones remain"
     );
     clone.close().expect("close");
@@ -257,7 +258,7 @@ fn a_failed_open_holds_no_file_open() {
     let refused = Log::new([SHOP, "module shop\nremove relation missing"]);
     let got = Database::open_in(rt.clone(), "shop.adt", &refused, &options());
     missing_removed(got.map(drop));
-    assert_eq!(Vec::<PathBuf>::new(), open_under(&dir));
+    assert_eq!(Vec::<PathBuf>::new(), fds_under(&dir));
     drop(rt);
 }
 
@@ -472,8 +473,7 @@ fn stopped(
 ) -> Result<Vec<adtb::DynRows>, adtb::Error> {
     let dir = scratch(name);
     let rt = OsRuntime::new(dir.to_path_buf(), Backend::Pool { threads: 2 });
-    let db =
-        Database::open_in(rt.clone(), "shop.adt", &Log::new([SHOP]), &options()).expect("create");
+    let db = open::open(&rt, "shop.adt", &Log::new([SHOP]), &options()).expect("create");
     let opts = CallOptions {
         fix_rounds: Some(usize::MAX),
         ..opts(&rt)
@@ -584,11 +584,8 @@ fn runs(db: &Database, text: &str) {
         .unwrap_or_else(|e| panic!("{text}: {e:?}"));
 }
 
-/// Returns a seeded file under a new directory with the page `pick` picks flipped.
-fn damaged(name: &str, pick: impl FnOnce(&Database) -> adtb::testing::Pid) -> (Scratch, PathBuf) {
-    let dir = scratch(name);
-    let path = dir.join("app.adt");
-    let db = Database::open(&path, &Log::new([SUM]), &options()).unwrap();
+/// Seed `db`, the database in `path`, close it and flip the page `pick` picks.
+fn damage(db: Database, path: &Path, pick: impl FnOnce(&Database) -> adtb::testing::Pid) {
     runs(
         &db,
         r#"insert users { id: users.key(1), name: "n" }
@@ -598,15 +595,17 @@ fn damaged(name: &str, pick: impl FnOnce(&Database) -> adtb::testing::Pid) -> (S
     );
     let page = pick(&db);
     db.close().unwrap();
-    let mut files = Files::from([("file".to_owned(), std::fs::read(&path).unwrap())]);
+    let mut files = Files::from([("file".to_owned(), std::fs::read(path).unwrap())]);
     DataFile::new("file", 8192).flip(&mut files, page, 300 - HEADER_LEN);
-    std::fs::write(&path, &files["file"]).unwrap();
-    (dir, path)
+    std::fs::write(path, &files["file"]).unwrap();
 }
 
 #[test]
 fn a_damaged_constructor_page_of_a_real_file_quarantines_its_constructor() {
-    let (_dir, path) = damaged("quarantine_heap", |db| {
+    let dir = scratch("quarantine_heap");
+    let path = dir.join("app.adt");
+    let db = Database::open(&path, &Log::new([SUM]), &options()).unwrap();
+    damage(db, &path, |db| {
         let t = db.testing();
         t.pages(t.heap("app::identities", "Apple").unwrap())
             .unwrap()[0]
@@ -625,7 +624,10 @@ fn a_damaged_constructor_page_of_a_real_file_quarantines_its_constructor() {
 
 #[test]
 fn a_damaged_index_page_of_a_real_file_quarantines_its_index() {
-    let (_dir, path) = damaged("quarantine_index", |db| {
+    let dir = scratch("quarantine_index");
+    let path = dir.join("app.adt");
+    let db = Database::open(&path, &Log::new([SUM]), &options()).unwrap();
+    damage(db, &path, |db| {
         let t = db.testing();
         let index = t
             .index("app::identities", "index (user) in (Google | Apple)")

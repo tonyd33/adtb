@@ -715,9 +715,9 @@ fn wide_row(k: i64, n: usize, t: &str) -> String {
     format!("insert wides {{ id: {k}{fields} }}")
 }
 
-fn open_wide(rt: &SimRuntime, n: usize) -> Database<SimRuntime> {
-    Database::open_in(
-        rt.clone(),
+fn wide_db(rt: &SimRuntime, n: usize) -> Database<SimRuntime> {
+    open::open(
+        rt,
         "app.adt",
         &Log::new([SHOP.to_string(), wide(n, "Text")]),
         &options(4),
@@ -744,7 +744,7 @@ fn assert_too_large(e: &Error) {
 #[test]
 fn a_row_too_large_is_rejected_naming_its_relation_constructor_size_and_limit() {
     once(0, |rt| {
-        let db = open_wide(&rt, 600);
+        let db = wide_db(&rt, 600);
         let long = "y".repeat(30);
         let err = db
             .query_text(&wide_row(1, 600, &long), &[], &CallOptions::default())
@@ -760,7 +760,7 @@ fn a_row_too_large_is_rejected_naming_its_relation_constructor_size_and_limit() 
 #[test]
 fn an_update_to_a_row_too_large_is_rejected() {
     once(1, |rt| {
-        let db = open_wide(&rt, 600);
+        let db = wide_db(&rt, 600);
         db.query_text(&wide_row(1, 600, ""), &[], &CallOptions::default())
             .expect("a row of empty fields fits");
         let long = "y".repeat(30);
@@ -789,7 +789,7 @@ fn an_update_to_a_row_too_large_is_rejected() {
 #[test]
 fn a_row_too_large_takes_precedence_over_a_key_violation() {
     once(2, |rt| {
-        let db = open_wide(&rt, 600);
+        let db = wide_db(&rt, 600);
         db.query_text(&wide_row(1, 600, ""), &[], &CallOptions::default())
             .expect("a row of empty fields fits");
         let long = "y".repeat(30);

@@ -159,8 +159,7 @@ fn watch(seed: u64) -> Seen {
             testing: Knobs::without_background_vacuum(),
             ..open::options(2)
         };
-        let db = Database::open_in(rt.clone(), "progress.adt", &log, &options)
-            .expect("the database opens");
+        let db = open::open(&rt, "progress.adt", &log, &options).expect("the database opens");
         if shape.history {
             api::results(&db, "set setting RetentionWindow = { length: 1h }");
         }

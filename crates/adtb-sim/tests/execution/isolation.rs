@@ -196,14 +196,14 @@ fn faults() -> Faults {
     }
 }
 
-fn opened(rt: &SimRuntime) -> Arc<Elems> {
+fn elems(rt: &SimRuntime) -> Arc<Elems> {
     Arc::new(Elems::open(rt, &elle::options()).expect("the database opens"))
 }
 
 /// Returns the reopened database after a crash: the transactions whose appends it holds and
 /// what `verify` finds.
 fn recovered(rt: &SimRuntime, b: &Mutex<Book>) -> Reopen {
-    let e = opened(rt);
+    let e = elems(rt);
     let lists = e.lists(0..KEYS);
     let mut b = book(b);
     b.lose_absent(&lists);
@@ -242,13 +242,13 @@ fn history(seed: u64) -> Searched {
         &mut |r| {
             book(&b).process = r.index();
             let (l, b) = (r.ledger().clone(), b.clone());
-            r.crash_after_setup(Box::new(opened), Box::new(|rt, e| clients(&rt, &e, &b, &l)));
+            r.crash_after_setup(Box::new(elems), Box::new(|rt, e| clients(&rt, &e, &b, &l)));
         },
         &mut |rt, _| recovered(&rt, &b),
     );
     book(&b).process = CRASHES;
     let last = process::run(&mut sim, |rt| {
-        let e = opened(&rt);
+        let e = elems(&rt);
         clients(&rt, &e, &b, out.ledger());
         let lists = e.lists(0..KEYS);
         assert_eq!(0, e.database().testing().tracked(), "seed {seed}");
@@ -341,7 +341,7 @@ fn unflushed_reads(seed: u64) -> (Vec<iso::Txn>, Crashes<Reopen>, usize) {
             let (l, b) = (r.ledger().clone(), b.clone());
             if r.index() == 1 {
                 return process::run(r.sim(), |rt| {
-                    let e = opened(&rt);
+                    let e = elems(&rt);
                     let id = book(&b).begin();
                     let mut tx = e.begin(Kind::ReadWrite).unwrap();
                     let elem = book(&b).elem(id);
@@ -353,7 +353,7 @@ fn unflushed_reads(seed: u64) -> (Vec<iso::Txn>, Crashes<Reopen>, usize) {
                 });
             }
             r.crash_after_setup(
-                Box::new(opened),
+                Box::new(elems),
                 Box::new(|rt, e| {
                     let id = book(&b).begin();
                     let mut tx = e.begin(Kind::ReadWrite).unwrap();

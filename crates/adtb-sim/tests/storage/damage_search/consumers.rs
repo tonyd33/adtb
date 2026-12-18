@@ -1,6 +1,7 @@
 //! Every consumer of a file after a case: the open that settles, the catalog, a read of each
 //! relation, verify, a backup with its proof and restore, and a dump with its restore.
 
+use adtb_simkit::open;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -198,7 +199,7 @@ fn restored<R: Runtime>(rt: &R, archive: &str, path: &str, version: u8) -> Resul
         &no_create(),
     )
     .map_err(|e| format!("restore: {e:?}"))?;
-    let db = Database::open_in(rt.clone(), path, &world::log(version), &no_create())
+    let db = open::open(rt, path, &world::log(version), &no_create())
         .map_err(|e| format!("open: {e:?}"))?;
     let reads = relations(version)
         .into_iter()
@@ -235,13 +236,13 @@ pub(super) fn run(
             if lasting {
                 rt.plan(Plan::new().rule(unreadable, Action::Fail(IoError::Failed)));
             }
-            let mut opened = || failed_in_open = failed.len();
-            consume(&rt, version, keys, damaged, &mut opened, &mut seen);
+            let mut at_open_end = || failed_in_open = failed.len();
+            consume(&rt, version, keys, damaged, &mut at_open_end, &mut seen);
         });
         if lasting {
             let log = format!("{FILE}-log/");
             let files = sim.files_where(&|path| path == FILE || path.starts_with(&log));
-            seen.reopened = Some(reopen(seed, files, version));
+            seen.reopened = Some(restarted(seed, files, version));
         }
     }));
     seen.met_in_open = lasting && failed_in_open > 0;
@@ -259,7 +260,7 @@ pub(super) fn run(
 }
 
 /// Returns what an open of `files` with every page readable serves.
-fn reopen(seed: u64, files: Files, version: u8) -> Reopened {
+fn restarted(seed: u64, files: Files, version: u8) -> Reopened {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     let mut out = Reopened {
         open: Ok(()),
@@ -267,7 +268,7 @@ fn reopen(seed: u64, files: Files, version: u8) -> Reopened {
         reads: BTreeMap::new(),
     };
     process::run(&mut sim, |rt| {
-        let (open, version) = world::open_own(&rt, version, &no_create(), false);
+        let (open, version) = world::own_db(&rt, version, &no_create(), false);
         match open {
             Ok(db) => {
                 out.marks = db.testing().probe().marks();
@@ -345,7 +346,7 @@ fn consume(
     seen: &mut Observed,
 ) {
     let writes = rt.logged(world::write_outs());
-    let (open, version) = world::open_own(rt, version, &no_create(), false);
+    let (open, version) = world::own_db(rt, version, &no_create(), false);
     opened();
     let db = match open {
         Ok(db) => db,

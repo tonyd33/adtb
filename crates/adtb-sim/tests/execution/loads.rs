@@ -492,7 +492,10 @@ fn a_cancelled_load_inserts_nothing() {
 }
 
 /// Returns the customers and cards of the file `files` holds, reopened.
-fn reopened(seed: u64, files: std::collections::BTreeMap<String, Vec<u8>>) -> (usize, usize) {
+fn counts_after_restart(
+    seed: u64,
+    files: std::collections::BTreeMap<String, Vec<u8>>,
+) -> (usize, usize) {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     run(&mut sim, |rt| {
         let db = open::opened(&rt, open::FILE, &log(), &options(4));
@@ -524,14 +527,14 @@ fn a_crash_during_a_loads_commit_reopens_to_all_of_it_or_none() {
     let mut seen = Vec::new();
     for at in (start..=n).step_by((n - start).div_ceil(16).max(1)) {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let got = reopened(seed + at as u64, files);
+        let got = counts_after_restart(seed + at as u64, files);
         assert!(got == (0, 0) || got == (40, 40), "at event {at}: {got:?}");
         seen.push(got);
     }
     let files = recording.images(n, 1, seed).swap_remove(0);
     assert_eq!(
         (40, 40),
-        reopened(seed, files),
+        counts_after_restart(seed, files),
         "the acknowledged load survives"
     );
     assert!(

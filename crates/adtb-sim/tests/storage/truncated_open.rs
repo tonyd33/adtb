@@ -92,7 +92,7 @@ fn call(db: &Database<SimRuntime>) -> Opened {
 
 /// Returns what open and calls on the opened database answer, each of `rounds` opens over the
 /// files the one before left.
-fn opened(files: Files, rounds: usize) -> Vec<Result<Opened, OpenError>> {
+fn outcomes(files: Files, rounds: usize) -> Vec<Result<Opened, OpenError>> {
     let mut sim = Sim::with_files(1, Config::default(), files);
     let mut got = Vec::new();
     for _ in 0..rounds {
@@ -161,7 +161,7 @@ fn assert_nothing_silently_lost(got: &Result<Opened, OpenError>, what: &str) -> 
 fn a_file_cut_before_the_first_roles_page_opens_for_verify() {
     let s = seeded();
     let files = changed(&s.files, |f| DATA.truncate(f, s.roles.0 as usize));
-    for (round, got) in opened(files, 2).iter().enumerate() {
+    for (round, got) in outcomes(files, 2).iter().enumerate() {
         assert_for_verify_only(got, "Checksum", &format!("round {round}"));
     }
 }
@@ -170,21 +170,21 @@ fn a_file_cut_before_the_first_roles_page_opens_for_verify() {
 fn a_file_cut_inside_the_first_roles_page_opens_for_verify() {
     let s = seeded();
     let files = changed(&s.files, |f| DATA.cut(f, DATA.range(s.roles).start + 100));
-    assert_for_verify_only(&opened(files, 1)[0], "Checksum", "cut in roles");
+    assert_for_verify_only(&outcomes(files, 1)[0], "Checksum", "cut in roles");
 }
 
 #[test]
 fn a_file_cut_before_its_first_bitmap_page_opens_for_verify() {
     let s = seeded();
     let files = changed(&s.files, |f| DATA.truncate(f, 2));
-    assert_for_verify_only(&opened(files, 1)[0], "Checksum", "cut at bitmap");
+    assert_for_verify_only(&outcomes(files, 1)[0], "Checksum", "cut at bitmap");
 }
 
 #[test]
 fn a_file_cut_before_a_relations_first_page_quarantines_that_relation() {
     let s = seeded();
     let files = changed(&s.files, |f| DATA.truncate(f, s.users.0 as usize));
-    for (round, got) in opened(files, 2).iter().enumerate() {
+    for (round, got) in outcomes(files, 2).iter().enumerate() {
         let what = format!("round {round}");
         let opened = got
             .as_ref()
@@ -199,7 +199,7 @@ fn a_file_cut_before_a_relations_first_page_quarantines_that_relation() {
 fn a_zeroed_roles_page_opens_for_verify() {
     let s = seeded();
     let files = changed(&s.files, |f| DATA.zero(f, s.roles));
-    assert_for_verify_only(&opened(files, 1)[0], "StalePage", "zeroed roles");
+    assert_for_verify_only(&outcomes(files, 1)[0], "StalePage", "zeroed roles");
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn open_returns_on_a_file_cut_at_sectors_across_each_of_its_first_pages() {
     for sectors in &cuts {
         let len = sectors * SECTOR;
         let what = format!("cut at {len} bytes");
-        let got = opened(changed(&s.files, |f| DATA.cut(f, len)), 1);
+        let got = outcomes(changed(&s.files, |f| DATA.cut(f, len)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
     }
     let floor = if every_case() { 28 } else { 7 };
@@ -249,7 +249,7 @@ fn open_returns_on_a_file_cut_at_pages_across_it() {
         let kept = (i as usize * stride + 1).min(pages);
         let len = DATA.range(Pid(kept as u64)).start;
         let what = format!("cut at {len} bytes");
-        let got = opened(changed(&s.files, |f| DATA.cut(f, len)), 1);
+        let got = outcomes(changed(&s.files, |f| DATA.cut(f, len)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
     }
     assert_reached("a cut file that opened", opens, deep(32) as usize);
@@ -262,7 +262,7 @@ fn open_returns_on_a_file_cut_at_each_of_its_last_pages() {
     let mut opens = 0;
     for page in s.roles.0 as usize..pages {
         let what = format!("cut at page {page}");
-        let got = opened(changed(&s.files, |f| DATA.truncate(f, page)), 1);
+        let got = outcomes(changed(&s.files, |f| DATA.truncate(f, page)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
     }
     assert_reached("a cut file that opened", opens, 1);
@@ -330,8 +330,8 @@ add type Other = { id: Key others, name: Text }
 add relation others : Other key id generate sequence
 ";
 
-fn open_two(rt: SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt, FILE, &Log::new([TWO]), &open::options(2)).unwrap()
+fn two_db(rt: SimRuntime) -> Database<SimRuntime> {
+    open::open(&rt, FILE, &Log::new([TWO]), &open::options(2)).unwrap()
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
     let mut sim = Sim::new(1, Config::default());
     let mut last = None;
     finished(&mut sim, |rt| {
-        let db = open_two(rt);
+        let db = two_db(rt);
         let name = "x".repeat(1000);
         for i in 0..400 {
             api::results(
@@ -359,7 +359,7 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
         changed(&sim.files(), |f| DATA.truncate(f, last.0 as usize)),
     );
     finished(&mut sim, |rt| {
-        let db = open_two(rt);
+        let db = two_db(rt);
         let name = "y".repeat(1000);
         for i in 0..400 {
             api::results(
@@ -376,7 +376,7 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
     );
     let mut sim = Sim::with_files(1, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open_two(rt);
+        let db = two_db(rt);
         let answer = select_answer(&db, SELECT);
         assert_refused_rows(&answer, "app::users.User", "after growth");
         assert!(!db.testing().probe().marks().is_empty());
@@ -480,12 +480,12 @@ fn a_zeroed_directory_page_refuses_the_select() {
     );
 }
 
-fn open_small(rt: SimRuntime) -> Database<SimRuntime> {
+fn small_db(rt: SimRuntime) -> Database<SimRuntime> {
     let options = OpenOptions {
         pool_bytes: Some(64 * PAGE as u64),
         ..open::options(2)
     };
-    Database::open_in(rt, FILE, &Log::new([APP]), &options).unwrap()
+    open::open(&rt, FILE, &Log::new([APP]), &options).unwrap()
 }
 
 fn stressed_config() -> Config {
@@ -561,7 +561,7 @@ fn churned_states() -> Vec<BTreeSet<String>> {
 fn no_refusal_after_reopening(seed: u64, files: Files, what: &str, whole: bool) {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open_small(rt);
+        let db = small_db(rt);
         let got: BTreeSet<String> = select_answer(&db, SELECT)
             .unwrap_or_else(|e| panic!("{what}: {e:?}"))
             .into_iter()
@@ -582,7 +582,7 @@ fn no_healthy_page_reads_zero_through_writers_vacuum_frees_and_crashes() {
         let mut sim = Sim::new(seed, stressed_config());
         let mut took = None;
         finished(&mut sim, |rt| {
-            let db = open_small(rt.clone());
+            let db = small_db(rt.clone());
             let began = rt.now();
             churn(&rt, &db, &format!("seed {seed}"));
             took = Some((began, rt.now()));
@@ -597,7 +597,7 @@ fn no_healthy_page_reads_zero_through_writers_vacuum_frees_and_crashes() {
             let mut sim = Sim::new(seed, stressed_config());
             sim.crash_at(adtb::runtime::Instant::from_nanos(at));
             let outcome = sim.run(|rt| {
-                let db = open_small(rt.clone());
+                let db = small_db(rt.clone());
                 churn(&rt, &db, &what);
                 db.close().unwrap();
             });
@@ -611,7 +611,7 @@ fn no_healthy_page_reads_zero_through_writers_vacuum_frees_and_crashes() {
 fn a_scan_of_a_listing_skips_the_pages_vacuum_freed_since() {
     let mut sim = Sim::new(1, Config::default());
     finished(&mut sim, |rt| {
-        let db = open_small(rt);
+        let db = small_db(rt);
         api::results(&db, INSERT);
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
@@ -654,11 +654,11 @@ add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
   index (name)
 ";
-    let reopen = |rt| Database::open_in(rt, FILE, &Log::new([INDEXED]), &open::options(2)).unwrap();
+    let indexed_db = |rt| open::open(&rt, FILE, &Log::new([INDEXED]), &open::options(2)).unwrap();
     let mut sim = Sim::new(1, Config::default());
     let mut page = None;
     finished(&mut sim, |rt| {
-        let db = reopen(rt);
+        let db = indexed_db(rt);
         api::results(&db, INSERT);
         let t = db.testing();
         page = t
@@ -675,7 +675,7 @@ add relation users : User key id generate sequence
     );
     finished(&mut sim, |rt| {
         let rt2 = rt.clone();
-        let db = reopen(rt);
+        let db = indexed_db(rt);
         api::results(&db, "reindex users");
         let marked = (0..600).any(|_| {
             common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(100));

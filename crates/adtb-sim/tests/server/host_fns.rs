@@ -78,7 +78,7 @@ fn with(fns: HostFns) -> OpenOptions {
     }
 }
 
-fn opened(rt: &SimRuntime, log: &[&str], fns: HostFns) -> Database<SimRuntime> {
+fn app_db(rt: &SimRuntime, log: &[&str], fns: HostFns) -> Database<SimRuntime> {
     open::open(rt, open::FILE, &Log::new(log.iter().copied()), &with(fns))
         .unwrap_or_else(|e| panic!("the database opens: {e:?}"))
 }
@@ -95,7 +95,7 @@ fn write(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
 fn a_query_calls_a_host_function_once_per_batch_of_rows() {
     once(0, |rt| {
         let calls = Arc::new(AtomicUsize::new(0));
-        let db = opened(
+        let db = app_db(
             &rt,
             &[NOTES],
             slugify("1.0", Determinism::Deterministic, &calls),
@@ -121,7 +121,7 @@ fn a_query_calls_a_host_function_once_per_batch_of_rows() {
 #[test]
 fn a_write_takes_values_a_host_function_computes() {
     once(1, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: slugify("Hello World") }"#).expect("the insert");
         assert_eq!(
             vec![r#""hello-world""#],
@@ -133,7 +133,7 @@ fn a_write_takes_values_a_host_function_computes() {
 #[test]
 fn a_constraint_reaching_a_host_function_holds_at_every_write() {
     once(2, |rt| {
-        let db = opened(&rt, &[NOTES, SLUGGED], deterministic());
+        let db = app_db(&rt, &[NOTES, SLUGGED], deterministic());
         write(&db, r#"insert notes { body: "ok-slug" }"#).expect("a slugged note");
         let violated = Error::Rejected {
             reason: RejectReason::Violated {
@@ -173,7 +173,7 @@ fn a_missing_host_function_a_constraint_reaches_fails_open() {
 #[test]
 fn a_missing_host_function_nothing_stored_reaches_fails_only_the_call_that_reaches_it() {
     once(4, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: "a" }"#).expect("a note");
         let got = db.query_text(
             "from n in notes select stamp(n.body)",
@@ -232,7 +232,7 @@ fn a_host_function_supplied_at_another_determinism_fails_open() {
 #[test]
 fn a_redefinition_past_the_text_byte_bound_is_refused_as_the_migration() {
     let mut sim = Sim::new(8, Config::default());
-    run(&mut sim, |rt| drop(opened(&rt, &[NOTES], deterministic())));
+    run(&mut sim, |rt| drop(app_db(&rt, &[NOTES], deterministic())));
     let long = format!("{REDEFINE}-- {}\n", "x".repeat(adtb::testing::TEXT_BYTES));
     run(&mut sim, |rt| {
         let got = open::open(
@@ -254,9 +254,9 @@ fn a_redefinition_past_the_text_byte_bound_is_refused_as_the_migration() {
 #[test]
 fn a_shipped_redefinition_lets_open_bind_the_new_version() {
     let mut sim = Sim::new(7, Config::default());
-    run(&mut sim, |rt| drop(opened(&rt, &[NOTES], deterministic())));
+    run(&mut sim, |rt| drop(app_db(&rt, &[NOTES], deterministic())));
     run(&mut sim, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[NOTES, REDEFINE],
             slugify("2.0", Determinism::Deterministic, &Arc::default()),
@@ -334,7 +334,7 @@ fn a_host_function_that_errs_panics_or_returns_another_shape_faults_its_statemen
     let mut completed = 0;
     for (what, fns) in bodies {
         once(8, |rt| {
-            let db = opened(&rt, &[NOTES], fns);
+            let db = app_db(&rt, &[NOTES], fns);
             write(&db, r#"insert notes { body: "a" }"#).expect("a note");
             let got = db.query_text(
                 "from n in notes select slugify(n.body)",
@@ -356,7 +356,7 @@ fn a_host_function_that_errs_panics_or_returns_another_shape_faults_its_statemen
 #[test]
 fn a_host_function_that_panics_on_an_engine_thread_faults_only_its_statement() {
     once(8, |rt| {
-        let db = opened(&rt, &[NOTES], failing(|_| panic_any("a provider panic")));
+        let db = app_db(&rt, &[NOTES], failing(|_| panic_any("a provider panic")));
         write(&db, r#"insert notes { body: "a" }"#).expect("a note");
         let on_engine = db.clone();
         let engine = rt.spawn("engine", move || {
@@ -389,17 +389,17 @@ fn is_violated(e: &Error) -> bool {
 fn an_index_whose_key_calls_a_host_function_is_built_and_kept() {
     let mut sim = Sim::new(9, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: "A B" }"#).expect("a note");
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES, SLUG_UNIQUE], deterministic());
+        let db = app_db(&rt, &[NOTES, SLUG_UNIQUE], deterministic());
         let got = write(&db, r#"insert notes { body: "a b" }"#).expect_err("the unique holds");
         assert!(is_violated(&got), "{got:?}");
         write(&db, r#"insert notes { body: "C D" }"#).expect("another slug");
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES, SLUG_UNIQUE], deterministic());
+        let db = app_db(&rt, &[NOTES, SLUG_UNIQUE], deterministic());
         let got = write(&db, r#"insert notes { body: "c d" }"#).expect_err("the unique holds");
         assert!(is_violated(&got), "{got:?}");
     });
@@ -409,7 +409,7 @@ fn an_index_whose_key_calls_a_host_function_is_built_and_kept() {
 fn an_index_build_over_rows_its_host_function_keys_alike_is_refused() {
     let mut sim = Sim::new(10, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: "A B" }"#).expect("a note");
         write(&db, r#"insert notes { body: "a b" }"#).expect("a note of the same slug");
     });
@@ -438,7 +438,7 @@ fn an_index_build_over_rows_its_host_function_keys_alike_is_refused() {
 fn a_migration_validates_a_constraint_reaching_a_host_function_over_existing_rows() {
     let mut sim = Sim::new(11, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: "Not A Slug" }"#).expect("a note");
     });
     run(&mut sim, |rt| {
@@ -461,12 +461,12 @@ fn a_migration_validates_a_constraint_reaching_a_host_function_over_existing_row
         }
     });
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, "delete n in notes").expect("the delete");
         write(&db, r#"insert notes { body: "a-slug" }"#).expect("a slugged note");
     });
     run(&mut sim, |rt| {
-        drop(opened(&rt, &[NOTES, SLUGGED], deterministic()));
+        drop(app_db(&rt, &[NOTES, SLUGGED], deterministic()));
     });
 }
 
@@ -474,7 +474,7 @@ fn a_migration_validates_a_constraint_reaching_a_host_function_over_existing_row
 fn a_staged_job_reaching_a_host_function_before_its_redefinition_fails_open() {
     let mut sim = Sim::new(12, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, r#"insert notes { body: "a-slug" }"#).expect("a note");
     });
     run(&mut sim, |rt| {
@@ -504,7 +504,7 @@ fn a_staged_job_reaching_a_host_function_before_its_redefinition_fails_open() {
         );
     });
     run(&mut sim, |rt| {
-        let db = opened(
+        let db = app_db(
             &rt,
             &[NOTES, REDEFINE, SLUGGED],
             slugify("2.0", Determinism::Deterministic, &Arc::default()),
@@ -531,7 +531,7 @@ fn stamping() -> HostFns {
 #[test]
 fn a_volatile_host_function_is_evaluated_once_per_call() {
     once(13, |rt| {
-        let db = opened(&rt, &[NOTES], stamping());
+        let db = app_db(&rt, &[NOTES], stamping());
         assert_eq!(
             vec!["True"],
             query(
@@ -561,7 +561,7 @@ define fn twice (t: Text) -> Bool = stamped(t) == stamped(t)
 #[test]
 fn two_call_sites_of_a_volatile_host_function_with_the_same_text_draw_apart() {
     once(15, |rt| {
-        let db = opened(&rt, &[NOTES, STAMPED], stamping());
+        let db = app_db(&rt, &[NOTES, STAMPED], stamping());
         write(&db, r#"insert notes { body: "n" }"#).expect("a note");
         let cases = [
             r#"from b in ["x", "y"] select stamp(b) == stamp(b)"#,
@@ -598,7 +598,7 @@ fn commit(db: &Database<SimRuntime>, text: &str) -> Position {
 #[test]
 fn a_host_function_bound_at_open_is_called_inside_an_at_block() {
     once(14, |rt| {
-        let db = opened(&rt, &[NOTES], deterministic());
+        let db = app_db(&rt, &[NOTES], deterministic());
         write(&db, "set setting RetentionWindow = { length: 1h }").expect("the window");
         let then = commit(&db, r#"insert notes { body: "A B" }"#);
         query(&db, "from n in notes select key n");

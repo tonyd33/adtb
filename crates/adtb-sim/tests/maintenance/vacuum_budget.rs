@@ -256,8 +256,7 @@ fn wide_sim(seed: u64, big: bool, retained: bool) -> Sim {
 
 /// Returns the database of [`wide_sim`]'s files.
 fn wide(rt: &SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt.clone(), "wide.adt", &Log::new([WIDE]), &wide_options())
-        .expect("the database opens")
+    open::open(rt, "wide.adt", &Log::new([WIDE]), &wide_options()).expect("the database opens")
 }
 
 /// Returns a database of `WIDE_ROWS` rows of `WIDE`, all but every third deleted, the first
@@ -300,8 +299,8 @@ fn expired(rt: &SimRuntime) -> Database<SimRuntime> {
         testing: Knobs::without_background_vacuum(),
         ..open::options(2)
     };
-    let db = Database::open_in(rt.clone(), "expired.adt", &Log::new([WIDE]), &options)
-        .expect("the database opens");
+    let db =
+        open::open(rt, "expired.adt", &Log::new([WIDE]), &options).expect("the database opens");
     api::results(&db, "set setting RetentionWindow = { length: 1s }");
     for k in 1..=1500 {
         let text = format!("insert items.A {{ a: {k}, id: items.key({k}), k: \"{k}\", t: \"x\" }}");
@@ -440,7 +439,7 @@ fn steps(ctors: usize, second: bool) -> u64 {
             pool_bytes: Some(256 * 1024),
             ..open::options(2)
         };
-        let db = Database::open_in(rt, "passes.adt", &Log::new([schema.as_str()]), &options)
+        let db = open::open(&rt, "passes.adt", &Log::new([schema.as_str()]), &options)
             .expect("the database opens");
         for from in (1..=600).step_by(100) {
             let text: String = (from..from + 100)

@@ -180,7 +180,7 @@ fn layout(files: Files) -> Layout {
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     let mut out = None;
     process::run(&mut sim, |rt| {
-        let (open, _) = world::open_own(&rt, 0, &world::options(), false);
+        let (open, _) = world::own_db(&rt, 0, &world::options(), false);
         let db = open.expect("the clean file opens");
         let t = db.testing();
         let index = t.index("app::users", "key id").expect("the key index");
@@ -237,7 +237,7 @@ fn read(files: Files, statements: &[String]) -> Seen {
     };
     let ran = catch_unwind(AssertUnwindSafe(|| {
         process::run(&mut sim, |rt| {
-            let (open, _) = world::open_own(&rt, 0, &world::options(), false);
+            let (open, _) = world::own_db(&rt, 0, &world::options(), false);
             let db = open.expect("the reshaped file opens");
             for text in statements {
                 let got = format!(

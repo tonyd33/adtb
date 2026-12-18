@@ -164,7 +164,7 @@ fn commit_log(files: Files) -> CommitLogPages {
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     let mut pages = None;
     process::run(&mut sim, |rt| {
-        let (open, _) = world::open_own(&rt, 0, &world::options(), false);
+        let (open, _) = world::own_db(&rt, 0, &world::options(), false);
         let db = open.expect("the clean file opens");
         pages = Some(db.testing().commit_log());
         db.close().expect("the clean file closes");
@@ -186,7 +186,7 @@ fn seen_twice(files: Files, write: bool) -> (Opened, Opened) {
         };
         let ran = catch_unwind(AssertUnwindSafe(|| {
             process::run(sim, |rt| {
-                let (open, _) = world::open_own(&rt, 0, &world::options(), false);
+                let (open, _) = world::own_db(&rt, 0, &world::options(), false);
                 match open {
                     Ok(db) => {
                         if write {

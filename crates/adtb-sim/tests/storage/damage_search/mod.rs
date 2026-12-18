@@ -356,7 +356,7 @@ fn never_reached(fault: Fault, kind: Kind) -> bool {
 
 /// Returns the rule a cell of `fault` and `kind` ends at the open by, `None` for a cell its
 /// consumers must reach.
-fn at_open(fault: Fault, kind: Kind) -> Option<&'static str> {
+fn at_open_rule(fault: Fault, kind: Kind) -> Option<&'static str> {
     AT_OPEN
         .iter()
         .find(|(f, k, _)| *f == fault && *k == kind)
@@ -819,7 +819,7 @@ fn search(fault: Fault, kinds: Vec<Kind>, tier: &Tier, concurrent: bool) -> Sear
     };
     let done = |kind: Kind, s: &Searched| {
         let counted = s.cases.get(&kind).copied().unwrap_or(0);
-        let open = at_open(fault, kind).is_some();
+        let open = at_open_rule(fault, kind).is_some();
         counted >= tier.per_kind
             && CONSUMERS.iter().all(|c| {
                 s.reached.get(&(kind, *c)).copied().unwrap_or(0) >= tier.per_cell
@@ -971,7 +971,7 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
     let cells = || s.kinds.iter().flat_map(|k| CONSUMERS.map(|c| (*k, c)));
     let reached = |cell: &(Kind, Consumer)| s.reached.get(cell).copied().unwrap_or(0);
     let missed: Vec<((Kind, Consumer), usize)> = cells()
-        .filter(|(k, c)| at_open(fault, *k).is_none() || *c == Consumer::Settle)
+        .filter(|(k, c)| at_open_rule(fault, *k).is_none() || *c == Consumer::Settle)
         .filter(|(k, c)| unreached(fault, *k, *c).is_none())
         .map(|cell| (cell, reached(&cell)))
         .filter(|(_, n)| *n < tier.per_cell)
@@ -990,7 +990,11 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
         came,
         "{fault:?}: cells listed as never reached were reached; drop their entries\n{text}"
     );
-    for k in s.kinds.iter().filter(|k| at_open(fault, **k).is_some()) {
+    for k in s
+        .kinds
+        .iter()
+        .filter(|k| at_open_rule(fault, **k).is_some())
+    {
         let cases = s.cases.get(k).copied().unwrap_or(0) + s.steered.get(k).copied().unwrap_or(0);
         let past: Vec<_> = CONSUMERS
             .iter()
@@ -1000,7 +1004,7 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
             (cases, Vec::<&Consumer>::new()),
             (s.failed_opens.get(k).copied().unwrap_or(0), past),
             "{fault:?} {k:?}: a case got past the open {}\n{text}",
-            at_open(fault, *k).unwrap_or_default()
+            at_open_rule(fault, *k).unwrap_or_default()
         );
     }
     assert!(

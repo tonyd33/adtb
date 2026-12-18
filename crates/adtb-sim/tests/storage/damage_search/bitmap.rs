@@ -26,7 +26,7 @@ fn statement(op: &Op, id: i64, v: u32) -> String {
 fn created(seed: u64) -> (Sim, Pid, Pid) {
     let mut sim = Sim::new(seed, Config::default());
     process::run(&mut sim, |rt| {
-        let db = world::open_own(&rt, 0, &world::options(), false)
+        let db = world::own_db(&rt, 0, &world::options(), false)
             .0
             .expect("create");
         let insert = Op::Insert(Rel::Users, (1..=8).collect());
@@ -63,7 +63,7 @@ struct Moved {
 /// checkpoint and recycle the log.
 fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
     let (at, unread) = process::run(sim, |rt| {
-        let db = world::open_own(&rt, 0, &world::options(), false)
+        let db = world::own_db(&rt, 0, &world::options(), false)
             .0
             .expect("open");
         let t = db.testing();

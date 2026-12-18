@@ -1,6 +1,7 @@
 //! File scans through a role session: `file_roots` confines them, the in-process API is not.
 
 use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::process::once;
 use adtb_testkit::scratch::Scratch;
 
@@ -95,26 +96,21 @@ pub(super) struct Server {
 impl Server {
     pub(super) fn new(rt: SimRuntime, base: &Path, roots: Vec<PathBuf>) -> Server {
         let gate = Arc::new(Gate::default());
-        let open = |log: &[&str]| {
+        let files_at = |log: &[&str]| {
             let opts = OpenOptions {
                 file_root: Some(base.to_path_buf()),
                 file_roots: roots.clone(),
                 ..gated(&rt, &gate)
             };
-            Database::open_in(
-                rt.clone(),
-                "files.adt",
-                &Log::new(log.iter().copied()),
-                &opts,
-            )
-            .expect("the database opens")
+            open::open(&rt, "files.adt", &Log::new(log.iter().copied()), &opts)
+                .expect("the database opens")
         };
-        let db = open(&[SCHEMA]);
+        let db = files_at(&[SCHEMA]);
         for role in ["ann", "web", "eve"] {
             db.role_authority().create_role(role).expect("the role");
         }
         db.close().expect("close");
-        let db = open(&[SCHEMA, GRANTS]);
+        let db = files_at(&[SCHEMA, GRANTS]);
         let authority = db.role_authority();
         let owner = authority.session("owner").expect("a session");
         authority

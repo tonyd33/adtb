@@ -10,7 +10,7 @@ use adtb_sim::SimRuntime;
 use adtb_simkit::open::options;
 use api::result;
 
-fn open_with(rt: SimRuntime, declarations: &str, field: &str) -> Database<SimRuntime> {
+fn principal_db(rt: SimRuntime, declarations: &str, field: &str) -> Database<SimRuntime> {
     let schema = format!(
         "module identity\nadd module identity\n{declarations}\nadd type Principal = EndUser {{ {field} }} | Service {{ name: Text }} | Anonymous\n"
     );
@@ -252,7 +252,7 @@ fn accepted_by_every_entry(db: &Database<SimRuntime>, field: Value) {
 #[test]
 fn an_out_of_range_asserted_integer_is_invalid_at_every_entry() {
     once(421, |rt| {
-        let db = open_with(rt, "", "level: I8");
+        let db = principal_db(rt, "", "level: I8");
         refused_by_every_entry(&db, Value::Int(256));
     });
 }
@@ -260,7 +260,7 @@ fn an_out_of_range_asserted_integer_is_invalid_at_every_entry() {
 #[test]
 fn a_nested_nullary_constructor_with_fields_is_an_invalid_assertion() {
     once(422, |rt| {
-        let db = open_with(rt, "", "ready: Bool");
+        let db = principal_db(rt, "", "ready: Bool");
         refused_by_every_entry(&db, Value::ctor(0, vec![Value::Int(7)]));
     });
 }
@@ -273,7 +273,7 @@ fn text_construction_normalizes_canonical_equivalents() {
 #[test]
 fn valid_integer_limits_and_anonymous_and_owner_controls_remain_accepted() {
     once(423, |rt| {
-        let db = open_with(rt, "", "level: I8");
+        let db = principal_db(rt, "", "level: I8");
         accepted_by_every_entry(&db, Value::Int(-128));
         accepted_by_every_entry(&db, Value::Int(127));
         let schema = db.schema();
@@ -297,7 +297,7 @@ fn valid_integer_limits_and_anonymous_and_owner_controls_remain_accepted() {
 #[test]
 fn service_assertion_denial_precedes_nested_field_validation() {
     once(424, |rt| {
-        let db = open_with(rt, "", "level: I8");
+        let db = principal_db(rt, "", "level: I8");
         let service = db
             .schema()
             .ty(db.schema().principal)
@@ -322,7 +322,7 @@ fn service_assertion_denial_precedes_nested_field_validation() {
 #[test]
 fn text_construction_canonicalizes_but_raw_noncanonical_assertions_are_refused() {
     once(425, |rt| {
-        let db = open_with(rt, "", "name: Text");
+        let db = principal_db(rt, "", "name: Text");
         accepted_by_every_entry(&db, Value::text("e\u{301}"));
         refused_by_every_entry(&db, Value::Text(std::sync::Arc::from("e\u{301}")));
     });
@@ -331,7 +331,7 @@ fn text_construction_canonicalizes_but_raw_noncanonical_assertions_are_refused()
 #[test]
 fn shared_headers_generic_fields_and_exact_arities_are_validated() {
     once(426, |rt| {
-        let db = open_with(
+        let db = principal_db(
             rt,
             "add type Envelope a { code: I16 } = Wrap { value: Option a }",
             "payload: Envelope I8",
@@ -352,7 +352,7 @@ fn shared_headers_generic_fields_and_exact_arities_are_validated() {
 fn newtype_predicates_remain_write_only_while_representations_are_checked() {
     once(427, |rt| {
         let declarations = "add type Positive = new I8 where self > 0\nadd type Item = { id: Key items, number: Positive }\nadd relation items : Item key id generate sequence";
-        let db = open_with(rt, declarations, "number: Positive");
+        let db = principal_db(rt, declarations, "number: Positive");
         accepted_by_every_entry(&db, Value::Int(-1));
         refused_by_every_entry(&db, Value::Int(128));
         let violated = Error::Rejected {
@@ -402,7 +402,7 @@ fn newtype_predicates_remain_write_only_while_representations_are_checked() {
 fn key_shape_validation_does_not_authorize_or_require_a_target_row() {
     once(428, |rt| {
         let declarations = "add type Member = { id: Key members, name: Text }\nadd relation members : Member key id generate sequence";
-        let db = open_with(rt, declarations, "member: Key members");
+        let db = principal_db(rt, declarations, "member: Key members");
         accepted_by_every_entry(&db, Value::Int(999));
         refused_by_every_entry(&db, Value::text("999"));
     });
@@ -411,13 +411,13 @@ fn key_shape_validation_does_not_authorize_or_require_a_target_row() {
 #[test]
 fn spans_require_valid_ordered_endpoints_and_dates_keep_their_range() {
     once(429, |rt| {
-        let db = open_with(rt, "", "during: Span I8");
+        let db = principal_db(rt, "", "during: Span I8");
         accepted_by_every_entry(&db, Value::ctor(0, vec![Value::Int(-1), Value::Int(1)]));
         refused_by_every_entry(&db, Value::ctor(0, vec![Value::Int(2), Value::Int(1)]));
         refused_by_every_entry(&db, Value::ctor(0, vec![Value::Int(-129), Value::Int(1)]));
     });
     once(430, |rt| {
-        let db = open_with(rt, "", "at: Date");
+        let db = principal_db(rt, "", "at: Date");
         accepted_by_every_entry(&db, Value::Date(0));
         refused_by_every_entry(&db, Value::Date(i32::MAX));
     });

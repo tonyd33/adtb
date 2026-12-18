@@ -385,9 +385,10 @@ const REINDEX_RUNS: usize = 20;
 
 /// Run every form of reindex beside three writers and a verifier, each until a writer's commit
 /// lands while it runs, and check every row reads back as the writers left it.
+#[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-fn stress(name: &str) {
-    let (_dir, p) = path(name);
+fn stress_writers_and_verify() {
+    let (_dir, p) = path("stress_verify");
     let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let bad = Arc::new(Mutex::new(Vec::new()));
@@ -491,9 +492,7 @@ fn stress(name: &str) {
     db.close().unwrap();
 }
 
-fn write_skew(name: &str, rounds: usize, reindex: bool) -> usize {
-    let (_dir, p) = path(name);
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+fn write_skew(db: Database, name: &str, rounds: usize, reindex: bool) -> usize {
     run(&db, "insert shifts { id: shifts.key(1), duty: 1 }").unwrap();
     run(&db, "insert shifts { id: shifts.key(2), duty: 1 }").unwrap();
     for i in 3..40 {
@@ -586,9 +585,7 @@ fn write_skew(name: &str, rounds: usize, reindex: bool) -> usize {
     broken
 }
 
-fn phantom(name: &str, rounds: i64, reindex: bool) -> usize {
-    let (_dir, p) = path(name);
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+fn phantom(db: Database, rounds: i64, reindex: bool) -> usize {
     for i in 1..40 {
         run(
             &db,
@@ -662,26 +659,21 @@ fn phantom(name: &str, rounds: i64, reindex: bool) -> usize {
 }
 
 #[test]
-fn stress_writers_and_verify() {
-    stress("stress_verify");
-}
-
-#[test]
 fn write_skew_through_a_reindexing_index() {
+    let (_dir, p) = path("skew");
+    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
     assert_eq!(
         0,
-        write_skew("skew", 12, true),
+        write_skew(db, "skew", 12, true),
         "rounds where both sides left duty"
     );
 }
 
 #[test]
 fn phantom_through_a_reindexing_index() {
-    assert_eq!(
-        0,
-        phantom("phantom", 12, true),
-        "rounds where both sides inserted"
-    );
+    let (_dir, p) = path("phantom");
+    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    assert_eq!(0, phantom(db, 12, true), "rounds where both sides inserted");
 }
 
 fn past_gate_rounds(db: &Database, rounds: u32) {
@@ -904,8 +896,8 @@ add type G = { id: Key gs, v: I64 }
 add relation gs : G key id generate sequence
 ";
 
-fn seq_open(rt: SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt, "s.adt", &Log::new([SEQ]), &open::options(2)).unwrap()
+fn seq_db(rt: SimRuntime) -> Database<SimRuntime> {
+    open::open(&rt, "s.adt", &Log::new([SEQ]), &open::options(2)).unwrap()
 }
 
 fn wait_jobs(rt: &SimRuntime, db: &Database<SimRuntime>) {
@@ -918,7 +910,7 @@ fn wait_jobs(rt: &SimRuntime, db: &Database<SimRuntime>) {
 type Times = Arc<Mutex<Vec<(Reindex, adtb::runtime::Instant)>>>;
 
 fn seq_body(rt: &SimRuntime, times: Option<Times>) {
-    let db = seq_open(rt.clone());
+    let db = seq_db(rt.clone());
     for i in 1..=40 {
         api::results(&db, &format!("insert ps {{ k: {i}, v: {i} }}"));
     }
@@ -955,7 +947,7 @@ fn a_crash_at_the_swap_after_a_sequence_is_used_leaves_a_clean_file() {
     sim.crash_at(at);
     assert_eq!(Outcome::Crashed, sim.run(|rt| seq_body(&rt, None)));
     process::run(&mut sim, |rt| {
-        let db = seq_open(rt);
+        let db = seq_db(rt);
         assert_eq!(
             Vec::<String>::new(),
             api::printed(db.testing().verify_holding().unwrap())
@@ -965,7 +957,7 @@ fn a_crash_at_the_swap_after_a_sequence_is_used_leaves_a_clean_file() {
 }
 
 fn crash_job_body(rt: &SimRuntime, times: Option<Arc<Mutex<Vec<adtb::runtime::Instant>>>>) {
-    let db = seq_open(rt.clone());
+    let db = seq_db(rt.clone());
     for i in 1..=100 {
         api::results(&db, &format!("insert ps {{ k: {i}, v: {i} }}"));
     }
@@ -1002,7 +994,7 @@ fn a_crash_anywhere_in_the_job_leaves_a_clean_file() {
             "point {i}"
         );
         process::run(&mut sim, move |rt| {
-            let db = seq_open(rt);
+            let db = seq_db(rt);
             assert_eq!(
                 Vec::<String>::new(),
                 api::printed(db.testing().verify_holding().unwrap()),

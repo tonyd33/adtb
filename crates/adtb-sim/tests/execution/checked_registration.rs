@@ -42,7 +42,7 @@ query emails () -> Set Text = from c in customers select c.email
 
 const ROLES: [&str; 4] = ["web", "ops", "app", "idle"];
 
-fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
+fn shop_at(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
     open::open(
         rt,
         "shop.adt",
@@ -58,12 +58,12 @@ fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
 /// Returns the database at the shop schema with every role of `ROLES` and the grants of
 /// `GRANTS`.
 fn shop(rt: &SimRuntime) -> Database<SimRuntime> {
-    let db = opened(rt, &[SHOP]);
+    let db = shop_at(rt, &[SHOP]);
     for role in ROLES {
         db.role_authority().create_role(role).expect("the role");
     }
     db.close().expect("close");
-    opened(rt, &[SHOP, GRANTS])
+    shop_at(rt, &[SHOP, GRANTS])
 }
 
 static SHOP_FILES: OnceLock<BTreeMap<String, Vec<u8>>> = OnceLock::new();
@@ -192,7 +192,7 @@ fn a_name_taken_by_other_content_is_refused() {
 fn a_header_an_open_recorded_and_failed_claims_nothing() {
     let mut sim = Sim::new(305, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[SHOP]);
+        let db = shop_at(&rt, &[SHOP]);
         for role in ROLES {
             db.role_authority().create_role(role).expect("the role");
         }
@@ -221,12 +221,12 @@ fn a_header_an_open_recorded_and_failed_claims_nothing() {
             },
             "1:22: bundle shop-1.0 pins version 2, which the log does not hold: it is at version 1",
         );
-        let db = opened(&rt, &[SHOP, GRANTS]);
+        let db = shop_at(&rt, &[SHOP, GRANTS]);
         assert_eq!(Some(&"owner".to_owned()), owners(&db).get("shop-1.0"));
         register(&db, "web", &early).expect("web claims the failed header");
         assert_eq!(Some(&"web".to_owned()), owners(&db).get("shop-1.0"));
         db.close().expect("close");
-        let db = opened(&rt, &[SHOP, GRANTS]);
+        let db = shop_at(&rt, &[SHOP, GRANTS]);
         assert_eq!(
             "family shop is owned by role web",
             denied(register(
@@ -318,7 +318,7 @@ fn a_crash_at_every_flush_of_a_registration_keeps_all_of_it_or_none() {
         let files = recording.images(at, 1, at_seed).swap_remove(0);
         let mut sim = Sim::with_files(at_seed, Config::default(), files);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[SHOP, GRANTS]);
+            let db = shop_at(&rt, &[SHOP, GRANTS]);
             let ops = register(&db, "ops", &bundle("shop-1.1", &[SHOP, GRANTS], NAMES));
             match owners(&db).get("shop-1.0") {
                 Some(owner) => {
@@ -389,7 +389,7 @@ fn calling<'a>(body: &'a str, f: &str) -> &'a str {
 /// limits when it registers in `sim` and when an open registers it.
 fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str, why: &str) {
     run(&mut sim, |rt| {
-        let db = opened(&rt, pins);
+        let db = shop_at(&rt, pins);
         let reg = bundle(
             "deep-1.0",
             pins,
@@ -433,7 +433,7 @@ fn a_query_and_a_migration_past_their_spend_are_refused_naming_the_pass() {
     let mut sim = shop_sim(390);
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
-        let db = opened(&rt, pins);
+        let db = shop_at(&rt, pins);
         let past = register(&db, "web", &bundle("big-1.0", pins, &query(2048)));
         let past = past.map_err(|e| format!("{e:?}"));
         let detail = format!("query `big`: {SPENT_CHECKING}");
@@ -494,7 +494,7 @@ fn chain_sim(seed: u64) -> Sim {
     let files = CHAIN_FILES.get_or_init(|| {
         let mut sim = shop_sim(0);
         run(&mut sim, |rt| {
-            opened(&rt, &[SHOP, GRANTS, CHAIN_FNS.as_str()])
+            shop_at(&rt, &[SHOP, GRANTS, CHAIN_FNS.as_str()])
                 .close()
                 .expect("close");
         });
@@ -513,7 +513,7 @@ fn a_function_too_deep_to_run_is_refused_at_its_definition() {
     let mut sim = shop_sim(380);
     run(&mut sim, |rt| {
         let fns = deepening_fns(42);
-        opened(&rt, &[SHOP, GRANTS, fns.as_str()])
+        shop_at(&rt, &[SHOP, GRANTS, fns.as_str()])
             .close()
             .expect("the deepest that is defined");
     });
@@ -547,7 +547,7 @@ fn an_imported_function_past_the_run_bound_is_refused() {
     run(&mut sim, |rt| {
         let fns = past_chain(31);
         let pins = &[SHOP, GRANTS, CHAIN_FNS.as_str(), fns.as_str()];
-        let db = opened(&rt, pins);
+        let db = shop_at(&rt, pins);
         let body = "import shop\nimport fn d31\n";
         register(&db, "owner", &bundle("deep-1.0", pins, body)).expect("the deepest that runs");
     });
@@ -654,7 +654,7 @@ fn a_registered_transaction_of_a_thousand_inserts_registers_and_runs() {
     let mut sim = shop_sim(387);
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
-        let db = opened(&rt, pins);
+        let db = shop_at(&rt, pins);
         register(&db, "owner", &bundle("many-1.0", pins, &body)).expect("it registers");
         let served = db.registered("many-1.0").expect("it is served");
         let called = served.call(1, &[], &CallOptions::default());
@@ -679,7 +679,7 @@ fn a_tall_function_chain_is_defined_up_to_its_limit() {
         }
         fns
     };
-    let opens = |seed: u64, fns: String| {
+    let with_fns = |seed: u64, fns: String| {
         let mut sim = shop_sim(seed);
         run(&mut sim, |rt| {
             open::open(
@@ -694,10 +694,10 @@ fn a_tall_function_chain_is_defined_up_to_its_limit() {
             .map(drop)
         })
     };
-    opens(388, chain(31)).expect("the tallest chain");
+    with_fns(388, chain(31)).expect("the tallest chain");
     let refused = format!(
         "Err(MigrationRefused {{ version: 3, reason: {} }})",
         migration_past_limits("define fn d32 (x: I64) -> I64 = d31(x) + 1 + 1 + 1")
     );
-    assert_eq!(refused, format!("{:?}", opens(389, chain(32))));
+    assert_eq!(refused, format!("{:?}", with_fns(389, chain(32))));
 }

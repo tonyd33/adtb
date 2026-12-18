@@ -283,7 +283,7 @@ fn seeded_files(workload: Workload) -> Files {
             create: open::options(2).create,
             ..no_create(workload)
         };
-        let db = Database::open_in(rt, FILE, &old_log(), &opts).expect("the fixture opens");
+        let db = open::open(&rt, FILE, &old_log(), &opts).expect("the fixture opens");
         query(&db, SEED_TEXT).expect("the seed commits");
         if workload.maintenance != Maintenance::Migrate {
             let body = "f".repeat(FILLER_BYTES);
@@ -361,7 +361,7 @@ fn maintain(
         Maintenance::Migrate => {
             db.close().map_err(|e| failed("close", e))?;
             enter_step(rt, ledger);
-            return Database::open_in(rt.clone(), FILE, &new_log(), &no_create(workload))
+            return open::open(rt, FILE, &new_log(), &no_create(workload))
                 .map_err(|e| failed("migrate", e));
         }
     }
@@ -395,7 +395,7 @@ fn run_workload(
             ledger.acked_at.push(numbered(rt));
         }
     };
-    let db = Database::open_in(rt.clone(), FILE, &old_log(), &no_create(workload))
+    let db = open::open(rt, FILE, &old_log(), &no_create(workload))
         .expect("the workload opens before the search arms");
     commit(&db, workload.change, || mark(true)).expect("the change commits before the search arms");
     mark(false);
@@ -420,14 +420,14 @@ fn plain_open_cost(workload: Workload, files: &Files) -> (usize, usize) {
     let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
     sim.record();
     process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt.clone(), FILE, &old_log(), &no_create(workload))
-            .expect("the control opens");
+        let db =
+            open::open(&rt, FILE, &old_log(), &no_create(workload)).expect("the control opens");
         commit(&db, workload.change, || {}).expect("the control commits");
         db.close().expect("the control closes");
         rt.arm(writes_and_forces());
         let before = rt.recorded();
-        let db = Database::open_in(rt.clone(), FILE, &old_log(), &no_create(workload))
-            .expect("the control reopens");
+        let db =
+            open::open(&rt, FILE, &old_log(), &no_create(workload)).expect("the control reopens");
         let cost = (rt.disarm() as usize, rt.recorded() - before);
         db.close().expect("the control closes");
         cost
@@ -564,7 +564,7 @@ fn assert_recovered(
     );
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt.clone(), FILE, &old_log(), &no_create(workload))
+        let db = open::open(&rt, FILE, &old_log(), &no_create(workload))
             .unwrap_or_else(|e| panic!("{label}: reopen: {e:?}"));
         settle(&db, &rt, label).unwrap_or_else(|e| panic!("{label}: jobs: {e:?}"));
         let migrated = assert_migration_whole(&db, label);
@@ -582,7 +582,7 @@ fn assert_recovered(
         db.close()
             .unwrap_or_else(|e| panic!("{label}: close: {e:?}"));
         if workload.migrates() && !migrated {
-            let db = Database::open_in(rt, FILE, &new_log(), &no_create(workload))
+            let db = open::open(&rt, FILE, &new_log(), &no_create(workload))
                 .unwrap_or_else(|e| panic!("{label}: retry the migration: {e:?}"));
             assert!(
                 assert_migration_whole(&db, label),
@@ -1150,8 +1150,7 @@ fn rot_fixture() -> (Files, Owners, Vec<RotObject>) {
     let files = seeded_files(REINDEX);
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     let (heaps, indexes, objects) = process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX))
-            .expect("the fixture opens");
+        let db = open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)).expect("the fixture opens");
         commit(&db, CHANGE_TEXT, || {}).expect("the change commits");
         commit(&db, LAST_TEXT, || {}).expect("the last commit commits");
         let small = (0..SMALL_DOCS).map(|i| {
@@ -1322,8 +1321,11 @@ fn rot_verify<R: Runtime>(db: &Database<R>, seen: &mut Seen) -> Result<(), Strin
 }
 
 /// Open the file, or return `None` for a refusal naming damage.
-fn rot_open(rt: SimRuntime, seen: &mut Seen) -> Result<Option<Database<SimRuntime>>, String> {
-    match Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX)) {
+fn rot_db_if_admitted(
+    rt: SimRuntime,
+    seen: &mut Seen,
+) -> Result<Option<Database<SimRuntime>>, String> {
+    match open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)) {
         Ok(db) => Ok(Some(db)),
         Err(OpenError::Corrupt { detail }) => {
             seen.open_refusal = Some(detail);
@@ -1358,7 +1360,7 @@ fn rot_case(image: Files) -> Result<Seen, String> {
     let mut seen = Seen::default();
     let mut sim = Sim::with_files(SEED, Config::default(), image);
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let Some(db) = rot_open(rt, &mut seen)? else {
+        let Some(db) = rot_db_if_admitted(rt, &mut seen)? else {
             return Ok(());
         };
         seen.opened = true;
@@ -1370,7 +1372,7 @@ fn rot_case(image: Files) -> Result<Seen, String> {
     })??;
     let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let Some(db) = rot_open(rt, &mut seen)? else {
+        let Some(db) = rot_db_if_admitted(rt, &mut seen)? else {
             return Ok(());
         };
         rot_read_all(&db, seen.acknowledged, &mut seen)?;
@@ -1556,8 +1558,8 @@ fn read_rows<R: Runtime>(db: &Database<R>, added: bool, tally: &mut Tally) -> Re
 }
 
 /// Open the file, an open refusal being a defect.
-fn rot_opened(rt: SimRuntime, seen: &mut Seen) -> Result<Database<SimRuntime>, String> {
-    let db = rot_open(rt, seen)?;
+fn rot_db(rt: SimRuntime, seen: &mut Seen) -> Result<Database<SimRuntime>, String> {
+    let db = rot_db_if_admitted(rt, seen)?;
     db.ok_or_else(|| format!("open refused: {:?}", seen.open_refusal))
 }
 
@@ -1571,7 +1573,7 @@ fn rot_commit(image: Files) -> Result<Tally, String> {
     let (mut seen, mut tally) = (Seen::default(), Tally::default());
     let mut sim = Sim::with_files(SEED, Config::default(), image);
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let db = rot_opened(rt, &mut seen)?;
+        let db = rot_db(rt, &mut seen)?;
         rot_insert(&db, &mut seen)?;
         read_rows(&db, seen.acknowledged, &mut tally)?;
         rot_close(db)
@@ -1580,7 +1582,7 @@ fn rot_commit(image: Files) -> Result<Tally, String> {
     tally.refused = usize::from(!seen.acknowledged);
     let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let db = rot_opened(rt, &mut seen)?;
+        let db = rot_db(rt, &mut seen)?;
         read_rows(&db, seen.acknowledged, &mut tally)?;
         rot_close(db)
     })??;
@@ -1596,7 +1598,7 @@ fn rot_cross(image: Files, object: &RotObject, crossing: &Crossing, commit_after
     let (mut seen, mut tally) = (Seen::default(), Tally::default());
     let mut sim = Sim::with_files(SEED, Config::default(), image);
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let db = rot_opened(rt, &mut seen)?;
+        let db = rot_db(rt, &mut seen)?;
         check_plan(&db, &crossing.text, &crossing.plan)?;
         if !marks(&db).is_empty() {
             return Err(format!("marked before the read: {:?}", marks(&db)));
@@ -1622,7 +1624,7 @@ fn rot_cross(image: Files, object: &RotObject, crossing: &Crossing, commit_after
     if seen.acknowledged {
         let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
         finished_run(&mut sim, |rt| -> Result<(), String> {
-            let db = rot_opened(rt, &mut seen)?;
+            let db = rot_db(rt, &mut seen)?;
             read_rows(&db, true, &mut tally)?;
             rot_close(db)
         })??;
@@ -1980,7 +1982,7 @@ fn rows_write_refused(
     let (mut seen, mut tally) = (Seen::default(), Tally::default());
     let mut sim = Sim::with_files(SEED, Config::default(), image);
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let db = rot_opened(rt, &mut seen)?;
+        let db = rot_db(rt, &mut seen)?;
         match commit(&db, text, || {}) {
             Ok(()) => return Err("acknowledged".into()),
             Err(e) => {
@@ -1997,7 +1999,7 @@ fn rows_write_refused(
     })??;
     let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
     finished_run(&mut sim, |rt| -> Result<(), String> {
-        let db = rot_opened(rt, &mut seen)?;
+        let db = rot_db(rt, &mut seen)?;
         if read_back {
             read_rows(&db, false, &mut tally)?;
         }
@@ -2103,8 +2105,7 @@ fn scrub_fixture() -> (Files, Owners, Vec<RotObject>) {
     let (files, owners, objects) = rot_fixture();
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX))
-            .expect("the fixture opens");
+        let db = open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)).expect("the fixture opens");
         query(&db, SCRUB_SETTINGS).expect("the settings");
         db.testing()
             .plant(Plant::Orphan {
@@ -2218,7 +2219,7 @@ fn scrubbed<T>(
             testing: Knobs::without_background_vacuum(),
             ..no_create(REINDEX)
         };
-        let db = match Database::open_in(rt.clone(), FILE, &rot_log(), &options) {
+        let db = match open::open(&rt, FILE, &rot_log(), &options) {
             Ok(db) => db,
             Err(OpenError::Corrupt { .. }) => return Ok(None),
             Err(e) => return Err(format!("open: {e:?}")),
@@ -2269,7 +2270,7 @@ fn scrubbed<T>(
     })??;
     let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
     let reopened = finished_run(&mut sim, |rt| {
-        match Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX)) {
+        match open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)) {
             Ok(db) => rot_close(db),
             Err(_) if got.is_none() => Ok(()),
             Err(e) => Err(format!("reopen: {e:?}")),
@@ -2381,8 +2382,7 @@ fn crashed(image: Files, crash: Instant) -> Result<Files, String> {
     let mut sim = Sim::with_files(SEED, Config::default(), image);
     sim.crash_at(crash);
     let outcome = sim.run(|rt| {
-        let _db = Database::open_in(rt.clone(), FILE, &rot_log(), &no_create(REINDEX))
-            .expect("the image opens");
+        let _db = open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)).expect("the image opens");
         let _watch = watch(&rt, 0, 0, &[]);
         loop {
             common::sleep(&rt, &mut rt.io(), Duration::from_secs(60));

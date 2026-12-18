@@ -70,7 +70,7 @@ fn dumped() -> Files {
     let made = || {
         let mut sim = Sim::new(1, Config::default());
         process::run(&mut sim, |rt| {
-            let db = Database::open_in(rt, FILE, &log(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &log(), &open::options(2)).unwrap();
             run(&db, ROWS).unwrap();
             run(&db, &format!("dump to \"{DUMP}\"")).unwrap();
             db.close().unwrap();
@@ -120,7 +120,7 @@ fn schema() -> &'static Schema {
     SCHEMA.get_or_init(|| {
         let mut sim = Sim::new(4, Config::default());
         process::run(&mut sim, |rt| {
-            let db = Database::open_in(rt, FILE, &log(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &log(), &open::options(2)).unwrap();
             let schema = Schema::clone(&db.schema());
             db.close().unwrap();
             schema
@@ -156,14 +156,14 @@ fn refused(files: &Files) -> RejectReason {
     });
     assert_eq!(files, &sim.files(), "the refused restore wrote");
     process::run(&mut sim, |rt| {
-        let open = |name: &str| {
-            let got = Database::open_in(rt.clone(), name, &log(), &no_create()).map(drop);
+        let outcome = |name: &str| {
+            let got = open::open(&rt, name, &log(), &no_create()).map(drop);
             got.map_err(|e| format!("{e:?}").replace(name, "PATH"))
         };
-        let Err(never) = open("never.adt") else {
+        let Err(never) = outcome("never.adt") else {
             panic!("a path that never held a database opens");
         };
-        assert_eq!(Err(never), open(COPY));
+        assert_eq!(Err(never), outcome(COPY));
     });
     reason
 }

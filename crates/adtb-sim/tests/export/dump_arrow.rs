@@ -89,7 +89,7 @@ fn relation(schema: &Schema, name: &str) -> RelId {
 fn dumped() -> (Files, Schema) {
     let mut sim = Sim::new(1, Config::default());
     let schema = process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, FILE, &Log::new(vec![APP.to_owned()]), &options()).unwrap();
+        let db = open::open(&rt, FILE, &Log::new(vec![APP.to_owned()]), &options()).unwrap();
         let schema = Schema::clone(&db.schema());
         for doc in ROWS {
             let doc = read_document::<Value>(&schema, doc).unwrap();
@@ -164,8 +164,8 @@ fn restore(files: &Files, from: &str) -> Result<Vec<Pair>, Error> {
             &no_create(),
         )?;
         let log = Log::new(vec![APP.to_owned()]);
-        let src = Database::open_in(rt.clone(), FILE, &log, &no_create()).unwrap();
-        let copy = Database::open_in(rt, COPY, &log, &no_create()).unwrap();
+        let src = open::open(&rt, FILE, &log, &no_create()).unwrap();
+        let copy = open::open(&rt, COPY, &log, &no_create()).unwrap();
         let out = ["items", "refs", "odds"]
             .iter()
             .map(|r| (printed(&src, r), printed(&copy, r)))

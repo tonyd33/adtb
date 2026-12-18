@@ -50,8 +50,8 @@ const PHASES: [Reindex; 5] = [
     Reindex::Reclaim,
 ];
 
-fn open_app(rt: SimRuntime) -> Database<SimRuntime> {
-    Database::open_in(rt, FILE, &Log::new([APP]), &open::options(2)).expect("the database opens")
+fn app_db(rt: SimRuntime) -> Database<SimRuntime> {
+    open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).expect("the database opens")
 }
 
 fn user_text(i: u32) -> String {
@@ -138,7 +138,7 @@ fn assert_every_row_found(db: &Database<SimRuntime>, users: impl Iterator<Item =
 #[test]
 fn the_result_names_the_job_and_the_row_shows_its_phase_while_it_runs() {
     process::once(1, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 3);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (shown, reader) = (seen.clone(), db.clone());
@@ -176,7 +176,7 @@ fn a_panic_in_each_phase_of_the_job_ends_the_run_and_the_next_open_keeps_every_r
         let during = Arc::new(Mutex::new(None));
         let run = catch_unwind(AssertUnwindSafe(|| {
             sim.run(|rt| {
-                let db = open_app(rt.clone());
+                let db = app_db(rt.clone());
                 seed_rows(&db, 3);
                 let (hooked, seen) = (db.clone(), during.clone());
                 steps::on_reindex(&db, move |p| {
@@ -205,7 +205,7 @@ fn a_panic_in_each_phase_of_the_job_ends_the_run_and_the_next_open_keeps_every_r
             "{phase:?}: the root during the phase"
         );
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             assert_every_row_found(&db, 1..=3, &format!("{phase:?}"));
             assert_eq!(Vec::<String>::new(), verified(&db), "{phase:?}");
             assert_eq!(Vec::<String>::new(), findings(&db), "{phase:?}");
@@ -219,7 +219,7 @@ fn a_panic_in_each_phase_of_the_job_ends_the_run_and_the_next_open_keeps_every_r
 fn a_rebuild_under_writers_loses_no_row() {
     for seed in seeds::sweep(0..1) {
         process::once(seed, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             seed_rows(&db, 80);
             let stop = Arc::new(AtomicBool::new(false));
             let (writer, stopping) = (db.clone(), stop.clone());
@@ -248,7 +248,7 @@ fn a_rebuild_under_writers_loses_no_row() {
 #[test]
 fn a_write_keeps_its_uniqueness_check_across_a_rebuild() {
     process::once(4, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let refused = Arc::new(Mutex::new(Vec::new()));
         let (writer, out) = (db.clone(), refused.clone());
@@ -287,7 +287,7 @@ fn phase_times(seed: u64) -> Vec<(Reindex, adtb::runtime::Instant)> {
 }
 
 fn crash_body(rt: &SimRuntime) -> Database<SimRuntime> {
-    let db = open_app(rt.clone());
+    let db = app_db(rt.clone());
     seed_rows(&db, 40);
     steps::on_reindex(&db, |_| {});
     db
@@ -315,7 +315,7 @@ fn a_crash_at_each_stage_keeps_an_index_that_finds_every_row_and_leaks_nothing()
             });
             assert_eq!(Outcome::Crashed, ran, "seed {seed} phase {phase:?}");
             process::run(&mut sim, |rt| {
-                let db = open_app(rt);
+                let db = app_db(rt);
                 assert_every_row_found(&db, 1..=40, &format!("seed {seed} phase {phase:?}"));
                 assert_eq!(
                     Vec::<String>::new(),
@@ -332,7 +332,7 @@ fn a_crash_at_each_stage_keeps_an_index_that_finds_every_row_and_leaks_nothing()
 fn with_damaged_user_index(seed: u64, top: bool) -> Sim {
     let mut sim = Sim::new(seed, Config::default());
     let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_rows(&db, 300);
         let pages = user_index_pages(&db);
         assert!(pages.len() > 1, "{pages:?}");
@@ -375,7 +375,7 @@ fn a_quarantined_index_is_restored_whichever_page_is_damaged() {
     for (seed, top) in [(5, false), (6, true)] {
         let mut sim = with_damaged_user_index(seed, top);
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             quarantine_user_index(&db);
             api::results(&db, USER_REINDEX);
             wait_for_jobs(&rt, &db);
@@ -386,7 +386,7 @@ fn a_quarantined_index_is_restored_whichever_page_is_damaged() {
             db.close().unwrap();
         });
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             assert_eq!(BTreeSet::new(), marks(&db), "the release survives restart");
             assert_every_row_found(&db, 1..=2, "after restart");
             both_examples_run(&db, 9001);
@@ -402,7 +402,7 @@ fn restore_damaged_root(
     rt: &SimRuntime,
     report: Option<Arc<Mutex<Option<adtb::runtime::Instant>>>>,
 ) {
-    let db = open_app(rt.clone());
+    let db = app_db(rt.clone());
     seed_rows(&db, 5);
     let root = user_index_pages(&db)[0];
     db.testing()
@@ -444,7 +444,7 @@ fn a_crash_after_overwriting_a_damaged_root_replays_its_image() {
         sim.run(|rt| restore_damaged_root(&rt, Some(Arc::new(Mutex::new(None)))))
     );
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         assert_eq!(BTreeSet::new(), marks(&db));
         assert_every_row_found(&db, 1..=5, "after the crash");
         assert_eq!(Vec::<String>::new(), verified(&db));
@@ -455,7 +455,7 @@ fn a_crash_after_overwriting_a_damaged_root_replays_its_image() {
 #[test]
 fn the_mark_of_a_verify_finding_is_released_by_a_rebuild() {
     process::once(7, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 10);
         let t = db.testing();
         let index = t.index("app::identities", USER_INDEX).unwrap();
@@ -484,7 +484,7 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
     let seen = times.clone();
     let mut sim = Sim::with_files(8, Config::default(), files.clone());
     process::run(&mut sim, move |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         quarantine_user_index(&db);
         let clock = rt.clone();
         steps::on_reindex(&db, move |phase| {
@@ -504,7 +504,7 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
         let mut sim = Sim::with_files(8, Config::default(), files.clone());
         sim.crash_at(at);
         let ran = sim.run(|rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             quarantine_user_index(&db);
             steps::on_reindex(&db, |_| {});
             api::results(&db, USER_REINDEX);
@@ -513,7 +513,7 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
         });
         assert_eq!(Outcome::Crashed, ran, "phase {phase:?}");
         process::run(&mut sim, |rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             if marks(&db).is_empty() {
                 assert!(
                     [Reindex::Sweep, Reindex::Reclaim].contains(&phase),
@@ -530,7 +530,7 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
             db.close().unwrap();
         });
         process::run(&mut sim, |rt| {
-            let db = open_app(rt);
+            let db = app_db(rt);
             assert_eq!(BTreeSet::new(), marks(&db), "{phase:?}");
             assert_eq!(Vec::<String>::new(), verified(&db), "{phase:?}");
             db.close().unwrap();
@@ -541,7 +541,7 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
 #[test]
 fn a_page_of_the_old_index_damaged_during_the_build_does_not_stop_it() {
     process::once(9, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 300);
         let page = *user_index_pages(&db).last().unwrap();
         let hit = db.clone();
@@ -579,7 +579,7 @@ fn raw_duplicate(db: &Database<SimRuntime>, gid: &str) {
 #[test]
 fn a_unique_duplicate_fails_the_rebuild_keeping_the_old_index_mark_and_no_new_page() {
     process::once(10, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         raw_duplicate(&db, "g1");
         let t = db.testing();
@@ -613,7 +613,7 @@ fn a_unique_duplicate_fails_the_rebuild_keeping_the_old_index_mark_and_no_new_pa
 #[test]
 fn a_deleted_row_and_a_new_one_of_one_key_are_no_duplicate() {
     process::once(11, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 3);
         api::results(
             &db,
@@ -636,7 +636,7 @@ fn a_deleted_row_and_a_new_one_of_one_key_are_no_duplicate() {
 /// 500 the key index then finds.
 fn rebuilt_past_its_grant(spill: Option<usize>) -> (Vec<String>, Vec<String>) {
     process::once(13, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         api::results(
             &db,
             r#"insert users from (
@@ -653,8 +653,7 @@ fn rebuilt_past_its_grant(spill: Option<usize>) -> (Vec<String>, Vec<String>) {
             testing: adtb::testing::Knobs::default().with_spill_bytes(spill),
             ..open::options(2)
         };
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &options)
-            .expect("the database opens");
+        let db = open::open(&rt, FILE, &Log::new([APP]), &options).expect("the database opens");
         api::results(&db, "reindex users");
         while !api::query(&db, "from j in sys::jobs select j.id").is_empty() {
             for _ in 0..256 {
@@ -693,7 +692,7 @@ fn a_rebuild_past_its_memory_grant_spills_its_entries_and_is_refused_with_no_spi
 #[test]
 fn vacuums_waiting_on_a_rebuild_leave_it_a_grant_for_each_index() {
     process::once(15, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let vacuums = Arc::new(Mutex::new(Vec::new()));
         let during = Arc::new(Mutex::new(None));
@@ -738,7 +737,7 @@ fn vacuums_waiting_on_a_rebuild_leave_it_a_grant_for_each_index() {
 
 fn writes_during(seed: u64, how: &str) -> bool {
     process::once(seed, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let done = Arc::new(AtomicBool::new(false));
         let thread = Arc::new(Mutex::new(None));
@@ -789,7 +788,7 @@ fn online_does_not_block_writes() {
 #[test]
 fn reindex_of_a_relation_rebuilds_its_key_index_too() {
     process::once(14, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let t = db.testing();
         let mark = t
@@ -808,7 +807,7 @@ fn reindex_of_a_relation_rebuilds_its_key_index_too() {
 #[test]
 fn a_clause_with_no_in_names_the_one_index_of_those_fields() {
     process::once(15, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 3);
         api::results(&db, "reindex identities index (user)");
         wait_for_jobs(&rt, &db);
@@ -846,7 +845,7 @@ fn a_clause_with_no_in_over_several_indexes_is_invalid_and_names_in() {
 #[test]
 fn a_quarantined_heap_fails_reindex_and_a_database_mark_stays() {
     process::once(17, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed_rows(&db, 3);
         let t = db.testing();
         let mark = t
@@ -871,7 +870,7 @@ fn a_quarantined_heap_fails_reindex_and_a_database_mark_stays() {
 fn a_close_stops_a_running_job_before_its_swap_and_the_old_index_stays() {
     let mut sim = Sim::new(18, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let phases = Arc::new(Mutex::new(Vec::new()));
         let (seen, clock) = (phases.clone(), rt.clone());
@@ -895,7 +894,7 @@ fn a_close_stops_a_running_job_before_its_swap_and_the_old_index_stays() {
         assert!(!phases.contains(&Reindex::Swap), "{phases:?}");
     });
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         assert_every_row_found(&db, 1..=5, "after the close");
         assert_eq!(Vec::<String>::new(), verified(&db));
         db.close().unwrap();
@@ -975,7 +974,7 @@ fn a_real_file_restores_a_damaged_index_and_keeps_it_across_a_reopen() {
 #[test]
 fn a_grant_runs_while_a_set_setting_waits_for_a_rebuild_holding_the_vacuum_lock() {
     process::once(18, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         seed_rows(&db, 3);
         db.role_authority().create_role("ann").unwrap();
         let (open, building) = (
@@ -1071,7 +1070,7 @@ fn a_rebuild_under_way_at_each_phase_when_a_fatal_io_failure_lands_changes_no_fi
         let mut sim = Sim::new(2, Config::default());
         let mut seen = None;
         let outcome = sim.run(|rt| {
-            let db = open_app(rt.clone());
+            let db = app_db(rt.clone());
             seed_rows(&db, 3);
             let (held, go, resumed) = (
                 Arc::new(AtomicBool::new(false)),
