@@ -5,6 +5,7 @@ mod big;
 mod boundary;
 mod eval;
 #[cfg(test)]
+#[path = "tests/fault.rs"]
 mod fault_tests;
 mod num;
 mod observe;

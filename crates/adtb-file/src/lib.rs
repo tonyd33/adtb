@@ -581,5 +581,5 @@ fn parse<V: Textual>(schema: &Committed, text: &str, ty: &Ty) -> Result<V, Strin
 }
 
 #[cfg(test)]
-#[path = "beneath_tests.rs"]
+#[path = "tests/beneath.rs"]
 mod beneath_tests;
