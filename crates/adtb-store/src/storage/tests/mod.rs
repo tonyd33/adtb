@@ -17,6 +17,12 @@ use super::pager::{Options, PageError, Pager};
 use super::record::{Edit, Malformed, MapRoot, Record};
 use super::{Lsn, Pid, Position};
 
+mod archive;
+mod bitmap;
+mod checkpoint;
+mod commit;
+mod real_file;
+
 const BLOCK: usize = 128;
 
 /// A pager's options and the scratch directory holding its files.

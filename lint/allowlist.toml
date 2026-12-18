@@ -500,7 +500,7 @@
 "crates/adtb-store/src/storage/evidence_tests.rs" = 1
 "crates/adtb-store/src/storage/incarnation_tests.rs" = 1
 "crates/adtb-store/src/storage/pagetable.rs" = 1
-"crates/adtb-store/src/storage/tests.rs" = 1
+"crates/adtb-store/src/storage/tests/mod.rs" = 1
 "crates/adtb-testkit/src/inhabit.rs" = 2
 "crates/adtb-testkit/src/schemas/migrate/model.rs" = 3
 "crates/adtb-testkit/src/schemas/migrate/operators.rs" = 2

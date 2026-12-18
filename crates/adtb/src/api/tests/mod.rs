@@ -18,5 +18,4 @@ mod page_past_log_end;
 mod pitr;
 mod prove;
 mod real_faults;
-mod real_file;
 mod settings;

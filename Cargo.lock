@@ -192,6 +192,7 @@ dependencies = [
 name = "adtb-store"
 version = "0.1.0"
 dependencies = [
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-sim",
  "adtb-sys",

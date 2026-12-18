@@ -28,11 +28,11 @@ filter = "test(=api::tests::lost_bitmap::a_blank_or_cut_status_page_of_committed
 threads-required = 2
 
 [[profile.default.overrides]]
-filter = "test(=api::tests::lost_bitmap::no_crash_while_crossing_a_group_refuses_a_healthy_file)"
+filter = "test(=storage::tests::bitmap::no_crash_while_crossing_a_group_refuses_a_healthy_file)"
 threads-required = 2
 
 [[profile.default.overrides]]
-filter = "test(=api::tests::lost_bitmap::a_crash_in_recovery_then_a_cut_never_reuses_a_named_page)"
+filter = "test(=storage::tests::bitmap::a_crash_in_recovery_then_a_cut_never_reuses_a_named_page)"
 threads-required = 2
 
 [[profile.default.overrides]]
