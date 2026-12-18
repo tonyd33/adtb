@@ -654,7 +654,7 @@ fn a_dropped_guard_aborts_its_id_and_holds_back_no_later_snapshot() {
 /// Returns the status page of the id `begun` holds and the id's index on it.
 fn status_slot(txns: &Transactions<SimRuntime>, begun: &Begun) -> (Pid, usize) {
     let clog = txns.commit_log();
-    let (n, i) = super::clog::locate(begun.xid(), clog.ids_per_page());
+    let (n, i) = super::super::clog::locate(begun.xid(), clog.ids_per_page());
     (clog.status_pages()[&n], i)
 }
 
@@ -681,7 +681,10 @@ fn a_guard_dropped_when_its_abort_record_fails_takes_its_id_out_of_running() {
     });
     let files = sim.files();
     let page = DataFile::new(&options(FRAMES).name, PAGE).page(&files, status);
-    assert_eq!(Ok(Status::InProgress), super::clog::status_at(page, i));
+    assert_eq!(
+        Ok(Status::InProgress),
+        super::super::clog::status_at(page, i)
+    );
 }
 
 #[test]
@@ -709,7 +712,7 @@ fn a_guard_dropped_in_a_panic_bounds_the_next_reservation_and_its_id_recovers_as
         }
         pager.flush_log();
         let page = pager.read(root).expect("the root page");
-        let resolved = super::clog::Root::read(&page).map(|r| r.resolved());
+        let resolved = super::super::clog::Root::read(&page).map(|r| r.resolved());
         (x, (got, resolved))
     });
     let unresolved = (true, BTreeSet::new(), Ok(Status::InProgress), 1);

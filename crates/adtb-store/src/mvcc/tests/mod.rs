@@ -16,6 +16,8 @@ use crate::key::{CtorId, Tid};
 use crate::storage::{HEADER_LEN, Pid};
 use crate::testing::writers;
 
+mod clog;
+
 struct Rng(u64);
 
 impl Rng {

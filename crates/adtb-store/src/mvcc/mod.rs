@@ -16,8 +16,6 @@ mod writers;
 use crate::storage::PageError;
 
 #[cfg(test)]
-mod clog_tests;
-#[cfg(test)]
 mod tests;
 
 pub use clog::CommitLog;
