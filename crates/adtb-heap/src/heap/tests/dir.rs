@@ -744,6 +744,7 @@ fn damage_is_recorded_outside_storage_only_by_these_functions() {
     }
     let expected = [
         "api/error.rs::a_damaged_page_met_writing_catalog_rows_is_a_storage_failure",
+        "faults/armed.rs::injected",
         "mvcc/clog.rs::unresolved",
         "write/verify.rs::every_other_problem_is_a_finding",
     ];

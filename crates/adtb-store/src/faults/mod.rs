@@ -71,5 +71,4 @@ pub fn damaged<R: Runtime>(_: Step, _: &Pager<R>, _: Pid) -> Option<PageError> {
 pub use armed::{damaged, injected, struck};
 
 #[cfg(any(test, feature = "testing"))]
-#[path = "faults_tests.rs"]
 pub mod armed;
