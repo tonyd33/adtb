@@ -1,0 +1,27 @@
+# A setting change whose commits, under the vacuum lock and the bundle writer lock, map damage
+# recorded on a page of a catalog heap is refused naming the database, and marks it. The latch of
+# a lapsed lease is the first of those commits.
+use dump-app
+
+run
+  set setting LeaseGrace = { grace: 60s }
+
+register s-1.0 pins 1 edition "2026-10" lease 1h
+  query hello () -> Text = "hi"
+
+advance 2h
+
+damage heap catalog::bundles Bundle
+
+fatal Quarantined { what: "the database" }
+  set setting LeaseGrace = { grace: 100h }
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap catalog::bundles Bundle fails its checksum" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }
