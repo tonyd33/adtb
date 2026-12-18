@@ -567,9 +567,9 @@
 
 [testing_gates]
 "crates/adtb-exec/src/exec/memory.rs" = 2
-"crates/adtb-exec/src/exec/mod.rs" = 3
+"crates/adtb-exec/src/exec/mod.rs" = 2
 "crates/adtb-exec/src/exec/reads.rs" = 1
-"crates/adtb-exec/src/exec/sched.rs" = 3
+"crates/adtb-exec/src/exec/sched.rs" = 1
 "crates/adtb-exec/src/exec/store.rs" = 2
 "crates/adtb-exec/src/lib.rs" = 1
 "crates/adtb-exec/src/plan/mod.rs" = 4

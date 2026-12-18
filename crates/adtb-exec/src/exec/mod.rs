@@ -46,7 +46,7 @@ pub use prim::{print, zoned_offset};
 #[cfg(any(test, feature = "testing"))]
 pub use reads::Reads;
 pub use rot::{Rot, detail};
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub use sched::{Admission, Task};
 pub use sched::{Admitted, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped};
 pub use sketch::{Estimates, Frequent, Sketch};

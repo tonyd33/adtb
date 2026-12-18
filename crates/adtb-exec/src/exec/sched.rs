@@ -14,10 +14,10 @@ use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 /// Work a worker runs to completion.
 #[cfg_attr(
-    not(any(test, feature = "testing")),
+    not(test),
     expect(
         unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
+        reason = "goes if the tests stop importing it from `exec`"
     )
 )]
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
@@ -375,7 +375,7 @@ impl<R: Runtime> Scheduler<R> {
         self.threads.contains(&thread)
     }
 
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn runtime(&self) -> &R {
         &self.rt
     }
