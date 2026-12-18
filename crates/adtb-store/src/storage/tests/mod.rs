@@ -18,6 +18,7 @@ use super::record::{Edit, Malformed, MapRoot, Record};
 use super::{Lsn, Pid, Position};
 
 mod archive;
+mod backup;
 mod bitmap;
 mod checkpoint;
 mod commit;

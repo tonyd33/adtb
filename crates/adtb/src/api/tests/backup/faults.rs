@@ -94,62 +94,6 @@ fn outside_source(rt: &SimRuntime) -> Files {
     files
 }
 
-/// Fail a backup to a target it creates, to an empty target it finds, and a restore to a nested
-/// path: each removes what it created and nothing it found. Run each whole: it forces the
-/// directories it creates and no directory above them.
-#[test]
-fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
-    let mut sim = Sim::new(74, Config::default());
-    process::run(&mut sim, |rt| {
-        let pager = Pager::create(rt.clone(), &plain_options(FILE)).unwrap();
-        let mut io = rt.io();
-        for dir in ["up", "up/mid", "up/found"] {
-            let dir = dir.to_owned();
-            common::complete(&rt, &mut io, Op::CreateDir { dir })
-                .result
-                .unwrap();
-        }
-        for target in ["up/mid/bk", "up/found"] {
-            let got = backup_with(&pager, target, &mut |_, _| false);
-            assert_eq!(Some(BackupError::Stopped), got.err(), "{target}");
-        }
-        let mut up = listed(&rt, "up");
-        up.sort();
-        assert_eq!(vec!["up/found".to_owned(), "up/mid".to_owned()], up);
-        assert_eq!(Vec::<String>::new(), listed(&rt, "up/mid"));
-        let forces = rt.logged(Match::kind(OpKind::SyncDir));
-        let refused = |dir| Match::kind(OpKind::SyncDir).path(dir);
-        rt.plan(
-            Plan::new()
-                .rule(refused("up"), Action::Fail(IoError::Failed))
-                .rule(refused(""), Action::Fail(IoError::Failed)),
-        );
-        backup_with(&pager, "up/mid/bk", &mut |_, _| true).unwrap();
-        storage::restore_file(&rt, "up/mid/bk", "up/mid/new/copy.adt", "up/mid/new/log").unwrap();
-        let forced: BTreeSet<String> = forces
-            .entries()
-            .iter()
-            .filter_map(|e| e.path().map(str::to_owned))
-            .collect();
-        for dir in ["up/mid", "up/mid/new"] {
-            assert!(forced.contains(dir), "{dir}: {forced:?}");
-        }
-        rt.plan(Plan::new().rule(Match::kind(OpKind::Write), Action::Fail(IoError::Full)));
-        let got = storage::restore_file(&rt, "up/mid/bk", "deep/er/copy.adt", "deep/er/log");
-        let (manifest, _) = storage::read_manifest(&rt, "up/mid/bk").unwrap();
-        let pages = manifest.parts.iter().find(|p| p.name.starts_with("pages/"));
-        let full = BackupError::Io {
-            what: format!("up/mid/bk/{}", pages.unwrap().name),
-            error: IoError::Full,
-        };
-        assert_eq!(Err(full), got.map(drop));
-        rt.plan(Plan::new());
-        assert_eq!(Vec::<String>::new(), listed(&rt, "deep/er"));
-        storage::restore_file(&rt, "up/mid/bk", "deep/er/copy.adt", "deep/er/log").unwrap();
-        pager.close();
-    });
-}
-
 const SEARCH_ROWS: i64 = 3;
 const LATER_ROW: i64 = 100;
 const FAILURES: u64 = 4;
