@@ -3,7 +3,9 @@ use std::process::{Command, Stdio};
 
 use super::{Tree, problems};
 
-const FIX: &str = "put a unit test in foo/tests.rs, declared `#[cfg(test)] mod tests;` from foo.rs, or in an inline `mod tests` when short, and a whole-database test under the member's tests directory";
+const FIX: &str = "put a unit test of foo/mod.rs in foo/tests.rs, declared `#[cfg(test)] mod tests;`, \
+     one of a leaf foo.rs in tests/foo.rs beside it, declared `#[cfg(test)] #[path = \"tests/foo.rs\"] mod tests;`, \
+     either in an inline `mod tests` when short, and a whole-database test under the member's tests directory";
 
 fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
