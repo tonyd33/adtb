@@ -3,22 +3,56 @@
 
 use adtb_sys::lock::Rank;
 
-pub const VACUUM: Rank = Rank::new(1, "the vacuum lock");
-pub const BUNDLE_WRITER: Rank = Rank::new(2, "the bundle writer lock");
-/// The hold on what registered calls run, held across a commit of their plans.
-pub const CALLS_HELD: Rank = Rank::new(3, "the hold on what registered calls run");
-/// The latch of one index's inserts; a thread holds at most one.
-pub const INDEX_LATCH: Rank = Rank::new(4, "an index latch");
-pub const SERIALIZER: Rank = Rank::new(5, "the serializer lock");
-pub const READERS: Rank = Rank::new(6, "the readers lock");
-pub const WAITS: Rank = Rank::new(7, "the waits lock");
-pub const DEAD: Rank = Rank::new(8, "the dead counts lock");
-pub const SEQUENCES: Rank = Rank::new(9, "the sequences lock");
-pub const TASK_QUEUE: Rank = Rank::new(10, "the task queue lock");
-pub const CALLS: Rank = Rank::new(11, "the calls lock");
-pub const IDLE: Rank = Rank::new(12, "the idle workers lock");
-/// The lock of the transactions' running ids, snapshots and holds.
-pub const STATE: Rank = Rank::new(13, "the transaction state lock");
+macro_rules! ranks {
+    ($($(#[$doc:meta])* $name:ident, $variant:ident = $level:literal, $text:literal;)*) => {
+        $($(#[$doc])* pub const $name: Rank = Rank::new($level, $text);)*
+
+        /// Each ranked lock of the engine, one variant a rank.
+        #[cfg(any(test, feature = "testing"))]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum RankedLock {
+            $($variant,)*
+        }
+
+        #[cfg(any(test, feature = "testing"))]
+        impl RankedLock {
+            /// Every ranked lock, lowest rank first.
+            pub const ALL: &[RankedLock] = &[$(RankedLock::$variant,)*];
+
+            pub fn rank(self) -> Rank {
+                match self {
+                    $(RankedLock::$variant => $name,)*
+                }
+            }
+
+            /// Returns the name a broken lock order's panic gives the lock.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(RankedLock::$variant => $text,)*
+                }
+            }
+        }
+    };
+}
+
+ranks! {
+    VACUUM, Vacuum = 1, "the vacuum lock";
+    BUNDLE_WRITER, BundleWriter = 2, "the bundle writer lock";
+    /// The hold on what registered calls run, held across a commit of their plans.
+    CALLS_HELD, CallsHeld = 3, "the hold on what registered calls run";
+    /// The latch of one index's inserts; a thread holds at most one.
+    INDEX_LATCH, IndexLatch = 4, "an index latch";
+    SERIALIZER, Serializer = 5, "the serializer lock";
+    READERS, Readers = 6, "the readers lock";
+    WAITS, Waits = 7, "the waits lock";
+    DEAD, Dead = 8, "the dead counts lock";
+    SEQUENCES, Sequences = 9, "the sequences lock";
+    TASK_QUEUE, TaskQueue = 10, "the task queue lock";
+    CALLS, Calls = 11, "the calls lock";
+    IDLE, Idle = 12, "the idle workers lock";
+    /// The lock of the transactions' running ids, snapshots and holds.
+    STATE, State = 13, "the transaction state lock";
+}
 
 /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch or
 /// an index latch as it does `what`.

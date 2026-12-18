@@ -2,12 +2,11 @@ use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use adtb_sim::{Config, Outcome, SimRuntime};
-use adtb_sys::lock::Rank;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile::assert_reached;
 
 use crate::mvcc::{Gate, Status, Xid};
-use crate::ranks::{self, broken, order_broken};
+use crate::ranks::{RankedLock, broken, order_broken};
 use crate::test_world::write_path::{self, WritePath};
 
 use super::super::Database;
@@ -125,43 +124,30 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
     assert_eq!(Outcome::Finished, outcome);
 }
 
-/// Every rank of the engine's ordered locks, lowest first, with the name its panic gives.
-pub(crate) const RANKS: [(Rank, &str); 13] = [
-    (ranks::VACUUM, "the vacuum lock"),
-    (ranks::BUNDLE_WRITER, "the bundle writer lock"),
-    (ranks::CALLS_HELD, "the hold on what registered calls run"),
-    (ranks::INDEX_LATCH, "an index latch"),
-    (ranks::SERIALIZER, "the serializer lock"),
-    (ranks::READERS, "the readers lock"),
-    (ranks::WAITS, "the waits lock"),
-    (ranks::DEAD, "the dead counts lock"),
-    (ranks::SEQUENCES, "the sequences lock"),
-    (ranks::TASK_QUEUE, "the task queue lock"),
-    (ranks::CALLS, "the calls lock"),
-    (ranks::IDLE, "the idle workers lock"),
-    (ranks::STATE, "the transaction state lock"),
-];
-
-/// A wait of the session for one of its ranked locks, by the lock's place in [`RANKS`].
-type Take = (usize, fn(&Database<SimRuntime>));
-
-/// Each ranked lock the session waits for.
-const TAKES: [Take; 7] = [
-    (0, |db| drop(db.holding_off_vacuum())),
-    (3, |db| {
-        let latch = db
-            .latches
-            .values()
-            .next()
-            .expect("the items have a key index");
-        drop(latch.lock(&db.rt));
-    }),
-    (4, |db| drop(db.session.ser.lock(&db.rt))),
-    (5, |db| drop(db.session.readers.lock(&db.rt))),
-    (6, |db| drop(db.session.waits().running())),
-    (7, |db| drop(db.session.dead.lock(&db.rt))),
-    (8, |db| drop(db.sequences.lock(&db.rt))),
-];
+/// Returns a wait of the session for `lock`, `None` for a lock the session does not hold.
+fn take(lock: RankedLock) -> Option<fn(&Database<SimRuntime>)> {
+    match lock {
+        RankedLock::Vacuum => Some(|db| drop(db.holding_off_vacuum())),
+        RankedLock::CallsHeld => Some(|db| drop(db.stats.queries().holding(&db.rt))),
+        RankedLock::IndexLatch => Some(|db| {
+            let latch = db
+                .latches
+                .values()
+                .next()
+                .expect("the items have a key index");
+            drop(latch.lock(&db.rt));
+        }),
+        RankedLock::Serializer => Some(|db| drop(db.session.ser.lock(&db.rt))),
+        RankedLock::Readers => Some(|db| drop(db.session.readers.lock(&db.rt))),
+        RankedLock::Waits => Some(|db| drop(db.session.waits().running())),
+        RankedLock::Dead => Some(|db| drop(db.session.dead.lock(&db.rt))),
+        RankedLock::Sequences => Some(|db| drop(db.sequences.lock(&db.rt))),
+        RankedLock::State => Some(|db| drop(db.txns().running())),
+        RankedLock::BundleWriter | RankedLock::TaskQueue | RankedLock::Calls | RankedLock::Idle => {
+            None
+        }
+    }
+}
 
 /// A wait for each lock the session takes panics, naming both locks, while the thread holds a
 /// lock of its rank or any rank above it, and damage is never mapped under the serializer.
@@ -170,13 +156,19 @@ fn every_ranked_lock_of_the_session_waited_for_at_or_under_a_higher_rank_panics(
     at(9, |db| {
         let mut want = Vec::new();
         let mut got = Vec::new();
-        for (taken, take) in TAKES {
-            for (held, name) in &RANKS[taken..] {
-                let _held = held.hold();
-                want.push(broken(RANKS[taken].1, name));
+        let mut taken = 0;
+        for (at, &lock) in RankedLock::ALL.iter().enumerate() {
+            let Some(take) = take(lock) else {
+                continue;
+            };
+            taken += 1;
+            for held in &RankedLock::ALL[at..] {
+                let _held = held.rank().hold();
+                want.push(broken(lock.name(), held.name()));
                 got.push(order_broken(|| take(db)));
             }
         }
+        assert_reached("a lock the session takes", taken, 1);
         assert_reached("a pair of ranks", got.len(), 1);
         assert_eq!(want, got);
         let _ser = db.session.ser.lock(&db.rt);
