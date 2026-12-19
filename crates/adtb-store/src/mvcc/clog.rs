@@ -151,12 +151,12 @@ pub(crate) fn set_status(page: &mut [u8], index: usize, status: Status) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Root {
     /// Every id below it is reserved.
-    pub(crate) reserved: Xid,
+    reserved: Xid,
     /// Every id below it had resolved when the root was last written.
-    pub(crate) resolved: Xid,
+    resolved: Xid,
     /// Every id below it counts as committed; its status pages may be gone.
-    pub(crate) bound: Xid,
-    pub(crate) first_directory: Pid,
+    bound: Xid,
+    first_directory: Pid,
 }
 
 impl Root {
@@ -197,9 +197,9 @@ impl Root {
 /// One directory page: the status pages it names, by page number, and the next directory page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Directory {
-    pub(crate) pid: Pid,
-    pub(crate) next: Option<Pid>,
-    pub(crate) entries: Vec<(u64, Pid)>,
+    pid: Pid,
+    next: Option<Pid>,
+    entries: Vec<(u64, Pid)>,
 }
 
 impl Directory {
@@ -899,3 +899,7 @@ impl CommitLog {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/clog_pages.rs"]
+mod tests;

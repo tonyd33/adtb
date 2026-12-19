@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::StopsEarly;
-use super::clog::{Directory, Root, directory_capacity, locate, per_page, set_status, status_at};
+use super::clog::{locate, per_page, set_status, status_at};
 use super::txn::{Assign, assign, extend};
 use super::{
     Access, Conflict, Holds, Limits, Probe, RESERVATION, Reader, Safety, Scope, SerialId,
@@ -57,35 +57,6 @@ fn status_bits_round_trip_without_disturbing_neighbours() {
         page[..HEADER_LEN + 8],
         "the header and page number"
     );
-}
-
-#[test]
-fn root_and_directory_round_trip() {
-    let mut page = vec![0; 4096];
-    let root = Root {
-        reserved: Xid(5000),
-        resolved: Xid(4000),
-        bound: Xid(17),
-        first_directory: Pid(9),
-    };
-    root.write(&mut page);
-    assert_eq!(Ok(root), Root::read(&page));
-    let cap = directory_capacity(page.len());
-    assert_eq!((4096 - 40) / 16, cap);
-    let dir = Directory {
-        pid: Pid(9),
-        next: Some(Pid(31)),
-        entries: (0..cap as u64).map(|n| (n * 3, Pid(100 + n))).collect(),
-    };
-    dir.write(&mut page);
-    assert_eq!(Ok(dir), Directory::read(Pid(9), &page));
-    let empty = Directory {
-        pid: Pid(9),
-        next: None,
-        entries: Vec::new(),
-    };
-    empty.write(&mut page);
-    assert_eq!(Ok(empty), Directory::read(Pid(9), &page));
 }
 
 #[test]
