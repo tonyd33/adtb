@@ -12,9 +12,11 @@ use crate::runtime::Runtime;
 use adtb_store::storage::{Pager, Position};
 
 use super::change::Data;
-use super::codec::{Codec, Decode, GrantKind, RoleGrant, SettingRow};
 use super::ids::{EngineRel, ctor_id, rel_id};
-use super::{Broken, Catalog, Change, Error, Fact, Snapshot, Writer, delete_rows};
+use super::{
+    Broken, Catalog, Change, Codec, Decode, Error, Fact, GrantKind, RoleGrant, SettingRow,
+    Snapshot, Writer, delete_rows,
+};
 
 /// The relations of deployment state, the only relations a deploy writes.
 const DEPLOYED: [EngineRel; 4] = [

@@ -4,8 +4,8 @@ use adtb_lang::ids::engine_ctor;
 use adtb_lang::schema::{Schema, ValueDef};
 use adtb_lang::types::RelId;
 
-use crate::catalog::codec::testing::{self, tag};
-use crate::catalog::{Catalog, OWNER_ROLE, Rewrite, values};
+use crate::catalog::testing::{self, boolean, none, some, tag};
+use crate::catalog::{Catalog, OWNER_ROLE, Rewrite};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
@@ -144,8 +144,8 @@ pub(crate) fn deployment_row<R: Runtime>(
     let schema = catalog.schema();
     let (r, c) = catalog_relation(schema, "grants", "RoleGrant");
     let target = match target {
-        Some(t) => values::some(Value::Text(t.to_owned())),
-        None => values::none(),
+        Some(t) => some(Value::Text(t.to_owned())),
+        None => none(),
     };
     let grant = testing::row(
         schema,
@@ -167,8 +167,8 @@ pub(crate) fn deployment_row<R: Runtime>(
             ("target", target),
             ("grantee", Value::Text(grantee.to_owned())),
             ("grantor", Value::Text(grantor.to_owned())),
-            ("grant_option", values::boolean(grant_option)),
-            ("dormant", values::boolean(dormant)),
+            ("grant_option", boolean(grant_option)),
+            ("dormant", boolean(dormant)),
         ],
     );
     deploy(catalog, pager, txns, "grants", "RoleGrant", grant);

@@ -85,8 +85,7 @@ fn a_drop_while_panicking_or_once_closed_releases_records_nothing_and_counts() {
 /// running beside it holds what it held.
 #[test]
 fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
-    use crate::catalog::Rewrite;
-    use crate::catalog::codec::{Codec, RoleRow};
+    use crate::catalog::{Codec, Rewrite, RoleRow};
 
     let f = Fixture::new(ITEMS);
     let mut sim = write_path::sim(4, Config::default(), &f);

@@ -15,10 +15,9 @@ use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Quarantine};
 
-use super::codec::{Codec, MigrationRow};
 use super::oplog::StoredHashes;
 use super::structures::{Structures, ctor_named, relation_holder};
-use super::{Abandoning, Catalog, Error, Hash, Migrating, Rot, VersionHash};
+use super::{Abandoning, Catalog, Codec, Error, Hash, Migrating, MigrationRow, Rot, VersionHash};
 
 /// What a catalog transaction reads: the rows the snapshot of a hold sees, with the writes of a
 /// transaction when it names one.

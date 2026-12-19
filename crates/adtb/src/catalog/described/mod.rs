@@ -631,12 +631,12 @@ const AGGREGATE: Fields = ctor_fields(
     ],
 );
 pub(crate) const LANGUAGE_HEAD: FunctionHead = function_head(LANGUAGE);
-pub(crate) const WASM_HEAD: FunctionHead = function_head(WASM);
+const WASM_HEAD: FunctionHead = function_head(WASM);
 pub(crate) const HOST_HEAD: FunctionHead = function_head(HOST);
 pub(crate) const AGGREGATE_HEAD: FunctionHead = function_head(AGGREGATE);
 pub(crate) const LANGUAGE_BODY: Field = field(LANGUAGE, "body");
-pub(crate) const WASM_CODE: Field = field(WASM, "code");
-pub(crate) const WASM_EXPORT: Field = field(WASM, "export");
+const WASM_CODE: Field = field(WASM, "code");
+const WASM_EXPORT: Field = field(WASM, "export");
 pub(crate) const HOST_SYMBOL: Field = field(HOST, "symbol");
 pub(crate) const HOST_VERSION: Field = field(HOST, "version");
 pub(crate) const AGGREGATE_BODY: Field = field(AGGREGATE, "body");

@@ -24,7 +24,6 @@ use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::admit::{self, Indexing};
-use super::codec::{Codec, MigrationRow};
 use super::grants::{Dormant, Grantees};
 use super::history::{Rebuilding, key_indexes};
 use super::hosts::classify;
@@ -34,10 +33,11 @@ use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::steps::Stepped;
 use super::{
-    Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Data, ElementTexts, Error, Hash,
-    Migrating, Readers, Snapshot, change, ctor_count, ctor_id, ctor_index, ctor_relations,
-    delete_keyed, element_types, heap_root, index_ctors, index_keys, indexes, layout, moved, oplog,
-    owner, pending, planned, read, refusal, rel_id, relation, row_key, row_type, rows, steps,
+    Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
+    Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id, ctor_index,
+    ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys, indexes,
+    layout, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key,
+    row_type, rows, steps,
 };
 
 impl Catalog {

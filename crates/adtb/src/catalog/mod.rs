@@ -3,10 +3,10 @@
 mod admit;
 mod broken;
 mod change;
-pub(crate) mod codec;
+mod codec;
 mod deploy;
 mod deployment;
-pub(crate) mod described;
+mod described;
 mod grants;
 mod history;
 mod hosts;
@@ -21,7 +21,7 @@ pub(crate) use crate::exec::layout;
 mod memo;
 mod migration;
 mod moved;
-pub(crate) mod operators;
+mod operators;
 mod oplog;
 mod pending;
 #[cfg(any(test, feature = "testing"))]
@@ -39,7 +39,7 @@ mod steps;
 mod structures;
 mod transaction;
 mod validate;
-pub(crate) mod values;
+mod values;
 
 pub(crate) use structures::Structures;
 pub(crate) use structures::index_holder;

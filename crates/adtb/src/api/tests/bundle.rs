@@ -80,9 +80,8 @@ mod codecs {
     use adtb_lang::schema::ctor;
     use adtb_lang::schema::{self, ENGINE_SRC, Schema};
 
-    use crate::catalog::codec::Codec;
-    use crate::catalog::codec::testing::{Sample, Sampled, position, row, tag};
-    use crate::catalog::{Rot, engine_schema};
+    use crate::catalog::testing::{Sample, Sampled, position, row, tag};
+    use crate::catalog::{Codec, Rot, engine_schema};
     use crate::key::Value;
 
     use super::super::{CallRow, Callable, Header, Registered, Row, State};

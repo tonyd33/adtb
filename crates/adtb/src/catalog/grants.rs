@@ -14,9 +14,11 @@ use crate::sequence::{CounterError, Sequences};
 use adtb_store::storage::Pager;
 
 use super::Rot;
-use super::codec::{Codec, GrantKind, RoleGrant, RoleRow};
 use super::roots::RootsRow;
-use super::{Broken, Catalog, Change, Error, Migrating, OWNER_ROLE, Snapshot, delete_rows};
+use super::{
+    Broken, Catalog, Change, Codec, Error, GrantKind, Migrating, OWNER_ROLE, RoleGrant, RoleRow,
+    Snapshot, delete_rows,
+};
 
 /// A log grant whose role did not exist when its row was written. It allows nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

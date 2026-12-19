@@ -180,7 +180,6 @@
 "crates/adtb-store/src/storage/mod.rs" = 1
 "crates/adtb-sys/src/os/mod.rs" = 1
 "crates/adtb/src/api/mod.rs" = 1
-"crates/adtb/src/catalog/mod.rs" = 5
 "crates/adtb/src/delta/mod.rs" = 1
 "crates/adtb/src/write/mod.rs" = 1
 
@@ -216,7 +215,6 @@
 "crates/adtb-store/src/storage/quarantine.rs" = 1
 "crates/adtb-store/src/storage/record.rs" = 5
 "crates/adtb-store/src/storage/recovery.rs" = 1
-"crates/adtb/src/catalog/arrows.rs" = 1
 "crates/adtb/src/catalog/broken.rs" = 1
 "crates/adtb/src/catalog/hosts.rs" = 3
 "crates/adtb/src/catalog/mod.rs" = 1
@@ -367,7 +365,6 @@
 "crates/adtb/src/api/registered/mod.rs" = 1
 "crates/adtb/src/api/server/gate.rs" = 3
 "crates/adtb/src/api/server/mod.rs" = 1
-"crates/adtb/src/api/server/tables.rs" = 1
 "crates/adtb/src/tests/storage/open_damage.rs" = 1
 "crates/adtb/src/api/verify.rs" = 2
 "crates/adtb/src/catalog/codec/testing.rs" = 1
@@ -492,7 +489,6 @@
 "crates/adtb/src/api/server/mod.rs" = 1
 "crates/adtb/src/api/txn.rs" = 1
 "crates/adtb/src/api/verify.rs" = 2
-"crates/adtb/src/catalog/arrows.rs" = 4
 "crates/adtb/src/catalog/broken.rs" = 1
 "crates/adtb/src/catalog/history.rs" = 3
 "crates/adtb/src/catalog/hosts.rs" = 3

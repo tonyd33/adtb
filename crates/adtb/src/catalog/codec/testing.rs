@@ -10,6 +10,7 @@ use crate::heap::{FieldType, Layout};
 use crate::key::{F64, Scalar, Value};
 
 use super::super::ids::{ctor_index, stored};
+pub(crate) use super::super::values::{boolean, none, some};
 use super::super::{engine_schema, layout, row_type};
 use super::{Codec, Ctor, Decode, Field, Fields, Kind, Nested, Payload, Sum, coded};
 

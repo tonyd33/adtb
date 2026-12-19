@@ -5,7 +5,7 @@ use adtb_lang::types::RelId;
 
 use super::{FindingRow, Findings, fields};
 use crate::api::OpenError;
-use crate::catalog::codec::testing::{Sample, Sampled, fields_reversed, reversed};
+use crate::catalog::testing::{Sample, Sampled, fields_reversed, reversed};
 use crate::catalog::{KeptField, KeptRow, layout};
 use crate::exec::Val;
 use crate::key::Value;

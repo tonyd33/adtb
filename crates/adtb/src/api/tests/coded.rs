@@ -1,16 +1,14 @@
-use crate::catalog::codec::coded;
-use crate::catalog::codec::testing::{Sampled, read_back, types_by_handle};
-use crate::catalog::codec::{Coded, MigrationRow, RoleGrant, RoleRow, SettingRow};
+use crate::catalog::testing::{Sampled, read_back, types_by_handle};
+use crate::catalog::{
+    Coded, ComputedRow, ConstraintRow, ConstructorRow, CtorStateRow, DefaultRow, FieldRow,
+    FunctionRow, IndexCtorRow, IndexRow, MigrationOpRow, MigrationRow, NamedSetRow, OpClauseRow,
+    RelationRow, RoleGrant, RoleRow, SetMemberRow, SettingRow, TypeRow, ValueStateRow, coded,
+};
 
 use super::super::bundle::{Registered, Row};
 use super::super::dump::{FeedMemberRow, FeedRow};
 use super::super::server::{AuditRow, CredentialRow, PeerRow};
 use super::super::verify::FindingRow;
-use crate::catalog::described::{
-    ComputedRow, ConstraintRow, ConstructorRow, CtorStateRow, DefaultRow, FieldRow, FunctionRow,
-    IndexCtorRow, IndexRow, NamedSetRow, RelationRow, SetMemberRow, TypeRow, ValueStateRow,
-};
-use crate::catalog::operators::{MigrationOpRow, OpClauseRow};
 
 /// A check run over one codec's row type, returning each way it fails.
 trait Check {

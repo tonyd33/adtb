@@ -3,7 +3,7 @@ use adtb_lang::ids::CatCtorId;
 use adtb_lang::schema::ctor;
 
 use super::*;
-use crate::catalog::codec::testing::{Sample, Sampled, position, row, tag};
+use crate::catalog::testing::{Sample, Sampled, position, row, tag};
 use crate::catalog::{engine_schema, layout};
 use crate::exec;
 use crate::key::Value;

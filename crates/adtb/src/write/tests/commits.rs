@@ -541,8 +541,7 @@ fn fell(at: usize, (start, end): Span) -> Fell {
 /// Run two clients committing tags and a thread committing roles through the catalog, history
 /// kept, all at once.
 fn gate_workload(rt: &SimRuntime, f: &Fixture, seen: &Arc<std::sync::Mutex<GateSeen>>) {
-    use crate::catalog::Rewrite;
-    use crate::catalog::codec::{Codec, RoleRow};
+    use crate::catalog::{Codec, Rewrite, RoleRow};
     use crate::runtime::Threads;
 
     let w = Arc::new(WritePath::loaded(rt, f, None).keeping_history(GATE_WINDOW));
