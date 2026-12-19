@@ -330,8 +330,25 @@ fn array<const N: usize>(r: &mut Reader<'_>) -> Result<[u8; N]> {
 impl Type {
     /// Append the type's result descriptor.
     ///
-    /// Errors: `NonNfcText` for a name not in NFC.
+    /// Errors: `NonNfcText` for a name not in NFC, and `Limit`, before anything is appended, for a
+    /// type nesting deeper than [`DEPTH`].
     pub fn write(&self, w: &mut Writer) -> Result<()> {
+        limit("depth", self.depth(), DEPTH)?;
+        self.write_descriptor(w)
+    }
+
+    /// Returns the levels the type nests, counted as [`DEPTH`] counts them: one for a base type.
+    pub fn depth(&self) -> usize {
+        let fields = |fs: &[Field]| fs.iter().map(|f| f.ty.depth()).max().unwrap_or(0);
+        1 + match self {
+            Type::Record { fields: fs, .. } => fields(fs),
+            Type::Sum { ctors, .. } => ctors.iter().map(|c| fields(&c.fields)).max().unwrap_or(0),
+            Type::Set(t) | Type::Key { value: t, .. } | Type::Newtype { inner: t, .. } => t.depth(),
+            _ => 0,
+        }
+    }
+
+    fn write_descriptor(&self, w: &mut Writer) -> Result<()> {
         w.u8(self.code());
         match self {
             Type::Decimal(scale) => w.uvarint(u64::from(*scale)),
@@ -348,7 +365,7 @@ impl Type {
                     write_fields(&c.fields, w)?;
                 }
             }
-            Type::Set(elem) => elem.write(w)?,
+            Type::Set(elem) => elem.write_descriptor(w)?,
             Type::Key {
                 relation,
                 ctors,
@@ -357,11 +374,11 @@ impl Type {
                 w.text(relation)?;
                 w.uvarint(ctors.len() as u64);
                 ctors.iter().for_each(|c| w.uvarint(*c));
-                value.write(w)?;
+                value.write_descriptor(w)?;
             }
             Type::Newtype { name, inner } => {
                 w.text(name)?;
-                inner.write(w)?;
+                inner.write_descriptor(w)?;
             }
             _ => {}
         }
@@ -515,7 +532,7 @@ fn write_fields(fields: &[Field], w: &mut Writer) -> Result<()> {
     w.uvarint(fields.len() as u64);
     fields.iter().try_for_each(|f| {
         w.text(&f.name)?;
-        f.ty.write(w)
+        f.ty.write_descriptor(w)
     })
 }
 

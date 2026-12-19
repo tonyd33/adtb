@@ -583,7 +583,9 @@ fn values_outside_their_type_are_refused() {
     );
 }
 
-/// A descriptor nesting [`DEPTH`] types reads; one nesting deeper is refused at the limit.
+/// A descriptor nesting [`DEPTH`] types reads; one nesting deeper is refused at the limit. A type
+/// nesting [`DEPTH`] levels through each kind that nests writes and reads back, and one a level
+/// deeper is refused before it is written.
 #[test]
 fn descriptors_nest_to_the_depth_limit_and_no_deeper() {
     let nested = |n: usize| {
@@ -591,16 +593,60 @@ fn descriptors_nest_to_the_depth_limit_and_no_deeper() {
         b.push(0x04);
         b
     };
+    let past = Error::Limit {
+        resource: "depth",
+        actual: DEPTH as u64 + 1,
+        max: DEPTH as u64,
+    };
     let ok = nested(DEPTH);
     assert_eq!(read_whole(&ok, Type::read).map(|(_, n)| n), Ok(ok.len()));
     assert_eq!(
         read_whole(&nested(DEPTH + 1), Type::read).map(|_| ()),
-        Err(Error::Limit {
-            resource: "depth",
-            actual: DEPTH as u64 + 1,
-            max: DEPTH as u64,
-        })
+        Err(past.clone())
     );
+    fn field(ty: Type) -> Vec<Field> {
+        vec![Field {
+            name: "f".into(),
+            ty,
+        }]
+    }
+    type Wrap = (&'static str, fn(Type) -> Type);
+    let wraps: [Wrap; 5] = [
+        ("Record", |t| Type::Record {
+            name: String::new(),
+            fields: field(t),
+        }),
+        ("Sum", |t| Type::Sum {
+            name: "s".into(),
+            ctors: vec![Ctor {
+                tag: 1,
+                name: "A".into(),
+                fields: field(t),
+            }],
+        }),
+        ("Set", |t| Type::Set(Box::new(t))),
+        ("Key", |t| Type::Key {
+            relation: "r".into(),
+            ctors: vec![1024],
+            value: Box::new(t),
+        }),
+        ("Newtype", |t| Type::Newtype {
+            name: "n".into(),
+            inner: Box::new(t),
+        }),
+    ];
+    for (kind, wrap) in wraps {
+        let deepest = (1..DEPTH).fold(Type::I64, |t, _| wrap(t));
+        let desc = described(&deepest);
+        assert_eq!(
+            read_whole(&desc, Type::read),
+            Ok((deepest.clone(), desc.len())),
+            "{kind}"
+        );
+        let mut w = Writer::new();
+        assert_eq!(wrap(deepest).write(&mut w), Err(past.clone()), "{kind}");
+        assert_eq!(w.into_bytes(), Vec::<u8>::new(), "{kind}");
+    }
     let dup = [0x21, 0, 2, 1, 1, b'A', 0, 1, 1, b'B', 0];
     assert_eq!(
         read_whole(&dup, Type::read).map(|_| ()),

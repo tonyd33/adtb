@@ -13,6 +13,7 @@ use crate::heap::{self, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
+use adtb_wire::wire::DEPTH;
 
 use super::change::Data;
 use super::roots::RootsRow;
@@ -161,7 +162,7 @@ const EXPANSION: u64 = 16;
 /// of the types of its own modules and of each type of the engine's modules they reach.
 ///
 /// Fail with [`Error::Refused`] naming each such relation, its row's nodes and the schema's.
-pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
+fn expansion(schema: &Schema) -> Result<(), Error> {
     let mut todo: Vec<TypeId> = (schema.types.iter())
         .filter(|d| !schema.module(d.module).engine)
         .map(TypeDef::id)
@@ -222,6 +223,54 @@ pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
             limit / EXPANSION
         ));
     }
+    why.is_empty().then_some(()).ok_or(Error::Refused(why))
+}
+
+/// Refuse what [`expansion`] and [`nesting`] refuse, each with its reasons.
+pub(super) fn bounded(schema: &Schema) -> Result<(), Error> {
+    expansion(schema)?;
+    nesting(schema)
+}
+
+/// Refuse each type of the schema's own modules that takes no parameters, and each row type of
+/// their relations, whose wire descriptor nests deeper than the wire codec's limit.
+///
+/// Fail with [`Error::Refused`] naming each such type, how deep it nests and the limit.
+fn nesting(schema: &Schema) -> Result<(), Error> {
+    let own = |m| !schema.module(m).engine;
+    let types = (schema.types.iter())
+        .filter(|d| own(d.module) && d.params.is_empty())
+        .map(|d| {
+            let ty = Ty::Data {
+                def: d.id(),
+                args: Vec::new(),
+                ctors: None,
+            };
+            (
+                format!("type {}::{}", schema.module(d.module).name, d.name),
+                ty,
+            )
+        });
+    let rows = (schema.relations.iter())
+        .filter(|r| own(r.module) && !matches!(&r.elem, Ty::Data { args, .. } if args.is_empty()))
+        .map(|r| {
+            let name = format!(
+                "the row type of relation {}::{}",
+                schema.module(r.module).name,
+                r.name
+            );
+            (name, r.elem.clone())
+        });
+    let mut memo = HashMap::new();
+    let why: Vec<String> = types
+        .chain(rows)
+        .filter_map(|(name, ty)| {
+            let depth = super::descriptor_depth(schema, &ty, &mut memo)?;
+            (depth > DEPTH).then(|| {
+                format!("{name} nests {depth} levels deep, past the wire limit of {DEPTH}")
+            })
+        })
+        .collect();
     why.is_empty().then_some(()).ok_or(Error::Refused(why))
 }
 

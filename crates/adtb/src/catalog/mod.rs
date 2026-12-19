@@ -39,6 +39,7 @@ mod structures;
 mod transaction;
 mod validate;
 mod values;
+mod wire_type;
 
 pub(crate) use structures::Structures;
 pub(crate) use structures::index_holder;
@@ -116,6 +117,7 @@ pub(crate) use rot::{Rot, detail};
 pub(crate) use rows::declared;
 pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexes};
 pub(crate) use validate::{Denial, Denier, Verdict, Within};
+pub(crate) use wire_type::{descriptor_depth, result_type, wire_tag};
 
 use admit::{Admitted, Indexing};
 use change::Data;
@@ -664,7 +666,7 @@ impl Catalog {
             .collect();
         let change = Change::begin(pager, txns, Scope::Every)?;
         let none = Readers::default();
-        let built = admit::expansion(next.schema())
+        let built = admit::bounded(next.schema())
             .and_then(|()| Indexing::new(&empty, &next, &none))
             .and_then(|indexing| {
                 let data = admit::admit(

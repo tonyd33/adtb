@@ -935,7 +935,10 @@ A decoder refuses as malformed a descriptor that nests more than 256
 levels deep, the outermost type at level 1 and the type of each field
 of a record or constructor, the element type of a `Set`, the value
 type of a key and the type a newtype wraps one level below the type
-holding it. Values nest no deeper than their types.
+holding it. Values nest no deeper than their types. A migration is
+refused when a type of no parameters it leaves declared, or the row
+type of a relation, would be described more than 256 levels deep; the refusal names each
+such type, how deep it nests and the limit.
 
 Values that follow are encoded exactly as §4 would encode a value of
 the described type.

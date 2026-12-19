@@ -179,7 +179,7 @@ impl Catalog {
                 return Err(refusal(f, |why| Error::RefusedBy { operator, why }));
             }
         };
-        admit::expansion(compiled.schema())?;
+        admit::bounded(compiled.schema())?;
         if next.grants.iter().any(|g| g.row.is_none()) && self.sequences().is_none() {
             self.sequences = self.counter_page(m.pager)?;
         }
