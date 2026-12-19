@@ -238,7 +238,6 @@ pager.flush_log()
 pager.durable() -> Lsn
 pager.wait_durable(lsn) -> Position                // group commit; the record's commit position
 pager.log_safe_snapshot(position, &snapshot) -> Lsn
-pager.max_threads() -> usize
 pager.catalog_root() -> Pid
 pager.set_catalog_root(pid)
 pager.wall() -> SystemTime
@@ -259,12 +258,12 @@ Preconditions:
   the pool's frames. An update that allocates also latches one bitmap
   page per allocation bitmap group it allocates from.
 - A thread latches at most five pages at once (`LATCHES_PER_THREAD`:
-  a B-link operation's four and the bitmap page), and at most
-  `max_threads()` threads latch at once, the pool's frames divided by
-  five. The options state the threads; opening a pool too small for
-  them panics. In debug builds and under the simulator, taking a sixth
-  latch panics, naming the count; a latch the pager takes for a page
-  it reads in or allocates counts.
+  a B-link operation's four and the bitmap page), and at most the
+  pool's frames divided by five threads latch at once. The options
+  state the threads; opening a pool too small for them panics. In
+  debug builds and under the simulator, taking a sixth latch panics,
+  naming the count; a latch the pager takes for a page it reads in or
+  allocates counts.
 - A thread asks for no latch on a page it holds a guard on, through any
   call: a call that would latch that page again waits forever. In
   debug builds and under the simulator the call panics instead, naming
@@ -390,11 +389,9 @@ pager.exclusive(pid)  -> Result<Exclusive, PageError>   // 253
 pager.optimistic(pid) -> Result<Optimistic, PageError>  // version, no latch
 optimistic.read(|page: &[u8]| ...) -> T             // a copy taken through atomic loads
 optimistic.validate() -> bool
-optimistic.upgrade() -> Option<Exclusive>           // only if the version is unchanged
 exclusive.update(|page: &mut [u8]| ...) -> Lsn      // diffed and logged as in §2.3
 exclusive.change(edits) -> Lsn
 pager.update_all(&mut [&mut Exclusive], |pages| ...) -> Lsn // several pages in one batch
-pager.commit_all(xid, &mut [&mut Exclusive], |pages| ...) -> Lsn // and the commit record
 ```
 
 Invariants:
@@ -435,8 +432,6 @@ Postconditions:
 - An optimistic read that validates saw the page as one exclusive
   holder left it, with no change between the version read and the
   validation.
-- `upgrade` succeeds only when no exclusive latch was taken on the page
-  since the optimistic guard was made.
 - The postconditions of §2.3 hold for each guard's calls: verification
   before a page is handed out, all-or-nothing multi-page changes in one
   batch, durability once `durable()` passes the returned LSN.
