@@ -14,12 +14,10 @@ use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
-use crate::catalog::codec::{
-    self, Codec, Ctor, Decode, Field, Fields, Kind, Relation, Sum, ctor_fields, field, nullary,
-    payload, relation, sum,
-};
 use crate::catalog::{
-    self, Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout, saturated,
+    self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin,
+    Relation, Rewrite, Rot, Sum, ctor_fields, field, layout, nullary, payload, relation, saturated,
+    sum,
 };
 use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
@@ -455,7 +453,7 @@ impl Decode for Row {
 }
 
 /// Returns the bundle row `r` holds, its lease not latched.
-fn bundle_row(r: &codec::Row<'_>) -> Result<Row, Rot> {
+fn bundle_row(r: &catalog::Row<'_>) -> Result<Row, Rot> {
     let (name, family) = (r.text(BUNDLE_NAME)?, r.text(FAMILY)?);
     if !reads_as_bundle_name(name) {
         return Err(r.refused(format!(
@@ -581,7 +579,7 @@ impl Decode for Registered {
 }
 
 /// Returns the registered call of kind `kind` that `r` holds.
-fn registered(r: &codec::Row<'_>, kind: Callable) -> Result<Registered, Rot> {
+fn registered(r: &catalog::Row<'_>, kind: Callable) -> Result<Registered, Rot> {
     let h = kind.fields();
     Ok(Registered {
         id: r.int(h.id)?,

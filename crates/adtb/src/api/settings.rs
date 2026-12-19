@@ -8,8 +8,7 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::catalog::codec::{Codec, NonNegative, SettingRow};
-use crate::catalog::{Catalog, engine_relation, saturated};
+use crate::catalog::{Catalog, Codec, NonNegative, SettingRow, engine_relation, saturated};
 use crate::exec::{F64, Val};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;

@@ -7,8 +7,7 @@ use adtb_lang::schema::{self, Prelude, Schema, TypeDefKind};
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty, TypeId};
 
-use crate::catalog::codec::{Field, Fields, Listed, ctor_fields, field, listed};
-use crate::catalog::saturated;
+use crate::catalog::{Field, Fields, Listed, ctor_fields, field, listed, saturated};
 use crate::exec::Val;
 
 use super::cause::{Broken, internal};

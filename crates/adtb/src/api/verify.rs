@@ -12,12 +12,10 @@ use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
 
-use crate::catalog::codec::{
-    Codec, Ctor, Decode, Field, Fields, IdField, MigrationRow, Relation, Row, ctor_fields, field,
-    listed, relation,
-};
 use crate::catalog::{
-    self, Catalog, Denier, KeptField, KeptRow, Rot, Verdict, engine_relation, saturated,
+    self, Catalog, Codec, Ctor, Decode, Denier, Field, Fields, IdField, KeptField, KeptRow,
+    MigrationRow, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field, listed,
+    relation, saturated,
 };
 use crate::exec::{F64, Val};
 use crate::key::Value;

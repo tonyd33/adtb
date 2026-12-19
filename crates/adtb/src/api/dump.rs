@@ -11,12 +11,10 @@ use adtb_lang::textual::{Form, Header, print, read_document};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::batch::ipc::IpcError;
-use crate::catalog::codec::{
-    self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, SettingRow,
-    ctor_fields, relation,
-};
 use crate::catalog::{
-    self, Deployed, Dormant, Fact, KeptRow, Mark, OWNER_ROLE, Origin, Rot, engine_relation,
+    self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, KeptRow, Mark,
+    OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow, ctor_fields,
+    engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
@@ -365,8 +363,8 @@ const FEED: Fields = ctor_fields(
     k::FEED,
     &["id", "bundle", "name", "ordinal", "relation", "set"],
 );
-const FEED_ID: Field = codec::field(FEED, "id");
-const FEED_BUNDLE: Field = codec::field(FEED, "bundle");
+const FEED_ID: Field = field(FEED, "id");
+const FEED_BUNDLE: Field = field(FEED, "bundle");
 
 impl Relation for relation::Feeds {
     type Row = FeedRow;
@@ -389,7 +387,7 @@ pub(crate) struct FeedMemberRow {
 }
 
 const MEMBER: Fields = ctor_fields(k::FEED_MEMBER, &["feed", "relation", "ctor"]);
-const MEMBER_FEED: Field = codec::field(MEMBER, "feed");
+const MEMBER_FEED: Field = field(MEMBER, "feed");
 
 impl Relation for relation::FeedMembers {
     type Row = FeedMemberRow;
