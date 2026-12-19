@@ -10,6 +10,7 @@ mod host;
 mod ir;
 mod join;
 mod layout;
+mod links;
 mod memory;
 mod meter;
 mod passed;
@@ -43,6 +44,7 @@ pub use layout::{
     field_type, is_record, key_type, key_value_ty, new_order_keys, row, scalar, stored_ctors,
     type_nodes,
 };
+pub use links::{Connection, Cx, Linked};
 pub use memory::{
     Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
 };

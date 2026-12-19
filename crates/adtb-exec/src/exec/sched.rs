@@ -10,6 +10,7 @@ use adtb_sys::fatal::contain;
 use adtb_sys::lock::{Lock, Ranked};
 use adtb_sys::pages;
 
+use super::links::{Connection, Linked, Links};
 use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
 
@@ -246,7 +247,7 @@ fn stopping(call: Box<dyn Resumable>, why: Stopped) -> Task {
     Box::new(move || call.stop(why))
 }
 
-struct Inner {
+pub(super) struct Inner {
     queue: Ranked<VecDeque<Task>>,
     calls: Ranked<Calls>,
     /// Workers parked, or about to park, on an empty queue.
@@ -264,6 +265,7 @@ pub struct Scheduler<R: Runtime> {
     inner: Arc<Inner>,
     workers: Lock<Vec<ThreadId>>,
     deadlines: Arc<Daemon<R>>,
+    links: Arc<Links<R>>,
     /// The worker and deadline threads it started.
     threads: Vec<ThreadId>,
 }
@@ -348,10 +350,11 @@ impl<R: Runtime> Scheduler<R> {
             admission,
             deadlines: Lock::new(None),
         });
+        let links = Arc::new(Links::new(&rt, workers));
         let ids: Vec<ThreadId> = (0..workers)
             .map(|i| {
-                let (rt2, inner) = (rt.clone(), inner.clone());
-                daemon::spawn_worker(&rt, i, move || work(&rt2, &inner))
+                let (rt2, inner, links) = (rt.clone(), inner.clone(), links.clone());
+                daemon::spawn_worker(&rt, i, move || work(&rt2, &inner, &links, i))
             })
             .collect();
         let deadlines = Daemon::new(rt.clone(), Role::Deadlines);
@@ -366,7 +369,24 @@ impl<R: Runtime> Scheduler<R> {
             inner,
             workers: Lock::new(ids),
             deadlines,
+            links,
             threads,
+        })
+    }
+
+    /// Run `conn` in steps on the workers, its first step soon. Returns its wake, or `conn` back
+    /// once the scheduler has shut down.
+    pub fn attach(
+        &self,
+        conn: Box<dyn Connection<R>>,
+    ) -> Result<Linked<R>, Box<dyn Connection<R>>> {
+        let id = self.links.attach(&self.rt, conn)?;
+        self.inner.unpark_idle(&self.rt);
+        Ok(Linked {
+            rt: self.rt.clone(),
+            links: Arc::downgrade(&self.links),
+            inner: Arc::downgrade(&self.inner),
+            id,
         })
     }
 
@@ -463,10 +483,11 @@ impl<R: Runtime> Scheduler<R> {
     }
 
     /// Stop every queued, ready and waiting call with `ShutDown`, and every running call once
-    /// its step returns `Wait` or `WaitUntil`; refuse every later call. Then stop the workers
-    /// once no task is left, wait for every one but the calling thread to return, and run any
-    /// task still queued on the calling thread.
+    /// its step returns `Wait` or `WaitUntil`; refuse every later call and connection. Then stop
+    /// the workers once no task is left and no op is in flight on their queues, wait for every
+    /// one but the calling thread to return, and run any task still queued on the calling thread.
     pub fn shutdown(&self) {
+        self.links.close(&self.rt);
         {
             let mut q = self.inner.queue.lock(&self.rt);
             let mut c = self.inner.calls.lock(&self.rt);
@@ -509,7 +530,7 @@ impl Inner {
         self.unpark_idle(rt);
     }
 
-    fn unpark_idle<R: Runtime>(&self, rt: &R) {
+    pub(super) fn unpark_idle<R: Runtime>(&self, rt: &R) {
         let idle = std::mem::take(&mut *self.idle.lock(rt));
         for t in idle {
             rt.unpark(t);
@@ -621,24 +642,43 @@ enum Next {
     Park,
 }
 
-fn work<R: Runtime>(rt: &R, inner: &Inner) {
+/// Run worker `i`: before it takes work and before it parks, hand each completion on its queue
+/// to the connection that submitted it; then run a ready connection's step, a task or a call's
+/// step, in that order.
+fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
     loop {
+        if links.reap(rt, i) {
+            inner.unpark_idle(rt);
+        }
+        if let Some(taken) = links.take(rt) {
+            links.step(rt, i, taken);
+            continue;
+        }
         let (next, stopped) = {
             let mut q = inner.queue.lock(rt);
             match q.pop_front() {
                 Some(t) => (Next::Task(t), false),
                 None => {
-                    let taken = inner.calls.lock(rt).take(rt.now(), &mut q);
+                    let mut c = inner.calls.lock(rt);
+                    let taken = c.take(rt.now(), &mut q);
                     let stopped = !q.is_empty();
                     let next = match taken {
                         Some((id, call, waker)) => Next::Call(id, call, waker),
                         None if stopped => continue,
-                        None if inner.stop.load(Ordering::Acquire) => return,
+                        None if inner.stop.load(Ordering::Acquire) && !links.busy(rt, i) => {
+                            return;
+                        }
                         None => {
+                            // Registered idle under the calls lock and before the last look at
+                            // the connections, so a wake after either finds this worker.
                             inner.idle.lock(rt).push(rt.current());
+                            if links.has_ready(rt) {
+                                continue;
+                            }
                             Next::Park
                         }
                     };
+                    drop(c);
                     (next, stopped)
                 }
             }
