@@ -114,7 +114,7 @@ struct Kept {
 impl Kept {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reads owners from file images, which have no guard"
+        reason = "goes if file images get an owner reader of their own"
     )]
     fn may_change(&self, page: Pid, bytes: &[u8]) -> bool {
         let kind = storage::kind(bytes);
@@ -136,7 +136,7 @@ impl Kept {
     /// of a scrub cursor row superseded.
     #[expect(
         clippy::disallowed_methods,
-        reason = "reads owners from file images, which have no guard"
+        reason = "goes if file images get an owner reader of their own"
     )]
     fn check(&self, before: &Files, after: &Files, what: &str) {
         let (a, b) = (&before[FILE], &after[FILE]);
@@ -160,7 +160,7 @@ impl Kept {
     /// states.
     #[expect(
         clippy::disallowed_methods,
-        reason = "reads owners from file images, which have no guard"
+        reason = "goes if file images get an owner reader of their own"
     )]
     fn only_gains(&self, page: Pid, before: &[u8], after: &[u8], what: &str) {
         if page == Pid::FIRST_DATA {

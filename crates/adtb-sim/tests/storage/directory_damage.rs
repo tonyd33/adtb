@@ -132,7 +132,7 @@ impl Replacement {
     /// Overwrite the page of `target` in `db` in place with this replacement.
     #[expect(
         clippy::disallowed_methods,
-        reason = "reads owners from probe copies, which have no guard"
+        reason = "goes if probe copies get an owner reader of their own"
     )]
     fn apply(self, db: &Database<SimRuntime>, target: Target) {
         let (pid, others) = target.pages(db);

@@ -1144,7 +1144,7 @@ fn index_objects<R: Runtime>(db: &Database<R>) -> Vec<RotObject> {
 /// Returns the files of the closed fixture, the owners of its pages and its application objects.
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 fn rot_fixture() -> (Files, Owners, Vec<RotObject>) {
     let files = seeded_files(REINDEX);
@@ -1193,7 +1193,7 @@ fn rot_fixture() -> (Files, Owners, Vec<RotObject>) {
 /// Returns the class of `page`, number `at` of a file whose application heaps have `owners`.
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 fn page_class(at: usize, page: &[u8], owners: &Owners) -> String {
     if at < Pid::FIRST_DATA.get() as usize {
@@ -1657,7 +1657,7 @@ fn reads_crossing(object: &RotObject, at: usize, page: &[u8]) -> Vec<Crossing> {
 /// Returns the application heap pages and leaves of `file` owned by `object`.
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 fn pages_of(file: &[u8], object: &RotObject) -> Vec<usize> {
     let owned = |(_, page): &(usize, &[u8])| {
@@ -1903,7 +1903,7 @@ fn first_page_reads(object: &RotObject) -> Vec<(&'static str, Crossing)> {
 #[test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 fn a_valid_page_of_another_owner_or_lacking_the_slot_refuses_naming_its_holder() {
     hook_rot_panics();

@@ -781,7 +781,7 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
 /// Returns the pages of `file`, each with its kind and owner.
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 fn page_kinds(file: &[u8]) -> BTreeMap<Pid, (u16, u32)> {
     file.chunks(PAGE)

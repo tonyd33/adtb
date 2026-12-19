@@ -290,7 +290,7 @@ pub(super) fn write_outs() -> Match {
 /// `writes` from which each operation ran.
 #[expect(
     clippy::disallowed_methods,
-    reason = "reads owners from file images, which have no guard"
+    reason = "goes if file images get an owner reader of their own"
 )]
 pub(super) fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
     let mut trace = Trace::default();
