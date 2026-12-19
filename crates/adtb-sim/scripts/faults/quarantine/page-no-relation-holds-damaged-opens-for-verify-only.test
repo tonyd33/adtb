@@ -1,0 +1,285 @@
+# A file with a page no relation holds failing its checksum opens, twice, for verify only: the
+# database is marked, every other call is refused naming it, and verify and the run holding the
+# database name the page. The page is the catalog's root, a page of the roles heap, the directory
+# of the empty grants heap, the status page, or the commit log's root or directory.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip catalog
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+fatal Quarantined { what: "the database" }
+  insert users { name: "b" }
+
+fatal Quarantined { what: "the database" }
+  from nothing in nowhere select 1
+
+fatal Quarantined { what: "the database" }
+  vacuum
+
+begin t fatal Quarantined { what: "the database" }
+
+call nope fatal Quarantined { what: "the database" }
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t1, where: "catalog fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t1, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t2, where: "catalog fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t2, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t2, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t3, where: "catalog fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t3, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t3, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip heap catalog::roles Role
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t4, where: "heap catalog::roles Role fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t4, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t4, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t5, where: "heap catalog::roles Role fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t5, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t5, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t6, where: "heap catalog::roles Role fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t6, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip directory catalog::grants RoleGrant
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t7, where: "directory catalog::grants RoleGrant fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t7, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t7, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t8, where: "directory catalog::grants RoleGrant fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t8, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t8, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t9, where: "directory catalog::grants RoleGrant fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t9, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip status
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t10, where: "status fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t10, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t10, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t11, where: "status fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t11, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t11, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t12, where: "status fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t12, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t12, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip commit log
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t13, where: "commit log fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t13, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t13, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t14, where: "commit log fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t14, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t14, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t15, where: "commit log fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t15, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t15, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip commit log directory
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t16, where: "commit log directory fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t16, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t16, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(5), run: RunId(3), at: t17, where: "commit log directory fails its checksum" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: t17, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(7), run: RunId(3), at: t17, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+reopen
+
+probe marks
+----
+the database
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t18, where: "commit log directory fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t18, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t18, where: "the database: quarantined whole, so the findings of this run are not kept" }

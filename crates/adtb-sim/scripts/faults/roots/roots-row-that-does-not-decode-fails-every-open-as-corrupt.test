@@ -1,0 +1,14 @@
+# A row of the heap of the catalog's own rows that does not decode, on a page that passes its
+# checksum, fails the open as a corrupt file, and the next open alike.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+raw catalog rows
+  Sum(0, [I64(-1), I64(-1), I64(-1), I64(-1), I64(-1), I64(-1)])
+
+reopen refused Corrupt { detail: "a roots row holds negative id -1" }
+
+reopen refused Corrupt { detail: "a roots row holds negative id -1" }

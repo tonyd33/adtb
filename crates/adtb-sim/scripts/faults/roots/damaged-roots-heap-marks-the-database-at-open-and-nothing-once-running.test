@@ -1,0 +1,34 @@
+# A page of the heap of the catalog's own rows failing its checksum while the database runs is a
+# verify finding and marks nothing, and fails the close, which writes the query windows into it;
+# failing it at the open marks the database.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+damage catalog rows
+
+command
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "catalog rows fails its checksum" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: t1, where: "the findings of run 1 were not kept: catalog rows fails its checksum" }
+
+probe marks
+----
+
+close fatal Storage { detail: "the windows of sys::query_windows were not written: page catalog rows fails its checksum" }
+
+reopen
+
+flip catalog rows
+
+reopen
+
+probe marks
+----
+the database

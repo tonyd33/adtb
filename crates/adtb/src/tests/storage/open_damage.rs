@@ -1,7 +1,7 @@
 //! Opening, verifying and dropping a transaction on a file with a page no relation holds damaged:
 //! the file opens for `verify` only and every other call fails `Quarantined`.
 
-use crate::testing::{Object, Plant, Probe};
+use crate::testing::{Object, Plant};
 use adtb_testkit::process::finished;
 use adtb_testkit::scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,10 +75,6 @@ fn clog_root<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
     db.testing().commit_log().root()
 }
 
-fn clog_directory<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
-    db.testing().commit_log().directory()[0]
-}
-
 /// Returns the files of a seeded, closed database and the page `pick` picks.
 fn seeded(seed: u64, pick: fn(&Database<SimRuntime>) -> Pid) -> (Files, Pid) {
     let mut sim = Sim::new(seed, Config::default());
@@ -113,45 +109,11 @@ fn assert_only_verify_runs(db: &Database<SimRuntime>, checksum: Option<Pid>) {
     assert_findings(&found, checksum);
 }
 
-fn assert_opens_for_verify(seed: u64, mut files: Files, page: Pid) {
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(seed, Config::default(), files);
-    for round in 0..2 {
-        finished(&mut sim, |rt| {
-            let db = open::open(&rt, FILE, &app(), &open::options(2))
-                .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
-            assert_only_verify_runs(&db, Some(page));
-            db.close().unwrap();
-        });
-    }
-}
-
-/// Space: a flip of a page of the catalog's rows, of an empty grants heap, of the catalog's root,
-/// of the status page and of the commit log's root and directory, on the simulator, and of the
-/// first three in a real file; two opens of each.
+/// Space: a flip of a page of the catalog's rows, of an empty grants heap and of the catalog's
+/// root, in a real file; two opens of each.
 #[test]
-fn a_flip_of_a_page_no_relation_holds_opens_for_verify_only_and_verify_names_it() {
+fn a_flip_in_a_real_file_of_a_page_no_relation_holds_opens_for_verify_only_and_verify_names_it() {
     type RealPick = fn(&Database) -> Pid;
-    let (files, _) = seeded(1, status_page);
-    let mut sim = Sim::with_files(1, Config::default(), files.clone());
-    let mut pages = Vec::new();
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        pages = [
-            roles_page,
-            grants_page,
-            catalog_root,
-            status_page,
-            clog_root,
-            clog_directory,
-        ]
-        .map(|pick| pick(&db))
-        .to_vec();
-    });
-    assert_eq!(6, pages.iter().collect::<BTreeSet<_>>().len(), "{pages:?}");
-    for page in pages {
-        assert_opens_for_verify(1, files.clone(), page);
-    }
     let real: [(&str, RealPick); 3] = [
         ("roles", roles_page),
         ("grants", grants_page),
@@ -169,26 +131,6 @@ fn a_flip_of_a_page_no_relation_holds_opens_for_verify_only_and_verify_names_it(
         let found = api::printed(crate::verify_file(&path, &app(), &real_options()).unwrap());
         assert_findings(&found, Some(page));
     }
-}
-
-#[test]
-fn verify_of_an_unread_catalog_says_what_it_did_not_check() {
-    let (mut files, page) = seeded(6, catalog_root);
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(6, Config::default(), files);
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        let found = api::printed(db.verify(None).unwrap());
-        assert_eq!(vec![UNREAD, NOT_KEPT], structure_places(&found));
-        assert_eq!(
-            "the database",
-            quarantined(db.verify(Some("catalog::roles")).map(drop))
-        );
-        assert_eq!(
-            "the database",
-            quarantined(db.verify(Some("users")).map(drop))
-        );
-    });
 }
 
 /// Returns each page of `file` that differs from `before`, past the file header.
@@ -261,20 +203,9 @@ fn an_open_of_a_damaged_file_writes_only_the_mark() {
     }
 }
 
-/// Space: a flipped status page, on the simulator and in a real file.
+/// Space: a flipped status page in a real file.
 #[test]
-fn a_marked_open_refuses_a_diverged_log_and_opens_with_none() {
-    let (mut files, page) = seeded(20, status_page);
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(20, Config::default(), files);
-    finished(&mut sim, |rt| {
-        let got = open::open(&rt, FILE, &Log::new([CLEAN]), &open::options(2));
-        assert_diverged_at_1(got.map(drop));
-        let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
-        assert!(holds_users(&db), "the file's own committed migration reads");
-        assert_only_verify_runs(&db, Some(page));
-        db.close().unwrap();
-    });
+fn a_marked_real_file_refuses_a_diverged_log_and_opens_with_none() {
     let (_dir, path) = scratch("status");
     let db = Database::open(&path, &app(), &real_options()).unwrap();
     let page = real_damaged(db, &path, status_page);
@@ -910,92 +841,6 @@ fn a_flip_of_any_page_kind_opens_and_verify_finds_it() {
             });
         }
     }
-}
-
-#[test]
-fn a_row_that_does_not_decode_on_a_good_page_fails_open_unmarked() {
-    let (files, _) = seeded(61, status_page);
-    let mut sim = Sim::with_files(61, Config::default(), files);
-    finished(&mut sim, |rt| {
-        let options = Options {
-            page_size: PAGE as u32,
-            threads: 2,
-            ..Options::new(FILE)
-        };
-        let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
-        let (catalog, txns) = crate::catalog::Catalog::open(rt, &pager).unwrap();
-        let begun = txns.begin(&pager).unwrap();
-        let x = begun.xid();
-        let negative = crate::key::Value::Sum {
-            ctor: 0,
-            fields: vec![crate::key::Value::I64(-1); 6],
-        };
-        catalog
-            .structures()
-            .rows()
-            .unwrap()
-            .insert(&pager, x, &[negative])
-            .unwrap();
-        txns.commit(&pager, begun).unwrap().done();
-        pager.close();
-    });
-    let mut rounds = Sim::with_files(61, Config::default(), sim.files());
-    for round in 0..2 {
-        finished(&mut rounds, |rt| {
-            let Err(OpenError::Corrupt { detail }) =
-                open::open(&rt, FILE, &app(), &open::options(2))
-            else {
-                panic!("round {round}: the open is refused Corrupt");
-            };
-            let negative = "a roots row holds negative id -1";
-            assert_eq!(negative, detail, "round {round}");
-        });
-    }
-    assert_eq!(
-        BTreeSet::new(),
-        with_pager(&mut rounds, |p| Probe::of(p).marks())
-    );
-}
-
-#[test]
-fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
-    let (mut files, _) = seeded(42, catalog_root);
-    let mut sim = Sim::with_files(42, Config::default(), files.clone());
-    let mut page = None;
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        db.testing().plant(Plant::RefuseKeptStore).unwrap();
-        assert!(!api::printed(db.verify(None).unwrap()).is_empty());
-        assert_eq!(
-            BTreeSet::new(),
-            db.testing().probe().marks(),
-            "once running"
-        );
-        let pages = db.testing().pages(Object::CatalogRows).unwrap();
-        api::close_meeting_one_of(db, &pages);
-    });
-    let mut sim2 = Sim::with_files(42, Config::default(), files.clone());
-    finished(&mut sim2, |rt| {
-        let options = Options {
-            page_size: PAGE as u32,
-            threads: 2,
-            ..Options::new(FILE)
-        };
-        let (p, _) = Pager::open(rt.clone(), &options).unwrap();
-        let (catalog, _) = crate::catalog::Catalog::load(rt, &p).unwrap();
-        page = Some(catalog.kept_pages(&p).unwrap()[0]);
-    });
-    DATA.flip(&mut files, page.unwrap(), 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(42, Config::default(), files);
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        assert_eq!(
-            BTreeSet::from([Quarantine::Database]),
-            db.testing().probe().marks(),
-            "at open"
-        );
-        db.close().unwrap();
-    });
 }
 
 #[test]

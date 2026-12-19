@@ -1,0 +1,40 @@
+# An open of a file whose status page fails its checksum refuses a log whose first migration
+# differs from the file's with `Diverged`, and opens with an empty log for verify only, reading
+# the file's own committed migration.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+flip status
+
+migrate at 1 refused Diverged { version: 1 }
+  module app
+  add module app
+  add type Other = { id: Key others }
+  add relation others : Other key id generate sequence
+
+migrate at 1
+
+probe marks
+----
+the database
+
+probe type
+  from u in users select u.id
+----
+Set (Key users)
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t1, where: "status fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t1, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }

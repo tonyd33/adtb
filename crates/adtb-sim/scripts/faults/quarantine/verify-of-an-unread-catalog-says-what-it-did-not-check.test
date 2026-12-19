@@ -1,0 +1,21 @@
+# Verify of a file whose catalog's root fails its checksum says it checked only the pages and the
+# log and keeps no findings; a verify of one relation, of the engine's or the file's own, is
+# refused naming the database.
+use quarantine
+
+flip catalog
+
+reopen
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(2), run: RunId(2), at: t1, where: "catalog fails its checksum" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: t1, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }
+
+fatal Quarantined { what: "the database" }
+  verify catalog::roles
+
+fatal Quarantined { what: "the database" }
+  verify users
