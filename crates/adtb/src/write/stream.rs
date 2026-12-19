@@ -76,7 +76,7 @@ impl<R: Runtime> Database<R> {
         if !occurrences.is_empty()
             || !input::inputs(text.schema, &terms, root).is_empty()
             || matches!(terms.ty(root), adtb_lang::types::Ty::Change)
-            || matches!(terms.kind(root), adtb_lang::kernel::Kind::Transact(..))
+            || terms.kind(root).as_transact().is_some()
         {
             return Ok(None);
         }

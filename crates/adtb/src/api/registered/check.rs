@@ -4,7 +4,7 @@ use std::sync::Arc;
 use adtb_lang::ast::{self, BundleItem, FnDecl, QName};
 use adtb_lang::check::{Bundles, Compiled, InScope, Pasts, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
-use adtb_lang::kernel::{self, Kind, Terms, Tm, Var};
+use adtb_lang::kernel::{self, Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::reads::{self, ReadSet};
@@ -209,10 +209,7 @@ fn declared(
 
 /// Returns whether `t` writes and the `retry n` of the `transact` block it is.
 fn shape(terms: &Terms, t: Tm) -> (bool, Option<u64>) {
-    let retry = match terms.kind(t) {
-        Kind::Transact(_, o) => o.retry,
-        _ => None,
-    };
+    let retry = terms.kind(t).as_transact().and_then(|(_, o)| o.retry);
     (terms.writes(t), retry)
 }
 

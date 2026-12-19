@@ -264,13 +264,13 @@ impl Run<'_, '_> {
     fn statement(&self, t: Tm, env: &Env) -> R<Outcome> {
         let h = self.here(Arena::Query);
         let mut effects = Effects::new();
-        let result = match self.query.kind(t) {
-            Kind::Transact(b, _) => self.block(&h, *b, env, &mut effects)?,
-            _ if *self.query.ty(t) == Ty::Change => {
+        let result = match self.query.kind(t).as_transact() {
+            Some((b, _)) => self.block(&h, b, env, &mut effects)?,
+            None if *self.query.ty(t) == Ty::Change => {
                 self.write(&h, t, env, &mut effects)?;
                 Value::unit()
             }
-            _ => {
+            None => {
                 let result = self.eval(&h, t, env)?;
                 return Ok(Outcome {
                     result,

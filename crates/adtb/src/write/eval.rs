@@ -304,18 +304,18 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let _inputs = self.bind_inputs(&mut env)?;
         let mut effects: Effects = self.rows_in.held();
         let t = self.root;
-        let result = match self.terms.kind(t) {
-            Kind::Transact(b, _) => {
+        let result = match self.terms.kind(t).as_transact() {
+            Some((b, _)) => {
                 let since = self.db.rt.now();
-                let v = self.block(*b, &env, &mut effects)?;
+                let v = self.block(b, &env, &mut effects)?;
                 self.meter(t, since, effects.len());
                 v
             }
-            _ if *self.terms.ty(t) == Ty::Change => {
+            None if *self.terms.ty(t) == Ty::Change => {
                 self.write(t, &env, &mut effects)?;
                 self.grant.hold(Val::record(Vec::new()))?
             }
-            _ => {
+            None => {
                 return Ok(Done {
                     result: self.eval(Arena::Statement, t, &env)?,
                     inserted: Counts::new(),

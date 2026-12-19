@@ -41,13 +41,12 @@ impl<R: Runtime> Stmt<'_, R> {
             self.db.quarantined_indexes(),
         );
         let root = self.root();
-        match self.terms().kind(root) {
-            Kind::Transact(b, _) => {
-                let b = *b;
+        match self.terms().kind(root).as_transact() {
+            Some((b, _)) => {
                 let n = Node::new("Transact", "", vec![self.block_node(&d, b)?]);
                 Ok(self.ran(n, root))
             }
-            _ => self.write_node(&d, root),
+            None => self.write_node(&d, root),
         }
     }
 

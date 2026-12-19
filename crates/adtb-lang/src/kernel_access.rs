@@ -1,4 +1,4 @@
-use super::{Kind, Tm, Var};
+use super::{Kind, Tm, TxnOptions, Var};
 
 impl Kind {
     /// Returns the variable this term reads, `None` for any other term.
@@ -37,6 +37,14 @@ impl Kind {
     pub fn as_key(&self) -> Option<Tm> {
         match self {
             Kind::Key(x) => Some(*x),
+            _ => None,
+        }
+    }
+
+    /// Returns the block and options of a `transact`, `None` for any other term.
+    pub fn as_transact(&self) -> Option<(Tm, &TxnOptions)> {
+        match self {
+            Kind::Transact(b, o) => Some((*b, o)),
             _ => None,
         }
     }
