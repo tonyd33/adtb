@@ -1,18 +1,26 @@
-//! Values of the schema's types in the wire value encoding.
+//! Values of the schema's types in the wire value encoding, through the codec of `adtb_wire`.
 
 use adtb_lang::ast;
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
-use adtb_lang::types::{Base, CtorSet, KeyCtors, RelId, RelRef, Ty, TypeId};
+use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty, TypeId};
+use adtb_wire::wire::{self, Ctor, Field, Type, Value, Writer};
 
 use crate::exec::{Val, zoned_offset};
-use crate::heap::put_uvarint;
 
 /// A type argument in scope: its type and the type expression a signature writes for it.
 #[derive(Clone)]
 struct Arg<'a> {
     ty: Ty,
     written: Option<&'a ast::Type>,
+}
+
+/// The schema types are taken at, and whether an anonymous record or sum no type expression
+/// writes takes its fields and constructors in name order.
+#[derive(Clone, Copy)]
+struct Cx<'s> {
+    schema: &'s Schema,
+    free: bool,
 }
 
 /// Append `v`, a value of `ty` at `schema`, in the wire value encoding, the fields and
@@ -26,186 +34,292 @@ pub(in crate::api) fn encode(
     v: &Val,
     out: &mut Vec<u8>,
 ) -> Option<()> {
-    value(
-        Cx {
-            schema,
-            free: false,
-        },
-        (ty, written),
-        &[],
-        v,
-        out,
-    )
+    let cx = Cx {
+        schema,
+        free: false,
+    };
+    let wty = wire_type(cx, (ty, written), &[])?;
+    let mut w = Writer::new();
+    wire::encode(&wty, &value(schema, (ty, &[]), &wty, v)?, &mut w).ok()?;
+    out.extend(w.into_bytes());
+    Some(())
+}
+
+/// Returns the wire type of `ty` at `schema`, each anonymous record's fields and anonymous sum's
+/// constructors in name order. Returns `None` for a type no value of a result takes: a type
+/// parameter, a function, a group, a change, or a key of a relation or constructors not yet
+/// resolved.
+pub(in crate::api) fn result_type(schema: &Schema, ty: &Ty) -> Option<Type> {
+    wire_type(Cx { schema, free: true }, (ty, None), &[])
+}
+
+/// Returns `v`, a value of `ty` at `schema`, as a value of `w`, the wire type of `ty`. Returns
+/// `None` for a value not of `ty` or a zoned date-time whose zone the rules do not define.
+pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Option<Value> {
+    value(schema, (ty, &[]), w, v)
 }
 
 /// Returns the report of `rows`, rows of type `row` at `schema`: the result descriptor of `row`,
-/// and the rows as a Rows body, each anonymous record's fields in name order as the descriptor
-/// lists them. Returns `None` when `row` has no descriptor or a row is not of it.
+/// and the rows as a Rows body, at [`result_type`]. Returns `None` when `row` has no wire type or
+/// a row is not of it.
 pub(in crate::api) fn report(
     schema: &Schema,
     row: &Ty,
     rows: &[Val],
 ) -> Option<(Vec<u8>, Vec<u8>)> {
-    let mut head = Vec::new();
-    descriptor(schema, row, &mut head)?;
-    let mut body = Vec::new();
-    put_uvarint(rows.len() as u64, &mut body);
+    let wty = result_type(schema, row)?;
+    let mut head = Writer::new();
+    wty.write(&mut head).ok()?;
+    let mut body = Writer::new();
+    body.uvarint(rows.len() as u64);
     for v in rows {
-        value(Cx { schema, free: true }, (row, None), &[], v, &mut body)?;
+        wire::encode(&wty, &to_wire(schema, row, &wty, v)?, &mut body).ok()?;
     }
-    Some((head, body))
+    Some((head.into_bytes(), body.into_bytes()))
 }
 
-/// The schema values are encoded at, and whether an anonymous record's fields are taken in name
-/// order.
-#[derive(Clone, Copy)]
-struct Cx<'s> {
-    schema: &'s Schema,
-    free: bool,
-}
-
-fn value(
+/// Returns the wire type of `ty` with type arguments `env`. Each anonymous record's fields and
+/// each anonymous sum's constructors are in the order `written` writes them, else in name order
+/// when `cx` is free; an anonymous sum's constructor is tagged by its place in that order,
+/// counting from 1.
+fn wire_type(
     cx: Cx<'_>,
     (ty, written): (&Ty, Option<&ast::Type>),
     env: &[Arg<'_>],
-    v: &Val,
-    out: &mut Vec<u8>,
-) -> Option<()> {
+) -> Option<Type> {
     let schema = cx.schema;
-    match ty {
-        Ty::Base(b) => base(*b, v, out),
+    Some(match ty {
+        Ty::Base(b) => base(*b),
         Ty::Param(i) => {
             let a = env.get(*i as usize)?;
-            value(cx, (&a.ty, a.written), &[], v, out)
+            wire_type(cx, (&a.ty, a.written), &[])?
         }
         Ty::Data { def, args, ctors } => {
-            let tys: Vec<Ty> = env.iter().map(|a| a.ty.clone()).collect();
-            let inner: Vec<Arg<'_>> = (args.iter().enumerate())
-                .map(|(i, a)| match a {
-                    Ty::Param(j) => env.get(*j as usize).cloned(),
-                    _ => Some(Arg {
-                        ty: a.subst(&tys),
-                        written: written_arg(written, i),
-                    }),
-                })
-                .collect::<Option<_>>()?;
+            let inner = type_args(args, written, env)?;
             match &schema.ty(*def).kind {
-                TypeDefKind::Newtype { base, .. } => value(cx, (base, None), &inner, v, out),
-                TypeDefKind::Sum {
-                    header, ctors: all, ..
-                } => {
-                    let (at, fields) = match v {
-                        Val::Ctor(at, fields) => (*at, fields),
-                        Val::Record(fields) => (0, fields),
-                        _ => return None,
-                    };
-                    let c = all.get(at as usize)?;
-                    tag(schema, (*def, ctors.as_ref(), all.len()), at, out)?;
-                    let declared: Vec<_> = header.iter().chain(&c.fields).collect();
-                    (declared.len() == fields.len()).then_some(())?;
-                    (declared.iter().zip(fields.iter()))
-                        .try_for_each(|(f, x)| value(cx, (&f.ty, None), &inner, x, out))
-                }
+                TypeDefKind::Newtype { base, .. } => Type::Newtype {
+                    name: type_name(schema, *def),
+                    inner: Box::new(wire_type(cx, (base, None), &inner)?),
+                },
+                TypeDefKind::Sum { .. } => sum_type(cx, (*def, ctors.as_deref()), &inner, false)?,
             }
         }
         Ty::Key {
             rel: RelRef::Declared(rel),
-            ..
-        } => key(cx, *rel, v, out),
-        Ty::Tag(t) => {
-            let (Ty::Data { def, ctors, .. }, Val::Ctor(at, fs)) = (&**t, v) else {
-                return None;
-            };
-            let TypeDefKind::Sum { ctors: all, .. } = &schema.ty(*def).kind else {
-                return None;
-            };
-            (fs.is_empty() && (*at as usize) < all.len()).then_some(())?;
-            tag(schema, (*def, ctors.as_ref(), all.len()), *at, out)
-        }
+            ctors,
+        } => key_type(cx, *rel, ctors)?,
+        Ty::Tag(t) => match &**t {
+            Ty::Data { def, ctors, .. } => sum_type(cx, (*def, ctors.as_deref()), &[], true)?,
+            Ty::Sum { .. } => strip(wire_type(cx, (t, written), env)?),
+            _ => return None,
+        },
         Ty::Set(t) | Ty::NonEmpty(t) => {
-            let Val::Set(xs) = v else {
-                return None;
-            };
-            let mut elems = Vec::new();
-            for x in xs.iter() {
-                elems.push(Vec::new());
-                value(cx, (t, written_arg(written, 0)), env, x, elems.last_mut()?)?;
-            }
-            elems.sort();
-            put_uvarint(elems.len() as u64, out);
-            out.extend(elems.concat());
-            Some(())
+            Type::Set(Box::new(wire_type(cx, (t, written_arg(written, 0)), env)?))
         }
         Ty::Record(fs) => {
-            let Val::Record(xs) = v else {
-                return None;
-            };
             let wfs = written.map(|w| match &w.kind {
                 ast::TypeKind::Record(wfs) => &wfs[..],
                 _ => &[],
             });
-            record(cx, (fs, xs), wfs, env, out)
+            Type::Record {
+                name: String::new(),
+                fields: anon_fields(cx, fs, wfs, env)?,
+            }
         }
         Ty::Sum { ctors, sel } => {
-            let (Val::Ctor(at, xs), Some(ast::TypeKind::Sum(wcs))) = (v, written.map(|w| &w.kind))
-            else {
-                return None;
+            let order: Vec<(usize, Option<&[ast::FieldType]>)> = match written.map(|w| &w.kind) {
+                Some(ast::TypeKind::Sum(wcs)) if wcs.len() == ctors.len() => (wcs.iter())
+                    .map(|w| {
+                        let at = ctors.iter().position(|(n, _)| *n == w.name.text)?;
+                        Some((at, Some(w.record.as_deref().unwrap_or_default())))
+                    })
+                    .collect::<Option<_>>()?,
+                None if cx.free => (0..ctors.len()).map(|at| (at, None)).collect(),
+                _ => return None,
             };
-            let (name, fs) = ctors.get(*at as usize)?;
-            let (pos, w) = wcs.iter().enumerate().find(|(_, c)| c.name.text == *name)?;
-            if sel.as_ref().map_or(wcs.len(), Vec::len) > 1 {
-                put_uvarint(pos as u64 + 1, out);
+            let listed = (order.into_iter().zip(1..))
+                .filter(|((at, _), _)| sel.as_ref().is_none_or(|s| s.contains(&(*at as u32))))
+                .map(|((at, wfs), tag)| {
+                    let (name, fs) = ctors.get(at)?;
+                    Some(Ctor {
+                        tag,
+                        name: name.clone(),
+                        fields: anon_fields(cx, fs, wfs, env)?,
+                    })
+                })
+                .collect::<Option<_>>()?;
+            Type::Sum {
+                name: String::new(),
+                ctors: listed,
             }
-            let wfs = w.record.as_deref().unwrap_or_default();
-            record(cx, (fs, xs), Some(wfs), env, out)
         }
-        Ty::Unit => matches!(v, Val::Record(xs) if xs.is_empty()).then_some(()),
+        Ty::Unit => Type::Record {
+            name: String::new(),
+            fields: Vec::new(),
+        },
         Ty::Key {
             rel: RelRef::Ahead(_),
             ..
         }
         | Ty::Group(..)
         | Ty::Fn(..)
-        | Ty::Change => None,
-    }
+        | Ty::Change => return None,
+    })
 }
 
-/// Append `xs`, the values of fields `fs`, in the order `written` writes the fields, or in name
-/// order when nothing is written and `cx` takes it.
-fn record(
+/// Returns the type arguments `args` of a type `written` names, in scope `env`.
+fn type_args<'a>(
+    args: &[Ty],
+    written: Option<&'a ast::Type>,
+    env: &[Arg<'a>],
+) -> Option<Vec<Arg<'a>>> {
+    let tys: Vec<Ty> = env.iter().map(|a| a.ty.clone()).collect();
+    (args.iter().enumerate())
+        .map(|(i, a)| match a {
+            Ty::Param(j) => env.get(*j as usize).cloned(),
+            _ => Some(Arg {
+                ty: a.subst(&tys),
+                written: written_arg(written, i),
+            }),
+        })
+        .collect()
+}
+
+/// Returns the fields `fs` of an anonymous record or constructor in the order `written` writes
+/// them, else in name order when `cx` is free.
+fn anon_fields(
     cx: Cx<'_>,
-    (fs, xs): (&[(String, Ty)], &[Val]),
+    fs: &[(String, Ty)],
     written: Option<&[ast::FieldType]>,
     env: &[Arg<'_>],
-    out: &mut Vec<u8>,
-) -> Option<()> {
-    (fs.len() == xs.len()).then_some(())?;
+) -> Option<Vec<Field>> {
     match written {
-        Some(wfs) if wfs.len() == fs.len() => wfs.iter().try_for_each(|w| {
-            let at = fs.iter().position(|(n, _)| *n == w.name.text)?;
-            value(cx, (&fs.get(at)?.1, Some(&w.ty)), env, xs.get(at)?, out)
-        }),
-        None if cx.free => {
-            (fs.iter().zip(xs)).try_for_each(|((_, t), x)| value(cx, (t, None), env, x, out))
-        }
+        Some(wfs) if wfs.len() == fs.len() => (wfs.iter())
+            .map(|w| {
+                let (name, t) = fs.iter().find(|(n, _)| *n == w.name.text)?;
+                field(cx, name, (t, Some(&w.ty)), env)
+            })
+            .collect(),
+        None if cx.free => (fs.iter())
+            .map(|(n, t)| field(cx, n, (t, None), env))
+            .collect(),
         _ => None,
     }
 }
 
-/// Append the tag of constructor `at` of sum `def` of `n` constructors, a value of the
-/// constructors `set`, every one for `None`, when the set has two or more members.
-fn tag(
-    schema: &Schema,
-    (def, set, n): (TypeId, Option<&CtorSet>, usize),
-    at: u32,
-    out: &mut Vec<u8>,
-) -> Option<()> {
-    if set.map_or(n, Vec::len) > 1 {
-        let mut ids = schema.ids().type_ctor_ids(def);
-        let (_, id) = ids.find(|(r, _)| r.index() == at)?;
-        put_uvarint(id.raw(), out);
+fn field(cx: Cx<'_>, name: &str, ty: (&Ty, Option<&ast::Type>), env: &[Arg<'_>]) -> Option<Field> {
+    Some(Field {
+        name: name.to_owned(),
+        ty: wire_type(cx, ty, env)?,
+    })
+}
+
+/// Returns `ty`, a sum, with every constructor's fields removed.
+fn strip(ty: Type) -> Type {
+    match ty {
+        Type::Sum { name, ctors } => Type::Sum {
+            name,
+            ctors: (ctors.into_iter())
+                .map(|c| Ctor {
+                    fields: Vec::new(),
+                    ..c
+                })
+                .collect(),
+        },
+        other => other,
     }
-    Some(())
+}
+
+/// Returns the wire type of declared sum `def` restricted to constructors `set`, every one for
+/// `None`, with type arguments `env`: a record for a sum of one constructor, else the sum of the
+/// set's constructors tagged by their ids, without fields when `tags`.
+fn sum_type(
+    cx: Cx<'_>,
+    (def, set): (TypeId, Option<&[u32]>),
+    env: &[Arg<'_>],
+    tags: bool,
+) -> Option<Type> {
+    let schema = cx.schema;
+    let TypeDefKind::Sum {
+        header, ctors: all, ..
+    } = &schema.ty(def).kind
+    else {
+        return None;
+    };
+    let payload = |c: usize| -> Option<Vec<Field>> {
+        if tags {
+            return Some(Vec::new());
+        }
+        (header.iter().chain(&all.get(c)?.fields))
+            .map(|f| field(cx, &f.name, (&f.ty, None), env))
+            .collect()
+    };
+    let name = type_name(schema, def);
+    if all.len() == 1 && !tags {
+        return Some(Type::Record {
+            name,
+            fields: payload(0)?,
+        });
+    }
+    let members: Vec<u32> = match set {
+        Some(set) => set.to_vec(),
+        None => (0..all.len() as u32).collect(),
+    };
+    let ctors = (members.into_iter())
+        .map(|c| {
+            Some(Ctor {
+                tag: ctor_id(schema, def, c)?,
+                name: all.get(c as usize)?.name.clone(),
+                fields: payload(c as usize)?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(Type::Sum { name, ctors })
+}
+
+/// Returns the wire type of a key of `rel` naming constructors `ctors`: its value a sequence's
+/// `I64`, a `uuidv7` key's sixteen bytes, its one field's type, or a record of its fields in the
+/// order its `key` clause writes them.
+fn key_type(cx: Cx<'_>, rel: RelId, ctors: &KeyCtors) -> Option<Type> {
+    let schema = cx.schema;
+    let r = schema.relation(rel);
+    let listed: Vec<u64> = match ctors {
+        KeyCtors::All => (schema.ids().type_ctor_ids(r.elem_def))
+            .map(|(_, id)| id.raw())
+            .collect(),
+        KeyCtors::Only(set) => (set.iter())
+            .map(|c| ctor_id(schema, r.elem_def, *c))
+            .collect::<Option<_>>()?,
+        KeyCtors::Late(_) => return None,
+    };
+    let field_ty = |f: &String| wire_type(cx, (&key_field_ty(schema, rel, f), None), &[]);
+    let value = match (&r.generate, r.key.as_slice()) {
+        (Some(Generator::Sequence), _) => Type::I64,
+        (Some(Generator::Uuidv7), _) => Type::Uuid,
+        (None | Some(Generator::Clock), [f]) => field_ty(f)?,
+        (None | Some(Generator::Clock), declared) => Type::Record {
+            name: String::new(),
+            fields: (declared.iter())
+                .map(|f| {
+                    Some(Field {
+                        name: f.clone(),
+                        ty: field_ty(f)?,
+                    })
+                })
+                .collect::<Option<_>>()?,
+        },
+    };
+    Some(Type::Key {
+        relation: format!("{}::{}", schema.module(r.module).name, r.name),
+        ctors: listed,
+        value: Box::new(value),
+    })
+}
+
+/// Returns the qualified name of declared type `def`.
+fn type_name(schema: &Schema, def: TypeId) -> String {
+    let d = schema.ty(def);
+    format!("{}::{}", schema.module(d.module).name, d.name)
 }
 
 /// Returns the type expression `written` gives for argument `i` of the type it names.
@@ -220,255 +334,199 @@ fn written_arg(written: Option<&ast::Type>, i: usize) -> Option<&ast::Type> {
     types.nth(i)
 }
 
-/// Append `v`, a key of `rel`, in the wire value encoding, as [`encode`] does.
-fn key(cx: Cx<'_>, rel: RelId, v: &Val, out: &mut Vec<u8>) -> Option<()> {
-    let schema = cx.schema;
-    let r = schema.relation(rel);
-    match (&r.generate, v) {
-        (Some(Generator::Sequence), Val::Int(n)) => out.extend_from_slice(&n.to_le_bytes()),
-        (Some(Generator::Uuidv7), Val::Bytes(b)) if b.len() == 16 => out.extend_from_slice(b),
-        (Some(Generator::Sequence | Generator::Uuidv7), _) => return None,
-        (None | Some(Generator::Clock), _) => {
-            let field = |f: &String| key_field_ty(schema, rel, f);
-            return match r.key.as_slice() {
-                [f] => value(cx, (&field(f), None), &[], v, out),
-                declared => {
-                    let Val::Record(fields) = v else {
-                        return None;
-                    };
-                    let sorted = key_names(schema, rel);
-                    declared.iter().try_for_each(|f| {
-                        let at = sorted.iter().position(|n| n == f)?;
-                        value(cx, (&field(f), None), &[], fields.get(at)?, out)
-                    })
-                }
-            };
-        }
-    }
-    Some(())
-}
-
-/// Append the result descriptor of `ty` at `schema`. Returns `None` for a type with none: an
-/// anonymous sum, a key generated by `uuidv7`, whose sixteen bytes no descriptor describes, a key
-/// of a relation not yet declared or of constructors not yet resolved, or a type no value takes.
-fn descriptor(schema: &Schema, ty: &Ty, out: &mut Vec<u8>) -> Option<()> {
-    match ty {
-        Ty::Base(b) => {
-            let (code, scale) = base_code(*b);
-            out.push(code);
-            if let Some(s) = scale {
-                put_uvarint(u64::from(s), out);
-            }
-        }
-        Ty::Data { def, args, .. } => match &schema.ty(*def).kind {
-            TypeDefKind::Newtype { base, .. } => {
-                out.push(0x24);
-                text(&type_name(schema, *def), out);
-                descriptor(schema, &base.subst(args), out)?;
-            }
-            TypeDefKind::Sum { .. } => sum_descriptor(schema, ty, false, out)?,
-        },
-        Ty::Key {
-            rel: RelRef::Declared(rel),
-            ctors,
-        } => key_descriptor(schema, (*rel, ctors), out)?,
-        Ty::Tag(t) => sum_descriptor(schema, t, true, out)?,
-        Ty::Set(t) | Ty::NonEmpty(t) => {
-            out.push(0x22);
-            descriptor(schema, t, out)?;
-        }
-        Ty::Record(fs) => {
-            out.push(0x20);
-            text("", out);
-            fields(
-                schema,
-                &mut fs.iter().map(|(n, t)| (n.as_str(), t.clone())),
-                out,
-            )?;
-        }
-        Ty::Key {
-            rel: RelRef::Ahead(_),
-            ..
-        }
-        | Ty::Sum { .. }
-        | Ty::Param(_)
-        | Ty::Group(..)
-        | Ty::Fn(..)
-        | Ty::Unit
-        | Ty::Change => return None,
-    }
-    Some(())
-}
-
-/// Append the result descriptor of `ty`, a declared sum, or of a tag of it when `tags`: a record
-/// for a sum of one constructor, else each constructor of its set, with no fields for a tag.
-fn sum_descriptor(schema: &Schema, ty: &Ty, tags: bool, out: &mut Vec<u8>) -> Option<()> {
-    let Ty::Data { def, args, ctors } = ty else {
-        return None;
-    };
-    let TypeDefKind::Sum {
-        header, ctors: all, ..
-    } = &schema.ty(*def).kind
-    else {
-        return None;
-    };
-    let payload = |c: usize| {
-        (header.iter().chain(&all[c].fields))
-            .filter(|_| !tags)
-            .map(|f| (f.name.as_str(), f.ty.subst(args)))
-    };
-    if all.len() == 1 && !tags {
-        out.push(0x20);
-        text(&type_name(schema, *def), out);
-        return fields(schema, &mut payload(0), out);
-    }
-    out.push(0x21);
-    text(&type_name(schema, *def), out);
-    let ids: Vec<_> = schema.ids().type_ctor_ids(*def).collect();
-    let members: Vec<u32> = match ctors {
-        Some(set) => set.clone(),
-        None => (0..all.len() as u32).collect(),
-    };
-    put_uvarint(members.len() as u64, out);
-    members.into_iter().try_for_each(|c| {
-        let (_, id) = ids.iter().find(|(r, _)| r.index() == c)?;
-        put_uvarint(id.raw(), out);
-        text(&all.get(c as usize)?.name, out);
-        fields(schema, &mut payload(c as usize), out)
-    })
-}
-
-/// Returns the qualified name of declared type `def`.
-fn type_name(schema: &Schema, def: TypeId) -> String {
-    let d = schema.ty(def);
-    format!("{}::{}", schema.module(d.module).name, d.name)
-}
-
-/// Append the result descriptor of a key of `rel` naming constructors `ctors`, as [`descriptor`]
-/// does.
-fn key_descriptor(
-    schema: &Schema,
-    (rel, ctors): (RelId, &KeyCtors),
-    out: &mut Vec<u8>,
-) -> Option<()> {
-    let r = schema.relation(rel);
-    let ids: Vec<_> = schema.ids().type_ctor_ids(r.elem_def).collect();
-    let listed: Vec<u64> = match ctors {
-        KeyCtors::All => ids.iter().map(|(_, id)| id.raw()).collect(),
-        KeyCtors::Only(set) => (set.iter())
-            .map(|c| {
-                ids.iter()
-                    .find(|(r, _)| r.index() == *c)
-                    .map(|(_, id)| id.raw())
-            })
-            .collect::<Option<_>>()?,
-        KeyCtors::Late(_) => return None,
-    };
-    out.push(0x23);
-    text(
-        &format!("{}::{}", schema.module(r.module).name, r.name),
-        out,
-    );
-    put_uvarint(listed.len() as u64, out);
-    listed.into_iter().for_each(|id| put_uvarint(id, out));
-    match (&r.generate, r.key.as_slice()) {
-        (Some(Generator::Sequence), _) => out.push(0x04),
-        (Some(Generator::Uuidv7), _) => {
-            out.push(0x24);
-            text(&type_name(schema, schema.prelude().uuid()), out);
-            out.push(0x09);
-        }
-        (None | Some(Generator::Clock), [f]) => {
-            descriptor(schema, &key_field_ty(schema, rel, f), out)?;
-        }
-        (None | Some(Generator::Clock), declared) => {
-            out.push(0x20);
-            text("", out);
-            let mut fs = declared
-                .iter()
-                .map(|f| (f.as_str(), key_field_ty(schema, rel, f)));
-            fields(schema, &mut fs, out)?;
-        }
-    }
-    Some(())
-}
-
-/// Append the `list` of `fs`, each a field name and its type's result descriptor.
-fn fields(
-    schema: &Schema,
-    fs: &mut dyn Iterator<Item = (&str, Ty)>,
-    out: &mut Vec<u8>,
-) -> Option<()> {
-    let fs: Vec<_> = fs.collect();
-    put_uvarint(fs.len() as u64, out);
-    fs.iter().try_for_each(|(n, t)| {
-        text(n, out);
-        descriptor(schema, t, out)
-    })
-}
-
-fn text(t: &str, out: &mut Vec<u8>) {
-    bytes(t.as_bytes(), out);
-}
-
-/// Returns the first byte of the result descriptor of base type `b`, and its scale for a
-/// `Decimal`.
-fn base_code(b: Base) -> (u8, Option<u8>) {
+fn base(b: Base) -> Type {
     match b {
-        Base::I8 => (0x01, None),
-        Base::I16 => (0x02, None),
-        Base::I32 => (0x03, None),
-        Base::I64 => (0x04, None),
-        Base::F32 => (0x05, None),
-        Base::F64 => (0x06, None),
-        Base::Decimal(s) => (0x07, Some(s)),
-        Base::Text => (0x08, None),
-        Base::Bytes => (0x09, None),
-        Base::Instant => (0x0A, None),
-        Base::Date => (0x0B, None),
-        Base::Time => (0x0C, None),
-        Base::DateTime => (0x0D, None),
-        Base::ZonedDateTime => (0x0E, None),
-        Base::Duration => (0x0F, None),
-        Base::Period => (0x10, None),
-        Base::SortKey => (0x11, None),
+        Base::I8 => Type::I8,
+        Base::I16 => Type::I16,
+        Base::I32 => Type::I32,
+        Base::I64 => Type::I64,
+        Base::F32 => Type::F32,
+        Base::F64 => Type::F64,
+        Base::Decimal(s) => Type::Decimal(s),
+        Base::Text => Type::Text,
+        Base::Bytes => Type::Bytes,
+        Base::Instant => Type::Instant,
+        Base::Date => Type::Date,
+        Base::Time => Type::Time,
+        Base::DateTime => Type::DateTime,
+        Base::ZonedDateTime => Type::ZonedDateTime,
+        Base::Duration => Type::Duration,
+        Base::Period => Type::Period,
+        Base::SortKey => Type::SortKey,
     }
 }
 
-/// Append `v`, a value of base type `b`, in the wire value encoding. Returns `None` when it is no
-/// value of `b` or names a zone the rules do not define.
-fn base(b: Base, v: &Val, out: &mut Vec<u8>) -> Option<()> {
-    match (b, v) {
-        (Base::I8, Val::Int(n)) => out.extend_from_slice(&i8::try_from(*n).ok()?.to_le_bytes()),
-        (Base::I16, Val::Int(n)) => out.extend_from_slice(&i16::try_from(*n).ok()?.to_le_bytes()),
-        (Base::I32, Val::Int(n)) => out.extend_from_slice(&i32::try_from(*n).ok()?.to_le_bytes()),
-        (Base::I64, Val::Int(n))
-        | (Base::Instant, Val::Instant(n))
-        | (Base::Time, Val::Time(n))
-        | (Base::DateTime, Val::DateTime(n))
-        | (Base::Duration, Val::Duration(n)) => out.extend_from_slice(&n.to_le_bytes()),
-        (Base::F32, Val::F32(x)) => out.extend_from_slice(&x.get().to_bits().to_le_bytes()),
-        (Base::F64, Val::F64(x)) => out.extend_from_slice(&x.get().to_bits().to_le_bytes()),
-        (Base::Decimal(_), Val::Decimal(n)) => out.extend_from_slice(&n.to_le_bytes()),
-        (Base::Text, Val::Text(s)) => bytes(s.as_bytes(), out),
-        (Base::Bytes, Val::Bytes(b)) | (Base::SortKey, Val::SortKey(b)) => bytes(b, out),
-        (Base::Date, Val::Date(d)) => out.extend_from_slice(&d.to_le_bytes()),
-        (Base::ZonedDateTime, Val::Zoned { local, zone }) => {
-            let offset = zoned_offset(*local, zone)?;
-            out.extend_from_slice(&local.to_le_bytes());
-            bytes(zone.as_bytes(), out);
-            out.extend_from_slice(&offset.to_le_bytes());
+/// Returns `v`, a value of `ty` with type arguments `env`, as a value of `w`, the wire type of
+/// `ty`. Each field and constructor of `w` is matched to `v`'s by name, or by catalog id for a
+/// declared sum's constructor.
+fn value(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Val) -> Option<Value> {
+    Some(match (ty, w, v) {
+        (Ty::Base(_), _, v) => scalar(v)?,
+        (Ty::Param(i), w, v) => value(schema, (env.get(*i as usize)?, &[]), w, v)?,
+        (Ty::Data { def, args, .. }, w, v) => {
+            let inner: Vec<Ty> = args.iter().map(|a| a.subst(env)).collect();
+            data(schema, (*def, &inner), w, v)?
         }
-        (Base::Period, Val::Period { months, days }) => {
-            out.extend_from_slice(&months.to_le_bytes());
-            out.extend_from_slice(&days.to_le_bytes());
+        (Ty::Key { rel, .. }, Type::Key { value: kw, .. }, v) => key(schema, *rel, kw, v)?,
+        (Ty::Tag(t), Type::Sum { ctors: wcs, .. }, Val::Ctor(at, xs)) if xs.is_empty() => {
+            let tag = match &**t {
+                Ty::Data { def, .. } => ctor_id(schema, *def, *at)?,
+                Ty::Sum { ctors, .. } => {
+                    let name = &ctors.get(*at as usize)?.0;
+                    wcs.iter().find(|c| c.name == *name)?.tag
+                }
+                _ => return None,
+            };
+            Value::Ctor {
+                tag,
+                fields: Vec::new(),
+            }
+        }
+        (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Val::Set(xs)) => Value::Set(
+            (xs.iter())
+                .map(|x| value(schema, (t, env), we, x))
+                .collect::<Option<_>>()?,
+        ),
+        (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Val::List(xs)) => Value::Set(
+            (xs.iter())
+                .map(|x| value(schema, (t, env), we, x))
+                .collect::<Option<_>>()?,
+        ),
+        (Ty::Record(fs), Type::Record { fields: wfs, .. }, Val::Record(xs)) => {
+            Value::Record(by_name(schema, (fs, env), wfs, xs)?)
+        }
+        (Ty::Sum { ctors, .. }, Type::Sum { ctors: wcs, .. }, Val::Ctor(at, xs)) => {
+            let (name, fs) = ctors.get(*at as usize)?;
+            let c = wcs.iter().find(|c| c.name == *name)?;
+            Value::Ctor {
+                tag: c.tag,
+                fields: by_name(schema, (fs, env), &c.fields, xs)?,
+            }
+        }
+        (Ty::Unit, _, Val::Record(xs)) if xs.is_empty() => Value::Record(Vec::new()),
+        _ => return None,
+    })
+}
+
+/// Returns `v`, a value of declared type `def` with type arguments `env`, as a value of `w`.
+fn data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Val) -> Option<Value> {
+    Some(match (&schema.ty(def).kind, w) {
+        (TypeDefKind::Newtype { base, .. }, Type::Newtype { inner: w, .. }) => {
+            value(schema, (base, env), w, v)?
+        }
+        (TypeDefKind::Sum { header, ctors, .. }, _) => {
+            let (at, xs) = match v {
+                Val::Ctor(at, xs) => (*at, &xs[..]),
+                Val::Record(xs) => (0, &xs[..]),
+                _ => return None,
+            };
+            let declared: Vec<(String, Ty)> = (header.iter())
+                .chain(&ctors.get(at as usize)?.fields)
+                .map(|f| (f.name.clone(), f.ty.clone()))
+                .collect();
+            match w {
+                Type::Record { fields: wfs, .. } => {
+                    Value::Record(by_name(schema, (&declared, env), wfs, xs)?)
+                }
+                Type::Sum { ctors: wcs, .. } => {
+                    let tag = ctor_id(schema, def, at)?;
+                    let c = wcs.iter().find(|c| c.tag == tag)?;
+                    Value::Ctor {
+                        tag,
+                        fields: by_name(schema, (&declared, env), &c.fields, xs)?,
+                    }
+                }
+                _ => return None,
+            }
         }
         _ => return None,
-    }
-    Some(())
+    })
 }
 
-fn bytes(b: &[u8], out: &mut Vec<u8>) {
-    put_uvarint(b.len() as u64, out);
-    out.extend_from_slice(b);
+/// Returns the values `xs` of fields `fs` with type arguments `env` as the fields `wfs` order
+/// them, each taken by its name.
+fn by_name(
+    schema: &Schema,
+    (fs, env): (&[(String, Ty)], &[Ty]),
+    wfs: &[Field],
+    xs: &[Val],
+) -> Option<Vec<Value>> {
+    (fs.len() == xs.len() && fs.len() == wfs.len()).then_some(())?;
+    (wfs.iter())
+        .map(|f| {
+            let at = fs.iter().position(|(n, _)| *n == f.name)?;
+            value(schema, (&fs.get(at)?.1, env), &f.ty, xs.get(at)?)
+        })
+        .collect()
+}
+
+/// Returns `v`, a key of `rel`, as a value of `w`, the wire type of the key's value.
+fn key(schema: &Schema, rel: RelRef, w: &Type, v: &Val) -> Option<Value> {
+    let RelRef::Declared(rel) = rel else {
+        return None;
+    };
+    let r = schema.relation(rel);
+    Some(match (&r.generate, w, v) {
+        (Some(Generator::Uuidv7), Type::Uuid, Val::Bytes(b)) => Value::Uuid((**b).try_into().ok()?),
+        (Some(Generator::Sequence), _, Val::Int(n)) => Value::Int(*n),
+        (Some(Generator::Sequence | Generator::Uuidv7), _, _) => return None,
+        (None | Some(Generator::Clock), Type::Record { fields: wfs, .. }, Val::Record(xs))
+            if r.key.len() > 1 =>
+        {
+            let names = key_names(schema, rel);
+            (names.len() == xs.len()).then_some(())?;
+            Value::Record(
+                (wfs.iter())
+                    .map(|f| {
+                        let at = names.iter().position(|n| *n == f.name)?;
+                        let t = key_field_ty(schema, rel, &f.name);
+                        value(schema, (&t, &[]), &f.ty, xs.get(at)?)
+                    })
+                    .collect::<Option<_>>()?,
+            )
+        }
+        (None | Some(Generator::Clock), w, v) => {
+            let [f] = r.key.as_slice() else {
+                return None;
+            };
+            value(schema, (&key_field_ty(schema, rel, f), &[]), w, v)?
+        }
+    })
+}
+
+/// Returns the catalog id of constructor `at` of declared sum `def`.
+fn ctor_id(schema: &Schema, def: TypeId, at: u32) -> Option<u64> {
+    let mut ids = schema.ids().type_ctor_ids(def);
+    ids.find(|(r, _)| r.index() == at).map(|(_, id)| id.raw())
+}
+
+/// Returns `v`, a value of a base type, as a wire value. Returns `None` for a zoned date-time
+/// whose zone the rules do not define, or a value of no base type.
+fn scalar(v: &Val) -> Option<Value> {
+    Some(match v {
+        Val::Int(n) => Value::Int(*n),
+        Val::F32(x) => Value::F32(x.get()),
+        Val::F64(x) => Value::F64(x.get()),
+        Val::Decimal(n) => Value::Decimal(*n),
+        Val::Text(t) => Value::Text(t.to_string()),
+        Val::Bytes(b) => Value::Bytes(b.to_vec()),
+        Val::SortKey(b) => Value::SortKey(b.to_vec()),
+        Val::Instant(n) => Value::Instant(*n),
+        Val::Date(d) => Value::Date(*d),
+        Val::Time(n) => Value::Time(*n),
+        Val::DateTime(n) => Value::DateTime(*n),
+        Val::Zoned { local, zone } => Value::Zoned {
+            local: *local,
+            zone: zone.to_string(),
+            offset: zoned_offset(*local, zone)?,
+        },
+        Val::Duration(n) => Value::Duration(*n),
+        Val::Period { months, days } => Value::Period {
+            months: *months,
+            days: *days,
+        },
+        Val::Ctor(..) | Val::Record(_) | Val::Set(_) | Val::List(_) | Val::Placeholder { .. } => {
+            return None;
+        }
+    })
 }

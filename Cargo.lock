@@ -16,6 +16,7 @@ dependencies = [
  "adtb-store",
  "adtb-sys",
  "adtb-testkit",
+ "adtb-wire",
  "blake3",
  "unicode-normalization",
 ]

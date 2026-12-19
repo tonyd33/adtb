@@ -515,6 +515,27 @@ fn refusal(a: Abort) -> (String, String) {
 }
 
 /// Returns text `s` in textual syntax.
+/// Returns `e` as its value of the prelude sum `Error` in the textual syntax, on one line, the
+/// report of a `Violated` shown as `N rows`, its number of rows.
+pub(crate) fn refusal_text(e: &adtb::Error) -> String {
+    match e {
+        adtb::Error::Rejected {
+            reason:
+                adtb::RejectReason::Violated {
+                    constraint,
+                    report,
+                    redacted,
+                },
+        } => format!(
+            "Rejected {{ reason: Violated {{ constraint: {}, report: {} rows, redacted: \
+             {redacted} }} }}",
+            shown_text(constraint),
+            report.rows().len()
+        ),
+        e => e.value(),
+    }
+}
+
 fn shown_text(s: &str) -> String {
     let form = adtb_lang::textual::Form::Base(adtb_lang::types::Base::Text);
     adtb_lang::textual::print(&adtb::Value::text(s), &form).unwrap_or_default()

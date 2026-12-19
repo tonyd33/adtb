@@ -6,6 +6,7 @@ use adtb_lang::ids::{CatCtorId, engine_ctor as k};
 use adtb_lang::schema::{self, Prelude, Schema, TypeDefKind};
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty, TypeId};
+use adtb_wire::wire;
 
 use crate::catalog::{Field, Fields, Listed, ctor_fields, field, listed, saturated};
 use crate::exec::Val;
@@ -253,40 +254,37 @@ enum Part<'a> {
     Ctor(CatCtorId, Vec<(Field, Part<'a>)>),
 }
 
-/// The sums of the prelude and the textual form of its `Error`.
-static PRELUDE: LazyLock<(Sums, Form)> = LazyLock::new(|| {
+/// The prelude, its sums and the textual form of its `Error`.
+static PRELUDE: LazyLock<(schema::Committed, Sums, Form)> = LazyLock::new(|| {
     let schema = schema::build(&[]).expect("the prelude builds");
     let form = Form::of(&schema, &data(schema.prelude().error()));
-    (Sums::new(&schema), form)
+    let sums = Sums::new(&schema);
+    (schema, sums, form)
 });
 
 impl Error {
     /// Returns the error as its value of the prelude sum `Error` in the textual syntax, on one
-    /// line. A `Violated` error shows its report as the count of its rows, `report: N rows`.
+    /// line.
     pub fn value(&self) -> String {
-        let (sums, form) = &*PRELUDE;
-        let Error::Rejected {
-            reason:
-                RejectReason::Violated {
-                    constraint,
-                    report,
-                    redacted,
-                },
-        } = self
-        else {
-            let v = self.prelude_value(sums);
-            return print(&v, form).expect("a prelude value prints in the prelude's form");
-        };
-        let constraint = print(
-            &Val::Text(constraint.as_str().into()),
-            &Form::Base(Base::Text),
-        )
-        .expect("a text prints");
-        let rows = report.rows().len();
-        format!(
-            "Rejected {{ reason: Violated {{ constraint: {constraint}, report: {rows} rows, \
-             redacted: {redacted} }} }}"
-        )
+        let (_, sums, form) = &*PRELUDE;
+        print(&self.prelude_value(sums), form)
+            .expect("a prelude value prints in the prelude's form")
+    }
+
+    /// Returns the error's wire encoding: its value of the prelude sum `Error` with the
+    /// constructors' stable tags, each value nested in it encoded with no prefix of its own.
+    ///
+    /// Errors: `NonNfcText` when a text the error carries is not in NFC.
+    pub fn encoded(&self) -> Result<Vec<u8>, wire::Error> {
+        let (schema, sums, _) = &*PRELUDE;
+        let ty = data(schema.prelude().error());
+        let w =
+            super::wire::result_type(schema, &ty).expect("the prelude's `Error` has a wire type");
+        let v = super::wire::to_wire(schema, &ty, &w, &self.prelude_value(sums))
+            .expect("an error's prelude value is a value of the prelude's `Error`");
+        let mut out = wire::Writer::new();
+        wire::encode(&w, &v, &mut out)?;
+        Ok(out.into_bytes())
     }
 
     /// Returns the error as its value of the prelude sum `Error` of `sums`.

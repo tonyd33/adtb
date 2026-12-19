@@ -56,12 +56,12 @@ pub(super) fn open_value(e: &OpenError) -> Result<String, String> {
         OpenError::Diverged { version } => Ok(format!("Diverged {{ version: {version} }}")),
         OpenError::MigrationRefused { version, reason } => Ok(format!(
             "MigrationRefused {{ version: {version}, reason: {} }}",
-            reason.value()
+            crate::refusal_text(reason)
         )),
         OpenError::RegistrationRefused { bundle, reason } => Ok(format!(
             "RegistrationRefused {{ bundle: {}, reason: {} }}",
             text(bundle),
-            reason.value()
+            crate::refusal_text(reason)
         )),
         OpenError::HostFnMissing { name } => field("HostFnMissing", "name", name),
         OpenError::HostFnMismatch { name } => field("HostFnMismatch", "name", name),
@@ -259,7 +259,7 @@ pub(super) fn sleep(rt: &SimRuntime, d: Duration) {
 }
 
 pub(super) fn refused(e: &Error) -> String {
-    e.value()
+    crate::refusal_text(e)
 }
 
 pub(super) fn rejected(reason: &str) -> String {
@@ -609,7 +609,7 @@ impl Script {
         let closed = db.close();
         let Some(step) = closing else {
             if let Err(e) = closed {
-                let closed = format!("the database does not close: {}", e.value());
+                let closed = format!("the database does not close: {}", crate::refusal_text(&e));
                 self.out.push(Differs::at(first, closed));
             }
             return;
@@ -916,10 +916,12 @@ impl Script {
                     got.map(|()| Vec::new()).map_err(|e| refused(&e)),
                 )
             }
-            Head::Role(name) => db
-                .role_authority()
-                .create_role(name)
-                .map_err(|e| Differs::at(step, format!("the role is refused: {}", e.value()))),
+            Head::Role(name) => db.role_authority().create_role(name).map_err(|e| {
+                Differs::at(
+                    step,
+                    format!("the role is refused: {}", crate::refusal_text(&e)),
+                )
+            }),
             Head::Run => engine::directive(db, &conformance(Kind::Run { rows: None }))
                 .map_err(|d| Differs::at(step, d.message)),
             Head::Query { rowsort } => {
@@ -935,16 +937,18 @@ impl Script {
                 match engine::ended(db, step.line, &step.body)
                     .map_err(|d| Differs::at(step, d.message))?
                 {
-                    Ended::Refused(e) if e.value() == want => Ok(()),
-                    Ended::Refused(e) => {
-                        Err(Differs::at(step, "refused otherwise").refusal(want, e.value()))
-                    }
+                    Ended::Refused(e) if crate::refusal_text(&e) == want => Ok(()),
+                    Ended::Refused(e) => Err(Differs::at(step, "refused otherwise")
+                        .refusal(want, crate::refusal_text(&e))),
                     Ended::Succeeded => {
                         Err(Differs::at(step, "succeeds").values(want, "success".into()))
                     }
                     Ended::Early(e) => Err(Differs::at(
                         step,
-                        format!("a statement before the last is refused with {}", e.value()),
+                        format!(
+                            "a statement before the last is refused with {}",
+                            crate::refusal_text(&e)
+                        ),
                     )),
                 }
             }

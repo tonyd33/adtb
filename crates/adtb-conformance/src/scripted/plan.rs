@@ -135,9 +135,12 @@ pub(super) fn text(step: &Step, mut results: Results) -> Result<(), Differs> {
 
 /// Compare the plan of each incremental check of constraint or check `name` with the step's rows.
 pub(super) fn checks(db: &Database<SimRuntime>, step: &Step, name: &str) -> Result<(), Differs> {
-    let plans = db
-        .explain_checks(name)
-        .map_err(|e| Differs::at(step, format!("the checks are not read: {}", e.value())))?;
+    let plans = db.explain_checks(name).map_err(|e| {
+        Differs::at(
+            step,
+            format!("the checks are not read: {}", crate::refusal_text(&e)),
+        )
+    })?;
     let mut got = Vec::new();
     for p in plans {
         got.push(match &p.trigger {

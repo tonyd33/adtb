@@ -258,8 +258,11 @@ Postconditions:
   descriptors refer to the same validated bundle identity.
 - Binding metadata includes the effective edition, lease expiry and
   engine-owned idle/transaction limits needed for Ready. Protocol,
-  codec, transport limits and authentication-final bytes belong to the
-  server. Metadata is an immutable observation, not a promise that a
+  transport limits and authentication-final bytes belong to the
+  server. Values cross the wire through the codec of `adtb-wire`, which
+  the engine shares: `Error::encoded` returns an Error body's bytes,
+  and a `Violated` report already holds its descriptor and Rows body.
+  Metadata is an immutable observation, not a promise that a
   future call cannot expire or be refused.
 - Before execution the engine checks the binding's lifecycle and the
   role's authority for that operation. Queue acceptance is no promise

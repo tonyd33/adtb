@@ -15,6 +15,7 @@ adtb-store.workspace = true
 adtb-reference = { workspace = true, optional = true }
 adtb-sim = { workspace = true, optional = true }
 adtb-sys.workspace = true
+adtb-wire.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"], optional = true }
 blake3 = { version = "1.8.3", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false }
