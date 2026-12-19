@@ -43,27 +43,32 @@ impl Keyed<'_> {
     /// Returns whether `t` is a comprehension whose `select` is neither key-preserving nor the record of its bindings.
     fn merges(&mut self, t: Tm) -> bool {
         let terms = self.terms;
-        terms.search(t, |t| match terms.kind(t) {
-            Kind::For(..) if !self.selects(t, true) => Search::Found,
-            kind => Search::Into(sources(kind)),
+        terms.search(t, |t| {
+            let kind = terms.kind(t);
+            if kind.is_for() && !self.selects(t, true) {
+                Search::Found
+            } else {
+                Search::Into(sources(kind))
+            }
         })
     }
 
     /// Returns whether no two distinct elements behind `t` were merged into one by a `select`.
     fn distinct(&mut self, t: Tm) -> bool {
         let terms = self.terms;
-        !terms.search(t, |t| match terms.kind(t) {
-            Kind::For(..) => {
-                let saved = std::mem::take(&mut self.chain);
-                let r = self.selects(t, false);
-                self.chain = saved;
-                if r {
-                    Search::Into(Vec::new())
-                } else {
-                    Search::Found
-                }
+        !terms.search(t, |t| {
+            let kind = terms.kind(t);
+            if !kind.is_for() {
+                return Search::Into(sources(kind));
             }
-            kind => Search::Into(sources(kind)),
+            let saved = std::mem::take(&mut self.chain);
+            let r = self.selects(t, false);
+            self.chain = saved;
+            if r {
+                Search::Into(Vec::new())
+            } else {
+                Search::Found
+            }
         })
     }
 

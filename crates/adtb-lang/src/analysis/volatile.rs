@@ -45,7 +45,7 @@ fn visit(
     match kind {
         Kind::Let(x, e, body) | Kind::For(x, e, body) => {
             if dirty(*e, tainted) {
-                if terms.writes(*body) && matches!(kind, Kind::For(..)) {
+                if terms.writes(*body) && kind.is_for() {
                     return Search::Found;
                 }
                 tainted.insert(*x);

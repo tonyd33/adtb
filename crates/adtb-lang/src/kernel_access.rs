@@ -55,4 +55,9 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Returns whether this is a comprehension.
+    pub fn is_for(&self) -> bool {
+        matches!(self, Kind::For(..))
+    }
 }

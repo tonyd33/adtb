@@ -595,7 +595,7 @@ impl Run<'_, '_> {
         let outer = observer.generators.take();
         let source = self.set(h, *src, env)?;
         self.note(|o| o.bound(self.terms(h.arena), *x));
-        let nested = matches!(self.terms(h.arena).kind(*body), Kind::For(..));
+        let nested = self.terms(h.arena).kind(*body).is_for();
         let (mut out, mut other, mut yielding) = (BTreeSet::new(), false, 0);
         for v in source {
             if nested {
