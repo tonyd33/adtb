@@ -98,7 +98,7 @@ impl<R: Runtime> RoleAuthority<R> {
                 name: name.to_owned(),
                 created: e.clock(),
             };
-            changes.insert(t.roles, t.role_value(&role));
+            changes.insert(t.roles, t.role_value(&role)?);
             t.audit(e, changes, OWNER_ROLE, format!("create role {name}"))
         })
     }
@@ -132,7 +132,7 @@ impl<R: Runtime> RoleAuthority<R> {
                     given.join(", ")
                 )));
             }
-            changes.delete(t.roles, t.role_value(&role));
+            changes.delete(t.roles, t.role_value(&role)?);
             for grant in grants {
                 if grant.grantee == name {
                     changes.delete(t.grants, grant.value);

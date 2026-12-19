@@ -458,16 +458,18 @@ impl<T: Decode> Codec<T> {
     }
 
     /// Returns `row`, the position of a constructor and its stored fields in declared order, as
-    /// the executor reads it.
-    ///
-    /// Precondition: each field of `row` is a stored value of its declared type.
-    pub(crate) fn val(&self, schema: &Schema, (c, row): (u32, Vec<Value>)) -> Val {
+    /// the executor reads it, or the executor's refusal of a field that is no stored value of its
+    /// declared type.
+    pub(crate) fn val(
+        &self,
+        schema: &Schema,
+        (c, row): (u32, Vec<Value>),
+    ) -> Result<Val, exec::Error> {
         let convs: Vec<_> = exec::row(schema, self.relation, c)
             .iter()
             .map(|(_, t)| conv(schema, t))
             .collect();
-        let fields = from_stored_row(&convs, &row).expect("a stored field of its type reads");
-        Val::ctor(c, fields)
+        Ok(Val::ctor(c, from_stored_row(&convs, &row)?))
     }
 
     /// Returns `v` with field `f` of its constructor holding `value`.

@@ -471,7 +471,7 @@ fn legacy_roles(rt: &SimRuntime, roles: &[(i64, &str)]) {
                 name: (*name).to_owned(),
                 created: 1234,
             });
-            let Val::Ctor(c, fields) = row else {
+            let Ok(Val::Ctor(c, fields)) = row else {
                 panic!("the role fixture is a constructor");
             };
             let stored = exec::row(catalog.schema(), t.roles, c)

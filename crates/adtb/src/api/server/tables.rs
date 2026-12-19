@@ -149,7 +149,9 @@ impl<'s> Tables<'s> {
             privilege: given.privilege,
             target: given.target.cloned(),
             dormant: false,
-            value: codec.val(self.schema, codec.grant(&row)),
+            value: codec
+                .val(self.schema, codec.grant(&row))
+                .map_err(|e| Error::of_exec(self.call, e, |_| None))?,
         })
     }
 
@@ -319,9 +321,11 @@ impl<'s> Tables<'s> {
         }
     }
 
-    pub(super) fn role_value(&self, role: &Role) -> Val {
+    pub(super) fn role_value(&self, role: &Role) -> Result<Val, Error> {
         let codec = Codec::<RoleRow>::new(self.schema);
-        codec.val(self.schema, codec.role(role.id.0, &role.name, role.created))
+        codec
+            .val(self.schema, codec.role(role.id.0, &role.name, role.created))
+            .map_err(|e| Error::of_exec(self.call, e, |_| None))
     }
 
     pub(super) fn grants<R: Runtime>(
