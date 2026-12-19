@@ -25,7 +25,7 @@
 "crates/adtb-exec" = 111325
 "crates/adtb-file" = 6562
 "crates/adtb-heap" = 48776
-"crates/adtb-lang" = 369718
+"crates/adtb-lang" = 366768
 "crates/adtb-server" = 3246
 "crates/adtb-shell" = 3858
 "crates/adtb-store" = 116898
