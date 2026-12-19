@@ -68,4 +68,9 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Returns whether this chooses one of its subterms by a value: an `if` or a `case`.
+    pub fn is_branch(&self) -> bool {
+        matches!(self, Kind::If(..) | Kind::Case { .. })
+    }
 }

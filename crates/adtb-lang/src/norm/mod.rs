@@ -899,9 +899,7 @@ impl<'a> Normaliser<'a> {
     /// Returns whether binding `var` to `t` in `body` substitutes `t` at each use: `t` is copyable,
     /// and it does not branch or `body` uses `var` at most once.
     fn substitutes(&mut self, t: Tm, var: Var, body: Tm, cx: &Cx) -> bool {
-        self.copyable(t)
-            && (!matches!(self.out.kind(t), Kind::If(..) | Kind::Case { .. })
-                || self.uses(cx.arena, body, var) <= 1)
+        self.copyable(t) && (!self.out.kind(t).is_branch() || self.uses(cx.arena, body, var) <= 1)
     }
 
     fn uses(&mut self, arena: usize, t: Tm, var: Var) -> usize {

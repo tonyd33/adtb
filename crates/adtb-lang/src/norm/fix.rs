@@ -59,7 +59,7 @@ impl Strata<'_> {
             (None, Pos::Positive | Pos::Condition) => {
                 if matches!(kind, Kind::Exists(_)) {
                     "an `exists` that is not a positive condition"
-                } else if matches!(kind, Kind::Case { .. } | Kind::If(..)) {
+                } else if kind.is_branch() {
                     "a condition that is not positive"
                 } else {
                     "a position that is not positive"

@@ -145,9 +145,9 @@
 "crates/adtb-lang/src/depends.rs" = 1
 "crates/adtb-lang/src/elab/mod.rs" = 1
 "crates/adtb-lang/src/elab/query.rs" = 2
-"crates/adtb-lang/src/norm/fix.rs" = 6
+"crates/adtb-lang/src/norm/fix.rs" = 5
 "crates/adtb-lang/src/norm/limit.rs" = 2
-"crates/adtb-lang/src/norm/mod.rs" = 8
+"crates/adtb-lang/src/norm/mod.rs" = 7
 "crates/adtb-lang/src/norm/totality.rs" = 3
 "crates/adtb-lang/src/reads/mod.rs" = 5
 "crates/adtb-lang/src/reads/origin.rs" = 3
