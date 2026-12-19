@@ -782,10 +782,10 @@ impl<'a> Normaliser<'a> {
     fn spine(&mut self, mut t: Tm, cx: &Cx) -> Result<Val, Cause> {
         let mut cx = cx.clone();
         let mut wraps = Vec::new();
-        let mut in_if = matches!(self.node(cx.arena, t).kind, Kind::If(..));
+        let mut in_if = self.node(cx.arena, t).kind.as_if().is_some();
         let inner = loop {
             let node = self.node(cx.arena, t);
-            let is_if = matches!(node.kind, Kind::If(..));
+            let is_if = node.kind.as_if().is_some();
             let links = matches!(
                 node.kind,
                 Kind::If(..) | Kind::Let(..) | Kind::LetBang(..) | Kind::Block(..)

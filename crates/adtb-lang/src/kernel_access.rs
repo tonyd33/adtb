@@ -73,4 +73,12 @@ impl Kind {
     pub fn is_branch(&self) -> bool {
         matches!(self, Kind::If(..) | Kind::Case { .. })
     }
+
+    /// Returns the condition and the two branches of an `if`, `None` for any other term.
+    pub fn as_if(&self) -> Option<(Tm, Tm, Tm)> {
+        match self {
+            Kind::If(c, a, b) => Some((*c, *a, *b)),
+            _ => None,
+        }
+    }
 }

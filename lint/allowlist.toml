@@ -147,7 +147,7 @@
 "crates/adtb-lang/src/elab/query.rs" = 2
 "crates/adtb-lang/src/norm/fix.rs" = 5
 "crates/adtb-lang/src/norm/limit.rs" = 2
-"crates/adtb-lang/src/norm/mod.rs" = 7
+"crates/adtb-lang/src/norm/mod.rs" = 5
 "crates/adtb-lang/src/norm/totality.rs" = 3
 "crates/adtb-lang/src/reads/mod.rs" = 5
 "crates/adtb-lang/src/reads/origin.rs" = 3
@@ -163,7 +163,7 @@
 "crates/adtb/src/catalog/moved.rs" = 1
 "crates/adtb/src/catalog/validate.rs" = 1
 "crates/adtb/src/delta/arms.rs" = 2
-"crates/adtb/src/delta/mod.rs" = 8
+"crates/adtb/src/delta/mod.rs" = 7
 "crates/adtb/src/delta/polarity.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 2
 "crates/adtb/src/write/eval.rs" = 3

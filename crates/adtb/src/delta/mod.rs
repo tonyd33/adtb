@@ -1245,13 +1245,14 @@ impl Compiler<'_> {
 
     /// Returns `body` with `cond` guarding what its leading conditions guard.
     fn guard_inside(&mut self, body: Tm, cond: Tm, ty: &Ty) -> Tm {
-        match self.kind(body) {
-            Kind::If(c, a, b) if self.terms.kind(b).is_empty_set() => {
-                let a = self.guard_inside(a, cond, ty);
-                let body_ty = self.ty(body);
-                self.b().if_(c, a, b, body_ty)
-            }
-            _ => self.guard(&[cond], body, ty),
+        if let Some((c, a, b)) = self.terms.kind(body).as_if()
+            && self.terms.kind(b).is_empty_set()
+        {
+            let a = self.guard_inside(a, cond, ty);
+            let body_ty = self.ty(body);
+            self.b().if_(c, a, b, body_ty)
+        } else {
+            self.guard(&[cond], body, ty)
         }
     }
 
