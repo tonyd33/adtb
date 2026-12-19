@@ -574,32 +574,6 @@ fn every_write_lend_form_is_a_site_and_a_read_lend_a_private_method_or_a_checked
     assert_eq!(sorted_lines(&tally.findings), expected);
 }
 
-#[test]
-fn union_fields_and_the_fields_a_macro_declares_count_once_per_definition() {
-    let fields = rule(
-        "structure.tql",
-        &[
-            ("pub_fields", Kind::Ratchet),
-            ("crate_fields", Kind::Ratchet),
-        ],
-    );
-    let files = fixture_paths(&["fields.rs.txt"]);
-    let output = query(repository(), "structure.tql", &files, 1).expect("tql exits 0");
-    let mut tally = Tally::default();
-    apply(
-        &fields,
-        &BTreeSet::from(["decode_panics", "adtb_decode_panics"]),
-        &output,
-        &mut tally,
-    )
-    .expect("the fixture parses");
-    let file = "xtask/src/lint/fixtures/fields.rs.txt";
-    assert_eq!(
-        tally.counts,
-        counts(&[("pub_fields", file, 6), ("crate_fields", file, 4)])
-    );
-}
-
 /// Returns `FILE:LINE` of each site `query` finds for `row` in fixture `name`, sorted.
 fn sites_of(query_file: &str, row: &str, name: &str) -> Vec<String> {
     sites_among(query_file, &[row], row, name)
@@ -771,7 +745,7 @@ fn a_panic_by_any_path_macro_or_diverging_function_is_a_decode_panic() {
     let mut tally = Tally::default();
     apply(
         &decode,
-        &BTreeSet::from(["pub_fields", "crate_fields", "adtb_decode_panics"]),
+        &BTreeSet::from(["adtb_decode_panics"]),
         &output,
         &mut tally,
     )

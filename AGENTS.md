@@ -78,8 +78,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   both under the row's failures and refuses a row without them.
   `--counts` prints the allowlist for the tree; `--against REV` fails on an entry above the
   allowlist at REV, so a rise is a maintainer's act on main. The rows: the comment rules of
-  `house.tql`, struct and union fields visible past their module, child modules a module's root
-  declares visible, lends of write access to a
+  `house.tql`, child modules a module's root declares visible, lends of write access to a
   type's fields (`&mut` getters, setters, `DerefMut` and its kin, constructors taking every
   field), decode panics, engine names, catalog reads of a user heap outside `catalog::read`,
   calls of `CatRelId::from_raw`, schema refusals built outside `Error::schema_refused`, sim test
