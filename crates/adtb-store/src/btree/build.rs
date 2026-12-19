@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 
 use adtb_sys::lock::{Ranked, RankedGuard};
 
+use crate::key::{EncodeError, Entry, KeySchema};
 use crate::ranks;
 use crate::runtime::{Runtime, Threads};
 use crate::steps::{Retire, Step};
@@ -30,6 +31,20 @@ impl RunEntry {
     /// shorter than that.
     pub fn new(entry: Vec<u8>, key_len: usize, counted: bool) -> Option<RunEntry> {
         (key_len <= entry.len()).then_some(RunEntry {
+            entry,
+            key_len,
+            counted,
+        })
+    }
+
+    /// Returns the run entry of `entry` encoded by `schema`.
+    pub fn encoded(
+        schema: &KeySchema,
+        entry: &Entry,
+        counted: bool,
+    ) -> Result<RunEntry, EncodeError> {
+        let (entry, key_len) = schema.encode_keyed(entry)?;
+        Ok(RunEntry {
             entry,
             key_len,
             counted,

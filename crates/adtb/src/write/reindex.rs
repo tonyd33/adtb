@@ -274,20 +274,14 @@ impl<'d, R: Runtime> Scan<'d, R> {
                 break on_page;
             };
             for (key, roots, counted) in on_page {
-                let key_len = schema.encode(&key)?.len();
                 for root in roots {
-                    let entry = schema.encode_entry(&Entry {
+                    let entry = Entry {
                         key: key.clone(),
                         ctor,
                         tid: root,
-                    })?;
-                    out.insert(
-                        held(
-                            &RunEntry::new(entry, key_len, counted)
-                                .expect("an index entry begins with its encoded key"),
-                        ),
-                        &self.spill,
-                    )?;
+                    };
+                    let run = RunEntry::encoded(schema, &entry, counted)?;
+                    out.insert(held(&run), &self.spill)?;
                 }
             }
         }

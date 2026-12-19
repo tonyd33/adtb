@@ -59,10 +59,17 @@ impl KeySchema {
     }
 
     pub fn encode_entry(&self, entry: &Entry) -> Result<Vec<u8>, EncodeError> {
-        let mut out = self.encode_prefix(&entry.key, entry.ctor)?;
+        self.encode_keyed(entry).map(|(out, _)| out)
+    }
+
+    /// Returns the encoding of `entry` and the length of its key's encoding, which begins it.
+    pub fn encode_keyed(&self, entry: &Entry) -> Result<(Vec<u8>, usize), EncodeError> {
+        let mut out = self.encode(&entry.key)?;
+        let key_len = out.len();
+        ovarint::encode(entry.ctor.0, &mut out);
         out.extend_from_slice(&entry.tid.page.to_be_bytes()[2..]);
         out.extend_from_slice(&entry.tid.slot.to_be_bytes());
-        Ok(out)
+        Ok((out, key_len))
     }
 
     pub fn decode_entry(&self, bytes: &[u8]) -> Result<Entry, DecodeError> {
