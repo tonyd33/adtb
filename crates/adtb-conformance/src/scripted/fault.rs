@@ -19,6 +19,7 @@ use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
 use super::checked;
 use super::pages::{self, Names};
+use super::raw;
 use super::role::Sent;
 use super::session::{Differs, refused, settled};
 use super::{Head, Step};
@@ -128,7 +129,7 @@ impl Page {
 }
 
 /// Returns `named` of the relation and constructor `rest` names, two words.
-fn heap_words<T>(rest: &str, named: impl FnOnce(String, String) -> T) -> Option<T> {
+pub(super) fn heap_words<T>(rest: &str, named: impl FnOnce(String, String) -> T) -> Option<T> {
     let (relation, ctor) = rest.split_once(' ')?;
     (!ctor.contains(' ')).then(|| named(relation.to_owned(), ctor.to_owned()))
 }
@@ -582,6 +583,20 @@ impl State {
                 .plant(plant.clone())
                 .map(drop)
                 .map_err(|e| failed("the plant is not set", &e)),
+            Head::Raw(relation, ctor) => {
+                let heap = t
+                    .heap(relation, ctor)
+                    .ok_or_else(|| Differs::at(step, "no such constructor"))?;
+                let rows = raw::rows(&step.body).map_err(|e| Differs::at(step, e))?;
+                let written = t.plant(Plant::Insert { heap, rows });
+                if written.is_err() {
+                    // A failed insert plant ends its transaction by drop, which the close refuses.
+                    t.take_ends_by_drop();
+                }
+                written
+                    .map(drop)
+                    .map_err(|e| failed("the rows are not written", &e))
+            }
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
                 self.opened.names.name_page(pid, page.to_string());
@@ -619,7 +634,9 @@ impl State {
                 let got = self.probe(rt, db, probed);
                 probe_rows(step, got.map_err(|e| Differs::at(step, e))?)
             }
-            _ => unreachable!("state runs only marks, restamps, faults, edits, crashes and probes"),
+            _ => unreachable!(
+                "state runs only marks, plants, raw rows, faults, edits, crashes and probes"
+            ),
         }
     }
 

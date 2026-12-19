@@ -57,7 +57,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 53] = [
+const DIRECTIVES: [(&str, Reader); 54] = [
     ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
     ("spoil", |rest| {
         fault::file_edit(rest, fault::FileEdit::Spoil)
@@ -107,6 +107,7 @@ const DIRECTIVES: [(&str, Reader); 53] = [
     ("retry", |rest| valued(rest).map(Head::Retry)),
     ("mark", fault::mark),
     ("restamp", fault::restamp),
+    ("raw", |rest| fault::heap_words(rest, Head::Raw)),
     ("unseed", |rest| {
         let name = rest.trim();
         (!name.is_empty() && !name.contains(' '))
@@ -627,6 +628,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
                     edit: Edit::Scribble,
                     ..
                 }
+                | Head::Raw(..)
         ) || matches!(
             &head,
             Head::Bundle { fixture: None, .. }

@@ -164,6 +164,14 @@
 //! - `restamp migration V HASH`: the hash the row of version V of `catalog::migrations` holds
 //!   replaced by HASH, 64 hex digits, or the row deleted when HASH is `none`, as one committed
 //!   catalog transaction.
+//! - `raw RELATION CTOR`: each line of the body a row of stored values, committed into the heap
+//!   of constructor CTOR of RELATION as one transaction, with no index entry and no check. A
+//!   row is its field values in stored order, separated by `, `, each `I8(N)`, `I16(N)`,
+//!   `I32(N)`, `I64(N)`, `Decimal(N)`, `Instant(N)`, `Date(N)`, `Time(N)`, `DateTime(N)`,
+//!   `Duration(N)` or `F64(X)` of its number as the store holds it, `Bytes(H)` of the hex
+//!   digits H, two per byte, `Text("T")` with escapes
+//!   `\"` and `\\`, `Record([V, ...])` or `Sum(C, [V, ...])` of constructor position C. A
+//!   line that does not read differs.
 //! - `unseed SETTING`: the row of setting SETTING of `catalog::settings` deleted, as one committed
 //!   catalog transaction.
 //! - `damage PAGE`: every later read of the page in this open refused as failing its checksum,
@@ -320,6 +328,7 @@ mod clock;
 mod fault;
 mod pages;
 mod plan;
+mod raw;
 mod read;
 mod role;
 mod session;
@@ -442,6 +451,8 @@ enum Head {
     Retry(String),
     Mark(fault::Marked),
     Plant(adtb::testing::Plant),
+    /// Rows written into the heap of a constructor, by relation and constructor name.
+    Raw(String, String),
     Fault {
         fault: fault::Fault,
         page: fault::Page,

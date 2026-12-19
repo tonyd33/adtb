@@ -1,0 +1,14 @@
+# A count setting stored below zero refuses the open as damage, naming the setting and its
+# field.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+unseed RetryLimit
+
+raw catalog::settings RetryLimit
+  I64(451), I64(-1)
+
+reopen refused Corrupt { detail: "a row of catalog::settings.RetryLimit holds `retries` outside its range" }

@@ -1,0 +1,4 @@
+use stock
+
+raw stock::items
+  I64(1)

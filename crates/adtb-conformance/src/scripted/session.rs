@@ -863,6 +863,7 @@ impl Script {
             }
             Head::Mark(_)
             | Head::Plant(_)
+            | Head::Raw(..)
             | Head::Fault { .. }
             | Head::Edit { .. }
             | Head::Crash(_)

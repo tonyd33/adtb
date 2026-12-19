@@ -313,43 +313,6 @@ fn a_grant_row_holding_another_type_or_constructor_is_refused_as_damage_naming_i
     }
 }
 
-/// Returns the stored migration row of `schema` with version `version` and hash `hash`.
-fn migration(schema: &schema::Schema, version: i64, hash: Vec<u8>) -> Vec<Value> {
-    let codec = Codec::<MigrationRow>::new(schema);
-    let c = position(schema, &codec, k::MIGRATION);
-    row(
-        schema,
-        codec.relation(),
-        c,
-        &[
-            ("version", Value::I64(version)),
-            ("hash", Value::Bytes(hash)),
-            ("text", Value::Text("create relation t".into())),
-            ("applied", Value::Instant(41)),
-        ],
-    )
-}
-
-#[test]
-fn a_migration_row_with_a_short_hash_or_a_negative_version_is_refused_as_damage() {
-    let schema = engine_schema();
-    let codec = Codec::<MigrationRow>::new(&schema);
-    let c = position(&schema, &codec, k::MIGRATION);
-    for (stored, text) in [
-        (
-            migration(&schema, 3, vec![7; 31]),
-            "a row of catalog::migrations.Migration holds a hash of 31 bytes, not 32",
-        ),
-        (
-            migration(&schema, -1, vec![7; 32]),
-            "a row of catalog::migrations.Migration holds -1 in field `version`",
-        ),
-    ] {
-        let refused = codec.decode(c, &stored).map_err(|r| r.to_string());
-        assert_eq!(Err(text.to_owned()), refused);
-    }
-}
-
 const SECOND: i64 = 1_000_000;
 
 impl Sampled for RoleRow {

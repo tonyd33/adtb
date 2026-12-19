@@ -11,4 +11,3 @@ mod maintenance;
 mod open;
 mod pitr;
 mod prove;
-mod settings;

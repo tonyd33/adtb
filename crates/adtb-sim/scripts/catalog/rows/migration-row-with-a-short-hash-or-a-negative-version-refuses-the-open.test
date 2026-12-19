@@ -1,0 +1,24 @@
+# A row of catalog::migrations holding a hash of another length than 32 bytes, or a version
+# below zero, refuses the open as damage, naming what it holds.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+restamp migration 1 none
+
+raw catalog::migrations Migration
+  I64(1), Bytes(07070707070707070707070707070707070707070707070707070707070707), Text("create relation t"), Instant(41)
+
+reopen refused Corrupt { detail: "a row of catalog::migrations.Migration holds a hash of 31 bytes, not 32" }
+
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+
+raw catalog::migrations Migration
+  I64(-1), Bytes(0707070707070707070707070707070707070707070707070707070707070707), Text("create relation t"), Instant(41)
+
+reopen refused Corrupt { detail: "a row of catalog::migrations.Migration holds -1 in field `version`" }

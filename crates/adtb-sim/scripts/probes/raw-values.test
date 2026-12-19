@@ -1,0 +1,13 @@
+use stock
+
+raw stock::items Open
+  Nope(1)
+
+raw stock::items Open
+  I64(1), Text("a"
+
+raw stock::items Nope
+  I64(1)
+
+raw stock::items Open
+  Text("a"), I64(1), I64(2)
