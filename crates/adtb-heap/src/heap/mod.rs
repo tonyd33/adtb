@@ -126,7 +126,7 @@ impl Refused {
     pub fn of_heap(self, heap: HeapNo) -> Error {
         match self {
             Refused::Page(e) => Error::Page(e),
-            Refused::Gone => Error::Changed(Conflict::changed(heap.0, Vec::new())),
+            Refused::Gone => Error::Changed(Conflict::changed(heap.get(), Vec::new())),
         }
     }
 }
@@ -147,7 +147,7 @@ impl Superseded {
 
     /// Record the write by `id` of this version against the SIREAD locks on it.
     pub fn check(self, ser: &mut Serializer, id: SerialId) -> Result<(), Conflict> {
-        ser.write_at(id, self.heap.0, self.tid)
+        ser.write_at(id, self.heap.get(), self.tid)
     }
 
     /// Drop the token without a SIREAD check, for `why`.
@@ -186,7 +186,7 @@ impl WriteTarget {
         {
             let deleters = current.and_then(|h| h.writers.deleter());
             Err(Error::Changed(Conflict::changed(
-                heap.0,
+                heap.get(),
                 deleters.into_iter().collect(),
             )))
         } else {

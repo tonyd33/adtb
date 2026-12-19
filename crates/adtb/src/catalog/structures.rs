@@ -117,7 +117,7 @@ impl Catalog {
         for (r, _) in schema.ids().relation_ids() {
             let mut listed = Listed::default();
             for (&(_, c), h) in self.heaps.range((r, 0)..=(r, u32::MAX)) {
-                let holder = relation_holder(schema, r, Quarantine::Heap(h.id().0));
+                let holder = relation_holder(schema, r, Quarantine::Heap(h.id().get()));
                 let name = ctor_named(schema, r, c);
                 listed.heap(stored(ctor_id(schema, r, c)), holder, h.clone(), name);
             }
@@ -157,7 +157,7 @@ impl Structures {
     /// deleter both committed.
     pub(crate) fn current_heaps(&self) -> impl Iterator<Item = u32> {
         let heaps = self.sums[..self.current].iter().flat_map(|s| &s.heaps);
-        (self.rows.iter().map(|h| h.id().0)).chain(heaps.map(|(_, _, h, _)| h.id().0))
+        (self.rows.iter().map(|h| h.id().get())).chain(heaps.map(|(_, _, h, _)| h.id().get()))
     }
 
     /// Returns the history heap kept for the heap whose mark is `Heap(of)`.
@@ -239,7 +239,7 @@ impl Structures {
     fn mark_name(&self, mark: Quarantine) -> Name {
         let owner = match mark {
             Quarantine::Database => return Name::Database,
-            Quarantine::Heap(id) => Owner::Heap(HeapNo(id)),
+            Quarantine::Heap(id) => Owner::Heap(HeapNo::from_raw(id)),
             Quarantine::Index(owner) => Owner::Tree(owner),
         };
         self.name(owner).map_or(Name::Outside(owner), Name::Of)

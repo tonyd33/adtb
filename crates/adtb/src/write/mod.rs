@@ -675,7 +675,7 @@ impl<R: Runtime> Database<R> {
         let heaps = (rels.values())
             .map(|r| {
                 let heaps = (r.ctors.iter())
-                    .map(|c| (c.heap, setup.bindings.heaps()[&c.heap].heap.id().0))
+                    .map(|c| (c.heap, setup.bindings.heaps()[&c.heap].heap.id().get()))
                     .collect();
                 (r.id, heaps)
             })
@@ -884,7 +884,7 @@ impl<R: Runtime> Database<R> {
         let history = self.retained.as_ref().and_then(|r| {
             r.heaps
                 .iter()
-                .find(|(_, h)| h.heap.id().0 == heap)
+                .find(|(_, h)| h.heap.id().get() == heap)
                 .map(|(current, _)| *current)
         });
         let id = history.unwrap_or(HeapId(u64::from(heap)));
@@ -1414,7 +1414,11 @@ impl<R: Runtime> VacuumHold<'_, R> {
                 .map(|(i, _)| &db.bindings.indexes()[i].index)
                 .collect(),
         };
-        let shown: Vec<(CtorId, u32)> = sum.heaps.iter().map(|(id, h)| (*id, h.id().0)).collect();
+        let shown: Vec<(CtorId, u32)> = sum
+            .heaps
+            .iter()
+            .map(|(id, h)| (*id, h.id().get()))
+            .collect();
         let _shown = self.show_vacuum(held_id(db.schema.ids().relation_id(rel)).raw(), &shown);
         let mut began = db.rt.now();
         let mut io = None;
@@ -1430,7 +1434,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
         })?;
         let freed: BTreeMap<HeapId, u64> = (r.ctors.iter())
             .map(|c| {
-                let heap = db.bindings.heaps()[&c.heap].heap.id().0;
+                let heap = db.bindings.heaps()[&c.heap].heap.id().get();
                 let freed = report.heaps.get(&heap).map_or(0, |f| f.freed);
                 (c.heap, freed as u64)
             })

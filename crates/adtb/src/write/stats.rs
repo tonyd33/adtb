@@ -262,7 +262,7 @@ impl<R: Runtime> Database<R> {
         let tag = self.aborted(named);
         if let On::Heap(id) = c.on()
             && let Some(h) = (self.bindings.heaps().iter())
-                .find(|(_, b)| b.heap.id().0 == id)
+                .find(|(_, b)| b.heap.id().get() == id)
                 .map(|(h, _)| *h)
         {
             self.stats
@@ -289,7 +289,7 @@ impl<R: Runtime> Database<R> {
     }
 
     fn quarantined_heap(&self, heap: HeapId) -> bool {
-        let id = self.bindings.heaps()[&heap].heap.id().0;
+        let id = self.bindings.heaps()[&heap].heap.id().get();
         self.pager.quarantined().contains(&Quarantine::Heap(id))
     }
 
@@ -528,7 +528,7 @@ impl<R: Runtime> Database<R> {
         (self.constructor_relations().into_iter())
             .map(|of| {
                 let below = self.session.dead.lock(&self.rt).made_below(of.heap);
-                Ok((heaps[&of.heap].heap.id().0, below, self.keys(of)?))
+                Ok((heaps[&of.heap].heap.id().get(), below, self.keys(of)?))
             })
             .collect()
     }

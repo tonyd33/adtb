@@ -134,7 +134,7 @@ fn holder<'s, 'g>(
     let heap = sum
         .iter()
         .map(Borrow::borrow)
-        .find(|h| h.id().0 == page.owner())?;
+        .find(|h| h.id().get() == page.owner())?;
     Some((heap, heap.page(page)))
 }
 

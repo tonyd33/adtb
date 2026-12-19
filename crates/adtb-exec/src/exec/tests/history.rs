@@ -152,8 +152,12 @@ impl crate::exec::Reads for VacuumOnFetch {
         match self.reader.sees(writers) {
             Ok(seen) => Ok(Some(seen.visible())),
             Err(e) => {
-                match Heap::refuse_unreserved(self.db.pager(), (at, Slots::Versions(heap.0)), (), e)
-                {
+                match Heap::refuse_unreserved(
+                    self.db.pager(),
+                    (at, Slots::Versions(heap.get())),
+                    (),
+                    e,
+                ) {
                     Refused::Page(e) => Err(e.into()),
                     Refused::Gone => Ok(None),
                 }
@@ -202,7 +206,7 @@ impl crate::exec::Reads for VacuumOnFetch {
     }
 
     fn covers(&self, heap: HeapNo) -> bool {
-        self.reader.covers(heap.0)
+        self.reader.covers(heap.get())
     }
 }
 

@@ -122,7 +122,7 @@ impl Catalog {
     /// Fail with [`Error::Quarantined`] naming constructor `c` of relation `r` when the pager
     /// marks its heap.
     fn admit<R: Runtime>(&self, at: &Snapshot<'_, R>, r: RelId, c: u32) -> Result<(), Error> {
-        let id = self.heap(r, c).id().0;
+        let id = self.heap(r, c).id().get();
         if at.marked(id) {
             return Err(self.structures().refusal(Quarantine::Heap(id)));
         }
@@ -172,7 +172,7 @@ struct Migrations<R: Runtime> {
 /// of a file whose catalog schema is `schema` and whose heap of it is `heap` stores.
 pub(super) fn no_migration(schema: &Schema, heap: &Heap, version: u64) -> Rot {
     let r = Codec::<MigrationRow>::new(schema).relation();
-    let holder = relation_holder(schema, r, Quarantine::Heap(heap.id().0));
+    let holder = relation_holder(schema, r, Quarantine::Heap(heap.id().get()));
     Rot::NoMigration { version, holder }
 }
 
@@ -182,7 +182,7 @@ impl<R: Runtime> StoredHashes for Migrations<R> {
         let rows = if let Some(damage) = pager.whole_cause() {
             latest(pager, txns, &self.heap, damage)?
         } else {
-            let id = self.heap.id().0;
+            let id = self.heap.id().get();
             let hold = txns.take(Scope::Heaps(BTreeSet::from([id])))?;
             let at = Snapshot::new(pager, txns, (&hold, None));
             if at.marked(id) {

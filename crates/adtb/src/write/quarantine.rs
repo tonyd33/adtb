@@ -308,7 +308,7 @@ impl<R: Runtime> Database<R> {
         let heaps = rel
             .ctors
             .iter()
-            .map(|c| Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().0));
+            .map(|c| Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().get()));
         let indexes = rel
             .indexes
             .iter()
@@ -328,7 +328,7 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn admit_heaps(&self, rel: RelId) -> Result<(), Error> {
         let marks = self.pager.quarantined();
         for c in &self.rels[&rel].ctors {
-            let object = Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().0);
+            let object = Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().get());
             if marks.contains(&object) {
                 return Err(Error::admitted(object));
             }
@@ -390,7 +390,7 @@ impl<R: Runtime> Database<R> {
         for (r, c) in &touched.reads {
             if let Some(ctor) = self.rels.get(r).and_then(|rel| rel.ctors.get(*c as usize)) {
                 marked(Quarantine::Heap(
-                    self.bindings.heaps()[&ctor.heap].heap.id().0,
+                    self.bindings.heaps()[&ctor.heap].heap.id().get(),
                 ))?;
             }
         }

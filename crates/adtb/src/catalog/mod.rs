@@ -843,7 +843,7 @@ impl Catalog {
             &key_indexes(schema, &stored),
         )?;
         let every = || heaps.values().chain(kept.heaps());
-        let mut ids: BTreeSet<u32> = every().map(|h| h.id().0).chain([ROOTS]).collect();
+        let mut ids: BTreeSet<u32> = every().map(|h| h.id().get()).chain([ROOTS]).collect();
         for store in every().map(|h| h.large().id()).chain([roots.store().id()]) {
             if !ids.insert(store) {
                 return Err(Rot::SharedStore(store).into());
@@ -1110,7 +1110,7 @@ impl Catalog {
                     heap: heap.clone(),
                     sum: sum_of(&self.heaps, r),
                 };
-                (HeapId(u64::from(stored.heap.id().0)), stored)
+                (HeapId(u64::from(stored.heap.id().get())), stored)
             })
             .collect();
         let indexes = self
@@ -1127,7 +1127,7 @@ impl Catalog {
                     .iter()
                     .map(|&c| {
                         let heap = &self.heaps[&(spec.relation, c)];
-                        (c, HeapId(u64::from(heap.id().0)))
+                        (c, HeapId(u64::from(heap.id().get())))
                     })
                     .collect();
                 (
@@ -1154,7 +1154,7 @@ impl Catalog {
         let heaps: BTreeMap<(RelId, u32), HeapId> = self
             .heaps
             .iter()
-            .map(|(rc, h)| (*rc, HeapId(u64::from(h.id().0))))
+            .map(|(rc, h)| (*rc, HeapId(u64::from(h.id().get()))))
             .collect();
         planned(
             self.schema(),
@@ -1285,7 +1285,7 @@ impl<R: Runtime> Migrating<'_, R> {
         rows: impl IntoIterator<Item = Result<V, Error>>,
         placed: impl FnMut(V, Tid) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut judge = self.txns.judge_now(self.pager, heap.id().0);
+        let mut judge = self.txns.judge_now(self.pager, heap.id().get());
         heap.insert_all_pruning(
             self.pager,
             self.x,
@@ -1350,7 +1350,7 @@ fn heap_root(rid: CatRelId, cid: CatCtorId, heap: &Heap) -> RootsRow {
     RootsRow::HeapRoot {
         rel: rid,
         ctor: cid,
-        heap: heap.id().0,
+        heap: heap.id().get(),
         at: heap.root(),
         large: (heap.large().id(), heap.large().root()),
     }

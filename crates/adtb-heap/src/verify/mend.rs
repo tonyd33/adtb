@@ -141,7 +141,7 @@ pub fn mend_store<R: Runtime>(
     unsettled.sort_unstable();
     unsettled.dedup();
     for owner in unsettled {
-        let settled = if heap.id().0 == owner {
+        let settled = if heap.id().get() == owner {
             heap.settle_directory(pager)
         } else if store.id() == owner {
             store.settle_directory(pager)

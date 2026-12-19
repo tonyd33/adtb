@@ -833,7 +833,7 @@ impl<R: Runtime> Store<R> {
         let tid = at.tid;
         let StoredHeap { heap, sum, .. } = self.heap(id)?;
         for h in sum {
-            let listed = HeapId(u64::from(h.id().0));
+            let listed = HeapId(u64::from(h.id().get()));
             if !self.listed.heaps.contains(&listed) {
                 return Err(Broken::UnlistedHeap(listed).into());
             }

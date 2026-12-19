@@ -29,7 +29,7 @@ fn insert_row<R: Runtime>(
     x: Xid,
     row: &[Value],
 ) -> Result<(), Error> {
-    let mut judge = txns.judge_now(pager, roots.id().0);
+    let mut judge = txns.judge_now(pager, roots.id().get());
     roots
         .insert_pruning(pager, x, row, &mut judge)
         .kept(&Abandoning(()))?;

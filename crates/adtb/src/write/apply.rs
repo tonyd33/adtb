@@ -144,7 +144,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
             };
             let header = version.header;
-            let checked = match reader.check_write(xid, &header.writers, heap.id().0) {
+            let checked = match reader.check_write(xid, &header.writers, heap.id().get()) {
                 Ok(checked) => checked,
                 Err(e) => match version.refuse(&self.db.pager, e) {
                     Refused::Page(e) => return Err(e.into()),
@@ -153,7 +153,7 @@ impl<R: Runtime> Stmt<'_, R> {
             };
             match checked {
                 Write::Proceed => return Ok((c, WriteTarget::checked(tid, header))),
-                Write::Wait(x) => self.wait(xid, x, heap.id().0)?,
+                Write::Wait(x) => self.wait(xid, x, heap.id().get())?,
                 Write::Fail(f) => return Err(f.into()),
             }
         }
@@ -210,7 +210,7 @@ impl<R: Runtime> Stmt<'_, R> {
     }
 
     fn inserted_into(&self, heap: HeapId) -> Result<(), Error> {
-        let id = self.heap(heap).id().0;
+        let id = self.heap(heap).id().get();
         self.db
             .session
             .ser
@@ -295,7 +295,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 let heap = r.ctors[c as usize].heap;
                 let row = self.stored(heap, n)?;
                 let h = self.heap(heap);
-                let mut judge = self.db.session.txns.judge_now(pager, h.id().0);
+                let mut judge = self.db.session.txns.judge_now(pager, h.id().get());
                 let mut undo = self.undo.borrow_mut();
                 let room = undo.room(2)?;
                 let (up, old) = h
@@ -320,7 +320,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 let from = r.ctors[c as usize].heap;
                 let into = self.heap(to);
                 let source = &self.db.bindings.heaps()[&from];
-                let mut judge = self.db.session.txns.judge_now(pager, into.id().0);
+                let mut judge = self.db.session.txns.judge_now(pager, into.id().get());
                 let mut undo = self.undo.borrow_mut();
                 let room = undo.room(2)?;
                 let (at, old) = (source.heap)
@@ -346,7 +346,7 @@ impl<R: Runtime> Stmt<'_, R> {
         let heap = self.rel(rel).ctors[d as usize].heap;
         let row = self.stored(heap, n)?;
         let h = self.heap(heap);
-        let mut judge = self.db.session.txns.judge_now(&self.db.pager, h.id().0);
+        let mut judge = self.db.session.txns.judge_now(&self.db.pager, h.id().get());
         let mut undo = self.undo.borrow_mut();
         let room = undo.room(1)?;
         let tid = h
@@ -390,7 +390,7 @@ impl<R: Runtime> Stmt<'_, R> {
         let xid = self.tx.writer()?;
         let reader = self.reader_as(xid);
         let pager = &self.db.pager;
-        let own = self.heap(r.ctors[w.ctor as usize].heap).id().0;
+        let own = self.heap(r.ctors[w.ctor as usize].heap).id().get();
         let stored_row = self.stored(r.ctors[w.ctor as usize].heap, w.row)?;
         for (id, ix) in &r.indexes {
             let types = self.store.key_types(*id)?;
@@ -440,8 +440,9 @@ impl<R: Runtime> Stmt<'_, R> {
                             Ok(probe) => probe,
                             Err(e) => {
                                 let at = Pid::of(link.tid);
-                                let slots =
-                                    Slots::Versions(self.db.bindings.heaps()[&heap].heap.id().0);
+                                let slots = Slots::Versions(
+                                    self.db.bindings.heaps()[&heap].heap.id().get(),
+                                );
                                 match Heap::refuse_unreserved(pager, (at, slots), latch, e) {
                                     Refused::Page(e) => return Err(e.into()),
                                     Refused::Gone => continue 'probe,

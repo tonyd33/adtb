@@ -397,7 +397,7 @@ impl<R: Runtime> Database<R> {
         };
         let marks = self.pager.quarantined();
         for c in &r.ctors {
-            let object = Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().0);
+            let object = Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().get());
             if marks.contains(&object) {
                 return Err(Error::admitted(object));
             }

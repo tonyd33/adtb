@@ -649,7 +649,10 @@ fn scoped(
     heaps: &[HeapId],
 ) -> Store<SimRuntime> {
     let txns = db.testing().transactions();
-    let scope = heaps.iter().map(|h| store.stored(*h).heap.id().0).collect();
+    let scope = heaps
+        .iter()
+        .map(|h| store.stored(*h).heap.id().get())
+        .collect();
     let hold = txns.take(Scope::Heaps(scope)).expect("a snapshot");
     Store::safe(
         txns.reader(store.pager(), &hold, None),

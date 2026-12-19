@@ -75,7 +75,7 @@ pub fn prune<R: Runtime>(
     heap: &Heap,
     pid: crate::storage::Pid,
 ) -> Result<crate::heap::Pruned, crate::heap::Refused> {
-    let judge = txns.judge(pager, txns.horizon_now(heap.id().0));
+    let judge = txns.judge(pager, txns.horizon_now(heap.id().get()));
     heap.prune(pager, pid, judge, &[], false)
 }
 
@@ -297,10 +297,10 @@ fn run<R: Runtime>(
     };
     let mut dead = DeadSet::new();
     for (_, heap) in &sum.heaps {
-        progress.start(heap.id().0);
+        progress.start(heap.id().get());
     }
     for (_, heap) in &sum.heaps {
-        let id = heap.id().0;
+        let id = heap.id().get();
         let pages = heap.pages(pager)?;
         for (n, pid) in pages.iter().enumerate() {
             pass.step(Vacuum::Scan)?;
@@ -399,24 +399,25 @@ fn clean<R: Runtime>(
     let (pager, txns) = (held.pager(), held.txns());
     if dead.is_empty() {
         for (_, heap) in sum.heaps.iter().filter(|_| last) {
-            progress.finish(heap.id().0);
+            progress.finish(heap.id().get());
         }
         return Ok(());
     }
     report.rounds += 1;
     for (_, heap) in &sum.heaps {
-        progress.set(heap.id().0, |s| s.phase = Phase::Indexes);
+        progress.set(heap.id().get(), |s| s.phase = Phase::Indexes);
     }
     if let Some(into) = marks.moves_to() {
         for &(ctor, heap) in &sum.heaps {
-            let w = marks.of(txns, heap.id().0);
-            for (pid, _) in dead.pages(heap.id().0) {
+            let w = marks.of(txns, heap.id().get());
+            for (pid, _) in dead.pages(heap.id().get()) {
                 pass.step(Vacuum::Keep)?;
                 report.moved += history::keep(held, heap, ctor, into, &w, pid)?;
             }
         }
     }
-    let heap_of: BTreeMap<CtorId, u32> = sum.heaps.iter().map(|(c, h)| (*c, h.id().0)).collect();
+    let heap_of: BTreeMap<CtorId, u32> =
+        sum.heaps.iter().map(|(c, h)| (*c, h.id().get())).collect();
     for index in &sum.indexes {
         let mut stray = None;
         let keep = |e: &crate::key::Entry| {
@@ -435,7 +436,7 @@ fn clean<R: Runtime>(
         report.entries += finished(walk)?;
     }
     for &(_, heap) in &sum.heaps {
-        let id = heap.id().0;
+        let id = heap.id().get();
         progress.set(id, |s| s.phase = Phase::Prune);
         let w = marks.of(txns, id);
         for (pid, slots) in dead.pages(id) {

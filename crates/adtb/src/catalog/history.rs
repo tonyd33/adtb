@@ -136,7 +136,7 @@ impl Kept {
             };
             let heap = Heap::open(pager, id, at, heaps[&(r, c)].row_type(), large)?;
             out.heaps
-                .insert((r, c), (Arc::new(heap), heaps[&(r, c)].id().0));
+                .insert((r, c), (Arc::new(heap), heaps[&(r, c)].id().get()));
         }
         for (&r, key) in keys {
             let Some(&(owner, at)) = names.indexes.get(&rel_id(schema, r)) else {
@@ -172,7 +172,7 @@ impl Kept {
         };
         for (&(r, c), current) in heaps {
             let (rid, cid) = (rel_id(b.next, r), ctor_id(b.next, r, c));
-            let of = current.id().0;
+            let of = current.id().get();
             if !b.rewritten.contains(&rid) {
                 out.heaps
                     .insert((r, c), (self.heap_of(b.old, rid, cid), of));
@@ -220,7 +220,7 @@ impl Kept {
         let heaps = self.heaps.iter().filter(|((r, _), _)| of(*r));
         let indexes = self.indexes.iter().filter(|(r, _)| of(**r));
         heaps
-            .map(|(_, (h, _))| h.id().0)
+            .map(|(_, (h, _))| h.id().get())
             .chain(indexes.map(|(_, (i, _))| i.tree().owner()))
             .collect()
     }
@@ -228,7 +228,7 @@ impl Kept {
     /// Returns the heap id of the history heap of constructor `c` of relation `r`, if it has one.
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn heap_id(&self, r: RelId, c: u32) -> Option<u32> {
-        self.heaps.get(&(r, c)).map(|(h, _)| h.id().0)
+        self.heaps.get(&(r, c)).map(|(h, _)| h.id().get())
     }
 
     /// Returns the page owner of the history key index of relation `r`, if it has one.
@@ -282,7 +282,7 @@ fn heap_row(rid: CatRelId, cid: CatCtorId, heap: &Heap) -> RootsRow {
     RootsRow::HistoryHeap {
         rel: rid,
         ctor: cid,
-        heap: heap.id().0,
+        heap: heap.id().get(),
         at: heap.root(),
         large: (heap.large().id(), heap.large().root()),
     }
@@ -339,7 +339,7 @@ impl Catalog {
             .heaps
             .values()
             .map(|h| {
-                let id = h.id().0;
+                let id = h.id().get();
                 let v = made.get(&id).ok_or(Rot::Nameless(id))?;
                 Ok((HeapId(u64::from(id)), *v))
             })

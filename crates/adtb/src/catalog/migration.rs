@@ -660,7 +660,7 @@ impl Catalog {
             .iter()
             .map(|(&(r, c), h)| {
                 let id = (rel_id(self.schema(), r), ctor_id(self.schema(), r, c));
-                (id, h.id().0)
+                (id, h.id().get())
             })
             .collect();
         let mut next = self.next_heap;

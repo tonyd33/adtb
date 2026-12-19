@@ -430,7 +430,7 @@ impl<R: Runtime> Database<R> {
         let Some(rows) = self.structures.rows() else {
             return false;
         };
-        let id = rows.id().0;
+        let id = rows.id().get();
         d.rows_due(id, self.structures.rows_written(), || {
             self.session.txns.watermark(id)
         })
@@ -499,7 +499,7 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         db.admit_database()?;
         let rows = (db.structures.rows())
             .expect("only a catalog that lists its rows heap names it due a vacuum");
-        let id = rows.id().0;
+        let id = rows.id().get();
         let written = db.structures.rows_written();
         let horizon = db.session.txns.watermark(id);
         let sum = vacuum::Sum {

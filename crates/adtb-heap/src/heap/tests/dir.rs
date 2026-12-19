@@ -493,7 +493,7 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
     let (p, h) = (pager.clone(), heaps[2].0.clone());
     let visible = on_thread(&rt, move || h.all_visible(&p, Pid::from_raw(5)));
     assert_eq!(refused(heaps[2].1, Shape::Frame), visible);
-    let (p, (id, root)) = (pager, (heaps[3].0.id().0, heaps[3].1));
+    let (p, (id, root)) = (pager, (heaps[3].0.id().get(), heaps[3].1));
     let named_by = heaps[3].0.root();
     let extended = on_thread(&rt, move || {
         Vm::open(root, id, named_by).extend(&p, Pid::from_raw(5))

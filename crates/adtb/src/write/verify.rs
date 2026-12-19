@@ -806,7 +806,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the history heap of heap `id` the catalog keeps, loaded whether or not the open
     /// may write.
     pub(crate) fn history_heap_of(&self, id: HeapId) -> Option<Arc<Heap>> {
-        self.structures().history_heap(self.heap_of(id)?.id().0)
+        self.structures().history_heap(self.heap_of(id)?.id().get())
     }
 
     pub(crate) fn index_of(&self, id: IndexId) -> Option<Index> {
@@ -826,7 +826,7 @@ impl<R: Runtime> Database<R> {
             .rels
             .values()
             .find(|r| r.ctors.iter().any(|c| c.heap == id))?;
-        let object = storage::Quarantine::Heap(self.bindings.heaps().get(&id)?.heap.id().0);
+        let object = storage::Quarantine::Heap(self.bindings.heaps().get(&id)?.heap.id().get());
         Some(relation_holder(&self.schema, r.id, object))
     }
 

@@ -257,7 +257,7 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
     match op {
         Op::Insert { key, heap, row } => {
             let h = &db.heaps[*heap];
-            let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().0));
+            let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().get()));
             let tid = h
                 .insert_pruning(&db.pager, xid, row, &mut judge)
                 .kept(&crate::heap::Tested)
@@ -268,7 +268,7 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
         Op::Update { key, row } => {
             let (heap, tid, _) = live[key].clone();
             let h = &db.heaps[heap];
-            let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().0));
+            let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().get()));
             let (u, _) = h
                 .update_pruning(&db.pager, tid, xid, row, &[0], &mut judge)
                 .kept(&crate::heap::Tested)
@@ -414,7 +414,7 @@ fn reader(rt: &SimRuntime, db: &Db, world: &Mutex<World>, stop: &AtomicBool) {
         let scope = if rt.next_u64().is_multiple_of(2) {
             Scope::Every
         } else {
-            Scope::Heaps(BTreeSet::from([db.ids[(rt.next_u64() % 3) as usize].0]))
+            Scope::Heaps(BTreeSet::from([db.ids[(rt.next_u64() % 3) as usize].get()]))
         };
         let every = scope == Scope::Every;
         let hold = db.txns.take(scope).unwrap();
@@ -469,7 +469,7 @@ fn watcher(
     while !stop.load(Ordering::Relaxed) {
         for step in progress.rows() {
             assert!((0.0..=1.0).contains(&step.done), "{step:?}");
-            assert!(ids.contains(&HeapNo(step.heap)), "{step:?}");
+            assert!(ids.contains(&HeapNo::from_raw(step.heap)), "{step:?}");
             if !matches!(step.phase, Phase::Scan | Phase::Done) {
                 seen.fetch_add(1, Ordering::Relaxed);
             }

@@ -242,7 +242,7 @@ fn inserts_updates_deletes_and_retags_match_a_model() {
                     None => {}
                 }
                 if let Op::Insert { key, .. } = op {
-                    first.insert(key, (db.ids[live[&key].0].0, live[&key].1));
+                    first.insert(key, (db.ids[live[&key].0].get(), live[&key].1));
                 }
                 db.pager.commit(xid, &[], |_| {}).unwrap();
                 if xid % 250 == 0 {
@@ -256,7 +256,7 @@ fn inserts_updates_deletes_and_retags_match_a_model() {
             }
             for (key, (heap, tid, _)) in &live {
                 let (h, t) = first[key];
-                let (end, _) = walk(&db.pager, HeapNo(h), &db.heaps, t, |l, _| {
+                let (end, _) = walk(&db.pager, HeapNo::from_raw(h), &db.heaps, t, |l, _| {
                     Ok::<_, PageError>(l.header.next.is_none())
                 })
                 .unwrap()

@@ -32,7 +32,7 @@ impl Catalog {
         let declared = |r| schema.module(schema.relation(r).module).engine;
         let own = self.heaps.iter().filter(|((r, _), _)| declared(*r));
         let base = own
-            .map(|(_, h)| h.id().0)
+            .map(|(_, h)| h.id().get())
             .chain(self.kept.ids(declared))
             .max()
             .map_or(0, |top| top + 1);
@@ -78,7 +78,7 @@ impl Catalog {
             };
             for (c, ctor) in ctor_names.enumerate() {
                 let heap = &self.heaps[&(r, c as u32)];
-                out.push(format!("{qualified}.{ctor} heap{}", id(heap.id().0)));
+                out.push(format!("{qualified}.{ctor} heap{}", id(heap.id().get())));
                 if let Some(past) = self.kept.heap_id(r, c as u32) {
                     out.push(format!("{qualified}.{ctor} history heap{}", id(past)));
                 }
@@ -149,7 +149,7 @@ impl Catalog {
 
     fn heap_named(&self, id: u32) -> String {
         let schema: &Schema = self.schema();
-        let found = self.heaps.iter().find(|(_, h)| h.id().0 == id);
+        let found = self.heaps.iter().find(|(_, h)| h.id().get() == id);
         found.map_or_else(
             || "another heap".to_owned(),
             |(&(r, c), _)| {

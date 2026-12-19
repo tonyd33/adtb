@@ -237,7 +237,7 @@ impl<R: Runtime> Db<R> {
             if let Some(v) = v {
                 let row = vec![Value::I64(k), Value::I64(v)];
                 let (txns, heap) = (&self.txns, self.heap());
-                let mut judge = txns.judge(&self.pager, txns.horizon_now(heap.id().0));
+                let mut judge = txns.judge(&self.pager, txns.horizon_now(heap.id().get()));
                 let tid = heap
                     .insert_pruning(&self.pager, x, &row, &mut judge)
                     .kept(&Tested)

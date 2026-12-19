@@ -414,7 +414,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
         let pasts: Vec<(CtorId, &Heap)> = sum
             .heaps
             .iter()
-            .map(|(id, h)| (*id, &*retained.heaps[&HeapId(u64::from(h.id().0))].heap))
+            .map(|(id, h)| (*id, &*retained.heaps[&HeapId(u64::from(h.id().get()))].heap))
             .collect();
         let index = &retained.indexes[&key_index];
         let into = History {

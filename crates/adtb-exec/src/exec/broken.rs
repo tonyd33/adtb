@@ -219,7 +219,7 @@ impl fmt::Display for Broken {
             Broken::OutsideScope(heap) => write!(
                 f,
                 "a store reads only the heaps its reader's snapshot holds back, not heap {}",
-                heap.0
+                heap.get()
             ),
             Broken::UnlistedHeap(heap) => write!(
                 f,

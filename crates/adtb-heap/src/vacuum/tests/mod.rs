@@ -248,7 +248,7 @@ impl Db {
             if !heaps.contains(&h) {
                 continue;
             }
-            let found = self.chain_visible(hold, self.ids[h].0, e.tid);
+            let found = self.chain_visible(hold, self.ids[h].get(), e.tid);
             if let Some(tid) = found {
                 let v = self.heaps[h]
                     .read(&self.pager, tid)
@@ -269,7 +269,7 @@ impl Db {
         let mut seen = None;
         let mut first = true;
         let mut checks = Vec::new();
-        walk(pager, HeapNo(heap), &heaps[..], tid, |l, _| {
+        walk(pager, HeapNo::from_raw(heap), &heaps[..], tid, |l, _| {
             if l.tid.page() != tid.page() || !first && !l.flags.contains(Flags::HEAP_ONLY) {
                 return Ok::<_, PageError>(true);
             }
@@ -591,7 +591,7 @@ fn take(db: &mut Db, next: &mut impl FnMut() -> u64) -> Held {
     let scope = if heaps.len() == 3 {
         Scope::Every
     } else {
-        Scope::Heaps(heaps.iter().map(|&h| db.ids[h].0).collect())
+        Scope::Heaps(heaps.iter().map(|&h| db.ids[h].get()).collect())
     };
     let hold = db.txns.take(scope).unwrap();
     let expected = db.scan_visible(&hold, &heaps).rows;
@@ -907,7 +907,7 @@ fn a_chain_ends_where_vacuum_freed_the_successor() {
         db.txns.commit(&db.pager, begun).unwrap().done();
         let old = db
             .txns
-            .take(Scope::Heaps(BTreeSet::from([db.ids[APPLE].0])))
+            .take(Scope::Heaps(BTreeSet::from([db.ids[APPLE].get()])))
             .unwrap();
         let begun = db.txns.begin(&db.pager).unwrap();
         let x = begun.xid();

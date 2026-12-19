@@ -99,7 +99,7 @@ fn unreserved<R: Runtime>(
     (at, heap): (Pid, HeapNo),
     e: StatusError,
 ) -> Result<Option<bool>, Error> {
-    match Heap::refuse_unreserved(pager, (at, Slots::Versions(heap.0)), (), e) {
+    match Heap::refuse_unreserved(pager, (at, Slots::Versions(heap.get())), (), e) {
         Refused::Page(e) => Err(e.into()),
         Refused::Gone => Ok(None),
     }
@@ -118,7 +118,7 @@ impl<R: Runtime> Reads for AtSnapshot<R> {
             };
             if let Some(writer) = writer {
                 s.lock(&self.rt)
-                    .read_from(*id, writer, at.1.0)
+                    .read_from(*id, writer, at.1.get())
                     .map_err(Error::Serialization)?;
             }
         }
@@ -127,7 +127,7 @@ impl<R: Runtime> Reads for AtSnapshot<R> {
 
     fn scanning(&self, heap: HeapNo) -> Result<Option<ScanId>, Conflict> {
         match &self.serial {
-            Some((s, id)) => s.lock(&self.rt).read_scan(*id, heap.0),
+            Some((s, id)) => s.lock(&self.rt).read_scan(*id, heap.get()),
             None => Ok(None),
         }
     }
@@ -137,7 +137,7 @@ impl<R: Runtime> Reads for AtSnapshot<R> {
             let read =
                 read.map(|(early, r)| (early, r.iter().map(|p| p.get()).collect::<Vec<_>>()));
             let read = read.as_ref().map(|(early, r)| (early, r.as_slice()));
-            s.lock(&self.rt).end_scan(*id, heap.0, scan, read);
+            s.lock(&self.rt).end_scan(*id, heap.get(), scan, read);
         }
     }
 
@@ -156,13 +156,13 @@ impl<R: Runtime> Reads for AtSnapshot<R> {
 
     fn fetched(&self, heap: HeapNo, tid: Tid) -> Result<(), Conflict> {
         match &self.serial {
-            Some((s, id)) => s.lock(&self.rt).read_tuple(*id, heap.0, tid),
+            Some((s, id)) => s.lock(&self.rt).read_tuple(*id, heap.get(), tid),
             None => Ok(()),
         }
     }
 
     fn covers(&self, heap: HeapNo) -> bool {
-        self.reader.covers(heap.0)
+        self.reader.covers(heap.get())
     }
 
     fn reached(&self, step: Step) {
@@ -213,6 +213,6 @@ impl<R: Runtime> Reads for AtMarker<R> {
     }
 
     fn covers(&self, heap: HeapNo) -> bool {
-        self.reader.covers(heap.0)
+        self.reader.covers(heap.get())
     }
 }

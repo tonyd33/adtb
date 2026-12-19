@@ -281,7 +281,7 @@ mod tests {
     fn owners(s: &Storage<adtb_sim::SimRuntime>) -> [Vec<u32>; 5] {
         [
             s.heaps.iter().map(|h| h.large().id()).collect(),
-            s.heaps.iter().map(|h| h.id().0).collect(),
+            s.heaps.iter().map(|h| h.id().get()).collect(),
             s.indexes.iter().map(|i| i.tree().owner()).collect(),
             s.trees.iter().map(BTree::owner).collect(),
             s.heaps.iter().map(|h| h.root().get() as u32).collect(),

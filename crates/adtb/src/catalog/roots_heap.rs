@@ -38,7 +38,7 @@ impl Roots {
 
     /// Returns the id and root page the catalog root names it by.
     pub(super) fn named(&self) -> (u32, Pid) {
-        (self.0.id().0, self.0.root())
+        (self.0.id().get(), self.0.root())
     }
 
     /// Returns the id and root page the catalog root names its large-value store by.
@@ -51,7 +51,7 @@ impl Roots {
     }
 
     pub(super) fn id(&self) -> u32 {
-        self.0.id().0
+        self.0.id().get()
     }
 
     /// Returns the count of the versions inserted or deleted in the heap since open, a write

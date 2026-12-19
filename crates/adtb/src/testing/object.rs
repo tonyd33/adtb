@@ -176,7 +176,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             | Object::HistoryLarge(id) => {
                 self.heap_object(object)?;
                 let heap = self.db.tested_db().heap_of(id).ok_or(absent)?;
-                Ok(Quarantine::Heap(heap.id().0))
+                Ok(Quarantine::Heap(heap.id().get()))
             }
             Object::Index(id) | Object::HistoryIndex(id) => {
                 let index = self.db.tested_db().index_of(id).ok_or(absent)?;
@@ -195,7 +195,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn owner(self, object: Object) -> Result<u32, Failed> {
         Ok(match object {
             Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
-                self.heap_object(object)?.id().0
+                self.heap_object(object)?.id().get()
             }
             Object::Large(_) | Object::HistoryLarge(_) => self.heap_object(object)?.large().id(),
             _ => self.tree(object)?.owner(),

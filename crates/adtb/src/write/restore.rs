@@ -119,7 +119,7 @@ impl<R: Runtime> Restoring<'_, R> {
             let heap = stmt.rel(*r).ctors[*c as usize].heap;
             let stored = stmt.stored(heap, row)?;
             let h = &db.bindings.heaps()[&heap].heap;
-            let mut judge = db.session.txns.judge_now(&db.pager, h.id().0);
+            let mut judge = db.session.txns.judge_now(&db.pager, h.id().get());
             h.insert_pruning(&db.pager, xid, &stored, &mut judge)
                 .kept(self)?;
             if let Val::Int(k) = stmt.key_of(*r, row)? {
