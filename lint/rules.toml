@@ -193,7 +193,7 @@ within = "shipped"
 [rule.rows.id_from_raw]
 kind = "ratchet"
 why = "A raw number is not proof the page, log record, transaction, constructor, heap, thread, file, index or build an id names exists."
-fix = "Take the id from where the thing is created or decoded: its minter, a decode from the bytes it was written to, or a named operation on another id such as `Pid::next` or `Pid::of`; `from_raw` under a `use .. as` rename, a type alias, a qualified path, passed as a value or written in a macro does not count, nor does a helper of another name that wraps it. A tuple build such as `Pid(n)` inside the module that defines the type is not seen."
+fix = "Take the id from where the thing is created or decoded: its minter, a decode from the bytes it was written to, or a named operation on another id such as `Pid::next` or `Pid::of`; `from_raw` under a `use .. as` rename, a type alias, a qualified path, passed as a value or written in a macro does not count, nor does a helper of another name that wraps it. A `plus` or `minus` on a constant, such as `Lsn::MIN.plus(n)`, builds an id from a raw number and counts, written in place or in a macro; one on a constant first bound to a name is not seen. A tuple build such as `Pid(n)` inside the module that defines the type is not seen."
 
 [[rule]]
 query = "schema-refusals.tql"
