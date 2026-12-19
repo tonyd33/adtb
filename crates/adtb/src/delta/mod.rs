@@ -511,14 +511,12 @@ impl Compiler<'_> {
     }
 
     fn is_false(&self, t: Tm) -> bool {
-        match self.terms.kind(t) {
-            Kind::Ctor { ctor, fields } if fields.is_empty() => {
-                let false_ = self.schema.engine_ctors().bool_false();
-                matches!(self.terms.ty(t), Ty::Data { def: d, .. } if *d == false_.def())
-                    && *ctor == false_.index()
-            }
-            _ => false,
-        }
+        let Some((ctor, [])) = self.terms.kind(t).as_ctor() else {
+            return false;
+        };
+        let false_ = self.schema.engine_ctors().bool_false();
+        matches!(self.terms.ty(t), Ty::Data { def: d, .. } if *d == false_.def())
+            && ctor == false_.index()
     }
 
     /// Add the conjuncts of `c` to `out`, a `let` of a copyable value at the root moved onto each.

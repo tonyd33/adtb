@@ -281,7 +281,7 @@ impl Observe for Seen<'_> {
             Kind::Restrict(..) => at.restricted = true,
             Kind::Group { .. } => at.groups = true,
             Kind::Call { .. } => at.calls = true,
-            Kind::If(c, ..) if matches!(terms.kind(*c), Kind::Ctor { .. }) => at.constant = true,
+            Kind::If(c, ..) if terms.kind(*c).as_ctor().is_some() => at.constant = true,
             Kind::Lam(v, _) if arena(terms) == self.query => {
                 at.lambdas.insert(*v);
             }

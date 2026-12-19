@@ -468,14 +468,9 @@ impl Planner<'_> {
 
     /// Returns the value of `t` when it is a literal `True` or `False`.
     fn literal(&self, t: Tm) -> Option<bool> {
-        match self.t.kind(t) {
-            Kind::Ctor { ctor, fields }
-                if fields.is_empty() && erase(self.t.ty(t)) == self.bool_ty() =>
-            {
-                Some(*ctor == self.schema.engine_ctors().bool_true().index())
-            }
-            _ => None,
-        }
+        let (ctor, fields) = self.t.kind(t).as_ctor()?;
+        (fields.is_empty() && erase(self.t.ty(t)) == self.bool_ty())
+            .then(|| ctor == self.schema.engine_ctors().bool_true().index())
     }
 
     fn is_empty_set(&self, t: Tm) -> bool {

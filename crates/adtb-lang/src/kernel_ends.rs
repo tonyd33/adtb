@@ -142,14 +142,6 @@ impl Terms {
         }
     }
 
-    /// Returns the constructor and fields of the constructor term `t`; `None` for any other term.
-    pub fn built(&self, t: Tm) -> Option<(u32, &[(String, Tm)])> {
-        match self.kind(t) {
-            Kind::Ctor { ctor, fields } => Some((*ctor, fields)),
-            _ => None,
-        }
-    }
-
     /// Returns, for each variable that a `let`, a `for`, a `fix` or an upsert's `new` under
     /// `root` binds, the terms it is bound to a value or to an element of.
     pub fn values_bound(&self, root: Tm) -> BTreeMap<Var, Vec<Tm>> {

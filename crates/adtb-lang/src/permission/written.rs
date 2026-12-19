@@ -75,7 +75,7 @@ impl Written<'_> {
     fn produced(&self, t: Tm) -> Result<BTreeSet<u32>, Error> {
         let mut out = BTreeSet::new();
         for (end, kept) in self.terms.row_ends(t, &self.bound) {
-            let cs = match self.terms.built(end) {
+            let cs = match self.terms.kind(end).as_ctor() {
                 Some((c, _)) => vec![c],
                 None => self.of_type(self.terms.ty(end))?,
             };
@@ -110,7 +110,7 @@ impl Written<'_> {
             .replacement_ends(body, from, &self.bound, &mut old)
         {
             let kept = |c: &u32| kept.as_ref().is_none_or(|k| k.contains(c));
-            if let Some((to, fields)) = self.terms.built(end) {
+            if let Some((to, fields)) = self.terms.kind(end).as_ctor() {
                 if !kept(&to) {
                     continue;
                 }

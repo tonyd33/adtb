@@ -70,8 +70,7 @@ impl Planner<'_> {
         };
         let [a, b] = args[..] else { return None };
         let (built, other) = [(a, b), (b, a)].into_iter().find(|(this, other)| {
-            matches!(self.t.kind(*this), Kind::Ctor { .. })
-                && !self.facts.mentions(&self.t, *other, &[y])
+            self.t.kind(*this).as_ctor().is_some() && !self.facts.mentions(&self.t, *other, &[y])
         })?;
         if !self.mentions(built, &[y]) {
             return None;

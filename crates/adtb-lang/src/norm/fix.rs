@@ -158,15 +158,12 @@ impl Strata<'_> {
 
     /// Returns whether `t`, a term of type `Bool`, is the literal `value`.
     fn is_bool(&self, t: Tm, value: bool) -> bool {
-        matches!(self.terms.kind(t), Kind::Ctor { ctor: c, fields } if fields.is_empty() && *c == ctor::bool(value))
+        self.terms.kind(t).as_ctor() == Some((ctor::bool(value), &[]))
     }
 }
 
 fn ctor_of(terms: &Terms, t: Tm) -> Option<u32> {
-    match terms.kind(t) {
-        Kind::Ctor { ctor, .. } => Some(*ctor),
-        _ => None,
-    }
+    terms.kind(t).as_ctor().map(|(c, _)| c)
 }
 
 /// Returns what makes the operands of `k` not positive, for the forms that are never positive.

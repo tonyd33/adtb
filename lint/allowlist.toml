@@ -133,12 +133,10 @@
 "crates/adtb/src/write/vacuums.rs" = 1
 
 [kind_matches]
-"crates/adtb-exec/src/exec/code.rs" = 3
-"crates/adtb-exec/src/plan/aborts.rs" = 1
+"crates/adtb-exec/src/exec/code.rs" = 2
 "crates/adtb-exec/src/plan/lower/group.rs" = 3
-"crates/adtb-exec/src/plan/lower/mod.rs" = 12
+"crates/adtb-exec/src/plan/lower/mod.rs" = 11
 "crates/adtb-exec/src/plan/lower/probe.rs" = 2
-"crates/adtb-exec/src/plan/lower/split.rs" = 1
 "crates/adtb-exec/src/plan/terms.rs" = 2
 "crates/adtb-exec/src/plan/tests/mod.rs" = 1
 "crates/adtb-lang/src/analysis/aggregate.rs" = 5
@@ -147,14 +145,14 @@
 "crates/adtb-lang/src/capability.rs" = 1
 "crates/adtb-lang/src/depends.rs" = 1
 "crates/adtb-lang/src/elab/mod.rs" = 1
-"crates/adtb-lang/src/elab/pat.rs" = 4
+"crates/adtb-lang/src/elab/pat.rs" = 2
 "crates/adtb-lang/src/elab/query.rs" = 3
 "crates/adtb-lang/src/elab/rel.rs" = 2
-"crates/adtb-lang/src/norm/fix.rs" = 8
+"crates/adtb-lang/src/norm/fix.rs" = 6
 "crates/adtb-lang/src/norm/limit.rs" = 2
-"crates/adtb-lang/src/norm/mod.rs" = 10
-"crates/adtb-lang/src/norm/totality.rs" = 5
-"crates/adtb-lang/src/reads/mod.rs" = 8
+"crates/adtb-lang/src/norm/mod.rs" = 9
+"crates/adtb-lang/src/norm/totality.rs" = 4
+"crates/adtb-lang/src/reads/mod.rs" = 7
 "crates/adtb-lang/src/reads/origin.rs" = 3
 "crates/adtb-lang/src/translate/forms.rs" = 5
 "crates/adtb-lang/src/translate/mod.rs" = 1
@@ -162,7 +160,7 @@
 "crates/adtb-lang/src/translate/walk_keys.rs" = 1
 "crates/adtb-reference/src/eval.rs" = 3
 "crates/adtb-reference/src/stmt.rs" = 9
-"crates/adtb-testkit/tests/soundness/reads.rs" = 8
+"crates/adtb-testkit/tests/soundness/reads.rs" = 7
 "crates/adtb/src/api/reads.rs" = 1
 "crates/adtb/src/api/registered/check.rs" = 1
 "crates/adtb/src/api/stated.rs" = 1
@@ -171,7 +169,7 @@
 "crates/adtb/src/catalog/moved.rs" = 1
 "crates/adtb/src/catalog/validate.rs" = 1
 "crates/adtb/src/delta/arms.rs" = 2
-"crates/adtb/src/delta/mod.rs" = 11
+"crates/adtb/src/delta/mod.rs" = 10
 "crates/adtb/src/delta/polarity.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 2
 "crates/adtb/src/write/broken.rs" = 1

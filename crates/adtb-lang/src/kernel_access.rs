@@ -1,4 +1,4 @@
-use super::{Kind, Var};
+use super::{Kind, Tm, Var};
 
 impl Kind {
     /// Returns the variable this term reads, `None` for any other term.
@@ -15,5 +15,13 @@ impl Kind {
 
     pub fn is_unreachable(&self) -> bool {
         matches!(self, Kind::Unreachable)
+    }
+
+    /// Returns the constructor and fields of a constructor value, `None` for any other term.
+    pub fn as_ctor(&self) -> Option<(u32, &[(String, Tm)])> {
+        match self {
+            Kind::Ctor { ctor, fields } => Some((*ctor, fields)),
+            _ => None,
+        }
     }
 }

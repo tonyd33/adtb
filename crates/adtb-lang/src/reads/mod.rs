@@ -1157,7 +1157,10 @@ fn chain(bodies: &mut Bodies, arena: &mut Arena, t: Tm, whole: Whole) -> Vec<(Tm
 /// Returns whether the branch of constructor `ctor` of a choice on `t` is never taken: `t` builds
 /// a value of another constructor in place.
 fn dead(terms: &Terms, t: Tm, ctor: u32) -> bool {
-    matches!(terms.kind(t), Kind::Ctor { ctor: built, .. } if *built != ctor)
+    terms
+        .kind(t)
+        .as_ctor()
+        .is_some_and(|(built, _)| built != ctor)
 }
 
 /// Returns how the branch of constructor `ctor` of a choice on `t` is used: as `used`, unused

@@ -1199,10 +1199,8 @@ impl<'a> Normaliser<'a> {
 
     /// Returns the constructor and fields of `t` when it is a constructor value.
     fn ctor_value(&self, t: Tm) -> Option<(u32, Vec<Tm>)> {
-        match self.out.kind(t) {
-            Kind::Ctor { ctor, fields } => Some((*ctor, fields.iter().map(|(_, f)| *f).collect())),
-            _ => None,
-        }
+        let (ctor, fields) = self.out.kind(t).as_ctor()?;
+        Some((ctor, fields.iter().map(|(_, f)| *f).collect()))
     }
 
     fn is_bool(&self, t: Tm) -> bool {
