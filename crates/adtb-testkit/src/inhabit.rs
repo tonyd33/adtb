@@ -37,6 +37,13 @@ pub fn inhabits(value: &Value, ty: &Ty, schema: &Committed) -> Result<(), Mismat
 }
 
 /// The database a judgement reads, with the program that holds its schema's domains.
+/// A value under judgement and the type it is judged against.
+#[derive(Clone, Copy)]
+struct Judged<'v> {
+    value: &'v Value,
+    ty: &'v Ty,
+}
+
 #[derive(Clone, Copy)]
 struct State<'a> {
     program: &'a Program,
@@ -160,9 +167,11 @@ impl<'a> Judge<'a> {
                 if sel.as_ref().is_some_and(|s| !s.contains(c)) {
                     return fail("its constructor is outside the type's constructor set");
                 }
-                self.fields(path, &format!("#{name}"), value, ty, fs, want)
+                self.fields(path, &format!("#{name}"), Judged { value, ty }, fs, want)
             }
-            (Ty::Record(want), Value::Record(fs)) => self.fields(path, "", value, ty, fs, want),
+            (Ty::Record(want), Value::Record(fs)) => {
+                self.fields(path, "", Judged { value, ty }, fs, want)
+            }
             (Ty::Unit, Value::Record(fs)) if fs.is_empty() => Ok(()),
             (Ty::Tag(inner), Value::Ctor(c, fs)) => {
                 let count = match inner.as_ref() {
@@ -182,7 +191,7 @@ impl<'a> Judge<'a> {
                     ctors,
                 },
                 Value::Key(k),
-            ) => self.key(path, value, ty, *rel, ctors, k),
+            ) => self.key(path, Judged { value, ty }, *rel, ctors, k),
             (Ty::Set(elem) | Ty::NonEmpty(elem), Value::Set(xs)) => {
                 if matches!(ty, Ty::NonEmpty(_)) && xs.is_empty() {
                     return fail("it is empty");
@@ -262,16 +271,14 @@ impl<'a> Judge<'a> {
         } else {
             format!("#{}", ctor.name)
         };
-        self.fields(path, &step, value, ty, fs, &want)
+        self.fields(path, &step, Judged { value, ty }, fs, &want)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn fields(
         &self,
         path: &mut String,
         step: &str,
-        value: &Value,
-        ty: &Ty,
+        Judged { value, ty }: Judged<'_>,
         got: &[(String, Value)],
         want: &[(String, Ty)],
     ) -> Result<(), Mismatch> {
@@ -295,12 +302,10 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn key(
         &self,
         path: &mut String,
-        value: &Value,
-        ty: &Ty,
+        Judged { value, ty }: Judged<'_>,
         rel: RelId,
         ctors: &KeyCtors,
         k: &Value,
