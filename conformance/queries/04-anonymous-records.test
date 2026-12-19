@@ -67,15 +67,15 @@ run
 query rowsort
   from u in users select { name: u.name, id: key u }
 ----
-{ id: users.key(1), name: "ann" }
-{ id: users.key(2), name: "bo" }
-{ id: users.key(3), name: "cy" }
+{ name: "ann", id: users.key(1) }
+{ name: "bo", id: users.key(2) }
+{ name: "cy", id: users.key(3) }
 query rowsort
   from u in users select { name: u.name, inner: { id: key u, two: 2 } }
 ----
-{ inner: { id: users.key(1), two: 2 }, name: "ann" }
-{ inner: { id: users.key(2), two: 2 }, name: "bo" }
-{ inner: { id: users.key(3), two: 2 }, name: "cy" }
+{ name: "ann", inner: { id: users.key(1), two: 2 } }
+{ name: "bo", inner: { id: users.key(2), two: 2 } }
+{ name: "cy", inner: { id: users.key(3), two: 2 } }
 # Records with the same fields and types are one type.
 query rowsort
   (from u in users select { id: key u, name: u.name }) union (from u in users select { id: key u, name: "x" })

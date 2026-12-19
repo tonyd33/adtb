@@ -22,16 +22,16 @@ migrate
 query rowsort
   from s in stocks select { price: s.price, wh: s.wh, n: s.n }
 ----
-{ n: 1, price: prices.key("b0"), wh: "w0" }
-{ n: 2, price: prices.key("b1"), wh: "w0" }
+{ price: prices.key("b0"), wh: "w0", n: 1 }
+{ price: prices.key("b1"), wh: "w0", n: 2 }
 
 reopen
 
 query rowsort
   from s in stocks, p in prices where s.price == key p select { a: p.a, wh: s.wh, n: s.n }
 ----
-{ a: "a0", n: 1, wh: "w0" }
-{ a: "a1", n: 2, wh: "w0" }
+{ a: "a0", wh: "w0", n: 1 }
+{ a: "a1", wh: "w0", n: 2 }
 
 migrate
   module shop
@@ -40,5 +40,5 @@ migrate
 query rowsort
   from s in stocks select { price: s.price, wh: s.wh, n: s.n }
 ----
-{ n: 1, price: prices.key("a0"), wh: "w0" }
-{ n: 2, price: prices.key("a1"), wh: "w0" }
+{ price: prices.key("a0"), wh: "w0", n: 1 }
+{ price: prices.key("a1"), wh: "w0", n: 2 }

@@ -17,8 +17,8 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z) in S", dropped: None, id: indexes.key(1025), over: ["A", "B"] }
-{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B", "C"] }
+{ id: indexes.key(1024), clause: "key id", over: ["A", "B", "C"], dropped: None }
+{ id: indexes.key(1025), clause: "index (z) in S", over: ["A", "B"], dropped: None }
 
 migrate
   module ts
@@ -34,8 +34,8 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z2) in S", dropped: None, id: indexes.key(1025), over: ["AB"] }
-{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["AB", "C"] }
+{ id: indexes.key(1024), clause: "key id", over: ["AB", "C"], dropped: None }
+{ id: indexes.key(1025), clause: "index (z2) in S", over: ["AB"], dropped: None }
 
 migrate
   module ts
@@ -47,5 +47,5 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z) in S", dropped: None, id: indexes.key(1025), over: ["A", "B"] }
-{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B", "C"] }
+{ id: indexes.key(1024), clause: "key id", over: ["A", "B", "C"], dropped: None }
+{ id: indexes.key(1025), clause: "index (z) in S", over: ["A", "B"], dropped: None }

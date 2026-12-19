@@ -30,8 +30,8 @@ migrate
 query rowsort
   from x in p select { t: x.t, n: x.n, u: x.u }
 ----
-{ n: "a", t: Free, u: Yearly }
-{ n: "b", t: Yearly, u: Free }
+{ t: Free, n: "a", u: Yearly }
+{ t: Yearly, n: "b", u: Free }
 
 query rowsort
   from q in qs select { n: q.o.n, u: q.o.u }
@@ -47,4 +47,4 @@ Free
 query rowsort
   from x in ss select { t: x.o.t, m: x.o.m }
 ----
-{ m: Some { value: Yearly }, t: Yearly }
+{ t: Yearly, m: Some { value: Yearly } }

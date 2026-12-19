@@ -32,7 +32,7 @@ migrate
 query rowsort
   from r in catalog::relations where r.name == "f" select { m: r.module, kind: r.kind }
 ----
-{ kind: Stored, m: "auth" }
+{ m: "auth", kind: Stored }
 
 query rowsort
   auth::f()

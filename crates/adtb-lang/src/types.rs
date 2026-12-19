@@ -1,6 +1,7 @@
 //! Define the resolved types and the ids of types, relations, functions and modules.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TypeId(pub u32);
@@ -420,32 +421,103 @@ pub enum KeyForm {
     Entries,
 }
 
-/// The fields of an anonymous record or of a constructor of an anonymous sum, in name order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Fields(Vec<(String, Ty)>);
+/// The order a list of named items was written in: the position in name order of each item,
+/// listed in the order written, or none when that is name order.
+#[derive(Clone, Default)]
+struct Written(Option<Arc<[u32]>>);
+
+impl Written {
+    /// Returns the positions in name order of the `len` items, in the order written.
+    fn positions(&self, len: usize) -> impl Iterator<Item = usize> {
+        let listed = self.0.as_deref().unwrap_or_default();
+        (0..len).map(move |i| listed.get(i).map_or(i, |&at| at as usize))
+    }
+}
+
+/// Returns `items` in name order, and the order they were given in.
+fn by_name<T>(items: impl IntoIterator<Item = (String, T)>) -> (Vec<(String, T)>, Written) {
+    let mut items: Vec<(u32, (String, T))> = (0..).zip(items).collect();
+    items.sort_by(|a, b| a.1.0.cmp(&b.1.0));
+    let mut written = vec![0; items.len()];
+    for (at, (given, _)) in (0..).zip(&items) {
+        written[*given as usize] = at;
+    }
+    let sorted = (0..).zip(&written).all(|(i, &at)| i == at);
+    let written = Written((!sorted).then(|| Arc::from(written)));
+    (items.into_iter().map(|(_, x)| x).collect(), written)
+}
+
+/// The fields of an anonymous record or of a constructor of an anonymous sum, in name order,
+/// with the order they were written in, which equality and hashing ignore.
+#[derive(Clone, Default)]
+pub struct Fields {
+    fields: Vec<(String, Ty)>,
+    written: Written,
+}
 
 impl Fields {
-    /// Returns `fields` in name order.
+    /// Returns `fields` in name order, written in the order given.
     pub fn new(fields: impl IntoIterator<Item = (String, Ty)>) -> Fields {
-        let mut fields: Vec<(String, Ty)> = fields.into_iter().collect();
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
-        Fields(fields)
+        let (fields, written) = by_name(fields);
+        Fields { fields, written }
     }
 
-    /// Returns the fields with each type mapped by `f`, in the same order.
+    /// Returns the fields in the order written, each with its position in name order.
+    pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Ty))> {
+        (self.written.positions(self.fields.len())).map(|at| (at, &self.fields[at]))
+    }
+
+    /// Returns the fields written in the order `like` writes them.
+    ///
+    /// Preconditions: `like` names the same fields.
+    #[must_use]
+    pub fn written_as(self, like: &Fields) -> Fields {
+        Fields {
+            written: like.written.clone(),
+            ..self
+        }
+    }
+
+    /// Returns the fields with each type mapped by `f`, in the same orders.
     #[must_use]
     pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Fields {
-        Fields(self.0.iter().map(|(n, t)| (n.clone(), f(t))).collect())
+        Fields {
+            fields: (self.fields.iter())
+                .map(|(n, t)| (n.clone(), f(t)))
+                .collect(),
+            written: self.written.clone(),
+        }
     }
 
     /// Returns the fields with each type mapped by `f`, failing as the first failing type fails.
     pub fn try_map<E>(&self, mut f: impl FnMut(&Ty) -> Result<Ty, E>) -> Result<Fields, E> {
-        let out = self
-            .0
-            .iter()
+        let fields = (self.fields.iter())
             .map(|(n, t)| Ok((n.clone(), f(t)?)))
             .collect::<Result<_, E>>()?;
-        Ok(Fields(out))
+        Ok(Fields {
+            fields,
+            written: self.written.clone(),
+        })
+    }
+}
+
+impl PartialEq for Fields {
+    fn eq(&self, other: &Fields) -> bool {
+        self.fields == other.fields
+    }
+}
+
+impl Eq for Fields {}
+
+impl std::hash::Hash for Fields {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.fields.hash(state);
+    }
+}
+
+impl std::fmt::Debug for Fields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Fields").field(&self.fields).finish()
     }
 }
 
@@ -453,7 +525,7 @@ impl std::ops::Deref for Fields {
     type Target = [(String, Ty)];
 
     fn deref(&self) -> &[(String, Ty)] {
-        &self.0
+        &self.fields
     }
 }
 
@@ -468,7 +540,7 @@ impl IntoIterator for Fields {
     type IntoIter = std::vec::IntoIter<(String, Ty)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.fields.into_iter()
     }
 }
 
@@ -477,7 +549,7 @@ impl<'a> IntoIterator for &'a Fields {
     type IntoIter = std::slice::Iter<'a, (String, Ty)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.fields.iter()
     }
 }
 
@@ -495,38 +567,54 @@ impl SumClass {
     }
 }
 
-/// The constructors of an anonymous sum, in name order, each with its fields.
+/// The constructors of an anonymous sum, in name order, each with its fields, with the order they
+/// were written in, which equality and hashing ignore.
 ///
 /// While a statement is checked, `class` names the sum its constructors belong to, and the
 /// constructors are those the class held when the type was formed; a checked term never holds
 /// one with a class.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Default)]
 pub struct Ctors {
     ctors: Vec<(String, Fields)>,
+    written: Written,
     class: Option<SumClass>,
 }
 
 impl Ctors {
-    /// Returns `ctors` in name order.
+    /// Returns `ctors` in name order, written in the order given.
     pub fn new(ctors: impl IntoIterator<Item = (String, Fields)>) -> Ctors {
         Ctors::open(ctors, None)
     }
 
-    /// Returns `ctors` in name order, of sum `class`.
+    /// Returns `ctors` in name order, written in the order given, of sum `class`.
     pub fn open(
         ctors: impl IntoIterator<Item = (String, Fields)>,
         class: Option<SumClass>,
     ) -> Ctors {
-        let mut ctors: Vec<(String, Fields)> = ctors.into_iter().collect();
-        ctors.sort_by(|a, b| a.0.cmp(&b.0));
-        Ctors { ctors, class }
+        let (ctors, written) = by_name(ctors);
+        Ctors {
+            ctors,
+            written,
+            class,
+        }
     }
 
     pub fn class(&self) -> Option<SumClass> {
         self.class
     }
 
-    /// Returns the constructors with each field type mapped by `f`, in the same order.
+    /// Returns the constructors in the order written, each with its position in name order.
+    pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Fields))> {
+        (self.written.positions(self.ctors.len())).map(|at| (at, &self.ctors[at]))
+    }
+
+    /// Returns the constructors of sum `class`, in the same orders.
+    #[must_use]
+    pub fn of_class(self, class: Option<SumClass>) -> Ctors {
+        Ctors { class, ..self }
+    }
+
+    /// Returns the constructors with each field type mapped by `f`, in the same orders.
     #[must_use]
     pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Ctors {
         Ctors {
@@ -535,6 +623,7 @@ impl Ctors {
                 .iter()
                 .map(|(c, fs)| (c.clone(), fs.map(&mut f)))
                 .collect(),
+            written: self.written.clone(),
             class: self.class,
         }
     }
@@ -549,8 +638,33 @@ impl Ctors {
             .collect::<Result<_, E>>()?;
         Ok(Ctors {
             ctors,
+            written: self.written.clone(),
             class: self.class,
         })
+    }
+}
+
+impl PartialEq for Ctors {
+    fn eq(&self, other: &Ctors) -> bool {
+        self.ctors == other.ctors && self.class == other.class
+    }
+}
+
+impl Eq for Ctors {}
+
+impl std::hash::Hash for Ctors {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.ctors.hash(state);
+        self.class.hash(state);
+    }
+}
+
+impl std::fmt::Debug for Ctors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (f.debug_struct("Ctors"))
+            .field("ctors", &self.ctors)
+            .field("class", &self.class)
+            .finish()
     }
 }
 
@@ -573,7 +687,7 @@ impl IntoIterator for Ctors {
 
 impl From<Fields> for Vec<(String, Ty)> {
     fn from(fields: Fields) -> Vec<(String, Ty)> {
-        fields.0
+        fields.fields
     }
 }
 

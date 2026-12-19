@@ -10,8 +10,8 @@ query rowsort
   from f in catalog::fields where (f.name == "gid" or f.name == "subject" or f.name == "email") and f.dropped == None
     select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, name: f.name, id: f.id }
 ----
-{ at: "EmailPass", id: fields.key(1028), name: "email" }
-{ at: "Google", id: fields.key(1030), name: "gid" }
+{ at: "EmailPass", name: "email", id: fields.key(1028) }
+{ at: "Google", name: "gid", id: fields.key(1030) }
 
 migrate
   module auth
@@ -31,8 +31,8 @@ query rowsort
   from f in catalog::fields where (f.name == "gid" or f.name == "subject" or f.name == "email") and f.dropped == None
     select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, name: f.name, id: f.id }
 ----
-{ at: "Google", id: fields.key(1030), name: "gid" }
-{ at: "Identity", id: fields.key(1028), name: "email" }
+{ at: "Google", name: "gid", id: fields.key(1030) }
+{ at: "Identity", name: "email", id: fields.key(1028) }
 
 migrate
   module auth
@@ -42,5 +42,5 @@ query rowsort
   from f in catalog::fields where (f.name == "gid" or f.name == "subject" or f.name == "email") and f.dropped == None
     select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, name: f.name, id: f.id }
 ----
-{ at: "EmailPass", id: fields.key(1028), name: "email" }
-{ at: "Google", id: fields.key(1030), name: "gid" }
+{ at: "EmailPass", name: "email", id: fields.key(1028) }
+{ at: "Google", name: "gid", id: fields.key(1030) }

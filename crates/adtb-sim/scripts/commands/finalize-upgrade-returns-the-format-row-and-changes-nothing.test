@@ -12,7 +12,7 @@ reopen
 query
   from f in sys::format select { format: f.format, finalized: f.finalized }
 ----
-{ finalized: True, format: 6 }
+{ format: 6, finalized: True }
 
 begin t
 

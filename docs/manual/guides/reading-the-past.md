@@ -68,9 +68,9 @@ relation:
 ```console
 $ adtb shelter.db
 adtb> from c in sys::commit_times select { pets: count(p for p in at commit c.position { from p in pets select p }), lives: at commit c.position { from x in pets.Cat select x.lives } }
-{ lives: [8], pets: 2 }
-{ lives: [9], pets: 1 }
-{ lives: [9], pets: 2 }
+{ pets: 2, lives: [8] }
+{ pets: 1, lives: [9] }
+{ pets: 2, lives: [9] }
 adtb> from c in sys::commit_times select at instant c.at { from p in pets select p.name }
 ["rex", "tom"]
 ["tom"]
@@ -91,7 +91,7 @@ window, with the old and the current count:
 
 ```console
 $ adtb shelter.db -c 'from c in sys::commit_times, old in at commit c.position { from x in pets.Cat select x }, cur in pets.Cat where old.name == cur.name and old.lives != cur.lives select { name: cur.name, was: old.lives, now: cur.lives }'
-{ name: "tom", now: 8, was: 9 }
+{ name: "tom", was: 9, now: 8 }
 ```
 
 A row read in an `at` block is a value, not a row of a relation, so

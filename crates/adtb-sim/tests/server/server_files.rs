@@ -378,7 +378,7 @@ fn file_roots_shows_in_process_options() {
         let db = Database::open_in(rt.clone(), "a.adt", &Log::new([SCHEMA]), &options(2))
             .expect("the database opens");
         let got = printed(results(&db, shown).remove(0));
-        assert_eq!(vec![r#"{ derived: True, value: "" }"#.to_owned()], got);
+        assert_eq!(vec![r#"{ value: "", derived: True }"#.to_owned()], got);
         let opts = OpenOptions {
             file_roots: vec![base.join("root"), "other".into()],
             ..options(2)
@@ -387,7 +387,7 @@ fn file_roots_shows_in_process_options() {
             Database::open_in(rt, "b.adt", &Log::new([SCHEMA]), &opts).expect("the database opens");
         let got = printed(results(&db, shown).remove(0));
         let want = format!(
-            r#"{{ derived: False, value: "{}, other" }}"#,
+            r#"{{ value: "{}, other", derived: False }}"#,
             base.join("root").display()
         );
         assert_eq!(vec![want], got);

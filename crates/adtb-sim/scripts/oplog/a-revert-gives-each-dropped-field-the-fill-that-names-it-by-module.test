@@ -32,5 +32,5 @@ query rowsort
     and (match c.body | Fill l -> catalog::fields.key(l.field) == f.id | _ -> false)
     select { clause: c.clause, field: match f | Header h -> h.sum.module ++ "::" ++ h.sum.name | Payload p -> p.ctor.sum.module ++ "::" ++ p.ctor.name, body: c.body }
 ----
-{ body: Fill { field: 1032, fill: Term("2") }, clause: 1, field: "b::T" }
-{ body: Fill { field: 1033, fill: Term("1") }, clause: 2, field: "auth::T" }
+{ clause: 1, field: "b::T", body: Fill { field: 1032, fill: Term("2") } }
+{ clause: 2, field: "auth::T", body: Fill { field: 1033, fill: Term("1") } }

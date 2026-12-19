@@ -62,19 +62,19 @@ adtb> \q
 ```console
 $ adtb shelter.db
 adtb> from p in pets select { name: p.name, species: species(p), food: food(p.diet) } order by p.name
-{ food: "standard", name: "bun", species: "rabbit" }
-{ food: "low fat", name: "fido", species: "dog" }
-{ food: "kitten", name: "kit", species: "cat" }
-{ food: "standard", name: "max", species: "dog" }
-{ food: "standard", name: "rex", species: "dog" }
-{ food: "standard", name: "tom", species: "cat" }
+{ name: "bun", species: "rabbit", food: "standard" }
+{ name: "fido", species: "dog", food: "low fat" }
+{ name: "kit", species: "cat", food: "kitten" }
+{ name: "max", species: "dog", food: "standard" }
+{ name: "rex", species: "dog", food: "standard" }
+{ name: "tom", species: "cat", food: "standard" }
 adtb> from p in pets select { name: p.name, about: match p | Cat c -> if c.indoor then "indoor cat" else "outdoor cat" | Dog d -> d.breed | Rabbit _ -> "rabbit" } order by p.name
-{ about: "rabbit", name: "bun" }
-{ about: "pug", name: "fido" }
-{ about: "outdoor cat", name: "kit" }
-{ about: "collie", name: "max" }
-{ about: "collie", name: "rex" }
-{ about: "indoor cat", name: "tom" }
+{ name: "bun", about: "rabbit" }
+{ name: "fido", about: "pug" }
+{ name: "kit", about: "outdoor cat" }
+{ name: "max", about: "collie" }
+{ name: "rex", about: "collie" }
+{ name: "tom", about: "indoor cat" }
 adtb> from a in adopters select { name: a.name, phone: match a.phone | Some s -> s.value | None -> "no phone" } order by a.name
 { name: "Ann", phone: "555-0100" }
 { name: "Bo", phone: "no phone" }
@@ -170,11 +170,11 @@ adtb> from p in pets select match p | Furry f -> f.name ++ " is furry" | Rabbit 
 "rex is furry"
 "tom is furry"
 adtb> from f in pets.Furry select { name: f.name, kind: tag(f) } order by f.name
-{ kind: Dog, name: "fido" }
-{ kind: Cat, name: "kit" }
-{ kind: Dog, name: "max" }
-{ kind: Dog, name: "rex" }
-{ kind: Cat, name: "tom" }
+{ name: "fido", kind: Dog }
+{ name: "kit", kind: Cat }
+{ name: "max", kind: Dog }
+{ name: "rex", kind: Dog }
+{ name: "tom", kind: Cat }
 adtb> \q
 ```
 

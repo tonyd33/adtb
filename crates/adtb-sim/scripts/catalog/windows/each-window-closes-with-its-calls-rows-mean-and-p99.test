@@ -43,8 +43,8 @@ query
   select { start: w.start, length: w.length, calls: w.calls, rows: w.rows, mean: w.mean,
            p99: w.p99, serialization_failures: w.serialization_failures }
 ----
-{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 1, serialization_failures: 0, start: t1 }
-{ calls: 3, length: 1min, mean: 30ms, p99: 60ms, rows: 3, serialization_failures: 0, start: t1 }
+{ start: t1, length: 1min, calls: 1, rows: 1, mean: 0s, p99: 0s, serialization_failures: 0 }
+{ start: t1, length: 1min, calls: 3, rows: 3, mean: 30ms, p99: 60ms, serialization_failures: 0 }
 
 advance 1m
 
@@ -53,7 +53,7 @@ query
   select { start: w.start, length: w.length, calls: w.calls, rows: w.rows, mean: w.mean,
            p99: w.p99, serialization_failures: w.serialization_failures }
 ----
-{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 1, serialization_failures: 0, start: t1 }
-{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 2, serialization_failures: 0, start: t2 }
-{ calls: 1, length: 1min, mean: 40ms, p99: 40ms, rows: 1, serialization_failures: 0, start: t2 }
-{ calls: 3, length: 1min, mean: 30ms, p99: 60ms, rows: 3, serialization_failures: 0, start: t1 }
+{ start: t1, length: 1min, calls: 1, rows: 1, mean: 0s, p99: 0s, serialization_failures: 0 }
+{ start: t2, length: 1min, calls: 1, rows: 2, mean: 0s, p99: 0s, serialization_failures: 0 }
+{ start: t2, length: 1min, calls: 1, rows: 1, mean: 40ms, p99: 40ms, serialization_failures: 0 }
+{ start: t1, length: 1min, calls: 3, rows: 3, mean: 30ms, p99: 60ms, serialization_failures: 0 }

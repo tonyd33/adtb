@@ -106,10 +106,10 @@ names `m`.
 ```console
 $ adtb library.db
 adtb> from h in holds select { title: h.book.title, by: h.by.name }
-{ by: "Ann", title: "Dune" }
+{ title: "Dune", by: "Ann" }
 adtb> from m in members select { name: m.name, lent: from b in m.<books.Lent.to select b.title } order by m.name
-{ lent: [], name: "Ann" }
-{ lent: ["Emma"], name: "Bo" }
+{ name: "Ann", lent: [] }
+{ name: "Bo", lent: ["Emma"] }
 ```
 
 ## Deleting a referenced row

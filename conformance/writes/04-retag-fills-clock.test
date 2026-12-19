@@ -18,8 +18,8 @@ User { id: users.key(1), name: "a" }
 query rowsort
   from x in logins select match x | Active a -> { id: a.id, user: a.user, state: "Active" } | Revoked r -> { id: r.id, user: r.user, state: "Revoked" }
 ----
-{ id: logins.key(1), state: "Active", user: users.key(1) }
-{ id: logins.key(2), state: "Active", user: users.key(1) }
+{ id: logins.key(1), user: users.key(1), state: "Active" }
+{ id: logins.key(2), user: users.key(1), state: "Active" }
 run
   update s in logins where s.user == users.key(1) set Revoked { }
 query rowsort
@@ -29,8 +29,8 @@ User { id: users.key(1), name: "a" }
 query rowsort
   from x in logins select match x | Active a -> { id: a.id, user: a.user, state: "Active" } | Revoked r -> { id: r.id, user: r.user, state: "Revoked" }
 ----
-{ id: logins.key(1), state: "Revoked", user: users.key(1) }
-{ id: logins.key(2), state: "Revoked", user: users.key(1) }
+{ id: logins.key(1), user: users.key(1), state: "Revoked" }
+{ id: logins.key(2), user: users.key(1), state: "Revoked" }
 query
   from s in logins.Revoked select key s
 ----

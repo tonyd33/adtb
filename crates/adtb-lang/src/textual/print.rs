@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use super::{Form, KeyForm, Scalar, Textual};
+use super::{Form, KeyForm, Named, Scalar, Textual};
 use crate::calendar::{MICROS_PER_DAY, civil_from_days};
 use crate::types::Base;
 
@@ -232,17 +232,25 @@ pub fn print<V: Textual>(v: &V, form: &Form) -> R<String> {
     Ok(out)
 }
 
-fn write_fields<V: Textual>(out: &mut String, names: &[(String, Form)], v: &V) -> R<()> {
+fn write_fields<V: Textual>(out: &mut String, names: &Named, v: &V) -> R<()> {
     out.push_str("{ ");
-    for (i, ((n, f), x)) in names.iter().zip(fields(v, names.len())?).enumerate() {
+    write_named(out, names, v)?;
+    out.push_str(" }");
+    Ok(())
+}
+
+/// Write `f: x, ...` for each field of `names`, in the order they print in, `v` holding them in
+/// the order of `names`.
+fn write_named<V: Textual>(out: &mut String, names: &Named, v: &V) -> R<()> {
+    let xs = fields(v, names.len())?;
+    for (i, (at, (n, f))) in names.printed().enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
         out.push_str(n);
         out.push_str(": ");
-        write_val(out, x, f)?;
+        write_val(out, xs[at], f)?;
     }
-    out.push_str(" }");
     Ok(())
 }
 
@@ -298,16 +306,7 @@ fn write_val<V: Textual>(out: &mut String, v: &V, form: &Form) -> R<()> {
             out.push_str(".key(");
             match value {
                 KeyForm::One(f) => write_val(out, key, f)?,
-                KeyForm::Fields(fs) => {
-                    for (i, ((n, f), x)) in fs.iter().zip(fields(key, fs.len())?).enumerate() {
-                        if i > 0 {
-                            out.push_str(", ");
-                        }
-                        out.push_str(n);
-                        out.push_str(": ");
-                        write_val(out, x, f)?;
-                    }
-                }
+                KeyForm::Fields(fs) => write_named(out, fs, key)?,
             }
             out.push(')');
         }

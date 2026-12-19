@@ -10,4 +10,4 @@ as frozen error Denied { detail: "role `frozen` may not run this text" }
 query
   from d in docs.Draft select { owner: d.owner, body: d.body }
 ----
-{ body: "new", owner: "ann" }
+{ owner: "ann", body: "new" }

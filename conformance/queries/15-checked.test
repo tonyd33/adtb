@@ -17,9 +17,9 @@ query rowsort
            rem: checked_rem(r.a, r.b),
            neg: checked_neg(r.small) }
 ----
-{ add: None, div: None, id: raws.key(1), mul: Some { value: 0 }, neg: None, rem: None, sub: Some { value: -9223372036854775807 } }
-{ add: Some { value: -6 }, div: Some { value: 7 }, id: raws.key(3), mul: Some { value: 7 }, neg: Some { value: -127 }, rem: Some { value: 0 }, sub: Some { value: 6 } }
-{ add: Some { value: 8 }, div: Some { value: 3 }, id: raws.key(2), mul: Some { value: 14 }, neg: Some { value: -5 }, rem: Some { value: 1 }, sub: Some { value: -5 } }
+{ id: raws.key(1), add: None, sub: Some { value: -9223372036854775807 }, mul: Some { value: 0 }, div: None, rem: None, neg: None }
+{ id: raws.key(2), add: Some { value: 8 }, sub: Some { value: -5 }, mul: Some { value: 14 }, div: Some { value: 3 }, rem: Some { value: 1 }, neg: Some { value: -5 } }
+{ id: raws.key(3), add: Some { value: -6 }, sub: Some { value: 6 }, mul: Some { value: 7 }, div: Some { value: 7 }, rem: Some { value: 0 }, neg: Some { value: -127 } }
 # Overflow of a narrower type is decided at that type.
 query rowsort
   from r in raws select { id: r.id, s: checked_add(r.small, r.small) }
@@ -41,9 +41,9 @@ None
 query rowsort
   from r in raws select { id: r.id, c: checked_i8(r.a) }
 ----
-{ c: None, id: raws.key(1) }
-{ c: Some { value: -7 }, id: raws.key(3) }
-{ c: Some { value: 7 }, id: raws.key(2) }
+{ id: raws.key(1), c: None }
+{ id: raws.key(2), c: Some { value: 7 } }
+{ id: raws.key(3), c: Some { value: -7 } }
 # Matched to a default where the operator would fault.
 query rowsort
   from r in raws select match checked_div(r.a, r.b) | None -> 0 | Some { value: q } -> q

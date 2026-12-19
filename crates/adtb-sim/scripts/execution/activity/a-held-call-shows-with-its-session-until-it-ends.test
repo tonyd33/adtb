@@ -17,13 +17,13 @@ observe t batch
 query
   from s in sys::sessions where s.id != sys::sessions.key(2) select { id: s.id, principal: s.principal, bundle: s.bundle, state: s.state }
 ----
-{ bundle: None, id: sessions.key(1), principal: "owner", state: Idle }
-{ bundle: None, id: sessions.key(3), principal: "owner", state: Busy }
+{ id: sessions.key(1), principal: "owner", bundle: None, state: Idle }
+{ id: sessions.key(3), principal: "owner", bundle: None, state: Busy }
 
 query
   from c in sys::calls select { id: c.id, session: c.session, query: c.query, state: c.state, priority: c.priority, deadline: c.deadline }
 ----
-{ deadline: None, id: calls.key(1), priority: Regular, query: None, session: sessions.key(3), state: Waiting { on: Internal { what: "capacity for its next batch" } } }
+{ id: calls.key(1), session: sessions.key(3), query: None, state: Waiting { on: Internal { what: "capacity for its next batch" } }, priority: Regular, deadline: None }
 
 cancel t drop
 

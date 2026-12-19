@@ -158,11 +158,11 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
 
 /// Returns the least upper bound of `a` and `b`, where one exists.
 pub fn join(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
-    if subtype(schema, a, b) {
-        return Some(b.clone());
-    }
     if subtype(schema, b, a) {
         return Some(a.clone());
+    }
+    if subtype(schema, a, b) {
+        return Some(b.clone());
     }
     match (a, b) {
         (
@@ -238,8 +238,11 @@ fn one_class(a: &Ctors, b: &Ctors) -> bool {
 
 /// Returns the constructors of `a` with those of `b` it lacks.
 fn both_forms(a: &Ctors, b: &Ctors) -> Ctors {
-    let lacking = b.iter().filter(|(c, _)| a.iter().all(|(d, _)| d != c));
-    Ctors::open(a.iter().chain(lacking).cloned(), a.class())
+    let lacking = (b.written()).filter(|(_, (c, _))| a.iter().all(|(d, _)| d != c));
+    Ctors::open(
+        a.written().chain(lacking).map(|(_, c)| c.clone()),
+        a.class(),
+    )
 }
 
 /// Returns the greatest lower bound of `a` and `b`, where one exists. Returns `None` when
@@ -565,9 +568,8 @@ pub(crate) fn key_value_ty(schema: &Schema, rel: RelId) -> Result<Ty, String> {
         [one] => field_ty(one),
         _ => {
             let mut fs = Vec::new();
-            for k in key_names(schema, rel) {
-                let ty = field_ty(&k)?;
-                fs.push((k, ty));
+            for k in &r.key {
+                fs.push((k.clone(), field_ty(k)?));
             }
             Ok(Ty::Record(Fields::new(fs)))
         }

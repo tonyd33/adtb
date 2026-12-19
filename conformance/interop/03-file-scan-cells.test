@@ -70,8 +70,8 @@ run
 query
   from g in identities.Google select { user: g.user, gid: g.gid }
 ----
-{ gid: "g-1", user: users.key(1) }
+{ user: users.key(1), gid: "g-1" }
 query
   from a in identities.Apple select { user: a.user, sub: a.sub }
 ----
-{ sub: "a-2", user: users.key(2) }
+{ user: users.key(2), sub: "a-2" }

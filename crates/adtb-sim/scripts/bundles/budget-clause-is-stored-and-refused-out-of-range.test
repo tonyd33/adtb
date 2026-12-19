@@ -12,5 +12,5 @@ reopen
 query rowsort
   from b in catalog::bundles select { name: b.name, memory: b.memory_share, workers: b.workers }
 ----
-{ memory: None, name: "web-1.0", workers: Some { value: 1 } }
-{ memory: Some { value: 0.25 }, name: "batch-1.2", workers: Some { value: 2 } }
+{ name: "batch-1.2", memory: Some { value: 0.25 }, workers: Some { value: 2 } }
+{ name: "web-1.0", memory: None, workers: Some { value: 1 } }

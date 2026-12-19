@@ -23,7 +23,7 @@ query rowsort
   where s.relation == key r and s.ctor == key c and r.module == "app"
   select { relation: r.name, ctor: c.name, rows: s.rows_read, pruned: s.pruned }
 ----
-{ ctor: "Apple", pruned: 2, relation: "identities", rows: 0 }
-{ ctor: "EmailPass", pruned: 0, relation: "identities", rows: 2 }
-{ ctor: "Google", pruned: 2, relation: "identities", rows: 0 }
-{ ctor: "User", pruned: 0, relation: "users", rows: 2 }
+{ relation: "identities", ctor: "Apple", rows: 0, pruned: 2 }
+{ relation: "identities", ctor: "EmailPass", rows: 2, pruned: 0 }
+{ relation: "identities", ctor: "Google", rows: 0, pruned: 2 }
+{ relation: "users", ctor: "User", rows: 2, pruned: 0 }

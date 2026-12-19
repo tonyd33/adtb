@@ -40,5 +40,5 @@ query rowsort
   where s.relation == key r and s.ctor == key c and r.module == "shop"
   select { ctor: c.name, live: s.live_rows, dead: s.dead_versions, failures: s.serialization_failures, quarantined: s.quarantined, vacuumed: s.last_vacuum }
 ----
-{ ctor: "Card", dead: 0, failures: 0, live: 1, quarantined: False, vacuumed: Some { value: t1 } }
-{ ctor: "Invoice", dead: 1, failures: 0, live: 1, quarantined: False, vacuumed: Some { value: t1 } }
+{ ctor: "Card", live: 1, dead: 0, failures: 0, quarantined: False, vacuumed: Some { value: t1 } }
+{ ctor: "Invoice", live: 1, dead: 1, failures: 0, quarantined: False, vacuumed: Some { value: t1 } }

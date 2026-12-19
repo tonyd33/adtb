@@ -8,19 +8,19 @@ schema
 query
   modes(2.5)
 ----
-{ ceiling: 3, down: 2, floor: 2, half_down: 2, half_even: 2, half_up: 3, up: 3 }
+{ half_even: 2, half_up: 3, half_down: 2, up: 3, down: 2, ceiling: 3, floor: 2 }
 query
   modes(-2.5)
 ----
-{ ceiling: -2, down: -2, floor: -3, half_down: -2, half_even: -2, half_up: -3, up: -3 }
+{ half_even: -2, half_up: -3, half_down: -2, up: -3, down: -2, ceiling: -2, floor: -3 }
 query
   modes(3.5)
 ----
-{ ceiling: 4, down: 3, floor: 3, half_down: 3, half_even: 4, half_up: 4, up: 4 }
+{ half_even: 4, half_up: 4, half_down: 3, up: 4, down: 3, ceiling: 4, floor: 3 }
 query
   modes(2.1)
 ----
-{ ceiling: 3, down: 2, floor: 2, half_down: 2, half_even: 2, half_up: 2, up: 3 }
+{ half_even: 2, half_up: 2, half_down: 2, up: 3, down: 2, ceiling: 3, floor: 2 }
 query
   div(d0(2), d0(3), 38, HalfUp)
 ----

@@ -29,29 +29,29 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
-{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
-{ at: 1, c: "X1", fields: [], t: "Y" }
-{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
-{ at: 2, c: "X2", fields: [], t: "Y" }
+{ t: "T", at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }] }
+{ t: "T", at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }] }
+{ t: "U", at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }] }
+{ t: "Y", at: 1, c: "X1", fields: [] }
+{ t: "Y", at: 2, c: "X2", fields: [] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "T", type: "Key ts" }
+{ t: "T", at: 1, name: "id", type: "Key ts" }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "key id", r: "ts" }
-{ clause: "key id", r: "us" }
+{ r: "ts", clause: "key id" }
+{ r: "us", clause: "key id" }
 
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
 ----
-{ c: "A", r: "ts", stage: Enabled }
-{ c: "B", r: "ts", stage: Enabled }
-{ c: "U", r: "us", stage: Enabled }
+{ r: "ts", c: "A", stage: Enabled }
+{ r: "ts", c: "B", stage: Enabled }
+{ r: "us", c: "U", stage: Enabled }
 
 schema
   module auth
@@ -86,32 +86,32 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
-{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
-{ at: 1, c: "V2", fields: [{ at: 1, name: "id", type: "Key ws" }], t: "V2" }
-{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
-{ at: 3, c: "E", fields: [{ at: 1, name: "w", type: "Text" }], t: "T" }
+{ t: "T", at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }] }
+{ t: "T", at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }] }
+{ t: "T", at: 3, c: "E", fields: [{ at: 1, name: "w", type: "Text" }] }
+{ t: "U", at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }] }
+{ t: "V2", at: 1, c: "V2", fields: [{ at: 1, name: "id", type: "Key ws" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "T", type: "Key ts" }
+{ t: "T", at: 1, name: "id", type: "Key ts" }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "key id", r: "ts" }
-{ clause: "key id", r: "us" }
-{ clause: "key id", r: "ws" }
+{ r: "ts", clause: "key id" }
+{ r: "us", clause: "key id" }
+{ r: "ws", clause: "key id" }
 
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
 ----
-{ c: "A", r: "ts", stage: Enabled }
-{ c: "B", r: "ts", stage: Enabled }
-{ c: "E", r: "ts", stage: Declared }
-{ c: "U", r: "us", stage: Enabled }
-{ c: "V2", r: "ws", stage: Enabled }
+{ r: "ts", c: "A", stage: Enabled }
+{ r: "ts", c: "B", stage: Enabled }
+{ r: "ts", c: "E", stage: Declared }
+{ r: "us", c: "U", stage: Enabled }
+{ r: "ws", c: "V2", stage: Enabled }
 
 schema
   module auth
@@ -142,29 +142,29 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
-{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
-{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
-{ at: 3, c: "E", fields: [{ at: 1, name: "w", type: "Text" }], t: "T" }
+{ t: "T", at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }] }
+{ t: "T", at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }] }
+{ t: "T", at: 3, c: "E", fields: [{ at: 1, name: "w", type: "Text" }] }
+{ t: "U", at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "T", type: "Key ts" }
+{ t: "T", at: 1, name: "id", type: "Key ts" }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "key id", r: "ts" }
-{ clause: "key id", r: "us" }
+{ r: "ts", clause: "key id" }
+{ r: "us", clause: "key id" }
 
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
 ----
-{ c: "A", r: "ts", stage: Enabled }
-{ c: "B", r: "ts", stage: Enabled }
-{ c: "E", r: "ts", stage: Declared }
-{ c: "U", r: "us", stage: Enabled }
+{ r: "ts", c: "A", stage: Enabled }
+{ r: "ts", c: "B", stage: Enabled }
+{ r: "ts", c: "E", stage: Declared }
+{ r: "us", c: "U", stage: Enabled }
 
 schema
   module auth
@@ -195,25 +195,25 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }, { at: 2, name: "v", type: "Text" }], t: "T" }
-{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
-{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+{ t: "T", at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }, { at: 2, name: "v", type: "Text" }] }
+{ t: "T", at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }] }
+{ t: "U", at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "T", type: "Key ts" }
+{ t: "T", at: 1, name: "id", type: "Key ts" }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "key id", r: "ts" }
-{ clause: "key id", r: "us" }
+{ r: "ts", clause: "key id" }
+{ r: "us", clause: "key id" }
 
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
 ----
-{ c: "A", r: "ts", stage: Enabled }
-{ c: "B", r: "ts", stage: Enabled }
-{ c: "U", r: "us", stage: Enabled }
+{ r: "ts", c: "A", stage: Enabled }
+{ r: "ts", c: "B", stage: Enabled }
+{ r: "us", c: "U", stage: Enabled }
 

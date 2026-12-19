@@ -45,8 +45,8 @@ migrate
 query rowsort
   from t in ts select match t | A a -> { c: "A", n: a.n, g: 0 } | C c -> { c: "C", n: c.n, g: c.g } | D d -> { c: "D", n: d.n, g: d.g }
 ----
-{ c: "C", g: 5, n: 1 }
-{ c: "D", g: 6, n: 2 }
+{ c: "C", n: 1, g: 5 }
+{ c: "D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -55,8 +55,8 @@ migrate
 query rowsort
   from t in ts select match t | A a -> { c: "A", k: "", n: a.n, g: 0 } | CD x -> { c: "CD", k: match x.k | C -> "C" | D -> "D", n: x.n, g: x.g }
 ----
-{ c: "CD", g: 5, k: "C", n: 1 }
-{ c: "CD", g: 6, k: "D", n: 2 }
+{ c: "CD", k: "C", n: 1, g: 5 }
+{ c: "CD", k: "D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -73,8 +73,8 @@ migrate
 query rowsort
   from u in us select match u | A a -> { c: "A", n: a.n, g: 0 } | C c -> { c: "C", n: c.n, g: c.g } | D d -> { c: "D", n: d.n, g: d.g }
 ----
-{ c: "C", g: 5, n: 1 }
-{ c: "D", g: 6, n: 2 }
+{ c: "C", n: 1, g: 5 }
+{ c: "D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -83,8 +83,8 @@ migrate
 query rowsort
   from u in us select match u | A a -> { c: "A", k: "", n: a.n, g: 0 } | CD x -> { c: "CD", k: match x.k | C -> "C" | D -> "D", n: x.n, g: x.g }
 ----
-{ c: "CD", g: 5, k: "C", n: 1 }
-{ c: "CD", g: 6, k: "D", n: 2 }
+{ c: "CD", k: "C", n: 1, g: 5 }
+{ c: "CD", k: "D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -104,8 +104,8 @@ migrate
 query rowsort
   from v in vs select match v | A a -> { c: "A", b: false, n: a.n, g: 0 } | C c -> { c: "C", b: c.b, n: c.n, g: c.g }
 ----
-{ b: False, c: "C", g: 6, n: 2 }
-{ b: True, c: "C", g: 5, n: 1 }
+{ c: "C", b: False, n: 2, g: 6 }
+{ c: "C", b: True, n: 1, g: 5 }
 
 migrate
   module ts
@@ -114,8 +114,8 @@ migrate
 query rowsort
   from v in vs select match v | A a -> { c: "A", n: a.n, g: 0 } | C1 x -> { c: "C1", n: x.n, g: x.g } | C2 x -> { c: "C2", n: x.n, g: x.g }
 ----
-{ c: "C1", g: 5, n: 1 }
-{ c: "C2", g: 6, n: 2 }
+{ c: "C1", n: 1, g: 5 }
+{ c: "C2", n: 2, g: 6 }
 
 migrate
   module ts
@@ -132,8 +132,8 @@ migrate
 query rowsort
   from w in ws select match w | A a -> { c: "A", n: a.n, g: 0 } | C c -> { c: "C", n: c.n, g: c.g } | D d -> { c: "D", n: d.n, g: d.g }
 ----
-{ c: "C", g: 5, n: 1 }
-{ c: "D", g: 6, n: 2 }
+{ c: "C", n: 1, g: 5 }
+{ c: "D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -142,8 +142,8 @@ migrate
 query rowsort
   from w in ws select match w | A a -> { c: "A", n: a.n, g: 0 } | N x -> match x.inner | C c -> { c: "N.C", n: x.n, g: c.g } | D d -> { c: "N.D", n: x.n, g: d.g }
 ----
-{ c: "N.C", g: 5, n: 1 }
-{ c: "N.D", g: 6, n: 2 }
+{ c: "N.C", n: 1, g: 5 }
+{ c: "N.D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -160,8 +160,8 @@ migrate
 query rowsort
   from x in xs select match x | A a -> { c: "A", n: a.n, g: 0 } | N m -> match m.inner | C c -> { c: "N.C", n: m.n, g: c.g } | D d -> { c: "N.D", n: m.n, g: d.g }
 ----
-{ c: "N.C", g: 5, n: 1 }
-{ c: "N.D", g: 6, n: 2 }
+{ c: "N.C", n: 1, g: 5 }
+{ c: "N.D", n: 2, g: 6 }
 
 migrate
   module ts
@@ -170,34 +170,34 @@ migrate
 query rowsort
   from x in xs select match x | A a -> { c: "A", n: a.n, g: 0 } | C c -> { c: "C", n: c.n, g: c.g } | D d -> { c: "D", n: d.n, g: d.g }
 ----
-{ c: "C", g: 5, n: 1 }
-{ c: "D", g: 6, n: 2 }
+{ c: "C", n: 1, g: 5 }
+{ c: "D", n: 2, g: 6 }
 
 reopen
 
 query rowsort
   from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.module == "ts" and c.dropped == None and t.dropped == None select { t: t.name, c: c.name, p: c.position }
 ----
-{ c: "A", p: 1, t: "T" }
-{ c: "A", p: 1, t: "U" }
-{ c: "A", p: 1, t: "V" }
-{ c: "A", p: 1, t: "W" }
-{ c: "A", p: 1, t: "X" }
-{ c: "C", p: 1, t: "K" }
-{ c: "C", p: 1, t: "KU" }
-{ c: "C", p: 1, t: "L" }
-{ c: "C", p: 1, t: "LX" }
-{ c: "C", p: 2, t: "X" }
-{ c: "C1", p: 2, t: "V" }
-{ c: "C2", p: 3, t: "V" }
-{ c: "CD", p: 2, t: "T" }
-{ c: "CD", p: 2, t: "U" }
-{ c: "D", p: 2, t: "K" }
-{ c: "D", p: 2, t: "KU" }
-{ c: "D", p: 2, t: "L" }
-{ c: "D", p: 2, t: "LX" }
-{ c: "D", p: 3, t: "X" }
-{ c: "N", p: 2, t: "W" }
+{ t: "K", c: "C", p: 1 }
+{ t: "K", c: "D", p: 2 }
+{ t: "KU", c: "C", p: 1 }
+{ t: "KU", c: "D", p: 2 }
+{ t: "L", c: "C", p: 1 }
+{ t: "L", c: "D", p: 2 }
+{ t: "LX", c: "C", p: 1 }
+{ t: "LX", c: "D", p: 2 }
+{ t: "T", c: "A", p: 1 }
+{ t: "T", c: "CD", p: 2 }
+{ t: "U", c: "A", p: 1 }
+{ t: "U", c: "CD", p: 2 }
+{ t: "V", c: "A", p: 1 }
+{ t: "V", c: "C1", p: 2 }
+{ t: "V", c: "C2", p: 3 }
+{ t: "W", c: "A", p: 1 }
+{ t: "W", c: "N", p: 2 }
+{ t: "X", c: "A", p: 1 }
+{ t: "X", c: "C", p: 2 }
+{ t: "X", c: "D", p: 3 }
 
 query rowsort
   from f in catalog::functions where f.module == "ts" select f.name

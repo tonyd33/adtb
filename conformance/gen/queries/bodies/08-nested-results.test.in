@@ -27,8 +27,8 @@ query rowsort
   select { name: u.name,
            ids: from i in u.<identities.user select { id: key i, pals: from f in follows where f.src == i.user select f.dst } }
 ----
-{ ids: [{ id: identities.key(1), pals: [users.key(2)] }, { id: identities.key(2), pals: [users.key(2)] }], name: "ann" }
-{ ids: [{ id: identities.key(3), pals: [users.key(3)] }, { id: identities.key(4), pals: [users.key(3)] }], name: "bo" }
+{ name: "ann", ids: [{ id: identities.key(1), pals: [users.key(2)] }, { id: identities.key(2), pals: [users.key(2)] }] }
+{ name: "bo", ids: [{ id: identities.key(3), pals: [users.key(3)] }, { id: identities.key(4), pals: [users.key(3)] }] }
 # A nested set is flattened by ranging over it.
 query rowsort
   from r in (from u in users select { name: u.name, ds: u.<phones.owner }),

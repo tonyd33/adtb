@@ -9,4 +9,4 @@ migrate
 query rowsort
   from c in catalog::computed select { name: c.name, field_type: c.field_type, text: c.text }
 ----
-{ field_type: "Text", name: "shout", text: "self.name ++ \"!\"" }
+{ name: "shout", field_type: "Text", text: "self.name ++ \"!\"" }

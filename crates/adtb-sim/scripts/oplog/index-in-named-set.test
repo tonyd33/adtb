@@ -27,8 +27,8 @@ query rowsort
       and (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
     select { ordinal: k.ordinal, clause: k.clause, member: c.name }
 ----
-{ clause: 1, member: "Draft", ordinal: 4 }
-{ clause: 2, member: "Plain", ordinal: 4 }
+{ ordinal: 4, clause: 1, member: "Draft" }
+{ ordinal: 4, clause: 2, member: "Plain" }
 
 query rowsort
   from k in catalog::migration_clauses, s in catalog::named_sets
@@ -36,7 +36,7 @@ query rowsort
       and (match k.body | Scope b -> catalog::named_sets.key(b.set) == s.id | _ -> false)
     select { ordinal: k.ordinal, clause: k.clause, set: s.name }
 ----
-{ clause: 1, ordinal: 5, set: "Shared" }
+{ ordinal: 5, clause: 1, set: "Shared" }
 
 migrate
   module notes

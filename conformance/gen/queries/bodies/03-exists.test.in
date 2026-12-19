@@ -39,6 +39,6 @@ False
 query rowsort
   from u in users select { name: u.name, a: exists d in u.<phones.owner, b: count(d for d in u.<phones.owner) > 0 }
 ----
-{ a: False, b: False, name: "bo" }
-{ a: False, b: False, name: "cy" }
-{ a: True, b: True, name: "ann" }
+{ name: "ann", a: True, b: True }
+{ name: "bo", a: False, b: False }
+{ name: "cy", a: False, b: False }

@@ -4,8 +4,8 @@ schema use migrating
 query rowsort
   from t in catalog::types where t.module == "auth" and t.dropped == None select { type: t.name, id: t.id }
 ----
-{ id: types.key(1024), type: "User" }
-{ id: types.key(1027), type: "Identity" }
+{ type: "Identity", id: types.key(1027) }
+{ type: "User", id: types.key(1024) }
 
 query rowsort
   from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None select { ctor: c.name, id: c.id }
@@ -25,13 +25,13 @@ query rowsort
 query rowsort
   from r in catalog::relations where r.module == "auth" and r.dropped == None select { relation: r.name, id: r.id }
 ----
-{ id: relations.key(1026), relation: "users" }
-{ id: relations.key(1031), relation: "identities" }
+{ relation: "identities", id: relations.key(1031) }
+{ relation: "users", id: relations.key(1026) }
 
 query rowsort
   from s in catalog::named_sets where s.dropped == None and s.relation.module == "auth" select { set: s.name, id: s.id }
 ----
-{ id: named_sets.key(1024), set: "OAuth" }
+{ set: "OAuth", id: named_sets.key(1024) }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { clause: i.clause, id: i.id }
@@ -54,8 +54,8 @@ migrate
 query rowsort
   from t in catalog::types where t.module == "auth" and t.dropped == None select { type: t.name, id: t.id }
 ----
-{ id: types.key(1024), type: "User" }
-{ id: types.key(1027), type: "Login" }
+{ type: "Login", id: types.key(1027) }
+{ type: "User", id: types.key(1024) }
 
 query rowsort
   from c in catalog::constructors where c.sum.name == "Login" and c.dropped == None select { ctor: c.name, id: c.id }
@@ -75,13 +75,13 @@ query rowsort
 query rowsort
   from r in catalog::relations where r.module == "auth" and r.dropped == None select { relation: r.name, id: r.id }
 ----
-{ id: relations.key(1026), relation: "users" }
-{ id: relations.key(1031), relation: "logins" }
+{ relation: "logins", id: relations.key(1031) }
+{ relation: "users", id: relations.key(1026) }
 
 query rowsort
   from s in catalog::named_sets where s.dropped == None and s.relation.module == "auth" select { set: s.name, id: s.id }
 ----
-{ id: named_sets.key(1024), set: "Federated" }
+{ set: "Federated", id: named_sets.key(1024) }
 
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { clause: i.clause, id: i.id }

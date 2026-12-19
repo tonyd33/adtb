@@ -58,4 +58,4 @@ run
 query rowsort
   owned()
 ----
-{ n: "p", o: users.key(1) }
+{ o: users.key(1), n: "p" }

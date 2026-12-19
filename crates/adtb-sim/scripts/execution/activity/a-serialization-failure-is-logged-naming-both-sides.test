@@ -39,4 +39,4 @@ commit b retry Serialization { txn: $B, on: "app::items.Item" }
 query
   from c in sys::conflicts select { aborted: c.aborted, aborted_query: c.aborted_query, other: c.other, other_query: c.other_query, relation: c.relation, ctor: c.ctor }
 ----
-{ aborted: $B, aborted_query: None, ctor: constructors.key(1025), other: Some { value: $A }, other_query: None, relation: relations.key(1026) }
+{ aborted: $B, aborted_query: None, other: Some { value: $A }, other_query: None, relation: relations.key(1026), ctor: constructors.key(1025) }

@@ -21,8 +21,8 @@ migrate
 query rowsort
   from h in hs select { t: h.t, i: h.i, o: h.o }
 ----
-{ i: Big { v: 1 }, o: Some { value: Big { v: "b" } }, t: Small { v: "a" } }
-{ i: Small { v: 2 }, o: None, t: Empty }
+{ t: Empty, i: Small { v: 2 }, o: None }
+{ t: Small { v: "a" }, i: Big { v: 1 }, o: Some { value: Big { v: "b" } } }
 
 migrate
   module m
@@ -31,8 +31,8 @@ migrate
 query rowsort
   from h in hs select { t: h.t, i: h.i, o: h.o }
 ----
-{ i: Full { v: 1, big: True }, o: Some { value: Full { v: "b", big: True } }, t: Full { v: "a", big: False } }
-{ i: Full { v: 2, big: False }, o: None, t: Empty }
+{ t: Empty, i: Full { v: 2, big: False }, o: None }
+{ t: Full { v: "a", big: False }, i: Full { v: 1, big: True }, o: Some { value: Full { v: "b", big: True } } }
 
 migrate
   module m

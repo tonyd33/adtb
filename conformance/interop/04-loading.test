@@ -33,7 +33,7 @@ run
 query
   from j in load_rejects select { line: j.line, source: j.source, raw: j.raw }
 ----
-{ line: 2, raw: "x,2,g-bo", source: "data/bad.csv" }
+{ line: 2, source: "data/bad.csv", raw: "x,2,g-bo" }
 query
   from g in identities.Google select value(key g)
 ----

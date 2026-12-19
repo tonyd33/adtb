@@ -16,7 +16,7 @@ use adtb_lang::check::{check_adhoc, check_schema};
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
 use adtb_lang::span::{Diag, FileDiag, FileId};
-use adtb_lang::textual::{self, Form};
+use adtb_lang::textual::{self, Form, Named};
 use adtb_lang::types::Base;
 use adtb_sim::{Config, Outcome, Sim};
 
@@ -259,7 +259,10 @@ fn outcome(found: &[Difference], line: usize, kind: &Kind) -> (Ended, String) {
 /// read as one.
 fn plan_text(row: &str) -> String {
     let text = || Form::Base(Base::Text);
-    let form = Form::Record(vec![("document".into(), text()), ("text".into(), text())]);
+    let form = Form::Record(Named::new(vec![
+        ("document".into(), text()),
+        ("text".into(), text()),
+    ]));
     match textual::parse::<Value>(row, &form) {
         Ok(Value::Record(fields)) => match &fields[..] {
             [_, Value::Text(plan)] => plan.to_string(),

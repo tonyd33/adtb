@@ -15,7 +15,7 @@ reopen
 query
   from p in catalog::plans select { query: p.query.name, current: p.state == Current }
 ----
-{ current: True, query: "n" }
+{ query: "n", current: True }
 
 call web-1.0 1 error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
 

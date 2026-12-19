@@ -65,8 +65,8 @@ query rowsort
 query rowsort
   from o in orders group o by o.user into g select { user: g.key, s: sum(x.total for x in g) }
 ----
-{ s: 200, user: users.key(1) }
-{ s: 30, user: users.key(2) }
+{ user: users.key(1), s: 200 }
+{ user: users.key(2), s: 30 }
 # A Set parameter of a function.
 query
   total([1, 2, 3])

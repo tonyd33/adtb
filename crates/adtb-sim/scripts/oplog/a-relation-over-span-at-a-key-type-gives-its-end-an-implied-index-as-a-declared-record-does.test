@@ -12,8 +12,8 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
 ----
-{ clause: "index (end) in Span", id: indexes.key(1026), kind: Implied }
-{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+{ kind: Implied, clause: "index (end) in Span", id: indexes.key(1026) }
+{ kind: PrimaryKey, clause: "key start", id: indexes.key(1025) }
 
 schema
   module auth
@@ -24,8 +24,8 @@ schema
 query rowsort
   from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
 ----
-{ clause: "index (end) in Span", id: indexes.key(1026), kind: Implied }
-{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+{ kind: Implied, clause: "index (end) in Span", id: indexes.key(1026) }
+{ kind: PrimaryKey, clause: "key start", id: indexes.key(1025) }
 
 schema
   module auth
@@ -40,8 +40,8 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
 ----
-{ clause: "index (end) in P", id: indexes.key(1026), kind: Implied }
-{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+{ kind: Implied, clause: "index (end) in P", id: indexes.key(1026) }
+{ kind: PrimaryKey, clause: "key start", id: indexes.key(1025) }
 
 schema
   module auth
@@ -53,6 +53,6 @@ schema
 query rowsort
   from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
 ----
-{ clause: "index (end) in P", id: indexes.key(1026), kind: Implied }
-{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+{ kind: Implied, clause: "index (end) in P", id: indexes.key(1026) }
+{ kind: PrimaryKey, clause: "key start", id: indexes.key(1025) }
 

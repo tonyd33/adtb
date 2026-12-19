@@ -17,31 +17,31 @@ schema
 query
   { whole: print(Instant.parse("2026-10-25T09:30:00Z")), half: print(Instant.parse("2026-10-25T09:30:00.5Z")), hex: print(Bytes.parse("0x00FF")) }
 ----
-{ half: "Some { value: 2026-10-25T09:30:00.500000Z }", hex: "Some { value: 0x00ff }", whole: "Some { value: 2026-10-25T09:30:00.000000Z }" }
+{ whole: "Some { value: 2026-10-25T09:30:00.000000Z }", half: "Some { value: 2026-10-25T09:30:00.500000Z }", hex: "Some { value: 0x00ff }" }
 query
   { zeros: I64.parse("007"), spaced: I64.parse(" - 7 "), short: print((Decimal 2).parse("1.5")), whole: print((Decimal 2).parse("3")) }
 ----
-{ short: "Some { value: 1.50 }", spaced: Some { value: -7 }, whole: "Some { value: 3.00 }", zeros: Some { value: 7 } }
+{ zeros: Some { value: 7 }, spaced: Some { value: -7 }, short: "Some { value: 1.50 }", whole: "Some { value: 3.00 }" }
 query
   { int: print(F64.parse("3")), exp: print(F64.parse("-2.5E-3")), neg_zero: print(F64.parse("-0.0")), inf: print(F64.parse("inf")) }
 ----
-{ exp: "Some { value: -0.0025 }", inf: "Some { value: inf }", int: "Some { value: 3.0 }", neg_zero: "Some { value: 0.0 }" }
+{ int: "Some { value: 3.0 }", exp: "Some { value: -0.0025 }", neg_zero: "Some { value: 0.0 }", inf: "Some { value: inf }" }
 query
   { set: print((Set I64).parse("[3, 1, 2, 1]")), unordered: print((Set I64).parse("[2, 1]")), bool: Bool.parse("true") }
 ----
-{ bool: Some { value: True }, set: "Some { value: [1, 2, 3] }", unordered: "Some { value: [1, 2] }" }
+{ set: "Some { value: [1, 2, 3] }", unordered: "Some { value: [1, 2] }", bool: Some { value: True } }
 query
   { user: print(User.parse("User { name: \"ann\", id: users.key(1) }")), member: print((Key members).parse("members.key(user: users.key(1), team: \"x\")")) }
 ----
-{ member: "Some { value: members.key(team: \"x\", user: users.key(1)) }", user: "Some { value: User { id: users.key(1), name: \"ann\" } }" }
+{ user: "Some { value: User { id: users.key(1), name: \"ann\" } }", member: "Some { value: members.key(user: users.key(1), team: \"x\") }" }
 query
   { qualified: (Key users).parse("test::users.key(3)"), plain: (Key users).parse("users.key(3)"), uuid: print(Uuid.parse("uuid(\"01010101-0101-0101-0101-01010101010A\")")) }
 ----
-{ plain: Some { value: users.key(3) }, qualified: Some { value: users.key(3) }, uuid: "Some { value: uuid(\"01010101-0101-0101-0101-01010101010a\") }" }
+{ qualified: Some { value: users.key(3) }, plain: Some { value: users.key(3) }, uuid: "Some { value: uuid(\"01010101-0101-0101-0101-01010101010a\") }" }
 query
   { period: Period.parse("P1M0D") == Some { value: months(1) }, social: (Tag Login).parse("Social"), google: (Tag Login).parse("Google") }
 ----
-{ google: None, period: True, social: Some { value: Social } }
+{ period: True, social: Some { value: Social }, google: None }
 # Text reads in NFC, with its escapes; an unknown escape, a surrogate, an unclosed quote and a raw line break are refused.
 query
   { escaped: Text.parse("\"e\\u{301}\""), raw: Text.parse("\"e\u{301}\""), tab: Text.parse("\"a\\tb\"") }
@@ -50,7 +50,7 @@ query
 query
   { unknown: Text.parse("\"\\q\""), surrogate: Text.parse("\"\\u{d800}\""), open: Text.parse("\"open"), line: Text.parse("\"a\nb\"") }
 ----
-{ line: None, open: None, surrogate: None, unknown: None }
+{ unknown: None, surrogate: None, open: None, line: None }
 # A reader refuses what is not a value of the type.
 query
   { a: I8.parse("128"), b: I8.parse("-129"), c: I64.parse("9223372036854775808"), d: I64.parse("1.5"), e: (Decimal 2).parse("1.234"), f: (Decimal 0).parse("100000000000000000000000000000000000000"), g: F32.parse("1e39"), h: F64.parse("1e400"), i: F64.parse("nan"), j: I64.parse("12 13"), k: I64.parse("") }

@@ -20,9 +20,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o }
 ----
-{ o: None, v: B { y: 2 } }
-{ o: Some { value: A { x: "b" } }, v: C }
-{ o: Some { value: B { y: 1 } }, v: A { x: "a" } }
+{ v: A { x: "a" }, o: Some { value: B { y: 1 } } }
+{ v: B { y: 2 }, o: None }
+{ v: C, o: Some { value: A { x: "b" } } }
 
 migrate
   module m
@@ -31,6 +31,6 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o }
 ----
-{ o: None, v: N { s: B { y: 2 } } }
-{ o: Some { value: N { s: A { x: "b" } } }, v: C }
-{ o: Some { value: N { s: B { y: 1 } } }, v: N { s: A { x: "a" } } }
+{ v: C, o: Some { value: N { s: A { x: "b" } } } }
+{ v: N { s: A { x: "a" } }, o: Some { value: N { s: B { y: 1 } } } }
+{ v: N { s: B { y: 2 } }, o: None }

@@ -20,11 +20,11 @@ query
 query
   from m in memberships where m.team == teams.key(1) select key m
 ----
-memberships.key(team: teams.key(1), user: users.key(1))
+memberships.key(user: users.key(1), team: teams.key(1))
 query
   value(memberships.key(user: users.key(1), team: teams.key(1)))
 ----
-{ team: teams.key(1), user: users.key(1) }
+{ user: users.key(1), team: teams.key(1) }
 query
   memberships.key(team: teams.key(1), user: users.key(1)) == memberships.key(user: users.key(1), team: teams.key(1))
 ----

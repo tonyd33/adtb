@@ -10,5 +10,5 @@ run
 query rowsort
   from s in steps.Next select { id: key s, after: s.after }
 ----
-{ after: Next, id: steps.key(3) }
-{ after: Start, id: steps.key(2) }
+{ id: steps.key(2), after: Start }
+{ id: steps.key(3), after: Next }

@@ -35,7 +35,7 @@ migrate
 query
   from c in catalog::computed where c.relation.name == "users" and c.dropped == None select { name: c.name, type: c.field_type, text: c.text }
 ----
-{ name: "shout", text: "upper(self.name)", type: "Text" }
+{ name: "shout", type: "Text", text: "upper(self.name)" }
 
 migrate
   module auth
@@ -44,7 +44,7 @@ migrate
 query
   from c in catalog::computed where c.relation.name == "users" and c.dropped == None select { name: c.name, type: c.field_type, text: c.text }
 ----
-{ name: "shout", text: "lower(self.name)", type: "Text" }
+{ name: "shout", type: "Text", text: "lower(self.name)" }
 
 migrate
   module auth

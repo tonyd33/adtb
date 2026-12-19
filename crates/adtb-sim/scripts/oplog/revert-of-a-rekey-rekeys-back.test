@@ -18,7 +18,7 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "prices" and i.dropped == None select { kind: i.kind, clause: i.clause }
 ----
-{ clause: "key id", kind: PrimaryKey }
+{ kind: PrimaryKey, clause: "key id" }
 
 query rowsort
   from d in catalog::defaults where d.relation.name == "prices" and d.dropped == None select { field: d.field.name, text: d.text }

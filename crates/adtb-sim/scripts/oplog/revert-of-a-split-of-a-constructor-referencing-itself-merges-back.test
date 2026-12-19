@@ -51,7 +51,7 @@ query
 query
   from f in catalog::functions.Language where f.name == "place_name" select { signature: f.signature, body: f.body }
 ----
-{ body: "l.name", signature: "(l: Place.Location) -> Text" }
+{ signature: "(l: Place.Location) -> Text", body: "l.name" }
 
 query
   from c in catalog::constraints where c.name == "parent_elsewhere" select c.text

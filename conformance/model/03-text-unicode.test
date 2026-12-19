@@ -32,11 +32,11 @@ None
 query
   { empty: grapheme_len(""), abc: grapheme_len("abc"), crlf: grapheme_len("\r\n"), flags: grapheme_len("\u{1f1eb}\u{1f1f7}\u{1f1e9}\u{1f1ea}"), family: grapheme_len("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}") }
 ----
-{ abc: 3, crlf: 1, empty: 0, family: 1, flags: 2 }
+{ empty: 0, abc: 3, crlf: 1, flags: 2, family: 1 }
 query
   { syllable: grapheme_len("\u{1100}\u{1161}\u{11a8}"), composed: scalar_len("\u{1100}\u{1161}\u{11a8}"), trailing: grapheme_len("\u{1100}\u{1161}\u{11a8}\u{11a8}") }
 ----
-{ composed: 1, syllable: 1, trailing: 1 }
+{ syllable: 1, composed: 1, trailing: 1 }
 # matches is unanchored unless anchored, and ^ is the start of the text.
 query
   { a: matches("xaby", "a.y$"), b: matches("xaby", "^a"), c: matches("", ""), d: matches("ab\nc", "^c") }
@@ -60,7 +60,7 @@ query
 query
   { root: collate("a", "und@cldr-49") < collate("B", "und@cldr-49"), code_points: "B" < "a", de: collate("\u{f6}", "de@cldr-49") < collate("z", "de@cldr-49"), sv: collate("z", "sv@cldr-49") < collate("\u{f6}", "sv@cldr-49"), numeric: collate("a2", "en-u-kn-true@cldr-49") < collate("a10", "en-u-kn-true@cldr-49"), plain: collate("a10", "en@cldr-49") < collate("a2", "en@cldr-49") }
 ----
-{ code_points: True, de: True, numeric: True, plain: True, root: True, sv: True }
+{ root: True, code_points: True, de: True, sv: True, numeric: True, plain: True }
 query
   { a: collate("a", "und-u-ks-level1@cldr-49") == collate("A", "und-u-ks-level1@cldr-49"), b: collate("a", "und-u-ks-level1@cldr-49") == collate("\u{e1}", "und-u-ks-level1@cldr-49"), c: collate("a", "und-u-ks-level2@cldr-49") == collate("\u{e1}", "und-u-ks-level2@cldr-49"), d: collate("a", "und-u-ks-level2@cldr-49") == collate("A", "und-u-ks-level2@cldr-49"), e: collate("a", "und-u-ks-level3@cldr-49") == collate("A", "und-u-ks-level3@cldr-49"), f: collate("a", "und@cldr-49") == collate("A", "und@cldr-49") }
 ----
@@ -69,7 +69,7 @@ query
 query
   { shifted: collate("a-b", "en-u-ka-shifted@cldr-49") == collate("ab", "en-u-ka-shifted@cldr-49"), plain: collate("a-b", "en@cldr-49") < collate("ab", "en@cldr-49"), upper: collate("A", "en-u-kf-upper@cldr-49") < collate("a", "en-u-kf-upper@cldr-49"), lower: collate("a", "en@cldr-49") < collate("A", "en@cldr-49") }
 ----
-{ lower: True, plain: True, shifted: True, upper: True }
+{ shifted: True, plain: True, upper: True, lower: True }
 # A sort key is fixed by its collation name.
 query
   collate("Straße", "de@cldr-49")

@@ -26,24 +26,24 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.kind == catalog::RelKind.Stored select { relation: i.relation.name, kind: i.kind, clause: i.clause, id: i.id, dropped: i.dropped }
 ----
-{ clause: "index (lower ( name )) in Cat", dropped: None, id: indexes.key(1030), kind: Plain, relation: "every" }
-{ clause: "index (name) in Cat", dropped: None, id: indexes.key(1028), kind: Plain, relation: "every" }
-{ clause: "index (owner)", dropped: None, id: indexes.key(1029), kind: Plain, relation: "every" }
-{ clause: "key (o, a)", dropped: None, id: indexes.key(1031), kind: PrimaryKey, relation: "owned" }
-{ clause: "key id", dropped: None, id: indexes.key(1027), kind: PrimaryKey, relation: "every" }
-{ clause: "unique (a)", dropped: None, id: indexes.key(1032), kind: Unique, relation: "owned" }
+{ relation: "every", kind: Plain, clause: "index (lower ( name )) in Cat", id: indexes.key(1030), dropped: None }
+{ relation: "every", kind: Plain, clause: "index (name) in Cat", id: indexes.key(1028), dropped: None }
+{ relation: "every", kind: Plain, clause: "index (owner)", id: indexes.key(1029), dropped: None }
+{ relation: "every", kind: PrimaryKey, clause: "key id", id: indexes.key(1027), dropped: None }
+{ relation: "owned", kind: PrimaryKey, clause: "key (o, a)", id: indexes.key(1031), dropped: None }
+{ relation: "owned", kind: Unique, clause: "unique (a)", id: indexes.key(1032), dropped: None }
 
 query rowsort
   from x in catalog::index_ctors where x.index.relation.kind == catalog::RelKind.Stored select { index: x.index.clause, ctor: x.ctor.name, sum: x.ctor.sum.name }
 ----
-{ ctor: "Cat", index: "index (lower ( name )) in Cat", sum: "Pet" }
-{ ctor: "Cat", index: "index (name) in Cat", sum: "Pet" }
-{ ctor: "Cat", index: "index (owner)", sum: "Pet" }
-{ ctor: "Cat", index: "key id", sum: "Pet" }
-{ ctor: "Dog", index: "index (owner)", sum: "Pet" }
-{ ctor: "Dog", index: "key id", sum: "Pet" }
-{ ctor: "owned", index: "key (o, a)", sum: "owned" }
-{ ctor: "owned", index: "unique (a)", sum: "owned" }
+{ index: "index (lower ( name )) in Cat", ctor: "Cat", sum: "Pet" }
+{ index: "index (name) in Cat", ctor: "Cat", sum: "Pet" }
+{ index: "index (owner)", ctor: "Cat", sum: "Pet" }
+{ index: "index (owner)", ctor: "Dog", sum: "Pet" }
+{ index: "key (o, a)", ctor: "owned", sum: "owned" }
+{ index: "key id", ctor: "Cat", sum: "Pet" }
+{ index: "key id", ctor: "Dog", sum: "Pet" }
+{ index: "unique (a)", ctor: "owned", sum: "owned" }
 
 migrate
   module app
@@ -54,19 +54,19 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.kind == catalog::RelKind.Stored select { relation: i.relation.name, kind: i.kind, clause: i.clause, id: i.id, dropped: i.dropped }
 ----
-{ clause: "index (lower ( title )) in Kitten", dropped: None, id: indexes.key(1030), kind: Plain, relation: "every" }
-{ clause: "index (owner)", dropped: None, id: indexes.key(1029), kind: Plain, relation: "every" }
-{ clause: "index (title) in Kitten", dropped: None, id: indexes.key(1028), kind: Plain, relation: "every" }
-{ clause: "key (o, a)", dropped: Some { value: migrations.key(3) }, id: indexes.key(1031), kind: PrimaryKey, relation: "owned" }
-{ clause: "key id", dropped: None, id: indexes.key(1027), kind: PrimaryKey, relation: "every" }
-{ clause: "unique (a)", dropped: Some { value: migrations.key(3) }, id: indexes.key(1032), kind: Unique, relation: "owned" }
+{ relation: "every", kind: Plain, clause: "index (lower ( title )) in Kitten", id: indexes.key(1030), dropped: None }
+{ relation: "every", kind: Plain, clause: "index (owner)", id: indexes.key(1029), dropped: None }
+{ relation: "every", kind: Plain, clause: "index (title) in Kitten", id: indexes.key(1028), dropped: None }
+{ relation: "every", kind: PrimaryKey, clause: "key id", id: indexes.key(1027), dropped: None }
+{ relation: "owned", kind: PrimaryKey, clause: "key (o, a)", id: indexes.key(1031), dropped: Some { value: migrations.key(3) } }
+{ relation: "owned", kind: Unique, clause: "unique (a)", id: indexes.key(1032), dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from x in catalog::index_ctors where x.index.relation.kind == catalog::RelKind.Stored select { index: x.index.clause, ctor: x.ctor.name, sum: x.ctor.sum.name }
 ----
-{ ctor: "Dog", index: "index (owner)", sum: "Pet" }
-{ ctor: "Dog", index: "key id", sum: "Pet" }
-{ ctor: "Kitten", index: "index (lower ( title )) in Kitten", sum: "Pet" }
-{ ctor: "Kitten", index: "index (owner)", sum: "Pet" }
-{ ctor: "Kitten", index: "index (title) in Kitten", sum: "Pet" }
-{ ctor: "Kitten", index: "key id", sum: "Pet" }
+{ index: "index (lower ( title )) in Kitten", ctor: "Kitten", sum: "Pet" }
+{ index: "index (owner)", ctor: "Dog", sum: "Pet" }
+{ index: "index (owner)", ctor: "Kitten", sum: "Pet" }
+{ index: "index (title) in Kitten", ctor: "Kitten", sum: "Pet" }
+{ index: "key id", ctor: "Dog", sum: "Pet" }
+{ index: "key id", ctor: "Kitten", sum: "Pet" }

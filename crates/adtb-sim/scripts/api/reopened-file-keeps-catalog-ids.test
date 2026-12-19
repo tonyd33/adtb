@@ -27,40 +27,40 @@ reopen
 query rowsort
   from t in catalog::types where t.module == "shop" select { name: t.name, id: t.id }
 ----
-{ id: types.key(1024), name: "Customer" }
-{ id: types.key(1027), name: "Payment" }
+{ name: "Customer", id: types.key(1024) }
+{ name: "Payment", id: types.key(1027) }
 
 query rowsort
   from c in catalog::constructors where c.id >= catalog::constructors.key(1024) select { name: c.name, id: c.id }
 ----
-{ id: constructors.key(1025), name: "Customer" }
-{ id: constructors.key(1028), name: "Debit" }
-{ id: constructors.key(1029), name: "Invoice" }
+{ name: "Customer", id: constructors.key(1025) }
+{ name: "Debit", id: constructors.key(1028) }
+{ name: "Invoice", id: constructors.key(1029) }
 
 query rowsort
   from r in catalog::relations where r.module == "shop" select { name: r.name, id: r.id }
 ----
-{ id: relations.key(1026), name: "clients" }
-{ id: relations.key(1030), name: "payments" }
+{ name: "clients", id: relations.key(1026) }
+{ name: "payments", id: relations.key(1030) }
 
 query rowsort
   from f in catalog::fields where f.id >= catalog::fields.key(1024) select { name: f.name, id: f.id }
 ----
-{ id: fields.key(1024), name: "id" }
-{ id: fields.key(1025), name: "full_name" }
-{ id: fields.key(1026), name: "id" }
-{ id: fields.key(1027), name: "customer" }
-{ id: fields.key(1028), name: "last4" }
-{ id: fields.key(1029), name: "due" }
-{ id: fields.key(1030), name: "payer" }
+{ name: "customer", id: fields.key(1027) }
+{ name: "due", id: fields.key(1029) }
+{ name: "full_name", id: fields.key(1025) }
+{ name: "id", id: fields.key(1024) }
+{ name: "id", id: fields.key(1026) }
+{ name: "last4", id: fields.key(1028) }
+{ name: "payer", id: fields.key(1030) }
 
 query rowsort
   from i in catalog::indexes where i.id >= catalog::indexes.key(1024) select { kind: i.kind, id: i.id }
 ----
-{ id: indexes.key(1024), kind: PrimaryKey }
-{ id: indexes.key(1025), kind: PrimaryKey }
-{ id: indexes.key(1026), kind: Plain }
-{ id: indexes.key(1027), kind: Implied }
+{ kind: Implied, id: indexes.key(1027) }
+{ kind: Plain, id: indexes.key(1026) }
+{ kind: PrimaryKey, id: indexes.key(1024) }
+{ kind: PrimaryKey, id: indexes.key(1025) }
 
 query rowsort
   from d in catalog::defaults where d.id >= catalog::defaults.key(1024) select d.id
@@ -71,23 +71,23 @@ defaults.key(1025)
 query rowsort
   from s in catalog::named_sets where s.id >= catalog::named_sets.key(1024) select { name: s.name, id: s.id }
 ----
-{ id: named_sets.key(1024), name: "Billed" }
+{ name: "Billed", id: named_sets.key(1024) }
 
 query rowsort
   from c in catalog::constraints where c.id >= catalog::constraints.key(1024) select { name: c.name, id: c.id }
 ----
-{ id: constraints.key(1024), name: "clients.key" }
-{ id: constraints.key(1025), name: "payments.key" }
-{ id: constraints.key(1026), name: "payments.customer" }
-{ id: constraints.key(1027), name: "payments.Invoice.payer" }
-{ id: constraints.key(1028), name: "nameless" }
+{ name: "clients.key", id: constraints.key(1024) }
+{ name: "nameless", id: constraints.key(1028) }
+{ name: "payments.Invoice.payer", id: constraints.key(1027) }
+{ name: "payments.customer", id: constraints.key(1026) }
+{ name: "payments.key", id: constraints.key(1025) }
 
 query rowsort
   from f in catalog::functions where f.id >= catalog::functions.key(1024) select { name: f.name, id: f.id }
 ----
-{ id: functions.key(1024), name: "shout" }
+{ name: "shout", id: functions.key(1024) }
 
 query rowsort
   from c in catalog::computed where c.id >= catalog::computed.key(1024) select { name: c.name, id: c.id }
 ----
-{ id: computed.key(1024), name: "loud" }
+{ name: "loud", id: computed.key(1024) }

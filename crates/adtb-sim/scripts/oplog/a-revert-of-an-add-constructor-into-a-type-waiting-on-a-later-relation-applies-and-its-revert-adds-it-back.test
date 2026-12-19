@@ -34,9 +34,9 @@ query rowsort
     where c.sum == t.id and t.module == "app" and c.dropped == None and t.dropped == None
     select { t: t.name, c: c.name, p: c.position }
 ----
-{ c: "A", p: 1, t: "T" }
-{ c: "B", p: 3, t: "T" }
-{ c: "C", p: 2, t: "T" }
+{ t: "T", c: "A", p: 1 }
+{ t: "T", c: "B", p: 3 }
+{ t: "T", c: "C", p: 2 }
 
 run
   insert ts.A { u: 1 }

@@ -18,8 +18,8 @@ query rowsort
   from o in orders group o by o.user into g
   select { user: g.key, n: count(x for x in g) }
 ----
-{ n: 1, user: users.key(2) }
-{ n: 3, user: users.key(1) }
+{ user: users.key(1), n: 3 }
+{ user: users.key(2), n: 1 }
 query
   from o in orders group o by o.user into g select g.key
 ----
@@ -30,29 +30,29 @@ query rowsort
   from o in orders group o by o.user into g
   select { user: g.key, ids: from x in g select x.id }
 ----
-{ ids: [orders.key(1), orders.key(2), orders.key(4)], user: users.key(1) }
-{ ids: [orders.key(3)], user: users.key(2) }
+{ user: users.key(1), ids: [orders.key(1), orders.key(2), orders.key(4)] }
+{ user: users.key(2), ids: [orders.key(3)] }
 # The grouped expression need not be the binder.
 query rowsort
   from o in orders group o.qty by o.user into g
   select { user: g.key, qtys: from q in g select q }
 ----
-{ qtys: [0, 2, 5], user: users.key(1) }
-{ qtys: [3], user: users.key(2) }
+{ user: users.key(1), qtys: [0, 2, 5] }
+{ user: users.key(2), qtys: [3] }
 # A group with no aggregate around it is the set of the grouped values: equal values merge.
 query rowsort
   from o in orders group o.total by o.user into g
   select { user: g.key, totals: g }
 ----
-{ totals: [30], user: users.key(2) }
-{ totals: [50, 100], user: users.key(1) }
+{ user: users.key(1), totals: [50, 100] }
+{ user: users.key(2), totals: [30] }
 # An aggregate over a group ranges over its bindings: equal grouped values each count.
 query rowsort
   from o in orders group o.total by o.user into g
   select { user: g.key, n: count(t for t in g), s: sum(t for t in g) }
 ----
-{ n: 1, s: 30, user: users.key(2) }
-{ n: 3, s: 250, user: users.key(1) }
+{ user: users.key(1), n: 3, s: 250 }
+{ user: users.key(2), n: 1, s: 30 }
 # A where after into filters groups.
 query
   from o in orders group o by o.user into g
@@ -65,24 +65,24 @@ query rowsort
   from o in orders where o.qty > 0 group o by o.user into g
   select { user: g.key, n: count(x for x in g) }
 ----
-{ n: 1, user: users.key(2) }
-{ n: 2, user: users.key(1) }
+{ user: users.key(1), n: 2 }
+{ user: users.key(2), n: 1 }
 # A from after into ranges over the group.
 query rowsort
   from o in orders group o by o.user into g
   from x in g where x.qty > 2
   select { user: g.key, id: x.id }
 ----
-{ id: orders.key(3), user: users.key(2) }
-{ id: orders.key(4), user: users.key(1) }
+{ user: users.key(1), id: orders.key(4) }
+{ user: users.key(2), id: orders.key(3) }
 # The key may be a record of several keys.
 query rowsort
   from o in orders group o by { user: o.user, bulk: o.qty > 1 } into g
   select { k: g.key, n: count(x for x in g) }
 ----
-{ k: { bulk: False, user: users.key(1) }, n: 1 }
-{ k: { bulk: True, user: users.key(1) }, n: 2 }
-{ k: { bulk: True, user: users.key(2) }, n: 1 }
+{ k: { user: users.key(1), bulk: False }, n: 1 }
+{ k: { user: users.key(1), bulk: True }, n: 2 }
+{ k: { user: users.key(2), bulk: True }, n: 1 }
 # The key may be any expression with equality.
 query rowsort
   from o in orders group o by o.total > 60 into g

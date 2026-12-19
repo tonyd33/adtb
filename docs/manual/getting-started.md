@@ -100,8 +100,8 @@ gap:
 $ adtb shelter.db -c 'from p in pets select { name: p.name, kind: match p
   | Cat c -> "cat"
   | Dog d -> "dog" } order by p.name'
-{ kind: "dog", name: "rex" }
-{ kind: "cat", name: "tom" }
+{ name: "rex", kind: "dog" }
+{ name: "tom", kind: "cat" }
 $ adtb shelter.db -c 'from p in pets select match p | Cat c -> c.name'
 match does not cover `Dog _`
 ```
@@ -190,8 +190,8 @@ $ adtb --schema shelter.adt --schema adoptions.adt --schema age.adt shelter.db -
 Cat { name: "tom", lives: 9, age: 0 }
 $ adtb shelter.db -c 'insert pets.Cat { name: "kit", lives: 3, age: 1 }'
 $ adtb shelter.db -c 'from c in pets.Cat select { name: c.name, age: c.age } order by c.name'
-{ age: 1, name: "kit" }
-{ age: 0, name: "tom" }
+{ name: "kit", age: 1 }
+{ name: "tom", age: 0 }
 ```
 
 `fill 0` sets the age of every cat that existed before the migration.

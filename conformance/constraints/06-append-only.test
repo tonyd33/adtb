@@ -26,5 +26,5 @@ error Violated
 query
   from e in events select { id: key e, body: e.body }
 ----
-{ body: "a", id: events.key(1) }
-{ body: "b", id: events.key(2) }
+{ id: events.key(1), body: "a" }
+{ id: events.key(2), body: "b" }

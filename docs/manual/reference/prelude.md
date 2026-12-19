@@ -219,9 +219,9 @@ of `e` as a `Tag T` value, which you can select, compare and group by.
 ```console
 $ adtb demo.db
 adtb> from p in pets select { name: p.name, kind: tag(p) } order by p.name
-{ kind: Cat, name: "kit" }
-{ kind: Dog, name: "rex" }
-{ kind: Cat, name: "tom" }
+{ name: "kit", kind: Cat }
+{ name: "rex", kind: Dog }
+{ name: "tom", kind: Cat }
 adtb> from p in pets group p by tag(p) into g select { kind: g.key, n: count(x for x in g) }
 { kind: Cat, n: 2 }
 { kind: Dog, n: 1 }
@@ -534,9 +534,9 @@ Email("not an email")
 adtb> value(pets.key("tom"))
 "tom"
 adtb> members.key(user: "ann", team: "red")
-members.key(team: "red", user: "ann")
+members.key(user: "ann", team: "red")
 adtb> value(members.key(user: "ann", team: "red"))
-{ team: "red", user: "ann" }
+{ user: "ann", team: "red" }
 ```
 
 ## Text

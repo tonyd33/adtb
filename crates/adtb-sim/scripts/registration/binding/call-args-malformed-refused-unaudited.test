@@ -38,4 +38,4 @@ as web call probe-1.0 1
 query
   from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 0 | AdHoc _ -> 0, args: a.args }
 ----
-{ args: 0x5b215750a14c6640f8bebc6ee84b64d88b5017308b599d0ce86d19cc33f6435a, q: 1 }
+{ q: 1, args: 0x5b215750a14c6640f8bebc6ee84b64d88b5017308b599d0ce86d19cc33f6435a }

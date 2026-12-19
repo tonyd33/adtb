@@ -24,8 +24,8 @@ migrate
 query rowsort
   from x in ts.E select { id: x.id, b: x.b }
 ----
-{ b: None, id: ts.key(2) }
-{ b: Some { value: ts.key(2) }, id: ts.key(3) }
+{ id: ts.key(2), b: None }
+{ id: ts.key(3), b: Some { value: ts.key(2) } }
 
 run
   insert ts from (from x in ts.E where x.b != None select E { b: Some { value: key x } })

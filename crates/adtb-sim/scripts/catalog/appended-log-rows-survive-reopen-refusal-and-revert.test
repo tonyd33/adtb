@@ -24,7 +24,7 @@ query
   { versions: count(m for m in catalog::migrations),
     hashes: count(h for h in (from m in catalog::migrations select m.hash)) }
 ----
-{ hashes: 3, versions: 3 }
+{ versions: 3, hashes: 3 }
 
 migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop relation missing", detail: "module `app` declares no relation `missing`" } } }
   module app
@@ -56,7 +56,7 @@ query
   { versions: count(m for m in catalog::migrations),
     hashes: count(h for h in (from m in catalog::migrations select m.hash)) }
 ----
-{ hashes: 4, versions: 4 }
+{ versions: 4, hashes: 4 }
 
 query rowsort
   from o in catalog::migration_ops where o.migration == catalog::migrations.key(4) select o.op

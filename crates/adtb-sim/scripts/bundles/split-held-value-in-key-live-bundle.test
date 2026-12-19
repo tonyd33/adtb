@@ -37,5 +37,5 @@ Monthly
 query rowsort
   from q in qs select { t: q.o.t, n: q.o.n, u: q.o.u }
 ----
-{ n: "a", t: Free, u: Monthly }
-{ n: "b", t: Monthly, u: Free }
+{ t: Free, n: "a", u: Monthly }
+{ t: Monthly, n: "b", u: Free }

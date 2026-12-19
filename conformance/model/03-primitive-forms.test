@@ -59,7 +59,7 @@ Some { value: NaN }
 query
   { neg_zero: -f(0.0), nan: f(0.0) / f(0.0), inf: 1.0 / f(0.0) }
 ----
-{ inf: inf, nan: NaN, neg_zero: 0.0 }
+{ neg_zero: 0.0, nan: NaN, inf: inf }
 # Decimals keep their scale through arithmetic, division and rounding.
 query
   1.25 + 0.5
@@ -80,7 +80,7 @@ query
 query
   { even: round(2.345, 2, HalfEven), up: round(2.345, 2, HalfUp), floor: round(-2.345, 2, Floor) }
 ----
-{ even: 2.34, floor: -2.35, up: 2.35 }
+{ even: 2.34, up: 2.35, floor: -2.35 }
 query
   rescale(1.5, 3)
 ----
@@ -122,7 +122,7 @@ Some { value: -128 }
 query
   { even: i32(2.5, HalfEven), up: i32(2.5, HalfUp), floor: i64(-2.5, Floor) }
 ----
-{ even: 2, floor: -3, up: 3 }
+{ even: 2, up: 3, floor: -3 }
 query
   decimal(3, 2)
 ----
@@ -159,11 +159,11 @@ query
 query
   { scalars: scalar_len("añb"), bytes: bytes_len("añb"), clusters: grapheme_len("e\u{301}x") }
 ----
-{ bytes: 4, clusters: 2, scalars: 3 }
+{ scalars: 3, bytes: 4, clusters: 2 }
 query
   { starts: starts_with("abc", "ab"), ends: ends_with("abc", "bc"), empty: contains("abc", "") }
 ----
-{ empty: True, ends: True, starts: True }
+{ starts: True, ends: True, empty: True }
 query
   { lower: lower("STRAßE"), upper: upper("straße") }
 ----
@@ -175,12 +175,12 @@ Some { value: "hé" }
 query
   { email: matches("a@b", "^[^@]+@[^@]+$"), inner: matches("xaby", "ab"), anchored: matches("xaby", "^ab") }
 ----
-{ anchored: False, email: True, inner: True }
+{ email: True, inner: True, anchored: False }
 # text gives a value's textual form, without quotes for text.
 query
   { int: text(-12), dec: text(1.50), small: text(-0.05), dur: text(30s), nan: text(f(0.0) / f(0.0)) }
 ----
-{ dec: "1.50", dur: "30s", int: "-12", nan: "NaN", small: "-0.05" }
+{ int: "-12", dec: "1.50", small: "-0.05", dur: "30s", nan: "NaN" }
 query
   match Instant.parse("1970-01-01T00:00:01.000001Z") | Some i -> text(i.value) | None -> "none"
 ----
@@ -209,7 +209,7 @@ query
 query
   print(members.key(user: users.key(1), team: "x"))
 ----
-"members.key(team: \"x\", user: users.key(1))"
+"members.key(user: users.key(1), team: \"x\")"
 # A span is half open, and its start may not pass its end.
 query
   try span(2, 1)
@@ -223,7 +223,7 @@ query
 query
   { sum: 30s + 5min, twice: 30s * 2, neg: -millis(1), years: years(2) }
 ----
-{ neg: -1ms, sum: 330s, twice: 1min, years: P24M0D }
+{ sum: 330s, twice: 1min, neg: -1ms, years: P24M0D }
 query
   try (30s / 0)
 ----
@@ -244,7 +244,7 @@ query
 query
   { int: twice(3), dec: twice(1.50) }
 ----
-{ dec: 3.00, int: 6 }
+{ int: 6, dec: 3.00 }
 query
   try twice(i8_of(100))
 ----

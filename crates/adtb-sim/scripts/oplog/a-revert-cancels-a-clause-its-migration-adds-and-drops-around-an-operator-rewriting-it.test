@@ -76,13 +76,13 @@ query rowsort
     where c.sum == t.id and t.module == "ts" and c.dropped == None and t.dropped == None
     select { t: t.name, c: c.name, p: c.position }
 ----
-{ c: "A", p: 1, t: "T" }
-{ c: "A", p: 1, t: "U" }
-{ c: "A", p: 1, t: "V" }
-{ c: "C", p: 2, t: "U" }
-{ c: "C", p: 2, t: "V" }
-{ c: "D", p: 3, t: "U" }
-{ c: "D", p: 3, t: "V" }
+{ t: "T", c: "A", p: 1 }
+{ t: "U", c: "A", p: 1 }
+{ t: "U", c: "C", p: 2 }
+{ t: "U", c: "D", p: 3 }
+{ t: "V", c: "A", p: 1 }
+{ t: "V", c: "C", p: 2 }
+{ t: "V", c: "D", p: 3 }
 
 query rowsort
   from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }
@@ -102,12 +102,12 @@ query rowsort
     where s.ctor == c.id and s.relation == r.id and (r.name == "us" or r.name == "vs")
     select { r: r.name, c: c.name, s: s.stage }
 ----
-{ c: "A", r: "us", s: Enabled }
-{ c: "A", r: "vs", s: Enabled }
-{ c: "C", r: "us", s: Deprecated }
-{ c: "C", r: "vs", s: Deprecated }
-{ c: "D", r: "us", s: Enabled }
-{ c: "D", r: "vs", s: Enabled }
+{ r: "us", c: "A", s: Enabled }
+{ r: "us", c: "C", s: Deprecated }
+{ r: "us", c: "D", s: Enabled }
+{ r: "vs", c: "A", s: Enabled }
+{ r: "vs", c: "C", s: Deprecated }
+{ r: "vs", c: "D", s: Enabled }
 
 query rowsort
   from t in ts select { n: t.n }
@@ -118,13 +118,13 @@ query rowsort
 query rowsort
   from u in us select match u | A a -> { n: a.n, g: 0 } | C c -> { n: c.n, g: c.g } | D d -> { n: d.n, g: d.g }
 ----
-{ g: -1, n: 3 }
-{ g: 0, n: 2 }
+{ n: 2, g: 0 }
+{ n: 3, g: -1 }
 
 query rowsort
   from v in vs select match v | A a -> { n: a.n, g: 0 } | C c -> { n: c.n, g: c.g } | D d -> { n: d.n, g: d.g }
 ----
-{ g: 5, n: 4 }
+{ n: 4, g: 5 }
 
 migrate
   module ts
@@ -141,14 +141,14 @@ query rowsort
     where c.sum == t.id and t.module == "ts" and c.dropped == None and t.dropped == None
     select { t: t.name, c: c.name, p: c.position }
 ----
-{ c: "A", p: 1, t: "T" }
-{ c: "A", p: 1, t: "U" }
-{ c: "A", p: 1, t: "V" }
-{ c: "C", p: 1, t: "K" }
-{ c: "CD", p: 2, t: "T" }
-{ c: "D", p: 2, t: "K" }
-{ c: "D", p: 2, t: "U" }
-{ c: "D", p: 2, t: "V" }
+{ t: "K", c: "C", p: 1 }
+{ t: "K", c: "D", p: 2 }
+{ t: "T", c: "A", p: 1 }
+{ t: "T", c: "CD", p: 2 }
+{ t: "U", c: "A", p: 1 }
+{ t: "U", c: "D", p: 2 }
+{ t: "V", c: "A", p: 1 }
+{ t: "V", c: "D", p: 2 }
 
 query rowsort
   from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }

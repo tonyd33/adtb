@@ -26,6 +26,6 @@ run
 query
   from c in channels select { user: c.user, label: c.label }
 ----
-{ label: "home", user: "u" }
-{ label: "home", user: "v" }
-{ label: "work", user: "u" }
+{ user: "u", label: "home" }
+{ user: "v", label: "home" }
+{ user: "u", label: "work" }

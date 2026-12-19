@@ -7,8 +7,8 @@ schema
 query rowsort
   from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
 ----
-{ clause: "key id", id: indexes.key(1024), kind: PrimaryKey }
-{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+{ clause: "key id", kind: PrimaryKey, id: indexes.key(1024) }
+{ clause: "unique (name)", kind: Unique, id: indexes.key(1025) }
 
 migrate
   module auth
@@ -17,8 +17,8 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
 ----
-{ clause: "key name", id: indexes.key(1026), kind: PrimaryKey }
-{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+{ clause: "key name", kind: PrimaryKey, id: indexes.key(1026) }
+{ clause: "unique (name)", kind: Unique, id: indexes.key(1025) }
 
 migrate
   module auth
@@ -27,6 +27,6 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
 ----
-{ clause: "key id", id: indexes.key(1027), kind: PrimaryKey }
-{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+{ clause: "key id", kind: PrimaryKey, id: indexes.key(1027) }
+{ clause: "unique (name)", kind: Unique, id: indexes.key(1025) }
 

@@ -35,11 +35,11 @@ C at 81: Shared 1030
 query rowsort
   from c in catalog::constructors where c.id >= catalog::constructors.key(1027) select { id: c.id, name: c.name, dropped: c.dropped }
 ----
-{ dropped: None, id: constructors.key(1030), name: "C" }
-{ dropped: None, id: constructors.key(1031), name: "D" }
-{ dropped: None, id: constructors.key(1033), name: "M" }
-{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1028), name: "A" }
-{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1029), name: "B" }
+{ id: constructors.key(1028), name: "A", dropped: Some { value: migrations.key(2) } }
+{ id: constructors.key(1029), name: "B", dropped: Some { value: migrations.key(2) } }
+{ id: constructors.key(1030), name: "C", dropped: None }
+{ id: constructors.key(1031), name: "D", dropped: None }
+{ id: constructors.key(1033), name: "M", dropped: None }
 
 migrate
   module app
@@ -53,13 +53,13 @@ Some { value: ts.key(1) }
 query rowsort
   from c in catalog::constructors where c.id >= catalog::constructors.key(1027) select { id: c.id, name: c.name, dropped: c.dropped }
 ----
-{ dropped: None, id: constructors.key(1030), name: "C" }
-{ dropped: None, id: constructors.key(1031), name: "D" }
-{ dropped: None, id: constructors.key(1034), name: "A" }
-{ dropped: None, id: constructors.key(1035), name: "B" }
-{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1028), name: "A" }
-{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1029), name: "B" }
-{ dropped: Some { value: migrations.key(3) }, id: constructors.key(1033), name: "M" }
+{ id: constructors.key(1028), name: "A", dropped: Some { value: migrations.key(2) } }
+{ id: constructors.key(1029), name: "B", dropped: Some { value: migrations.key(2) } }
+{ id: constructors.key(1030), name: "C", dropped: None }
+{ id: constructors.key(1031), name: "D", dropped: None }
+{ id: constructors.key(1033), name: "M", dropped: Some { value: migrations.key(3) } }
+{ id: constructors.key(1034), name: "A", dropped: None }
+{ id: constructors.key(1035), name: "B", dropped: None }
 
 reopen
 

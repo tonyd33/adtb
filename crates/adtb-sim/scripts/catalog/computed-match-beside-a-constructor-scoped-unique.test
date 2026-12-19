@@ -22,11 +22,11 @@ run
 query rowsort
   from z in zys select { zzk: z.zzk, tag: z.tag }
 ----
-{ tag: "one", zzk: "x" }
-{ tag: "three", zzk: "z3" }
-{ tag: "two", zzk: "y" }
+{ zzk: "x", tag: "one" }
+{ zzk: "y", tag: "two" }
+{ zzk: "z3", tag: "three" }
 
 query rowsort
   from z in zys.Z1 select { zzk: z.zzk, tag: z.tag }
 ----
-{ tag: "one", zzk: "x" }
+{ zzk: "x", tag: "one" }

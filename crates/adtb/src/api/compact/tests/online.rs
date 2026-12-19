@@ -127,10 +127,10 @@ fn compact_starts_a_job_and_the_database_moves_to_the_new_file() {
                 break;
             };
             let field = |name: &str| row.split(&format!("{name}: ")).nth(1).unwrap().to_owned();
-            let done = field("done").split(',').next().unwrap().to_owned();
+            let done = field("done").split(' ').next().unwrap().to_owned();
             let phase = field("phase").split('"').nth(1).unwrap().to_owned();
             let whole = format!(
-                r#"{{ done: {done}, kind: Compact, phase: "{phase}", target: "copy.adt" }}"#
+                r#"{{ kind: Compact, target: "copy.adt", phase: "{phase}", done: {done} }}"#
             );
             assert_eq!(&whole, row);
             let done: f64 = done.parse().unwrap();

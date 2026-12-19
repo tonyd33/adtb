@@ -177,21 +177,21 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, relation: r.name, dropped: r.dropped }
 ----
-{ dropped: None, migration: migrations.key(1), ordinal: 3, relation: "users" }
-{ dropped: None, migration: migrations.key(1), ordinal: 5, relation: "identities" }
-{ dropped: None, migration: migrations.key(1), ordinal: 6, relation: "identities" }
-{ dropped: None, migration: migrations.key(1), ordinal: 7, relation: "identities" }
-{ dropped: None, migration: migrations.key(1), ordinal: 8, relation: "identities" }
-{ dropped: None, migration: migrations.key(1), ordinal: 9, relation: "users" }
-{ dropped: None, migration: migrations.key(2), ordinal: 2, relation: "devices" }
-{ dropped: None, migration: migrations.key(3), ordinal: 1, relation: "users" }
-{ dropped: None, migration: migrations.key(4), ordinal: 3, relation: "identities" }
-{ dropped: None, migration: migrations.key(5), ordinal: 1, relation: "identities" }
-{ dropped: None, migration: migrations.key(6), ordinal: 2, relation: "stamps" }
-{ dropped: None, migration: migrations.key(6), ordinal: 3, relation: "stamps" }
-{ dropped: None, migration: migrations.key(9), ordinal: 1, relation: "users" }
-{ dropped: Some { value: migrations.key(13) }, migration: migrations.key(12), ordinal: 2, relation: "named" }
-{ dropped: Some { value: migrations.key(13) }, migration: migrations.key(13), ordinal: 1, relation: "named" }
+{ migration: migrations.key(1), ordinal: 3, relation: "users", dropped: None }
+{ migration: migrations.key(1), ordinal: 5, relation: "identities", dropped: None }
+{ migration: migrations.key(1), ordinal: 6, relation: "identities", dropped: None }
+{ migration: migrations.key(1), ordinal: 7, relation: "identities", dropped: None }
+{ migration: migrations.key(1), ordinal: 8, relation: "identities", dropped: None }
+{ migration: migrations.key(1), ordinal: 9, relation: "users", dropped: None }
+{ migration: migrations.key(12), ordinal: 2, relation: "named", dropped: Some { value: migrations.key(13) } }
+{ migration: migrations.key(13), ordinal: 1, relation: "named", dropped: Some { value: migrations.key(13) } }
+{ migration: migrations.key(2), ordinal: 2, relation: "devices", dropped: None }
+{ migration: migrations.key(3), ordinal: 1, relation: "users", dropped: None }
+{ migration: migrations.key(4), ordinal: 3, relation: "identities", dropped: None }
+{ migration: migrations.key(5), ordinal: 1, relation: "identities", dropped: None }
+{ migration: migrations.key(6), ordinal: 2, relation: "stamps", dropped: None }
+{ migration: migrations.key(6), ordinal: 3, relation: "stamps", dropped: None }
+{ migration: migrations.key(9), ordinal: 1, relation: "users", dropped: None }
 
 query rowsort
   from o in catalog::migration_ops, f in catalog::functions
@@ -202,11 +202,11 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, function: f.name }
 ----
-{ function: "display_name", migration: migrations.key(1), ordinal: 10 }
-{ function: "longest", migration: migrations.key(1), ordinal: 12 }
-{ function: "named", migration: migrations.key(12), ordinal: 1 }
-{ function: "named", migration: migrations.key(12), ordinal: 2 }
-{ function: "stamp", migration: migrations.key(1), ordinal: 11 }
+{ migration: migrations.key(1), ordinal: 10, function: "display_name" }
+{ migration: migrations.key(1), ordinal: 11, function: "stamp" }
+{ migration: migrations.key(1), ordinal: 12, function: "longest" }
+{ migration: migrations.key(12), ordinal: 1, function: "named" }
+{ migration: migrations.key(12), ordinal: 2, function: "named" }
 
 query rowsort
   from o in catalog::migration_ops, c in catalog::constraints
@@ -216,8 +216,8 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, constraint: c.name }
 ----
-{ constraint: "nameless", migration: migrations.key(1), ordinal: 13 }
-{ constraint: "short_gid", migration: migrations.key(1), ordinal: 14 }
+{ migration: migrations.key(1), ordinal: 13, constraint: "nameless" }
+{ migration: migrations.key(1), ordinal: 14, constraint: "short_gid" }
 
 query rowsort
   from o in catalog::migration_ops, i in catalog::indexes
@@ -227,9 +227,9 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, index: i.clause }
 ----
-{ index: "index (user)", migration: migrations.key(1), ordinal: 8 }
-{ index: "interval index (span ( name , name ))", migration: migrations.key(1), ordinal: 9 }
-{ index: "unique (gid) in Google", migration: migrations.key(1), ordinal: 7 }
+{ migration: migrations.key(1), ordinal: 7, index: "unique (gid) in Google" }
+{ migration: migrations.key(1), ordinal: 8, index: "index (user)" }
+{ migration: migrations.key(1), ordinal: 9, index: "interval index (span ( name , name ))" }
 
 query rowsort
   from o in catalog::migration_ops, s in catalog::named_sets
@@ -246,35 +246,35 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, field: f.name }
 ----
-{ field: "at", migration: migrations.key(6), ordinal: 3 }
-{ field: "name", migration: migrations.key(3), ordinal: 1 }
-{ field: "user", migration: migrations.key(5), ordinal: 1 }
-{ field: "verified", migration: migrations.key(4), ordinal: 1 }
-{ field: "verified", migration: migrations.key(4), ordinal: 2 }
-{ field: "verified", migration: migrations.key(4), ordinal: 3 }
+{ migration: migrations.key(3), ordinal: 1, field: "name" }
+{ migration: migrations.key(4), ordinal: 1, field: "verified" }
+{ migration: migrations.key(4), ordinal: 2, field: "verified" }
+{ migration: migrations.key(4), ordinal: 3, field: "verified" }
+{ migration: migrations.key(5), ordinal: 1, field: "user" }
+{ migration: migrations.key(6), ordinal: 3, field: "at" }
 
 query rowsort
   from k in catalog::migration_clauses, c in catalog::constructors
     where (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
     select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, member: c.name }
 ----
-{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 6 }
-{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 7 }
-{ clause: 1, member: "Google", migration: migrations.key(4), ordinal: 3 }
-{ clause: 1, member: "Google", migration: migrations.key(8), ordinal: 1 }
-{ clause: 1, member: "Stamp", migration: migrations.key(6), ordinal: 3 }
-{ clause: 1, member: "User", migration: migrations.key(3), ordinal: 1 }
-{ clause: 1, member: "User", migration: migrations.key(7), ordinal: 1 }
-{ clause: 2, member: "Apple", migration: migrations.key(1), ordinal: 6 }
-{ clause: 2, member: "Apple", migration: migrations.key(4), ordinal: 3 }
-{ clause: 2, member: "Apple", migration: migrations.key(8), ordinal: 1 }
+{ migration: migrations.key(1), ordinal: 6, clause: 1, member: "Google" }
+{ migration: migrations.key(1), ordinal: 6, clause: 2, member: "Apple" }
+{ migration: migrations.key(1), ordinal: 7, clause: 1, member: "Google" }
+{ migration: migrations.key(3), ordinal: 1, clause: 1, member: "User" }
+{ migration: migrations.key(4), ordinal: 3, clause: 1, member: "Google" }
+{ migration: migrations.key(4), ordinal: 3, clause: 2, member: "Apple" }
+{ migration: migrations.key(6), ordinal: 3, clause: 1, member: "Stamp" }
+{ migration: migrations.key(7), ordinal: 1, clause: 1, member: "User" }
+{ migration: migrations.key(8), ordinal: 1, clause: 1, member: "Google" }
+{ migration: migrations.key(8), ordinal: 1, clause: 2, member: "Apple" }
 
 query rowsort
   from o in catalog::migration_ops, d in catalog::defaults
     where (match o.op | AddDefault a -> catalog::defaults.key(a.default) == d.id | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, default: d }
 ----
-{ default: Default { id: defaults.key(1026), relation: relations.key(1026), field: fields.key(1025), text: "\"anon\"", dropped: Some { value: migrations.key(7) } }, migration: migrations.key(3), ordinal: 1 }
-{ default: Default { id: defaults.key(1027), relation: relations.key(1031), field: fields.key(1034), text: "True", dropped: Some { value: migrations.key(8) } }, migration: migrations.key(4), ordinal: 3 }
-{ default: Default { id: defaults.key(1029), relation: relations.key(1031), field: fields.key(1027), text: "users.key(1)", dropped: None }, migration: migrations.key(5), ordinal: 1 }
-{ default: Default { id: defaults.key(1030), relation: relations.key(1037), field: fields.key(1037), text: "generate clock", dropped: None }, migration: migrations.key(6), ordinal: 3 }
+{ migration: migrations.key(3), ordinal: 1, default: Default { id: defaults.key(1026), relation: relations.key(1026), field: fields.key(1025), text: "\"anon\"", dropped: Some { value: migrations.key(7) } } }
+{ migration: migrations.key(4), ordinal: 3, default: Default { id: defaults.key(1027), relation: relations.key(1031), field: fields.key(1034), text: "True", dropped: Some { value: migrations.key(8) } } }
+{ migration: migrations.key(5), ordinal: 1, default: Default { id: defaults.key(1029), relation: relations.key(1031), field: fields.key(1027), text: "users.key(1)", dropped: None } }
+{ migration: migrations.key(6), ordinal: 3, default: Default { id: defaults.key(1030), relation: relations.key(1037), field: fields.key(1037), text: "generate clock", dropped: None } }

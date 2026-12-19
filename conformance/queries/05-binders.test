@@ -70,10 +70,10 @@ query rowsort
     | Google g    -> { owner: g.user, login: g.gid }
     | Apple a     -> { owner: a.user, login: a.sub }
 ----
-{ login: "a-bo", owner: users.key(2) }
-{ login: "ann@example.com", owner: users.key(1) }
-{ login: "g-ann", owner: users.key(1) }
-{ login: "root", owner: users.key(2) }
+{ owner: users.key(1), login: "ann@example.com" }
+{ owner: users.key(1), login: "g-ann" }
+{ owner: users.key(2), login: "a-bo" }
+{ owner: users.key(2), login: "root" }
 # A row binder may be passed where the sum is expected.
 query rowsort
   from i in identities select match i

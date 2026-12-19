@@ -13,7 +13,7 @@ migrate stored
 query rowsort
   from g in catalog::grants where g.grantee == "ghost" select { privilege: g.privilege, target: g.target, dormant: g.dormant }
 ----
-{ dormant: True, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name)" }, dormant: True }
 
 as dumper run
   dump to "out/d"
@@ -29,6 +29,6 @@ reopen
 query rowsort
   from g in catalog::grants where g.dormant select { id: value(key g), grantee: g.grantee, privilege: g.privilege, target: g.target }
 ----
-{ grantee: "dumper", id: 1, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
-{ grantee: "dumper", id: 2, privilege: "read", target: Some { value: "shop::payments frozen (id, customer, Card.last4, Invoice.due)" } }
-{ grantee: "ghost", id: 129, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
+{ id: 1, grantee: "dumper", privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
+{ id: 129, grantee: "ghost", privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
+{ id: 2, grantee: "dumper", privilege: "read", target: Some { value: "shop::payments frozen (id, customer, Card.last4, Invoice.due)" } }

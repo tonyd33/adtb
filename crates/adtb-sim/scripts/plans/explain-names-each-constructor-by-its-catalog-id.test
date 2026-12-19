@@ -4,9 +4,9 @@ use users
 query rowsort
   from c in catalog::constructors where c.name == "EmailPass" or c.name == "Google" or c.name == "Apple" select { n: c.name, id: c.id }
 ----
-{ id: constructors.key(1028), n: "EmailPass" }
-{ id: constructors.key(1029), n: "Google" }
-{ id: constructors.key(1030), n: "Apple" }
+{ n: "Apple", id: constructors.key(1030) }
+{ n: "EmailPass", id: constructors.key(1028) }
+{ n: "Google", id: constructors.key(1029) }
 
 plan
   explain from i in identities where i.user == users.key(2) select match i

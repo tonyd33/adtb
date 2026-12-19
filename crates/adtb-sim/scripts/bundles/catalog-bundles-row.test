@@ -6,7 +6,7 @@ reopen
 query
   from b in catalog::bundles select { name: b.name, family: b.family, owner: b.owner, edition: b.edition, hides_new: b.hides_new }
 ----
-{ edition: "2026-10", family: "web-app", hides_new: True, name: "web-app-2.4", owner: "owner" }
+{ name: "web-app-2.4", family: "web-app", owner: "owner", edition: "2026-10", hides_new: True }
 
 query
   from b in catalog::bundles, m in catalog::migrations where b.pins == key m select b.hash == m.hash

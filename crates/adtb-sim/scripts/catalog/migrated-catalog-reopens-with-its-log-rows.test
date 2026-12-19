@@ -19,8 +19,8 @@ query rowsort
     where (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
     select { ordinal: k.ordinal, clause: k.clause, member: c.name }
 ----
-{ clause: 1, member: "Google", ordinal: 6 }
-{ clause: 2, member: "Apple", ordinal: 6 }
+{ ordinal: 6, clause: 1, member: "Google" }
+{ ordinal: 6, clause: 2, member: "Apple" }
 
 query rowsort
   from f in catalog::functions select f.name

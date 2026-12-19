@@ -32,9 +32,9 @@ query rowsort
 query rowsort
   from i in items, t in tags where i.tag == key t select { item: i.id, code: t.code }
 ----
-{ code: "a", item: items.key(1) }
-{ code: "b", item: items.key(2) }
-{ code: "b", item: items.key(3) }
+{ item: items.key(1), code: "a" }
+{ item: items.key(2), code: "b" }
+{ item: items.key(3), code: "b" }
 
 run
   insert tags { code: "c", label: "alpha" }

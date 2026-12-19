@@ -16,4 +16,4 @@ migrate
 query rowsort
   from p in payments.Card select { wide: p.wide, last4: p.last4 }
 ----
-{ last4: "4242", wide: True }
+{ wide: True, last4: "4242" }

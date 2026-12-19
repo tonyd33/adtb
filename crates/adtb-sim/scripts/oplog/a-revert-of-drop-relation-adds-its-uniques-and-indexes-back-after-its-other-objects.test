@@ -38,7 +38,7 @@ query rowsort
     where r.name == "ts" and i.relation == r.id and i.dropped == None
     select { id: i.id, kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (b)", id: indexes.key(1032), kind: Plain }
-{ clause: "index (u) in T", id: indexes.key(1030), kind: Implied }
-{ clause: "key id", id: indexes.key(1029), kind: PrimaryKey }
-{ clause: "unique (a)", id: indexes.key(1031), kind: Unique }
+{ id: indexes.key(1029), kind: PrimaryKey, clause: "key id" }
+{ id: indexes.key(1030), kind: Implied, clause: "index (u) in T" }
+{ id: indexes.key(1031), kind: Unique, clause: "unique (a)" }
+{ id: indexes.key(1032), kind: Plain, clause: "index (b)" }

@@ -100,13 +100,13 @@ generator can use the ones before it:
 ```console
 $ adtb shelter.db
 adtb> from a in adoptions, d in adopters where a.adopter == d.email select { pet: a.pet, adopter: d.name } order by a.pet
-{ adopter: "Bo", pet: "bun" }
-{ adopter: "Ann", pet: "rex" }
-{ adopter: "Ann", pet: "tom" }
+{ pet: "bun", adopter: "Bo" }
+{ pet: "rex", adopter: "Ann" }
+{ pet: "tom", adopter: "Ann" }
 adtb> from a in adoptions, d in adopters, p in pets where a.adopter == d.email and a.pet == p.name select { adopter: d.name, pet: p.name, age: p.age } order by p.name
-{ adopter: "Bo", age: 1, pet: "bun" }
-{ adopter: "Ann", age: 5, pet: "rex" }
-{ adopter: "Ann", age: 3, pet: "tom" }
+{ adopter: "Bo", pet: "bun", age: 1 }
+{ adopter: "Ann", pet: "rex", age: 5 }
+{ adopter: "Ann", pet: "tom", age: 3 }
 adtb> \q
 ```
 
@@ -152,9 +152,9 @@ adtb> sum(a.fee for a in adoptions)
 adtb> max(p.age for p in pets)
 Some { value: 8 }
 adtb> from d in adopters select { name: d.name, adopted: count(a for a in adoptions where a.adopter == d.email), spent: sum(a.fee for a in adoptions where a.adopter == d.email) } order by d.name
-{ adopted: 2, name: "Ann", spent: 100.00 }
-{ adopted: 1, name: "Bo", spent: 15.00 }
-{ adopted: 0, name: "Cy", spent: 0.00 }
+{ name: "Ann", adopted: 2, spent: 100.00 }
+{ name: "Bo", adopted: 1, spent: 15.00 }
+{ name: "Cy", adopted: 0, spent: 0.00 }
 adtb> \q
 ```
 
@@ -171,9 +171,9 @@ of `k`. After it, `g.key` is that value and `g` is the group's rows:
 ```console
 $ adtb shelter.db
 adtb> from p in pets group p by p.size into g select { size: g.key, n: count(x for x in g), oldest: max(x.age for x in g) } order by g.key
-{ n: 3, oldest: 3, size: Small }
-{ n: 1, oldest: 2, size: Medium }
-{ n: 2, oldest: 8, size: Large }
+{ size: Small, n: 3, oldest: 3 }
+{ size: Medium, n: 1, oldest: 2 }
+{ size: Large, n: 2, oldest: 8 }
 adtb> from d in pets.Dog group d by d.breed into g select { breed: g.key, names: from x in g select x.name } order by g.key
 { breed: "collie", names: ["max", "rex"] }
 { breed: "pug", names: ["fido"] }
@@ -196,12 +196,12 @@ unchanged in its field `age`:
 ```console
 $ adtb shelter.db
 adtb> from p in pets select { name: p.name, age: p.age } order by (p.age desc, p.name)
-{ age: 8, name: "max" }
-{ age: 5, name: "rex" }
-{ age: 3, name: "tom" }
-{ age: 2, name: "fido" }
-{ age: 1, name: "bun" }
-{ age: 1, name: "kit" }
+{ name: "max", age: 8 }
+{ name: "rex", age: 5 }
+{ name: "tom", age: 3 }
+{ name: "fido", age: 2 }
+{ name: "bun", age: 1 }
+{ name: "kit", age: 1 }
 adtb> from p in pets select p.name order by p.age
 an ordering key reads only the selected value, or fields the selected value holds unchanged
 adtb> from p in pets select p order by p.name take 2

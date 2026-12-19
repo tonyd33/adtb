@@ -223,8 +223,8 @@ adtb> from p in pets select p order by p.name
 Dog { name: "rex", good: True }
 Cat { name: "tom", lives: 9, age: 0 }
 adtb> from p in pets select { name: p.name, kind: tag(p) } order by p.name
-{ kind: Dog, name: "rex" }
-{ kind: Cat, name: "tom" }
+{ name: "rex", kind: Dog }
+{ name: "tom", kind: Cat }
 adtb> count(p for p in pets)
 2
 adtb> max(c.lives for c in pets.Cat)

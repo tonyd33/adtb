@@ -98,7 +98,7 @@ query
 query
   from j in user_rejects select { line: j.line, source: j.source, raw: j.raw, reason: j.reason }
 ----
-{ line: 2, raw: "Raw { id: raws.key(2), n: -1 }", reason: "negative", source: "raws" }
+{ line: 2, source: "raws", raw: "Raw { id: raws.key(2), n: -1 }", reason: "negative" }
 run
   insert users from (
     from r in raws select User { name: if r.n > 0 then "ok" else reject "negative" })

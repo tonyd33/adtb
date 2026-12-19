@@ -16,8 +16,8 @@ run
 query rowsort
   from s in shapes group s by tag(s) into g select { tag: g.key, n: count(x for x in g) }
 ----
-{ n: 1, tag: Dot }
-{ n: 2, tag: Circle }
+{ tag: Circle, n: 2 }
+{ tag: Dot, n: 1 }
 query
   from s in shapes where tag(s) == Dot select key s
 ----

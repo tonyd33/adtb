@@ -385,10 +385,10 @@ adtb> from b in books where b.year < 1816 select b.title order by b.title
 "Emma"
 "Mansfield Park"
 adtb> from m in members, l in loans where l.member == key m select { who: m.name, what: l.book.title }
-{ what: "Emma", who: "ann" }
+{ who: "ann", what: "Emma" }
 adtb> from m in members select { who: m.name, n: count(l for l in m.<loans.member) } order by m.name
-{ n: 1, who: "ann" }
-{ n: 0, who: "bo" }
+{ who: "ann", n: 1 }
+{ who: "bo", n: 0 }
 adtb> from b in books group b by b.format into g select { format: g.key, n: count(x for x in g) } order by g.key
 { format: Paperback, n: 1 }
 { format: Hardback, n: 1 }

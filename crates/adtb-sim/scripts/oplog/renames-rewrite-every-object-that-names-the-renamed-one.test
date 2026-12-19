@@ -42,7 +42,7 @@ query rowsort
 query
   from f in catalog::functions.Language where f.name == "display_name" select { signature: f.signature, body: f.body }
 ----
-{ body: "match i\n  | EmailPass e -> e.email\n  | Gmail g    -> g.gid\n  | Apple a     -> a.sub", signature: "(i: Login) -> Text" }
+{ signature: "(i: Login) -> Text", body: "match i\n  | EmailPass e -> e.email\n  | Gmail g    -> g.gid\n  | Apple a     -> a.sub" }
 
 query
   from c in catalog::constraints where c.name == "login_present" select c.text

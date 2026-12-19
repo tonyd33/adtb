@@ -12,7 +12,7 @@ as web run
 query
   from a in catalog::audit.Retire select { role: a.role, bundle: a.bundle, who: a.principal }
 ----
-{ bundle: "shop-1.0", role: "web", who: "Service { name: \"web\" }" }
+{ role: "web", bundle: "shop-1.0", who: "Service { name: \"web\" }" }
 
 as web run
   retire bundle shop-1.0
@@ -28,5 +28,5 @@ run
 query
   from a in catalog::audit.Retire select { role: a.role, bundle: a.bundle, who: a.principal }
 ----
-{ bundle: "shop-1.0", role: "web", who: "Service { name: \"web\" }" }
-{ bundle: "shop-1.1", role: "owner", who: "Service { name: \"owner\" }" }
+{ role: "web", bundle: "shop-1.0", who: "Service { name: \"web\" }" }
+{ role: "owner", bundle: "shop-1.1", who: "Service { name: \"owner\" }" }

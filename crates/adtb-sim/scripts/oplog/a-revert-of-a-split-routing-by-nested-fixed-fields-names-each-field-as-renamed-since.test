@@ -41,19 +41,19 @@ migrate
 query rowsort
   from t in ts.A select { x: t.x, w: t.w }
 ----
-{ w: None, x: "e" }
-{ w: Some { value: M { v: K { c: False } } }, x: "b" }
-{ w: Some { value: M { v: K { c: True } } }, x: "a" }
-{ w: Some { value: M { v: L } }, x: "c" }
-{ w: Some { value: N }, x: "d" }
+{ x: "a", w: Some { value: M { v: K { c: True } } } }
+{ x: "b", w: Some { value: M { v: K { c: False } } } }
+{ x: "c", w: Some { value: M { v: L } } }
+{ x: "d", w: Some { value: N } }
+{ x: "e", w: None }
 
 reopen
 
 query rowsort
   from t in ts.A select { x: t.x, w: t.w }
 ----
-{ w: None, x: "e" }
-{ w: Some { value: M { v: K { c: False } } }, x: "b" }
-{ w: Some { value: M { v: K { c: True } } }, x: "a" }
-{ w: Some { value: M { v: L } }, x: "c" }
-{ w: Some { value: N }, x: "d" }
+{ x: "a", w: Some { value: M { v: K { c: True } } } }
+{ x: "b", w: Some { value: M { v: K { c: False } } } }
+{ x: "c", w: Some { value: M { v: L } } }
+{ x: "d", w: Some { value: N } }
+{ x: "e", w: None }

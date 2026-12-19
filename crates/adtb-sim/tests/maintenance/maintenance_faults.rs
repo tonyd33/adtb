@@ -931,10 +931,10 @@ fn rot_reads(inserted: bool) -> Vec<(String, Vec<String>)> {
     let last = SMALL_DOCS + BIG_DOCS;
     let ids = ordered((0..last).map(|i| format!("docs.key({i})")));
     let notes = ordered(
-        (0..SMALL_DOCS).map(|i| format!(r#"{{ id: docs.key({i}), note: "n{i}", tag: "t{i}" }}"#)),
+        (0..SMALL_DOCS).map(|i| format!(r#"{{ id: docs.key({i}), tag: "t{i}", note: "n{i}" }}"#)),
     );
     let bigs = ordered(
-        (SMALL_DOCS..last).map(|i| format!(r#"{{ body: "{}", id: docs.key({i}) }}"#, big_body(i))),
+        (SMALL_DOCS..last).map(|i| format!(r#"{{ id: docs.key({i}), body: "{}" }}"#, big_body(i))),
     );
     let one = |text: &str, row: &str| (text.to_owned(), vec![row.to_owned()]);
     let all = |text: &str, rows: Vec<String>| (text.to_owned(), rows);

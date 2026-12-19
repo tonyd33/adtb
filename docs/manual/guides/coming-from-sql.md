@@ -135,9 +135,9 @@ that constructor's fields:
 ```console
 $ adtb shop.db
 adtb> from p in payments select { id: key p, how: match p | Card c -> c.last4 | Transfer t -> t.iban | Cash _ -> "cash" } order by key p
-{ how: "4242", id: payments.key(1) }
-{ how: "DE89370400440532013000", id: payments.key(2) }
-{ how: "cash", id: payments.key(3) }
+{ id: payments.key(1), how: "4242" }
+{ id: payments.key(2), how: "DE89370400440532013000" }
+{ id: payments.key(3), how: "cash" }
 adtb> \q
 ```
 

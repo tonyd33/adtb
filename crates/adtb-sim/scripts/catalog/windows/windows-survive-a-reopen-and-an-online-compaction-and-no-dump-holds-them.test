@@ -29,8 +29,8 @@ query
   from w in sys::query_windows where w.mean >= 10ms
   select { whole: w.length == 1min, mean: w.mean, p99: w.p99 }
 ----
-{ mean: 10ms, p99: 10ms, whole: True }
-{ mean: 30ms, p99: 30ms, whole: False }
+{ whole: True, mean: 10ms, p99: 10ms }
+{ whole: False, mean: 30ms, p99: 30ms }
 
 query
   pause(50)
@@ -53,9 +53,9 @@ query
   from w in sys::query_windows where w.mean >= 10ms
   select { whole: w.length == 1min, mean: w.mean, p99: w.p99 }
 ----
-{ mean: 10ms, p99: 10ms, whole: True }
-{ mean: 30ms, p99: 30ms, whole: False }
-{ mean: 50ms, p99: 50ms, whole: False }
+{ whole: True, mean: 10ms, p99: 10ms }
+{ whole: False, mean: 30ms, p99: 30ms }
+{ whole: False, mean: 50ms, p99: 50ms }
 
 run
   dump to "out/d"

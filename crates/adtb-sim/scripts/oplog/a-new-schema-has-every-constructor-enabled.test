@@ -4,7 +4,7 @@ schema use migrating
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
 ----
-{ c: "Apple", r: "identities", stage: Enabled }
-{ c: "EmailPass", r: "identities", stage: Enabled }
-{ c: "Google", r: "identities", stage: Enabled }
-{ c: "User", r: "users", stage: Enabled }
+{ r: "identities", c: "Apple", stage: Enabled }
+{ r: "identities", c: "EmailPass", stage: Enabled }
+{ r: "identities", c: "Google", stage: Enabled }
+{ r: "users", c: "User", stage: Enabled }

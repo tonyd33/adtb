@@ -38,6 +38,6 @@ query rowsort
     where c.sum == t.id and t.module == "m" and c.dropped == None and t.dropped == None
     select { t: t.name, c: c.name }
 ----
-{ c: "A", t: "T" }
-{ c: "B", t: "T" }
-{ c: "C", t: "T" }
+{ t: "T", c: "A" }
+{ t: "T", c: "B" }
+{ t: "T", c: "C" }

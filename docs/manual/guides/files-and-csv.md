@@ -131,8 +131,8 @@ adtb> from j in load_rejects select { line: j.line, raw: j.raw, reason: j.reason
 { line: 3, raw: "0151000000,Mr Palomar,Italo Calvino,Scroll,120", reason: "column `format`: `Scroll` is not a constructor" }
 { line: 4, raw: "0099000000,Numbers in the Dark,Italo Calvino,Print,many", reason: "column `size`: at byte 0: expected a digit" }
 adtb> from b in books select { title: b.title, by: b.author.name, kind: tag(b) } order by b.title
-{ by: "Italo Calvino", kind: Ebook, title: "Invisible Cities" }
-{ by: "Ursula Le Guin", kind: Print, title: "The Left Hand of Darkness" }
+{ title: "Invisible Cities", by: "Italo Calvino", kind: Ebook }
+{ title: "The Left Hand of Darkness", by: "Ursula Le Guin", kind: Print }
 adtb> \q
 ```
 
@@ -164,10 +164,10 @@ Read at `Book` itself, the file loads straight onto its constructors:
 $ adtb library.db
 adtb> insert books from (from b in read_ndjson("more.ndjson", Book) select b)
 adtb> from b in books select { title: b.title, kind: tag(b) } order by b.title
-{ kind: Print, title: "If on a winter's night a traveller" }
-{ kind: Ebook, title: "Invisible Cities" }
-{ kind: Ebook, title: "The Dispossessed" }
-{ kind: Print, title: "The Left Hand of Darkness" }
+{ title: "If on a winter's night a traveller", kind: Print }
+{ title: "Invisible Cities", kind: Ebook }
+{ title: "The Dispossessed", kind: Ebook }
+{ title: "The Left Hand of Darkness", kind: Print }
 adtb> \q
 ```
 
@@ -198,8 +198,8 @@ add type LoanRow = { isbn: Text, days: I64 }
 ```console
 $ adtb --schema library.adt --schema loans.adt library.db
 adtb> from l in read_csv("./loans-2026-*.csv", LoanRow), b in books where l.isbn == b.isbn group l by b.title into g select { title: g.key, days: sum(x.days for x in g) }
-{ days: 7, title: "Invisible Cities" }
-{ days: 35, title: "The Left Hand of Darkness" }
+{ title: "Invisible Cities", days: 7 }
+{ title: "The Left Hand of Darkness", days: 35 }
 adtb> \q
 ```
 

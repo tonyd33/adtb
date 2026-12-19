@@ -56,7 +56,7 @@ query
 query
   from x in [0] select { manies: count(i for i in manies), ones: count(i for i in ones where i.n == 0 or i.n == 1), empties: count(i for i in empties where i.n == 1) }
 ----
-{ empties: 1, manies: 5100, ones: 2 }
+{ manies: 5100, ones: 2, empties: 1 }
 
 probe holding verify
 ----

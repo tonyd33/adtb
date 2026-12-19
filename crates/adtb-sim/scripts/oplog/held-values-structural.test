@@ -27,9 +27,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: A1 { x: "c" }, i: B { x: 1 }, o: Some { value: B { x: "b" } }, v: A1 { x: "a" } }
-{ b: C, i: A1 { x: 2 }, o: None, v: B { x: "d" } }
-{ b: B { x: "f" }, i: C, o: Some { value: A1 { x: "e" } }, v: C }
+{ v: A1 { x: "a" }, o: Some { value: B { x: "b" } }, b: A1 { x: "c" }, i: B { x: 1 } }
+{ v: B { x: "d" }, o: None, b: C, i: A1 { x: 2 } }
+{ v: C, o: Some { value: A1 { x: "e" } }, b: B { x: "f" }, i: C }
 
 migrate
   module m
@@ -38,9 +38,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: A { x: "c" }, i: B { x: 1 }, o: Some { value: B { x: "b" } }, v: A { x: "a" } }
-{ b: C, i: A { x: 2 }, o: None, v: B { x: "d" } }
-{ b: B { x: "f" }, i: C, o: Some { value: A { x: "e" } }, v: C }
+{ v: A { x: "a" }, o: Some { value: B { x: "b" } }, b: A { x: "c" }, i: B { x: 1 } }
+{ v: B { x: "d" }, o: None, b: C, i: A { x: 2 } }
+{ v: C, o: Some { value: A { x: "e" } }, b: B { x: "f" }, i: C }
 
 migrate
   module m
@@ -50,9 +50,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: M { k: A, x: "c" }, i: M { k: B, x: 1 }, o: Some { value: M { k: B, x: "b" } }, v: M { k: A, x: "a" } }
-{ b: C, i: M { k: A, x: 2 }, o: None, v: M { k: B, x: "d" } }
-{ b: M { k: B, x: "f" }, i: C, o: Some { value: M { k: A, x: "e" } }, v: C }
+{ v: C, o: Some { value: M { k: A, x: "e" } }, b: M { k: B, x: "f" }, i: C }
+{ v: M { k: A, x: "a" }, o: Some { value: M { k: B, x: "b" } }, b: M { k: A, x: "c" }, i: M { k: B, x: 1 } }
+{ v: M { k: B, x: "d" }, o: None, b: C, i: M { k: A, x: 2 } }
 
 migrate
   module m
@@ -61,9 +61,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: A { x: "c" }, i: B { x: 1 }, o: Some { value: B { x: "b" } }, v: A { x: "a" } }
-{ b: C, i: A { x: 2 }, o: None, v: B { x: "d" } }
-{ b: B { x: "f" }, i: C, o: Some { value: A { x: "e" } }, v: C }
+{ v: A { x: "a" }, o: Some { value: B { x: "b" } }, b: A { x: "c" }, i: B { x: 1 } }
+{ v: B { x: "d" }, o: None, b: C, i: A { x: 2 } }
+{ v: C, o: Some { value: A { x: "e" } }, b: B { x: "f" }, i: C }
 
 migrate
   module m
@@ -72,9 +72,9 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: A { x: "c" }, i: B { x: 1 }, o: Some { value: N { s: B { x: "b" } } }, v: N { s: A { x: "a" } } }
-{ b: C, i: A { x: 2 }, o: None, v: N { s: B { x: "d" } } }
-{ b: B { x: "f" }, i: C, o: Some { value: N { s: A { x: "e" } } }, v: C }
+{ v: C, o: Some { value: N { s: A { x: "e" } } }, b: B { x: "f" }, i: C }
+{ v: N { s: A { x: "a" } }, o: Some { value: N { s: B { x: "b" } } }, b: A { x: "c" }, i: B { x: 1 } }
+{ v: N { s: B { x: "d" } }, o: None, b: C, i: A { x: 2 } }
 
 migrate
   module m
@@ -83,6 +83,6 @@ migrate
 query rowsort
   from h in hs select { v: h.v, o: h.o, b: h.b, i: h.i }
 ----
-{ b: A { x: "c" }, i: B { x: 1 }, o: Some { value: B { x: "b" } }, v: A { x: "a" } }
-{ b: C, i: A { x: 2 }, o: None, v: B { x: "d" } }
-{ b: B { x: "f" }, i: C, o: Some { value: A { x: "e" } }, v: C }
+{ v: A { x: "a" }, o: Some { value: B { x: "b" } }, b: A { x: "c" }, i: B { x: 1 } }
+{ v: B { x: "d" }, o: None, b: C, i: A { x: 2 } }
+{ v: C, o: Some { value: A { x: "e" } }, b: B { x: "f" }, i: C }

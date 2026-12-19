@@ -20,7 +20,7 @@ run
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in customers where c.name == "id " ++ print(value(key g)), same: exists c in customers where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: False, seen: False, target: None }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: False, same: False }
 
 run
   insert customers from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -39,10 +39,10 @@ grant
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in customers where c.name == "id " ++ print(value(key g)), same: exists c in customers where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: False, seen: False, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: False, seen: False, target: Some { value: "shop::payments.Card (Card.last4)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Log, privilege: "read", same: False, seen: False, target: Some { value: "shop::customers frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: False, same: False }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Card (Card.last4)" }, grant_option: False, seen: False, same: False }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::customers frozen (id, name)" }, grant_option: False, seen: False, same: False }
 
 run
   insert customers from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -57,9 +57,9 @@ migrate
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in customers where c.name == "id " ++ print(value(key g)), same: exists c in customers where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Card (Card.last4)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Card (Card.last4)" }, grant_option: False, seen: True, same: True }
 
 run
   insert customers from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -74,10 +74,10 @@ migrate
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in customers where c.name == "id " ++ print(value(key g)), same: exists c in customers where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Card (Card.last4)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Log, privilege: "read", same: False, seen: False, target: Some { value: "shop::customers frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Card (Card.last4)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::customers frozen (id, name)" }, grant_option: False, seen: False, same: False }
 
 run
   insert customers from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -103,10 +103,10 @@ migrate
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in clients where c.name == "id " ++ print(value(key g)), same: exists c in clients where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Visa (Visa.digits)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: True, grantee: "web", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::clients frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Visa (Visa.digits)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::clients frozen (id, name)" }, grant_option: True, seen: True, same: True }
 
 run
   insert clients from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -127,10 +127,10 @@ reopen
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in clients where c.name == "id " ++ print(value(key g)), same: exists c in clients where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Visa (Visa.digits)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: True, grantee: "web", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::clients frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Visa (Visa.digits)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::clients frozen (id, name)" }, grant_option: True, seen: True, same: True }
 
 run
   insert clients from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -144,11 +144,11 @@ grant
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in clients where c.name == "id " ++ print(value(key g)), same: exists c in clients where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Visa (Visa.digits)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "cancel", same: False, seen: False, target: None }
-{ grant_option: True, grantee: "web", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::clients frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "cancel", grantee: "web", target: None, grant_option: False, seen: False, same: False }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Visa (Visa.digits)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::clients frozen (id, name)" }, grant_option: True, seen: True, same: True }
 
 run
   insert clients from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -163,12 +163,12 @@ migrate
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in clients where c.name == "id " ++ print(value(key g)), same: exists c in clients where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Visa (Visa.digits)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "cancel", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Log, privilege: "delete", same: False, seen: False, target: Some { value: "shop::clients" } }
-{ grant_option: True, grantee: "web", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::clients frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "cancel", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "delete", grantee: "web", target: Some { value: "shop::clients" }, grant_option: False, seen: False, same: False }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Visa (Visa.digits)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::clients frozen (id, name)" }, grant_option: True, seen: True, same: True }
 
 run
   insert clients from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })
@@ -181,12 +181,12 @@ reopen
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, grantee: g.grantee, target: g.target, grant_option: g.grant_option, seen: exists c in clients where c.name == "id " ++ print(value(key g)), same: exists c in clients where c.name == "grant " ++ print(value(key g)) ++ " " ++ g.privilege ++ " " ++ g.grantee }
 ----
-{ grant_option: False, grantee: "support", kind: Deployment, privilege: "monitor", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "support", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::payments.Visa (Visa.digits)" } }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "assert", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Deployment, privilege: "cancel", same: True, seen: True, target: None }
-{ grant_option: False, grantee: "web", kind: Log, privilege: "delete", same: True, seen: True, target: Some { value: "shop::clients" } }
-{ grant_option: True, grantee: "web", kind: Log, privilege: "read", same: True, seen: True, target: Some { value: "shop::clients frozen (id, name)" } }
+{ kind: Deployment, privilege: "assert", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "cancel", grantee: "web", target: None, grant_option: False, seen: True, same: True }
+{ kind: Deployment, privilege: "monitor", grantee: "support", target: None, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "delete", grantee: "web", target: Some { value: "shop::clients" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "support", target: Some { value: "shop::payments.Visa (Visa.digits)" }, grant_option: False, seen: True, same: True }
+{ kind: Log, privilege: "read", grantee: "web", target: Some { value: "shop::clients frozen (id, name)" }, grant_option: True, seen: True, same: True }
 
 run
   insert clients from (from g in catalog::grants select { name: "id " ++ print(value(key g)) })

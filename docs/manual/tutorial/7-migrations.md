@@ -124,8 +124,8 @@ rename field Adopter.phone to mobile
 ```console
 $ adtb --schema shelter.adt --schema vaccinated.adt --schema mobile.adt shelter.db
 adtb> from a in adopters select { name: a.name, mobile: a.mobile } order by a.name
-{ mobile: Some { value: "555-0100" }, name: "Ann" }
-{ mobile: None, name: "Bo" }
+{ name: "Ann", mobile: Some { value: "555-0100" } }
+{ name: "Bo", mobile: None }
 adtb> from a in adopters select a.phone
 Adopter has no field `phone`
 adtb> update a in adopters where a.name == "Bo" set Adopter { a with mobile: Some { value: "555-0100" } }
@@ -236,11 +236,11 @@ adtb> from a in adopters select { name: a.name, phone: a.phone } order by a.name
 { name: "Ann", phone: Some { value: "555-0100" } }
 { name: "Bo", phone: None }
 adtb> from m in catalog::migrations where value(m.version) > 1 select { version: value(m.version), text: m.text } order by value(m.version)
-{ text: "module shelter\nadd field Pet.Cat.vaccinated: Bool fill false\n", version: 2 }
-{ text: "module shelter\nrename field Adopter.phone to mobile\n", version: 3 }
-{ text: "module shelter\nadd constructor Pet.Bird { sings: Bool }\n  arm species: Bird _ -> \"bird\"\n", version: 4 }
-{ text: "module shelter\nenable pets.Bird\n", version: 5 }
-{ text: "module shelter\nrevert 0003\n", version: 6 }
+{ version: 2, text: "module shelter\nadd field Pet.Cat.vaccinated: Bool fill false\n" }
+{ version: 3, text: "module shelter\nrename field Adopter.phone to mobile\n" }
+{ version: 4, text: "module shelter\nadd constructor Pet.Bird { sings: Bool }\n  arm species: Bird _ -> \"bird\"\n" }
+{ version: 5, text: "module shelter\nenable pets.Bird\n" }
+{ version: 6, text: "module shelter\nrevert 0003\n" }
 adtb> \q
 ```
 

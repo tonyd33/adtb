@@ -5,16 +5,16 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
-{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
-{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
-{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
+{ t: "Identity", at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ t: "Identity", at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ t: "Identity", at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+{ t: "User", at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "Identity", type: "Key identities" }
-{ at: 2, name: "user", t: "Identity", type: "Key users" }
+{ t: "Identity", at: 1, name: "id", type: "Key identities" }
+{ t: "Identity", at: 2, name: "user", type: "Key users" }
 
 query rowsort
   from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
@@ -25,29 +25,29 @@ query rowsort
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "index (user)", r: "identities" }
-{ clause: "key id", r: "identities" }
-{ clause: "key id", r: "users" }
-{ clause: "unique (email) in EmailPass", r: "identities" }
-{ clause: "unique (gid) in Google", r: "identities" }
-{ clause: "unique (sub) in Apple", r: "identities" }
+{ r: "identities", clause: "index (user)" }
+{ r: "identities", clause: "key id" }
+{ r: "identities", clause: "unique (email) in EmailPass" }
+{ r: "identities", clause: "unique (gid) in Google" }
+{ r: "identities", clause: "unique (sub) in Apple" }
+{ r: "users", clause: "key id" }
 
 query rowsort
   from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
 ----
-{ field: "id", r: "identities", text: "generate uuidv7" }
-{ field: "id", r: "users", text: "generate sequence" }
+{ r: "identities", field: "id", text: "generate uuidv7" }
+{ r: "users", field: "id", text: "generate sequence" }
 
 query rowsort
   from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
 ----
-{ c: "Apple", set: "OAuth" }
-{ c: "Google", set: "OAuth" }
+{ set: "OAuth", c: "Apple" }
+{ set: "OAuth", c: "Google" }
 
 query rowsort
   from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
 ----
-{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+{ name: "display_name", signature: "(i: Identity) -> Text", body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub" }
 
 query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
@@ -71,16 +71,16 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
-{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
-{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
-{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
+{ t: "Identity", at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ t: "Identity", at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ t: "Identity", at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+{ t: "User", at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "Identity", type: "Key identities" }
-{ at: 2, name: "user", t: "Identity", type: "Key users" }
+{ t: "Identity", at: 1, name: "id", type: "Key identities" }
+{ t: "Identity", at: 2, name: "user", type: "Key users" }
 
 query rowsort
   from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
@@ -91,29 +91,29 @@ query rowsort
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "index (user)", r: "identities" }
-{ clause: "key id", r: "identities" }
-{ clause: "key id", r: "users" }
-{ clause: "unique (email) in EmailPass", r: "identities" }
-{ clause: "unique (gid) in Google", r: "identities" }
-{ clause: "unique (sub) in Apple", r: "identities" }
+{ r: "identities", clause: "index (user)" }
+{ r: "identities", clause: "key id" }
+{ r: "identities", clause: "unique (email) in EmailPass" }
+{ r: "identities", clause: "unique (gid) in Google" }
+{ r: "identities", clause: "unique (sub) in Apple" }
+{ r: "users", clause: "key id" }
 
 query rowsort
   from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
 ----
-{ field: "id", r: "identities", text: "generate uuidv7" }
-{ field: "id", r: "users", text: "generate sequence" }
+{ r: "identities", field: "id", text: "generate uuidv7" }
+{ r: "users", field: "id", text: "generate sequence" }
 
 query rowsort
   from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
 ----
-{ c: "Apple", set: "OAuth" }
-{ c: "Google", set: "OAuth" }
+{ set: "OAuth", c: "Apple" }
+{ set: "OAuth", c: "Google" }
 
 query rowsort
   from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
 ----
-{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+{ name: "display_name", signature: "(i: Identity) -> Text", body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub" }
 
 query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
@@ -139,16 +139,16 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
-{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
-{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
-{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
+{ t: "Identity", at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ t: "Identity", at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ t: "Identity", at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+{ t: "User", at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", t: "Identity", type: "Key identities" }
-{ at: 2, name: "user", t: "Identity", type: "Key users" }
+{ t: "Identity", at: 1, name: "id", type: "Key identities" }
+{ t: "Identity", at: 2, name: "user", type: "Key users" }
 
 query rowsort
   from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
@@ -159,29 +159,29 @@ query rowsort
 query rowsort
   from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
 ----
-{ clause: "index (user)", r: "identities" }
-{ clause: "key id", r: "identities" }
-{ clause: "key id", r: "users" }
-{ clause: "unique (email) in EmailPass", r: "identities" }
-{ clause: "unique (gid) in Google", r: "identities" }
-{ clause: "unique (sub) in Apple", r: "identities" }
+{ r: "identities", clause: "index (user)" }
+{ r: "identities", clause: "key id" }
+{ r: "identities", clause: "unique (email) in EmailPass" }
+{ r: "identities", clause: "unique (gid) in Google" }
+{ r: "identities", clause: "unique (sub) in Apple" }
+{ r: "users", clause: "key id" }
 
 query rowsort
   from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
 ----
-{ field: "id", r: "identities", text: "generate uuidv7" }
-{ field: "id", r: "users", text: "generate sequence" }
+{ r: "identities", field: "id", text: "generate uuidv7" }
+{ r: "users", field: "id", text: "generate sequence" }
 
 query rowsort
   from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
 ----
-{ c: "Apple", set: "OAuth" }
-{ c: "Google", set: "OAuth" }
+{ set: "OAuth", c: "Apple" }
+{ set: "OAuth", c: "Google" }
 
 query rowsort
   from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
 ----
-{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+{ name: "display_name", signature: "(i: Identity) -> Text", body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub" }
 
 query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text

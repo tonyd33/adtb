@@ -101,9 +101,9 @@ of page 3 become paths:
 ```console
 $ adtb shelter.db
 adtb> from a in adoptions select { pet: a.pet.name, adopter: a.adopter.name, age: a.pet.age } order by a.pet.name
-{ adopter: "Bo", age: 1, pet: "bun" }
-{ adopter: "Ann", age: 5, pet: "rex" }
-{ adopter: "Ann", age: 3, pet: "tom" }
+{ pet: "bun", adopter: "Bo", age: 1 }
+{ pet: "rex", adopter: "Ann", age: 5 }
+{ pet: "tom", adopter: "Ann", age: 3 }
 adtb> from d in adopters select { name: d.name, pets: from a in d.<adoptions.adopter select a.pet.name } order by d.name
 { name: "Ann", pets: ["rex", "tom"] }
 { name: "Bo", pets: ["bun"] }
@@ -130,9 +130,9 @@ expected Key pets.Dog, found Key pets
 adtb> insert walks from (from d in pets.Dog where d.name == "rex" select { dog: key d, walker: adopters.key("bo@example.com"), minutes: 30 })
 adtb> insert walks from (from d in pets.Dog select { dog: key d, walker: adopters.key("ann@example.com"), minutes: 20 })
 adtb> from w in walks select { dog: w.dog.name, breed: w.dog.breed, walker: w.walker.name, minutes: w.minutes } order by (w.dog.name, w.walker.name)
-{ breed: "pug", dog: "fido", minutes: 20, walker: "Ann" }
-{ breed: "collie", dog: "rex", minutes: 20, walker: "Ann" }
-{ breed: "collie", dog: "rex", minutes: 30, walker: "Bo" }
+{ dog: "fido", breed: "pug", walker: "Ann", minutes: 20 }
+{ dog: "rex", breed: "collie", walker: "Ann", minutes: 20 }
+{ dog: "rex", breed: "collie", walker: "Bo", minutes: 30 }
 adtb> from d in pets.Dog select { dog: d.name, minutes: sum(w.minutes for w in d.<walks.dog) } order by d.name
 { dog: "fido", minutes: 20 }
 { dog: "rex", minutes: 50 }

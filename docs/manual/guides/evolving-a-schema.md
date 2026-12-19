@@ -126,9 +126,9 @@ enable contacts.Partner
 $ adtb --schema crm.adt --schema plan.adt --schema channel.adt --schema partner.adt --schema enable.adt crm.db
 adtb> insert contacts.Partner { email: "cy@example.com", name: "cy", company: "acme" }
 adtb> from c in contacts select { name: c.name, kind: kind(c) } order by c.name
-{ kind: "lead", name: "ann" }
-{ kind: "customer", name: "bo" }
-{ kind: "partner", name: "cy" }
+{ name: "ann", kind: "lead" }
+{ name: "bo", kind: "customer" }
+{ name: "cy", kind: "partner" }
 adtb> \q
 ```
 
@@ -152,9 +152,9 @@ move field Contact.Lead.channel to Contact fill match
 
 ```console
 $ adtb --schema crm.adt --schema plan.adt --schema channel.adt --schema partner.adt --schema enable.adt --schema header.adt crm.db -c 'from c in contacts select { name: c.name, channel: c.channel } order by c.name'
-{ channel: "web", name: "ann" }
-{ channel: "unknown", name: "bo" }
-{ channel: "unknown", name: "cy" }
+{ name: "ann", channel: "web" }
+{ name: "bo", channel: "unknown" }
+{ name: "cy", channel: "unknown" }
 ```
 
 A header field is read on the whole relation, without a `match`.
@@ -213,8 +213,8 @@ redefine fn kind (c: Contact) -> Text = match c
 ```console
 $ adtb crm.db -c 'delete c in contacts.Partner'
 $ adtb --schema crm.adt --schema plan.adt --schema channel.adt --schema partner.adt --schema enable.adt --schema header.adt --schema revert.adt --schema deprecate.adt --schema remove.adt crm.db -c 'from c in contacts select { name: c.name, kind: kind(c) } order by c.name'
-{ kind: "lead", name: "ann" }
-{ kind: "customer", name: "bo" }
+{ name: "ann", kind: "lead" }
+{ name: "bo", kind: "customer" }
 ```
 
 Instead of deleting the rows you can keep them by moving them to

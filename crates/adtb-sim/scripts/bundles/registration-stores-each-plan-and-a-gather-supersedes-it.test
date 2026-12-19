@@ -10,8 +10,8 @@ reopen
 query
   from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
 ----
-{ current: True, id: plans.key(1), query: "names" }
-{ current: True, id: plans.key(2), query: "add" }
+{ id: plans.key(1), query: "names", current: True }
+{ id: plans.key(2), query: "add", current: True }
 
 run
   insert users { name: "ann", tier: Free }
@@ -23,9 +23,9 @@ register web-1.0 pins 1 edition "2026-10" use tiered
 query
   from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
 ----
-{ current: True, id: plans.key(1), query: "names" }
-{ current: True, id: plans.key(2), query: "add" }
-{ current: True, id: plans.key(3), query: "tiered" }
+{ id: plans.key(1), query: "names", current: True }
+{ id: plans.key(2), query: "add", current: True }
+{ id: plans.key(3), query: "tiered", current: True }
 
 probe plan
   explain web-1.0::tiered(Paid)
@@ -59,13 +59,13 @@ run
 query
   from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
 ----
-{ current: False, id: plans.key(1), query: "names" }
-{ current: False, id: plans.key(3), query: "tiered" }
-{ current: False, id: plans.key(4), query: "names" }
-{ current: False, id: plans.key(5), query: "tiered" }
-{ current: True, id: plans.key(2), query: "add" }
-{ current: True, id: plans.key(6), query: "names" }
-{ current: True, id: plans.key(7), query: "tiered" }
+{ id: plans.key(1), query: "names", current: False }
+{ id: plans.key(3), query: "tiered", current: False }
+{ id: plans.key(4), query: "names", current: False }
+{ id: plans.key(5), query: "tiered", current: False }
+{ id: plans.key(2), query: "add", current: True }
+{ id: plans.key(6), query: "names", current: True }
+{ id: plans.key(7), query: "tiered", current: True }
 
 probe plan
   explain web-1.0::tiered(Paid)

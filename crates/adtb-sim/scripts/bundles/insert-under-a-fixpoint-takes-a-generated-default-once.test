@@ -27,4 +27,4 @@ call web-1.0 1 committed
 query
   from e in evs select { id: e.id, generated: e.at < e.made }
 ----
-{ generated: True, id: 1 }
+{ id: 1, generated: True }

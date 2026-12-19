@@ -18,9 +18,9 @@ users.key(3)
 query rowsort
   from i in identities select { user: i.user, oauth: match i | EmailPass _ -> false | Google _ -> true | Apple _ -> true }
 ----
-{ oauth: False, user: users.key(1) }
-{ oauth: True, user: users.key(1) }
-{ oauth: True, user: users.key(2) }
+{ user: users.key(1), oauth: False }
+{ user: users.key(1), oauth: True }
+{ user: users.key(2), oauth: True }
 # A query's result need not be a set.
 query
   count(u for u in users)

@@ -272,11 +272,6 @@ impl FunctionDef {
     pub fn indexes(&self) -> &[IndexDef] {
         &self.indexes
     }
-
-    /// Returns the type each parameter's declaration writes, in order.
-    pub fn written(&self) -> &[ast::Type] {
-        &self.written
-    }
 }
 
 impl Builder<'_> {

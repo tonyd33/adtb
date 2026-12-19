@@ -17,9 +17,9 @@ query rowsort
   select { ctor: c.name, rows: h.live_rows, quarantined: h.quarantined,
            failures: h.serialization_failures }
 ----
-{ ctor: "Apple", failures: 0, quarantined: False, rows: 1 }
-{ ctor: "EmailPass", failures: 0, quarantined: False, rows: 0 }
-{ ctor: "Google", failures: 0, quarantined: False, rows: 3 }
+{ ctor: "Apple", rows: 1, quarantined: False, failures: 0 }
+{ ctor: "EmailPass", rows: 0, quarantined: False, failures: 0 }
+{ ctor: "Google", rows: 3, quarantined: False, failures: 0 }
 
 query rowsort
   from s in sys::field_stats, r in catalog::relations, c in catalog::constructors,
@@ -37,16 +37,16 @@ query rowsort
   where s.relation == key r and s.ctor == key c and s.field == key f and r.name == "identities"
   select { ctor: c.name, field: f.name, distinct: s.distinct, sampled: s.sampled }
 ----
-{ ctor: "Apple", distinct: 1.0, field: "id", sampled: 1 }
-{ ctor: "Apple", distinct: 1.0, field: "sub", sampled: 1 }
-{ ctor: "Apple", distinct: 1.0, field: "user", sampled: 1 }
-{ ctor: "EmailPass", distinct: 0.0, field: "email", sampled: 0 }
-{ ctor: "EmailPass", distinct: 0.0, field: "hash", sampled: 0 }
-{ ctor: "EmailPass", distinct: 0.0, field: "id", sampled: 0 }
-{ ctor: "EmailPass", distinct: 0.0, field: "user", sampled: 0 }
-{ ctor: "Google", distinct: 3.0, field: "gid", sampled: 3 }
-{ ctor: "Google", distinct: 3.0, field: "id", sampled: 3 }
-{ ctor: "Google", distinct: 3.0, field: "user", sampled: 3 }
+{ ctor: "Apple", field: "id", distinct: 1.0, sampled: 1 }
+{ ctor: "Apple", field: "sub", distinct: 1.0, sampled: 1 }
+{ ctor: "Apple", field: "user", distinct: 1.0, sampled: 1 }
+{ ctor: "EmailPass", field: "email", distinct: 0.0, sampled: 0 }
+{ ctor: "EmailPass", field: "hash", distinct: 0.0, sampled: 0 }
+{ ctor: "EmailPass", field: "id", distinct: 0.0, sampled: 0 }
+{ ctor: "EmailPass", field: "user", distinct: 0.0, sampled: 0 }
+{ ctor: "Google", field: "gid", distinct: 3.0, sampled: 3 }
+{ ctor: "Google", field: "id", distinct: 3.0, sampled: 3 }
+{ ctor: "Google", field: "user", distinct: 3.0, sampled: 3 }
 
 query rowsort
   from v in sys::field_values, r in catalog::relations, c in catalog::constructors,
@@ -55,10 +55,10 @@ query rowsort
     and f.name == "user"
   select { ctor: c.name, value: v.value, frequency: v.frequency }
 ----
-{ ctor: "Apple", frequency: 1.0, value: "users.key(1)" }
-{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(1)" }
-{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(2)" }
-{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(3)" }
+{ ctor: "Apple", value: "users.key(1)", frequency: 1.0 }
+{ ctor: "Google", value: "users.key(1)", frequency: 0.3333333333333333 }
+{ ctor: "Google", value: "users.key(2)", frequency: 0.3333333333333333 }
+{ ctor: "Google", value: "users.key(3)", frequency: 0.3333333333333333 }
 
 run
   delete i in identities.Google where i.user == users.key(3)
@@ -69,9 +69,9 @@ query rowsort
   select { ctor: c.name, rows: h.live_rows, quarantined: h.quarantined,
            failures: h.serialization_failures }
 ----
-{ ctor: "Apple", failures: 0, quarantined: False, rows: 1 }
-{ ctor: "EmailPass", failures: 0, quarantined: False, rows: 0 }
-{ ctor: "Google", failures: 0, quarantined: False, rows: 2 }
+{ ctor: "Apple", rows: 1, quarantined: False, failures: 0 }
+{ ctor: "EmailPass", rows: 0, quarantined: False, failures: 0 }
+{ ctor: "Google", rows: 2, quarantined: False, failures: 0 }
 
 begin u id U
 

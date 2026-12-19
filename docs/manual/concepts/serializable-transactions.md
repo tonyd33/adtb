@@ -66,7 +66,7 @@ adtb> transact
   ...   let ann = count(a for a in accounts where a.balance == 100)
   ...   return { before: before, ann_still_100: ann }
   ...
-{ ann_still_100: 1, before: 100 }
+{ before: 100, ann_still_100: 1 }
 adtb> from a in accounts select a order by a.name
 Account { name: "ann", balance: 70 }
 Account { name: "bo", balance: 30 }

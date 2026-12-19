@@ -34,7 +34,7 @@ relation items : Item key sku
 $ adtb --create --schema shop.adt shop.db
 adtb> insert items.Listed { sku: "mug", price: 8 }
 adtb> from m in catalog::migrations select { version: value(m.version), text: m.text }
-{ text: "module shop\nadd module shop\nadd type Item { sku: Text, price: I64 } = Listed | Retired { why: Text }\nadd relation items : Item key sku\n", version: 1 }
+{ version: 1, text: "module shop\nadd module shop\nadd type Item { sku: Text, price: I64 } = Listed | Retired { why: Text }\nadd relation items : Item key sku\n" }
 adtb> \q
 ```
 

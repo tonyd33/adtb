@@ -15,7 +15,7 @@ run
 query
   from t in teams select { name: t.name, lead: t.lead }
 ----
-{ lead: members.key(9), name: "core" }
+{ name: "core", lead: members.key(9) }
 error Violated
   delete m in members
 run

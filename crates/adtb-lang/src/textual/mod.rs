@@ -9,7 +9,7 @@ mod read;
 
 pub use crate::schema::{key_field_ty, key_names};
 pub use document::{Document, Header, print_document, read_document};
-pub use form::{Ctor, Form, KeyForm};
+pub use form::{Ctor, Form, KeyForm, Named};
 pub use print::{PrintError, print, to_text};
 pub use read::{ParseError, parse, parse_uuid};
 

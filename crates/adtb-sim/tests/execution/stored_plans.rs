@@ -318,7 +318,7 @@ impl Walk<'_> {
             self.db(),
             &format!(
                 "from p in catalog::plans where p.query.name == \"{query}\" \
-                 select {{ id: p.id, document: p.document }}"
+                 select {{ document: p.document, id: p.id }}"
             ),
         );
         let named = format!(r#"\"replanned\": \"{why}\""#);
@@ -341,7 +341,7 @@ fn current(db: &Database<SimRuntime>, query: &str, seed: u64) -> (String, String
         db,
         &format!(
             "from p in catalog::plans where p.query.name == \"{query}\" and p.state == Current \
-             select {{ id: p.id, text: p.text, document: p.document }}"
+             select {{ document: p.document, id: p.id, text: p.text }}"
         ),
     );
     let [row] = &rows[..] else {
@@ -375,7 +375,7 @@ fn counted(db: &Database<SimRuntime>, query: &str) -> BTreeMap<u64, u64> {
         db,
         &format!(
             "from s in sys::query_stats where match s.query | Some q -> q.value.name == \"{query}\" \
-             | None -> false select {{ plan: s.plan, calls: s.calls }}"
+             | None -> false select {{ calls: s.calls, plan: s.plan }}"
         ),
     );
     let mut out = BTreeMap::new();

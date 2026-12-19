@@ -27,9 +27,9 @@ run
 query rowsort
   from w in ws select match w | A a -> { n: a.n, g: 0, h: 0 } | C c -> { n: c.n, g: c.g, h: c.h } | D d -> { n: d.n, g: d.g, h: d.h } | E e -> { n: e.n, g: e.g, h: 0 }
 ----
-{ g: 1, h: 0, n: 3 }
-{ g: 1, h: 2, n: 1 }
-{ g: 1, h: 2, n: 2 }
+{ n: 1, g: 1, h: 2 }
+{ n: 2, g: 1, h: 2 }
+{ n: 3, g: 1, h: 0 }
 
 query rowsort
   from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }
@@ -75,10 +75,10 @@ run
 query rowsort
   from w in ws select match w | A a -> { n: a.n, g: 0, h: 0 } | C c -> { n: c.n, g: c.g, h: c.h } | D d -> { n: d.n, g: d.g, h: d.h } | E e -> { n: e.n, g: e.g, h: 0 }
 ----
-{ g: 1, h: 0, n: 3 }
-{ g: 1, h: 2, n: 1 }
-{ g: 1, h: 2, n: 2 }
-{ g: 1, h: 2, n: 5 }
+{ n: 1, g: 1, h: 2 }
+{ n: 2, g: 1, h: 2 }
+{ n: 3, g: 1, h: 0 }
+{ n: 5, g: 1, h: 2 }
 
 query rowsort
   from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }

@@ -16,6 +16,6 @@ reopen
 query rowsort
   from r in catalog::registered where r.bundle.name == "web-1.0" select { name: r.name, ordinal: r.ordinal, kind: match r | Query _ -> "query" | Txn _ -> "txn" | ImportedFn _ -> "fn" }
 ----
-{ kind: "fn", name: "shown", ordinal: 1 }
-{ kind: "query", name: "names", ordinal: 2 }
-{ kind: "txn", name: "add", ordinal: 3 }
+{ name: "add", ordinal: 3, kind: "txn" }
+{ name: "names", ordinal: 2, kind: "query" }
+{ name: "shown", ordinal: 1, kind: "fn" }

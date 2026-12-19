@@ -737,7 +737,7 @@ fn a_key_of_a_relation_a_later_operator_adds_has_the_form_of_the_empty_record() 
     let o = s.ty(s.relation(relation(&s, "os")).elem_def);
     let u = &o.field_named(0, "u").unwrap().ty;
     assert_eq!(
-        crate::textual::Form::Record(Vec::new()),
+        crate::textual::Form::Record(crate::textual::Named::default()),
         crate::textual::Form::of(&s, u)
     );
 }

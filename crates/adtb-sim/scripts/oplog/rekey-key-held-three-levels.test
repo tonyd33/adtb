@@ -26,7 +26,7 @@ migrate
 query
   from s in ships select s.pick
 ----
-picks.key(line: 7, stock: stocks.key(price: prices.key("b0"), wh: "w0"))
+picks.key(stock: stocks.key(price: prices.key("b0"), wh: "w0"), line: 7)
 
 reopen
 
@@ -42,4 +42,4 @@ migrate
 query
   from s in ships select s.pick
 ----
-picks.key(line: 7, stock: stocks.key(price: prices.key("a0"), wh: "w0"))
+picks.key(stock: stocks.key(price: prices.key("a0"), wh: "w0"), line: 7)

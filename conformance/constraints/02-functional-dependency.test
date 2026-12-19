@@ -29,5 +29,5 @@ run
 query
   from p in places.US select { zip: p.zip, state: p.state }
 ----
-{ state: "MA", zip: "02139" }
-{ state: "NJ", zip: "10001" }
+{ zip: "02139", state: "MA" }
+{ zip: "10001", state: "NJ" }

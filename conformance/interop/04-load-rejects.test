@@ -19,8 +19,8 @@ query rowsort
 query rowsort
   from j in out_rejects select { line: j.line, source: j.source, raw: j.raw }
 ----
-{ line: 2, raw: "x,bo", source: "data/scan/rejects.csv" }
-{ line: 3, raw: "3,", source: "data/scan/rejects.csv" }
+{ line: 2, source: "data/scan/rejects.csv", raw: "x,bo" }
+{ line: 3, source: "data/scan/rejects.csv", raw: "3," }
 query
   from j in out_rejects where j.line == 3 select j.reason
 ----
@@ -42,7 +42,7 @@ run
 query
   from j in out_rejects select { line: j.line, source: j.source, raw: j.raw }
 ----
-{ line: 1, raw: "x,cy", source: "data/scan/glob-bad/b.csv" }
+{ line: 1, source: "data/scan/glob-bad/b.csv", raw: "x,cy" }
 # Each load with rejects has a load of its own.
 run
   insert outs from (from r in read_csv("data/scan/one-bad.csv", Small) select r)
@@ -81,4 +81,4 @@ query
 query
   from j in out_rejects select { line: j.line, source: j.source, reason: j.reason }
 ----
-{ line: 2, reason: "no name", source: "stage" }
+{ line: 2, source: "stage", reason: "no name" }

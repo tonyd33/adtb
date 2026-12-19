@@ -15,10 +15,10 @@ migrate
 query rowsort
   from f in catalog::functions.Language where f.module == "auth" select { name: f.name, body: f.body }
 ----
-{ body: "from g in identities.Google select g.subject", name: "gids" }
-{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.subject\n  | Apple a     -> a.sub", name: "display_name" }
-{ body: "match i | Google { subject: gid } -> gid | EmailPass e -> e.email | Apple a -> a.sub", name: "pun" }
-{ body: "Google { id: identities.key(uuid(\"x\")), user: u, subject: \"g\" }", name: "make" }
+{ name: "display_name", body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.subject\n  | Apple a     -> a.sub" }
+{ name: "gids", body: "from g in identities.Google select g.subject" }
+{ name: "make", body: "Google { id: identities.key(uuid(\"x\")), user: u, subject: \"g\" }" }
+{ name: "pun", body: "match i | Google { subject: gid } -> gid | EmailPass e -> e.email | Apple a -> a.sub" }
 
 query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause

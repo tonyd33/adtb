@@ -49,7 +49,7 @@ True
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, target: g.target, grantee: g.grantee, grantor: g.grantor, grant_option: g.grant_option, dormant: g.dormant }
 ----
-{ dormant: False, grant_option: True, grantee: "web", grantor: "owner", kind: Log, privilege: "retag", target: Some { value: "shop::payments.Card -> shop::payments.Invoice" } }
+{ kind: Log, privilege: "retag", target: Some { value: "shop::payments.Card -> shop::payments.Invoice" }, grantee: "web", grantor: "owner", grant_option: True, dormant: False }
 
 run
   dump to "d"
@@ -80,4 +80,4 @@ True
 query rowsort
   from g in catalog::grants select { kind: g.kind, privilege: g.privilege, target: g.target, grantee: g.grantee, grantor: g.grantor, grant_option: g.grant_option, dormant: g.dormant }
 ----
-{ dormant: False, grant_option: True, grantee: "web", grantor: "owner", kind: Log, privilege: "retag", target: Some { value: "shop::payments.Card -> shop::payments.Invoice" } }
+{ kind: Log, privilege: "retag", target: Some { value: "shop::payments.Card -> shop::payments.Invoice" }, grantee: "web", grantor: "owner", grant_option: True, dormant: False }

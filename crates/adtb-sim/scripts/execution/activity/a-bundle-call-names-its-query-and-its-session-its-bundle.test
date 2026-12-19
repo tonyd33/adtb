@@ -25,16 +25,16 @@ observe t batch
 query
   from c in sys::calls, r in catalog::registered where c.query == Some { value: key r } select { id: c.id, session: c.session, query: r.name, ordinal: r.ordinal }
 ----
-{ id: calls.key(1), ordinal: 1, query: "all", session: sessions.key(3) }
+{ id: calls.key(1), session: sessions.key(3), query: "all", ordinal: 1 }
 
 query
   from s in sys::sessions, b in catalog::bundles where s.bundle == Some { value: key b } select { id: s.id, bundle: b.name }
 ----
-{ bundle: "shop-1.0", id: sessions.key(3) }
+{ id: sessions.key(3), bundle: "shop-1.0" }
 
 query
   from s in sys::sessions where s.id == sys::sessions.key(2) select { principal: s.principal, bundle: s.bundle, state: (match s.state | Idle -> "idle" | Busy -> "busy" | InTransaction t -> "in a transaction") }
 ----
-{ bundle: None, principal: "owner", state: "in a transaction" }
+{ principal: "owner", bundle: None, state: "in a transaction" }
 
 cancel t drop

@@ -180,17 +180,17 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, type: t.name, dropped: t.dropped }
 ----
-{ dropped: None, migration: migrations.key(1), ordinal: 11, type: "Principal" }
-{ dropped: None, migration: migrations.key(1), ordinal: 2, type: "Person" }
-{ dropped: None, migration: migrations.key(1), ordinal: 4, type: "Identity" }
-{ dropped: None, migration: migrations.key(12), ordinal: 1, type: "Provider" }
-{ dropped: None, migration: migrations.key(15), ordinal: 1, type: "Person" }
-{ dropped: None, migration: migrations.key(16), ordinal: 2, type: "User" }
-{ dropped: None, migration: migrations.key(16), ordinal: 4, type: "Device" }
-{ dropped: None, migration: migrations.key(17), ordinal: 2, type: "Owner" }
-{ dropped: None, migration: migrations.key(17), ordinal: 4, type: "Device" }
-{ dropped: Some { value: migrations.key(14) }, migration: migrations.key(13), ordinal: 1, type: "Label" }
-{ dropped: Some { value: migrations.key(14) }, migration: migrations.key(14), ordinal: 2, type: "Label" }
+{ migration: migrations.key(1), ordinal: 11, type: "Principal", dropped: None }
+{ migration: migrations.key(1), ordinal: 2, type: "Person", dropped: None }
+{ migration: migrations.key(1), ordinal: 4, type: "Identity", dropped: None }
+{ migration: migrations.key(12), ordinal: 1, type: "Provider", dropped: None }
+{ migration: migrations.key(13), ordinal: 1, type: "Label", dropped: Some { value: migrations.key(14) } }
+{ migration: migrations.key(14), ordinal: 2, type: "Label", dropped: Some { value: migrations.key(14) } }
+{ migration: migrations.key(15), ordinal: 1, type: "Person", dropped: None }
+{ migration: migrations.key(16), ordinal: 2, type: "User", dropped: None }
+{ migration: migrations.key(16), ordinal: 4, type: "Device", dropped: None }
+{ migration: migrations.key(17), ordinal: 2, type: "Owner", dropped: None }
+{ migration: migrations.key(17), ordinal: 4, type: "Device", dropped: None }
 
 query rowsort
   from o in catalog::migration_ops, f in catalog::fields
@@ -201,12 +201,12 @@ query rowsort
       | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, field: f.name }
 ----
-{ field: "handle", migration: migrations.key(4), ordinal: 1 }
-{ field: "handle", migration: migrations.key(4), ordinal: 2 }
-{ field: "label", migration: migrations.key(17), ordinal: 6 }
-{ field: "mentor", migration: migrations.key(6), ordinal: 1 }
-{ field: "note", migration: migrations.key(8), ordinal: 1 }
-{ field: "user", migration: migrations.key(5), ordinal: 1 }
+{ migration: migrations.key(17), ordinal: 6, field: "label" }
+{ migration: migrations.key(4), ordinal: 1, field: "handle" }
+{ migration: migrations.key(4), ordinal: 2, field: "handle" }
+{ migration: migrations.key(5), ordinal: 1, field: "user" }
+{ migration: migrations.key(6), ordinal: 1, field: "mentor" }
+{ migration: migrations.key(8), ordinal: 1, field: "note" }
 
 query rowsort
   from k in catalog::migration_clauses, f in catalog::fields
@@ -216,33 +216,33 @@ query rowsort
       | _ -> false)
     select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, field: f.name }
 ----
-{ clause: 1, field: "note", migration: migrations.key(10), ordinal: 1 }
-{ clause: 1, field: "user", migration: migrations.key(2), ordinal: 1 }
-{ clause: 2, field: "user", migration: migrations.key(2), ordinal: 1 }
+{ migration: migrations.key(10), ordinal: 1, clause: 1, field: "note" }
+{ migration: migrations.key(2), ordinal: 1, clause: 1, field: "user" }
+{ migration: migrations.key(2), ordinal: 1, clause: 2, field: "user" }
 
 query rowsort
   from k in catalog::migration_clauses, c in catalog::constructors
     where (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
     select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, member: c.name }
 ----
-{ clause: 1, member: "EmailPass", migration: migrations.key(3), ordinal: 1 }
-{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 6 }
-{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 7 }
-{ clause: 1, member: "Google", migration: migrations.key(12), ordinal: 2 }
-{ clause: 2, member: "Apple", migration: migrations.key(1), ordinal: 6 }
-{ clause: 2, member: "Apple", migration: migrations.key(12), ordinal: 2 }
+{ migration: migrations.key(1), ordinal: 6, clause: 1, member: "Google" }
+{ migration: migrations.key(1), ordinal: 6, clause: 2, member: "Apple" }
+{ migration: migrations.key(1), ordinal: 7, clause: 1, member: "Google" }
+{ migration: migrations.key(12), ordinal: 2, clause: 1, member: "Google" }
+{ migration: migrations.key(12), ordinal: 2, clause: 2, member: "Apple" }
+{ migration: migrations.key(3), ordinal: 1, clause: 1, member: "EmailPass" }
 
 query rowsort
   from k in catalog::migration_clauses, f in catalog::functions
     where (match k.body | Arm b -> (match b.target | OfFn t -> catalog::functions.key(t.function) == f.id | _ -> false) | _ -> false)
     select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, function: f.name, dropped: f.dropped }
 ----
-{ clause: 1, dropped: Some { value: migrations.key(15) }, function: "display_name", migration: migrations.key(7), ordinal: 1 }
-{ clause: 3, dropped: Some { value: migrations.key(15) }, function: "display_name", migration: migrations.key(12), ordinal: 2 }
+{ migration: migrations.key(12), ordinal: 2, clause: 3, function: "display_name", dropped: Some { value: migrations.key(15) } }
+{ migration: migrations.key(7), ordinal: 1, clause: 1, function: "display_name", dropped: Some { value: migrations.key(15) } }
 
 query rowsort
   from o in catalog::migration_ops, f in catalog::functions
     where (match o.op | DropFn a -> catalog::functions.key(a.function) == f.id | _ -> false)
     select { migration: o.migration, ordinal: o.ordinal, function: f.name }
 ----
-{ function: "display_name", migration: migrations.key(15), ordinal: 3 }
+{ migration: migrations.key(15), ordinal: 3, function: "display_name" }

@@ -16,10 +16,10 @@ as bob grant error Denied { detail: "role `bob` lacks `schema`" }
 query
   from g in catalog::grants where g.grantee == "ann" select { privilege: g.privilege, target: g.target, option: g.grant_option }
 ----
-{ option: True, privilege: "insert", target: Some { value: "shop::customers" } }
-{ option: True, privilege: "read", target: Some { value: "shop::counters frozen (id, value)" } }
-{ option: True, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
-{ option: True, privilege: "update", target: Some { value: "shop::counters frozen (id, value)" } }
+{ privilege: "insert", target: Some { value: "shop::customers" }, option: True }
+{ privilege: "read", target: Some { value: "shop::counters frozen (id, value)" }, option: True }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name)" }, option: True }
+{ privilege: "update", target: Some { value: "shop::counters frozen (id, value)" }, option: True }
 
 grant
   grant schema to bob
@@ -30,11 +30,11 @@ as bob grant
 query
   from g in catalog::grants where g.grantee == "ann" select { privilege: g.privilege, target: g.target, option: g.grant_option }
 ----
-{ option: True, privilege: "insert", target: Some { value: "shop::customers" } }
-{ option: True, privilege: "read", target: Some { value: "catalog::constructors frozen (id, sum, name, position, dropped)" } }
-{ option: True, privilege: "read", target: Some { value: "shop::counters frozen (id, value)" } }
-{ option: True, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
-{ option: True, privilege: "update", target: Some { value: "shop::counters frozen (id, value)" } }
+{ privilege: "insert", target: Some { value: "shop::customers" }, option: True }
+{ privilege: "read", target: Some { value: "catalog::constructors frozen (id, sum, name, position, dropped)" }, option: True }
+{ privilege: "read", target: Some { value: "shop::counters frozen (id, value)" }, option: True }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name)" }, option: True }
+{ privilege: "update", target: Some { value: "shop::counters frozen (id, value)" }, option: True }
 
 as bob grant error Invalid { detail: "module `catalog` declares no `nosuch`" }
   grant read catalog::nosuch to ann

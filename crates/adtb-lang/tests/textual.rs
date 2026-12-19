@@ -364,7 +364,7 @@ fn every_value_form_prints_in_its_literal_syntax() {
                 text("red"),
                 Tree::Key(Box::new(int(1))),
             ]))),
-            r#"members.key(team: "red", user: users.key(1))"#,
+            r#"members.key(user: users.key(1), team: "red")"#,
         ),
         (
             "Key logins",

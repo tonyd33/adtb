@@ -158,8 +158,8 @@ adtb> from k in kennels where key k == kennels.key(building: "A", number: 2) sel
 adtb> insert donations { donor: "Ann", amount: 25.00 }
 adtb> insert donations { donor: "Bo", amount: 10 }
 adtb> from d in donations select { donor: d.donor, amount: d.amount } order by d.donor
-{ amount: 25.00, donor: "Ann" }
-{ amount: 10.00, donor: "Bo" }
+{ donor: "Ann", amount: 25.00 }
+{ donor: "Bo", amount: 10.00 }
 adtb> insert donations { donor: "Cy", amount: 2.505 }
 a literal with 3 fractional digits does not check against Decimal 2
 adtb> \q

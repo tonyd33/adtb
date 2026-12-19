@@ -38,12 +38,12 @@ migrate
 query rowsort
   from f in catalog::fields.Payload where f.ctor.sum.name == "Identity" and f.dropped == None select { c: f.ctor.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, c: "Apple", name: "sub", type: "Text" }
-{ at: 1, c: "EmailPass", name: "email", type: "Text" }
-{ at: 1, c: "Google", name: "gid", type: "Text" }
-{ at: 2, c: "EmailPass", name: "hash", type: "Bytes" }
-{ at: 2, c: "Google", name: "verified", type: "Bool" }
-{ at: 3, c: "EmailPass", name: "verified", type: "Bool" }
+{ c: "Apple", at: 1, name: "sub", type: "Text" }
+{ c: "EmailPass", at: 1, name: "email", type: "Text" }
+{ c: "EmailPass", at: 2, name: "hash", type: "Bytes" }
+{ c: "EmailPass", at: 3, name: "verified", type: "Bool" }
+{ c: "Google", at: 1, name: "gid", type: "Text" }
+{ c: "Google", at: 2, name: "verified", type: "Bool" }
 
 migrate
   module auth

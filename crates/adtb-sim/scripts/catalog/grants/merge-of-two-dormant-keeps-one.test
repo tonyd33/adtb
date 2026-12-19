@@ -33,8 +33,8 @@ reopen
 query rowsort
   from g in catalog::grants where g.grantee == "ghost" select { privilege: g.privilege, target: g.target, grant_option: g.grant_option, dormant: g.dormant, first: exists c in customers where c.name == "first " ++ print(value(key g)) }
 ----
-{ dormant: True, first: False, grant_option: False, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
-{ dormant: True, first: False, grant_option: False, privilege: "read", target: Some { value: "shop::customers frozen (id, name, email)" } }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name)" }, grant_option: False, dormant: True, first: False }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name, email)" }, grant_option: False, dormant: True, first: False }
 
 # The id of the grant of ghost on its first target, as a customer's name.
 run
@@ -47,5 +47,5 @@ migrate
 query rowsort
   from g in catalog::grants where g.grantee == "ghost" select { privilege: g.privilege, target: g.target, grant_option: g.grant_option, dormant: g.dormant, first: exists c in customers where c.name == "first " ++ print(value(key g)) }
 ----
-{ dormant: True, first: True, grant_option: False, privilege: "read", target: Some { value: "shop::customers frozen (id, name)" } }
+{ privilege: "read", target: Some { value: "shop::customers frozen (id, name)" }, grant_option: False, dormant: True, first: True }
 

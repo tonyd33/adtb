@@ -21,9 +21,9 @@ query rowsort
 query rowsort
   from f in follows select { s: f.src.name, d: f.dst.name }
 ----
-{ d: "bo", s: "ann" }
-{ d: "bo", s: "cy" }
-{ d: "cy", s: "bo" }
+{ s: "ann", d: "bo" }
+{ s: "bo", d: "cy" }
+{ s: "cy", d: "bo" }
 query rowsort
   from r in resets select r.identity.user.name
 ----

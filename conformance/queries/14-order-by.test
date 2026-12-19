@@ -44,15 +44,15 @@ User { id: users.key(2), name: "ann", age: 20 }
 query
   from u in users select { name: u.name, age: u.age } order by (u.age desc, u.name)
 ----
-{ age: 30, name: "bo" }
-{ age: 30, name: "cy" }
-{ age: 20, name: "ann" }
+{ name: "bo", age: 30 }
+{ name: "cy", age: 30 }
+{ name: "ann", age: 20 }
 query
   from u in users select { name: u.name, age: u.age } order by (u.age, u.name desc)
 ----
-{ age: 20, name: "ann" }
-{ age: 30, name: "cy" }
-{ age: 30, name: "bo" }
+{ name: "ann", age: 20 }
+{ name: "cy", age: 30 }
+{ name: "bo", age: 30 }
 # An expression of the selected value.
 query
   from u in users select u.age order by 0 - u.age
@@ -63,9 +63,9 @@ query
 query
   from u in users select { n: u.name, a: u.age } order by u.name
 ----
-{ a: 20, n: "ann" }
-{ a: 30, n: "bo" }
-{ a: 30, n: "cy" }
+{ n: "ann", a: 20 }
+{ n: "bo", a: 30 }
+{ n: "cy", a: 30 }
 # Elements equal on every key come in an unspecified order among themselves.
 query rowsort
   from u in users select u order by u.age

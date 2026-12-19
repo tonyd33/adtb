@@ -25,7 +25,7 @@ advance 2s
 query
   from a in sys::archive select { d: a.destination, a: a.archived, f: a.failure, whole: a.lag >= 49152 }
 ----
-{ a: None, d: "store", f: Some { value: "`store/1c353521b95127ee22142ec21ced59d0`: the device is full" }, whole: True }
+{ d: "store", a: None, f: Some { value: "`store/1c353521b95127ee22142ec21ced59d0`: the device is full" }, whole: True }
 
 command
   verify
@@ -39,4 +39,4 @@ advance 2s
 query
   from a in sys::archive select { d: a.destination, a: a.archived, f: a.failure, incomplete: a.lag < 16384 }
 ----
-{ a: Some { value: Position { epoch: 1, lsn: 524288 } }, d: "store", f: None, incomplete: True }
+{ d: "store", a: Some { value: Position { epoch: 1, lsn: 524288 } }, f: None, incomplete: True }

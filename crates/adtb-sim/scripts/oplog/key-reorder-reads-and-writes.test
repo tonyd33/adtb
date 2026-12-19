@@ -31,7 +31,7 @@ Price { t: Paid, z: "b1", m: 1, w: "w1" }
 query rowsort
   from o in orders select { key: o.price, w: o.price.w, z: o.price.z }
 ----
-{ key: prices.key(m: 1, t: Paid, z: "b1"), w: "w1", z: "b1" }
+{ key: prices.key(t: Paid, z: "b1", m: 1), w: "w1", z: "b1" }
 
 run
   transact
@@ -47,8 +47,8 @@ run
 query rowsort
   from o in orders select { w: o.price.w, z: o.price.z, t: o.price.t }
 ----
-{ t: Free, w: "w3", z: "b3" }
-{ t: Paid, w: "w1x", z: "b1" }
+{ w: "w1x", z: "b1", t: Paid }
+{ w: "w3", z: "b3", t: Free }
 
 run
   transact
@@ -59,4 +59,4 @@ run
 query rowsort
   from n in notes select { t: n.line.t, b: n.line.b, w: n.line.o.price.w }
 ----
-{ b: "l1", t: Paid, w: "w3" }
+{ t: Paid, b: "l1", w: "w3" }

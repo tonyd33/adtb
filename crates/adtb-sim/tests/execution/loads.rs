@@ -268,7 +268,7 @@ fn a_load_across_a_rename_that_reorders_a_key_inserts_by_the_new_names_and_names
         assert_eq!(
             &RejectReason::KeyViolation {
                 relation: "shop::parts".into(),
-                key: "parts.key(m: 2, t: \"t2\", z: \"z2\")".into()
+                key: "parts.key(t: \"t2\", z: \"z2\", m: 2)".into()
             },
             reason(&err)
         );

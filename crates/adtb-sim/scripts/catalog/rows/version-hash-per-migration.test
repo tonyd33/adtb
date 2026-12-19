@@ -13,4 +13,4 @@ migrate
 query
   { rows: count(m for m in catalog::migrations), hashes: count(h for h in (from m in catalog::migrations select m.hash)) }
 ----
-{ hashes: 3, rows: 3 }
+{ rows: 3, hashes: 3 }

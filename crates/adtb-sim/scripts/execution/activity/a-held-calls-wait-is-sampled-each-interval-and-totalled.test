@@ -30,12 +30,12 @@ query
 query
   from w in sys::wait_samples select { call: w.call, session: w.session, query: w.query, on: w.on }
 ----
-{ call: calls.key(1), on: Internal { what: "capacity for its next batch" }, query: None, session: sessions.key(3) }
+{ call: calls.key(1), session: sessions.key(3), query: None, on: Internal { what: "capacity for its next batch" } }
 
 query
   from w in sys::wait_totals where w.fingerprint == None select { reason: w.reason, query: w.query, count: w.count, within_the_advance: w.time >= 3s and w.time < 4s }
 ----
-{ count: 3, query: None, reason: Internal { what: "capacity for its next batch" }, within_the_advance: True }
+{ reason: Internal { what: "capacity for its next batch" }, query: None, count: 3, within_the_advance: True }
 
 query
   count(1 for w in sys::wait_totals where w.fingerprint != None)

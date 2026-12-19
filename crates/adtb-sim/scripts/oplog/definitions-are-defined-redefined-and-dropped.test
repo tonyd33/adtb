@@ -9,7 +9,7 @@ migrate
 query
   from f in catalog::functions.Language where f.name == "shout" and f.dropped == None select { signature: f.signature, body: f.body }
 ----
-{ body: "upper(t)", signature: "(t: Text) -> Text" }
+{ signature: "(t: Text) -> Text", body: "upper(t)" }
 
 migrate
   module auth
@@ -18,7 +18,7 @@ migrate
 query
   from f in catalog::functions.Language where f.name == "shout" and f.dropped == None select { signature: f.signature, body: f.body }
 ----
-{ body: "upper(t)", signature: "(t: Text, n: I64) -> Text" }
+{ signature: "(t: Text, n: I64) -> Text", body: "upper(t)" }
 
 migrate
   module auth

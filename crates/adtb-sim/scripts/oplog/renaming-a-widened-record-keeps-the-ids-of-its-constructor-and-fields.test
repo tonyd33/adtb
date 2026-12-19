@@ -12,13 +12,13 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, c: c.name, id: c.id, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { name: f.name, id: f.id } }
 ----
-{ c: "V", fields: [], id: constructors.key(1027), t: "W" }
-{ c: "W", fields: [{ id: fields.key(1025), name: "a" }], id: constructors.key(1025), t: "W" }
+{ t: "W", c: "V", id: constructors.key(1027), fields: [] }
+{ t: "W", c: "W", id: constructors.key(1025), fields: [{ name: "a", id: fields.key(1025) }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, name: f.name, id: f.id }
 ----
-{ id: fields.key(1024), name: "id", t: "W" }
+{ t: "W", name: "id", id: fields.key(1024) }
 
 migrate
   module auth
@@ -28,11 +28,11 @@ query rowsort
   from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
     select { t: c.sum.name, c: c.name, id: c.id, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { name: f.name, id: f.id } }
 ----
-{ c: "V", fields: [], id: constructors.key(1027), t: "W2" }
-{ c: "W", fields: [{ id: fields.key(1025), name: "a" }], id: constructors.key(1025), t: "W2" }
+{ t: "W2", c: "V", id: constructors.key(1027), fields: [] }
+{ t: "W2", c: "W", id: constructors.key(1025), fields: [{ name: "a", id: fields.key(1025) }] }
 
 query rowsort
   from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, name: f.name, id: f.id }
 ----
-{ id: fields.key(1024), name: "id", t: "W2" }
+{ t: "W2", name: "id", id: fields.key(1024) }
 

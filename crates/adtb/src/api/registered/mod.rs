@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use std::time::SystemTime;
 
-use adtb_lang::ast::{self, BundleFile, BundleItem, Import, OperatorKind};
+use adtb_lang::ast::{BundleFile, BundleItem, Import, OperatorKind};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
@@ -162,8 +162,6 @@ struct Entry {
     types: Vec<Ty>,
     /// The name of each declared parameter, in order.
     names: Vec<String>,
-    /// The type each declared parameter's signature writes, in order.
-    written: Vec<ast::Type>,
     /// The result type as declared.
     result: Ty,
     /// The variable of the unit parameter a body with no declared parameter takes.
@@ -1420,8 +1418,7 @@ impl<R: Runtime> Registered<R> {
         for (i, (ty, value)) in entry.types.iter().zip(args).enumerate() {
             let schema = self.checked.schema();
             if !super::value::valid(schema, ty, value)
-                || super::wire::encode(schema, (ty, entry.written.get(i)), value, &mut wire)
-                    .is_none()
+                || super::wire::encode(schema, ty, value, &mut wire).is_none()
             {
                 return Err(Error::malformed(format!(
                     "argument {} of `{}` is not a value of its declared parameter type",

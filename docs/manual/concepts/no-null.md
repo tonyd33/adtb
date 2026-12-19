@@ -150,8 +150,8 @@ is deleted:
 $ adtb crm.db
 adtb> delete c in coupons where c.code == "TEN"
 adtb> from o in orders select { id: o.id, coupon: o.coupon } order by o.id
-{ coupon: None, id: 1 }
-{ coupon: None, id: 2 }
+{ id: 1, coupon: None }
+{ id: 2, coupon: None }
 ```
 
 The rules are in [the model](../../spec/model.md#12-what-values-are-not)

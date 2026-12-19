@@ -19,8 +19,8 @@ query rowsort
              ctors: from c in catalog::constructors where c.sum == r.sum select { ctor: c.name, id: c.id,
                fields: from f in catalog::fields.Payload where f.ctor == c.id select { field: f.name, id: f.id } } }
 ----
-{ ctors: [{ ctor: "v1", fields: [], id: constructors.key(1034) }], id: relations.key(1032), type: "v1", type_id: types.key(1033), view: "v1" }
-{ ctors: [{ ctor: "v2", fields: [], id: constructors.key(1037) }], id: relations.key(1035), type: "v2", type_id: types.key(1036), view: "v2" }
-{ ctors: [{ ctor: "v3", fields: [], id: constructors.key(1040) }], id: relations.key(1038), type: "v3", type_id: types.key(1039), view: "v3" }
-{ ctors: [{ ctor: "v4", fields: [], id: constructors.key(1043) }], id: relations.key(1041), type: "v4", type_id: types.key(1042), view: "v4" }
+{ view: "v1", id: relations.key(1032), type: "v1", type_id: types.key(1033), ctors: [{ ctor: "v1", id: constructors.key(1034), fields: [] }] }
+{ view: "v2", id: relations.key(1035), type: "v2", type_id: types.key(1036), ctors: [{ ctor: "v2", id: constructors.key(1037), fields: [] }] }
+{ view: "v3", id: relations.key(1038), type: "v3", type_id: types.key(1039), ctors: [{ ctor: "v3", id: constructors.key(1040), fields: [] }] }
+{ view: "v4", id: relations.key(1041), type: "v4", type_id: types.key(1042), ctors: [{ ctor: "v4", id: constructors.key(1043), fields: [] }] }
 

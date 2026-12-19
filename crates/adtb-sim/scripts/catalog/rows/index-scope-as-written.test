@@ -14,7 +14,7 @@ migrate
 query rowsort
   from i in catalog::indexes where i.id >= catalog::indexes.key(1024) select { id: i.id, clause: i.clause }
 ----
-{ clause: "index (n) in (A | C)", id: indexes.key(1027) }
-{ clause: "index (n) in A", id: indexes.key(1026) }
-{ clause: "index (n) in S", id: indexes.key(1025) }
-{ clause: "key id", id: indexes.key(1024) }
+{ id: indexes.key(1024), clause: "key id" }
+{ id: indexes.key(1025), clause: "index (n) in S" }
+{ id: indexes.key(1026), clause: "index (n) in A" }
+{ id: indexes.key(1027), clause: "index (n) in (A | C)" }

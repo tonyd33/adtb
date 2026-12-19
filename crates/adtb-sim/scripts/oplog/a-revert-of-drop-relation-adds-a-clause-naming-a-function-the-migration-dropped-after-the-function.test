@@ -21,9 +21,9 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (m)", id: indexes.key(1026), over: ["A", "B"] }
-{ clause: "index (ts::g ( n )) in S", id: indexes.key(1025), over: ["B"] }
-{ clause: "key id", id: indexes.key(1024), over: ["A", "B"] }
+{ id: indexes.key(1024), clause: "key id", over: ["A", "B"] }
+{ id: indexes.key(1025), clause: "index (ts::g ( n )) in S", over: ["B"] }
+{ id: indexes.key(1026), clause: "index (m)", over: ["A", "B"] }
 
 migrate
   module ts
@@ -44,7 +44,7 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (m)", id: indexes.key(1028), over: ["A", "B"] }
-{ clause: "index (ts::g ( n )) in S", id: indexes.key(1029), over: ["B"] }
-{ clause: "key id", id: indexes.key(1027), over: ["A", "B"] }
+{ id: indexes.key(1027), clause: "key id", over: ["A", "B"] }
+{ id: indexes.key(1028), clause: "index (m)", over: ["A", "B"] }
+{ id: indexes.key(1029), clause: "index (ts::g ( n )) in S", over: ["B"] }
 

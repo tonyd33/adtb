@@ -21,9 +21,9 @@ migrate
 query rowsort
   from h in hs select { t: h.t, o: h.o }
 ----
-{ o: None, t: B2 }
-{ o: Some { value: B2 }, t: A }
-{ o: Some { value: C }, t: C }
+{ t: A, o: Some { value: B2 } }
+{ t: B2, o: None }
+{ t: C, o: Some { value: C } }
 
 migrate
   module m
@@ -32,9 +32,9 @@ migrate
 query rowsort
   from h in hs select { t: h.t, o: h.o }
 ----
-{ o: None, t: B }
-{ o: Some { value: B }, t: A }
-{ o: Some { value: C }, t: C }
+{ t: A, o: Some { value: B } }
+{ t: B, o: None }
+{ t: C, o: Some { value: C } }
 
 migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { x: Text } | A2 { x: Text }", detail: "hs: a stored tag names `T.A`, whose values the routing sends to no one product" } } }
   module m

@@ -1,6 +1,6 @@
 use super::{key_field_ty, key_names};
 use crate::schema::{Schema, TypeDefKind};
-use crate::types::{Base, CtorSet, RelRef, Ty};
+use crate::types::{Base, CtorSet, Fields, RelRef, Ty};
 
 /// The shape of the values of a type, as their textual syntax needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,8 +22,8 @@ pub enum Form {
     },
     /// The names of the constructors of a tag's sum, in index order.
     Tag(Vec<String>),
-    /// An anonymous record, its fields sorted by name.
-    Record(Vec<(String, Form)>),
+    /// An anonymous record, its fields sorted by name, printed in the order written.
+    Record(Named),
     Unit,
     Key {
         rel: String,
@@ -40,24 +40,57 @@ pub enum Form {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ctor {
     pub name: String,
-    /// The fields, header fields first, each in declaration order.
-    pub fields: Vec<(String, Form)>,
+    /// The fields in the order a value holds them: header fields first, each in declaration
+    /// order, or an anonymous sum's sorted by name.
+    pub fields: Named,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyForm {
     One(Box<Form>),
-    /// The fields of a composite key, sorted by name.
-    Fields(Vec<(String, Form)>),
+    /// The fields of a composite key, sorted by name, printed in key clause order.
+    Fields(Named),
 }
 
-fn fields_of<'a>(
-    schema: &Schema,
-    fs: impl IntoIterator<Item = &'a (String, Ty)>,
-) -> Vec<(String, Form)> {
-    fs.into_iter()
-        .map(|(n, t)| (n.clone(), Form::of(schema, t)))
-        .collect()
+/// Named fields in the order a value holds them, with the order they print in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Named {
+    fields: Vec<(String, Form)>,
+    printed: Vec<usize>,
+}
+
+impl Named {
+    /// Returns `fields`, printed in the order given.
+    pub fn new(fields: Vec<(String, Form)>) -> Named {
+        Named {
+            printed: (0..fields.len()).collect(),
+            fields,
+        }
+    }
+
+    /// Returns the fields, each with its position in the order a value holds them, in the order
+    /// they print in.
+    pub fn printed(&self) -> impl Iterator<Item = (usize, &(String, Form))> {
+        (self.printed.iter()).map(|&at| (at, &self.fields[at]))
+    }
+}
+
+impl std::ops::Deref for Named {
+    type Target = [(String, Form)];
+
+    fn deref(&self) -> &[(String, Form)] {
+        &self.fields
+    }
+}
+
+/// Returns the form of fields `fs`, printed in the order written.
+fn fields_of(schema: &Schema, fs: &Fields) -> Named {
+    Named {
+        fields: (fs.iter())
+            .map(|(n, t)| (n.clone(), Form::of(schema, t)))
+            .collect(),
+        printed: fs.written().map(|(at, _)| at).collect(),
+    }
 }
 
 impl Form {
@@ -83,11 +116,13 @@ impl Form {
                             .iter()
                             .map(|c| Ctor {
                                 name: c.name.clone(),
-                                fields: header
-                                    .iter()
-                                    .chain(&c.fields)
-                                    .map(|f| (f.name.clone(), Form::of(schema, &f.ty.subst(args))))
-                                    .collect(),
+                                fields: Named::new(
+                                    (header.iter().chain(&c.fields))
+                                        .map(|f| {
+                                            (f.name.clone(), Form::of(schema, &f.ty.subst(args)))
+                                        })
+                                        .collect(),
+                                ),
                             })
                             .collect(),
                         allowed: ctors.clone(),
@@ -121,7 +156,7 @@ impl Form {
             Ty::Key {
                 rel: RelRef::Ahead(_),
                 ..
-            } => Form::Record(Vec::new()),
+            } => Form::Record(Named::default()),
             Ty::Key {
                 rel: RelRef::Declared(rel),
                 ..
@@ -129,15 +164,20 @@ impl Form {
                 let r = schema.relation(*rel);
                 let value = match r.key.as_slice() {
                     [f] => KeyForm::One(Box::new(Form::of(schema, &key_field_ty(schema, *rel, f)))),
-                    _ => KeyForm::Fields(
-                        key_names(schema, *rel)
-                            .into_iter()
-                            .map(|f| {
-                                let form = Form::of(schema, &key_field_ty(schema, *rel, &f));
-                                (f, form)
-                            })
-                            .collect(),
-                    ),
+                    written => {
+                        let names = key_names(schema, *rel);
+                        KeyForm::Fields(Named {
+                            printed: (written.iter())
+                                .filter_map(|w| names.iter().position(|n| n == w))
+                                .collect(),
+                            fields: (names.into_iter())
+                                .map(|f| {
+                                    let form = Form::of(schema, &key_field_ty(schema, *rel, &f));
+                                    (f, form)
+                                })
+                                .collect(),
+                        })
+                    }
                 };
                 Form::Key {
                     rel: r.name.clone(),

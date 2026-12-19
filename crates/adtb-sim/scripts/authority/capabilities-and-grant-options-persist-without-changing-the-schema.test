@@ -9,7 +9,7 @@ grant
 query
   from m in catalog::migrations select { version: m.version, hash: m.hash }
 ----
-{ hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498, version: migrations.key(1) }
+{ version: migrations.key(1), hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498 }
 
 as web assert Anonymous error Denied { detail: "role `web` lacks `assert`" }
   caller
@@ -39,18 +39,18 @@ as web grant error Denied { detail: "role `web` lacks `schema`" }
 query rowsort
   from a in catalog::audit.Grant select { seq: a.seq, role: a.role, principal: a.principal, statement: a.statement }
 ----
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(1), statement: "create role web" }
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(2), statement: "create role ann" }
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(3), statement: "grant adhoc to web" }
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(5), statement: "grant assert to web" }
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(7), statement: "grant assert to web with grant option" }
-{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(8), statement: "grant assert to web" }
-{ principal: "Service { name: \"web\" }", role: "web", seq: audit.key(9), statement: "grant assert to ann" }
+{ seq: audit.key(1), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+{ seq: audit.key(2), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role ann" }
+{ seq: audit.key(3), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant adhoc to web" }
+{ seq: audit.key(5), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
+{ seq: audit.key(7), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web with grant option" }
+{ seq: audit.key(8), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
+{ seq: audit.key(9), role: "web", principal: "Service { name: \"web\" }", statement: "grant assert to ann" }
 
 query
   from m in catalog::migrations select { version: m.version, hash: m.hash }
 ----
-{ hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498, version: migrations.key(1) }
+{ version: migrations.key(1), hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498 }
 
 reopen
 

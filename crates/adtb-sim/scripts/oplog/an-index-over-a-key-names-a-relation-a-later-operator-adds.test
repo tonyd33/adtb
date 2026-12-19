@@ -18,5 +18,5 @@ query rowsort
   from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.kind == Plain and i.dropped == None
     select { relation: i.relation.name, clause: i.clause }
 ----
-{ clause: "index (lead)", relation: "teams" }
-{ clause: "index (team)", relation: "members" }
+{ relation: "members", clause: "index (team)" }
+{ relation: "teams", clause: "index (lead)" }

@@ -2730,12 +2730,15 @@ fn key_schema(i: usize, k: &KeyRename) -> String {
 }
 
 /// Returns `p{i}.key(..)` of rename `i`, its field `j` in name order holding `"{j + 1}"`, or
-/// `"9"` for every field when `top`.
+/// `"9"` for every field when `top`, the fields in the order its `key` clause writes them.
 fn key_text(i: usize, k: &KeyRename, top: bool) -> String {
-    let args: Vec<String> = (1..)
+    let mut args: Vec<String> = (1..)
         .zip(&k.fields)
         .map(|(j, f)| format!("{f}: \"{}\"", if top { 9 } else { j }))
         .collect();
+    if i % 2 == 1 {
+        args.reverse();
+    }
     format!("p{i}.key({})", args.join(", "))
 }
 
@@ -2841,7 +2844,7 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
             reached += 1;
         }
         let got = committed(run(n + 1, &[]), "link");
-        let n0 = format!("n0.key(m: \"z\", o: {})", key_text(0, &renames[0], false));
+        let n0 = format!("n0.key(o: {}, m: \"z\")", key_text(0, &renames[0], false));
         assert_eq!(vec![n0], got, "link");
         reached += n;
         let mut lt = 0;
@@ -2858,7 +2861,7 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
                 .map(|(j, f)| format!("{f}: \"{j}\""))
                 .collect();
             let whole = format!("{{ {} }}", whole.join(", "));
-            let nested = format!("n{i}.key(m: \"z\", o: {key})");
+            let nested = format!("n{i}.key(o: {key}, m: \"z\")");
             let z = "\"z\"".to_string();
             for (j, args, want) in [
                 (0, Vec::new(), &cat),

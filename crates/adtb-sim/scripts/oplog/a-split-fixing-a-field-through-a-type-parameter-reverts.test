@@ -42,7 +42,7 @@ migrate
 query rowsort
   from t in ts.A select { x: t.x, w: t.w }
 ----
-{ w: B { v: M { b: False } }, x: "b" }
-{ w: B { v: M { b: True } }, x: "a" }
-{ w: B { v: N }, x: "c" }
-{ w: E, x: "d" }
+{ x: "a", w: B { v: M { b: True } } }
+{ x: "b", w: B { v: M { b: False } } }
+{ x: "c", w: B { v: N } }
+{ x: "d", w: E }

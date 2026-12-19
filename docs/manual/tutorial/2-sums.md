@@ -126,8 +126,8 @@ adtb> from p in pets where p.size < Large select p.name
 adtb> from p in pets select p.lives
 Pet has no field `lives`; only header fields are reached on the whole sum: match on the constructor
 adtb> from c in pets.Cat select { name: c.name, lives: c.lives } order by c.name
-{ lives: 9, name: "kit" }
-{ lives: 9, name: "tom" }
+{ name: "kit", lives: 9 }
+{ name: "tom", lives: 9 }
 adtb> from p in pets.(Cat | Rabbit) select p.name
 "bun"
 "kit"
@@ -136,11 +136,11 @@ adtb> from p in pets where p.diet != Normal select p.name
 "bun"
 "fido"
 adtb> from p in pets select { name: p.name, kind: tag(p) } order by p.name
-{ kind: Rabbit, name: "bun" }
-{ kind: Dog, name: "fido" }
-{ kind: Cat, name: "kit" }
-{ kind: Dog, name: "rex" }
-{ kind: Cat, name: "tom" }
+{ name: "bun", kind: Rabbit }
+{ name: "fido", kind: Dog }
+{ name: "kit", kind: Cat }
+{ name: "rex", kind: Dog }
+{ name: "tom", kind: Cat }
 adtb> \q
 ```
 
@@ -166,11 +166,11 @@ Dog { name: "fido", age: 2, size: Medium, diet: Special { food: "low fat" }, bre
 Dog { name: "rex", age: 5, size: Large, diet: Normal, breed: "collie" }
 adtb> update d in pets.Dog where d.name == "bun" set Rabbit { d with age: 2 }
 adtb> from p in pets select { name: p.name, kind: tag(p) } order by p.name
-{ kind: Rabbit, name: "bun" }
-{ kind: Dog, name: "fido" }
-{ kind: Cat, name: "kit" }
-{ kind: Dog, name: "rex" }
-{ kind: Cat, name: "tom" }
+{ name: "bun", kind: Rabbit }
+{ name: "fido", kind: Dog }
+{ name: "kit", kind: Cat }
+{ name: "rex", kind: Dog }
+{ name: "tom", kind: Cat }
 adtb> \q
 ```
 

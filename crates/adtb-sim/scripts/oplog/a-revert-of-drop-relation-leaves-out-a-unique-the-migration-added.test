@@ -33,5 +33,5 @@ run
 query rowsort
   from t in ts select { id: t.id, a: t.a }
 ----
-{ a: 1, id: ts.key(1) }
-{ a: 1, id: ts.key(2) }
+{ id: ts.key(1), a: 1 }
+{ id: ts.key(2), a: 1 }

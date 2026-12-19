@@ -12,19 +12,19 @@ query rowsort
   from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
     select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
 ----
-{ at: 1, field_type: "Key members", name: "id", type: "Member" }
-{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
-{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
-{ at: 2, field_type: "Text", name: "name", type: "Team" }
-{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+{ type: "Member", at: 1, name: "id", field_type: "Key members" }
+{ type: "Member", at: 2, name: "team", field_type: "Key teams" }
+{ type: "Team", at: 1, name: "id", field_type: "Key teams" }
+{ type: "Team", at: 2, name: "name", field_type: "Text" }
+{ type: "Team", at: 3, name: "lead", field_type: "Key members" }
 
 query rowsort
   from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
-{ clause: "index (team) in Member", kind: Implied, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+{ relation: "members", kind: Implied, clause: "index (team) in Member" }
+{ relation: "members", kind: PrimaryKey, clause: "key id" }
+{ relation: "teams", kind: Implied, clause: "index (lead) in Team" }
+{ relation: "teams", kind: PrimaryKey, clause: "key id" }
 
 schema use migrating
 
@@ -39,19 +39,19 @@ query rowsort
   from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
     select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
 ----
-{ at: 1, field_type: "Key members", name: "id", type: "Member" }
-{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
-{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
-{ at: 2, field_type: "Text", name: "name", type: "Team" }
-{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+{ type: "Member", at: 1, name: "id", field_type: "Key members" }
+{ type: "Member", at: 2, name: "team", field_type: "Key teams" }
+{ type: "Team", at: 1, name: "id", field_type: "Key teams" }
+{ type: "Team", at: 2, name: "name", field_type: "Text" }
+{ type: "Team", at: 3, name: "lead", field_type: "Key members" }
 
 query rowsort
   from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
-{ clause: "index (team) in Member", kind: Implied, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+{ relation: "members", kind: Implied, clause: "index (team) in Member" }
+{ relation: "members", kind: PrimaryKey, clause: "key id" }
+{ relation: "teams", kind: Implied, clause: "index (lead) in Team" }
+{ relation: "teams", kind: PrimaryKey, clause: "key id" }
 
 schema use migrating
 
@@ -66,19 +66,19 @@ query rowsort
   from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
     select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
 ----
-{ at: 1, field_type: "Key members", name: "id", type: "Member" }
-{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
-{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
-{ at: 2, field_type: "Text", name: "name", type: "Team" }
-{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+{ type: "Member", at: 1, name: "id", field_type: "Key members" }
+{ type: "Member", at: 2, name: "team", field_type: "Key teams" }
+{ type: "Team", at: 1, name: "id", field_type: "Key teams" }
+{ type: "Team", at: 2, name: "name", field_type: "Text" }
+{ type: "Team", at: 3, name: "lead", field_type: "Key members" }
 
 query rowsort
   from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
-{ clause: "index (team) in Member", kind: Implied, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+{ relation: "members", kind: Implied, clause: "index (team) in Member" }
+{ relation: "members", kind: PrimaryKey, clause: "key id" }
+{ relation: "teams", kind: Implied, clause: "index (lead) in Team" }
+{ relation: "teams", kind: PrimaryKey, clause: "key id" }
 
 schema use migrating
 
@@ -93,17 +93,17 @@ query rowsort
   from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
     select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
 ----
-{ at: 1, field_type: "Key members", name: "id", type: "Member" }
-{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
-{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
-{ at: 2, field_type: "Text", name: "name", type: "Team" }
-{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+{ type: "Member", at: 1, name: "id", field_type: "Key members" }
+{ type: "Member", at: 2, name: "team", field_type: "Key teams" }
+{ type: "Team", at: 1, name: "id", field_type: "Key teams" }
+{ type: "Team", at: 2, name: "name", field_type: "Text" }
+{ type: "Team", at: 3, name: "lead", field_type: "Key members" }
 
 query rowsort
   from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
-{ clause: "index (team) in Member", kind: Implied, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "members" }
-{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+{ relation: "members", kind: Implied, clause: "index (team) in Member" }
+{ relation: "members", kind: PrimaryKey, clause: "key id" }
+{ relation: "teams", kind: Implied, clause: "index (lead) in Team" }
+{ relation: "teams", kind: PrimaryKey, clause: "key id" }
 

@@ -16,8 +16,8 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
 ----
-{ clause: "index (user)", kind: Plain }
-{ clause: "key id", kind: PrimaryKey }
-{ clause: "unique (email) in EmailPass", kind: Unique }
-{ clause: "unique (gid) in Google", kind: Unique }
-{ clause: "unique (sub) in Apple", kind: Unique }
+{ kind: Plain, clause: "index (user)" }
+{ kind: PrimaryKey, clause: "key id" }
+{ kind: Unique, clause: "unique (email) in EmailPass" }
+{ kind: Unique, clause: "unique (gid) in Google" }
+{ kind: Unique, clause: "unique (sub) in Apple" }

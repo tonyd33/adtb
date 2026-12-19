@@ -22,8 +22,8 @@ migrate
 query rowsort
   from o in orders select { opt: o.opt, n: o.n }
 ----
-{ n: 1, opt: Some { value: prices.key("b0") } }
-{ n: 2, opt: None }
+{ opt: None, n: 2 }
+{ opt: Some { value: prices.key("b0") }, n: 1 }
 
 query rowsort
   from o in orders select match o.opt | Some s -> s.value.a | None -> "none"
@@ -40,5 +40,5 @@ migrate
 query rowsort
   from o in orders select { opt: o.opt, n: o.n }
 ----
-{ n: 1, opt: Some { value: prices.key("a0") } }
-{ n: 2, opt: None }
+{ opt: None, n: 2 }
+{ opt: Some { value: prices.key("a0") }, n: 1 }

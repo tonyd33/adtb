@@ -71,7 +71,7 @@ impl Checker<'_> {
             let into = match ctors.class() {
                 Some(c) => {
                     let r = self.sums.find(c);
-                    Ctors::open(self.sums.class(r).ctors.map(|t| self.current(t)), Some(r))
+                    (self.sums.class(r).ctors.map(|t| self.current(t))).of_class(Some(r))
                 }
                 None => ctors.map(|t| self.current(t)),
             };
@@ -87,7 +87,7 @@ impl Checker<'_> {
                 Some(c) => &self.sums.class(c).ctors,
                 None => ctors,
             };
-            view(ctors, sel, Ctors::new(all.map(|t| self.closed(t))))
+            view(ctors, sel, all.map(|t| self.closed(t)).of_class(None))
         })
     }
 
@@ -160,7 +160,7 @@ impl Checker<'_> {
                         None => return Ok(None),
                     }
                 }
-                Some(Ty::Record(Fields::new(fields)))
+                Some(Ty::Record(Fields::new(fields).written_as(xs)))
             }
             (
                 Ty::Data {
@@ -247,7 +247,7 @@ impl Checker<'_> {
         let fixed = self.sums.class(p).fixed || self.sums.class(q).fixed;
         self.sums.parents[q.index()] = p;
         let mut ctors: Vec<(String, Fields)> = Vec::new();
-        for (c, fs) in mine.iter().chain(theirs.iter()) {
+        for (_, (c, fs)) in mine.written().chain(theirs.written()) {
             match ctors.iter().position(|(d, _)| d == c) {
                 None => ctors.push((c.clone(), fs.clone())),
                 Some(i) => {
@@ -265,7 +265,7 @@ impl Checker<'_> {
                             None => return Ok(None),
                         }
                     }
-                    ctors[i].1 = Fields::new(merged);
+                    ctors[i].1 = Fields::new(merged).written_as(&had);
                 }
             }
         }
@@ -310,7 +310,8 @@ impl Checker<'_> {
         if !held || class.fixed && class.ctors.len() != to.len() {
             return None;
         }
-        self.sums.classes[p.index()].ctors = Ctors::open(to.iter().cloned(), Some(p));
+        self.sums.classes[p.index()].ctors =
+            Ctors::open(to.written().map(|(_, c)| c.clone()), Some(p));
         self.sums.classes[p.index()].fixed = true;
         Some(p)
     }

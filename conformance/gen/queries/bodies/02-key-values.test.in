@@ -27,9 +27,9 @@ Follow { src: users.key(2), dst: users.key(3) }
 query rowsort
   from f in follows select key f
 ----
-follows.key(dst: users.key(2), src: users.key(1))
-follows.key(dst: users.key(2), src: users.key(3))
-follows.key(dst: users.key(3), src: users.key(2))
+follows.key(src: users.key(1), dst: users.key(2))
+follows.key(src: users.key(2), dst: users.key(3))
+follows.key(src: users.key(3), dst: users.key(2))
 # Key r.S widens to Key r.
 query rowsort
   from g in identities.Google, i in identities where key g == key i select i.id

@@ -77,7 +77,8 @@ impl Checker<'_> {
                 };
                 let mut out = Vec::new();
                 let mut tys = Vec::new();
-                for (name, fty) in bfs.clone() {
+                for (_, (name, fty)) in bfs.clone().written() {
+                    let (name, fty) = (name.clone(), fty.clone());
                     match fs.iter().find(|(n, _)| n.text == name) {
                         Some((_, e)) => {
                             let o = self.check_placed(e, &fty)?;

@@ -49,5 +49,5 @@ constructors.key(1026)
 query
   from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 0 | AdHoc _ -> 0, args: a.args }
 ----
-{ args: 0xcf189e8ac8de79ad6c88b67eaf069f38b99faf0d59c15e741b6932154f7a229b, q: 2 }
-{ args: 0xed0f408561c059d6e80f7e7543344b505ff8e3c3a383f006bc9b87e777c216aa, q: 1 }
+{ q: 2, args: 0xcf189e8ac8de79ad6c88b67eaf069f38b99faf0d59c15e741b6932154f7a229b }
+{ q: 1, args: 0xed0f408561c059d6e80f7e7543344b505ff8e3c3a383f006bc9b87e777c216aa }

@@ -29,7 +29,7 @@ query
   select { query: match s.query | Some q -> q.value.name | None -> "", plan: s.plan, calls: s.calls,
            rows: s.rows, failures: s.serialization_failures, retries: s.retries }
 ----
-{ calls: 2, failures: 0, plan: Some { value: plans.key(1) }, query: "tiered", retries: 0, rows: 3 }
+{ query: "tiered", plan: Some { value: plans.key(1) }, calls: 2, rows: 3, failures: 0, retries: 0 }
 
 run
   vacuum users
@@ -44,8 +44,8 @@ query
   select { query: match s.query | Some q -> q.value.name | None -> "", plan: s.plan, calls: s.calls,
            rows: s.rows }
 ----
-{ calls: 1, plan: Some { value: plans.key(2) }, query: "tiered", rows: 1 }
-{ calls: 2, plan: Some { value: plans.key(1) }, query: "tiered", rows: 3 }
+{ query: "tiered", plan: Some { value: plans.key(2) }, calls: 1, rows: 1 }
+{ query: "tiered", plan: Some { value: plans.key(1) }, calls: 2, rows: 3 }
 
 query
   count(f for f in (from s in sys::query_stats

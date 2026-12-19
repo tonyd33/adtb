@@ -36,36 +36,36 @@ migrate
 query rowsort
   from t in catalog::types where t.module == "app" select { name: t.name, dropped: t.dropped }
 ----
-{ dropped: None, name: "Item" }
-{ dropped: Some { value: migrations.key(3) }, name: "Other" }
+{ name: "Item", dropped: None }
+{ name: "Other", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from c in catalog::constructors where c.id >= catalog::constructors.key(1024)
     select { name: c.name, dropped: c.dropped }
 ----
-{ dropped: None, name: "A" }
-{ dropped: Some { value: migrations.key(3) }, name: "B" }
-{ dropped: Some { value: migrations.key(3) }, name: "Other" }
+{ name: "A", dropped: None }
+{ name: "B", dropped: Some { value: migrations.key(3) } }
+{ name: "Other", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from f in catalog::fields where f.id >= catalog::fields.key(1024)
     select { name: f.name, dropped: f.dropped }
 ----
-{ dropped: None, name: "id" }
-{ dropped: None, name: "n" }
-{ dropped: Some { value: migrations.key(3) }, name: "id" }
-{ dropped: Some { value: migrations.key(3) }, name: "m" }
+{ name: "id", dropped: None }
+{ name: "id", dropped: Some { value: migrations.key(3) } }
+{ name: "m", dropped: Some { value: migrations.key(3) } }
+{ name: "n", dropped: None }
 
 query rowsort
   from r in catalog::relations where r.module == "app" select { name: r.name, dropped: r.dropped }
 ----
-{ dropped: None, name: "items" }
-{ dropped: Some { value: migrations.key(3) }, name: "others" }
+{ name: "items", dropped: None }
+{ name: "others", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from s in catalog::named_sets select { name: s.name, dropped: s.dropped }
 ----
-{ dropped: Some { value: migrations.key(3) }, name: "S" }
+{ name: "S", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from i in catalog::indexes where i.id >= catalog::indexes.key(1024)
@@ -78,26 +78,26 @@ query rowsort
 query rowsort
   from c in catalog::constraints where c.module == "app" select { name: c.name, dropped: c.dropped }
 ----
-{ dropped: None, name: "items.key" }
-{ dropped: Some { value: migrations.key(3) }, name: "c" }
-{ dropped: Some { value: migrations.key(3) }, name: "others.key" }
+{ name: "c", dropped: Some { value: migrations.key(3) } }
+{ name: "items.key", dropped: None }
+{ name: "others.key", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from f in catalog::functions where f.module == "app" select { name: f.name, dropped: f.dropped }
 ----
-{ dropped: Some { value: migrations.key(3) }, name: "f" }
+{ name: "f", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from d in catalog::defaults select { text: d.text, dropped: d.dropped }
 ----
-{ dropped: None, text: "generate sequence" }
-{ dropped: Some { value: migrations.key(3) }, text: "0" }
-{ dropped: Some { value: migrations.key(3) }, text: "generate sequence" }
+{ text: "0", dropped: Some { value: migrations.key(3) } }
+{ text: "generate sequence", dropped: None }
+{ text: "generate sequence", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from c in catalog::computed select { name: c.name, dropped: c.dropped }
 ----
-{ dropped: Some { value: migrations.key(3) }, name: "twice" }
+{ name: "twice", dropped: Some { value: migrations.key(3) } }
 
 query rowsort
   from x in catalog::index_ctors, i in catalog::indexes
@@ -115,4 +115,4 @@ query rowsort
     where s.ctor == key c and c.id >= catalog::constructors.key(1024)
     select { name: c.name, dropped: c.dropped }
 ----
-{ dropped: None, name: "A" }
+{ name: "A", dropped: None }

@@ -15,12 +15,12 @@ query rowsort
   from c in catalog::constraints where c.module == "app"
     select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
 ----
-{ dropped: None, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
-{ dropped: None, id: constraints.key(1025), name: "users.key", text: "key id" }
-{ dropped: None, id: constraints.key(1026), name: "users.unique(email)", text: "unique (email)" }
-{ dropped: None, id: constraints.key(1027), name: "orders.key", text: "key id" }
-{ dropped: None, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key users" }
-{ dropped: None, id: constraints.key(1029), name: "orders.Shipped.courier", text: "courier: Key users" }
+{ id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0", dropped: None }
+{ id: constraints.key(1025), name: "users.key", text: "key id", dropped: None }
+{ id: constraints.key(1026), name: "users.unique(email)", text: "unique (email)", dropped: None }
+{ id: constraints.key(1027), name: "orders.key", text: "key id", dropped: None }
+{ id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key users", dropped: None }
+{ id: constraints.key(1029), name: "orders.Shipped.courier", text: "courier: Key users", dropped: None }
 
 migrate
   module app
@@ -32,12 +32,12 @@ query rowsort
   from c in catalog::constraints where c.module == "app"
     select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
 ----
-{ dropped: None, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
-{ dropped: None, id: constraints.key(1025), name: "people.key", text: "key id" }
-{ dropped: None, id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)" }
-{ dropped: None, id: constraints.key(1027), name: "orders.key", text: "key id" }
-{ dropped: None, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people" }
-{ dropped: None, id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people" }
+{ id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0", dropped: None }
+{ id: constraints.key(1025), name: "people.key", text: "key id", dropped: None }
+{ id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)", dropped: None }
+{ id: constraints.key(1027), name: "orders.key", text: "key id", dropped: None }
+{ id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people", dropped: None }
+{ id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people", dropped: None }
 
 migrate
   module app
@@ -50,9 +50,9 @@ query rowsort
   from c in catalog::constraints where c.module == "app"
     select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
 ----
-{ dropped: None, id: constraints.key(1025), name: "people.key", text: "key id" }
-{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
-{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)" }
-{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1027), name: "orders.key", text: "key id" }
-{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people" }
-{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people" }
+{ id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0", dropped: Some { value: migrations.key(3) } }
+{ id: constraints.key(1025), name: "people.key", text: "key id", dropped: None }
+{ id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)", dropped: Some { value: migrations.key(3) } }
+{ id: constraints.key(1027), name: "orders.key", text: "key id", dropped: Some { value: migrations.key(3) } }
+{ id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people", dropped: Some { value: migrations.key(3) } }
+{ id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people", dropped: Some { value: migrations.key(3) } }

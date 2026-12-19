@@ -31,8 +31,8 @@ migrate
 query rowsort
   from x in ts.E select { id: x.id, u: x.u, b: x.b }
 ----
-{ b: False, id: ts.key(4), u: Some { value: ts.key(3) } }
-{ b: True, id: ts.key(3), u: Some { value: ts.key(2) } }
+{ id: ts.key(3), u: Some { value: ts.key(2) }, b: True }
+{ id: ts.key(4), u: Some { value: ts.key(3) }, b: False }
 
 error Invalid { detail: "expected Key ts.(E | C), found Key ts.A" }
   insert ts from (from x in ts.A select E { u: Some { value: key x }, b: true })

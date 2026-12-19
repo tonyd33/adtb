@@ -17,8 +17,8 @@ query rowsort
 query rowsort
   from d in catalog::defaults where d.relation.name == "ts" and d.dropped == None select { text: d.text, id: d.id }
 ----
-{ id: defaults.key(1024), text: "generate sequence" }
-{ id: defaults.key(1025), text: "\"a\"" }
+{ text: "\"a\"", id: defaults.key(1025) }
+{ text: "generate sequence", id: defaults.key(1024) }
 
 migrate
   module auth
@@ -33,5 +33,5 @@ query rowsort
 query rowsort
   from d in catalog::defaults where d.relation.name == "ts" and d.dropped == None select { text: d.text, id: d.id }
 ----
-{ id: defaults.key(1024), text: "generate sequence" }
-{ id: defaults.key(1025), text: "\"a\"" }
+{ text: "\"a\"", id: defaults.key(1025) }
+{ text: "generate sequence", id: defaults.key(1024) }

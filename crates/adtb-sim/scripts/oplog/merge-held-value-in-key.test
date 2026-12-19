@@ -22,7 +22,7 @@ migrate
 query rowsort
   from h in hs select { r: h.r.n, o: match h.o | Some s -> s.value.n | None -> 0 }
 ----
-{ o: 2, r: 1 }
+{ r: 1, o: 2 }
 
 query rowsort
   from h in hs select h.r
@@ -36,4 +36,4 @@ migrate
 query rowsort
   from h in hs select { r: h.r, o: h.o }
 ----
-{ o: Some { value: rs.key(B { x: "b" }) }, r: rs.key(A { x: "a" }) }
+{ r: rs.key(A { x: "a" }), o: Some { value: rs.key(B { x: "b" }) } }

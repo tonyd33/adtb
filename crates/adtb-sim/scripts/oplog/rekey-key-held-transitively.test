@@ -35,8 +35,8 @@ query rowsort
   from p in picks, s in stocks, r in prices where p.stock == key s and s.price == key r
   select { id: p.id, a: r.a, n: s.n }
 ----
-{ a: "a0", id: picks.key(2), n: 1 }
-{ a: "a1", id: picks.key(1), n: 2 }
+{ id: picks.key(1), a: "a1", n: 2 }
+{ id: picks.key(2), a: "a0", n: 1 }
 
 migrate
   module shop

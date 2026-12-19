@@ -22,4 +22,4 @@ migrate
 query
   from o in os select { n: o.n, s: o.s, r: o.r }
 ----
-{ n: 1, r: "{ n: 1, u: None }", s: "None" }
+{ n: 1, s: "None", r: "{ n: 1, u: None }" }

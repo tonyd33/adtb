@@ -77,9 +77,9 @@ run
 query
   from c in combatants.Cast select { id: value(key c), encounter: value(c.encounter) }
 ----
-{ encounter: 1, id: 1 }
+{ id: 1, encounter: 1 }
 query rowsort
   from s in sessions select { id: value(key s), campaign: value(s.campaign) }
 ----
-{ campaign: 1, id: 1 }
-{ campaign: 1, id: 2 }
+{ id: 1, campaign: 1 }
+{ id: 2, campaign: 1 }

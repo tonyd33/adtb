@@ -176,8 +176,8 @@ fields of `p` and adds `year`:
 $ adtb clinic.db
 adtb> update p in pets.Living where p.name == "rex" set Deceased { p with year: 2026 }
 adtb> from p in pets select { name: p.name, alive: match p | Living _ -> true | Deceased _ -> false } order by p.name
-{ alive: False, name: "rex" }
-{ alive: True, name: "tom" }
+{ name: "rex", alive: False }
+{ name: "tom", alive: True }
 adtb> from p in pets.Deceased select { name: p.name, year: p.year }
 { name: "rex", year: 2026 }
 adtb> \q

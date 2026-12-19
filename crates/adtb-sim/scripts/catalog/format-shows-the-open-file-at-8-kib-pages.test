@@ -8,7 +8,7 @@ query
   select { file: f.file, page_size: f.page_size, format: f.format, readable_by: f.readable_by,
            finalized: f.finalized, release: f.release }
 ----
-{ file: "app.adt", finalized: True, format: 6, page_size: 8192, readable_by: "0.1.0", release: "0.1.0" }
+{ file: "app.adt", page_size: 8192, format: 6, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 
 reopen
 
@@ -17,4 +17,4 @@ query
   select { file: f.file, page_size: f.page_size, format: f.format, readable_by: f.readable_by,
            finalized: f.finalized, release: f.release }
 ----
-{ file: "app.adt", finalized: True, format: 6, page_size: 8192, readable_by: "0.1.0", release: "0.1.0" }
+{ file: "app.adt", page_size: 8192, format: 6, readable_by: "0.1.0", finalized: True, release: "0.1.0" }

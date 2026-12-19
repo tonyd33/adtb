@@ -4,11 +4,11 @@ schema use migrating
 query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
 ----
-{ clause: "index (user)", id: indexes.key(1029), kind: Implied }
-{ clause: "key id", id: indexes.key(1025), kind: PrimaryKey }
-{ clause: "unique (email) in EmailPass", id: indexes.key(1026), kind: Unique }
-{ clause: "unique (gid) in Google", id: indexes.key(1027), kind: Unique }
-{ clause: "unique (sub) in Apple", id: indexes.key(1028), kind: Unique }
+{ clause: "index (user)", kind: Implied, id: indexes.key(1029) }
+{ clause: "key id", kind: PrimaryKey, id: indexes.key(1025) }
+{ clause: "unique (email) in EmailPass", kind: Unique, id: indexes.key(1026) }
+{ clause: "unique (gid) in Google", kind: Unique, id: indexes.key(1027) }
+{ clause: "unique (sub) in Apple", kind: Unique, id: indexes.key(1028) }
 
 migrate
   module auth
@@ -17,8 +17,8 @@ migrate
 query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
 ----
-{ clause: "index (user)", id: indexes.key(1029), kind: Implied }
-{ clause: "key id", id: indexes.key(1025), kind: PrimaryKey }
-{ clause: "unique (gid) in Google", id: indexes.key(1027), kind: Unique }
-{ clause: "unique (sub) in Apple", id: indexes.key(1028), kind: Unique }
+{ clause: "index (user)", kind: Implied, id: indexes.key(1029) }
+{ clause: "key id", kind: PrimaryKey, id: indexes.key(1025) }
+{ clause: "unique (gid) in Google", kind: Unique, id: indexes.key(1027) }
+{ clause: "unique (sub) in Apple", kind: Unique, id: indexes.key(1028) }
 

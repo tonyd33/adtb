@@ -32,8 +32,8 @@ query rowsort
   where d.blocking == key b and d.dropped == key m
   select { object: d.object, version: m.version, bundle: b.name }
 ----
-{ bundle: "api-2.0", object: "auth::no_blank", version: migrations.key(3) }
-{ bundle: "web-2.0", object: "auth::no_blank", version: migrations.key(3) }
+{ object: "auth::no_blank", version: migrations.key(3), bundle: "api-2.0" }
+{ object: "auth::no_blank", version: migrations.key(3), bundle: "web-2.0" }
 
 bundle api-2.0 pins 2 edition "2026-10"
   import auth
@@ -44,7 +44,7 @@ query rowsort
   from d in sys::pending_drops, b in catalog::bundles where d.blocking == key b
   select { object: d.object, bundle: b.name }
 ----
-{ bundle: "api-2.0", object: "auth::no_blank" }
+{ object: "auth::no_blank", bundle: "api-2.0" }
 
 reopen
 

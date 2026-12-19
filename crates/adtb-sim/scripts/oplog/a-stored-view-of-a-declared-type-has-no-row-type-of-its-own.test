@@ -13,5 +13,5 @@ query rowsort
              ctors: from c in catalog::constructors where c.sum == r.sum select { ctor: c.name, id: c.id,
                fields: from f in catalog::fields.Payload where f.ctor == c.id select { field: f.name, id: f.id } } }
 ----
-{ ctors: [{ ctor: "User", fields: [{ field: "id", id: fields.key(1024) }, { field: "name", id: fields.key(1025) }], id: constructors.key(1025) }], id: relations.key(1032), type: "User", type_id: types.key(1024), view: "named" }
+{ view: "named", id: relations.key(1032), type: "User", type_id: types.key(1024), ctors: [{ ctor: "User", id: constructors.key(1025), fields: [{ field: "id", id: fields.key(1024) }, { field: "name", id: fields.key(1025) }] }] }
 

@@ -29,7 +29,7 @@ sessions.key(2)
 query
   from h in sys::horizons select { relation: h.relation, ctor: h.ctor, txn: h.txn, session: h.session, query: h.query }
 ----
-{ ctor: constructors.key(1025), query: None, relation: relations.key(1026), session: sessions.key(2), txn: $A }
+{ relation: relations.key(1026), ctor: constructors.key(1025), txn: $A, session: sessions.key(2), query: None }
 
 rollback a
 

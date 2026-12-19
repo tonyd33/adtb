@@ -26,6 +26,6 @@ query rowsort
       over: from x in catalog::index_ctors, c in catalog::constructors
       where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (n) in A", id: indexes.key(1026), over: ["A"] }
-{ clause: "index (n) in S", id: indexes.key(1025), over: ["A"] }
-{ clause: "key id", id: indexes.key(1024), over: ["A", "B"] }
+{ id: indexes.key(1024), clause: "key id", over: ["A", "B"] }
+{ id: indexes.key(1025), clause: "index (n) in S", over: ["A"] }
+{ id: indexes.key(1026), clause: "index (n) in A", over: ["A"] }
