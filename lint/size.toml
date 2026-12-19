@@ -34,7 +34,7 @@
 "xtask" = 30464
 
 [test]
-"crates/adtb" = 182229
+"crates/adtb" = 180269
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4453
 "crates/adtb-conformance" = 51088
@@ -49,7 +49,7 @@
 "crates/adtb-shell" = 8159
 "crates/adtb-sim" = 326169
 "crates/adtb-simkit" = 5365
-"crates/adtb-store" = 100025
+"crates/adtb-store" = 99888
 "crates/adtb-sys" = 11667
 "crates/adtb-testkit" = 155616
 "crates/adtb-tree-sitter" = 1237
