@@ -122,6 +122,32 @@ enum Side {
     Before,
 }
 
+/// The keys of `side` of `key` a descent seeks, on the pages at `level`.
+#[derive(Clone, Copy)]
+struct Seek<'k> {
+    key: &'k [u8],
+    level: u16,
+    side: Side,
+}
+
+impl<'k> Seek<'k> {
+    fn at(key: &'k [u8], level: u16) -> Self {
+        Seek {
+            key,
+            level,
+            side: Side::At,
+        }
+    }
+
+    fn before(key: &'k [u8], level: u16) -> Self {
+        Seek {
+            key,
+            level,
+            side: Side::Before,
+        }
+    }
+}
+
 enum Step {
     Right(Pid, Vec<u8>),
     Down(Pid),
@@ -382,7 +408,7 @@ impl BTree {
         level: u16,
     ) -> Result<Descent, Error> {
         Ok(self
-            .descend_to(pager, from, key, level, Side::At, |_| Ok(()))?
+            .descend_to(pager, from, Seek::at(key, level), |_| Ok(()))?
             .0)
     }
 
@@ -395,25 +421,22 @@ impl BTree {
         level: u16,
     ) -> Result<Pid, Error> {
         Ok(self
-            .descend_to(pager, self.root, key, level, Side::Before, |_| Ok(()))?
+            .descend_to(pager, self.root, Seek::before(key, level), |_| Ok(()))?
             .0
             .pid)
     }
 
-    /// Returns the descent [`BTree::descend`] makes, or for `Side::Before`
-    /// the one to the keys just below `key`, and what `f` makes of the page
-    /// it ends at, from the same read.
+    /// Returns the descent [`BTree::descend`] makes to `seek`, or for `Side::Before` the one to
+    /// the keys just below its key, and what `f` makes of the page it ends at, from the same read.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn descend_to<R: Runtime, T>(
         &self,
         pager: &Pager<R>,
         from: Pid,
-        key: &[u8],
-        level: u16,
-        side: Side,
+        seek: Seek<'_>,
         f: impl Fn(&Node) -> Result<T, Malformed>,
     ) -> Result<(Descent, T), Error> {
+        let Seek { key, level, side } = seek;
         let mut start = from;
         'descent: loop {
             let mut pid = start;
@@ -675,7 +698,7 @@ impl BTree {
     ) -> Result<Option<Vec<u8>>, Error> {
         let low = |n: &Node| Ok(n.low()?.map(<[u8]>::to_vec));
         Ok(self
-            .descend_to(pager, self.root, key, level, Side::At, low)?
+            .descend_to(pager, self.root, Seek::at(key, level), low)?
             .1)
     }
 
@@ -687,7 +710,7 @@ impl BTree {
         key: &[u8],
         f: impl Fn(&Node) -> Result<T, Malformed>,
     ) -> Result<T, Error> {
-        Ok(self.descend_to(pager, self.root, key, 0, Side::At, f)?.1)
+        Ok(self.descend_to(pager, self.root, Seek::at(key, 0), f)?.1)
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -702,7 +725,7 @@ impl BTree {
         pager: &Pager<R>,
         entry: &[u8],
     ) -> Result<Option<Pid>, Error> {
-        let (descent, held) = self.descend_to(pager, self.root, entry, 0, Side::At, |n| {
+        let (descent, held) = self.descend_to(pager, self.root, Seek::at(entry, 0), |n| {
             leaf::contains(n, entry)
         })?;
         Ok(held.then_some(descent.pid))
