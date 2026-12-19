@@ -296,8 +296,9 @@ impl<R: Runtime> RoleBinding<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
-            let (admitted, work, call, _open) = self.admit_registered(&e, ordinal, &args, &opts)?;
-            submit(&e, (admitted, work), Some(call), opts)
+            let (admitted, work, call, _open) =
+                self.admit_registered(&e, ordinal, &args, &opts, None)?;
+            submit(&e, (admitted, work), Some(call), opts, None)
         };
         submitted().map_err(served)
     }

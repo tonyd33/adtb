@@ -20,6 +20,7 @@ pub(super) use tables::{CredentialRow, PeerRow};
 mod task;
 #[cfg(test)]
 mod tests;
+mod transaction;
 
 use crate::api::entered::{Enters, WeakHandle};
 use std::collections::BTreeSet;

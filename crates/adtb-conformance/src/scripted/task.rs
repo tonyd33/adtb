@@ -82,6 +82,13 @@ pub(super) fn acted(
         }) => Until::Committed,
         Stop::Done(Completion::Committed { .. }) => Until::Incomplete,
         Stop::Done(Completion::Failed(e)) => Until::Failed(refused(&e)),
+        Stop::Done(
+            Completion::Begun { .. } | Completion::Provisional { .. } | Completion::RolledBack,
+        ) => {
+            let what = "the task completes as a request of an interactive transaction, which no \
+                        script submits";
+            return Err(Differs::at(step, what));
+        }
     };
     if got != *want {
         let differs = Differs::at(step, "the task stops otherwise");

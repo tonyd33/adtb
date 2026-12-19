@@ -1368,15 +1368,15 @@ pub(super) struct Bound {
 
 impl<R: Runtime> Registered<R> {
     /// Returns the call of `ordinal` with `args` for `caller`, checked as
-    /// [`call`](Registered::call) checks it.
+    /// [`call`](Registered::call) checks it, `in_txn` as [`Registered::admitted`] takes it.
     pub(super) fn bound(
         &self,
         e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
-        caller: Val,
+        (caller, in_txn): (Val, Option<bool>),
     ) -> Result<(Bound, Prepared), Error> {
-        let (_, prepared, due) = self.admitted(e, ordinal, args, None, || Ok(caller))?;
+        let (_, prepared, due) = self.admitted(e, ordinal, args, in_txn, || Ok(caller))?;
         let bound = Bound {
             due,
             entry: ordinal as usize - 1,
@@ -1449,6 +1449,10 @@ impl<R: Runtime> Registered<R> {
 impl Bound {
     pub(super) fn name(&self) -> &str {
         &self.checked.name
+    }
+
+    pub(super) fn version(&self) -> u64 {
+        self.checked.version
     }
 
     /// Returns `err`, the failure of the call, with a violation's report encoded at the version

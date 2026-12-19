@@ -19,6 +19,7 @@ use crate::write::{self, EngineRow, engine_value};
 
 use super::super::{Error, RejectReason};
 use super::task::{Request, Running, Shared, Stopper};
+use super::transaction::Registry;
 use super::waits::{Sampled, Waits};
 
 /// The sessions issued and the calls of each.
@@ -34,6 +35,7 @@ pub(in crate::api) struct Activity<R: Runtime> {
     _engine: Arc<Live>,
     waits: Waits<R>,
     steps: Arc<Steps>,
+    pub(super) registry: Registry<R>,
 }
 
 /// Whose a session is.
@@ -149,6 +151,8 @@ pub(super) enum Wait {
     Capacity,
     /// The acknowledgement of its output's drain.
     Drain,
+    /// The end of the requests of its interactive transaction received before it.
+    Claim,
 }
 
 /// The reason a call waits, as `sys::WaitReason` names it.
@@ -170,6 +174,7 @@ impl Wait {
             Wait::Gate(Gate::Offline) => internal("an offline rebuild of a relation it writes"),
             Wait::Capacity => internal("capacity for its next batch"),
             Wait::Drain => internal("the acknowledgement of its output's drain"),
+            Wait::Claim => internal("the earlier requests of its transaction"),
         }
     }
 }
@@ -193,6 +198,7 @@ impl<R: Runtime> Activity<R> {
         let sessions = BTreeMap::from([(engine.id, Arc::downgrade(&engine))]);
         Activity {
             waits: Waits::new(rt.clone()),
+            registry: Registry::new(rt.clone()),
             rt,
             sessions: Lock::new(sessions),
             next: AtomicU64::new(2),

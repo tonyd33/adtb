@@ -9,7 +9,7 @@ use adtb_lang::types::Ty;
 use crate::exec::{Arena, Val};
 
 use super::super::arrow::{self, ArrowField, ArrowSchema, RecordBatch};
-use super::super::{Error, Position};
+use super::super::{Error, Position, TxnId};
 
 /// The form a task's result batches take.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,5 +161,15 @@ pub enum Completion {
         attempts: u32,
         incomplete: bool,
     },
+    /// A Begin, naming the transaction it began.
+    Begun {
+        txn: TxnId,
+    },
+    /// A call of an interactive transaction, its effects provisional until the transaction
+    /// commits, at the position of the transaction's snapshot.
+    Provisional {
+        snapshot: Position,
+    },
+    RolledBack,
     Failed(Error),
 }

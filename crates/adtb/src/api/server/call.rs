@@ -30,6 +30,9 @@ use super::gate::Readmission;
 use super::result::{Completion, Layout};
 use super::tables::{CallOrigin, CallRow};
 use super::task::{Out, Request, Shared, TaskOptions, stopped};
+use super::transaction::Claim;
+use crate::api::expiry::Lent;
+use crate::api::txn::{RunsAt, expired};
 
 /// What a task calls.
 pub(super) enum Work {
@@ -53,6 +56,8 @@ enum Phase<R: Runtime> {
     Deferring(Deferring),
     Writing(Writing),
     Commanding(Commanding),
+    /// A call of an interactive transaction running its statements.
+    InTxn(Interactive<R>),
     Output(Output<R>),
     /// A read's output is formed; its transaction stays open until the drain is acknowledged.
     Drain(Option<(TxnId, Txn)>),
@@ -63,7 +68,11 @@ impl<R: Runtime> Phase<R> {
     fn runs_statements(&self) -> bool {
         matches!(
             self,
-            Phase::Start | Phase::Deferring(_) | Phase::Writing(_) | Phase::Commanding(_)
+            Phase::Start
+                | Phase::Deferring(_)
+                | Phase::Writing(_)
+                | Phase::Commanding(_)
+                | Phase::InTxn(_)
         )
     }
 
@@ -71,6 +80,7 @@ impl<R: Runtime> Phase<R> {
     fn xid(&self) -> Option<Xid> {
         match self {
             Phase::Writing(w) => w.tx.as_ref().and_then(|(_, tx)| tx.xid()),
+            Phase::InTxn(i) => i.lent.as_ref().and_then(|l| l.txn().xid()),
             _ => None,
         }
     }
@@ -80,6 +90,7 @@ impl<R: Runtime> Phase<R> {
         match self {
             Phase::Deferring(d) => Some(d.tx.began()),
             Phase::Writing(w) => w.tx.as_ref().map(|(_, tx)| tx.began()),
+            Phase::InTxn(i) => Some(i.began),
             _ => None,
         }
     }
@@ -98,6 +109,15 @@ struct Deferring {
 struct Writing {
     tx: Option<(TxnId, Txn)>,
     attempts: u32,
+    rerun: Option<Rerun>,
+    /// The transaction the waker is registered on.
+    watched: Option<(Xid, Waker)>,
+}
+
+/// A call of an interactive transaction, and the transaction while its statements wait.
+struct Interactive<R: Runtime> {
+    began: Instant,
+    lent: Option<Lent<R>>,
     rerun: Option<Rerun>,
     /// The transaction the waker is registered on.
     watched: Option<(Xid, Waker)>,
@@ -165,6 +185,8 @@ pub(super) struct Call<R: Runtime> {
     unrecorded: Cell<bool>,
     /// What the statement whose failure the call last met violated.
     violated: Option<write::Violated>,
+    /// The call's claim on its interactive transaction, for a call of one.
+    txn: Option<Claim<R>>,
 }
 
 /// How a phase of a step ended.
@@ -191,6 +213,7 @@ impl<R: Runtime> Call<R> {
         (admitted, work): (Admitted, Work),
         (role_call, facts): (Option<RoleCall<R>>, Option<Arc<Facts>>),
         opts: TaskOptions,
+        txn: Option<Claim<R>>,
     ) -> Call<R> {
         let e = engine.enter();
         let limit = (opts.call.limit).or_else(|| e.settings.lock(&e.rt).statement());
@@ -211,6 +234,7 @@ impl<R: Runtime> Call<R> {
             phase: Phase::Start,
             unrecorded: Cell::new(false),
             violated: None,
+            txn,
         }
     }
 
@@ -290,6 +314,11 @@ impl<R: Runtime> Call<R> {
     /// call queues for it again, ordered by its transaction's start, before the phase resumes.
     fn advance(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
         loop {
+            if self.txn.as_ref().is_some_and(|c| !c.ready(waker)) {
+                self.shared.waits(Wait::Claim);
+                let deadline = self.admitted.entry().deadline;
+                return Ok(deadline.map_or(Step::Wait, Step::WaitUntil));
+            }
             if !self.admitted(e, waker)? {
                 self.shared.waits(Wait::Admission { since: e.clock() });
                 return Ok(self
@@ -303,6 +332,7 @@ impl<R: Runtime> Call<R> {
                 Phase::Deferring(d) => self.defer(e, d, waker)?,
                 Phase::Writing(w) => self.write(e, w, waker)?,
                 Phase::Commanding(c) => self.commanding(e, c, waker)?,
+                Phase::InTxn(i) => self.interactive(e, i, waker)?,
                 Phase::Output(o) => self.output(e, o, waker)?,
                 Phase::Drain(tx) => self.drain(e, tx, waker)?,
                 Phase::Over => Then::Step(Step::Done),
@@ -400,6 +430,15 @@ impl<R: Runtime> Call<R> {
             && b.due
         {
             e.renew(b.name());
+        }
+        if let Some(claim) = &self.txn {
+            self.phase = Phase::InTxn(Interactive {
+                began: claim.open().began(),
+                lent: None,
+                rerun: None,
+                watched: None,
+            });
+            return Ok(Then::Next);
         }
         let p = self.admitted.prepared();
         if self.role_call.is_some()
@@ -738,6 +777,107 @@ impl<R: Runtime> Call<R> {
         }
     }
 
+    /// Run the call's statements in its interactive transaction, waiting without the worker while
+    /// one waits for another transaction, then settle it as provisional. A failure takes back
+    /// the call's effects, and ends the transaction when its class ends one.
+    fn interactive(
+        &mut self,
+        e: &Entered<'_, R>,
+        mut i: Interactive<R>,
+        waker: &Waker,
+    ) -> Result<Then, Error> {
+        let open = self
+            .txn
+            .as_ref()
+            .expect("a call in a transaction holds its claim");
+        let open = open.open().clone();
+        let lent = match i.lent.take() {
+            Some(lent) => lent,
+            None => open.take(e)?,
+        };
+        open.runs_at(match &self.work {
+            Work::Registered(b) => RunsAt::Pinned(b.version()),
+            Work::Text => RunsAt::Snapshot,
+        })?;
+        i.watched = None;
+        let bounds = self.bounds(e);
+        let expires = open.expires();
+        let ends = expires.as_ref().map(|d| d.at);
+        let bounds = write::Bounds {
+            suspend: true,
+            rerun: i.rerun,
+            deadline: [bounds.deadline.clone(), expires]
+                .into_iter()
+                .flatten()
+                .min_by_key(|d| d.at),
+            ..bounds
+        };
+        let limit = bounds.limit;
+        let id = open.id();
+        let ran =
+            open.with_local(|local| e.resumable(id, lent.txn(), &self.admitted, local, bounds));
+        match ran {
+            Ok(rows) => {
+                open.rest();
+                let snapshot = Position::from(e.db.read_position(lent.txn()));
+                drop(lent);
+                let results = self.whole(e, rows)?;
+                self.audit(e, None)?;
+                self.shared.defer(|s| {
+                    s.provisional = true;
+                    s.settle(Completion::Provisional { snapshot });
+                    ((), [s.observer.take(), None])
+                });
+                self.phase = Phase::Output(Output {
+                    results,
+                    announced: false,
+                    tx: None,
+                });
+                Ok(Then::Next)
+            }
+            Err(Halted::Blocked { on, rerun }) => {
+                i.rerun = Some(rerun);
+                let until = limit.map(|l| (l, rerun.limit_at(l)));
+                if let Some((after, at)) = until
+                    && at <= e.rt.now()
+                {
+                    let limit = exec::Error::StatementLimit(Exceeded::Time { after });
+                    open.rest();
+                    return Err(e.write_error(id, write::Error::from(limit)));
+                }
+                let tx = lent.txn();
+                let watched = match on {
+                    Awaited::Writer { xid, heap } => e.db.watch(tx.xid(), (xid, heap), waker),
+                    Awaited::Gate(gate) => Ok(e.db.watch_gate(tx.xid(), gate, waker)),
+                };
+                match watched {
+                    Ok(Watch::Ended) => {
+                        i.lent = Some(lent);
+                        self.phase = Phase::InTxn(i);
+                        Ok(Then::Next)
+                    }
+                    Ok(Watch::Pending) => {
+                        self.shared.waits(awaited(e, on));
+                        i.watched = Some((on.xid(), waker.clone()));
+                        i.lent = Some(lent);
+                        self.phase = Phase::InTxn(i);
+                        let at = until.map(|(_, at)| at).into_iter().chain(ends).min();
+                        Ok(Then::Step(at.map_or(Step::Wait, Step::WaitUntil)))
+                    }
+                    Err(f) => Err(open.end(e, lent, e.write_error(id, f.into()))),
+                }
+            }
+            Err(Halted::Failed(f)) => {
+                self.violated = f.violated();
+                if f.ends || expired(&f.error) {
+                    return Err(open.end(e, lent, f.error));
+                }
+                open.rest();
+                Err(f.error)
+            }
+        }
+    }
+
     /// Count another attempt after the failure `err` of an aborted one, or return `err` when
     /// it is no serialization failure, a command has run, the call has no reruns left, or its
     /// owner asked it to stop.
@@ -871,6 +1011,7 @@ impl<R: Runtime> Call<R> {
             Ok(None) => {
                 self.phase = match o.tx {
                     Some(tx) => Phase::Drain(Some(tx)),
+                    None if self.txn.is_some() => Phase::Drain(None),
                     None => Phase::Over,
                 };
                 Ok(Then::Next)
@@ -1081,6 +1222,12 @@ impl<R: Runtime> Call<R> {
             Phase::Commanding(c) => {
                 if let Some((on, waker)) = &c.watched {
                     e.db.withdraw(None, *on, waker);
+                }
+                None
+            }
+            Phase::InTxn(i) => {
+                if let (Some(lent), Some((on, waker))) = (&i.lent, &i.watched) {
+                    e.db.withdraw(lent.txn().xid(), *on, waker);
                 }
                 None
             }

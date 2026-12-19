@@ -130,7 +130,7 @@ impl Failed {
 }
 
 /// Returns whether `e` is the refusal of a transaction past its limits.
-fn expired(e: &Error) -> bool {
+pub(super) fn expired(e: &Error) -> bool {
     matches!(
         e,
         Error::Rejected {

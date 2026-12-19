@@ -193,14 +193,16 @@ impl<R: Runtime> RoleSession<R> {
 }
 
 impl<R: Runtime> RoleBinding<R> {
-    /// Admit the call of `ordinal` with `args` to run as a task under `opts`. Returns the
-    /// admitted program, the work of its result, its call and the engine held open.
+    /// Admit the call of `ordinal` with `args` to run as a task under `opts`, in a transaction of
+    /// its own when `in_txn` is `None`, else in one that is read-only when it holds `true`.
+    /// Returns the admitted program, the work of its result, its call and the engine held open.
     pub(super) fn admit_registered<'e>(
         &self,
         e: &'e Handle<R>,
         ordinal: u32,
         args: &[Val],
         opts: &TaskOptions,
+        in_txn: Option<bool>,
     ) -> Result<(Admitted, Work, RoleCall<R>, Entered<'e, R>), Error> {
         let session = self.session();
         let callee = self
@@ -222,7 +224,8 @@ impl<R: Runtime> RoleBinding<R> {
         let entered = e.call()?;
         let e = &entered;
         let hash = self.registered().arguments(ordinal, args)?;
-        let (bound, p) = match self.registered().bound(e, ordinal, args, caller.clone()) {
+        let (bound, p) = match (self.registered()).bound(e, ordinal, args, (caller.clone(), in_txn))
+        {
             Ok(bound) => bound,
             Err(err) => {
                 e.audit_call(

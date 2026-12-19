@@ -207,6 +207,14 @@ impl<R: Runtime> Slot<R> {
         }
     }
 
+    /// Returns the error the engine ended the transaction with, once it has.
+    pub(super) fn outcome(&self) -> Option<Error> {
+        match &self.held.lock(&self.rt).state {
+            State::Ended(e) => Some(e.clone()),
+            State::Open(_) | State::Running | State::Ending | State::Closed => None,
+        }
+    }
+
     /// Returns when the transaction passes its transaction limit, and the limit.
     pub(super) fn ends(&self) -> Option<(Instant, Duration)> {
         self.held.lock(&self.rt).expiry.ends()

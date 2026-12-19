@@ -23,6 +23,7 @@ use super::RoleSession;
 use super::activity::{Facts, Wait};
 use super::call::{Call, RoleCall, Work};
 use super::result::{Completion, Format, Layout, ResultBatch};
+use super::transaction::Claim;
 
 /// The options of a submitted call.
 #[derive(Clone, Debug, Default)]
@@ -86,6 +87,9 @@ pub(super) struct State {
     /// Set while the call commits; a request then waits for the commit's outcome.
     pub(super) committing: bool,
     pub(super) committed: bool,
+    /// Set once a call of an interactive transaction has run its statements: a request then
+    /// abandons its output and leaves its effects.
+    pub(super) provisional: bool,
     /// The transport's waker, which wakes with the waking thread unmarked.
     pub(super) observer: Option<Waker>,
     /// The call's waker while it waits for capacity or the drain acknowledgement.
@@ -97,9 +101,19 @@ pub(super) struct State {
     pub(super) deferred: Vec<Waker>,
     /// What the call waits for, `None` while it runs a step or has returned.
     waiting: Option<Wait>,
+    /// Set for a Begin, Commit or Rollback, which no request of the owner stops.
+    control: bool,
 }
 
 impl State {
+    /// Returns the state of a Begin, Commit or Rollback.
+    pub(super) fn control() -> State {
+        State {
+            control: true,
+            ..State::default()
+        }
+    }
+
     /// Record `grant` as the call's, held until [`State::released`].
     pub(super) fn granted(&mut self, grant: &Arc<Grant>) {
         self.grant = Arc::downgrade(grant);
@@ -211,14 +225,15 @@ impl<R: Runtime> Shared<R> {
 
     /// Record the owner's request `r`, and stop the call unless it has committed, settled, or
     /// produced and drained its output: cancel its running statement through `token` and
-    /// withdraw it from the scheduler.
+    /// withdraw it from the scheduler. A call that committed keeps its output on a cancel.
     fn request(&self, admitted: &exec::Admitted<R>, r: Request, token: &CancelToken) {
         let stop = self.with(|s| {
-            if (s.drained && s.produced) || (s.settled.is_some() && !s.committed) {
+            let decided = s.committed || s.provisional;
+            if s.control || (s.drained && s.produced) || (s.settled.is_some() && !decided) {
                 return (false, [None, None]);
             }
-            if s.committed {
-                if r != Request::Cancel {
+            if decided {
+                if r != Request::Cancel || s.provisional {
                     s.abandon();
                     return (true, s.wakers());
                 }
@@ -397,6 +412,16 @@ impl<R: Runtime> Running<R> {
 }
 
 impl<R: Runtime> Task<R> {
+    /// Returns the task of `admitted`, which shares `shared` and has no caller's token.
+    pub(super) fn owned(shared: Arc<Shared<R>>, admitted: exec::Admitted<R>) -> Task<R> {
+        Task {
+            parts: Gated::new(Parts { shared, admitted }),
+            cancel: CancelToken::new(),
+            caller: None,
+            call: None,
+        }
+    }
+
     /// Returns the key of the call's row of `sys::calls`, for a role session's call.
     pub fn call(&self) -> Option<i64> {
         self.call
@@ -506,7 +531,7 @@ impl<R: Runtime> RoleSession<R> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
             let (admitted, call, _open) = self.admit_text(&e, text, params, &opts)?;
-            submit(&e, (admitted, Work::Text), Some(call), opts)
+            submit(&e, (admitted, Work::Text), Some(call), opts, None)
         };
         submitted().map_err(served)
     }
@@ -547,6 +572,7 @@ pub(super) fn submit<R: Runtime>(
     (admitted, work): (Admitted, Work),
     role_call: Option<RoleCall<R>>,
     mut opts: TaskOptions,
+    txn: Option<Claim<R>>,
 ) -> Result<Task<R>, Error> {
     let e = handle.enter();
     let sched = e.scheduler();
@@ -588,6 +614,7 @@ pub(super) fn submit<R: Runtime>(
         (admitted, work),
         (role_call, facts),
         opts,
+        txn,
     );
     match sched.admit(entry, Box::new(call)) {
         Ok(admitted) => {
@@ -614,7 +641,7 @@ pub(super) fn submit<R: Runtime>(
 }
 
 /// Returns the error of a call the admission queue refused, `bound` its byte bound.
-fn refusal(reason: Refusal, bound: usize) -> Error {
+pub(super) fn refusal(reason: Refusal, bound: usize) -> Error {
     match reason {
         Refusal::Overloaded => Error::Retry {
             reason: RetryReason::Overloaded {
@@ -815,6 +842,7 @@ mod tests {
             (admitted, Work::Text),
             Some(call),
             TaskOptions::default(),
+            None,
         )
         .expect("the queue has room");
         let got = loop {
