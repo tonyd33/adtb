@@ -1,6 +1,8 @@
 use crate::key::Tid;
 use crate::mvcc::{Writers, Xid};
 
+use super::page::{array_at, u64_at};
+
 /// The length of the header every version starts with.
 pub(crate) const HEADER_LEN: usize = 24;
 
@@ -24,10 +26,9 @@ impl Header {
     ///
     /// Precondition: `version` is at least [`HEADER_LEN`] bytes long.
     pub fn read(version: &[u8]) -> Header {
-        let (writers, next) = version[..HEADER_LEN].split_at(Writers::LEN);
         Header {
-            writers: Writers::decode(writers.try_into().expect("writers bytes")),
-            next: tid_from_bits(u64::from_le_bytes(next.try_into().expect("next bytes"))),
+            writers: Writers::decode(&array_at(version, 0)),
+            next: tid_from_bits(u64_at(version, Writers::LEN)),
         }
     }
 

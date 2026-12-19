@@ -879,7 +879,7 @@ fn a_page_check_finds_overlapping_tuples_and_bad_states() {
         "a page with a bad state is out of frame"
     );
     let kinded = Kinded::of(&p).expect("a page of a heap kind");
-    assert!(kinded.check().contains(&"slot 0 has state 9".to_owned()));
+    assert!(kinded.problems().contains(&"slot 0 has state 9".to_owned()));
     let mut f = heap_page(Arrangement::Fixed { width: 40 }, 0);
     edit(&mut f)
         .insert(&version(1, &[0; 16]), Flags::NONE)

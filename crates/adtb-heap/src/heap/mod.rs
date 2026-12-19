@@ -178,19 +178,24 @@ impl WriteTarget {
         }
     }
 
-    /// Fail as changed, a write of heap `heap`, unless the version holds the header required.
-    fn check(self, heap: HeapNo, current: Option<Header>) -> Result<(), Error> {
-        if self
-            .expected
-            .is_some_and(|expected| Some(expected) != current)
-        {
-            let deleters = current.and_then(|h| h.writers.deleter());
-            Err(Error::Changed(Conflict::changed(
-                heap.get(),
-                deleters.into_iter().collect(),
-            )))
-        } else {
-            Ok(())
+    /// Returns `current`, what holds the version, when there is one and `header` reads the header
+    /// required from it. Fail as changed, a write of heap `heap`, otherwise.
+    fn check<T>(
+        self,
+        heap: HeapNo,
+        current: Option<T>,
+        header: impl Fn(&T) -> Header,
+    ) -> Result<T, Error> {
+        let found = current.as_ref().map(header);
+        match current {
+            Some(held) if self.expected.is_none_or(|expected| Some(expected) == found) => Ok(held),
+            _ => {
+                let deleters = found.and_then(|h| h.writers.deleter());
+                Err(Error::Changed(Conflict::changed(
+                    heap.get(),
+                    deleters.into_iter().collect(),
+                )))
+            }
         }
     }
 }

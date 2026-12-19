@@ -1,5 +1,6 @@
 use std::borrow::Borrow;
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use crate::key::{Tid, Value};
 use crate::runtime::Runtime;
@@ -30,12 +31,13 @@ pub(super) fn link(page: HeapPage<'_>, pid: u64, slot: usize) -> Option<usize> {
 
 /// Returns the slots of the chain from `start`, following `link` until it ends or a slot repeats.
 fn chain(start: usize, link: impl Fn(usize) -> Option<usize>) -> Vec<usize> {
-    let mut members = vec![start];
-    while let Some(to) = link(*members.last().unwrap()) {
+    let (mut members, mut at) = (vec![start], start);
+    while let Some(to) = link(at) {
         if members.contains(&to) {
             break;
         }
         members.push(to);
+        at = to;
     }
     members
 }
@@ -43,12 +45,18 @@ fn chain(start: usize, link: impl Fn(usize) -> Option<usize>) -> Vec<usize> {
 /// Returns the slot holding the first version of the chain at `slot` of `page`: `slot` when it
 /// holds a version, or the slot a redirect there names when that holds one.
 fn start(page: HeapPage<'_>, slot: usize) -> Option<usize> {
-    match page.get(slot) {
-        Slot::Normal { .. } => Some(slot),
-        Slot::Redirect(to) if matches!(page.get(usize::from(to)), Slot::Normal { .. }) => {
-            Some(usize::from(to))
-        }
+    first(page, slot).map(|(slot, ..)| slot)
+}
+
+/// Returns the slot [`start`] finds with its flags and the bytes of its version.
+fn first(page: HeapPage<'_>, slot: usize) -> Option<(usize, Flags, Range<usize>)> {
+    let version = |slot: usize| match page.get(slot) {
+        Slot::Normal { flags, at } => Some((slot, flags, at)),
         _ => None,
+    };
+    match page.get(slot) {
+        Slot::Redirect(to) => version(usize::from(to)),
+        _ => version(slot),
     }
 }
 
@@ -140,11 +148,8 @@ fn holder<'s, 'g>(
 
 /// Returns the version at `at` on `page`, page `at.page()` held by `heap`, as a link, following a
 /// redirect to the version it names. Returns `None` when the slot leads to no version.
-fn link_at(page: HeapPage<'_>, heap: HeapNo, at: Tid) -> Option<(Link, std::ops::Range<usize>)> {
-    let slot = start(page, usize::from(at.slot()))?;
-    let Slot::Normal { flags, at: range } = page.get(slot) else {
-        unreachable!("a chain starts at a version")
-    };
+fn link_at(page: HeapPage<'_>, heap: HeapNo, at: Tid) -> Option<(Link, Range<usize>)> {
+    let (slot, flags, range) = first(page, usize::from(at.slot()))?;
     let link = Link {
         tid: tid(Pid::of(at), slot),
         heap,

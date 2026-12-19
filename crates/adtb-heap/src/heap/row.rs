@@ -126,7 +126,7 @@ fn tag_width(ctors: &[CtorType]) -> usize {
     if ctors.len() < 2 {
         return 0;
     }
-    match ctors.iter().map(|c| c.id.get()).max().unwrap() {
+    match ctors.iter().map(|c| c.id.get()).max().unwrap_or(0) {
         0..=0xff => 1,
         0x100..=0xffff => 2,
         _ => 4,

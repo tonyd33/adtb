@@ -12,7 +12,9 @@ use crate::vacuum::Vacuuming;
 
 use super::dir::planted::fanout;
 use super::dir::{Above, Fit, Space, need_category, page_category};
-use super::page::{Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot};
+use super::page::{
+    Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot, array_at, u32_at, u64_at,
+};
 use super::row::{Pointer, value_limit};
 use super::slotted;
 use super::stage::Stage;
@@ -139,13 +141,11 @@ pub(crate) struct Chunk {
 }
 
 fn chunk(tuple: &[u8]) -> Chunk {
-    let bytes_at = |at: usize| -> [u8; 8] { tuple[at..at + 8].try_into().unwrap() };
-    let u32_at = |at: usize| u32::from_le_bytes(tuple[at..at + 4].try_into().unwrap());
     Chunk {
-        next: tid_from_bits(u64::from_le_bytes(bytes_at(NEXT))),
-        writer: Xid::from_le_bytes(bytes_at(WRITER)),
-        head: u32_at(ROLE) == HEAD,
-        count: u32_at(COUNT),
+        next: tid_from_bits(u64_at(tuple, NEXT)),
+        writer: Xid::from_le_bytes(array_at(tuple, WRITER)),
+        head: u32_at(tuple, ROLE) == HEAD,
+        count: u32_at(tuple, COUNT),
     }
 }
 
@@ -262,25 +262,25 @@ fn chunk_fault(page: &impl Owned, owner: u32, slot: usize) -> Option<Shape> {
 }
 
 /// Change the chunk at `tid` on `page`, a page of store `owner`, by `f`, unless `f` refuses it.
-/// Returns false when no chunk is there or `f` refuses it, leaving the page unchanged.
+/// Returns the page's position in the store's directory, or `None` when no chunk is there or `f`
+/// refuses it, leaving the page unchanged.
 fn update_chunk(
     page: &mut PageCopy,
     owner: u32,
     tid: Tid,
     f: impl FnOnce(&mut Chunk) -> bool,
-) -> bool {
-    let Some(mut c) = chunk_at(page, owner, usize::from(tid.slot())) else {
-        return false;
+) -> Option<u32> {
+    let found = store_page(page, owner)?;
+    let position = found.position();
+    let Slot::Normal { at, .. } = found.get(usize::from(tid.slot())) else {
+        return None;
     };
+    let mut c = chunk(&found.bytes()[at.clone()]);
     if !f(&mut c) {
-        return false;
+        return None;
     }
-    let mut page = HeapPageMut::any(page).expect("tuple_at found a chunk");
-    let Slot::Normal { at, .. } = page.view().get(usize::from(tid.slot())) else {
-        unreachable!("tuple_at found a chunk");
-    };
-    set_chunk(page.version_mut(at), c);
-    true
+    set_chunk(&mut page[at], c);
+    Some(position)
 }
 
 fn tid(pid: Pid, slot: usize) -> Tid {
@@ -621,19 +621,21 @@ impl LargeStore {
         self.update(stage, pager, pointer.first, |c| {
             c.count += 1;
             c.head
-        })
+        })?;
+        Ok(())
     }
 
-    /// Change the chunk at `tid` by `f` in `stage`, latching its page. Refuses the page when no
-    /// chunk is there or `f` refuses it: every caller's pointer was vouched for by a read of the
-    /// same call or the store's own walk, so [`liar`] blames the page.
+    /// Change the chunk at `tid` by `f` in `stage`, latching its page. Returns the page's position
+    /// in the store's directory. Refuses the page when no chunk is there or `f` refuses it: every
+    /// caller's pointer was vouched for by a read of the same call or the store's own walk, so
+    /// [`liar`] blames the page.
     fn update<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
         tid: Tid,
         f: impl FnOnce(&mut Chunk) -> bool,
-    ) -> Result<(), PageError> {
+    ) -> Result<u32, PageError> {
         let pid = Pid::of(tid);
         let copy = stage.page(pager, Rank::Store(pid))?;
         let liar = liar(
@@ -643,8 +645,8 @@ impl LargeStore {
             None,
             Vouched::ByRead,
         );
-        if update_chunk(copy, self.id(), tid, f) {
-            return Ok(());
+        if let Some(position) = update_chunk(copy, self.id(), tid, f) {
+            return Ok(position);
         }
         let shape = match liar {
             Some(Liar::Named(shape)) => shape,
@@ -697,18 +699,14 @@ impl LargeStore {
         let mut write = HeapWrite::new(pager);
         let stage = write.stage();
         let mut left = 0;
-        self.update(stage, pager, pointer.first, |c| {
+        let position = self.update(stage, pager, pointer.first, |c| {
             let pointed = c.head && c.count > 0;
             c.count = c.count.saturating_sub(1);
             left = c.count;
             pointed
         })?;
-        let page = stage.page(pager, Rank::Store(pid))?;
         let mut above = Above::default();
         if left == 0 {
-            let position = HeapPage::any(page)
-                .expect("a page holding a chunk")
-                .position();
             above = self.space.touch(stage, pager, pid, position, true)?;
         }
         Ok(write.commit_store(pager.reserve(), above)?)
@@ -980,19 +978,19 @@ impl LargeStore {
         heads: &[(u16, u32)],
     ) -> Result<(), Refused> {
         let stage = write.stage();
+        let mut zeroed = None;
         for &(slot, count) in heads {
             let head = tid(pid, usize::from(slot));
-            self.update(stage, pager, head, |c| {
+            let position = self.update(stage, pager, head, |c| {
                 c.count = count;
                 c.head
             })?;
+            if count == 0 {
+                zeroed = Some(position);
+            }
         }
-        let page = stage.page(pager, Rank::Store(pid))?;
         let mut above = Above::default();
-        if heads.iter().any(|&(_, count)| count == 0) {
-            let position = HeapPage::any(page)
-                .expect("a page holding a chunk")
-                .position();
+        if let Some(position) = zeroed {
             above = self.space.touch(stage, pager, pid, position, true)?;
         }
         Ok(write.commit_store(pager.reserve(), above)?)
@@ -1142,12 +1140,13 @@ impl LargeStore {
                 problems.push((pid, format!("is not page {position} of the store")));
                 continue;
             };
-            let layout = kinded.check();
-            if !layout.is_empty() {
-                problems.extend(layout.into_iter().map(|what| (pid, what)));
-                continue;
-            }
-            let page = kinded.framed().expect("a page whose slots check is framed");
+            let page = match kinded.check() {
+                Ok(page) => page,
+                Err(layout) => {
+                    problems.extend(layout.into_iter().map(|what| (pid, what)));
+                    continue;
+                }
+            };
             let actual = page_category(page, pager.page_size());
             if cat != actual {
                 problems.push((

@@ -45,11 +45,7 @@ impl Heap {
         let at = target.tid;
         let (old_row, pointers) = loop {
             let raw = self.raw(pager, at)?;
-            let Some(old) = raw else {
-                target.check(self.id(), None)?;
-                panic!("{at:?} holds no version of heap {}", self.id);
-            };
-            target.check(self.id(), Some(Header::read(&old)))?;
+            let old = target.check(self.id(), raw, |v| Header::read(v))?;
             match self.decode(pager, &old)? {
                 Ok(decoded) => break decoded,
                 Err(bad) => self.refuse_bad(pager, Pid::of(at), (), bad)?,
@@ -176,11 +172,7 @@ impl Heap {
     ) -> Result<Undoable<(Tid, Superseded)>, Error> {
         assert_ne!(self.id, to.id, "a retag moves a row to another heap");
         let at = target.tid;
-        let Some(old) = self.raw(pager, at)? else {
-            target.check(self.id(), None)?;
-            panic!("{at:?} holds no version of heap {}", self.id);
-        };
-        target.check(self.id(), Some(Header::read(&old)))?;
+        target.check(self.id(), self.raw(pager, at)?, |v| Header::read(v))?;
         let (body, held) = to.body(pager, xid, row, &[])?;
         let version = version_bytes(Header::new(xid), &body);
         let o = Pid::of(at);

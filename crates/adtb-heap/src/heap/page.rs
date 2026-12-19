@@ -20,25 +20,26 @@ pub(super) fn align8(n: usize) -> usize {
     n.div_ceil(8) * 8
 }
 
+/// Returns the `N` bytes of `bytes` from `at`.
+pub(super) fn array_at<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    std::array::from_fn(|i| bytes[at + i])
+}
+
 pub(super) fn u16_at(page: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([page[at], page[at + 1]])
+    u16::from_le_bytes(array_at(page, at))
 }
 
 pub(super) fn u32_at(page: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(page[at..at + 4].try_into().unwrap())
-}
-
-fn bytes_at(page: &[u8], at: usize) -> [u8; 8] {
-    page[at..at + 8].try_into().unwrap()
+    u32::from_le_bytes(array_at(page, at))
 }
 
 pub(super) fn u64_at(page: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes_at(page, at))
+    u64::from_le_bytes(array_at(page, at))
 }
 
 /// Returns the page the link stored at `at` names, `None` for [`Pid::NONE`].
 pub(super) fn link_at(page: &[u8], at: usize) -> Option<Pid> {
-    let pid = Pid::from_le_bytes(bytes_at(page, at));
+    let pid = Pid::from_le_bytes(array_at(page, at));
     (pid != Pid::NONE).then_some(pid)
 }
 
@@ -191,13 +192,15 @@ impl Owned for PageCopy {
 pub(super) struct Kinded<'g> {
     bytes: &'g [u8],
     owner: u32,
+    arrangement: Arrangement,
 }
 
 impl<'g> Kinded<'g> {
     pub(super) fn of(page: &'g impl Owned) -> Option<Kinded<'g>> {
-        has_heap_kind(page).then(|| Kinded {
+        arrangement(page).map(|arrangement| Kinded {
             bytes: page,
             owner: page.owner(),
+            arrangement,
         })
     }
 
@@ -211,15 +214,26 @@ impl<'g> Kinded<'g> {
     }
 
     /// Returns what is wrong with the page: its format byte, or else its slots.
-    pub(super) fn check(self) -> Vec<String> {
+    pub(super) fn problems(self) -> Vec<String> {
         let format = storage::format(self.bytes);
         if format != FORMAT {
             return vec![format!("names row format {format}")];
         }
-        match arrangement(self.bytes) {
+        match self.arrangement {
             Arrangement::Fixed { .. } => fixed::check(self.bytes),
             Arrangement::Slotted => slotted::check(self.bytes),
         }
+    }
+
+    /// Returns the page as a heap page, or each thing wrong with it as
+    /// [`Kinded::problems`] states it.
+    pub(super) fn check(self) -> Result<HeapPage<'g>, Vec<String>> {
+        let problems = self.problems();
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        self.framed()
+            .map_err(|shape| vec![format!("is out of shape as {shape:?}")])
     }
 
     /// Returns the page as a heap page, or how it is out of shape: its format byte names another
@@ -228,10 +242,11 @@ impl<'g> Kinded<'g> {
         if storage::format(self.bytes) != FORMAT {
             return Err(Shape::Format);
         }
-        framed(self.bytes)
+        framed(self.bytes, self.arrangement)
             .then_some(HeapPage {
                 bytes: self.bytes,
                 owner: self.owner,
+                arrangement: self.arrangement,
             })
             .ok_or(Shape::Frame)
     }
@@ -244,6 +259,7 @@ impl<'g> Kinded<'g> {
 pub(super) struct HeapPage<'g> {
     bytes: &'g [u8],
     owner: u32,
+    arrangement: Arrangement,
 }
 
 impl Deref for HeapPage<'_> {
@@ -280,12 +296,13 @@ impl<'g> HeapPage<'g> {
         Kinded {
             bytes: self.bytes,
             owner: self.owner,
+            arrangement: self.arrangement,
         }
-        .check()
+        .problems()
     }
 
     pub(super) fn arrangement(self) -> Arrangement {
-        arrangement(self.bytes)
+        self.arrangement
     }
 
     /// Returns the page's index in its heap's directory.
@@ -331,16 +348,18 @@ impl<'g> HeapPage<'g> {
 pub(super) struct HeapPageMut<'g> {
     bytes: &'g mut [u8],
     owner: u32,
+    arrangement: Arrangement,
 }
 
 impl<'g> HeapPageMut<'g> {
     /// Returns `page` as a heap page of any owner, open to change.
     pub(super) fn any(page: &'g mut PageCopy) -> Option<HeapPageMut<'g>> {
         let owner = page.owner;
-        HeapPage::any(&*page)?;
+        let arrangement = HeapPage::any(&*page)?.arrangement;
         Some(HeapPageMut {
             bytes: &mut page.bytes,
             owner,
+            arrangement,
         })
     }
 
@@ -348,6 +367,7 @@ impl<'g> HeapPageMut<'g> {
         HeapPage {
             bytes: self.bytes,
             owner: self.owner,
+            arrangement: self.arrangement,
         }
     }
 
@@ -393,7 +413,7 @@ impl<'g> HeapPageMut<'g> {
     /// Panic if `content` is a version, or a dead slot or redirect on a fixed-slot page.
     pub(super) fn release(&mut self, slot: usize, content: &Slot) {
         let page = &mut *self.bytes;
-        match (arrangement(page), content) {
+        match (self.arrangement, content) {
             (Arrangement::Fixed { .. }, Slot::Unused) => fixed::release(page, slot),
             (Arrangement::Slotted, Slot::Unused) => slotted::release(page, slot, None),
             (Arrangement::Slotted, Slot::Dead) => {
@@ -411,10 +431,7 @@ impl<'g> HeapPageMut<'g> {
 /// not fit it.
 #[cfg(any(test, feature = "testing"))]
 pub fn slots_of(page: &[u8]) -> Option<Vec<Slot>> {
-    if !has_heap_kind(page) || !framed(page) {
-        return None;
-    }
-    Some(match arrangement(page) {
+    Some(match arrangement(page).filter(|&a| framed(page, a))? {
         Arrangement::Fixed { .. } => (0..fixed::count(page))
             .map(|s| fixed::get(page, s))
             .collect(),
@@ -424,32 +441,22 @@ pub fn slots_of(page: &[u8]) -> Option<Vec<Slot>> {
     })
 }
 
-fn has_heap_kind(page: &[u8]) -> bool {
-    matches!(
-        PageKind::from_u16(storage::kind(page)),
-        Some(PageKind::HeapFixed | PageKind::HeapSlotted)
-    )
-}
-
-/// Returns whether the slot table of `page`, a page of a heap kind, fits the page.
-fn framed(page: &[u8]) -> bool {
-    match arrangement(page) {
+/// Returns whether the slot table of `page`, a page of `arrangement`, fits the page.
+fn framed(page: &[u8], arrangement: Arrangement) -> bool {
+    match arrangement {
         Arrangement::Fixed { .. } => fixed::framed(page),
         Arrangement::Slotted => slotted::framed(page),
     }
 }
 
-/// Returns the arrangement of a heap page.
-///
-/// Panics:
-/// - `page` is not a heap page.
-fn arrangement(page: &[u8]) -> Arrangement {
-    match PageKind::from_u16(storage::kind(page)) {
-        Some(PageKind::HeapFixed) => Arrangement::Fixed {
+/// Returns the arrangement of a page of a heap kind, `None` for a page of another kind.
+fn arrangement(page: &[u8]) -> Option<Arrangement> {
+    match PageKind::from_u16(storage::kind(page))? {
+        PageKind::HeapFixed => Some(Arrangement::Fixed {
             width: fixed::width(page),
-        },
-        Some(PageKind::HeapSlotted) => Arrangement::Slotted,
-        k => panic!("page of kind {k:?} is not a heap page"),
+        }),
+        PageKind::HeapSlotted => Some(Arrangement::Slotted),
+        _ => None,
     }
 }
 

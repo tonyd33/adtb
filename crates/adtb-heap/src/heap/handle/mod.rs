@@ -647,12 +647,10 @@ impl Heap {
                 _ => None,
             }
         });
-        let Some((mut page, flags, range)) = held else {
-            target.check(self.id(), None)?;
-            panic!("{at:?} holds no version of heap {}", self.id);
-        };
+        let (mut page, flags, range) = target.check(self.id(), held, |(page, _, range)| {
+            Header::read(&page.view()[range.clone()])
+        })?;
         let mut header = Header::read(&page.view()[range.clone()]);
-        target.check(self.id(), Some(header))?;
         header.writers = writers(header.writers);
         header.next = next;
         header.write(page.version_mut(range));
@@ -1038,12 +1036,13 @@ impl Heap {
                 problems.push((pid, "is not a page of the heap".to_owned()));
                 continue;
             };
-            let layout = kinded.check();
-            if !layout.is_empty() {
-                problems.extend(layout.into_iter().map(|what| (pid, what)));
-                continue;
-            }
-            let page = kinded.framed().expect("a page whose slots check is framed");
+            let page = match kinded.check() {
+                Ok(page) => page,
+                Err(layout) => {
+                    problems.extend(layout.into_iter().map(|what| (pid, what)));
+                    continue;
+                }
+            };
             if page.position() as usize != position {
                 problems.push((pid, format!("records position {}", page.position())));
             }
