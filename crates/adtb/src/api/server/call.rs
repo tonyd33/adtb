@@ -362,7 +362,7 @@ impl<R: Runtime> Call<R> {
     /// Name `tx`, the transaction `id`, as the call's in the activity relations.
     fn tag(&self, e: &Entered<'_, R>, id: TxnId, tx: &Txn) {
         if let Some(facts) = &self.facts {
-            e.db.tag(tx, id.0, facts.session().id(), false);
+            e.db.tag(tx, id.get(), facts.session().id(), false);
             e.db.tag_query(tx, facts.query());
         }
     }

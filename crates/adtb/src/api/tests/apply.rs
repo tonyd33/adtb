@@ -148,7 +148,7 @@ fn a_second_apply_while_the_first_waits_on_a_transaction_is_refused_as_in_progre
         let mut tx = db.begin_unlimited(&TxnOptions::default()).unwrap();
         tx.query_text("insert entries { id: 1 }", &[], &Default::default())
             .unwrap();
-        let id = tx.id().0;
+        let id = tx.id().get();
         let got: Arc<Mutex<Option<Result<usize, Error>>>> = Arc::default();
         let waiting = {
             let (db, got) = (db.clone(), got.clone());

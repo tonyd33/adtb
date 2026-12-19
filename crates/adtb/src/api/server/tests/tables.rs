@@ -462,7 +462,7 @@ fn legacy_roles(rt: &SimRuntime, roles: &[(i64, &str)]) {
     )
     .unwrap();
     let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
-    let t = Tables::new(catalog.schema(), crate::api::TxnId(1), None);
+    let t = Tables::new(catalog.schema(), crate::api::TxnId::from_raw(1), None);
     let inserted = roles
         .iter()
         .map(|(id, name)| {

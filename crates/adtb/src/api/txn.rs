@@ -140,7 +140,7 @@ impl<R: Runtime> Database<R> {
         } else {
             e.begin(id)?
         };
-        e.db.tag(&tx, id.0, e.process.id(), true);
+        e.db.tag(&tx, id.get(), e.process.id(), true);
         let slot = Slot::new(e.rt.clone(), id, tx, expiry, &e.reaper);
         Ok(AdHocTransaction {
             engine: &self.engine,

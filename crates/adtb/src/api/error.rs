@@ -489,7 +489,9 @@ impl Error {
             write::Error::Internal(b) => Error::internal(Broken::Write(*b)),
             write::Error::Exec(e) => Error::of_exec(txn, e, |on| named(schema, relation, on)),
             write::Error::Serialization { txn, conflict } => {
-                Error::serialization(TxnId(txn), &conflict, |on| named(schema, relation, on))
+                Error::serialization(TxnId::from_raw(txn), &conflict, |on| {
+                    named(schema, relation, on)
+                })
             }
             write::Error::Blocked { .. } => unreachable!("no caller maps a suspension"),
             write::Error::FileChanged(path) => Error::Retry {
@@ -627,7 +629,7 @@ impl fmt::Display for RetryReason {
             RetryReason::Serialization { txn, on } => write!(
                 f,
                 "transaction {} conflicts with a concurrent transaction on `{}`",
-                txn.0,
+                txn.get(),
                 on.name()
             ),
             RetryReason::SafePointTimeout { waited } => {
@@ -976,7 +978,7 @@ mod tests {
             let mapped = write::Mapped::unmapped_for_test(e.into());
             Error::of_mapped(
                 &schema,
-                TxnId(7),
+                TxnId::from_raw(7),
                 mapped,
                 (|_: &BTreeMap<_, _>| String::new(), |_| None),
             )
@@ -1008,7 +1010,7 @@ mod tests {
             let mapped = write::Mapped::unmapped_for_test(e.into());
             Error::of_mapped(
                 &schema,
-                TxnId(7),
+                TxnId::from_raw(7),
                 mapped,
                 (|_: &BTreeMap<_, _>| String::new(), |_| None),
             )
@@ -1071,7 +1073,7 @@ mod tests {
         );
         let retry = Error::Retry {
             reason: RetryReason::Serialization {
-                txn: TxnId(7),
+                txn: TxnId::from_raw(7),
                 on: ConflictOn::Catalog,
             },
         };

@@ -44,6 +44,7 @@ mod tests;
 mod text;
 mod ticker;
 mod txn;
+mod txn_id;
 pub mod typed;
 mod value;
 mod verify;
@@ -106,6 +107,7 @@ pub use sized::QueryMemory;
 pub use stop::CancelToken;
 pub use text::DynRows;
 pub use txn::{AdHocTransaction, Committed, TxnCallOptions, TxnOptions};
+pub use txn_id::TxnId;
 pub use typed::{BundleDef, Callable, CtorRelation, Key, Pending, Rows};
 
 use settings::Settings;
@@ -274,24 +276,6 @@ impl Position {
             epoch: self.epoch,
             lsn: storage::Lsn::from_raw(self.lsn),
         }
-    }
-}
-
-/// The id of a transaction: a random positive 63-bit integer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TxnId(i64);
-
-impl TxnId {
-    /// The id an error carries for work outside every transaction, which no transaction takes.
-    pub const NONE: TxnId = TxnId(0);
-
-    /// Returns the transaction id `raw` names, whether or not a transaction took it.
-    pub const fn from_raw(raw: i64) -> TxnId {
-        TxnId(raw)
-    }
-
-    pub const fn get(self) -> i64 {
-        self.0
     }
 }
 
@@ -1280,7 +1264,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns a new transaction id.
     fn txn_id(&self) -> TxnId {
-        TxnId(self.db.new_txn_id())
+        TxnId::from_raw(self.db.new_txn_id())
     }
 
     /// Refuse a commit position past every commit of the database's history.

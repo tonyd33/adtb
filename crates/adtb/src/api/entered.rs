@@ -371,14 +371,14 @@ impl<R: Runtime> Entered<'_, R> {
     /// Begin read-write transaction `id` of the program's calls in process.
     pub(super) fn begin(&self, id: TxnId) -> Result<Txn, Error> {
         let tx = self.db.begin().map_err(|e| self.write_error(id, e))?;
-        self.db.tag(&tx, id.0, self.process.id(), false);
+        self.db.tag(&tx, id.get(), self.process.id(), false);
         Ok(tx)
     }
 
     /// Begin read-only transaction `id` of the program's calls in process.
     pub(super) fn begin_read(&self, id: TxnId, deferrable: bool) -> Result<Txn, Error> {
         let tx = (self.db.begin_read(deferrable)).map_err(|e| self.write_error(id, e))?;
-        self.db.tag(&tx, id.0, self.process.id(), false);
+        self.db.tag(&tx, id.get(), self.process.id(), false);
         Ok(tx)
     }
 

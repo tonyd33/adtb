@@ -566,7 +566,7 @@ impl Sums {
             (Part::Duration(d), Ty::Base(Base::Duration)) => {
                 Val::Duration(saturated(d.as_micros()))
             }
-            (Part::Txn(t), _) if def == Some(prelude.txn_id()) => Val::Int(t.0),
+            (Part::Txn(t), _) if def == Some(prelude.txn_id()) => Val::Int(t.get()),
             (Part::Bool(b), _) if def == Some(prelude.bool()) => Val::bool(b),
             (Part::Fault(f), _) if def == Some(prelude.fault()) => Val::tag(f.ctor()),
             (Part::Position(p), _) => {

@@ -116,7 +116,8 @@
 "crates/adtb-store/src/storage/verify.rs" = 1
 "crates/adtb-sys/src/os/files.rs" = 1
 "crates/adtb-sys/src/os/mod.rs" = 1
-"crates/adtb/src/api/mod.rs" = 1
+"crates/adtb/src/api/error.rs" = 1
+"crates/adtb/src/api/mod.rs" = 2
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/catalog/history.rs" = 2
 "crates/adtb/src/catalog/migration.rs" = 1
@@ -645,8 +646,8 @@
 "crates/adtb-testkit/src/crash.rs" = 3
 "crates/adtb-testkit/src/rng.rs" = 1
 "crates/adtb/src/api/admitted.rs" = 1
-"crates/adtb/src/api/mod.rs" = 1
 "crates/adtb/src/api/server/task.rs" = 1
+"crates/adtb/src/api/txn_id.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 1
 "crates/adtb/src/catalog/readers.rs" = 1
 "crates/adtb/src/write/apply.rs" = 1

@@ -42,7 +42,7 @@ fn retry_cases() -> Vec<(Error, &'static str)> {
     vec![
         (
             retry(R::Serialization {
-                txn: TxnId(7),
+                txn: TxnId::from_raw(7),
                 on: ConflictOn::Relation(text("shop::orders")),
             }),
             r#"Retry { reason: Serialization { txn: TxnId(7), on: "shop::orders" } }"#,

@@ -60,7 +60,7 @@ fn internal(what: &str) -> Error {
 fn retry_serialization() -> Error {
     Error::Retry {
         reason: RetryReason::Serialization {
-            txn: TxnId(7),
+            txn: TxnId::from_raw(7),
             on: ConflictOn::Catalog,
         },
     }
@@ -236,7 +236,7 @@ fn write_rows() -> Vec<Row> {
             true,
             Error::Retry {
                 reason: RetryReason::Serialization {
-                    txn: TxnId(9),
+                    txn: TxnId::from_raw(9),
                     on: ConflictOn::Catalog,
                 },
             },
@@ -848,7 +848,7 @@ fn each_failure_is_of_its_class_and_ends_and_replies_as_its_row_states() {
         let got = reply.is_some().then(|| {
             Error::of_mapped(
                 &schema,
-                TxnId(7),
+                TxnId::from_raw(7),
                 write::Mapped::unmapped_for_test(error),
                 (|_: &BTreeMap<_, _>| NAMES.into(), |_| None),
             )
