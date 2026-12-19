@@ -1053,7 +1053,10 @@ fn fill<R: Runtime>(
     let read = |r: RelId| {
         let rel = schema.relation(r);
         let text = format!("{}::{}", schema.module(rel.module).name, rel.name);
-        let rows = db.query_text(&text, &[], &CallOptions::default())?.pop();
+        let rows = db
+            .query_text(&text, &[], &CallOptions::default())?
+            .items
+            .pop();
         rows.into_iter()
             .flatten()
             .collect::<Result<Vec<Val>, Error>>()

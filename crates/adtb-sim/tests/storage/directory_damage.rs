@@ -33,7 +33,7 @@ pub(super) type Files = BTreeMap<String, Vec<u8>>;
 
 pub(super) fn text(db: &Database<SimRuntime>, query: &str) -> Result<Vec<String>, Error> {
     db.query_text(query, &[], &CallOptions::default())
-        .map(|mut r| r.pop().map(api::printed).unwrap_or_default())
+        .map(|mut r| r.items.pop().map(api::printed).unwrap_or_default())
 }
 
 pub(super) fn large() -> String {

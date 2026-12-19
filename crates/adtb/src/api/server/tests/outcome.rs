@@ -528,7 +528,7 @@ fn recorded(errors: &[Error]) -> (Vec<Val>, Form) {
                     &CallOptions::default(),
                 )
                 .expect("read the audit rows");
-            let rows = results.remove(0);
+            let rows = results.items.remove(0);
             let Form::Record(fields) = rows.form().clone() else {
                 panic!("the select is a record")
             };

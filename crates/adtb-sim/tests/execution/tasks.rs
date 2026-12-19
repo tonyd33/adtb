@@ -244,6 +244,7 @@ fn fill(rows: usize) -> String {
 fn text<R: Runtime>(db: &Database<R>, t: &str) -> Vec<Vec<Value>> {
     db.query_text(t, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{t}` runs: {e:?}"))
+        .items
         .into_iter()
         .map(|rows| rows.collect::<Result<_, _>>().unwrap())
         .collect()
@@ -364,7 +365,7 @@ fn called<R: Runtime>(db: &Database<R>, ordinal: u32) -> Vec<Value> {
     else {
         panic!("a query returns rows")
     };
-    rows.collect::<Result<_, _>>().unwrap()
+    rows.value.collect::<Result<_, _>>().unwrap()
 }
 
 /// Supply `step` bytes of capacity each time the task waits for it, releasing every batch once
@@ -1393,6 +1394,7 @@ fn stopping_a_task_leaves_its_callers_token() {
                     },
                 )
                 .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+                .items
                 .into_iter()
                 .map(|rows| rows.map(|r| r.expect("a row")).collect())
                 .collect();

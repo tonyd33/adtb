@@ -339,10 +339,30 @@ fn a_result_that_is_no_set_is_the_value_itself() {
     once(0, |rt| {
         let db = open(&rt);
         seed(&db);
-        let total: i64 = app(&db)
+        let total = app(&db)
             .call(queries::total, (), &opts())
             .expect("the total");
-        assert_eq!(2, total);
+        assert_eq!(2, total.value);
+    });
+}
+
+/// A typed read carries the position of the snapshot it read, the latest commit before it.
+#[test]
+fn a_typed_read_carries_the_position_of_its_snapshot() {
+    once(0, |rt| {
+        let db = open(&rt);
+        let app = app(&db);
+        let signed = app
+            .call(
+                queries::sign_up,
+                ("cy".into(), Tier::Free, "9".into()),
+                &opts(),
+            )
+            .expect("cy signs up");
+        let names = app.call(queries::names, (), &opts()).expect("the names");
+        assert_eq!(signed.position, names.snapshot());
+        let total = app.call(queries::total, (), &opts()).expect("the total");
+        assert_eq!((1, signed.position), (total.value, total.snapshot));
     });
 }
 
@@ -356,10 +376,10 @@ fn an_imported_function_takes_its_arguments_as_host_values() {
             customer: s.ann,
             last4: "4242".into(),
         };
-        let shown: String = app(&db)
+        let shown = app(&db)
             .call(queries::method, (card,), &opts())
             .expect("the method");
-        assert_eq!("4242", shown);
+        assert_eq!("4242", shown.value);
     });
 }
 

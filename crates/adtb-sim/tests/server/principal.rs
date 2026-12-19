@@ -89,13 +89,14 @@ fn root_principal_constructors_and_functions_resolve_with_unrelated_imports() {
         };
         assert_eq!(
             vec![asserted.clone()],
-            values(db.query_text("consumer::me()", &[], &opts).unwrap())
+            values(db.query_text("consumer::me()", &[], &opts).unwrap().items)
         );
         assert_eq!(
             vec![asserted.clone()],
             values(
                 db.query_text("Principal.EndUser { level: 127 }", &[], &opts)
                     .unwrap()
+                    .items
             )
         );
         for (family, ordinal, expected) in [
@@ -123,7 +124,7 @@ fn root_principal_constructors_and_functions_resolve_with_unrelated_imports() {
             };
             assert_eq!(
                 vec![expected],
-                rows.collect::<Result<Vec<_>, _>>().unwrap(),
+                rows.value.collect::<Result<Vec<_>, _>>().unwrap(),
                 "{family}::{ordinal}"
             );
         }
@@ -218,7 +219,7 @@ fn accepted_by_every_entry(db: &Database<SimRuntime>, field: Value) {
     };
     assert_eq!(
         vec![asserted.clone()],
-        values(db.query_text("caller", &[], &opts).unwrap())
+        values(db.query_text("caller", &[], &opts).unwrap().items)
     );
     let adtb::Called::Rows(rows) = db
         .registered("principal")
@@ -230,7 +231,7 @@ fn accepted_by_every_entry(db: &Database<SimRuntime>, field: Value) {
     };
     assert_eq!(
         vec![asserted.clone()],
-        rows.collect::<Result<Vec<_>, _>>().unwrap()
+        rows.value.collect::<Result<Vec<_>, _>>().unwrap()
     );
     let mut transaction = db
         .begin(&TxnOptions {
@@ -289,6 +290,7 @@ fn valid_integer_limits_and_anonymous_and_owner_controls_remain_accepted() {
             values(
                 db.query_text("caller", &[], &CallOptions::default())
                     .unwrap()
+                    .items
             )
         );
     });

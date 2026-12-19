@@ -93,7 +93,7 @@ pub(super) fn called(
             .map(|(committed, r)| (committed, vec![r])),
         (Handle::Role(_), Some(_)) => unreachable!("a role calls in no transaction"),
         (Handle::Owner(reg), None) => reg.call(ordinal, &args, &opts.call).and_then(|c| match c {
-            Called::Rows(rows) => typed(rows).map(|r| (false, vec![r])),
+            Called::Rows(rows) => typed(rows.value).map(|r| (false, vec![r])),
             Called::Committed(c) => typed(c.value).map(|r| (true, vec![r])),
         }),
         (Handle::Role(binding), None) => match binding.submit(ordinal, args, opts) {

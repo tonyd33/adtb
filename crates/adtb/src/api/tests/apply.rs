@@ -51,7 +51,7 @@ fn versions(db: &Database<SimRuntime>) -> i64 {
     let mut results = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}`: {e:?}"));
-    let mut rows = results.pop().expect("a query has a result");
+    let mut rows = results.items.pop().expect("a query has a result");
     match rows.next().expect("a count has a row").unwrap() {
         Value::Int(n) => n,
         other => panic!("a count is an integer, not {other:?}"),
@@ -64,7 +64,11 @@ fn apply(db: &Database<SimRuntime>) -> Result<usize, Error> {
 
 fn applied(db: &Database<SimRuntime>, text: &str) -> Result<usize, Error> {
     let mut results = db.query_text(text, &[], &CallOptions::default())?;
-    Ok(results.pop().expect("the command has a result").count())
+    Ok(results
+        .items
+        .pop()
+        .expect("the command has a result")
+        .count())
 }
 
 fn invalid(detail: &str) -> Error {
@@ -176,7 +180,7 @@ fn await_phase(rt: &SimRuntime, db: &Database<SimRuntime>, want: &str) {
     let text = format!("count(j for j in sys::jobs where j.phase == \"{want}\")");
     loop {
         let mut results = db.query_text(&text, &[], &CallOptions::default()).unwrap();
-        let seen = results.pop().unwrap().next().unwrap().unwrap();
+        let seen = results.items.pop().unwrap().next().unwrap().unwrap();
         if seen == Value::Int(1) {
             return;
         }
@@ -189,7 +193,7 @@ fn await_no_job(rt: &SimRuntime, db: &Database<SimRuntime>) {
     loop {
         let mut results =
             (db.query_text("count(j for j in sys::jobs)", &[], &CallOptions::default())).unwrap();
-        if results.pop().unwrap().next().unwrap().unwrap() == Value::Int(0) {
+        if results.items.pop().unwrap().next().unwrap().unwrap() == Value::Int(0) {
             return;
         }
         nap(rt, Duration::from_millis(1));

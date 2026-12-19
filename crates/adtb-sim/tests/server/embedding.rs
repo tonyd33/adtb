@@ -12,7 +12,7 @@ use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
 use adtb::runtime::{Clock, Done, HostSize, HostUnread, Io, Op, Runtime, Threads};
 use adtb::{
-    CallOptions, Called, CancelToken, Database, Error, Field, LoadOptions, Log, OpenError,
+    CallOptions, Called, CancelToken, Database, Error, Field, InTxn, LoadOptions, Log, OpenError,
     OpenOptions, Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -104,6 +104,50 @@ fn sleep(rt: &SimRuntime, d: Duration) {
         }
         rt.park();
     }
+}
+
+/// Text and calls in process return what the wire's End carries: the attempts and commit
+/// position of what wrote, and the position of the snapshot of what only read, which is the
+/// latest commit before it.
+#[test]
+fn text_and_calls_return_the_attempts_and_positions_their_end_carries() {
+    once(0, |rt| {
+        let db = open::opened(&rt, open::FILE, &log(), &with_app());
+        let opts = CallOptions::default();
+        let wrote = db
+            .query_text(r#"insert customers { name: "ann" }"#, &[], &opts)
+            .expect("ann is inserted");
+        let first = wrote.commit.expect("text that wrote returns its commit");
+        assert_eq!((1, None), (wrote.attempts, wrote.snapshot));
+        let read = db
+            .query_text("from c in customers select c.name", &[], &opts)
+            .expect("the names");
+        assert_eq!(
+            (1, None, Some(first)),
+            (read.attempts, read.commit, read.snapshot)
+        );
+        let app = db.registered("app").expect("app binds");
+        let Called::Committed(signed) = app
+            .call(SIGN_UP, &[Value::text("bob")], &opts)
+            .expect("bob signs up")
+        else {
+            panic!("a registered transaction returns its commit")
+        };
+        assert_ne!(first, signed.position);
+        let Called::Rows(names) = app.call(NAMES, &[], &opts).expect("the names") else {
+            panic!("a query returns what it read")
+        };
+        assert_eq!(signed.position, names.snapshot);
+        let mut t = db.begin(&TxnOptions::default()).expect("a transaction");
+        let InTxn::Rows(inside) = t
+            .call(&app, NAMES, &[], &TxnCallOptions::default())
+            .expect("the names")
+        else {
+            panic!("a query returns what it read")
+        };
+        assert_eq!(signed.position, inside.snapshot);
+        t.rollback().expect("the transaction rolls back");
+    });
 }
 
 #[test]

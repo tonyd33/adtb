@@ -722,6 +722,7 @@ mod tests {
             .query_text("count(i for i in items)", &[], &CallOptions::default())
             .unwrap();
         let counts: Vec<_> = open
+            .items
             .into_iter()
             .map(crate::test_world::api::printed)
             .collect();
@@ -838,7 +839,7 @@ mod tests {
                 &CallOptions::default(),
             )
             .expect("the audit reads");
-        assert_eq!(1, rows.remove(0).count());
+        assert_eq!(1, rows.items.remove(0).count());
     }
 
     #[test]

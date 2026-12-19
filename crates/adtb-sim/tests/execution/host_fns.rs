@@ -93,7 +93,7 @@ fn a_host_callback_preserves_a_genuine_storage_failure() {
     let struck = sim.numbered().struck().map(|s| (s.at(), s.kind()));
     assert_eq!(Some((0, OpKind::Write)), struck, "the write failure fired");
     if let Some(got) = returned {
-        let got = got.map(|rows| rows.len());
+        let got = got.map(|rows| rows.items.len());
         panic!("the host catcher returned {got:?} instead of resuming fatal I/O");
     }
     let payload = caught.expect_err("fatal I/O escapes after the simulator's crash lifecycle");

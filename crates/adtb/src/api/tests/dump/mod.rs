@@ -75,7 +75,7 @@ fn answer(db: &Database<SimRuntime>, text: &str) -> String {
 /// Returns the rows of the last result `text` answers on `db`, printed and sorted.
 fn rows(db: &Database<SimRuntime>, text: &str) -> Result<Option<Vec<String>>, Error> {
     let mut results = db.query_text(text, &[], &CallOptions::default())?;
-    Ok(results.pop().map(|rows| {
+    Ok(results.items.pop().map(|rows| {
         let form = rows.form().clone();
         let mut out: Vec<String> = rows
             .map(|r| adtb_lang::textual::print(&r.unwrap(), &form).unwrap())
@@ -396,7 +396,7 @@ fn outcome(db: &Database<SimRuntime>, name: &str) -> Result<Vec<String>, RejectR
         .registered(name)
         .and_then(|b| b.call(1, &[], &CallOptions::default()));
     match called {
-        Ok(Called::Rows(rows)) => Ok(api::printed(rows)),
+        Ok(Called::Rows(rows)) => Ok(api::printed(rows.value)),
         Err(Error::Rejected { reason }) => Err(reason),
         other => panic!("{name}: {other:?}"),
     }

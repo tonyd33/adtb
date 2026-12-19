@@ -114,7 +114,10 @@ fn answered(got: Result<Vec<crate::DynRows>, Error>) -> Met {
 }
 
 fn text(db: &Database<SimRuntime>, text: &str) -> Met {
-    answered(db.query_text(text, &[], &CallOptions::default()))
+    answered(
+        db.query_text(text, &[], &CallOptions::default())
+            .map(|r| r.items),
+    )
 }
 
 fn verify(db: &Database<SimRuntime>, relation: Option<&str>) -> Met {

@@ -43,6 +43,7 @@ fn no_create() -> OpenOptions {
 
 fn run(db: &Database<SimRuntime>, text: &str) -> Result<Vec<crate::DynRows>, Error> {
     db.query_text(text, &[], &CallOptions::default())
+        .map(|r| r.items)
 }
 
 /// Returns the rows `text` answers on `db`, each printed.
@@ -684,7 +685,13 @@ fn a_switch_keeps_findings_counters_and_the_positions_of_commits_made_during_the
             };
             let text = format!("from e in entries where e.id == {id} select e.by");
             let got = db.query_text(&text, &[], &options);
-            let rows: Vec<Value> = got.unwrap().pop().unwrap().map(Result::unwrap).collect();
+            let rows: Vec<Value> = got
+                .unwrap()
+                .items
+                .pop()
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
             assert_eq!(
                 vec![Value::Int(0)],
                 rows,

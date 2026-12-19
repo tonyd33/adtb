@@ -106,8 +106,8 @@ fn recovered_commit_prefix(files: search::Files, acknowledged: usize, attempted:
                 &crate::CallOptions::default(),
             )
             .expect("read recovered rows");
-        assert_eq!(1, results.len(), "one recovered result at {at}");
-        api::sorted(results.remove(0))
+        assert_eq!(1, results.items.len(), "one recovered result at {at}");
+        api::sorted(results.items.remove(0))
     });
     let recovered = PREFIXES
         .iter()

@@ -187,7 +187,7 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 return Err(differ(d.line(), "a query holds one statement"));
             }
             let got = if deferrable(d.body()) {
-                db.query_text(d.body(), &[], &CallOptions::default())
+                (db.query_text(d.body(), &[], &CallOptions::default())).map(|r| r.items)
             } else {
                 let read_only = TxnOptions {
                     read_only: true,
@@ -235,7 +235,7 @@ fn ran<R: Runtime>(
     let Some(rows) = rows else {
         return Ok(());
     };
-    let (form, ordered, vals) = match got.pop() {
+    let (form, ordered, vals) = match got.items.pop() {
         None => (
             Form::of(&db.schema(), &Ty::Unit),
             false,

@@ -48,10 +48,10 @@ fn options(frames: u64) -> OpenOptions {
 fn text(db: &Database<SimRuntime>, query: &str) -> Result<Vec<String>, Error> {
     db.query_text(query, &[], &CallOptions::default())
         .map(|mut r| {
-            if r.is_empty() {
+            if r.items.is_empty() {
                 Vec::new()
             } else {
-                api::printed(r.remove(0))
+                api::printed(r.items.remove(0))
             }
         })
 }

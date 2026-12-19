@@ -76,7 +76,7 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
     pub(crate) fn run(&mut self, text: &str) -> io::Result<()> {
         let ran = match &mut self.txn {
             Some(t) => t.query_text(text, &[], &TxnCallOptions::default()),
-            None => self.db.query_text(text, &[], &CallOptions::default()),
+            None => (self.db.query_text(text, &[], &CallOptions::default())).map(|r| r.items),
         };
         let results = match ran {
             Ok(results) => results,

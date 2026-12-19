@@ -142,7 +142,7 @@ fn a_scan_whose_path_is_a_parameter_reads_that_file() {
             .expect("the scan runs");
         assert_eq!(
             strings(&[r#""ann""#]),
-            printed(got.into_iter().next().expect("a result"))
+            printed(got.items.into_iter().next().expect("a result"))
         );
     });
 }

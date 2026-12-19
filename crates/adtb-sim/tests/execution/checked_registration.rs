@@ -152,7 +152,7 @@ fn calls(db: &Database<SimRuntime>, name: &str) -> Vec<String> {
         .call(1, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("{name} calls: {e:?}"));
     match rows {
-        adtb::Called::Rows(rows) => api::sorted(rows),
+        adtb::Called::Rows(rows) => api::sorted(rows.value),
         other => panic!("{other:?}"),
     }
 }

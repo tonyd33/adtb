@@ -31,8 +31,8 @@ pub fn result(db: &Database<SimRuntime>, text: &str) -> DynRows {
     let mut out = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
-    assert_eq!(1, out.len(), "`{text}` has one result");
-    out.remove(0)
+    assert_eq!(1, out.items.len(), "`{text}` has one result");
+    out.items.remove(0)
 }
 
 /// Returns each row of the one result of `text` run in `db`, printed and sorted.
@@ -44,6 +44,7 @@ pub fn query(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
 pub fn results(db: &Database<SimRuntime>, text: &str) -> Vec<DynRows> {
     db.query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
+        .items
 }
 
 /// Returns the rows of the last result of `text` run in `db`, printed in order.

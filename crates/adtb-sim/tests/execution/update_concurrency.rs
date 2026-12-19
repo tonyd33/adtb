@@ -40,7 +40,7 @@ fn two_committed_updates_advance_twice() {
         let Called::Rows(rows) = calls.call(1, &[], &CallOptions::default()).unwrap() else {
             panic!("query returns rows")
         };
-        let rows: Vec<_> = rows.collect::<Result<_, _>>().unwrap();
+        let rows: Vec<_> = rows.value.collect::<Result<_, _>>().unwrap();
         assert_eq!(
             rows,
             vec![Value::Int((iteration + 1) * 2)],
@@ -54,7 +54,7 @@ fn two_committed_updates_advance_twice() {
         panic!("query returns rows");
     };
     assert_eq!(
-        rows.collect::<Result<Vec<_>, _>>().unwrap(),
+        rows.value.collect::<Result<Vec<_>, _>>().unwrap(),
         vec![Value::Int(pairs * 2)]
     );
     db.close().unwrap();
@@ -107,7 +107,7 @@ fn simulated_committed_updates_advance_once_each() {
                 panic!("query returns rows")
             };
             assert_eq!(
-                rows.collect::<Result<Vec<_>, _>>().unwrap(),
+                rows.value.collect::<Result<Vec<_>, _>>().unwrap(),
                 vec![Value::Int(16)],
                 "seed={seed}"
             );

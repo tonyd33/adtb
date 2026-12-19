@@ -207,12 +207,15 @@ fn nine_calls_after_a_caught_fatal_io_failure_raise_it_again() {
         rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
         let insert = |k: u32| {
             let text = format!("insert users {{ id: users.key({k}) }}");
-            raised(|| db.query_text(&text, &[], &options).map(|rows| rows.len()))
+            raised(|| {
+                db.query_text(&text, &[], &options)
+                    .map(|rows| rows.items.len())
+            })
         };
         let read = |db: &adtb::Database<_>| {
             raised(|| {
                 db.query_text("from u in users select u.id", &[], &options)
-                    .map(|rows| rows.len())
+                    .map(|rows| rows.items.len())
             })
         };
         after.push(insert(1));
@@ -297,7 +300,7 @@ fn a_commit_whose_record_a_failed_log_batch_took_is_not_acknowledged() {
             let text = format!("insert users {{ id: users.key({k}) }}");
             raised(|| {
                 db.query_text(&text, &[], &CallOptions::default())
-                    .map(|rows| rows.len())
+                    .map(|rows| rows.items.len())
             })
         };
         let committers: Vec<_> = [2, 3]
@@ -346,7 +349,7 @@ fn a_fatal_io_failure_restoring_a_dump_leaves_the_live_database_on_the_runtime_s
         let options = CallOptions::default();
         let text = |t: &str| {
             db.query_text(t, &[], &options)
-                .map(|rows| rows.into_iter().map(api::sorted).collect::<Vec<_>>())
+                .map(|rows| rows.items.into_iter().map(api::sorted).collect::<Vec<_>>())
                 .map_err(|e| format!("{e:?}"))
         };
         text("insert users { id: users.key(1) }").expect("the insert commits");
@@ -445,7 +448,7 @@ fn a_task_meeting_a_fatal_io_failure_on_a_worker_settles_as_it_and_another_datab
         let text = |t: &str| {
             other
                 .query_text(t, &[], &options)
-                .map(|rows| rows.into_iter().map(api::sorted).collect::<Vec<_>>())
+                .map(|rows| rows.items.into_iter().map(api::sorted).collect::<Vec<_>>())
                 .map_err(|e| format!("{e:?}"))
         };
         let insert = text("insert users { id: users.key(2) }");
@@ -453,7 +456,7 @@ fn a_task_meeting_a_fatal_io_failure_on_a_worker_settles_as_it_and_another_datab
         let close = other.close().map_err(|e| format!("{e:?}"));
         let caller = raised(|| {
             db.query_text("from u in users select u.id", &[], &options)
-                .map(|r| r.len())
+                .map(|r| r.items.len())
         });
         let dropped = raised(move || drop(db));
         seen = Some((
@@ -543,7 +546,7 @@ fn a_task_waiting_on_one_running_when_a_fatal_io_failure_lands_wakes_and_settles
                 &[],
                 &CallOptions::default(),
             )
-            .map(|rows| rows.len())
+            .map(|rows| rows.items.len())
         });
         go.store(true, Ordering::SeqCst);
         let settled = [completion(&rt, &first), completion(&rt, &second)];
@@ -578,7 +581,7 @@ fn a_fatal_io_failure_ending_a_thread_the_program_spawned_ends_the_run() {
                         &[],
                         &CallOptions::default(),
                     )
-                    .map(|rows| rows.len());
+                    .map(|rows| rows.items.len());
                 panic!("the insert returned {got:?}");
             });
             rt.join(program);
@@ -676,7 +679,7 @@ fn halt_on(seed: u64, thread: &str) -> Halted {
         let after = vec![
             raised(|| {
                 db.query_text("from u in users select u.id", &[], &CallOptions::default())
-                    .map(|r| r.len())
+                    .map(|r| r.items.len())
             }),
             raised(|| db.begin(&TxnOptions::default()).map(drop)),
             raised(|| {

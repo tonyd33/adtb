@@ -172,7 +172,7 @@ impl Call {
                 ..CallOptions::default()
             };
             let got = db.query_text(text, &[], &options).map(|mut rows| {
-                let printed = api::printed(rows.remove(0)).into_iter();
+                let printed = api::printed(rows.items.remove(0)).into_iter();
                 let freed = |r: String| r.split_once("freed: ").map(|(_, f)| f.to_owned());
                 let mut freed: Vec<String> = printed.map(|r| freed(r).expect("a row")).collect();
                 freed.sort();

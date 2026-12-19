@@ -614,7 +614,8 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
         };
         let on: Vec<_> = a
             .query_text("from u in users select u.id", &[], &after)
-            .unwrap();
+            .unwrap()
+            .items;
         let on: Vec<_> = on.into_iter().map(api::sorted).collect();
         let want = vec![vec![
             "users.key(0)",

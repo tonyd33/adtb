@@ -28,7 +28,7 @@ fn write(db: &Database<SimRuntime>, text: &str) {
 #[must_use]
 fn fails(db: &Database<SimRuntime>, text: &str) -> Error {
     match db.query_text(text, &[], &CallOptions::default()) {
-        Ok(rows) => panic!("`{text}` succeeds with {} results", rows.len()),
+        Ok(rows) => panic!("`{text}` succeeds with {} results", rows.items.len()),
         Err(e) => e,
     }
 }

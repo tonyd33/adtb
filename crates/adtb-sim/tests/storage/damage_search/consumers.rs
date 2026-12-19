@@ -135,7 +135,7 @@ const DUMP: &str = "dm";
 fn read<R: Runtime>(db: &Database<R>, rel: Rel) -> Read {
     match db.query_text(&rel.read(), &[], &CallOptions::default()) {
         Ok(mut rows) => {
-            let printed = api::printed(rows.pop().expect("a read answers rows"));
+            let printed = api::printed(rows.items.pop().expect("a read answers rows"));
             let mut out = BTreeMap::new();
             for row in printed {
                 match parsed(rel, &row) {
@@ -297,14 +297,15 @@ fn lookups<R: Runtime>(db: &Database<R>, rel: Rel, keys: &[i64]) -> Lookups {
             &CallOptions::default(),
         )
         .is_ok_and(|mut r| {
-            r.pop()
+            r.items
+                .pop()
                 .is_some_and(|v| api::printed(v).iter().any(|t| t.contains("Probe ")))
         });
     let mut rows = BTreeMap::new();
     for &k in keys {
         match db.query_text(&one(k), &[], &CallOptions::default()) {
             Ok(mut answer) => {
-                for row in api::printed(answer.pop().expect("a read answers rows")) {
+                for row in api::printed(answer.items.pop().expect("a read answers rows")) {
                     match parsed(rel, &row) {
                         Some((id, v)) if id == k && !rows.contains_key(&id) => {
                             rows.insert(id, v);

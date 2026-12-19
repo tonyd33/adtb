@@ -112,12 +112,12 @@ fn results_carry_their_type() {
         let out = db
             .query_text("count(c for c in customers)", &[], &CallOptions::default())
             .expect("a count");
-        assert_eq!(1, out.len());
-        assert_eq!(&Ty::Base(Base::I64), out[0].ty());
+        assert_eq!(1, out.items.len());
+        assert_eq!(&Ty::Base(Base::I64), out.items[0].ty());
         let out = db
             .query_text(NAMES, &[], &CallOptions::default())
             .expect("the names");
-        assert_eq!(&Ty::Base(Base::Text), out[0].ty());
+        assert_eq!(&Ty::Base(Base::Text), out.items[0].ty());
     });
 }
 
@@ -148,7 +148,7 @@ fn parameters_bind_free_names_by_name() {
                 &CallOptions::default(),
             )
             .expect("a query with a parameter");
-        assert_eq!(vec![r#""bob""#], printed(out.remove(0)));
+        assert_eq!(vec![r#""bob""#], printed(out.items.remove(0)));
     });
 }
 
@@ -166,7 +166,7 @@ from c in customers select c.name"#,
                 &CallOptions::default(),
             )
             .expect("three items");
-        let got: Vec<Vec<String>> = out.into_iter().map(printed).collect();
+        let got: Vec<Vec<String>> = out.items.into_iter().map(printed).collect();
         assert_eq!(
             vec![vec!["1".to_string()], vec![r#""ann""#.to_string()]],
             got
@@ -229,7 +229,7 @@ fn a_block_returns_its_result() {
         let mut out = db
             .query_text(SIGN_UP, &name("ann"), &CallOptions::default())
             .expect("the block commits");
-        assert_eq!(vec!["customers.key(1)"], printed(out.remove(0)));
+        assert_eq!(vec!["customers.key(1)"], printed(out.items.remove(0)));
     });
 }
 
@@ -373,7 +373,7 @@ fn the_round_limit_of_an_open_rejects_a_longer_fixpoint() {
             .expect("fifty rounds suffice");
         assert_eq!(
             vec!["5"],
-            printed(got.into_iter().next().expect("a result"))
+            printed(got.items.into_iter().next().expect("a result"))
         );
     });
 }
@@ -421,7 +421,7 @@ fn a_read_after_a_position_past_the_history_is_refused() {
             ..CallOptions::default()
         };
         let got = db.query_text(NOTES, &[], &after(at));
-        assert_eq!(1, got.expect("a read after its own commit").len());
+        assert_eq!(1, got.expect("a read after its own commit").items.len());
         let past = Position {
             epoch: at.epoch,
             lsn: at.lsn + 1_000_000,

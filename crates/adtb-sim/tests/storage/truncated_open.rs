@@ -76,7 +76,7 @@ fn call(db: &Database<SimRuntime>) -> Opened {
     let none = CallOptions::default();
     let select = db
         .query_text(SELECT, &[], &none)
-        .map(|mut r| api::printed(r.remove(0)));
+        .map(|mut r| api::printed(r.items.remove(0)));
     let insert = if select.is_ok() {
         Ok(())
     } else {
@@ -270,7 +270,7 @@ fn open_returns_on_a_file_cut_at_each_of_its_last_pages() {
 
 fn select_answer(db: &Database<SimRuntime>, text: &str) -> Result<Vec<String>, Error> {
     db.query_text(text, &[], &CallOptions::default())
-        .map(|mut r| api::printed(r.remove(0)))
+        .map(|mut r| api::printed(r.items.remove(0)))
 }
 
 type Round = (Result<Vec<String>, Error>, BTreeSet<Quarantine>, Quarantine);

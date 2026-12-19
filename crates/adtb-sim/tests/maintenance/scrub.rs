@@ -157,6 +157,7 @@ fn quarantined<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
 
 fn reads(db: &Database<SimRuntime>, text: &str) -> Result<Vec<adtb::DynRows>, Error> {
     db.query_text(text, &[], &adtb::CallOptions::default())
+        .map(|r| r.items)
 }
 
 /// Returns a closed database file with `users` rows and the given settings, and a page of `users`.
@@ -898,10 +899,10 @@ fn text(db: &Database, query: &str) -> Vec<String> {
     let mut out = db
         .query_text(query, &[], &adtb::CallOptions::default())
         .unwrap_or_else(|e| panic!("`{query}` fails: {e:?}"));
-    if out.is_empty() {
+    if out.items.is_empty() {
         return Vec::new();
     }
-    let rows = out.remove(0);
+    let rows = out.items.remove(0);
     let form = rows.form().clone();
     rows.map(|r| adtb_lang::textual::print(&r.expect("a row"), &form).expect("a row prints"))
         .collect()

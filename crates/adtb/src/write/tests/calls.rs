@@ -756,7 +756,7 @@ fn counter_value<R: Runtime>(db: &crate::Database<R>) -> Vec<Value> {
     let crate::Called::Rows(rows) = calls.call(1, &[], &CallOptions::default()).unwrap() else {
         panic!("the query returns rows")
     };
-    rows.collect::<Result<_, _>>().unwrap()
+    rows.value.collect::<Result<_, _>>().unwrap()
 }
 
 #[test]

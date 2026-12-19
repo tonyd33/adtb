@@ -42,7 +42,7 @@ use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::text::{New, messages, parse_new};
-use super::txn::{AdHocTransaction, Committed, RunsAt, TxnCallOptions};
+use super::txn::{AdHocTransaction, Committed, Evaluated, RunsAt, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
@@ -131,8 +131,8 @@ impl Registration {
 /// transaction.
 #[derive(Debug)]
 pub enum Called {
-    /// The elements of a set-valued result, else the one value.
-    Rows(DynRows),
+    /// The elements of a set-valued result, else the one value, with the snapshot it read.
+    Rows(Evaluated<DynRows>),
     /// The one result of a registered transaction, with its commit position.
     Committed(Committed<DynRows>),
 }
@@ -140,7 +140,8 @@ pub enum Called {
 /// What a call inside an interactive transaction returned.
 #[derive(Debug)]
 pub enum InTxn {
-    Rows(DynRows),
+    /// The elements of a set-valued result, else the one value, with the transaction's snapshot.
+    Rows(Evaluated<DynRows>),
     /// The one result of a registered transaction, committed with the transaction.
     Pending(DynRows),
 }
@@ -1123,7 +1124,10 @@ impl<R: Runtime> Registered<R> {
                 position: done.position,
                 attempts: done.attempts,
             }),
-            Callable::Query | Callable::Fn => Called::Rows(value),
+            Callable::Query | Callable::Fn => Called::Rows(Evaluated {
+                value,
+                snapshot: done.position,
+            }),
         })
     }
 
@@ -1137,7 +1141,7 @@ impl<R: Runtime> Registered<R> {
         opts: &CallOptions,
     ) -> Result<ArrowStream, Error> {
         let rows = match self.call(ordinal, args, opts)? {
-            Called::Rows(rows) => rows,
+            Called::Rows(rows) => rows.value,
             Called::Committed(done) => done.value,
         };
         arrow::stream(self.checked.schema(), rows)
@@ -1246,10 +1250,13 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 e.renew(&reg.checked.name);
             }
         })?;
-        let value = reg.checked.encoded(entry, one(e, entry, rows))?;
+        let value = reg.checked.encoded(entry, one(e, entry, rows.value))?;
         Ok(match entry.kind {
             Callable::Txn => InTxn::Pending(value),
-            Callable::Query | Callable::Fn => InTxn::Rows(value),
+            Callable::Query | Callable::Fn => InTxn::Rows(Evaluated {
+                value,
+                snapshot: rows.snapshot,
+            }),
         })
     }
 }

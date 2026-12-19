@@ -75,7 +75,7 @@ fn names_or_retried<R: Runtime>(
 ) -> Vec<String> {
     let names = |db: &Database<R>| {
         let rows = db.query_text("from u in users select u.name", &[], &Default::default());
-        api::sorted(rows.unwrap().remove(0))
+        api::sorted(rows.unwrap().items.remove(0))
     };
     let db = match open(&no_create()) {
         Ok(db) => {

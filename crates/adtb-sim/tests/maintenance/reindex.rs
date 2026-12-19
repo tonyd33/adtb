@@ -953,7 +953,7 @@ fn a_real_file_restores_a_damaged_index_and_keeps_it_across_a_reopen() {
     assert_eq!(1, db.testing().probe().marks().len());
     run(&db, USER_REINDEX);
     let idle = |db: &Database| {
-        let rows = run(db, "from j in sys::jobs select j.id").remove(0);
+        let rows = run(db, "from j in sys::jobs select j.id").items.remove(0);
         rows.count() == 0
     };
     while !idle(&db) {
@@ -1103,7 +1103,7 @@ fn a_rebuild_under_way_at_each_phase_when_a_fatal_io_failure_lands_changes_no_fi
             rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
             let fatal = fatal_of(|| {
                 db.query_text(&user_text(9), &[], &CallOptions::default())
-                    .map(|rows| rows.len())
+                    .map(|rows| rows.items.len())
             });
             rt.disarm();
             rt.arm(changes().prefixed(FILE));

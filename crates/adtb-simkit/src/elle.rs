@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use adtb::runtime::{ThreadId, Threads};
 use adtb::{
-    AdHocTransaction, Database, Error, InTxn, OpenError, OpenOptions, Registered, Registration,
-    RejectReason, RetryReason, TxnCallOptions, TxnId, TxnOptions, Value,
+    AdHocTransaction, Database, Error, Evaluated, InTxn, OpenError, OpenOptions, Registered,
+    Registration, RejectReason, RetryReason, TxnCallOptions, TxnId, TxnOptions, Value,
 };
 use adtb_lang::textual::Form;
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -127,7 +127,7 @@ impl Elems {
     /// `read_elems`.
     pub fn read(&self, tx: &mut Txn<'_>, k: i64) -> Result<Vec<i64>, Error> {
         let args = [Value::Int(k)];
-        let InTxn::Rows(rows) =
+        let InTxn::Rows(Evaluated { value: rows, .. }) =
             tx.call(&self.calls, self.read, &args, &TxnCallOptions::default())?
         else {
             panic!("`read_elems` is a query");

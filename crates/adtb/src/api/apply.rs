@@ -144,6 +144,6 @@ impl<R: Runtime> Database<R> {
                 versions.join(" or ")
             )
         };
-        self.query_text(&text, &[], &CallOptions::default())
+        Ok(self.query_text(&text, &[], &CallOptions::default())?.items)
     }
 }

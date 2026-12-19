@@ -411,7 +411,9 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
                 };
                 assert_eq!(
                     vec![expected.clone()],
-                    rows.collect::<Result<Vec<_>, _>>().expect("valid rows"),
+                    rows.value
+                        .collect::<Result<Vec<_>, _>>()
+                        .expect("valid rows"),
                     "{name} {args:?}"
                 );
                 let arrow = app
@@ -432,7 +434,9 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
                 };
                 assert_eq!(
                     vec![expected],
-                    rows.collect::<Result<Vec<_>, _>>().expect("valid rows"),
+                    rows.value
+                        .collect::<Result<Vec<_>, _>>()
+                        .expect("valid rows"),
                     "{name} {args:?}"
                 );
             }

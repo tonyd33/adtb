@@ -63,7 +63,7 @@ fn rows(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
     let mut results = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}`: {e:?}"));
-    let rows = results.pop().expect("a query has a result");
+    let rows = results.items.pop().expect("a query has a result");
     let form = rows.form().clone();
     let mut out: Vec<String> = rows
         .map(|r| adtb_lang::textual::print(&r.unwrap(), &form).unwrap())

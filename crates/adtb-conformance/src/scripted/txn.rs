@@ -60,7 +60,7 @@ pub(super) fn texted(
                 assert: asserted(db, step)?,
                 ..CallOptions::default()
             };
-            db.query_text(&step.body, &[], &opts)
+            (db.query_text(&step.body, &[], &opts)).map(|r| r.items)
         }
     };
     Ok(match got {
@@ -151,7 +151,7 @@ fn taken<'a>(
 /// returned, and whether they are the value of a registered transaction committing with it.
 pub(super) fn pending(got: InTxn) -> Result<(bool, Typed), Error> {
     match got {
-        InTxn::Rows(rows) => typed(rows).map(|r| (false, r)),
+        InTxn::Rows(rows) => typed(rows.value).map(|r| (false, r)),
         InTxn::Pending(rows) => typed(rows).map(|r| (true, r)),
     }
 }

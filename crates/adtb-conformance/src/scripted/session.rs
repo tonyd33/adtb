@@ -341,9 +341,10 @@ pub(super) fn arguments(db: &Database<SimRuntime>, step: &Step) -> Result<Vec<Va
                     format!("argument `{line}` is refused: {}", refused(&e)),
                 )
             })?;
-        let (1, Some((Some(Ok(value)), None))) =
-            (got.len(), got.pop().map(|mut r| (r.next(), r.next())))
-        else {
+        let (1, Some((Some(Ok(value)), None))) = (
+            got.items.len(),
+            got.items.pop().map(|mut r| (r.next(), r.next())),
+        ) else {
             let shown = format!("argument `{line}` is no one value");
             return Err(Differs::at(step, shown));
         };

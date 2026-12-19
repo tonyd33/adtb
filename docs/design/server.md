@@ -317,9 +317,9 @@ entry points:
 | `Registration::new(name, text)` | a registration named `name` that is no bundle; `text` holds the imports and items of a bundle file with no header |
 | `OpenOptions::registrations` | the registrations open records, checks and registers once its migrations apply |
 | `Database::registered(name)` | the handle of registration `name`, bound to it; else `Retired`, `BundleSuperseded`, `BundleExpired` or `UnknownBundle` |
-| `Registered::call(ordinal, args, opts)` | runs callable `ordinal` with `args` as a transaction of its own: rows for a query or function, `Committed` for a transaction |
+| `Registered::call(ordinal, args, opts)` | runs callable `ordinal` with `args` as a transaction of its own: `Called::Rows`, its rows with the position of the snapshot it read, for a query or function, `Committed` for a transaction |
 | `Registered::call_arrow(ordinal, args, opts)` | runs it as `call` does and returns its result as an `ArrowStream` of `RecordBatch`es of one `ArrowSchema` |
-| `AdHocTransaction::call(reg, ordinal, args, opts)` | runs callable `ordinal` of `reg` as one call of the transaction: rows, or `Pending` for a transaction |
+| `AdHocTransaction::call(reg, ordinal, args, opts)` | runs callable `ordinal` of `reg` as one call of the transaction: rows with the position of the transaction's snapshot, or `Pending` for a transaction; `MixedVersions` when the transaction's first statement was ad hoc text or ran at another pinned version |
 | `retire bundle B`, `supersede bundle B by B2` | commands of ad hoc text, returning the bundle's row of `catalog::bundles` |
 
 Preconditions:
@@ -485,7 +485,7 @@ through the entry points of §4.2 and §4.3.
 | `CtorRelation` | a generated constructor relation, by the name `Load::appender` takes |
 | `Database::bundle(def)` | a `Bundle<B>`: `Database::registered(B::NAME)`, refused `VersionMismatch` when it pins another version than `B::PINS` |
 | `Bundle::call`, `call_arrow`, `begin`, `transact` | `Registered::call` and `call_arrow` by `C::ORDINAL`; an interactive `Transaction<B>` whose `call` is `AdHocTransaction::call` |
-| `rows`, `value`, `committed`, `rows_in_txn`, `value_in_txn`, `pending` | a set-valued result as `Rows<T, E>`, a result that is no set as `T`, a registered transaction's as `Committed<T>` or `Pending<T>` |
+| `rows`, `value`, `committed`, `rows_in_txn`, `value_in_txn`, `pending` | a set-valued result as `Rows<T, E>` with its `snapshot()`, a result that is no set as `Evaluated<T>` outside a transaction and `T` inside one, a registered transaction's as `Committed<T>` or `Pending<T>` |
 | `ctor_parts`, `ctor_fields`, `record_fields`, `next`, `of_ctor`, `of_record` | a value's parts and a value from parts, through `Textual` ([kernel.md §9](kernel.md#9-textual-syntax)) |
 
 Host types: an integer type is `i8` to `i64`, `Text` is `String`,

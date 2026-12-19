@@ -103,6 +103,7 @@ fn dumped(rows: usize) -> Dumped {
 fn printed(db: &adtb::Database, text: &str) -> Vec<String> {
     db.query_text(text, &[], &CallOptions::default())
         .expect(text)
+        .items
         .into_iter()
         .flatten()
         .map(|r| format!("{:?}", r.expect("a row")))

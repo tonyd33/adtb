@@ -341,7 +341,7 @@ fn a_host_function_that_errs_panics_or_returns_another_shape_faults_its_statemen
                 &[],
                 &CallOptions::default(),
             );
-            assert_faulted(got, what);
+            assert_faulted(got.map(|r| r.items), what);
             assert_eq!(
                 vec!["Err { error: FunctionFailed }"],
                 query(&db, "from n in notes select try slugify(n.body)"),

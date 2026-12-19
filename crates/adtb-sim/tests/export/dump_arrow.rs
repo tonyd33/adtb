@@ -140,7 +140,7 @@ fn edited(files: &Files, edit: impl FnOnce(&mut Entries)) -> Files {
 fn printed(db: &Database<SimRuntime>, name: &str) -> Vec<String> {
     let text = format!("app::{name}");
     let mut results = db.query_text(&text, &[], &CallOptions::default()).unwrap();
-    let rows = results.pop().unwrap();
+    let rows = results.items.pop().unwrap();
     let form = rows.form().clone();
     let mut out: Vec<String> = rows
         .map(|r| adtb_lang::textual::print(&r.unwrap(), &form).unwrap())
@@ -292,7 +292,7 @@ fn arrow_rs_reads_each_data_entry_of_a_dump_as_its_constructors_rows() {
             let r = relation(&schema, name);
             let text = format!("app::{name}");
             let mut results = db.query_text(&text, &[], &CallOptions::default()).unwrap();
-            let rows: Vec<Value> = results.pop().unwrap().map(Result::unwrap).collect();
+            let rows: Vec<Value> = results.items.pop().unwrap().map(Result::unwrap).collect();
             let ctors = schema.ty(schema.relation(r).elem_def).ctors();
             for (c, ctor) in (0..).zip(ctors) {
                 let entry = format!("data/app::{name}.{}.arrows", ctor.name);

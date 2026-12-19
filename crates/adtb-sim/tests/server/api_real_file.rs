@@ -51,7 +51,7 @@ fn names(db: &Database) -> Vec<String> {
             &CallOptions::default(),
         )
         .expect("the names");
-    let rows = out.remove(0);
+    let rows = out.items.remove(0);
     let form = rows.form().clone();
     rows.map(|r| print(&r.expect("a row"), &form).expect("a row prints"))
         .collect()
@@ -90,6 +90,7 @@ fn answers(db: &Database, text: &str) -> Vec<String> {
     let rows = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
+        .items
         .remove(0);
     let form = rows.form().clone();
     rows.map(|r| print(&r.expect("a row"), &form).expect("a row prints"))
@@ -471,7 +472,7 @@ fn stopped(
     };
     std::thread::scope(|s| {
         s.spawn(stop);
-        db.query_text(LONG, &[], &opts)
+        db.query_text(LONG, &[], &opts).map(|r| r.items)
     })
 }
 

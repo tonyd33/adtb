@@ -49,7 +49,7 @@ fn path(name: &str) -> (Scratch, String) {
 
 fn run(db: &Database, t: &str) -> Result<Vec<String>, adtb::Error> {
     let mut r = db.query_text(t, &[], &CallOptions::default())?;
-    Ok(r.pop().map(api::printed).unwrap_or_default())
+    Ok(r.items.pop().map(api::printed).unwrap_or_default())
 }
 
 fn idle(db: &Database) {
@@ -202,6 +202,7 @@ impl Writer {
                 .query_text(&read, &[], &CallOptions::default())
                 .and_then(|mut results| {
                     results
+                        .items
                         .pop()
                         .expect("a select has one result")
                         .collect::<Result<Vec<_>, _>>()

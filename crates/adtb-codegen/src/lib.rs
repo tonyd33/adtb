@@ -224,7 +224,11 @@ fn callable(m: &mut Module<'_>, c: &Signature, out: &mut String) -> Result<(), E
         }
         (_, ty) => {
             let t = m.host(ty, &format!("{base}Value"), &[])?;
-            (t.clone(), t, ("value", "value_in_txn"))
+            (
+                format!("::adtb::Evaluated<{t}>"),
+                t,
+                ("value", "value_in_txn"),
+            )
         }
     };
     if lower_type_name(&c.name) {

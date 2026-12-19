@@ -105,7 +105,7 @@ fn run(s: &Server, rt: &SimRuntime, entry: Entry, cause: Cause) -> Result<Vec<St
     let params = [("p", Ty::Base(Base::Text), Value::text(&p))];
     let rows = |rows: Vec<DynRows>| rows.into_iter().flat_map(printed).collect();
     let called = |c: Called| match c {
-        Called::Rows(r) => printed(r),
+        Called::Rows(r) => printed(r.value),
         Called::Committed(c) => printed(c.value),
     };
     let authority = db.role_authority();
@@ -147,7 +147,7 @@ fn run(s: &Server, rt: &SimRuntime, entry: Entry, cause: Cause) -> Result<Vec<St
         }
         Entry::EmbeddedText => db
             .query_text(READ, &params, &CallOptions::default())
-            .map(rows),
+            .map(|r| rows(r.items)),
         Entry::TxnText => {
             let mut txn = db.begin(&TxnOptions::default())?;
             let got = txn.query_text(READ, &params, &TxnCallOptions::default());
@@ -167,7 +167,8 @@ fn run(s: &Server, rt: &SimRuntime, entry: Entry, cause: Cause) -> Result<Vec<St
             let got = txn.call(&reg, 1, &[Value::text(&p)], &TxnCallOptions::default());
             txn.rollback()?;
             got.map(|c| match c {
-                InTxn::Rows(r) | InTxn::Pending(r) => printed(r),
+                InTxn::Rows(r) => printed(r.value),
+                InTxn::Pending(r) => printed(r),
             })
         }
     }

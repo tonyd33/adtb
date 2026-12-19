@@ -847,7 +847,7 @@ fn a_status_page_that_lost_a_resolution_settles_from_its_record_or_quarantines_w
                     &[],
                     &crate::CallOptions::default(),
                 );
-                let names = names.map(|mut r| api::sorted(r.remove(0)));
+                let names = names.map(|mut r| api::sorted(r.items.remove(0)));
                 got.push((
                     (resolve, recycled, archived, open),
                     t.commit_log_damage(),

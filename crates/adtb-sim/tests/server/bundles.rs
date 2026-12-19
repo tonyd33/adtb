@@ -169,7 +169,7 @@ fn call(db: &Database<SimRuntime>, name: &str, ordinal: u32, args: &[Value]) -> 
 
 fn rows(called: Called) -> Vec<String> {
     match called {
-        Called::Rows(r) => printed(r),
+        Called::Rows(r) => printed(r.value),
         other => panic!("the call returns no rows: {other:?}"),
     }
 }
@@ -570,7 +570,7 @@ fn admission_interactive_stops_do_not_renew() {
         let adtb::InTxn::Rows(rows) = got else {
             panic!("names returns rows")
         };
-        assert!(printed(rows).is_empty());
+        assert!(printed(rows.value).is_empty());
         assert_ne!(before, renewed(), "a valid call renews");
         t.commit(None).expect("commit");
     });
@@ -637,7 +637,7 @@ fn admission_ended_transaction_does_not_renew() {
                 &CallOptions::default(),
             )
             .expect("the concurrent writer commits");
-        assert!(updated.is_empty(), "an update returns no result");
+        assert!(updated.items.is_empty(), "an update returns no result");
         let txn = t.id();
         let got = t.query_text(
             r#"update u in auth::users set auth::User { u with name: "old" }"#,
@@ -887,7 +887,7 @@ fn a_conflict_branch_naming_old_reads_the_relation_unless_new_constructors_are_h
                     .expect("the bundle binds")
                     .call(1, &[], &CallOptions::default())
                     .map(|c| match c {
-                        Called::Rows(r) => printed(r),
+                        Called::Rows(r) => printed(r.value),
                         Called::Committed(c) => printed(c.value),
                     })
                     .map_err(|e| reason(&e).clone());
@@ -1102,7 +1102,7 @@ fn key_answer(db: &Database<SimRuntime>, ordinal: u32, observe: &str) -> String 
         .registered("web-1.0")
         .and_then(|r| r.call(ordinal, &[], &CallOptions::default()));
     let answer = match called {
-        Ok(Called::Rows(r)) => format!("call {:?}", printed(r)),
+        Ok(Called::Rows(r)) => format!("call {:?}", printed(r.value)),
         Ok(Called::Committed(c)) => format!("call {:?}", printed(c.value)),
         Err(e) => format!("fails {:?}", reason(&e)),
     };
@@ -1378,7 +1378,7 @@ fn reader_rows(db: &Database<SimRuntime>, tone: &str) {
 /// Returns what a call of the bundle's only callable gives, printed.
 fn reader_called(db: &Database<SimRuntime>) -> Vec<String> {
     match call(db, "web-1.0", 1, &[]) {
-        Called::Rows(r) => printed(r),
+        Called::Rows(r) => printed(r.value),
         Called::Committed(c) => printed(c.value),
     }
 }

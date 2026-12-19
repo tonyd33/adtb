@@ -508,7 +508,9 @@ fn printed(rows: DynRows) -> BTreeSet<String> {
 
 fn answers(db: &Database<OsRuntime>, text: &str) -> Result<BTreeSet<String>, Error> {
     Ok(printed(
-        db.query_text(text, &[], &CallOptions::default())?.remove(0),
+        db.query_text(text, &[], &CallOptions::default())?
+            .items
+            .remove(0),
     ))
 }
 

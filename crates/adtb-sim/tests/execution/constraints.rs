@@ -24,7 +24,7 @@ pub(crate) fn read(db: &Database<SimRuntime>, text: &str) -> BTreeSet<Val> {
     let mut rows = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` runs: {e:?}"));
-    let [rows] = rows.as_mut_slice() else {
+    let [rows] = rows.items.as_mut_slice() else {
         panic!("`{text}` holds one statement")
     };
     rows.map(|r| r.expect("a row")).collect()

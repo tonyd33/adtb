@@ -413,7 +413,7 @@ fn a_restore_resumes_a_generator_past_every_restored_key() {
         run(&db, r#"insert users { name: "dee" }"#).unwrap();
         let read = r#"from u in users where u.name == "dee" select u"#;
         let mut got = db.query_text(read, &[], &CallOptions::default()).unwrap();
-        let dee: Vec<Value> = got.pop().unwrap().map(Result::unwrap).collect();
+        let dee: Vec<Value> = got.items.pop().unwrap().map(Result::unwrap).collect();
         db.close().unwrap();
         dee
     });

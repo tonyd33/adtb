@@ -299,6 +299,7 @@ fn seeded_files(workload: Workload) -> Files {
 
 fn query<R: Runtime>(db: &Database<R>, text: &str) -> Result<Vec<DynRows>, Error> {
     db.query_text(text, &[], &CallOptions::default())
+        .map(|r| r.items)
 }
 
 /// Wait for every job to finish, failing the search when one never does.

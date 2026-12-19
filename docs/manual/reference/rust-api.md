@@ -231,8 +231,9 @@ Each language type has a Rust type:
 A declared sum is an enum with one variant per constructor, each
 holding the header fields and then its own; a record type is a struct.
 A query's result is `Rows<T, queries::Error>`, an iterator of
-`Result<T, queries::Error>`; a query whose result is not a set, such as
-a count, returns its value. A transaction returns
+`Result<T, queries::Error>` whose `snapshot()` is the position of the
+snapshot it read; a query whose result is not a set, such as a count,
+returns `Evaluated<T>`: its `value` and that `snapshot`. A transaction returns
 `Committed<T>`: its result `value`, the commit `position`, and the
 `attempts` it took.
 
@@ -276,7 +277,7 @@ fn main() -> Result<(), queries::Error> {
         let a = a?;
         println!("{} adopted {}", a.by, a.pet.0);
     }
-    println!("{} pets", app.call(queries::pet_count, (), &opts)?);
+    println!("{} pets", app.call(queries::pet_count, (), &opts)?.value);
     Ok(())
 }
 ```
@@ -297,8 +298,9 @@ ann adopted tom
 `Database::registered` returns the handle of a registered bundle by
 name, without generated code. Its calls take a callable by ordinal and
 its arguments as `adtb::Value`s, and return untyped rows. `ordinal`
-looks an ordinal up by name. A query returns `Called::Rows`, a
-transaction `Called::Committed`; the rows carry their type, and
+looks an ordinal up by name. A query returns `Called::Rows`, its rows
+with the position of the snapshot they were read at, a transaction
+`Called::Committed`; the rows carry their type, and
 `adtb_lang::textual::print` prints a row in the textual syntax:
 
 ```rust
@@ -327,9 +329,9 @@ fn main() -> Result<(), adtb::Error> {
         println!("committed after {} attempt", done.attempts);
     }
     let all = app.ordinal("all_pets").expect("a query all_pets");
-    if let Called::Rows(rows) = app.call(all, &[], &opts)? {
-        let form = rows.form().clone();
-        for row in rows {
+    if let Called::Rows(read) = app.call(all, &[], &opts)? {
+        let form = read.value.form().clone();
+        for row in read.value {
             println!("{}", print(&row?, &form).expect("a row prints"));
         }
     }
@@ -349,7 +351,10 @@ computes the same ordinals, so the two kinds of call agree.
 ## Ad hoc text
 
 `query_text` runs ad hoc text, as the shell does, in one transaction.
-It returns one set of rows for each item that yields a result. A free
+It returns in `items` one set of rows for each item that yields a
+result, with `attempts`, the times it ran, and `commit`, the commit
+position of text that wrote, or `snapshot`, the position of the
+snapshot text that only read was evaluated at. A free
 name in the text is a parameter; give each one as a name, its type and
 a value:
 
@@ -385,7 +390,7 @@ fn main() -> Result<(), adtb::Error> {
         &params,
         &opts,
     )?;
-    for rows in results {
+    for rows in results.items {
         let form = rows.form().clone();
         for row in rows {
             println!("{}", print(&row?, &form).expect("a row prints"));
@@ -443,7 +448,7 @@ fn main() -> Result<(), queries::Error> {
     let count = t.call(queries::pet_count, (), &opts)?;
     println!("{count} pet inside the transaction");
     t.rollback()?;
-    let count = app.call(queries::pet_count, (), &CallOptions::default())?;
+    let count = app.call(queries::pet_count, (), &CallOptions::default())?.value;
     println!("{count} pets after the rollback");
 
     let done = app.transact(&TxnOptions::default(), 3, |t| {
@@ -519,7 +524,7 @@ fn main() -> Result<(), queries::Error> {
     {
         println!("{reason}");
     }
-    let count = app.call(queries::pet_count, (), &CallOptions::default())?;
+    let count = app.call(queries::pet_count, (), &CallOptions::default())?.value;
     println!("{count} pets");
     Ok(())
 }
@@ -644,7 +649,7 @@ fn main() -> Result<(), queries::Error> {
     println!("{} rows", report.rows);
 
     let app = db.bundle(&queries::BUNDLE)?;
-    let count = app.call(queries::pet_count, (), &CallOptions::default())?;
+    let count = app.call(queries::pet_count, (), &CallOptions::default())?.value;
     println!("{count} pets");
     Ok(())
 }
@@ -762,13 +767,13 @@ fn main() -> Result<(), adtb::Error> {
     let admit = app.ordinal("admit_cat").expect("a transaction admit_cat");
     app.call(admit, &[Value::text("tom"), Value::Int(9)], &opts)?;
     let names = app.ordinal("names").expect("a query names");
-    if let Called::Rows(rows) = app.call(names, &[], &opts)? {
-        let form = rows.form().clone();
-        for row in rows {
+    if let Called::Rows(read) = app.call(names, &[], &opts)? {
+        let form = read.value.form().clone();
+        for row in read.value {
             println!("{}", print(&row?, &form).expect("a row prints"));
         }
     }
-    for rows in db.query_text("from p in pets select p", &[], &opts)? {
+    for rows in db.query_text("from p in pets select p", &[], &opts)?.items {
         let form = rows.form().clone();
         for row in rows {
             println!("{}", print(&row?, &form).expect("a row prints"));

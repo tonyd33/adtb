@@ -17,7 +17,7 @@ use super::arrow::ArrowStream;
 use super::error::{Error, RejectReason};
 use super::registered::{Called, InTxn, Registered, Registration};
 use super::text::DynRows;
-use super::txn::{AdHocTransaction, Committed, TxnCallOptions, TxnOptions};
+use super::txn::{AdHocTransaction, Committed, Evaluated, TxnCallOptions, TxnOptions};
 use super::{CallOptions, Database, Durability, Position};
 
 /// A host type of a language type.
@@ -458,7 +458,15 @@ impl HostValue for Period {
 #[derive(Debug)]
 pub struct Rows<T, E> {
     rows: DynRows,
+    snapshot: Position,
     of: PhantomData<fn() -> (T, E)>,
+}
+
+impl<T, E> Rows<T, E> {
+    /// Returns the position of the snapshot the call was evaluated at.
+    pub fn snapshot(&self) -> Position {
+        self.snapshot
+    }
 }
 
 impl<T: HostValue, E: From<Error>> Iterator for Rows<T, E> {
@@ -493,43 +501,50 @@ fn only<T: HostValue>(mut rows: DynRows) -> Result<T, Error> {
     host(&v)
 }
 
-fn rows_of(c: Called) -> DynRows {
+fn read(c: Called) -> Result<Evaluated<DynRows>, Error> {
     match c {
-        Called::Rows(rows) => rows,
-        Called::Committed(done) => done.value,
+        Called::Rows(rows) => Ok(rows),
+        Called::Committed(_) => Err(Error::invalid("a query or function returns what it read")),
     }
 }
 
-fn in_txn_rows(c: InTxn) -> DynRows {
+fn read_in_txn(c: InTxn) -> Result<Evaluated<DynRows>, Error> {
     match c {
-        InTxn::Rows(rows) | InTxn::Pending(rows) => rows,
+        InTxn::Rows(rows) => Ok(rows),
+        InTxn::Pending(_) => Err(Error::invalid("a query or function returns what it read")),
+    }
+}
+
+fn of_rows<T, E>(rows: Evaluated<DynRows>) -> Rows<T, E> {
+    Rows {
+        rows: rows.value,
+        snapshot: rows.snapshot,
+        of: PhantomData,
     }
 }
 
 /// Returns the elements of a set-valued result.
 pub fn rows<T, E>(c: Called) -> Result<Rows<T, E>, Error> {
-    Ok(Rows {
-        rows: rows_of(c),
-        of: PhantomData,
-    })
+    read(c).map(of_rows)
 }
 
 /// Returns the elements of a set-valued result of a call inside a transaction.
 pub fn rows_in_txn<T, E>(c: InTxn) -> Result<Rows<T, E>, Error> {
-    Ok(Rows {
-        rows: in_txn_rows(c),
-        of: PhantomData,
-    })
+    read_in_txn(c).map(of_rows)
 }
 
-/// Returns the one value of a result that is no set.
-pub fn value<T: HostValue>(c: Called) -> Result<T, Error> {
-    only(rows_of(c))
+/// Returns the one value of a result that is no set, with the snapshot it was evaluated at.
+pub fn value<T: HostValue>(c: Called) -> Result<Evaluated<T>, Error> {
+    let rows = read(c)?;
+    Ok(Evaluated {
+        value: only(rows.value)?,
+        snapshot: rows.snapshot,
+    })
 }
 
 /// Returns the one value of a result that is no set, of a call inside a transaction.
 pub fn value_in_txn<T: HostValue>(c: InTxn) -> Result<T, Error> {
-    only(in_txn_rows(c))
+    only(read_in_txn(c)?.value)
 }
 
 /// Returns the result of a registered transaction with its commit.
@@ -548,9 +563,12 @@ pub fn committed<T: HostValue>(c: Called) -> Result<Committed<T>, Error> {
 
 /// Returns the result of a registered transaction called inside a transaction.
 pub fn pending<T: HostValue>(c: InTxn) -> Result<Pending<T>, Error> {
-    Ok(Pending {
-        value: only(in_txn_rows(c))?,
-    })
+    match c {
+        InTxn::Pending(rows) => Ok(Pending { value: only(rows)? }),
+        InTxn::Rows(_) => Err(Error::invalid(
+            "a registered transaction returns its pending result",
+        )),
+    }
 }
 
 /// A bundle bound at the version it pins, by which its callables are called.

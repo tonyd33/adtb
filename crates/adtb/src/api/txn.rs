@@ -53,6 +53,38 @@ pub struct Committed<T> {
     pub attempts: u32,
 }
 
+/// The result of a call that only read, with the position of the snapshot it was evaluated at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evaluated<T> {
+    pub value: T,
+    pub snapshot: Position,
+}
+
+/// What ad hoc text run as a transaction of its own returned.
+#[derive(Debug)]
+pub struct TextResults {
+    /// The rows of each item that yields a result, in item order.
+    pub items: Vec<DynRows>,
+    /// The times the engine ran the text, 1 when not rerun.
+    pub attempts: u32,
+    /// The commit position of text that wrote.
+    pub commit: Option<Position>,
+    /// The position of the snapshot text that only read was evaluated at.
+    pub snapshot: Option<Position>,
+}
+
+impl TextResults {
+    /// Returns the results of text that ran as `done`, a commit when it `wrote`, else a read.
+    pub(super) fn of(done: Committed<Vec<DynRows>>, wrote: bool) -> TextResults {
+        TextResults {
+            items: done.value,
+            attempts: done.attempts,
+            commit: wrote.then_some(done.position),
+            snapshot: (!wrote).then_some(done.position),
+        }
+    }
+}
+
 /// An interactive transaction of ad hoc text. Dropping it without a commit rolls it back.
 #[derive(Debug)]
 pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
@@ -288,14 +320,15 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         let admitted = if load { admitted.loading() } else { admitted };
         let rows = self.run(e, &admitted, RunsAt::Snapshot, opts, || {})?;
         self.temps = Some(compiled);
-        Ok(rows)
+        Ok(rows.value)
     }
 
     /// Run the items of `admitted`, a statement running at `at`, as one call of the transaction
     /// under `opts` and the transaction's own deadline and limit, once its grant is admitted.
-    /// Returns the rows of each item that yields a result, in item order. Invoke `on_ready` once
-    /// after checking the open engine, transaction and call options and taking the grant, while
-    /// holding the engine open and before beginning execution.
+    /// Returns the rows of each item that yields a result, in item order, with the position of
+    /// the transaction's snapshot. Invoke `on_ready` once after checking the open engine,
+    /// transaction and call options and taking the grant, while holding the engine open and
+    /// before beginning execution.
     ///
     /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
     /// from the first statement's.
@@ -306,7 +339,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         at: RunsAt,
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
-    ) -> Result<Vec<DynRows>, Error> {
+    ) -> Result<Evaluated<Vec<DynRows>>, Error> {
         let lent = self.take(e)?;
         if *self.runs_at.get_or_insert(at) != at {
             return Err(Error::rejected(RejectReason::MixedVersions));
@@ -326,7 +359,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         admitted: &Admitted,
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
-    ) -> Result<Vec<DynRows>, Failed> {
+    ) -> Result<Evaluated<Vec<DynRows>>, Failed> {
         let call = Stops {
             cancel: opts.cancel.as_ref(),
             deadline: opts.deadline,
@@ -359,9 +392,13 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         on_ready();
         let ran = e.statements(self.id, tx, admitted, &mut self.local, bounds);
         self.slot.rest(e.rt.now());
-        ran.map_err(|failed| Failed {
+        let value = ran.map_err(|failed| Failed {
             ends: failed.ends || expired(&failed.error),
             error: failed.error,
+        })?;
+        Ok(Evaluated {
+            value,
+            snapshot: Position::from(e.db.read_position(tx)),
         })
     }
 

@@ -238,7 +238,7 @@ fn rebuild(rt: &SimRuntime, db: &Database<SimRuntime>, counts: fn(Step) -> bool)
 /// Returns what `vacuum elems` frees, each row past its constructor.
 fn vacuumed(db: &Database<SimRuntime>) -> Rows {
     let mut rows = db.query_text("vacuum elems", &[], &CallOptions::default())?;
-    let printed = api::printed(rows.remove(0)).into_iter();
+    let printed = api::printed(rows.items.remove(0)).into_iter();
     Ok(printed
         .map(|r| {
             r.split_once("freed: ")

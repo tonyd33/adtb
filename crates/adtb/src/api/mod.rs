@@ -108,7 +108,7 @@ pub use server::{
 pub use sized::QueryMemory;
 pub use stop::CancelToken;
 pub use text::DynRows;
-pub use txn::{AdHocTransaction, Committed, TxnCallOptions, TxnOptions};
+pub use txn::{AdHocTransaction, Committed, Evaluated, TextResults, TxnCallOptions, TxnOptions};
 pub use txn_id::TxnId;
 pub use typed::{BundleDef, Callable, CtorRelation, Key, Pending, Rows};
 
@@ -591,7 +591,9 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Run ad hoc text as one transaction, each free name of it bound by `params` to a value of
-    /// the given type. Returns the rows of each item that yields a result, in item order.
+    /// the given type. Returns the rows of each item that yields a result, in item order, with
+    /// the attempts made and the commit position of text that wrote or the snapshot position of
+    /// text that only read.
     ///
     /// Text that only reads runs as a read-only transaction, waiting for a safe snapshot when a
     /// block of it is `read_only deferrable`. Text that writes is rerun on a serialization
@@ -606,13 +608,13 @@ impl<R: Runtime> Database<R> {
     /// Text that is `apply migrations` alone runs in no transaction: once no call runs and no
     /// transaction is open, calls that start meanwhile waiting, it opens the file again with the
     /// migrations applied, and those calls then run at the new version. Another `apply
-    /// migrations` presented meanwhile fails with `MigrationInProgress`.
+    /// migrations` presented meanwhile fails with `MigrationInProgress`; it returns no position.
     pub fn query_text(
         &self,
         text: &str,
         params: &[(&str, Ty, Val)],
         opts: &CallOptions,
-    ) -> Result<Vec<DynRows>, Error> {
+    ) -> Result<TextResults, Error> {
         let claim = apply::presented(text)
             .then(|| self.claim_applying())
             .transpose()?;
@@ -635,8 +637,9 @@ impl<R: Runtime> Database<R> {
                         opts.deadline,
                         CALL_BYTES + text.len() + p.bytes(),
                     );
+                    let wrote = p.writes;
                     let admitted = e.admit_program(p, &queued, Authority::Owner)?;
-                    return e.call(&admitted, opts, || {}).map(|done| done.value);
+                    return Ok(TextResults::of(e.call(&admitted, opts, || {})?, wrote));
                 }
             }
         };
@@ -644,7 +647,12 @@ impl<R: Runtime> Database<R> {
             Some(claim) => claim,
             None => self.claim_applying()?,
         };
-        self.apply_migrations(&paths, claim)
+        Ok(TextResults {
+            items: self.apply_migrations(&paths, claim)?,
+            attempts: 1,
+            commit: None,
+            snapshot: None,
+        })
     }
 
     /// Run `verify` over relation variable `relation`, or the whole database, while the database
@@ -652,6 +660,7 @@ impl<R: Runtime> Database<R> {
     pub fn verify(&self, relation: Option<&str>) -> Result<DynRows, Error> {
         let text = relation.map_or_else(|| "verify".to_owned(), |r| format!("verify {r}"));
         self.query_text(&text, &[], &CallOptions::default())?
+            .items
             .pop()
             .ok_or_else(|| Error::internal(Broken::NoRows))
     }

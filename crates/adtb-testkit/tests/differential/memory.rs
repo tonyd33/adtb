@@ -84,8 +84,11 @@ fn run(db: &Database<SimRuntime>, text: &str) -> Run {
     let peak = adtb_heap_cap::take_peak().saturating_sub(before);
     let (charged, spilled) = db.testing().charged_peak();
     let ran = match result {
-        Ok(mut rs) if rs.len() == 1 => Ran::Got(got_of(rs.remove(0))),
-        Ok(rs) => Ran::Got(Got::Refused(format!("{} results of one query", rs.len()))),
+        Ok(mut rs) if rs.items.len() == 1 => Ran::Got(got_of(rs.items.remove(0))),
+        Ok(rs) => Ran::Got(Got::Refused(format!(
+            "{} results of one query",
+            rs.items.len()
+        ))),
         Err(Error::Rejected {
             reason:
                 RejectReason::StatementLimit {

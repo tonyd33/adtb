@@ -101,7 +101,7 @@ impl Calls<'_> {
                 Value::text(&"x".repeat(pad.max(1))),
             )];
             let got = match began {
-                None => db.query_text(&text, &p, &CallOptions::default()),
+                None => (db.query_text(&text, &p, &CallOptions::default())).map(|r| r.items),
                 Some(began) => {
                     let mut t = db.begin(&TxnOptions::default()).unwrap();
                     began.store(true, Ordering::Release);

@@ -258,10 +258,10 @@ fn engine_eval(db: &Database<SimRuntime>, text: &str) -> Got {
         Ok(r) => r,
         Err(e) => return engine_failed(e),
     };
-    if results.len() != 1 {
-        return Got::Refused(format!("{} results of one query", results.len()));
+    if results.items.len() != 1 {
+        return Got::Refused(format!("{} results of one query", results.items.len()));
     }
-    got_of(results.remove(0))
+    got_of(results.items.remove(0))
 }
 
 /// Returns how a result the engine returns as `got` ends, each row read back from its text.
@@ -879,7 +879,7 @@ fn registered_got(
                 .registered(&name)
                 .map_err(|e| format!("{name} does not bind: {e:?}"))?;
             let got = match bound.call(1, &[], &CallOptions::default()) {
-                Ok(Called::Rows(rows)) => got_of(rows),
+                Ok(Called::Rows(rows)) => got_of(rows.value),
                 Ok(Called::Committed(c)) => got_of(c.value),
                 Err(e) => engine_failed(e),
             };
@@ -1415,7 +1415,7 @@ fn rows_of(rows: adtb::DynRows) -> Result<Vec<String>, Error> {
 /// than one result.
 fn ad_hoc(db: &Database<SimRuntime>, text: &str) -> Option<Vec<String>> {
     let mut got = db.query_text(text, &[], &CallOptions::default()).ok()?;
-    (got.len() == 1).then(|| rows_of(got.remove(0)).ok())?
+    (got.items.len() == 1).then(|| rows_of(got.items.remove(0)).ok())?
 }
 
 /// Returns the rows of every relation `names` names on `db`, as one line each, sorted, or why the
@@ -1477,7 +1477,7 @@ fn called(db: &Database<SimRuntime>, name: &str) -> Result<Vec<String>, String> 
         .registered(name)
         .map_err(|e| format!("{name} does not bind: {e:?}"))?;
     match bound.call(1, &[], &CallOptions::default()) {
-        Ok(Called::Rows(rows)) => rows_of(rows).map_err(|e| format!("{name} fails: {e:?}")),
+        Ok(Called::Rows(rows)) => rows_of(rows.value).map_err(|e| format!("{name} fails: {e:?}")),
         Ok(Called::Committed(c)) => rows_of(c.value).map_err(|e| format!("{name} fails: {e:?}")),
         Err(e) => Err(format!("{name} fails: {e:?}")),
     }
