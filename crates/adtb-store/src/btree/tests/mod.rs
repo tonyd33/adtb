@@ -393,19 +393,38 @@ fn dedup_keeps_each_run_of_one_key_once_under_the_cap() {
     let packed = leaf::dedup(&items, &|_| Some(1), 1000);
     assert_eq!(
         packed,
-        [
+        Ok(vec![
             posting(b"a", &[b"1", b"2", b"3"]),
             leaf(b"b1"),
             posting(b"c", &[b"1", b"2"])
-        ]
+        ])
     );
     let small = posting(b"a", &[b"1", b"2"]).cost();
-    let capped = leaf::dedup(&items, &|_| Some(1), small);
+    let capped = leaf::dedup(&items, &|_| Some(1), small).expect("increasing runs");
     assert!(capped.iter().all(|it| it.cost() <= small));
     let entries: Vec<Vec<u8>> = capped.iter().flat_map(Item::entries).collect();
     let flat: Vec<Vec<u8>> = items.iter().flat_map(Item::entries).collect();
     assert_eq!(entries, flat);
-    assert_eq!(leaf::dedup(&items, &|_| None, 1000), items);
+    assert_eq!(leaf::dedup(&items, &|_| None, 1000), Ok(items));
+}
+
+#[test]
+fn remainders_that_do_not_increase_are_malformed_in_a_page_and_build_no_posting() {
+    let p = leaf_of(&[posting(b"k", &[b"1", b"3"])]);
+    let at = usize::from(u16::from_le_bytes([p[42], p[43]]));
+    for (first, second) in [(b'3', b'1'), (b'1', b'1')] {
+        let mut bad = p.clone();
+        bad[at + 6] = first;
+        bad[at + 8] = second;
+        let n = Node::new(&bad).unwrap();
+        assert_eq!(
+            leaf::entries(&n),
+            Ok(vec![vec![b'k', first], vec![b'k', second]])
+        );
+        assert_eq!(n.item(0), Err(Malformed));
+        let run = [leaf(&[b'k', first]), leaf(&[b'k', second])];
+        assert_eq!(leaf::dedup(&run, &|_| Some(1), 1000), Err(Malformed));
+    }
 }
 
 #[test]

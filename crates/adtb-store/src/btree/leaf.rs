@@ -163,12 +163,13 @@ pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
 }
 
 /// Returns `items` with each run of entries that share a key, as `key_len`
-/// measures it, kept once as postings under `cap`.
+/// measures it, kept once as postings under `cap`, `Malformed` when such a run
+/// does not increase.
 pub(super) fn dedup(
     items: &[Item],
     key_len: &dyn Fn(&[u8]) -> Option<usize>,
     cap: usize,
-) -> Vec<Item> {
+) -> Result<Vec<Item>, Malformed> {
     let entries: Vec<Vec<u8>> = items.iter().flat_map(Item::entries).collect();
     let mut out: Vec<Item> = Vec::new();
     let mut i = 0;
@@ -188,13 +189,13 @@ pub(super) fn dedup(
         match key {
             Some(key) if j - i >= 2 => {
                 let rest = entries[i..j].iter().map(|e| e[key.len()..].to_vec());
-                out.extend(Item::postings(&key, rest.collect(), cap));
+                out.extend(Item::postings(&key, rest.collect(), cap).ok_or(Malformed)?);
             }
             _ => out.extend(entries[i..j].iter().cloned().map(Item::entry)),
         }
         i = j;
     }
-    out
+    Ok(out)
 }
 
 /// Add `x` to leaf `n`, which does not hold it, joining a posting when it can. Returns false,

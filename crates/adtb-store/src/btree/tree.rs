@@ -823,7 +823,7 @@ impl BTree {
         let n = latched(&g, pid, self.owner)?;
         let items = n.items().map_err(malformed)?;
         let (kept, _) = leaf::retain(&items, |e| !entries.dead(e));
-        let packed = leaf::dedup(&kept, &|e| entries.key_len(e), cap);
+        let packed = leaf::dedup(&kept, &|e| entries.key_len(e), cap).map_err(malformed)?;
         let packed = if n.fits(&packed).map_err(malformed)? {
             packed
         } else {
