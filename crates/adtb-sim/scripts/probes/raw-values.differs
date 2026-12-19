@@ -2,3 +2,4 @@ scripts/probes/raw-values.test:3: `Nope` is no stored value
 scripts/probes/raw-values.test:6: the line ends before `)`
 scripts/probes/raw-values.test:9: no such constructor
 scripts/probes/raw-values.test:12: the rows are not written: Heap(Unencodable(Value { value: "Text(\"a\")", field: "Scalar(I64)" }))
+scripts/probes/raw-values.test:23: `\n` is no escape of quoted text

@@ -19,3 +19,6 @@ waits 0
 serializer 0
 readers 0
 dropped 0
+
+raw stock::items Open
+  I64(1), Text("a\nb")

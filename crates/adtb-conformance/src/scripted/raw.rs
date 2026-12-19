@@ -135,7 +135,10 @@ impl Reader<'_> {
                     self.rest = &start[i + 2..];
                     return Ok(out);
                 }
-                '\\' => out.push(chars.next().ok_or_else(unquoted)?.1),
+                '\\' => match chars.next().ok_or_else(unquoted)?.1 {
+                    e @ ('"' | '\\') => out.push(e),
+                    e => return Err(format!("`\\{e}` is no escape of quoted text")),
+                },
                 c => out.push(c),
             }
         }
