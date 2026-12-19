@@ -8,7 +8,7 @@ mod value;
 pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
 pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
-pub use value::{Ctor, DEPTH, Field, ResultType, Type, Value, decode, encode};
+pub use value::{Ctor, DEPTH, Field, ResultType, Type, Value, decode, encode, levels};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

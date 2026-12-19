@@ -13,14 +13,13 @@ use crate::heap::{self, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
-use adtb_wire::wire::DEPTH;
 
 use super::change::Data;
 use super::roots::RootsRow;
 use super::{
-    CatRelId, Catalog, Checked, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
+    CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
     ctor_relations, index_keys, index_program, key_schema, pending, rel_id, row_key, row_type,
-    stored,
+    stored, too_deep,
 };
 use crate::exec;
 
@@ -261,15 +260,10 @@ fn nesting(schema: &Schema) -> Result<(), Error> {
             );
             (name, r.elem.clone())
         });
-    let mut memo = HashMap::new();
+    let mut depths = Depths::default();
     let why: Vec<String> = types
         .chain(rows)
-        .filter_map(|(name, ty)| {
-            let depth = super::descriptor_depth(schema, &ty, &mut memo)?;
-            (depth > DEPTH).then(|| {
-                format!("{name} nests {depth} levels deep, past the wire limit of {DEPTH}")
-            })
-        })
+        .filter_map(|(name, ty)| too_deep(schema, &name, &ty, &mut depths))
         .collect();
     why.is_empty().then_some(()).ok_or(Error::Refused(why))
 }

@@ -117,7 +117,7 @@ pub(crate) use rot::{Rot, detail};
 pub(crate) use rows::declared;
 pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexes};
 pub(crate) use validate::{Denial, Denier, Verdict, Within};
-pub(crate) use wire_type::{descriptor_depth, result_type, wire_tag};
+pub(crate) use wire_type::{Depths, result_type, too_deep, wire_tag};
 
 use admit::{Admitted, Indexing};
 use change::Data;

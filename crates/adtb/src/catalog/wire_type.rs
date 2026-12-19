@@ -5,68 +5,195 @@ use std::collections::HashMap;
 
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::key_field_ty;
-use adtb_lang::types::{Base, Fields, KeyCtors, RelId, RelRef, Ty, TypeId};
-use adtb_wire::wire::{Ctor, Field, Type};
+use adtb_lang::types::{Base, CtorSet, Ctors, Fields, KeyCtors, RelId, RelRef, Ty, TypeId};
+use adtb_wire::wire::{Ctor, DEPTH, Field, Type, levels};
 
 /// Returns the wire type of `ty` at `schema`, each anonymous record's fields and anonymous sum's
 /// constructors in the order written. Returns `None` for a type no value of a result takes: a
 /// type parameter, a function, a group, a change, or a key of a relation or constructors not yet
 /// resolved.
 pub(crate) fn result_type(schema: &Schema, ty: &Ty) -> Option<Type> {
-    wire_type(schema, ty, &[])
+    walk(&mut Types, schema, ty)
 }
 
-/// Returns the wire type of `ty` with type arguments `env`. Each anonymous record's fields and
-/// each anonymous sum's constructors are in the order written; an anonymous sum's constructor
-/// is tagged by its place in that order, counting from 1.
-fn wire_type(schema: &Schema, ty: &Ty, env: &[Ty]) -> Option<Type> {
-    Some(match ty {
-        Ty::Base(b) => base(*b),
-        Ty::Param(i) => wire_type(schema, env.get(*i as usize)?, &[])?,
-        Ty::Data { def, args, ctors } => {
-            let inner: Vec<Ty> = args.iter().map(|a| a.subst(env)).collect();
-            match &schema.ty(*def).kind {
-                TypeDefKind::Newtype { base, .. } => Type::Newtype {
-                    name: type_name(schema, *def),
-                    inner: Box::new(wire_type(schema, base, &inner)?),
-                },
-                TypeDefKind::Sum { .. } => {
-                    sum_type(schema, (*def, ctors.as_deref()), &inner, false)?
-                }
-            }
+/// The depth of each type a walk reached, kept across walks over one schema.
+#[derive(Default)]
+pub(crate) struct Depths(HashMap<Ty, Option<usize>>);
+
+/// Returns the levels the descriptor of `ty` nests, as [`DEPTH`] counts them, the depth of the
+/// type [`result_type`] returns; `None` where that returns `None`.
+fn descriptor_depth(schema: &Schema, ty: &Ty, depths: &mut Depths) -> Option<usize> {
+    walk(depths, schema, ty)
+}
+
+/// Returns the refusal of `what`, of type `ty`, when the descriptor of `ty` nests deeper than
+/// [`DEPTH`]: what it is, how deep it nests and the limit.
+pub(crate) fn too_deep(
+    schema: &Schema,
+    what: &str,
+    ty: &Ty,
+    depths: &mut Depths,
+) -> Option<String> {
+    let depth = descriptor_depth(schema, ty, depths)?;
+    (depth > DEPTH)
+        .then(|| format!("{what} nests {depth} levels deep, past the wire limit of {DEPTH}"))
+}
+
+/// A constructor of a sum as a walk builds it, its fields already built.
+struct Built<O> {
+    tag: u64,
+    name: String,
+    fields: Vec<(String, O)>,
+}
+
+/// What a walk of a schema type makes of each node of its wire type, from what it made of the
+/// node's fields, element, key value or wrapped type.
+trait Build {
+    type Out: Clone;
+    fn base(&mut self, ty: Type) -> Self::Out;
+    fn record_type(&mut self, name: String, fields: Vec<(String, Self::Out)>) -> Self::Out;
+    fn sum(&mut self, name: String, ctors: Vec<Built<Self::Out>>) -> Self::Out;
+    fn set(&mut self, elem: Self::Out) -> Self::Out;
+    fn key(&mut self, relation: String, ctors: Vec<u64>, value: Self::Out) -> Self::Out;
+    fn newtype(&mut self, name: String, inner: Self::Out) -> Self::Out;
+    /// Returns what the walk made of each type it reached, when the builder keeps it.
+    fn memo(&mut self) -> Option<&mut HashMap<Ty, Option<Self::Out>>> {
+        None
+    }
+}
+
+/// The builder of wire types themselves.
+struct Types;
+
+impl Build for Types {
+    type Out = Type;
+
+    fn base(&mut self, ty: Type) -> Type {
+        ty
+    }
+
+    fn record_type(&mut self, name: String, fields: Vec<(String, Type)>) -> Type {
+        Type::Record {
+            name,
+            fields: fields
+                .into_iter()
+                .map(|(name, ty)| Field { name, ty })
+                .collect(),
         }
+    }
+
+    fn sum(&mut self, name: String, ctors: Vec<Built<Type>>) -> Type {
+        let ctors = (ctors.into_iter())
+            .map(|c| Ctor {
+                tag: c.tag,
+                name: c.name,
+                fields: (c.fields.into_iter())
+                    .map(|(name, ty)| Field { name, ty })
+                    .collect(),
+            })
+            .collect();
+        Type::Sum { name, ctors }
+    }
+
+    fn set(&mut self, elem: Type) -> Type {
+        Type::Set(Box::new(elem))
+    }
+
+    fn key(&mut self, relation: String, ctors: Vec<u64>, value: Type) -> Type {
+        Type::Key {
+            relation,
+            ctors,
+            value: Box::new(value),
+        }
+    }
+
+    fn newtype(&mut self, name: String, inner: Type) -> Type {
+        Type::Newtype {
+            name,
+            inner: Box::new(inner),
+        }
+    }
+}
+
+impl Build for Depths {
+    type Out = usize;
+
+    fn base(&mut self, _: Type) -> usize {
+        levels([])
+    }
+
+    fn record_type(&mut self, _: String, fields: Vec<(String, usize)>) -> usize {
+        levels(fields.into_iter().map(|(_, d)| d))
+    }
+
+    fn sum(&mut self, _: String, ctors: Vec<Built<usize>>) -> usize {
+        levels(ctors.into_iter().flat_map(|c| c.fields).map(|(_, d)| d))
+    }
+
+    fn set(&mut self, elem: usize) -> usize {
+        levels([elem])
+    }
+
+    fn key(&mut self, _: String, _: Vec<u64>, value: usize) -> usize {
+        levels([value])
+    }
+
+    fn newtype(&mut self, _: String, inner: usize) -> usize {
+        levels([inner])
+    }
+
+    fn memo(&mut self) -> Option<&mut HashMap<Ty, Option<usize>>> {
+        Some(&mut self.0)
+    }
+}
+
+/// Returns what `b` makes of the wire type of `ty`, each anonymous record's fields and each
+/// anonymous sum's constructors in the order written, an anonymous sum's constructor tagged by
+/// its place in that order, counting from 1.
+fn walk<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
+    if let Some(known) = b.memo().and_then(|m| m.get(ty)) {
+        return known.clone();
+    }
+    let out = node(b, schema, ty);
+    if let Some(m) = b.memo() {
+        m.insert(ty.clone(), out.clone());
+    }
+    out
+}
+
+fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
+    Some(match ty {
+        Ty::Base(x) => b.base(base(*x)),
+        Ty::Data { def, args, ctors } => match &schema.ty(*def).kind {
+            TypeDefKind::Newtype { base, .. } => {
+                let inner = walk(b, schema, &base.subst(args))?;
+                b.newtype(type_name(schema, *def), inner)
+            }
+            TypeDefKind::Sum { .. } => sum_type(b, schema, (*def, ctors.as_deref()), args, false)?,
+        },
         Ty::Key {
             rel: RelRef::Declared(rel),
             ctors,
-        } => key_type(schema, *rel, ctors)?,
+        } => key_type(b, schema, *rel, ctors)?,
         Ty::Tag(t) => match &**t {
-            Ty::Data { def, ctors, .. } => sum_type(schema, (*def, ctors.as_deref()), &[], true)?,
-            Ty::Sum { .. } => strip(wire_type(schema, t, env)?),
+            Ty::Data { def, ctors, .. } => {
+                sum_type(b, schema, (*def, ctors.as_deref()), &[], true)?
+            }
+            Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), true)?,
             _ => return None,
         },
-        Ty::Set(t) | Ty::NonEmpty(t) => Type::Set(Box::new(wire_type(schema, t, env)?)),
-        Ty::Record(fs) => Type::Record {
-            name: String::new(),
-            fields: anon_fields(schema, fs, env)?,
-        },
-        Ty::Sum { ctors, sel } => Type::Sum {
-            name: String::new(),
-            ctors: (ctors.written().zip(1..))
-                .filter(|((at, _), _)| sel.as_ref().is_none_or(|s| s.contains(&(*at as u32))))
-                .map(|((_, (name, fs)), tag)| {
-                    Some(Ctor {
-                        tag,
-                        name: name.clone(),
-                        fields: anon_fields(schema, fs, env)?,
-                    })
-                })
-                .collect::<Option<_>>()?,
-        },
-        Ty::Unit => Type::Record {
-            name: String::new(),
-            fields: Vec::new(),
-        },
-        Ty::Key {
+        Ty::Set(t) | Ty::NonEmpty(t) => {
+            let elem = walk(b, schema, t)?;
+            b.set(elem)
+        }
+        Ty::Record(fs) => {
+            let fields = anon_fields(b, schema, fs)?;
+            b.record_type(String::new(), fields)
+        }
+        Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), false)?,
+        Ty::Unit => b.record_type(String::new(), Vec::new()),
+        Ty::Param(_)
+        | Ty::Key {
             rel: RelRef::Ahead(_),
             ..
         }
@@ -77,85 +204,87 @@ fn wire_type(schema: &Schema, ty: &Ty, env: &[Ty]) -> Option<Type> {
 }
 
 /// Returns the fields `fs` of an anonymous record or constructor in the order written.
-fn anon_fields(schema: &Schema, fs: &Fields, env: &[Ty]) -> Option<Vec<Field>> {
+fn anon_fields<B: Build>(b: &mut B, schema: &Schema, fs: &Fields) -> Option<Vec<(String, B::Out)>> {
     (fs.written())
-        .map(|(_, (n, t))| field(schema, n, t, env))
+        .map(|(_, (n, t))| Some((n.clone(), walk(b, schema, t)?)))
         .collect()
 }
 
-fn field(schema: &Schema, name: &str, ty: &Ty, env: &[Ty]) -> Option<Field> {
-    Some(Field {
-        name: name.to_owned(),
-        ty: wire_type(schema, ty, env)?,
-    })
-}
-
-/// Returns `ty`, a sum, with every constructor's fields removed.
-fn strip(ty: Type) -> Type {
-    match ty {
-        Type::Sum { name, ctors } => Type::Sum {
-            name,
-            ctors: (ctors.into_iter())
-                .map(|c| Ctor {
-                    fields: Vec::new(),
-                    ..c
-                })
-                .collect(),
-        },
-        other => other,
+/// Returns the anonymous sum of `ctors` restricted to `sel`, every one for `None`, each
+/// constructor tagged by its place in the order written, without fields when `tags`.
+fn anon_sum<B: Build>(
+    b: &mut B,
+    schema: &Schema,
+    (ctors, sel): (&Ctors, Option<&CtorSet>),
+    tags: bool,
+) -> Option<B::Out> {
+    let mut built = Vec::new();
+    for ((at, (name, fs)), tag) in ctors.written().zip(1..) {
+        if sel.is_some_and(|s| !s.contains(&(at as u32))) {
+            continue;
+        }
+        let fields = if tags {
+            Vec::new()
+        } else {
+            anon_fields(b, schema, fs)?
+        };
+        built.push(Built {
+            tag,
+            name: name.clone(),
+            fields,
+        });
     }
+    Some(b.sum(String::new(), built))
 }
 
 /// Returns the wire type of declared sum `def` restricted to constructors `set`, every one for
-/// `None`, with type arguments `env`: a record for a sum of one constructor, else the sum of the
+/// `None`, with type arguments `args`: a record for a sum of one constructor, else the sum of the
 /// set's constructors tagged by their ids, without fields when `tags`.
-fn sum_type(
+fn sum_type<B: Build>(
+    b: &mut B,
     schema: &Schema,
     (def, set): (TypeId, Option<&[u32]>),
-    env: &[Ty],
+    args: &[Ty],
     tags: bool,
-) -> Option<Type> {
+) -> Option<B::Out> {
     let TypeDefKind::Sum {
         header, ctors: all, ..
     } = &schema.ty(def).kind
     else {
         return None;
     };
-    let payload = |c: usize| -> Option<Vec<Field>> {
+    let payload = |b: &mut B, c: usize| -> Option<Vec<(String, B::Out)>> {
         if tags {
             return Some(Vec::new());
         }
         (header.iter().chain(&all.get(c)?.fields))
-            .map(|f| field(schema, &f.name, &f.ty, env))
+            .map(|f| Some((f.name.clone(), walk(b, schema, &f.ty.subst(args))?)))
             .collect()
     };
     let name = type_name(schema, def);
     if all.len() == 1 && !tags {
-        return Some(Type::Record {
-            name,
-            fields: payload(0)?,
-        });
+        let fields = payload(b, 0)?;
+        return Some(b.record_type(name, fields));
     }
     let members: Vec<u32> = match set {
         Some(set) => set.to_vec(),
         None => (0..all.len() as u32).collect(),
     };
-    let ctors = (members.into_iter())
-        .map(|c| {
-            Some(Ctor {
-                tag: wire_tag(schema, def, c)?,
-                name: all.get(c as usize)?.name.clone(),
-                fields: payload(c as usize)?,
-            })
-        })
-        .collect::<Option<_>>()?;
-    Some(Type::Sum { name, ctors })
+    let mut built = Vec::new();
+    for c in members {
+        built.push(Built {
+            tag: wire_tag(schema, def, c)?,
+            name: all.get(c as usize)?.name.clone(),
+            fields: payload(b, c as usize)?,
+        });
+    }
+    Some(b.sum(name, built))
 }
 
 /// Returns the wire type of a key of `rel` naming constructors `ctors`: its value a sequence's
 /// `I64`, a `uuidv7` key's sixteen bytes, its one field's type, or a record of its fields in the
 /// order its `key` clause writes them.
-fn key_type(schema: &Schema, rel: RelId, ctors: &KeyCtors) -> Option<Type> {
+fn key_type<B: Build>(b: &mut B, schema: &Schema, rel: RelId, ctors: &KeyCtors) -> Option<B::Out> {
     let r = schema.relation(rel);
     let listed: Vec<u64> = match ctors {
         KeyCtors::All => (schema.ids().type_ctor_ids(r.elem_def))
@@ -166,96 +295,20 @@ fn key_type(schema: &Schema, rel: RelId, ctors: &KeyCtors) -> Option<Type> {
             .collect::<Option<_>>()?,
         KeyCtors::Late(_) => return None,
     };
-    let field_ty = |f: &String| wire_type(schema, &key_field_ty(schema, rel, f), &[]);
     let value = match (&r.generate, r.key.as_slice()) {
-        (Some(Generator::Sequence), _) => Type::I64,
-        (Some(Generator::Uuidv7), _) => Type::Uuid,
-        (None | Some(Generator::Clock), [f]) => field_ty(f)?,
-        (None | Some(Generator::Clock), declared) => Type::Record {
-            name: String::new(),
-            fields: (declared.iter())
-                .map(|f| {
-                    Some(Field {
-                        name: f.clone(),
-                        ty: field_ty(f)?,
-                    })
-                })
-                .collect::<Option<_>>()?,
-        },
-    };
-    Some(Type::Key {
-        relation: format!("{}::{}", schema.module(r.module).name, r.name),
-        ctors: listed,
-        value: Box::new(value),
-    })
-}
-
-/// Returns the levels the descriptor of `ty` nests, each record, sum, field, set, key and newtype
-/// a level, as the type [`result_type`] returns nests; `None` where that returns `None`. `memo`
-/// holds the depth of each type reached.
-pub(crate) fn descriptor_depth(
-    schema: &Schema,
-    ty: &Ty,
-    memo: &mut HashMap<Ty, Option<usize>>,
-) -> Option<usize> {
-    if let Some(d) = memo.get(ty) {
-        return *d;
-    }
-    let deepest = |tys: Vec<Ty>, memo: &mut HashMap<Ty, Option<usize>>| -> Option<usize> {
-        tys.iter()
-            .try_fold(0, |m, t| Some(m.max(descriptor_depth(schema, t, memo)?)))
-    };
-    let below = match ty {
-        Ty::Base(_) | Ty::Unit => Some(0),
-        Ty::Data { def, args, ctors } => match &schema.ty(*def).kind {
-            TypeDefKind::Newtype { base, .. } => descriptor_depth(schema, &base.subst(args), memo),
-            TypeDefKind::Sum {
-                header, ctors: all, ..
-            } => {
-                let members: Vec<usize> = match ctors.as_deref() {
-                    Some(set) if all.len() > 1 => set.iter().map(|c| *c as usize).collect(),
-                    _ => (0..all.len()).collect(),
-                };
-                let mut tys = Vec::new();
-                for c in members {
-                    let fs = header.iter().chain(&all.get(c)?.fields);
-                    tys.extend(fs.map(|f| f.ty.subst(args)));
-                }
-                deepest(tys, memo)
+        (Some(Generator::Sequence), _) => b.base(Type::I64),
+        (Some(Generator::Uuidv7), _) => b.base(Type::Uuid),
+        (None | Some(Generator::Clock), [f]) => walk(b, schema, &key_field_ty(schema, rel, f))?,
+        (None | Some(Generator::Clock), declared) => {
+            let mut fields = Vec::new();
+            for f in declared {
+                fields.push((f.clone(), walk(b, schema, &key_field_ty(schema, rel, f))?));
             }
-        },
-        Ty::Key {
-            rel: RelRef::Declared(rel),
-            ctors,
-        } => {
-            if matches!(ctors, KeyCtors::Late(_)) {
-                return None;
-            }
-            let r = schema.relation(*rel);
-            let field = |f: &String| key_field_ty(schema, *rel, f);
-            match (&r.generate, r.key.as_slice()) {
-                (Some(Generator::Sequence | Generator::Uuidv7), _) => Some(1),
-                (None | Some(Generator::Clock), [f]) => descriptor_depth(schema, &field(f), memo),
-                (None | Some(Generator::Clock), fs) => {
-                    deepest(fs.iter().map(field).collect(), memo).map(|d| d + 1)
-                }
-            }
+            b.record_type(String::new(), fields)
         }
-        Ty::Tag(t) if matches!(**t, Ty::Data { .. } | Ty::Sum { .. }) => Some(0),
-        Ty::Set(t) | Ty::NonEmpty(t) => descriptor_depth(schema, t, memo),
-        Ty::Record(fs) => deepest(fs.iter().map(|(_, t)| t.clone()).collect(), memo),
-        Ty::Sum { ctors, sel } => {
-            let tys = (ctors.into_iter().enumerate())
-                .filter(|(at, _)| sel.as_ref().is_none_or(|s| s.contains(&(*at as u32))))
-                .flat_map(|(_, (_, fs))| fs.iter().map(|(_, t)| t.clone()))
-                .collect();
-            deepest(tys, memo)
-        }
-        _ => None,
     };
-    let depth = below.map(|d| d + 1);
-    memo.insert(ty.clone(), depth);
-    depth
+    let relation = format!("{}::{}", schema.module(r.module).name, r.name);
+    Some(b.key(relation, listed, value))
 }
 
 /// Returns the qualified name of declared type `def`.

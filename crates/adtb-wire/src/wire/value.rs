@@ -6,6 +6,12 @@ use super::{Error, Result, limit};
 /// bytes within a bounded stack.
 pub const DEPTH: usize = 256;
 
+/// Returns the levels a type nests, as [`DEPTH`] counts them, whose fields, constructors' fields,
+/// set element, key value or wrapped type nest `below`.
+pub fn levels(below: impl IntoIterator<Item = usize>) -> usize {
+    1 + below.into_iter().max().unwrap_or(0)
+}
+
 const CANONICAL_NAN_32: u32 = 0x7fc0_0000;
 const CANONICAL_NAN_64: u64 = 0x7ff8_0000_0000_0000;
 
@@ -339,12 +345,15 @@ impl Type {
 
     /// Returns the levels the type nests, counted as [`DEPTH`] counts them: one for a base type.
     pub fn depth(&self) -> usize {
-        let fields = |fs: &[Field]| fs.iter().map(|f| f.ty.depth()).max().unwrap_or(0);
-        1 + match self {
-            Type::Record { fields: fs, .. } => fields(fs),
-            Type::Sum { ctors, .. } => ctors.iter().map(|c| fields(&c.fields)).max().unwrap_or(0),
-            Type::Set(t) | Type::Key { value: t, .. } | Type::Newtype { inner: t, .. } => t.depth(),
-            _ => 0,
+        match self {
+            Type::Record { fields, .. } => levels(fields.iter().map(|f| f.ty.depth())),
+            Type::Sum { ctors, .. } => {
+                levels(ctors.iter().flat_map(|c| &c.fields).map(|f| f.ty.depth()))
+            }
+            Type::Set(t) | Type::Key { value: t, .. } | Type::Newtype { inner: t, .. } => {
+                levels([t.depth()])
+            }
+            _ => levels([]),
         }
     }
 
