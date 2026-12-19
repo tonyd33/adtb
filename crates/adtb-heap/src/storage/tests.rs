@@ -4,15 +4,15 @@ use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::storage::{
-    self, Damage, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError, PageKind, Pager, Pid,
-    Quarantine,
-};
-use crate::storage::{Holder, Phase};
-use crate::storage::{Judged, MapPoint, each_page, ordered_for_test};
 use crate::test_world::{self as harness, backup_with};
 use crate::verify::{self, Inventory, Problem};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{
+    self, Damage, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError, PageKind, Pager, Pid,
+    Quarantine,
+};
+use adtb_store::storage::{Holder, Phase};
+use adtb_store::storage::{Judged, MapPoint, each_page, ordered_for_test};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::every_case;
 

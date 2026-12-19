@@ -5,9 +5,9 @@ use crate::heap::{FieldType, Heap, HeapNo, walk};
 use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Fate, StatusError, Transactions, Writers, Xid};
 use crate::runtime::{Clock, Threads};
-use crate::storage::{Options, PageError, PageKind, Pager, Pid};
 use crate::verify::{Finding, verify_store};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{Options, PageError, PageKind, Pager, Pid};
 use adtb_testkit::profile;
 
 use crate::test_world as harness;

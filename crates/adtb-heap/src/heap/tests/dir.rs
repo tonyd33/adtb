@@ -11,11 +11,11 @@ use crate::heap::{Error, FieldType, Heap, LargeStore, Refused};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Fate;
 use crate::mvcc::Xid;
-use crate::storage::{
+use crate::verify::{Finding, Problem, verify_store};
+use adtb_store::storage::{
     self, Damage, Options, PageError, PageKind, Pager, Pid, Quarantine, Shape, Stopped,
 };
-use crate::storage::{Holder, Phase};
-use crate::verify::{Finding, Problem, verify_store};
+use adtb_store::storage::{Holder, Phase};
 
 use super::super::blame::{Blame, Holds};
 use super::super::page::{Arrangement, CONTENTS, HeapPage};

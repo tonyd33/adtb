@@ -3,7 +3,7 @@
 
 use crate::mvcc::{Writers, Xid};
 use crate::runtime::Runtime;
-use crate::storage::{self, FIRST_EDITABLE, HEADER_LEN, PageError, PageKind, Pager, Pid};
+use adtb_store::storage::{self, FIRST_EDITABLE, HEADER_LEN, PageError, PageKind, Pager, Pid};
 
 use super::page::{HeapPageMut, Owned, PageCopy, Slot};
 use super::version::Header;

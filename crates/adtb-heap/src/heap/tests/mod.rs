@@ -1,7 +1,7 @@
 use crate::key::{CtorId, F32, F64, Scalar, Tid, Value};
 use crate::mvcc::{Fate, Writers, Xid};
-use crate::storage::{self, PageKind, Pid};
 use crate::testing::writers;
+use adtb_store::storage::{self, PageKind, Pid};
 
 use super::dir::{category, need_category};
 use super::page::{Arrangement, HeapPage, HeapPageMut, Kinded, PageCopy, Slot};

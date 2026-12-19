@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::runtime::{Clock, Threads};
-use crate::storage::{Options, PageKind, Pager};
+use adtb_store::storage::{Options, PageKind, Pager};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::profile;
 use adtb_testkit::scratch::Scratch;
@@ -49,7 +49,7 @@ fn a_page_checked_against_a_writer_on_real_threads_finds_nothing() {
                     for _ in 0..200 {
                         let found = pager.check_page(page, &log);
                         assert_eq!(
-                            Ok(Vec::<crate::storage::Finding>::new()),
+                            Ok(Vec::<adtb_store::storage::Finding>::new()),
                             found,
                             "checker {c}, check {checks}"
                         );

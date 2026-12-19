@@ -3,12 +3,12 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use crate::mvcc::{Begun, Status, Transactions, Xid};
-use crate::storage::{Edit, HEADER_LEN, PageKind, Pager, Pid};
 use crate::test_world::options;
 use crate::test_world::recovery::verify_after_crash;
 use crate::testing::TxnProbe;
 use crate::verify::Inventory;
 use adtb_sim::{Config, Fate, Finding, Ledger, Recovered, Sim, SimRuntime};
+use adtb_store::storage::{Edit, HEADER_LEN, PageKind, Pager, Pid};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash::{Reopened, Rounds, crash_loop};
 use adtb_testkit::entropy::below;
@@ -47,7 +47,7 @@ struct World {
 #[derive(Debug, Default)]
 struct Report {
     statuses: BTreeMap<Xid, Status>,
-    findings: Vec<crate::storage::Finding>,
+    findings: Vec<adtb_store::storage::Finding>,
     /// What the whole-file `verify` finds, leaked pages freed first.
     structure: Vec<String>,
     /// Each way the commit log disagrees with the log's commit records or the ids handed out.

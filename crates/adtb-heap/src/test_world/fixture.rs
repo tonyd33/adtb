@@ -8,8 +8,8 @@ use crate::heap::{FieldType, Heap, LargeStore};
 use crate::key::{CtorId, KeySchema};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::{OpenError, Options, PageError, Pager, Pid};
 use crate::verify::{Inventory, Sum};
+use adtb_store::storage::{OpenError, Options, PageError, Pager, Pid};
 
 use super::recovery::verify_after_crash;
 

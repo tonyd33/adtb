@@ -11,7 +11,7 @@ use crate::history::History;
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Past, Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::{Options, Pager, Pid, Position};
+use adtb_store::storage::{Options, Pager, Pid, Position};
 use adtb_store::testing::Probe;
 
 use super::options;

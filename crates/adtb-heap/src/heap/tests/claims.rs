@@ -4,7 +4,7 @@ use super::super::{Error, FieldType, Heap, HeapNo, LargeStore, Undo, WriteTarget
 use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Conflict, Xid};
 use crate::runtime::Threads;
-use crate::storage::{Damage, FIRST_EDITABLE, Options, PageError, Pager, Pid, Shape};
+use adtb_store::storage::{Damage, FIRST_EDITABLE, Options, PageError, Pager, Pid, Shape};
 
 fn options() -> Options {
     Options {
