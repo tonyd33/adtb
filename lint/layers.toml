@@ -124,6 +124,7 @@
   "key",
   "ranks",
   "steps",
+  "daemon",
   "storage",
   "btree",
   "faults",

@@ -4,11 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use adtb_store::daemon::{Daemon, Role};
+
 use crate::runtime::Runtime;
 use crate::write::{self, Metrics};
 
 use super::Database;
-use super::ticker::Ticker;
 
 /// A function the engine calls with a snapshot of its counters every `interval`, on a thread of
 /// its own, from open until close.
@@ -52,11 +53,11 @@ pub(super) fn report<R: Runtime>(
     db: Arc<write::Database<R>>,
     schema: Arc<adtb_lang::schema::Committed>,
     callback: MetricsCallback,
-) -> Arc<Ticker<R>> {
+) -> Arc<Daemon<R>> {
     let interval = callback.interval;
-    Ticker::start(
+    Daemon::ticking(
         rt,
-        "metrics",
+        Role::Metrics,
         move || Some(interval),
         move |_| {
             let m = db.metrics(&schema);

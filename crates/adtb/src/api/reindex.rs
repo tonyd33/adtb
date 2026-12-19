@@ -6,7 +6,7 @@ use adtb_sys::gated::GatedWeak;
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{Fields, KeyCtors, RelId, RelRef, Ty};
-use adtb_sys::fatal::serving;
+use adtb_store::daemon::{self, Role};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{self, engine_relation};
@@ -78,7 +78,7 @@ impl<R: Runtime> Engine<R> {
             target,
             table,
         };
-        self.spawn_job("reindex", move |me, mapping| {
+        self.spawn_job(Role::Reindex, move |me, mapping| {
             me.run_reindex(mapping, &work, started);
             me.db.reindex_ended();
         });
@@ -89,23 +89,20 @@ impl<R: Runtime> Engine<R> {
     /// for, with the mapping point of the job's pass.
     pub(super) fn spawn_job(
         &self,
-        name: &str,
+        role: Role,
         body: impl FnOnce(&Engine<R>, &write::Mapping<'_, R>) + Send + 'static,
     ) {
         let me = self.reindexing.me.lock(&self.rt).clone();
-        let thread = self.rt.spawn(
-            name,
-            serving(move || {
-                if let Some(me) = me.upgrade() {
-                    let me = me.enter();
-                    let mapping = me.db.mapping();
-                    body(&me, &mapping);
-                    drop(mapping);
-                    let thread = me.rt.current();
-                    me.reindexing.finished.lock(&me.rt).push(thread);
-                }
-            }),
-        );
+        let thread = daemon::spawn(&self.rt, role, move || {
+            if let Some(me) = me.upgrade() {
+                let me = me.enter();
+                let mapping = me.db.mapping();
+                body(&me, &mapping);
+                drop(mapping);
+                let thread = me.rt.current();
+                me.reindexing.finished.lock(&me.rt).push(thread);
+            }
+        });
         self.reindexing.threads.lock(&self.rt).push(thread);
     }
 

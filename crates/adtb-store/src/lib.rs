@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod btree;
+pub mod daemon;
 pub mod faults;
 pub mod key;
 pub mod mvcc;

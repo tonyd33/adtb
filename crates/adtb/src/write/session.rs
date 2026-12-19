@@ -179,8 +179,8 @@ impl<R: Runtime> Session<R> {
         let due = (self.heaps.iter())
             .filter(|(_, heaps)| heaps.iter().any(|(h, _)| changed.contains_key(h)))
             .any(|(rel, _)| self.dead_due(&d, *rel));
-        if let Some(t) = due.then(|| d.wake()).flatten() {
-            self.rt.unpark(t);
+        if let Some(p) = due.then(|| d.wake()).flatten() {
+            p.poke(&self.rt);
         }
     }
 

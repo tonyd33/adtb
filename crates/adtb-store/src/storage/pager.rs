@@ -420,7 +420,7 @@ pub struct Shared<R: Runtime> {
     archive: Lock<Option<ArchiveHook>>,
     /// Held across a recycle of the log, taken before any other lock or latch.
     recycling: Lock<()>,
-    checkpointer: Lock<super::checkpoint::Worker>,
+    checkpointer: super::checkpoint::Worker<R>,
     /// Set once [`Pager::close`] begins.
     closed: std::sync::atomic::AtomicBool,
     steps: std::sync::Arc<crate::steps::Steps>,
@@ -884,7 +884,7 @@ impl<R: Runtime> Pager<R> {
             opening: std::sync::Arc::default(),
             archive: Lock::new(None),
             recycling: Lock::new(()),
-            checkpointer: Lock::new(super::checkpoint::Worker::new(o.checkpoint_every)),
+            checkpointer: super::checkpoint::Worker::new(rt.clone(), o.checkpoint_every),
             closed: std::sync::atomic::AtomicBool::new(false),
             steps: std::sync::Arc::default(),
             rt,
@@ -1009,7 +1009,7 @@ impl<R: Runtime> Pager<R> {
         &self.steps
     }
 
-    pub(super) fn checkpointer(&self) -> &Lock<super::checkpoint::Worker> {
+    pub(super) fn checkpointer(&self) -> &super::checkpoint::Worker<R> {
         &self.checkpointer
     }
 

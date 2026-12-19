@@ -13,6 +13,7 @@ use adtb_lang::types::RelId;
 use crate::catalog::engine_relation;
 use crate::runtime::{Io, Op, Runtime};
 use crate::write;
+use adtb_store::daemon::Role;
 use adtb_store::storage::{self, Compaction};
 
 use super::super::backup::refused;
@@ -176,7 +177,7 @@ impl<R: Runtime> Engine<R> {
             run: started.run,
         };
         let run = work.run;
-        self.spawn_job("compact", move |me, mapping| {
+        self.spawn_job(Role::Compact, move |me, mapping| {
             me.run_compaction(mapping, &work, started);
         });
         Ok(super::super::reindex::job_rows(schema, table, run))
@@ -618,7 +619,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Run no metrics callback until the guard drops, waiting for the one running to end.
     pub(in crate::api) fn pause_reporter(&self) -> impl Drop + '_ {
-        struct Paused<'a, R: Runtime>(Option<&'a super::super::ticker::Ticker<R>>);
+        struct Paused<'a, R: Runtime>(Option<&'a adtb_store::daemon::Daemon<R>>);
         impl<R: Runtime> Drop for Paused<'_, R> {
             fn drop(&mut self) {
                 if let Some(t) = self.0 {

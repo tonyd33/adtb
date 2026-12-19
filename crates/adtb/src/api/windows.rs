@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use adtb_lang::ids::{engine_ctor, engine_rel, held_id};
 use adtb_lang::schema::Schema;
+use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{KeptRow, Rot, engine_relation, saturated};
@@ -17,7 +18,6 @@ use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 
 use super::cause::{Corruption, Failure};
 use super::settings::Settings;
-use super::ticker::Ticker;
 use super::verify::Verifier;
 use super::{Error, OpenError, corrupt, micros};
 
@@ -107,7 +107,7 @@ pub(super) struct Windows<R: Runtime> {
     relation: u64,
     layout: WindowLayout,
     state: Lock<State>,
-    ticker: Lock<Option<Arc<Ticker<R>>>>,
+    ticker: Lock<Option<Arc<Daemon<R>>>>,
 }
 
 impl<R: Runtime> std::fmt::Debug for Windows<R> {
@@ -172,9 +172,9 @@ impl<R: Runtime> Windows<R> {
         let step = self.clone();
         let mut ticker = self.ticker.lock(&rt);
         if ticker.is_none() {
-            *ticker = Some(Ticker::start(
+            *ticker = Some(Daemon::ticking(
                 rt.clone(),
-                "query windows",
+                Role::Windows,
                 move || Some(every.until_due()),
                 move |_| step.tick(),
             ));

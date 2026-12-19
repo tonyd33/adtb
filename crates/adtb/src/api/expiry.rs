@@ -4,11 +4,11 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use adtb_sys::fatal::serving;
+use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
+use crate::runtime::{Instant, Runtime, ThreadId};
 use crate::write::Txn;
 
 use super::error::RejectReason;
@@ -314,6 +314,7 @@ pub(super) struct Reaper<R: Runtime> {
     rt: R,
     engine: Lock<GatedWeak<Engine<R>>>,
     control: Lock<Control<R>>,
+    daemon: Arc<Daemon<R>>,
 }
 
 impl<R: Runtime> std::fmt::Debug for Reaper<R> {
@@ -324,11 +325,9 @@ impl<R: Runtime> std::fmt::Debug for Reaper<R> {
 
 struct Control<R: Runtime> {
     slots: Vec<Weak<Slot<R>>>,
-    thread: Option<ThreadId>,
     /// When the thread looks at the transactions next, `None` while it looks or while none
     /// passes a limit.
     until: Option<Instant>,
-    stopped: bool,
 }
 
 impl<R: Runtime> Reaper<R> {
@@ -336,11 +335,10 @@ impl<R: Runtime> Reaper<R> {
         Arc::new(Reaper {
             control: Lock::new(Control {
                 slots: Vec::new(),
-                thread: None,
                 until: None,
-                stopped: false,
             }),
             engine: Lock::new(GatedWeak::new()),
+            daemon: Daemon::new(rt.clone(), Role::Reaper),
             rt,
         })
     }
@@ -356,19 +354,12 @@ impl<R: Runtime> Reaper<R> {
         let Some(at) = slot.held.lock(&self.rt).expiry.due() else {
             return;
         };
-        let mut c = self.control.lock(&self.rt);
-        if c.stopped {
+        if self.daemon.stopped() {
             return;
         }
-        c.slots.push(Arc::downgrade(slot));
-        if c.thread.is_none() {
-            let me = self.clone();
-            c.thread = Some(
-                self.rt
-                    .spawn_daemon("transaction reaper", serving(move || me.run())),
-            );
-        }
-        drop(c);
+        self.control.lock(&self.rt).slots.push(Arc::downgrade(slot));
+        let me = self.clone();
+        self.daemon.start(move |run| me.run(run));
         self.look_by(at);
     }
 
@@ -379,31 +370,41 @@ impl<R: Runtime> Reaper<R> {
             return;
         }
         c.until = Some(at);
-        if let Some(t) = c.thread {
-            self.rt.unpark(t);
-        }
+        self.daemon.poke();
     }
 
     /// Stop the thread and wait for it to return, unless it is the calling thread. No later
     /// watch starts it again.
     pub(super) fn stop(&self) {
-        let thread = {
-            let mut c = self.control.lock(&self.rt);
-            c.stopped = true;
-            c.thread.take()
-        };
-        if let Some(t) = thread {
-            self.rt.unpark(t);
-            if t != self.rt.current() {
-                self.rt.join(t);
-            }
+        self.daemon.stop();
+    }
+
+    /// Look at the transactions each time the instant to look next comes, until stopped.
+    fn run(&self, run: &mut Running<R>) {
+        while self.wait(run) {
+            self.reap();
         }
     }
 
-    fn run(&self) {
-        let mut io = self.rt.io();
-        while self.wait(&mut io) {
-            self.reap();
+    /// Wait until the instant to look at the transactions next. Returns `false` once stopped.
+    fn wait(&self, run: &mut Running<R>) -> bool {
+        let mut armed = None;
+        loop {
+            run.poll();
+            if run.stopped() {
+                return false;
+            }
+            let until = self.control.lock(&self.rt).until;
+            if until.is_some_and(|at| run.now() >= at) {
+                return true;
+            }
+            if until != armed {
+                if let Some(at) = until {
+                    run.timer(at);
+                }
+                armed = until;
+            }
+            run.park();
         }
     }
 
@@ -432,30 +433,5 @@ impl<R: Runtime> Reaper<R> {
         c.slots
             .retain(|s| s.strong_count() > 0 && !done.contains(&s.as_ptr()));
         c.until = c.until.into_iter().chain(next).min();
-    }
-
-    /// Wait until the instant to look at the transactions next. Returns `false` once stopped.
-    fn wait(&self, io: &mut R::Io) -> bool {
-        let mut armed = None;
-        loop {
-            while io.poll().is_some() {}
-            let until = {
-                let c = self.control.lock(&self.rt);
-                if c.stopped {
-                    return false;
-                }
-                c.until
-            };
-            if until.is_some_and(|at| self.rt.now() >= at) {
-                return true;
-            }
-            if until != armed {
-                if let Some(at) = until {
-                    io.submit(Op::Timer { at });
-                }
-                armed = until;
-            }
-            self.rt.park();
-        }
     }
 }

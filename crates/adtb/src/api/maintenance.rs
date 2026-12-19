@@ -10,13 +10,13 @@ use std::time::Duration;
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::RelId;
-use adtb_sys::fatal::serving;
+use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{self, Codec, MigrationRow, Rot, engine_relation, saturated};
 use crate::exec::{self, F64};
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
+use crate::runtime::Runtime;
 use crate::verify::Mended;
 use crate::write::{self, Due, Found, Target};
 use adtb_store::storage::{Pid, RetainedLog, Unread};
@@ -51,11 +51,7 @@ struct Control {
     every: Option<Duration>,
     budget: F64,
     window: Duration,
-    stop: bool,
-    woken: bool,
     fail: Option<String>,
-    thread: Option<ThreadId>,
-    vacuum_thread: Option<ThreadId>,
     vacuums: bool,
     /// Whether this process owes the file a mend pass it has not finished.
     owed: bool,
@@ -78,6 +74,8 @@ pub(super) struct Background<R: Runtime> {
     /// The wall instant a file with no cursor counts its first interval from, in microseconds.
     born: i64,
     control: Lock<Control>,
+    scrubber: Arc<Daemon<R>>,
+    vacuumer: Arc<Daemon<R>>,
     /// The engine whose stored plans a gather of statistics replans.
     engine: Lock<GatedWeak<Engine<R>>>,
     /// Set while a gather's replan has failed and the next vacuum owes it.
@@ -132,8 +130,8 @@ impl<R: Runtime> Background<R> {
         } else {
             first_migration(&verifier)?.unwrap_or(wall)
         };
+        let rt = verifier.rt.clone();
         Ok(Arc::new(Background {
-            rt: verifier.rt.clone(),
             findings: engine_relation(&schema, engine_rel::VERIFY_FINDINGS),
             jobs: engine_relation(&schema, engine_rel::JOBS),
             verifier,
@@ -141,15 +139,14 @@ impl<R: Runtime> Background<R> {
             born,
             engine: Lock::new(GatedWeak::new()),
             replan_owed: AtomicBool::new(false),
+            scrubber: Daemon::new(rt.clone(), Role::Background),
+            vacuumer: Daemon::new(rt.clone(), Role::Vacuum),
+            rt,
             control: Lock::new(Control {
                 every: settings.scrub,
                 budget: settings.budget,
                 window: settings.window,
-                stop: false,
-                woken: false,
                 fail: None,
-                thread: None,
-                vacuum_thread: None,
                 vacuums: true,
                 owed: false,
                 mends: false,
@@ -184,8 +181,8 @@ impl<R: Runtime> Background<R> {
     /// `engine` after each gather of statistics.
     pub(super) fn start(self: &Arc<Self>, engine: GatedWeak<Engine<R>>) {
         *self.engine.lock(&self.rt) = engine;
-        let mut c = self.control.lock(&self.rt);
-        self.spawn_if_wanted(&mut c);
+        let c = self.control.lock(&self.rt);
+        self.spawn_if_wanted(&c);
     }
 
     /// Take the settings `settings`, with no reopen.
@@ -198,31 +195,22 @@ impl<R: Runtime> Background<R> {
             .db
             .pacer()
             .set(&self.rt, settings.budget.get());
-        c.woken = true;
-        self.spawn_if_wanted(&mut c);
-        for t in [c.thread, c.vacuum_thread].into_iter().flatten() {
-            self.rt.unpark(t);
-        }
+        self.spawn_if_wanted(&c);
+        self.scrubber.poke();
+        self.vacuumer.poke();
     }
 
-    fn spawn_if_wanted(self: &Arc<Self>, c: &mut Control) {
-        if c.stop {
-            return;
-        }
-        if (c.every.is_some() || c.mends) && c.thread.is_none() {
+    fn spawn_if_wanted(self: &Arc<Self>, c: &Control) {
+        if c.every.is_some() || c.mends {
             let me = self.clone();
-            c.thread = Some(
-                self.rt
-                    .spawn_daemon("background", serving(move || me.run())),
-            );
+            self.scrubber.start(move |run| me.run(run));
         }
-        if c.vacuums && c.vacuum_thread.is_none() {
-            let me = self.clone();
-            let t = self
-                .rt
-                .spawn_daemon("vacuum", serving(move || me.vacuums()));
-            self.verifier.db.watch_dead(t);
-            c.vacuum_thread = Some(t);
+        let me = self.clone();
+        if c.vacuums
+            && self.vacuumer.start(move |run| me.vacuums(run))
+            && let Some(poke) = self.vacuumer.poker()
+        {
+            self.verifier.db.watch_dead(poke);
         }
     }
 
@@ -231,10 +219,7 @@ impl<R: Runtime> Background<R> {
     pub(super) fn fail(&self, text: String) {
         let mut c = self.control.lock(&self.rt);
         c.fail = Some(text);
-        c.woken = true;
-        if let Some(t) = c.thread {
-            self.rt.unpark(t);
-        }
+        self.scrubber.poke();
     }
 
     /// Returns whether this process owes the file a mend pass it has not finished.
@@ -254,10 +239,12 @@ impl<R: Runtime> Background<R> {
     }
 
     /// Run the mend pass the file is owed, stopping once the worker is stopped.
-    fn mend(&self) {
-        let stopped = || self.control.lock(&self.rt).stop || self.halted();
-        let mut io = self.rt.io();
-        let mut pause = || self.wait(&mut io, self.rt.now() + MEND_POLL);
+    fn mend(&self, run: &mut Running<R>) {
+        let stopped = || self.scrubber.stopped() || self.halted();
+        let mut pause = || {
+            let until = run.now() + MEND_POLL;
+            run.sleep(until);
+        };
         let mended = {
             let _pass = self.verifier.db.mapping();
             self.verifier.db.mend(&stopped, &mut pause)
@@ -270,15 +257,7 @@ impl<R: Runtime> Background<R> {
 
     /// Stop the worker and wait for it to save where it is. No later call starts it again.
     pub(super) fn stop(&self) {
-        let threads = {
-            let mut c = self.control.lock(&self.rt);
-            c.stop = true;
-            [c.thread.take(), c.vacuum_thread.take()]
-        };
-        for t in threads.into_iter().flatten() {
-            self.rt.unpark(t);
-            self.rt.join(t);
-        }
+        Daemon::stop_all(&[&self.scrubber, &self.vacuumer]);
     }
 
     /// Vacuum each relation and the catalog's rows heap as it falls due, within the budget,
@@ -286,9 +265,8 @@ impl<R: Runtime> Background<R> {
     /// truncation tried again at the next. A truncation failing at [`TRUNCATION_FAILURES`] looks
     /// running is a `Structure` finding naming the failure until one succeeds. A target whose
     /// vacuum fails is not vacuumed again by this process.
-    fn vacuums(&self) {
+    fn vacuums(&self, run: &mut Running<R>) {
         let db = &self.verifier.db;
-        let mut io = self.rt.io();
         let mut skipped = BTreeSet::new();
         let mut last = None;
         let mut failures = 0;
@@ -297,7 +275,7 @@ impl<R: Runtime> Background<R> {
         loop {
             let (stop, budget, window) = {
                 let c = self.control.lock(&self.rt);
-                (c.stop || self.halted(), c.budget.get(), c.window)
+                (run.stopped() || self.halted(), c.budget.get(), c.window)
             };
             if stop {
                 return;
@@ -311,7 +289,7 @@ impl<R: Runtime> Background<R> {
                     }
                     Ok(None) => self.rt.now() + VACUUM_YIELD,
                     Err(write::Error::Exec(exec::Error::Cancelled)) => {
-                        self.vacuum_yield(&mut io);
+                        self.vacuum_yield(run);
                         continue;
                     }
                     Err(_) => {
@@ -322,7 +300,7 @@ impl<R: Runtime> Background<R> {
                 Due::At(Some(at)) if budget > 0.0 => at.min(self.rt.now() + VACUUM_BACKSTOP),
                 _ => self.rt.now() + VACUUM_BACKSTOP,
             };
-            self.vacuum_wait(&mut io, until);
+            run.nap(until);
         }
     }
 
@@ -372,34 +350,24 @@ impl<R: Runtime> Background<R> {
     /// Sleep after giving up the vacuum lock until a holder other than the background vacuum has
     /// taken it since, looking every `VACUUM_YIELD`, or `VACUUM_BACKSTOP`
     /// has passed, or a stop.
-    fn vacuum_yield(&self, io: &mut R::Io) {
+    fn vacuum_yield(&self, run: &mut Running<R>) {
         let db = &self.verifier.db;
         let taken = db.vacuum_takes();
         let end = self.rt.now() + VACUUM_BACKSTOP;
         while db.vacuum_takes() == taken && self.rt.now() < end {
-            if self.control.lock(&self.rt).stop {
+            if run.stopped() {
                 return;
             }
-            self.vacuum_wait(io, end.min(self.rt.now() + VACUUM_YIELD));
+            run.nap(end.min(self.rt.now() + VACUUM_YIELD));
         }
-    }
-
-    /// Sleep until `until`, an unpark by a commit, a change of the settings or a stop.
-    fn vacuum_wait(&self, io: &mut R::Io, until: Instant) {
-        io.submit(Op::Timer { at: until });
-        if !self.control.lock(&self.rt).stop {
-            self.rt.park();
-        }
-        while io.poll().is_some() {}
     }
 
     /// Run the worker.
-    fn run(&self) {
+    fn run(&self, run: &mut Running<R>) {
         let mends = self.control.lock(&self.rt).mends;
         if mends {
-            self.mend();
+            self.mend(run);
         }
-        let mut io = self.rt.io();
         let saved = self.verifier.cursor();
         let mut cursor = saved.unwrap_or(Cursor {
             next: None,
@@ -411,7 +379,7 @@ impl<R: Runtime> Background<R> {
         loop {
             let (every, budget, stop) = {
                 let c = self.control.lock(&self.rt);
-                (c.every, c.budget.get(), c.stop || self.halted())
+                (c.every, c.budget.get(), run.stopped() || self.halted())
             };
             if stop {
                 break;
@@ -419,7 +387,7 @@ impl<R: Runtime> Background<R> {
             let Some(every) = every.filter(|_| budget > 0.0) else {
                 pass = None;
                 self.save(cursor, &mut saved);
-                self.wait(&mut io, self.rt.now() + LONGEST_WAIT);
+                run.sleep(self.rt.now() + LONGEST_WAIT);
                 continue;
             };
             let began = self.rt.now();
@@ -427,7 +395,7 @@ impl<R: Runtime> Background<R> {
                 if let Some(wait) = self.begin_or_wait(&mut cursor, every) {
                     self.save(cursor, &mut saved);
                     let wait = wait.min(LONGEST_WAIT);
-                    self.wait(&mut io, self.rt.now() + wait);
+                    run.sleep(self.rt.now() + wait);
                     continue;
                 }
                 pass = Some(self.begin(cursor));
@@ -447,7 +415,7 @@ impl<R: Runtime> Background<R> {
             let gap = self.verifier.db.pacer().charge(&self.rt, began);
             let gap = gap.map_or(longest, |g| g.min(longest));
             if !gap.is_zero() {
-                self.wait(&mut io, self.rt.now() + gap);
+                run.sleep(self.rt.now() + gap);
             }
         }
         drop(pass);
@@ -546,24 +514,6 @@ impl<R: Runtime> Background<R> {
                 .save_cursor(&self.schema, self.findings, cursor)
         {
             *saved = cursor;
-        }
-    }
-
-    /// Sleep until `until`, or the settings change or the worker is stopped.
-    fn wait(&self, io: &mut R::Io, until: Instant) {
-        io.submit(Op::Timer { at: until });
-        loop {
-            while io.poll().is_some() {}
-            {
-                let mut c = self.control.lock(&self.rt);
-                if c.stop || std::mem::take(&mut c.woken) {
-                    return;
-                }
-            }
-            if self.rt.now() >= until {
-                return;
-            }
-            self.rt.park();
         }
     }
 }

@@ -42,7 +42,6 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod text;
-mod ticker;
 mod txn;
 mod txn_id;
 pub mod typed;
@@ -80,6 +79,7 @@ use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
 use crate::write::{self, Setup};
+use adtb_store::daemon::Daemon;
 use adtb_store::storage::{self, Opening, Pager};
 
 use entered::Entered;
@@ -375,7 +375,7 @@ struct Engine<R: Runtime> {
     /// The session of the program's own calls, ended at shut.
     process: Arc<server::Live>,
     /// The thread sampling the waits of role sessions' calls, started by the first.
-    sampler: Lock<Option<Arc<ticker::Ticker<R>>>>,
+    sampler: Lock<Option<Arc<Daemon<R>>>>,
     /// The file settings, as the latest commit holds them.
     settings: Lock<Settings>,
     role_mentions: BTreeSet<String>,
@@ -390,7 +390,7 @@ struct Engine<R: Runtime> {
     windows: Arc<windows::Windows<R>>,
     reaper: Arc<expiry::Reaper<R>>,
     /// The thread calling the program's metrics callback, when open gave one.
-    reporter: Option<Arc<ticker::Ticker<R>>>,
+    reporter: Option<Arc<Daemon<R>>>,
     archiver: Option<Arc<storage::Archiver<R>>>,
     /// Whether the engine is open. A call holds it shared while it runs; close holds it
     /// exclusively.

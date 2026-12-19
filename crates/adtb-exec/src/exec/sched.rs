@@ -5,12 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Wake, Waker};
 
-use adtb_sys::fatal::{contain, serving};
+use adtb_store::daemon::{self, Daemon, Poke, Role, Running};
+use adtb_sys::fatal::contain;
 use adtb_sys::lock::{Lock, Ranked};
 use adtb_sys::pages;
 
 use crate::ranks;
-use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
+use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
 
 /// Work a worker runs to completion.
 #[cfg_attr(
@@ -253,7 +254,7 @@ struct Inner {
     stop: AtomicBool,
     ran: AtomicUsize,
     admission: Admission,
-    deadline_thread: Lock<Option<ThreadId>>,
+    deadlines: Lock<Option<Poke>>,
 }
 
 /// Worker threads that take tasks from one queue, morsels of every running query, and steps of
@@ -262,6 +263,7 @@ pub struct Scheduler<R: Runtime> {
     rt: R,
     inner: Arc<Inner>,
     workers: Lock<Vec<ThreadId>>,
+    deadlines: Arc<Daemon<R>>,
     /// The worker and deadline threads it started.
     threads: Vec<ThreadId>,
 }
@@ -344,29 +346,27 @@ impl<R: Runtime> Scheduler<R> {
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
             admission,
-            deadline_thread: Lock::new(None),
+            deadlines: Lock::new(None),
         });
-        let mut ids: Vec<ThreadId> = (0..workers)
+        let ids: Vec<ThreadId> = (0..workers)
             .map(|i| {
                 let (rt2, inner) = (rt.clone(), inner.clone());
-                rt.spawn(
-                    &format!("morsel worker {i}"),
-                    serving(move || work(&rt2, &inner)),
-                )
+                daemon::spawn_worker(&rt, i, move || work(&rt2, &inner))
             })
             .collect();
+        let deadlines = Daemon::new(rt.clone(), Role::Deadlines);
         let (rt2, inner2) = (rt.clone(), inner.clone());
-        let deadlines = rt.spawn(
-            "call deadlines",
-            serving(move || keep_deadlines(&rt2, &inner2)),
-        );
-        *inner.deadline_thread.lock(&rt) = Some(deadlines);
-        ids.push(deadlines);
+        deadlines.start(move |run| keep_deadlines(run, &rt2, &inner2));
+        let poke = deadlines.poker();
+        let threads = ids.iter().copied().chain(poke.as_ref().map(Poke::thread));
+        let threads = threads.collect();
+        *inner.deadlines.lock(&rt) = poke;
         Arc::new(Scheduler {
             rt,
             inner,
-            workers: Lock::new(ids.clone()),
-            threads: ids,
+            workers: Lock::new(ids),
+            deadlines,
+            threads,
         })
     }
 
@@ -482,7 +482,8 @@ impl<R: Runtime> Scheduler<R> {
             }
         }
         self.inner.stop.store(true, Ordering::Release);
-        let workers = std::mem::take(&mut *self.workers.lock(&self.rt));
+        let mut workers = std::mem::take(&mut *self.workers.lock(&self.rt));
+        workers.extend(self.deadlines.halt());
         for &w in &workers {
             self.rt.unpark(w);
         }
@@ -516,9 +517,9 @@ impl Inner {
     }
 
     fn unpark_deadlines<R: Runtime>(&self, rt: &R) {
-        let thread = *self.deadline_thread.lock(rt);
-        if let Some(t) = thread {
-            rt.unpark(t);
+        let poke = self.deadlines.lock(rt).clone();
+        if let Some(p) = poke {
+            p.poke(rt);
         }
     }
 
@@ -658,12 +659,11 @@ fn work<R: Runtime>(rt: &R, inner: &Inner) {
 
 /// Stop queued, ready and waiting calls as their deadlines pass, sleeping on runtime timers
 /// between them.
-fn keep_deadlines<R: Runtime>(rt: &R, inner: &Inner) {
-    let mut io = rt.io();
+fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
     let mut timers: BTreeMap<Ticket, Instant> = BTreeMap::new();
     loop {
-        while let Some(done) = io.poll() {
-            timers.remove(&done.ticket);
+        while let Some(done) = run.done() {
+            timers.remove(&done);
         }
         if inner.stop.load(Ordering::Acquire) {
             return;
@@ -688,7 +688,7 @@ fn keep_deadlines<R: Runtime>(rt: &R, inner: &Inner) {
             if let Some(at) = c.next_timer()
                 && timers.values().all(|&t| at < t)
             {
-                timers.insert(io.submit(Op::Timer { at }), at);
+                timers.insert(run.timer(at), at);
             }
             c.armed = timers.values().min().copied();
             expired
@@ -696,7 +696,7 @@ fn keep_deadlines<R: Runtime>(rt: &R, inner: &Inner) {
         if expired {
             inner.unpark_idle(rt);
         }
-        rt.park();
+        run.park();
     }
 }
 

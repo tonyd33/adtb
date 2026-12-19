@@ -7,6 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_lang::types::RelId;
 
+use adtb_store::daemon::Poke;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::saturated;
@@ -14,7 +15,7 @@ use crate::exec::{self, F64, Val};
 use crate::key::CtorId;
 use crate::mvcc::{Truncation, Xid};
 use crate::plan::HeapId;
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
+use crate::runtime::{Instant, Io, Op, Runtime};
 use crate::vacuum::{self, Pacer, Phase, Progress, Step};
 
 use super::{Database, EngineRow, Error, Stop, VacuumHold, Vacuumed};
@@ -242,7 +243,7 @@ pub(super) struct Dead {
     /// The aborted id the truncation of the commit log waits on while the ids assigned past its
     /// bound pass their lag: each heap not swept past it is due.
     sweeping: Option<Xid>,
-    worker: Option<ThreadId>,
+    worker: Option<Poke>,
     /// Whether the worker found nothing due and sleeps.
     idle: bool,
 }
@@ -277,10 +278,10 @@ impl Dead {
             .flatten()
     }
 
-    /// Mark the worker woken if it is idle. Returns the worker to unpark.
-    pub(super) fn wake(&mut self) -> Option<ThreadId> {
+    /// Mark the worker woken if it is idle. Returns the worker to poke.
+    pub(super) fn wake(&mut self) -> Option<Poke> {
         std::mem::replace(&mut self.idle, false)
-            .then_some(self.worker)
+            .then(|| self.worker.clone())
             .flatten()
     }
 
@@ -371,8 +372,8 @@ impl<R: Runtime> Database<R> {
         self.session.horizon(rel.id)
     }
 
-    /// Unpark `worker` when the end of a transaction makes a relation due while it is idle.
-    pub(crate) fn watch_dead(&self, worker: ThreadId) {
+    /// Poke `worker` when the end of a transaction makes a relation due while it is idle.
+    pub(crate) fn watch_dead(&self, worker: Poke) {
         self.session.dead.lock(&self.rt).worker = Some(worker);
     }
 

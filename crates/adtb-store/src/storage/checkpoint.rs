@@ -13,11 +13,10 @@
 //! cycle takes the recycle lock first and holds it through the fold, the checkpoint and the
 //! removal, which take what a change of a map page and a checkpoint take.
 
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 
-use adtb_sys::fatal::serving;
-
-use crate::runtime::{Runtime, ThreadId};
+use crate::daemon::{Daemon, Role, Running};
+use crate::runtime::Runtime;
 use crate::steps::{Checkpoint, Step};
 
 use super::Lsn;
@@ -27,18 +26,16 @@ use super::pager::{Pager, Shared};
 
 /// The checkpointer's thread, started on the first checkpoint that falls due.
 #[derive(Debug)]
-pub(crate) struct Worker {
+pub(crate) struct Worker<R: Runtime> {
     every: u64,
-    thread: Option<ThreadId>,
-    stop: bool,
+    daemon: Arc<Daemon<R>>,
 }
 
-impl Worker {
-    pub(crate) fn new(every: u64) -> Worker {
+impl<R: Runtime> Worker<R> {
+    pub(crate) fn new(rt: R, every: u64) -> Worker<R> {
         Worker {
             every,
-            thread: None,
-            stop: false,
+            daemon: Daemon::new(rt, Role::Checkpoint),
         }
     }
 }
@@ -216,51 +213,34 @@ impl<R: Runtime> Pager<R> {
     /// Make checkpoints fall due from now on, each once the log forced since the last reaches the
     /// threshold.
     pub(super) fn start_checkpoints(&self) {
-        let every = self.checkpointer().lock(self.rt()).every;
+        let every = self.checkpointer().every;
         self.log().checkpoint_every(every);
     }
 
     /// Wake the checkpointer, starting it if it has not run, unless it or the database is
     /// stopped.
     pub(super) fn wake_checkpointer(&self) {
-        let mut w = self.checkpointer().lock(self.rt());
-        if w.stop || self.stop().stopped().is_some() {
+        if self.stop().stopped().is_some() {
             return;
         }
-        match w.thread {
-            Some(t) => self.rt().unpark(t),
-            None => {
-                let shared = self.downgrade();
-                w.thread = Some(
-                    self.rt()
-                        .spawn_daemon("checkpoint", serving(move || run(&shared))),
-                );
-            }
-        }
+        let shared = self.downgrade();
+        self.checkpointer().daemon.wake(move |me| run(me, &shared));
     }
 
     /// Stop the checkpointer, waiting for a running checkpoint to end. No later wake starts it.
     pub fn stop_checkpointer(&self) {
-        let thread = {
-            let mut w = self.checkpointer().lock(self.rt());
-            w.stop = true;
-            w.thread.take()
-        };
-        if let Some(t) = thread {
-            self.rt().unpark(t);
-            self.rt().join(t);
-        }
+        self.checkpointer().daemon.stop();
     }
 }
 
 /// Write every changed page and take a checkpoint whenever one is due, until it or the database is
 /// stopped.
-fn run<R: Runtime>(shared: &Weak<Shared<R>>) {
+fn run<R: Runtime>(me: &mut Running<R>, shared: &Weak<Shared<R>>) {
     loop {
         let Some(pager) = Pager::upgrade(shared) else {
             return;
         };
-        if pager.checkpointer().lock(pager.rt()).stop || pager.stop().stopped().is_some() {
+        if me.stopped() || pager.stop().stopped().is_some() {
             return;
         }
         let due = {
@@ -274,8 +254,7 @@ fn run<R: Runtime>(shared: &Weak<Shared<R>>) {
             }
             continue;
         }
-        let rt = pager.rt().clone();
         drop(pager);
-        rt.park();
+        me.park();
     }
 }

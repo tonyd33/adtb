@@ -12,10 +12,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use adtb_sys::fatal::serving;
 use adtb_sys::lock::Lock;
 
-use crate::runtime::{Done, FileId, Io as _, IoError, Op, Runtime, ThreadId};
+use crate::daemon::{Daemon, Role, Running};
+use crate::runtime::{Done, FileId, IoError, Op, Runtime};
 
 use super::Lsn;
 use super::backup::{BackupError, Fs, IO_CHUNK, Io, PARTIAL, inside, io_error};
@@ -42,12 +42,6 @@ pub struct Status {
     pub failure: Option<BackupError>,
 }
 
-#[derive(Debug, Default)]
-struct Control {
-    stop: bool,
-    thread: Option<ThreadId>,
-}
-
 #[derive(Debug)]
 /// The archive of a pager's log.
 pub struct Archiver<R: Runtime> {
@@ -64,7 +58,7 @@ pub struct Archiver<R: Runtime> {
     /// Held across a whole pass, with the LSN below which published segments match the log.
     pass: Lock<u64>,
     status: Lock<Status>,
-    control: Lock<Control>,
+    daemon: Arc<Daemon<R>>,
 }
 
 impl<R: Runtime> Archiver<R> {
@@ -103,10 +97,10 @@ impl<R: Runtime> Archiver<R> {
             dest: dest.to_owned(),
             dir: epoch_dir(dest, &file_id, epoch),
             first: start - start % segment,
-            pager,
             pass: Lock::new(0),
             status: Lock::new(Status::default()),
-            control: Lock::new(Control::default()),
+            daemon: Daemon::new(pager.rt().clone(), Role::Archive),
+            pager,
         }
     }
 
@@ -128,44 +122,19 @@ impl<R: Runtime> Archiver<R> {
     /// Start a thread that runs a pass every second until [`stop`](Self::stop).
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
-        let thread = self
-            .pager
-            .rt()
-            .spawn_daemon("archive", serving(move || me.run()));
-        self.control.lock(self.pager.rt()).thread = Some(thread);
+        self.daemon.start(move |run| me.run(run));
     }
 
     /// Stop the thread and wait for it to end.
     pub fn stop(&self) {
-        let thread = {
-            let mut c = self.control.lock(self.pager.rt());
-            c.stop = true;
-            c.thread.take()
-        };
-        if let Some(t) = thread {
-            self.pager.rt().unpark(t);
-            self.pager.rt().join(t);
-        }
+        self.daemon.stop();
     }
 
-    fn run(&self) {
-        let rt = self.pager.rt();
-        let mut io = rt.io();
-        let mut timer = false;
-        while !self.control.lock(rt).stop && self.pager.stop().stopped().is_none() {
+    fn run(&self, run: &mut Running<R>) {
+        while !run.stopped() && self.pager.stop().stopped().is_none() {
             self.archive();
-            if !timer {
-                io.submit(Op::Timer {
-                    at: rt.now() + EVERY,
-                });
-                timer = true;
-            }
-            if !self.control.lock(rt).stop {
-                rt.park();
-            }
-            while io.poll().is_some() {
-                timer = false;
-            }
+            let next = run.now() + EVERY;
+            run.nap(next);
         }
     }
 

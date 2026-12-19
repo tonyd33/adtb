@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f};
 use adtb_lang::schema::Schema;
+use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::saturated;
@@ -15,7 +16,6 @@ use crate::runtime::Runtime;
 use crate::write::{self, EngineRow};
 
 use super::super::micros;
-use super::super::ticker::Ticker;
 use super::activity::{Activity, Reason};
 
 /// One call's wait, sampled: its key in `sys::calls`, its session, its row of
@@ -154,12 +154,12 @@ fn optional(v: Option<Val>) -> Val {
 
 /// Start the thread that samples the calls of `activity` each interval of the `WaitSampling`
 /// setting, crediting each sample with the time since the last.
-pub(in crate::api) fn sample<R: Runtime>(rt: R, activity: Arc<Activity<R>>) -> Arc<Ticker<R>> {
+pub(in crate::api) fn sample<R: Runtime>(rt: R, activity: Arc<Activity<R>>) -> Arc<Daemon<R>> {
     let every = activity.clone();
     let wall = rt.clone();
-    Ticker::start(
+    Daemon::ticking(
         rt,
-        "wait sampler",
+        Role::WaitSampler,
         move || Some(every.waits().every()).filter(|e| !e.is_zero()),
         move |elapsed| activity.sample(micros(wall.wall()), elapsed),
     )
