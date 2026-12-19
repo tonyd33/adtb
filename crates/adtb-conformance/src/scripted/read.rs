@@ -107,7 +107,10 @@ const DIRECTIVES: [(&str, Reader); 54] = [
     ("retry", |rest| valued(rest).map(Head::Retry)),
     ("mark", fault::mark),
     ("restamp", fault::restamp),
-    ("raw", |rest| fault::heap_words(rest, Head::Raw)),
+    ("raw", |rest| match rest {
+        "catalog rows" => Some(Head::Raw(None)),
+        rest => fault::heap_words(rest, |r, c| Head::Raw(Some((r, c)))),
+    }),
     ("unseed", |rest| {
         let name = rest.trim();
         (!name.is_empty() && !name.contains(' '))

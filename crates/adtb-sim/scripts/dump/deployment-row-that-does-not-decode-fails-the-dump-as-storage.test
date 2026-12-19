@@ -1,0 +1,19 @@
+# A dump that reads the catalog's deployment fact of a registration whose origin is no origin the
+# engine writes fails as storage, naming the origin, and marks nothing. The close then fails
+# writing the open window of query statistics, which meets the same fact.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+raw catalog rows
+  Sum(13, [I64(1), I64(1), I64(7), Text("t")])
+
+fatal Storage { detail: "registration origin 7" }
+  dump to "d"
+
+probe marks
+----
+
+close fatal Storage { detail: "the windows of sys::query_windows were not written: registration origin 7" }

@@ -583,10 +583,13 @@ impl State {
                 .plant(plant.clone())
                 .map(drop)
                 .map_err(|e| failed("the plant is not set", &e)),
-            Head::Raw(relation, ctor) => {
-                let heap = t
-                    .heap(relation, ctor)
-                    .ok_or_else(|| Differs::at(step, "no such constructor"))?;
+            Head::Raw(heap) => {
+                let heap = match heap {
+                    None => Object::CatalogRows,
+                    Some((relation, ctor)) => t
+                        .heap(relation, ctor)
+                        .ok_or_else(|| Differs::at(step, "no such constructor"))?,
+                };
                 let rows = raw::rows(&step.body).map_err(|e| Differs::at(step, e))?;
                 let written = t.plant(Plant::Insert { heap, rows });
                 if written.is_err() {

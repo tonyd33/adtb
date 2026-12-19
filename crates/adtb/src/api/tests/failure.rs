@@ -81,46 +81,6 @@ fn damage_met_writing_a_lapsed_lease_fails_as_storage_and_marks_nothing() {
 }
 
 #[test]
-fn a_deployment_row_that_does_not_decode_fails_a_dump_as_storage() {
-    let mut sim = Sim::new(18, Config::default());
-    run(&mut sim, |rt| {
-        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &options(2));
-        let bad = crate::key::Value::Sum {
-            ctor: 13,
-            fields: vec![
-                crate::key::Value::I64(1),
-                crate::key::Value::I64(1),
-                crate::key::Value::I64(7),
-                crate::key::Value::Text("t".to_owned()),
-            ],
-        };
-        db.testing()
-            .plant(Plant::Insert {
-                heap: crate::testing::Object::CatalogRows,
-                rows: vec![vec![bad]],
-            })
-            .expect("planted");
-        let got = db
-            .query_text("dump to \"d\"", &[], &CallOptions::default())
-            .map(drop);
-        let storage = Error::Fatal {
-            reason: FatalReason::Storage {
-                detail: "registration origin 7".to_owned(),
-            },
-        };
-        assert_eq!(Err(storage), got);
-        assert_eq!(BTreeSet::new(), db.testing().probe().marks());
-        assert_eq!(
-            Err(crate::test_world::api::windows_unwritten(
-                "registration origin 7"
-            )),
-            db.close(),
-            "the close's write of the open window meets the row"
-        );
-    });
-}
-
-#[test]
 fn a_call_meeting_a_closed_pager_is_rejected_as_closed() {
     let mut sim = Sim::new(19, Config::default());
     run(&mut sim, |rt| {
