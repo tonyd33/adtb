@@ -130,14 +130,17 @@ fn decode(page: &[u8]) -> Option<Recorded> {
         let at = ENTRIES + i * ENTRY;
         let head = word(page, at);
         let kind = (head >> KIND_SHIFT) as u8;
-        let (a, b) = (Lsn(word(page, at + 8)), Lsn(word(page, at + 16)));
+        let (a, b) = (
+            Lsn::from_raw(word(page, at + 8)),
+            Lsn::from_raw(word(page, at + 16)),
+        );
         if kind == LOG_STALE {
             out.log.insert(LogFinding {
                 lsn: a,
                 problem: LogProblem::Stale,
             });
         } else {
-            let pid = Pid(head & ((1 << KIND_SHIFT) - 1));
+            let pid = Pid::from_raw(head & ((1 << KIND_SHIFT) - 1));
             out.pages.insert(pid, damage_of(kind, a, b)?);
         }
     }
@@ -149,10 +152,10 @@ fn encode(page: &mut [u8], r: &Recorded) {
     let pages = r.pages.iter().map(|(pid, &d)| {
         let (kind, a, b) = damage_words(d);
         assert!(
-            pid.0 >> KIND_SHIFT == 0,
+            pid.get() >> KIND_SHIFT == 0,
             "a page id leaves the top byte of its word for the kind"
         );
-        (u64::from(kind) << KIND_SHIFT | pid.0, a, b)
+        (u64::from(kind) << KIND_SHIFT | pid.get(), a, b)
     });
     let log = r.log.iter().map(|f| {
         assert_eq!(
@@ -160,7 +163,7 @@ fn encode(page: &mut [u8], r: &Recorded) {
             LogProblem::Stale,
             "the list holds only stale log blocks"
         );
-        (u64::from(LOG_STALE) << KIND_SHIFT, f.lsn, Lsn(0))
+        (u64::from(LOG_STALE) << KIND_SHIFT, f.lsn, Lsn::MIN)
     });
     let capacity = (page.len() - ENTRIES) / ENTRY;
     page[HEADER_LEN..].fill(0);
@@ -168,8 +171,8 @@ fn encode(page: &mut [u8], r: &Recorded) {
     for (head, a, b) in pages.chain(log).take(capacity) {
         let at = ENTRIES + n * ENTRY;
         page[at..at + 8].copy_from_slice(&head.to_le_bytes());
-        page[at + 8..at + 16].copy_from_slice(&a.0.to_le_bytes());
-        page[at + 16..at + 24].copy_from_slice(&b.0.to_le_bytes());
+        page[at + 8..at + 16].copy_from_slice(&a.get().to_le_bytes());
+        page[at + 16..at + 24].copy_from_slice(&b.get().to_le_bytes());
         n += 1;
     }
     page[COUNT..COUNT + 4].copy_from_slice(&(n as u32).to_le_bytes());
@@ -414,7 +417,7 @@ impl<R: Runtime> Pager<R> {
         self.evidence().marked_to(pid)
     }
 
-    /// Returns the page listing the damage recorded, `Pid(0)` while the file has none.
+    /// Returns the page listing the damage recorded, `Pid::NONE` while the file has none.
     pub fn damage_list_page(&self) -> Pid {
         self.evidence().list_page()
     }
@@ -456,7 +459,7 @@ impl<R: Runtime> Pager<R> {
         let (header_log, header_full) =
             self.read_header(|h| (h.log_damage.clone(), h.log_damage_full));
         let mut list = self.damage_list_page();
-        let base = if list != Pid(0) {
+        let base = if list != Pid::NONE {
             self.read_decoded(list, |p| decode(p).ok_or(Shape::Frame))
                 .inspect_err(|e| {
                     self.refuse_list();

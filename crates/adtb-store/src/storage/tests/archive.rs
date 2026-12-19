@@ -39,7 +39,7 @@ fn fill<R: Runtime>(pager: &Pager<R>, segments: u64) {
 }
 
 fn fill_page<R: Runtime>(pager: &Pager<R>, pid: Pid, segments: u64) {
-    while Probe::of(pager).durable().0 < segments * SEGMENT {
+    while Probe::of(pager).durable().get() < segments * SEGMENT {
         (pager.update(&[pid], |v| v[0][100] = v[0][100].wrapping_add(1))).unwrap();
         pager.flush_log();
     }
@@ -78,14 +78,14 @@ fn archived(
 
 fn ok(through: u64) -> ArchiveStatus {
     ArchiveStatus {
-        through: Some(Lsn(through)),
+        through: Some(Lsn::from_raw(through)),
         failure: None,
     }
 }
 
 fn stopped(through: Option<u64>, failure: BackupError) -> ArchiveStatus {
     ArchiveStatus {
-        through: through.map(Lsn),
+        through: through.map(Lsn::from_raw),
         failure: Some(failure),
     }
 }
@@ -176,7 +176,7 @@ fn every_complete_segment_is_archived_in_order_under_its_hash() {
         fill(&pager, 5);
         archiver.archive();
         let last = archiver.status();
-        let epoch = pager.position(Lsn(0)).epoch;
+        let epoch = pager.position(Lsn::from_raw(0)).epoch;
         pager.close();
         (first, last, epoch)
     });
@@ -275,7 +275,7 @@ fn a_failed_copy_holds_through_and_the_next_pass_catches_up_gapless() {
             pager.close();
             (failed, caught_up, creates)
         });
-        assert_eq!(Some(Lsn(2 * SEGMENT)), failed.through, "{kind}");
+        assert_eq!(Some(Lsn::from_raw(2 * SEGMENT)), failed.through, "{kind}");
         failures.push(failed.failure);
         created.push(creates);
         assert_eq!(ok(4 * SEGMENT), caught_up, "{kind}");
@@ -460,10 +460,10 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
         NO_PARENT,
         assert_archived(&dirs[&source], &files, &log, (0, 5 * SEGMENT))
     );
-    assert!(end.lsn.0 < 5 * SEGMENT, "the backup's end is covered");
+    assert!(end.lsn.get() < 5 * SEGMENT, "the backup's end is covered");
     let (restored, entries) = dirs.iter().find(|(d, _)| **d != source).unwrap();
     assert_eq!(id, restored.split_once('/').unwrap().0);
-    let branch = end.lsn.0 - end.lsn.0 % SEGMENT;
+    let branch = end.lsn.get() - end.lsn.get() % SEGMENT;
     let lowest = segments(&files, &format!("{COPY}-log"))[0];
     assert!(lowest < branch, "the backup's log spans two segments");
     let parent = assert_archived(
@@ -473,7 +473,11 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
         (branch, 6 * SEGMENT),
     );
     assert_eq!(
-        format!("adtb archive epoch\nparent {} {}\n", end.epoch, end.lsn.0),
+        format!(
+            "adtb archive epoch\nparent {} {}\n",
+            end.epoch,
+            end.lsn.get()
+        ),
         parent
     );
     let (source, restored) = (at_base(&dirs[&source], branch), at_base(entries, branch));
@@ -491,7 +495,7 @@ fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
     let status = process::run(&mut sim, |rt| {
         let after = Position {
             epoch: 1,
-            lsn: Lsn(10 * SEGMENT + 5),
+            lsn: Lsn::from_raw(10 * SEGMENT + 5),
         };
         let pager = Pager::create(
             rt,

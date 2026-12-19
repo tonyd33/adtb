@@ -82,8 +82,8 @@ impl Writers {
     /// there is none.
     pub fn encode(&self) -> [u8; Writers::LEN] {
         let mut bytes = [0; Writers::LEN];
-        bytes[..8].copy_from_slice(&self.inserter.0.to_le_bytes());
-        bytes[8..].copy_from_slice(&self.deleter.unwrap_or(Xid::NONE).0.to_le_bytes());
+        bytes[..8].copy_from_slice(&self.inserter.get().to_le_bytes());
+        bytes[8..].copy_from_slice(&self.deleter.unwrap_or(Xid::NONE).get().to_le_bytes());
         bytes
     }
 
@@ -92,7 +92,7 @@ impl Writers {
         let word = |at: usize| {
             let mut word = [0; 8];
             word.copy_from_slice(&bytes[at..at + 8]);
-            Xid(u64::from_le_bytes(word))
+            Xid::from_le_bytes(word)
         };
         let deleter = word(8);
         Writers {

@@ -136,13 +136,13 @@ impl<R: Runtime> Pager<R> {
         let read = self.walk(true, &mut |pid, page, level, base| {
             pages.insert(pid);
             if level > 1 {
-                let children = (0..fanout).map(|slot| Pid(word(page, 2 * slot)));
-                pages.extend(children.filter(|&c| c != Pid(0)));
+                let children = (0..fanout).map(|slot| Pid::from_raw(word(page, 2 * slot)));
+                pages.extend(children.filter(|&c| c != Pid::NONE));
             } else {
                 let base = base as usize;
-                out.resize(out.len().max(base + per_leaf), Lsn(0));
+                out.resize(out.len().max(base + per_leaf), Lsn::MIN);
                 for i in 0..per_leaf {
-                    out[base + i] = Lsn(word(page, i));
+                    out[base + i] = Lsn::from_raw(word(page, i));
                 }
             }
         });
@@ -176,9 +176,12 @@ impl<R: Runtime> Pager<R> {
         let span = self.reach(level - 1);
         let mut first = None;
         for slot in 0..self.fanout() as usize {
-            let child = Pid(word(&page, 2 * slot));
-            if child != Pid(0) {
-                let (lsn, at) = (Lsn(word(&page, 2 * slot + 1)), base + slot as u64 * span);
+            let child = Pid::from_raw(word(&page, 2 * slot));
+            if child != Pid::NONE {
+                let (lsn, at) = (
+                    Lsn::from_raw(word(&page, 2 * slot + 1)),
+                    base + slot as u64 * span,
+                );
                 if let Err(e) = self.subtree((child, lsn), level - 1, at, past, visit) {
                     if !past {
                         return Err(e);
@@ -197,8 +200,8 @@ impl<R: Runtime> Pager<R> {
         let end = self.file_pages();
         let entries: Vec<(u64, Lsn)> = last
             .iter()
-            .filter(|(p, _)| p.0 < end)
-            .map(|(p, l)| (p.0, *l))
+            .filter(|(p, _)| p.get() < end)
+            .map(|(p, l)| (p.get(), *l))
             .collect();
         let Some(&(top, _)) = entries.last() else {
             return Ok(end);
@@ -231,8 +234,8 @@ impl<R: Runtime> Pager<R> {
         let tail = Record::MapRoot { root, height };
         let link = |p: &mut [&mut [u8]]| {
             if let Some(b) = below {
-                set_word(p[0], 0, b.root.0);
-                set_word(p[0], 1, b.lsn.0);
+                set_word(p[0], 0, b.root.get());
+                set_word(p[0], 1, b.lsn.get());
             }
         };
         self.update_with_tail(new, &[root], link, Some(tail))?;
@@ -258,7 +261,7 @@ impl<R: Runtime> Pager<R> {
             self.update(&[pid], |p| {
                 for &(at, lsn) in entries {
                     let i = (at % per) as usize;
-                    set_word(p[0], i, word(p[0], i).max(lsn.0));
+                    set_word(p[0], i, word(p[0], i).max(lsn.get()));
                 }
             })?;
             return Ok(page::lsn(&self.read(pid)?));
@@ -266,16 +269,18 @@ impl<R: Runtime> Pager<R> {
         let span = self.reach(level - 1);
         for group in entries.chunk_by(|a, b| a.0 / span == b.0 / span) {
             let slot = (group[0].0 / span % self.fanout()) as usize;
-            let mut child = Pid(word(&page, 2 * slot));
-            let below = Lsn(word(&page, 2 * slot + 1));
-            if child == Pid(0) {
+            let mut child = Pid::from_raw(word(&page, 2 * slot));
+            let below = Lsn::from_raw(word(&page, 2 * slot + 1));
+            if child == Pid::NONE {
                 let mut new = self.reserve().past_unreadable();
                 child = new.page(FORMAT, PageKind::LsnMap, 0)?;
-                self.update_with(new, &[pid, child], |p| set_word(p[0], 2 * slot, child.0))?;
+                self.update_with(new, &[pid, child], |p| {
+                    set_word(p[0], 2 * slot, child.get());
+                })?;
                 self.mapped(|m| m.pages.insert(child));
             }
             let lsn = self.fold_into(child, below, level - 1, group)?;
-            self.update(&[pid], |p| set_word(p[0], 2 * slot + 1, lsn.0))?;
+            self.update(&[pid], |p| set_word(p[0], 2 * slot + 1, lsn.get()))?;
         }
         Ok(page::lsn(&self.read(pid)?))
     }
@@ -292,7 +297,7 @@ pub(crate) fn folded<S: LogSource>(
     let mut last = BTreeMap::new();
     let mut whole = true;
     let s = scan(img, first, Mode::Verify, |batch, _| {
-        if batch.start().0 >= floor {
+        if batch.start().get() >= floor {
             return;
         }
         for record in batch.records(block) {
@@ -305,6 +310,6 @@ pub(crate) fn folded<S: LogSource>(
             }
         }
     });
-    let damaged = s.findings.iter().any(|f| f.lsn.0 < floor);
-    (whole && !damaged && s.resumed == 0 && s.end.0 >= floor).then_some(last)
+    let damaged = s.findings.iter().any(|f| f.lsn.get() < floor);
+    (whole && !damaged && s.resumed == 0 && s.end.get() >= floor).then_some(last)
 }

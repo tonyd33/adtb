@@ -189,7 +189,7 @@ fn read_copy<R: Runtime>(
     at: u64,
 ) -> Result<(Option<Verified>, Option<u32>), PageError> {
     let unread = |_| PageError {
-        pid: Pid(copy),
+        pid: Pid::from_raw(copy),
         damage: Damage::Unreadable,
     };
     let region = drv.read(data, at, REGION).map_err(unread)?;

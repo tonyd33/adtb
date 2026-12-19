@@ -62,20 +62,26 @@ fn status_bits_round_trip_without_disturbing_neighbours() {
 #[test]
 fn ids_never_wrap() {
     let per = per_page(65536);
-    let top = Xid(u64::MAX - 1);
+    let top = Xid::from_raw(u64::MAX - 1);
     let (n, i) = locate(top, per);
-    assert_eq!(top.0, n * per + i as u64);
-    assert_eq!(Some(Xid(1 + RESERVATION)), extend(Xid(1)));
-    assert_eq!(Some(Xid(u64::MAX)), extend(Xid(u64::MAX - 3)));
-    assert_eq!(None, extend(Xid(u64::MAX)));
+    assert_eq!(top.get(), n * per + i as u64);
+    assert_eq!(
+        Some(Xid::from_raw(1 + RESERVATION)),
+        extend(Xid::from_raw(1))
+    );
+    assert_eq!(
+        Some(Xid::from_raw(u64::MAX)),
+        extend(Xid::from_raw(u64::MAX - 3))
+    );
+    assert_eq!(None, extend(Xid::from_raw(u64::MAX)));
 
-    let old = Xid(1);
-    let s = Snapshot::new(top, Xid(u64::MAX), vec![top]);
+    let old = Xid::from_raw(1);
+    let s = Snapshot::new(top, Xid::from_raw(u64::MAX), vec![top]);
     let committed = |_| Ok::<_, Infallible>(Status::Committed);
     let r = Reader::over(committed, s, None);
     assert_eq!(Ok(true), r.counts_committed(old));
     assert_eq!(Ok(false), r.counts_committed(top));
-    let visible = |xmax| r.sees(&writers(old.0, xmax)).map(|s| s.visible());
+    let visible = |xmax| r.sees(&writers(old.get(), xmax)).map(|s| s.visible());
     assert_eq!(Ok(true), visible(0));
     assert_eq!(Ok(false), visible(u64::MAX - 2));
 }
@@ -83,14 +89,14 @@ fn ids_never_wrap() {
 #[test]
 fn the_in_progress_test_precedes_the_lookup() {
     let s = Snapshot::new(
-        Xid(10),
-        Xid(20),
-        vec![10, 14].into_iter().map(Xid).collect(),
+        Xid::from_raw(10),
+        Xid::from_raw(20),
+        vec![10, 14].into_iter().map(Xid::from_raw).collect(),
     );
     let unreachable = |x: Xid| -> Result<Status, Infallible> { panic!("looked up {x:?}") };
-    let r = Reader::over(unreachable, s, Some(Xid(14)));
+    let r = Reader::over(unreachable, s, Some(Xid::from_raw(14)));
     for x in [10, 14, 20, 21, 1000] {
-        assert_eq!(Ok(false), r.counts_committed(Xid(x)));
+        assert_eq!(Ok(false), r.counts_committed(Xid::from_raw(x)));
     }
     let visible = |xmin, xmax| r.sees(&writers(xmin, xmax)).map(|s| s.visible());
     assert_eq!(Ok(true), visible(14, 0));
@@ -126,7 +132,7 @@ fn visibility_matches_a_model_of_random_histories() {
                 0..=2 => {
                     running.insert(next);
                     ends.insert(next, None);
-                    next = Xid(next.0 + 1);
+                    next = Xid::from_raw(next.get() + 1);
                 }
                 3..=5 if !running.is_empty() => {
                     let pick = rng.below(running.len() as u64) as usize;
@@ -143,11 +149,11 @@ fn visibility_matches_a_model_of_random_histories() {
                     let pick = rng.below(running.len() as u64) as usize;
                     let writer = *running.iter().nth(pick).unwrap();
                     if versions.is_empty() || rng.below(2) == 0 {
-                        versions.push((writer.0, 0));
+                        versions.push((writer.get(), 0));
                     } else {
                         let v = rng.below(versions.len() as u64) as usize;
                         if versions[v].1 == 0 {
-                            versions[v].1 = writer.0;
+                            versions[v].1 = writer.get();
                         }
                     }
                 }
@@ -165,16 +171,17 @@ fn visibility_matches_a_model_of_random_histories() {
         };
         for (taken, reader, s) in snapshots {
             let committed_then = |x: u64| {
-                Some(Xid(x)) == reader
+                Some(Xid::from_raw(x)) == reader
                     || ends
-                        .get(&Xid(x))
+                        .get(&Xid::from_raw(x))
                         .copied()
                         .flatten()
                         .is_some_and(|(at, st)| at < taken && st == Status::Committed)
             };
             let concurrent = |x: u64| {
-                (!committed_then(x) && ends[&Xid(x)].is_none_or(|(_, st)| st != Status::Aborted))
-                    .then_some(Xid(x))
+                (!committed_then(x)
+                    && ends[&Xid::from_raw(x)].is_none_or(|(_, st)| st != Status::Aborted))
+                .then_some(Xid::from_raw(x))
             };
             let r = Reader::over(status, s, reader);
             for &(xmin, xmax) in &versions {
@@ -218,7 +225,7 @@ fn the_watermark_never_passes_a_live_snapshot() {
         next += rng.below(3);
         match rng.below(8) {
             0..=2 => {
-                let xmin = Xid(next - rng.below(next.min(20)));
+                let xmin = Xid::from_raw(next - rng.below(next.min(20)));
                 let scope = if rng.below(4) == 0 {
                     Scope::Every
                 } else {
@@ -237,7 +244,12 @@ fn the_watermark_never_passes_a_live_snapshot() {
             5 => {
                 let replica = rng.below(3);
                 let report: BTreeMap<u32, Xid> = (0..rng.below(3))
-                    .map(|_| (rng.below(6) as u32, Xid(next - rng.below(next.min(30)))))
+                    .map(|_| {
+                        (
+                            rng.below(6) as u32,
+                            Xid::from_raw(next - rng.below(next.min(30))),
+                        )
+                    })
                     .collect();
                 holds.report_replica(replica, report.clone());
                 replicas.insert(replica, report);
@@ -250,7 +262,7 @@ fn the_watermark_never_passes_a_live_snapshot() {
             _ => {}
         }
         for heap in 0..6 {
-            let w = holds.watermark(heap, Xid(next));
+            let w = holds.watermark(heap, Xid::from_raw(next));
             let covering = live
                 .iter()
                 .filter(|(_, _, scope)| match scope {
@@ -259,7 +271,7 @@ fn the_watermark_never_passes_a_live_snapshot() {
                 })
                 .map(|(_, xmin, _)| *xmin);
             let reported = replicas.values().filter_map(|r| r.get(&heap).copied());
-            let oldest = covering.chain(reported).fold(Xid(next), Xid::min);
+            let oldest = covering.chain(reported).fold(Xid::from_raw(next), Xid::min);
             assert_eq!(oldest, w, "heap {heap}");
         }
     }
@@ -269,26 +281,31 @@ fn the_watermark_never_passes_a_live_snapshot() {
 fn a_scoped_reader_holds_back_only_its_heaps() {
     let mut holds = Holds::default();
     let report = holds.hold(
-        Xid(5),
+        Xid::from_raw(5),
         Scope::Heaps(BTreeSet::from([1])),
         SystemTime::UNIX_EPOCH,
         Arc::default(),
     );
-    assert_eq!(Xid(5), holds.watermark(1, Xid(50)));
-    assert_eq!(Xid(50), holds.watermark(2, Xid(50)));
-    let interactive = holds.hold(Xid(9), Scope::Every, SystemTime::UNIX_EPOCH, Arc::default());
-    assert_eq!(Xid(9), holds.watermark(2, Xid(50)));
+    assert_eq!(Xid::from_raw(5), holds.watermark(1, Xid::from_raw(50)));
+    assert_eq!(Xid::from_raw(50), holds.watermark(2, Xid::from_raw(50)));
+    let interactive = holds.hold(
+        Xid::from_raw(9),
+        Scope::Every,
+        SystemTime::UNIX_EPOCH,
+        Arc::default(),
+    );
+    assert_eq!(Xid::from_raw(9), holds.watermark(2, Xid::from_raw(50)));
     holds.release(report);
-    assert_eq!(Xid(9), holds.watermark(1, Xid(50)));
+    assert_eq!(Xid::from_raw(9), holds.watermark(1, Xid::from_raw(50)));
     holds.release(interactive);
-    assert_eq!(Xid(50), holds.watermark(1, Xid(50)));
+    assert_eq!(Xid::from_raw(50), holds.watermark(1, Xid::from_raw(50)));
 }
 
 fn statuses(table: &[(u64, Status)]) -> impl Fn(Xid) -> Result<Status, Infallible> + '_ {
     |x| {
         Ok(table
             .iter()
-            .find(|(id, _)| *id == x.0)
+            .find(|(id, _)| *id == x.get())
             .map_or(Status::Committed, |(_, s)| *s))
     }
 }
@@ -296,7 +313,11 @@ fn statuses(table: &[(u64, Status)]) -> impl Fn(Xid) -> Result<Status, Infallibl
 /// Transaction 10 probing at a snapshot that counts 1 to 4 as committed, with 5 to 9 started
 /// later or running: 5 and 6 still running, 7 committed after the snapshot, 8 aborted.
 fn probe(xmin: u64, xmax: u64) -> Probe {
-    let snapshot = Snapshot::new(Xid(5), Xid(7), vec![Xid(5), Xid(6)]);
+    let snapshot = Snapshot::new(
+        Xid::from_raw(5),
+        Xid::from_raw(7),
+        vec![Xid::from_raw(5), Xid::from_raw(6)],
+    );
     let table = [
         (5, Status::InProgress),
         (6, Status::InProgress),
@@ -304,8 +325,8 @@ fn probe(xmin: u64, xmax: u64) -> Probe {
         (8, Status::Aborted),
         (10, Status::InProgress),
     ];
-    Reader::over(statuses(&table), snapshot, Some(Xid(10)))
-        .probe_unique(Xid(10), &writers(xmin, xmax), false, HEAP)
+    Reader::over(statuses(&table), snapshot, Some(Xid::from_raw(10)))
+        .probe_unique(Xid::from_raw(10), &writers(xmin, xmax), false, HEAP)
         .unwrap()
 }
 
@@ -314,11 +335,11 @@ fn a_unique_probe_answers_each_status_of_the_inserter_and_deleter() {
     let cases = [
         ((3, 0), Probe::Conflict),
         ((7, 0), Probe::Fail(later(7))),
-        ((5, 0), Probe::Wait(Xid(5))),
-        ((5, 5), Probe::Wait(Xid(5))),
+        ((5, 0), Probe::Wait(Xid::from_raw(5))),
+        ((5, 5), Probe::Wait(Xid::from_raw(5))),
         ((2, 3), Probe::Skip),
         ((2, 7), Probe::Fail(later(7))),
-        ((2, 6), Probe::Wait(Xid(6))),
+        ((2, 6), Probe::Wait(Xid::from_raw(6))),
         ((7, 6), Probe::Fail(later(7))),
         ((8, 0), Probe::Skip),
         ((2, 10), Probe::Skip),
@@ -339,31 +360,38 @@ fn a_write_waits_for_a_running_deleter_and_fails_on_a_committed_one() {
         (7, Status::Committed),
         (8, Status::Aborted),
     ];
-    let snapshot = Snapshot::new(Xid(5), Xid(9), vec![Xid(5)]);
-    let r = Reader::over(statuses(&table), snapshot, Some(Xid(10)));
-    let check = |xmax| r.check_write(Xid(10), &writers(1, xmax), HEAP).unwrap();
+    let snapshot = Snapshot::new(Xid::from_raw(5), Xid::from_raw(9), vec![Xid::from_raw(5)]);
+    let r = Reader::over(statuses(&table), snapshot, Some(Xid::from_raw(10)));
+    let check = |xmax| {
+        r.check_write(Xid::from_raw(10), &writers(1, xmax), HEAP)
+            .unwrap()
+    };
     assert_eq!(Write::Proceed, check(0));
     assert_eq!(Write::Proceed, check(10));
     assert_eq!(Write::Proceed, check(8));
-    assert_eq!(Write::Wait(Xid(5)), check(5));
+    assert_eq!(Write::Wait(Xid::from_raw(5)), check(5));
     assert_eq!(Write::Fail(later(7)), check(7));
 }
 
 #[test]
 fn a_read_depends_on_concurrent_writers_only() {
-    let snapshot = Snapshot::new(Xid(5), Xid(7), vec![Xid(5), Xid(6)]);
+    let snapshot = Snapshot::new(
+        Xid::from_raw(5),
+        Xid::from_raw(7),
+        vec![Xid::from_raw(5), Xid::from_raw(6)],
+    );
     let table = [
         (5, Status::InProgress),
         (6, Status::InProgress),
         (7, Status::Committed),
         (8, Status::Aborted),
     ];
-    let r = Reader::over(statuses(&table), snapshot, Some(Xid(10)));
+    let r = Reader::over(statuses(&table), snapshot, Some(Xid::from_raw(10)));
     let before = |xmin, xmax| r.before(r.sees(&writers(xmin, xmax)).unwrap()).unwrap();
-    assert_eq!(Some(Xid(5)), before(5, 0));
-    assert_eq!(Some(Xid(7)), before(7, 0));
-    assert_eq!(Some(Xid(6)), before(2, 6));
-    assert_eq!(Some(Xid(7)), before(2, 7));
+    assert_eq!(Some(Xid::from_raw(5)), before(5, 0));
+    assert_eq!(Some(Xid::from_raw(7)), before(7, 0));
+    assert_eq!(Some(Xid::from_raw(6)), before(2, 6));
+    assert_eq!(Some(Xid::from_raw(7)), before(2, 7));
     assert_eq!(None, before(2, 3));
     assert_eq!(None, before(2, 0));
     assert_eq!(None, before(8, 0));
@@ -393,15 +421,15 @@ fn read_key(s: &mut Serializer, id: SerialId, k: u8, ctors: &[CtorId]) {
 }
 
 fn rw(s: &mut Serializer, x: u64) -> SerialId {
-    s.begin(Access::ReadWrite(Xid(x)))
+    s.begin(Access::ReadWrite(Xid::from_raw(x)))
 }
 
 fn later(x: u64) -> Conflict {
-    super::conflict::later(Xid(x), HEAP)
+    super::conflict::later(Xid::from_raw(x), HEAP)
 }
 
 fn dangerous(with: &[u64], heap: u32) -> Conflict {
-    super::conflict::dangerous(with.iter().map(|&x| Xid(x)).collect(), heap)
+    super::conflict::dangerous(with.iter().map(|&x| Xid::from_raw(x)).collect(), heap)
 }
 
 fn commit(s: &mut Serializer, id: SerialId) -> Result<(), Conflict> {
@@ -486,7 +514,7 @@ fn a_deferrable_transaction_waits_out_writers_and_takes_no_locks() {
     let mut s = Serializer::default();
     let t1 = rw(&mut s, 1);
     let d = s.begin(Access::Deferrable);
-    assert_eq!(Safety::Pending(Xid(1)), s.safety(d));
+    assert_eq!(Safety::Pending(Xid::from_raw(1)), s.safety(d));
     read_key(&mut s, t1, 1, &[E]);
     assert_eq!(vec![d], s.committed(t1));
     assert_eq!(Safety::Safe, s.safety(d));
@@ -536,39 +564,45 @@ fn the_total_budget_promotes_the_largest_holders_locks() {
 
 #[test]
 fn begin_reserves_at_the_end_of_a_reservation_and_refuses_once_ids_are_spent() {
-    assert_eq!(Assign::Next, assign(Xid(5), Xid(1025)));
+    assert_eq!(Assign::Next, assign(Xid::from_raw(5), Xid::from_raw(1025)));
     assert_eq!(
-        Assign::Reserve(Xid(1025 + RESERVATION)),
-        assign(Xid(1025), Xid(1025))
+        Assign::Reserve(Xid::from_raw(1025 + RESERVATION)),
+        assign(Xid::from_raw(1025), Xid::from_raw(1025))
     );
     assert_eq!(
-        Assign::Reserve(Xid(u64::MAX)),
-        assign(Xid(u64::MAX - 3), Xid(u64::MAX - 3))
+        Assign::Reserve(Xid::from_raw(u64::MAX)),
+        assign(Xid::from_raw(u64::MAX - 3), Xid::from_raw(u64::MAX - 3))
     );
-    assert_eq!(Assign::Exhausted, assign(Xid(u64::MAX - 1), Xid(u64::MAX)));
-    assert_eq!(Assign::Exhausted, assign(Xid(u64::MAX), Xid(u64::MAX)));
+    assert_eq!(
+        Assign::Exhausted,
+        assign(Xid::from_raw(u64::MAX - 1), Xid::from_raw(u64::MAX))
+    );
+    assert_eq!(
+        Assign::Exhausted,
+        assign(Xid::from_raw(u64::MAX), Xid::from_raw(u64::MAX))
+    );
 }
 
 #[test]
 fn begin_assigns_each_id_below_the_sentinels_once_then_refuses() {
-    let top = Xid::SENTINELS.iter().min().unwrap().0;
+    let top = Xid::SENTINELS.iter().min().unwrap().get();
     let mut runs = 0;
     for below in 1..=2 * RESERVATION + 2 {
-        let start = Xid(top - below);
-        for ends in [start, Xid(start.0 + below / 2)] {
+        let start = Xid::from_raw(top - below);
+        for ends in [start, Xid::from_raw(start.get() + below / 2)] {
             let (mut next, mut reserved) = (start, ends);
             let mut assigned = Vec::new();
             loop {
                 match assign(next, reserved) {
                     Assign::Next => {
                         assigned.push(next);
-                        next = Xid(next.0 + 1);
+                        next = Xid::from_raw(next.get() + 1);
                     }
                     Assign::Reserve(upto) => reserved = upto,
                     Assign::Exhausted => break,
                 }
             }
-            let every: Vec<Xid> = (start.0..top).map(Xid).collect();
+            let every: Vec<Xid> = (start.get()..top).map(Xid::from_raw).collect();
             assert_eq!(
                 every, assigned,
                 "from {start:?}, a reservation ending at {ends:?}"
@@ -581,11 +615,20 @@ fn begin_assigns_each_id_below_the_sentinels_once_then_refuses() {
 
 #[test]
 fn a_snapshot_round_trips_through_its_marker_encoding() {
-    let s = Snapshot::new(Xid(5), Xid(9), vec![Xid(5), Xid(7)]);
+    let s = Snapshot::new(
+        Xid::from_raw(5),
+        Xid::from_raw(9),
+        vec![Xid::from_raw(5), Xid::from_raw(7)],
+    );
     assert_eq!(32, s.encode().len());
     assert_eq!(Some(s.clone()), Snapshot::decode(&s.encode()));
     assert_eq!(None, Snapshot::decode(&s.encode()[..20]));
-    let unsorted = Snapshot::new(Xid(5), Xid(9), vec![Xid(5), Xid(7)]).encode();
+    let unsorted = Snapshot::new(
+        Xid::from_raw(5),
+        Xid::from_raw(9),
+        vec![Xid::from_raw(5), Xid::from_raw(7)],
+    )
+    .encode();
     let mut swapped = unsorted.clone();
     swapped[16..24].copy_from_slice(&unsorted[24..32]);
     swapped[24..32].copy_from_slice(&unsorted[16..24]);

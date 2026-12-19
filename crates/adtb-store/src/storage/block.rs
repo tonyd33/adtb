@@ -34,7 +34,7 @@ fn payload(block: usize) -> usize {
 /// Returns the LSN of byte `k` of the records of a batch whose first block is at `start`.
 pub(super) fn data_lsn(start: Lsn, k: usize, block: usize) -> Lsn {
     let p = payload(block);
-    Lsn(start.0 + ((k / p) * block + BLOCK_HEADER + k % p) as u64)
+    start.plus(((k / p) * block + BLOCK_HEADER + k % p) as u64)
 }
 
 /// Returns the blocks of a batch holding `data`, the first at `start`, padded after the last record.
@@ -54,7 +54,7 @@ pub(super) fn frame(
     let count = u32::try_from(chunks.len()).expect("batch exceeds u32 blocks");
     let mut out = vec![0; chunks.len() * block];
     for (i, (chunk, b)) in chunks.iter().zip(out.chunks_mut(block)).enumerate() {
-        let lsn = start.0 + (i * block) as u64;
+        let lsn = start.get() + (i * block) as u64;
         b[0..8].copy_from_slice(&lsn.to_le_bytes());
         b[8..16].copy_from_slice(&seq.to_le_bytes());
         b[16..20].copy_from_slice(&count.to_le_bytes());
@@ -90,7 +90,7 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
         };
     }
     let header = BlockHeader {
-        lsn: Lsn(u64_at(0)),
+        lsn: Lsn::from_raw(u64_at(0)),
         seq: u64_at(8),
         count: u32_at(16),
         index: u32_at(20),
@@ -155,7 +155,7 @@ impl LogSource for InMemory {
             None => Slot::Missing,
             Some(None) => Slot::Unreadable,
             Some(Some(bytes)) => {
-                let off = (at.0 - base) as usize;
+                let off = (at.get() - base) as usize;
                 Slot::Bytes(bytes[off..off + block].to_vec())
             }
         }
@@ -164,7 +164,7 @@ impl LogSource for InMemory {
     fn blank_run(&mut self, base: u64, at: Lsn, block: usize) -> u64 {
         match self.0.get(&base) {
             Some(Some(bytes)) => {
-                let from = (at.0 - base) as usize;
+                let from = (at.get() - base) as usize;
                 let to = bytes.len().min((from / CHUNK + 1) * CHUNK);
                 blank_prefix(&bytes[from..to], block)
             }
@@ -221,7 +221,7 @@ impl<S: LogSource> LogImage<S> {
     }
 
     pub(crate) fn slot(&mut self, at: Lsn) -> Slot {
-        let base = at.0 - at.0 % self.segment;
+        let base = at.get() - at.get() % self.segment;
         if self.bases.binary_search(&base).is_err() {
             return Slot::Missing;
         }
@@ -230,7 +230,7 @@ impl<S: LogSource> LogImage<S> {
 
     /// Returns what [`LogSource::blank_run`] returns at `at`: 0 in a segment not present.
     pub(crate) fn blank_run(&mut self, at: Lsn) -> u64 {
-        let base = at.0 - at.0 % self.segment;
+        let base = at.get() - at.get() % self.segment;
         if self.bases.binary_search(&base).is_err() {
             return 0;
         }
@@ -241,13 +241,13 @@ impl<S: LogSource> LogImage<S> {
     pub(crate) fn blocks_from(&self, from: Lsn) -> impl Iterator<Item = Lsn> + use<S> {
         let (block, segment) = (self.block, self.segment);
         self.bases.clone().into_iter().flat_map(move |base| {
-            let first = from.0.max(base).next_multiple_of(block as u64);
-            (first..base + segment).step_by(block).map(Lsn)
+            let first = from.get().max(base).next_multiple_of(block as u64);
+            (first..base + segment).step_by(block).map(Lsn::from_raw)
         })
     }
 
     pub(crate) fn first(&self) -> Option<Lsn> {
-        self.bases.first().map(|&b| Lsn(b))
+        self.bases.first().map(|&b| Lsn::from_raw(b))
     }
 
     /// Returns the bytes of a block.
@@ -285,14 +285,14 @@ impl<S: LogSource> LogImage<S> {
     /// another file's log wrote, or else at the first such first block of a segment present;
     /// `Damaged` at `at` when there is none.
     pub(crate) fn unread_at(&mut self, at: Lsn) -> LogFinding {
-        let block = Lsn(at.0 - at.0 % self.block as u64);
+        let block = at.minus(at.get() % self.block as u64);
         if matches!(self.slot(block), Slot::Unreadable) {
             return LogFinding {
                 lsn: block,
                 problem: LogProblem::Unreadable,
             };
         }
-        let bases: Vec<Lsn> = self.bases.iter().map(|&b| Lsn(b)).collect();
+        let bases: Vec<Lsn> = self.bases.iter().map(|&b| Lsn::from_raw(b)).collect();
         match std::iter::once(block)
             .chain(bases)
             .find(|&b| self.foreign(b))
@@ -320,11 +320,11 @@ impl<S: LogSource> LogImage<S> {
 
     /// Returns the first LSN of the batch holding the block at `at`, if that block verifies.
     pub(crate) fn batch_start(&mut self, at: Lsn) -> Option<Lsn> {
-        let block = Lsn(at.0 - at.0 % self.block as u64);
+        let block = at.minus(at.get() % self.block as u64);
         match self.slot(block) {
             Slot::Bytes(b) => match read_block(block, &b) {
                 BlockState::Valid(h, _) => {
-                    Some(Lsn(block.0 - u64::from(h.index) * self.block as u64))
+                    Some(block.minus(u64::from(h.index) * self.block as u64))
                 }
                 _ => None,
             },
@@ -353,7 +353,7 @@ impl Batch {
     }
 
     pub(crate) fn end(&self, block: usize) -> Lsn {
-        Lsn(self.start.0 + u64::from(self.blocks) * block as u64)
+        self.start.plus(u64::from(self.blocks) * block as u64)
     }
 
     /// Returns each record of the batch with its LSN, decoding each as it is reached.
@@ -489,7 +489,7 @@ fn accept<S: LogSource>(
     let mut data = d0.to_vec();
     let mut last_used = usize::from(h0.used);
     for i in 1..h0.count {
-        let at = Lsn(pos.0 + u64::from(i) * block);
+        let at = pos.plus(u64::from(i) * block);
         let bytes = match img.slot(at) {
             Slot::Bytes(b) => b,
             Slot::Missing => return Err(Refusal::NotAccepted),
@@ -566,7 +566,7 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
         BlockState::Invalid => {}
         BlockState::Zero | BlockState::Valid(..) => return None,
     }
-    let next = Lsn(at.0 + img.block as u64);
+    let next = at.plus(img.block as u64);
     let next = match img.slot(next) {
         Slot::Bytes(b) => b,
         Slot::Unreadable => return unread(next),
@@ -576,7 +576,7 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
     (LEAST_SECTOR..img.block)
         .step_by(LEAST_SECTOR)
         .find_map(
-            |k| match read_block(Lsn(at.0 + k as u64), &b[k..k + img.block]) {
+            |k| match read_block(at.plus(k as u64), &b[k..k + img.block]) {
                 BlockState::Misplaced(h) => forced_past(h),
                 _ => None,
             },
@@ -591,10 +591,10 @@ pub(super) fn misplaced_below<S: LogSource>(
     from: Lsn,
     end: Lsn,
 ) -> Option<LogFinding> {
-    let base = end.0 - end.0 % img.segment;
+    let base = end.get() - end.get() % img.segment;
     let below: Vec<Lsn> = img
-        .blocks_from(Lsn(base))
-        .take_while(|at| at.0 < from.0.min(base + img.segment))
+        .blocks_from(Lsn::from_raw(base))
+        .take_while(|at| at.get() < from.get().min(base + img.segment))
         .collect();
     below.into_iter().find_map(|at| landed_at(img, at, end))
 }
@@ -669,7 +669,7 @@ pub(super) fn scan<S: LogSource>(
             if blank_is_zero {
                 let run = img.blank_run(at);
                 if run > 0 {
-                    blank_to = Lsn(at.0 + run);
+                    blank_to = at.plus(run);
                     unread = false;
                     continue;
                 }
@@ -784,7 +784,7 @@ pub(super) fn resolutions_from<S: LogSource>(
     let base = img.first().ok_or(Unsettled::At(since))?;
     let from = match (since >= base).then(|| img.batch_start(since)) {
         Some(None) => {
-            let block = Lsn(since.0 - since.0 % img.block as u64);
+            let block = since.minus(since.get() % img.block as u64);
             return Err(match img.slot(block) {
                 Slot::Unreadable => Unsettled::Unread(Unarmed::LogBlock(block)),
                 _ => Unsettled::At(since),

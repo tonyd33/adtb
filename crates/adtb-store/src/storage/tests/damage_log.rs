@@ -150,7 +150,7 @@ fn sites() -> Vec<Site> {
     let (atomic, apages) = created(true);
     let p = pages[1];
     let newer = closed(&files, false, |pager| put(pager, p, 2));
-    let bitmap = Pid(2);
+    let bitmap = Pid::from_raw(2);
     let mut map = PAGER.page(&files, bitmap).to_vec();
     map[FIRST_EDITABLE..HEADER_LEN].copy_from_slice(&storage::header_edit(
         1,
@@ -160,7 +160,7 @@ fn sites() -> Vec<Site> {
     ));
     storage::seal(bitmap, &mut map);
     let mut cut = files.clone();
-    PAGER.truncate(&mut cut, pages[2].0 as usize);
+    PAGER.truncate(&mut cut, pages[2].get() as usize);
     let q = apages[1];
     let unreplayed = crashed(&atomic, true, |pager| {
         put(pager, q, 2);
@@ -244,7 +244,7 @@ fn sites() -> Vec<Site> {
         site(
             "damage of a page past the file and the log",
             files.clone(),
-            Pid(1000),
+            Pid::from_raw(1000),
             false,
             Some(Box::new(refused_past_the_end)),
         ),
@@ -522,10 +522,10 @@ fn stale_past_the_end(page_size: u32, wide: usize, blocks: Option<usize>) -> Fil
             .unwrap();
         pager.flush_log();
     });
-    let from = short_end.0 as usize;
-    let to = blocks.map_or(long_end.0 as usize, |n| from + n * o.log_block as usize);
+    let from = short_end.get() as usize;
+    let to = blocks.map_or(long_end.get() as usize, |n| from + n * o.log_block as usize);
     assert!(
-        short_end < long_end && to <= long_end.0 as usize,
+        short_end < long_end && to <= long_end.get() as usize,
         "the long batch ends at {long_end:?}"
     );
     let segment = format!("{}/{:016x}", o.log_dir(), 0);
@@ -746,7 +746,7 @@ fn a_record_superseded_during_its_walk_marks_nothing_and_what_replaced_it_maps_o
             }
             Supersede::Damage | Supersede::Free => {
                 let (files, pages) = created(false);
-                (files, Pid(0), pages[0], options(false))
+                (files, Pid::from_raw(0), pages[0], options(false))
             }
         };
         let mut sim = Sim::with_files(SEED, Config::default(), files);
@@ -757,8 +757,8 @@ fn a_record_superseded_during_its_walk_marks_nothing_and_what_replaced_it_maps_o
                 Supersede::Damage | Supersede::Free => pager.damage(pid, Damage::Checksum).damage,
             };
             let stale = Damage::Stale {
-                expected: Lsn(90),
-                found: Lsn(30),
+                expected: Lsn::from_raw(90),
+                found: Lsn::from_raw(30),
             };
             let mut walks = 0;
             let failed = pager.map_at(
@@ -851,7 +851,7 @@ fn damaged_pages(n: usize) -> (Files, usize) {
         capacity = pager.damage_list_capacity();
         let first = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         for i in 0..n {
-            pager.damage(Pid(first.0 + i as u64), Damage::Checksum);
+            pager.damage(Pid::from_raw(first.get() + i as u64), Damage::Checksum);
         }
         pager.close();
     });
@@ -937,7 +937,7 @@ fn a_file_marked_whole_writes_no_record_and_keeps_its_records_in_memory() {
     let (files, pages) = created(false);
     let p = pages[0];
     let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
-    let mut list = Pid(0);
+    let mut list = Pid::from_raw(0);
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
         list = pager.damage_list_page();
@@ -1084,7 +1084,7 @@ fn a_release_of_a_set_mark_takes_the_marks_page_and_fails_once_it_was_loaded_unc
         assert_eq!(Ok(None), pager.releasing(&BTreeSet::from([unmarked])));
         pager
             .evidence()
-            .arm_for_test(Vec::new(), &[], Some(Lsn(1)), None, false);
+            .arm_for_test(Vec::new(), &[], Some(Lsn::from_raw(1)), None, false);
         pager.load_marks_tested(page).unwrap();
         let unverified = MarkFailure::Unverified { page };
         assert_eq!(Err((marked, unverified)), pager.releasing(&both));

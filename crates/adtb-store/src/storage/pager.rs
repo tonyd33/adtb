@@ -458,7 +458,7 @@ impl PageShared<'_> {
 
     #[cfg(test)]
     pub fn pid(&self) -> Pid {
-        Pid(self.g.pid())
+        Pid::from_raw(self.g.pid())
     }
 }
 
@@ -597,7 +597,7 @@ impl<R: Runtime> Deref for Held<'_, R> {
 
 impl<'a, R: Runtime> Held<'a, R> {
     pub(crate) fn pid(&self) -> Pid {
-        Pid(self.g.pid())
+        Pid::from_raw(self.g.pid())
     }
 
     pub(crate) fn resident(&self) -> bool {
@@ -909,9 +909,9 @@ impl<R: Runtime> Pager<R> {
             highest_format: super::FILE_FORMAT,
             upgrade_state: 0,
             atomic_page_writes: options.atomic_page_writes,
-            checkpoint: Lsn(0),
-            catalog_root: Pid(0),
-            quarantine: Pid(0),
+            checkpoint: Lsn::MIN,
+            catalog_root: Pid::NONE,
+            quarantine: Pid::NONE,
             epoch: options.after.map_or(1, |at| {
                 at.epoch + rt.next_u64() % super::backup::EPOCH_STEP + 1
             }),
@@ -922,8 +922,8 @@ impl<R: Runtime> Pager<R> {
                 .map(|at| (at.epoch, at.lsn))
                 .into_iter()
                 .collect(),
-            log_start: Lsn(0),
-            damage_list: Pid(0),
+            log_start: Lsn::MIN,
+            damage_list: Pid::NONE,
             log_damage: Vec::new(),
             log_damage_full: false,
         };
@@ -1128,7 +1128,7 @@ impl<R: Runtime> Pager<R> {
     pub fn read(&self, pid: Pid) -> Result<PageShared<'_>, PageError> {
         loop {
             self.refused(pid)?;
-            if let Some(g) = self.mem.lock_shared(pid.0, &self.rt) {
+            if let Some(g) = self.mem.lock_shared(pid.get(), &self.rt) {
                 self.check_bound();
                 return Ok(PageShared { g });
             }
@@ -1140,7 +1140,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns a shared latch on page `pid` if it is resident, reading nothing.
     pub(crate) fn shared_resident(&self, pid: Pid) -> Option<PageShared<'_>> {
-        let g = self.mem.lock_shared(pid.0, &self.rt)?;
+        let g = self.mem.lock_shared(pid.get(), &self.rt)?;
         Some(PageShared { g })
     }
 
@@ -1152,7 +1152,7 @@ impl<R: Runtime> Pager<R> {
     pub(crate) fn hold(&self, pid: Pid) -> Held<'_, R> {
         Held {
             pager: self,
-            g: self.mem.lock_exclusive(pid.0, &self.rt),
+            g: self.mem.lock_exclusive(pid.get(), &self.rt),
         }
     }
 
@@ -1183,10 +1183,10 @@ impl<R: Runtime> Pager<R> {
     pub fn optimistic(&self, pid: Pid) -> Result<PageOptimistic<'_, R>, PageError> {
         loop {
             self.refused(pid)?;
-            if let Some(o) = self.mem.optimistic(pid.0) {
+            if let Some(o) = self.mem.optimistic(pid.get()) {
                 return Ok(PageOptimistic { pager: self, o });
             }
-            match self.mem.state(pid.0).0 {
+            match self.mem.state(pid.get()).0 {
                 PageState::Evicted => drop(self.resident(pid)?),
                 _ => self.rt.yield_now(),
             }
@@ -1197,7 +1197,7 @@ impl<R: Runtime> Pager<R> {
     /// exclusive latch. Returns `None` otherwise, without waiting or reading it in.
     pub fn try_optimistic(&self, pid: Pid) -> Option<PageOptimistic<'_, R>> {
         self.refused(pid).ok()?;
-        let o = self.mem.optimistic(pid.0)?;
+        let o = self.mem.optimistic(pid.get())?;
         Some(PageOptimistic { pager: self, o })
     }
 
@@ -1322,8 +1322,8 @@ impl<R: Runtime> Pager<R> {
                 for _ in 0..2 * m.resident.len() {
                     let i = m.hand % m.resident.len();
                     let p = m.resident[i];
-                    if self.mem.mark(p.0)
-                        && let Some(g) = self.mem.try_lock_exclusive(p.0)
+                    if self.mem.mark(p.get())
+                        && let Some(g) = self.mem.try_lock_exclusive(p.get())
                     {
                         m.resident.swap_remove(i);
                         found = Some(g);
@@ -1352,7 +1352,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     fn evict(&self, g: pages::Exclusive<'_>) {
-        let pid = Pid(g.pid());
+        let pid = Pid::from_raw(g.pid());
         if self.is_unwritten(pid) {
             self.write_out(pid, &g);
         }
@@ -1362,7 +1362,7 @@ impl<R: Runtime> Pager<R> {
     /// Write `bytes`, page `pid` under a latch the caller holds, to the file.
     pub(super) fn write_out(&self, pid: Pid, bytes: &[u8]) {
         let staged = self.staged(pid, bytes);
-        let offset = pid.0 * self.page_size as u64;
+        let offset = pid.get() * self.page_size as u64;
         self.io(|d| d.write_all(vec![(self.data, offset, staged)]));
         if self.stop().stopped().is_some() {
             return;

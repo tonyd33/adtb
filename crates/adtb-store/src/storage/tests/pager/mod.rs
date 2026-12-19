@@ -91,7 +91,7 @@ fn options(layout: Layout) -> Options {
 fn value(xid: u64, pid: Pid, slot: usize) -> u64 {
     let mut h = xid
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        .wrapping_add(pid.0 << 20)
+        .wrapping_add(pid.get() << 20)
         .wrapping_add(slot as u64);
     h ^= h >> 29;
     h.wrapping_mul(0xbf58_476d_1ce4_e5b9) | 1
@@ -481,7 +481,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout, lost: &[Range<Lsn>]
         Err(e) => {
             let below = match e {
                 OpenError::Log(f) => f.lsn,
-                _ => Lsn(u64::MAX),
+                _ => Lsn::from_raw(u64::MAX),
             };
             let (commits, checkpointed) = logged_below(rt, layout, below);
             return Report {
@@ -1391,14 +1391,14 @@ fn page_past_log_end() -> (Sim, Pid, Lsn, Lsn) {
     assert_eq!(Outcome::Finished, outcome);
     let files = sim.files();
     let written = crate::storage::lsn(DATA.page(&files, pid));
-    let past = Lsn(1 << 40);
+    let past = Lsn::from_raw(1 << 40);
     (planted(files, pid, past), pid, written, past)
 }
 
 /// Returns a device holding `files` with page `pid` resealed at LSN `lsn`.
 fn planted(mut files: BTreeMap<String, Vec<u8>>, pid: Pid, lsn: Lsn) -> Sim {
     let page = DATA.page_mut(&mut files, pid);
-    page[..8].copy_from_slice(&lsn.0.to_le_bytes());
+    page[..8].copy_from_slice(&lsn.get().to_le_bytes());
     crate::storage::seal(pid, page);
     Sim::with_files(1, Config::default(), files)
 }
@@ -1454,7 +1454,7 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
     let (cut, pid) = with_pager(&mut sim, |p| {
         p.flush_log();
         let cut = Probe::of(p).durable();
-        while Probe::of(p).appended().0 < cut.0 + 16 * PAGE as u64 {
+        while Probe::of(p).appended().get() < cut.get() + 16 * PAGE as u64 {
             p.reserve_xids(1);
         }
         let pid = p.allocate(1, PageKind::HeapSlotted, 7).unwrap();
@@ -1468,12 +1468,17 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
     let segment = options(PLAIN).segment_size;
     for (path, bytes) in files.iter_mut().filter(|(path, _)| path.starts_with(&dir)) {
         let base = u64::from_str_radix(&path[dir.len()..], 16).unwrap();
-        let from = cut.0.saturating_sub(base).min(segment) as usize;
+        let from = cut.get().saturating_sub(base).min(segment) as usize;
         bytes[from..].fill(0);
     }
     let pages = (DATA.bytes(&files).len() / PAGE) as u64;
-    let past: Vec<(Pid, Lsn)> = (Pid::FIRST_DATA.0..pages)
-        .map(|n| (Pid(n), crate::storage::lsn(DATA.page(&files, Pid(n)))))
+    let past: Vec<(Pid, Lsn)> = (Pid::FIRST_DATA.get()..pages)
+        .map(|n| {
+            (
+                Pid::from_raw(n),
+                crate::storage::lsn(DATA.page(&files, Pid::from_raw(n))),
+            )
+        })
         .filter(|&(_, lsn)| lsn >= cut)
         .collect();
     assert!(past.iter().any(|&(p, _)| p == pid), "{past:?}");
@@ -1546,13 +1551,13 @@ fn allocation_reuses_a_damaged_free_page_without_reading_it() {
     let client = Client::new();
     setup(&mut sim, &client, PLAIN);
     let last = *client.world.lock().unwrap().pages.last().unwrap();
-    let next = Pid(last.0 + 1);
+    let next = Pid::from_raw(last.get() + 1);
     let mut files = sim.files();
     assert!(
         DATA.bytes(&files).len() <= DATA.range(next).start,
         "page {next:?} is past the file's end"
     );
-    DATA.extend(&mut files, next.0 as usize + 1);
+    DATA.extend(&mut files, next.get() as usize + 1);
     DATA.page_mut(&mut files, next)[77] = 1;
     let mut sim = Sim::with_files(3, Config::default(), files);
     let got = with_pager(&mut sim, |p| {
@@ -1575,7 +1580,7 @@ fn verify_reports_the_damage_of_a_page_whose_bitmap_page_the_device_cannot_read(
     setup(&mut sim, &client, PLAIN);
     let p = client.world.lock().unwrap().pages[0];
     let mut sim = flipped(&mut sim, p, 0);
-    let bitmap = Pid(2);
+    let bitmap = Pid::from_raw(2);
     let mut found = None;
     let outcome = sim.run(|rt| {
         let reads = Match::kind(OpKind::Read).offset(DATA.range(bitmap).start as u64);
@@ -1681,7 +1686,7 @@ fn a_thread_latching_a_page_it_holds_panics_naming_the_page_except_optimistic_be
             got.push((held, call, message));
             let allowed =
                 held == Held::Released || (held, call) == (Held::Shared, Latch::Optimistic);
-            let named = format!("page {} is already latched by this thread", pid.0);
+            let named = format!("page {} is already latched by this thread", pid.get());
             want.push((held, call, (!allowed).then_some(named)));
         }
     }
@@ -1691,11 +1696,11 @@ fn a_thread_latching_a_page_it_holds_panics_naming_the_page_except_optimistic_be
 
 /// Returns the pages the allocation bitmap of group 0 marks allocated.
 fn allocated(p: &Pager<SimRuntime>) -> BTreeSet<Pid> {
-    let map = p.read(Pid(2)).unwrap().to_vec();
+    let map = p.read(Pid::from_raw(2)).unwrap().to_vec();
     (0..(PAGE - HEADER_LEN) * 8)
         .filter(|&i| map[HEADER_LEN + i / 8] >> (i % 8) & 1 == 1)
-        .map(|i| Pid(i as u64))
-        .filter(|&pid| pid != Pid(2))
+        .map(|i| Pid::from_raw(i as u64))
+        .filter(|&pid| pid != Pid::from_raw(2))
         .collect()
 }
 
@@ -1711,7 +1716,7 @@ fn linked(p: &Pager<SimRuntime>, index: Pid) -> BTreeSet<Pid> {
             )
         })
         .filter(|&v| v != 0)
-        .map(Pid)
+        .map(Pid::from_raw)
         .collect()
 }
 
@@ -1769,7 +1774,7 @@ fn allocate_linked(
     let fresh = new.page(format, kind, owner).unwrap();
     before(fresh);
     let link = |v: &mut [&mut [u8]]| {
-        v[0][at..at + 8].copy_from_slice(&fresh.0.to_le_bytes());
+        v[0][at..at + 8].copy_from_slice(&fresh.get().to_le_bytes());
         v[1][HEADER_LEN] = marker;
     };
     match through {
@@ -1841,8 +1846,9 @@ fn a_crash_keeps_each_allocation_and_free_with_its_link_and_every_flushed_change
                             Through::Guards
                         };
                         let page = p.read(index).unwrap().to_vec();
-                        let pid = Pid(u64::from_le_bytes(page[at..at + 8].try_into().unwrap()));
-                        if pid == Pid(0) {
+                        let pid =
+                            Pid::from_raw(u64::from_le_bytes(page[at..at + 8].try_into().unwrap()));
+                        if pid == Pid::from_raw(0) {
                             allocate_linked(&p, index, at, through, |fresh| {
                                 assert!(links.insert(fresh), "seed {seed}: {fresh:?} given twice");
                                 linking.borrow_mut().states.push(links.clone());
@@ -2051,8 +2057,11 @@ fn a_failed_scrap_leaves_the_page_damaged() {
     with_pager(&mut sim, |p| {
         let pid = p.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         p.damage(pid, Damage::Checksum);
-        p.damage(Pid(2), Damage::Checksum);
-        assert_eq!(Pid(2), p.scrap(pid).expect_err("the bitmap is damaged").pid);
+        p.damage(Pid::from_raw(2), Damage::Checksum);
+        assert_eq!(
+            Pid::from_raw(2),
+            p.scrap(pid).expect_err("the bitmap is damaged").pid
+        );
         assert_eq!(
             Some(pid),
             p.read(pid).err().map(|e| e.pid),

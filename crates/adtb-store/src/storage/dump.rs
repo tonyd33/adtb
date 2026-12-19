@@ -91,7 +91,7 @@ impl DumpManifest {
 
     fn tail(&self) -> String {
         let s = &self.snapshot;
-        let mut body = format!("snapshot {}/{}\n", s.epoch, s.lsn.0);
+        let mut body = format!("snapshot {}/{}\n", s.epoch, s.lsn.get());
         if self.sealing.is_none() {
             body.push_str("encrypted 0\n");
         }
@@ -181,7 +181,7 @@ impl DumpManifest {
             .and_then(|(epoch, lsn)| {
                 Some(Position {
                     epoch: epoch.parse().ok().filter(|e| (1..=MAX_EPOCH).contains(e))?,
-                    lsn: Lsn(lsn.parse().ok()?),
+                    lsn: Lsn::from_raw(lsn.parse().ok()?),
                 })
             })
             .ok_or_else(manifest_damaged)?;

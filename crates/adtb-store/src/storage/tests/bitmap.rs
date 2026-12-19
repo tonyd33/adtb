@@ -23,7 +23,11 @@ const SMALL: DataFile = DataFile::new(FILE, SMALL_PAGE);
 fn stored_groups(files: &Files, data: DataFile) -> [u64; 2] {
     [0, 1].map(|copy| {
         let at = HEADER_REGION - 8;
-        u64::from_le_bytes(data.page(files, Pid(copy))[at..at + 8].try_into().unwrap())
+        u64::from_le_bytes(
+            data.page(files, Pid::from_raw(copy))[at..at + 8]
+                .try_into()
+                .unwrap(),
+        )
     })
 }
 
@@ -31,7 +35,7 @@ fn stored_groups(files: &Files, data: DataFile) -> [u64; 2] {
 fn before_the_group_count(files: &Files, data: DataFile) -> Files {
     let mut files = files.clone();
     for copy in 0..2 {
-        let region = &mut data.page_mut(&mut files, Pid(copy))[..HEADER_REGION];
+        let region = &mut data.page_mut(&mut files, Pid::from_raw(copy))[..HEADER_REGION];
         region[HEADER_REGION - 8..].fill(0);
         region[8..12].fill(0);
         let sum = Crc32c::new()
@@ -74,7 +78,7 @@ fn full_group() -> Files {
                 v[0][SMALL_PAGE - 1] = 0x7f;
             })
             .unwrap();
-        assert_eq!(Pid(SMALL_SPAN - 1), take(&pager));
+        assert_eq!(Pid::from_raw(SMALL_SPAN - 1), take(&pager));
         pager.close();
     });
     sim.files()
@@ -90,7 +94,7 @@ fn grown() -> (Files, Pid) {
         pager.close();
     });
     let named = named.unwrap();
-    assert_eq!(Pid(SMALL_SPAN + 1), named);
+    assert_eq!(Pid::from_raw(SMALL_SPAN + 1), named);
     (sim.files(), named)
 }
 
@@ -104,8 +108,8 @@ fn small_cut(files: &Files, pages: u64) -> Files {
 /// stale, at the LSN that page has in `files`.
 fn lost_damage(files: &Files) -> Damage {
     Damage::Stale {
-        expected: storage::lsn(SMALL.page(files, Pid(SMALL_SPAN))),
-        found: Lsn(0),
+        expected: storage::lsn(SMALL.page(files, Pid::from_raw(SMALL_SPAN))),
+        found: Lsn::from_raw(0),
     }
 }
 
@@ -114,12 +118,12 @@ fn lost_damage(files: &Files) -> Damage {
 fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &str) {
     let before = files[FILE].clone();
     let mut sim = Sim::with_files(1, Config::default(), files);
-    let mut list = Pid(0);
+    let mut list = Pid::from_raw(0);
     finished(&mut sim, |rt| {
         let pager = pager_of(rt);
         list = pager.damage_list_page();
         let lost = PageError {
-            pid: Pid(SMALL_SPAN),
+            pid: Pid::from_raw(SMALL_SPAN),
             damage,
         };
         assert_eq!(
@@ -130,7 +134,7 @@ fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &
         assert_eq!(lost, pager.free(named).unwrap_err(), "{what}: free");
         assert_eq!(
             Some(BTreeSet::from([Holder::Bitmap])),
-            pager.holders_of(Pid(SMALL_SPAN), Phase::Opening, |_| {}),
+            pager.holders_of(Pid::from_raw(SMALL_SPAN), Phase::Opening, |_| {}),
             "{what}"
         );
         pager.close();
@@ -142,7 +146,7 @@ fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &
         .zip(after.chunks(SMALL_PAGE))
         .enumerate()
     {
-        let page = Pid(i as u64);
+        let page = Pid::from_raw(i as u64);
         assert!(
             page < Pid::FIRST_DATA || page == list || x == y,
             "{what}: page {i} changed"
@@ -155,7 +159,7 @@ type Call = fn(&Pager<SimRuntime>, Pid) -> Result<(), PageError>;
 #[test]
 fn the_bitmap_gate_refuses_a_bitmap_page_of_another_kind_under_either_latch() {
     let (files, named) = grown();
-    let map = Pid(SMALL_SPAN);
+    let map = Pid::from_raw(SMALL_SPAN);
     let calls: [(&str, Call); 2] = [
         ("allocate", |p, _| {
             p.allocate(1, PageKind::Catalog, 1).map(drop)
@@ -222,7 +226,7 @@ fn an_open_stores_the_group_count_so_a_lost_group_is_refused_and_never_reused() 
             let mut damaged = from.clone();
             match damage {
                 Lost::Cut => SMALL.truncate(&mut damaged, SMALL_SPAN as usize),
-                Lost::ZeroedUnopened => SMALL.zero(&mut damaged, Pid(SMALL_SPAN)),
+                Lost::ZeroedUnopened => SMALL.zero(&mut damaged, Pid::from_raw(SMALL_SPAN)),
             }
             let what = format!("{source}, {damage:?}");
             assert_second_group_refused(damaged, named, lost_damage(from), &what);

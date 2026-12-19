@@ -51,7 +51,7 @@ fn atomic_page_writes_backup_restores() {
         pager.update(&[pid], |v| v[0][100] = 1).unwrap();
         let mut n = 2;
         backup_with(&pager, TARGET, &mut |at, _| {
-            if at != Pid(0) {
+            if at != Pid::from_raw(0) {
                 pager.update(&[pid], |v| v[0][100] = n).unwrap();
                 n += 1;
             }
@@ -103,7 +103,7 @@ fn segments_covering_redo_retained_through_backup() {
             .filter(|p| p.name.starts_with("log/"))
             .collect();
         let first = u64::from_str_radix(logs[0].name.strip_prefix("log/").unwrap(), 16).unwrap();
-        assert!(first <= manifest.start.lsn.0);
+        assert!(first <= manifest.start.lsn.get());
         assert!(first > 0, "the backup holds no segment before redo's");
         assert!(logs.len() > 1, "the log crosses a segment during the copy");
         assert!(
@@ -249,7 +249,7 @@ fn a_changed_page_with_a_corrupt_store_is_copied_from_the_pool() {
         let mut io = rt.io();
         let mut spoiled = false;
         let manifest = backup_with(&pager, TARGET, &mut |at, _| {
-            if !spoiled && at.0 < page.0 {
+            if !spoiled && at.get() < page.get() {
                 spoiled = true;
                 pager.update(&[page], |v| v[0][100] = 7).unwrap();
                 let file = common::open(&rt, &mut io, FILE, false).unwrap().0;
@@ -318,10 +318,10 @@ fn early_returns_close_their_files() {
         pager.flush_log();
         pager.flush_pages(usize::MAX);
         let open = rt.files_open();
-        let got = backup_with(&pager, TARGET, &mut |at, _| at.0 < 600);
+        let got = backup_with(&pager, TARGET, &mut |at, _| at.get() < 600);
         assert_eq!(Some(BackupError::Stopped), got.err());
         assert_eq!(open, rt.files_open(), "a stop among the pages");
-        let got = backup_with(&pager, TARGET, &mut |at, _| at != Pid(0));
+        let got = backup_with(&pager, TARGET, &mut |at, _| at != Pid::from_raw(0));
         assert_eq!(Some(BackupError::Stopped), got.err(), "a stop in the log");
         assert_eq!(open, rt.files_open(), "a stop in the log");
         manifest_absent(&rt);
@@ -392,8 +392,8 @@ fn a_refused_page_with_sound_bytes_restores_as_copied_unless_stale() {
     let options = plain_options(FILE);
     let (files, used, _) = pager_with_bitmap(&options);
     let stale = Damage::Stale {
-        expected: Lsn(1 << 40),
-        found: Lsn(1),
+        expected: Lsn::from_raw(1 << 40),
+        found: Lsn::from_raw(1),
     };
     let cases = [
         (Damage::Unreadable, Ok(9), vec![]),

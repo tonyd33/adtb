@@ -10,7 +10,7 @@ use std::io::Read as _;
 
 const AT: Position = Position {
     epoch: 1,
-    lsn: Lsn(0),
+    lsn: Lsn::from_raw(0),
 };
 
 #[test]

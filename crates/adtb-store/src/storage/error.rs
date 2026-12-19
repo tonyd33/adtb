@@ -70,7 +70,7 @@ impl Damage {
     /// Returns the damage of a page the file holds at LSN `found`, other than a blank one, when the
     /// log holds no record at or past `end`.
     pub(crate) fn past_log_end(found: Lsn, end: Lsn) -> Option<Damage> {
-        (found >= end && found != Lsn(0)).then_some(Damage::Stale {
+        (found >= end && found != Lsn::MIN).then_some(Damage::Stale {
             expected: end,
             found,
         })
@@ -120,7 +120,7 @@ impl From<PageError> for OpenError {
 
 impl fmt::Display for PageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "page {} {}", self.pid.0, self.damage)
+        write!(f, "page {} {}", self.pid.get(), self.damage)
     }
 }
 
@@ -135,17 +135,19 @@ impl fmt::Display for Damage {
             Damage::Stale { expected, found } => write!(
                 f,
                 "is stale: it holds LSN {}, not the {} the log expects",
-                found.0, expected.0
+                found.get(),
+                expected.get()
             ),
             Damage::LogUnproven { at } => write!(
                 f,
                 "holds ids in progress that the log, damaged at LSN {}, cannot settle",
-                at.0
+                at.get()
             ),
             Damage::Settled { expected, found } => write!(
                 f,
                 "lost its write at LSN {} and was settled from the log at LSN {}",
-                expected.0, found.0
+                expected.get(),
+                found.get()
             ),
             Damage::Shape(shape) => write!(f, "is out of shape: {shape}"),
         }
@@ -181,7 +183,7 @@ impl fmt::Display for Undecoded {
 
 impl fmt::Display for LogFinding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let at = self.lsn.0;
+        let at = self.lsn.get();
         match self.problem {
             LogProblem::Damaged => write!(f, "the log block at LSN {at} is damaged"),
             LogProblem::Stale => write!(f, "the log block at LSN {at} is of an older batch"),
@@ -197,7 +199,8 @@ impl fmt::Display for LogFinding {
             LogProblem::Unlogged { pid, page } => write!(
                 f,
                 "page {} holds LSN {}, which no record the log retains past LSN {at} wrote",
-                pid.0, page.0
+                pid.get(),
+                page.get()
             ),
         }
     }

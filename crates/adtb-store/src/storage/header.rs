@@ -126,13 +126,13 @@ impl FileHeader {
             0
         };
         out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&self.checkpoint.0.to_le_bytes());
-        out.extend_from_slice(&self.catalog_root.0.to_le_bytes());
-        out.extend_from_slice(&self.quarantine.0.to_le_bytes());
+        out.extend_from_slice(&self.checkpoint.get().to_le_bytes());
+        out.extend_from_slice(&self.catalog_root.get().to_le_bytes());
+        out.extend_from_slice(&self.quarantine.get().to_le_bytes());
         out.extend_from_slice(&self.epoch.to_le_bytes());
         out.extend_from_slice(&self.encryption.to_le_bytes());
         out.resize(DAMAGE_LIST, 0);
-        out.extend_from_slice(&self.damage_list.0.to_le_bytes());
+        out.extend_from_slice(&self.damage_list.get().to_le_bytes());
         assert!(
             self.log_damage.len() <= LOG_DAMAGE_CAPACITY,
             "a header holds at most {LOG_DAMAGE_CAPACITY} log findings"
@@ -149,7 +149,7 @@ impl FileHeader {
                 LogProblem::Stale,
                 "a header holds only stale log blocks"
             );
-            out.extend_from_slice(&f.lsn.0.to_le_bytes());
+            out.extend_from_slice(&f.lsn.get().to_le_bytes());
             out.extend_from_slice(&LOG_STALE.to_le_bytes());
         }
         out.resize(NOTE, 0);
@@ -162,11 +162,11 @@ impl FileHeader {
             note_sum(copy, note)
         };
         out.extend_from_slice(&sum.to_le_bytes());
-        out.extend_from_slice(&self.log_start.0.to_le_bytes());
+        out.extend_from_slice(&self.log_start.get().to_le_bytes());
         out.extend_from_slice(&(self.history.len() as u32).to_le_bytes());
         for (epoch, end) in &self.history {
             out.extend_from_slice(&epoch.to_le_bytes());
-            out.extend_from_slice(&end.0.to_le_bytes());
+            out.extend_from_slice(&end.get().to_le_bytes());
         }
         out.resize(BITMAP_GROUPS, 0);
         out.extend_from_slice(&self.bitmap_groups.to_le_bytes());
@@ -194,9 +194,9 @@ impl FileHeader {
             highest_format: c.u16(),
             upgrade_state: c.u16(),
             atomic_page_writes: c.u16() & ATOMIC_PAGE_WRITES != 0,
-            checkpoint: Lsn(c.u64()),
-            catalog_root: Pid(c.u64()),
-            quarantine: Pid(c.u64()),
+            checkpoint: Lsn::from_raw(c.u64()),
+            catalog_root: Pid::from_raw(c.u64()),
+            quarantine: Pid::from_raw(c.u64()),
             epoch: c.u64(),
             encryption: c.u32(),
             bitmap_groups: Cursor {
@@ -205,16 +205,20 @@ impl FileHeader {
             }
             .u64(),
             history: history(bytes)?,
-            log_start: Lsn(Cursor {
-                bytes,
-                at: LOG_START,
-            }
-            .u64()),
-            damage_list: Pid(Cursor {
-                bytes,
-                at: DAMAGE_LIST,
-            }
-            .u64()),
+            log_start: Lsn::from_raw(
+                Cursor {
+                    bytes,
+                    at: LOG_START,
+                }
+                .u64(),
+            ),
+            damage_list: Pid::from_raw(
+                Cursor {
+                    bytes,
+                    at: DAMAGE_LIST,
+                }
+                .u64(),
+            ),
             log_damage: log_damage(bytes)?,
             log_damage_full: Cursor {
                 bytes,
@@ -262,7 +266,7 @@ pub(super) fn note_of(copy: u64, bytes: &[u8]) -> Option<Option<Vec<u8>>> {
 fn history(bytes: &[u8]) -> Option<Vec<(u64, Lsn)>> {
     let mut c = Cursor { bytes, at: HISTORY };
     let n = c.u32() as usize;
-    (n <= HISTORY_CAPACITY).then(|| (0..n).map(|_| (c.u64(), Lsn(c.u64()))).collect())
+    (n <= HISTORY_CAPACITY).then(|| (0..n).map(|_| (c.u64(), Lsn::from_raw(c.u64()))).collect())
 }
 
 fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
@@ -276,7 +280,7 @@ fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
     }
     (0..n)
         .map(|_| {
-            let lsn = Lsn(c.u64());
+            let lsn = Lsn::from_raw(c.u64());
             (c.u64() == LOG_STALE).then_some(LogFinding {
                 lsn,
                 problem: LogProblem::Stale,
@@ -488,7 +492,7 @@ impl<R: Runtime> Pager<R> {
         self.read_header(|h| h.upgrade_state == 0)
     }
 
-    /// Returns the page the file header names as the catalog's root, `Pid(0)` before one is set.
+    /// Returns the page the file header names as the catalog's root, `Pid::NONE` before one is set.
     pub fn catalog_root(&self) -> Pid {
         self.read_header(|h| h.catalog_root)
     }

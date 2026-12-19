@@ -79,11 +79,11 @@ fn newest_header(bed: &Bed, pager: &Pager<OsRuntime>) -> FileHeader {
 #[test]
 fn an_older_checkpoint_keeps_the_group_count_and_a_lower_one_never_lowers_it() {
     let (bed, pager) = created("group-count");
-    pager.write_header(Some((Lsn(u64::MAX / 2), 7)));
-    pager.write_header(Some((Lsn(1), 9)));
-    pager.write_header(Some((Lsn(u64::MAX / 2), 3)));
+    pager.write_header(Some((Lsn::from_raw(u64::MAX / 2), 7)));
+    pager.write_header(Some((Lsn::from_raw(1), 9)));
+    pager.write_header(Some((Lsn::from_raw(u64::MAX / 2), 3)));
     let at_header = pager.checkpoint_lsn();
-    assert_eq!(Lsn(u64::MAX / 2), at_header);
+    assert_eq!(Lsn::from_raw(u64::MAX / 2), at_header);
     assert_eq!(9, pager.read_header(|h| h.bitmap_groups));
     pager.write_header(None);
     pager.close();
@@ -96,7 +96,7 @@ const SEGMENT: u64 = 16 * BLOCK as u64;
 fn a_map_root_whose_root_has_no_record_in_its_batch_refuses_the_open() {
     let (bed, pager) = created("unproven-root");
     pager
-        .fold(&BTreeMap::from([(Pid(1), Lsn(1))]))
+        .fold(&BTreeMap::from([(Pid::from_raw(1), Lsn::from_raw(1))]))
         .expect("fold");
     let root = pager.map_root().expect("the fold made a map").root;
     pager.flush_log();
@@ -117,7 +117,7 @@ fn a_checkpoint_names_the_map_root_at_its_last_change_in_session_or_replayed() {
     for crash in [false, true] {
         let (bed, mut pager) = created("root-lsn");
         pager
-            .fold(&BTreeMap::from([(Pid(1), Lsn(1))]))
+            .fold(&BTreeMap::from([(Pid::from_raw(1), Lsn::from_raw(1))]))
             .expect("fold");
         pager.checkpoint();
         let root = pager.map_root().expect("the fold made a map").root;
@@ -183,17 +183,17 @@ fn header(seq: u64) -> FileHeader {
         highest_format: 2,
         upgrade_state: 0,
         atomic_page_writes: true,
-        checkpoint: Lsn(1234),
-        catalog_root: Pid(9),
-        quarantine: Pid(11),
+        checkpoint: Lsn::from_raw(1234),
+        catalog_root: Pid::from_raw(9),
+        quarantine: Pid::from_raw(11),
         epoch: 3,
         encryption: 0,
         bitmap_groups: 3,
-        history: vec![(1, Lsn(500)), (2, Lsn(900))],
-        log_start: Lsn(900),
-        damage_list: Pid(13),
+        history: vec![(1, Lsn::from_raw(500)), (2, Lsn::from_raw(900))],
+        log_start: Lsn::from_raw(900),
+        damage_list: Pid::from_raw(13),
         log_damage: vec![LogFinding {
-            lsn: Lsn(4096),
+            lsn: Lsn::from_raw(4096),
             problem: LogProblem::Stale,
         }],
         log_damage_full: true,
@@ -247,8 +247,8 @@ fn choose_takes_the_valid_copy_with_the_higher_sequence() {
 fn records_round_trip() {
     let records = [
         Record::Change {
-            pid: Pid(3),
-            prev: Lsn(40),
+            pid: Pid::from_raw(3),
+            prev: Lsn::from_raw(40),
             edits: vec![
                 Edit {
                     offset: 24,
@@ -273,34 +273,37 @@ fn records_round_trip() {
         Record::Abort { xid: 9 },
         Record::XidAllocation { next: 1000 },
         Record::Checkpoint {
-            redo: Lsn(36),
-            dirty: vec![(Pid(2), Lsn(36)), (Pid(7), Lsn(80))],
+            redo: Lsn::from_raw(36),
+            dirty: vec![
+                (Pid::from_raw(2), Lsn::from_raw(36)),
+                (Pid::from_raw(7), Lsn::from_raw(80)),
+            ],
             map: None,
         },
         Record::Checkpoint {
-            redo: Lsn(36),
+            redo: Lsn::from_raw(36),
             dirty: vec![],
             map: Some(MapRoot {
-                root: Pid(9),
-                lsn: Lsn(70),
+                root: Pid::from_raw(9),
+                lsn: Lsn::from_raw(70),
                 height: 2,
             }),
         },
         Record::MapRoot {
-            root: Pid(9),
+            root: Pid::from_raw(9),
             height: 3,
         },
         Record::SafeSnapshot {
             at: Position {
                 epoch: 3,
-                lsn: Lsn(4096),
+                lsn: Lsn::from_raw(4096),
             },
             snapshot: vec![1, 2, 3, 4, 5],
         },
         Record::SafeSnapshot {
             at: Position {
                 epoch: 1,
-                lsn: Lsn(36),
+                lsn: Lsn::from_raw(36),
             },
             snapshot: Vec::new(),
         },
@@ -345,8 +348,8 @@ fn a_page_image_round_trips_logged_without_its_longest_zero_run() {
     for size in [4096, 65536] {
         for (page, run) in zero_run_pages(size) {
             let image = Record::Image {
-                pid: Pid(4),
-                prev: Lsn(12),
+                pid: Pid::from_raw(4),
+                prev: Lsn::from_raw(12),
                 page: page.clone(),
             };
             let mut bytes = Vec::new();
@@ -375,8 +378,8 @@ fn a_page_record_that_does_not_fit_the_data_pages_is_malformed_and_fails_recover
     page[10..30].fill(0);
     let mut good = Vec::new();
     Record::Image {
-        pid: Pid(4),
-        prev: Lsn(12),
+        pid: Pid::from_raw(4),
+        prev: Lsn::from_raw(12),
         page,
     }
     .encode(&mut good);
@@ -403,8 +406,8 @@ fn a_page_record_that_does_not_fit_the_data_pages_is_malformed_and_fails_recover
                     .collect();
                 Ok((
                     Record::Image {
-                        pid: Pid(4),
-                        prev: Lsn(12),
+                        pid: Pid::from_raw(4),
+                        prev: Lsn::from_raw(12),
                         page,
                     },
                     good.len(),
@@ -423,15 +426,15 @@ fn a_page_record_that_does_not_fit_the_data_pages_is_malformed_and_fails_recover
 
     let recovered = |bytes: &[u8]| {
         let segment = 16 * TAIL_BLOCK as u64;
-        let mut seg = frame(Lsn(0), 1, 1, &[0; 16], bytes, TAIL_BLOCK);
+        let mut seg = frame(Lsn::from_raw(0), 1, 1, &[0; 16], bytes, TAIL_BLOCK);
         seg.resize(segment as usize, 0);
         let mut img =
             LogImage::in_memory(TAIL_BLOCK, segment, size, BTreeMap::from([(0, Some(seg))]));
-        scan(&mut img, Lsn(0), Mode::Recovery, |_, _| {}).fatal
+        scan(&mut img, Lsn::from_raw(0), Mode::Recovery, |_, _| {}).fatal
     };
     assert_eq!(None, recovered(&good));
     let malformed = LogFinding {
-        lsn: Lsn(0),
+        lsn: Lsn::from_raw(0),
         problem: LogProblem::Malformed,
     };
     assert_eq!(Some(malformed), recovered(&header(10, 21)));
@@ -451,8 +454,8 @@ fn a_page_record_that_does_not_fit_the_data_pages_is_malformed_and_fails_recover
     for (n, (offset, len)) in edits.into_iter().enumerate() {
         let mut bytes = Vec::new();
         Record::Change {
-            pid: Pid(4),
-            prev: Lsn(12),
+            pid: Pid::from_raw(4),
+            prev: Lsn::from_raw(12),
             edits: vec![Edit {
                 offset,
                 bytes: vec![5; len],
@@ -505,7 +508,7 @@ fn image(sizes: &[usize]) -> (Vec<u8>, Vec<Lsn>) {
     let mut starts = Vec::new();
     for (i, &n) in sizes.iter().enumerate() {
         let b = frame(
-            Lsn(at as u64),
+            Lsn::from_raw(at as u64),
             i as u64 + 1,
             1,
             &[0; 16],
@@ -513,10 +516,10 @@ fn image(sizes: &[usize]) -> (Vec<u8>, Vec<Lsn>) {
             BLOCK,
         );
         seg[at..at + b.len()].copy_from_slice(&b);
-        starts.push(Lsn(at as u64));
+        starts.push(Lsn::from_raw(at as u64));
         at += b.len();
     }
-    starts.push(Lsn(at as u64));
+    starts.push(Lsn::from_raw(at as u64));
     (seg, starts)
 }
 
@@ -541,7 +544,7 @@ struct Scanned {
 fn scanned(img: &mut LogImage<InMemory>, mode: Mode) -> Scanned {
     let mut batches = Vec::new();
     let mut resumed = Vec::new();
-    let s = scan(img, Lsn(0), mode, |b, after_gap| {
+    let s = scan(img, Lsn::from_raw(0), mode, |b, after_gap| {
         if after_gap {
             resumed.push(batches.len());
         }
@@ -596,14 +599,14 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     row("zero past the end", log(seg), whole(), Some(whole()));
 
     let (mut seg, s) = image(&[3, 9]);
-    let second = s[1].0 as usize + BLOCK;
+    let second = s[1].get() as usize + BLOCK;
     seg[second..second + BLOCK].fill(0);
     let first = || ended(vec![(s[0], 3)], s[1], Vec::new());
     row("a batch missing a block", log(seg), first(), Some(first()));
 
     let (mut seg, s) = image(&[3, 9]);
     seg[second + 50] ^= 4;
-    let damaged = vec![found(Lsn(s[1].0 + BLOCK as u64), Damaged)];
+    let damaged = vec![found(Lsn::from_raw(s[1].get() + BLOCK as u64), Damaged)];
     row(
         "a torn block",
         log(seg),
@@ -613,14 +616,14 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
 
     let (mut seg, s) = image(&[3]);
     let elsewhere = frame(
-        Lsn(s[1].0 + BLOCK as u64),
+        Lsn::from_raw(s[1].get() + BLOCK as u64),
         2,
         1,
         &[0; 16],
         &records(1),
         BLOCK,
     );
-    let at = s[1].0 as usize;
+    let at = s[1].get() as usize;
     seg[at..at + BLOCK].copy_from_slice(&elsewhere);
     let damaged = vec![found(s[1], Damaged)];
     let lost = found(s[1], Gap);
@@ -636,7 +639,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     );
 
     let (mut seg, s) = image(&[3, 9, 2]);
-    seg[s[1].0 as usize + 40] ^= 1;
+    seg[s[1].get() as usize + 40] ^= 1;
     let gap = found(s[1], Gap);
     let stopped = Scanned {
         fatal: Some(gap),
@@ -651,11 +654,11 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     row("a batch after a bad one", log(seg), stopped, Some(resumed));
 
     let (mut seg, s) = image(&[2]);
-    let at = s[1].0 as usize;
+    let at = s[1].get() as usize;
     let discarded = frame(s[1], 2, 1, &[0; 16], &records(9), BLOCK);
     let rewritten = frame(s[1], 2, 1, &[0; 16], &records(1), BLOCK);
     let newer = frame(
-        Lsn(s[1].0 + BLOCK as u64),
+        Lsn::from_raw(s[1].get() + BLOCK as u64),
         3,
         1,
         &[0; 16],
@@ -665,11 +668,15 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     seg[at..at + discarded.len()].copy_from_slice(&discarded);
     seg[at..at + rewritten.len()].copy_from_slice(&rewritten);
     seg[at + BLOCK..at + BLOCK + newer.len()].copy_from_slice(&newer);
-    let end = Lsn(s[1].0 + 2 * BLOCK as u64);
+    let end = Lsn::from_raw(s[1].get() + 2 * BLOCK as u64);
     let stale: Vec<LogFinding> = (2..discarded.len() / BLOCK)
-        .map(|i| found(Lsn(s[1].0 + (i * BLOCK) as u64), Stale))
+        .map(|i| found(Lsn::from_raw(s[1].get() + (i * BLOCK) as u64), Stale))
         .collect();
-    let accepted = vec![(s[0], 2), (s[1], 1), (Lsn(s[1].0 + BLOCK as u64), 1)];
+    let accepted = vec![
+        (s[0], 2),
+        (s[1], 1),
+        (Lsn::from_raw(s[1].get() + BLOCK as u64), 1),
+    ];
     let rewrite = || ended(accepted.clone(), end, stale.clone());
     row(
         "blocks of an older batch",
@@ -680,7 +687,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
 
     let (mut seg, s) = image(&[2, 2]);
     let skipped = frame(s[1], 7, 1, &[0; 16], &records(2), BLOCK);
-    let at = s[1].0 as usize;
+    let at = s[1].get() as usize;
     seg[at..at + skipped.len()].copy_from_slice(&skipped);
     let gap = found(s[1], Gap);
     let stopped = Scanned {
@@ -692,7 +699,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     let (seg, s) = image(&[2]);
     let segments = BTreeMap::from([(0, Some(seg)), (SEGMENT, None)]);
     let img = LogImage::in_memory(BLOCK, SEGMENT, 4096, segments);
-    let unreadable = found(Lsn(SEGMENT), Unreadable);
+    let unreadable = found(Lsn::from_raw(SEGMENT), Unreadable);
     let stopped = Scanned {
         fatal: Some(unreadable),
         ..ended(vec![(s[0], 2)], s[1], vec![unreadable])
@@ -707,7 +714,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
 fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch() {
     let block = 512;
     let segment = 2 * block as u64;
-    let long = frame(Lsn(0), 1, 1, &[0; 16], &vec![7; block * 2], block);
+    let long = frame(Lsn::from_raw(0), 1, 1, &[0; 16], &vec![7; block * 2], block);
     let blocks = long.len() / block;
     assert_eq!(3, blocks);
     let mut held = vec![0; segment as usize];
@@ -718,8 +725,11 @@ fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch()
         4096,
         BTreeMap::from([(segment, Some(held))]),
     );
-    assert_eq!(Some(Lsn(segment + block as u64)), img.first_batch());
-    let whole = frame(Lsn(segment), 1, 1, &[0; 16], &[7; 8], block);
+    assert_eq!(
+        Some(Lsn::from_raw(segment + block as u64)),
+        img.first_batch()
+    );
+    let whole = frame(Lsn::from_raw(segment), 1, 1, &[0; 16], &[7; 8], block);
     let mut held = vec![0; segment as usize];
     held[..block].copy_from_slice(&whole);
     let mut img = LogImage::in_memory(
@@ -728,7 +738,7 @@ fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch()
         4096,
         BTreeMap::from([(segment, Some(held))]),
     );
-    assert_eq!(Some(Lsn(segment)), img.first_batch());
+    assert_eq!(Some(Lsn::from_raw(segment)), img.first_batch());
 }
 
 /// The segments of a log by their first LSN, `None` for one the device cannot read.
@@ -750,7 +760,7 @@ fn committed_segments() -> Segments {
             }
             .encode(&mut data);
             b.copy_from_slice(&frame(
-                Lsn(n * BLOCK as u64),
+                Lsn::from_raw(n * BLOCK as u64),
                 n + 1,
                 1,
                 &[0; 16],
@@ -764,7 +774,7 @@ fn committed_segments() -> Segments {
 }
 
 fn block_at(n: u64) -> Lsn {
-    Lsn(n * BLOCK as u64)
+    Lsn::from_raw(n * BLOCK as u64)
 }
 
 /// Space: a whole log, logs lacking their first segment, a middle segment unreadable or missing,
@@ -781,7 +791,7 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
     let mut unreadable = committed_segments();
     unreadable.insert(SEGMENT, None);
     let mut undecoded = committed_segments();
-    let at = (block_at(20).0 - SEGMENT) as usize;
+    let at = (block_at(20).get() - SEGMENT) as usize;
     let bad = frame(block_at(20), 21, 1, &[0; 16], &[0xff; 8], BLOCK);
     undecoded.get_mut(&SEGMENT).unwrap().as_mut().unwrap()[at..at + BLOCK].copy_from_slice(&bad);
     let mut straddled = without(0);
@@ -793,7 +803,7 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
         (
             "whole",
             whole(),
-            Lsn(block_at(20).0 + 5),
+            Lsn::from_raw(block_at(20).get() + 5),
             48,
             Ok((20..48).collect()),
         ),
@@ -849,7 +859,7 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
         (
             "straddling",
             straddled,
-            Lsn(block_at(16).0 + 50),
+            Lsn::from_raw(block_at(16).get() + 50),
             48,
             Ok((17..48).collect()),
         ),
@@ -867,14 +877,14 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
 fn a_chain_break_after_a_replayed_change_refuses_the_page() {
     let (bed, pager, p, updated) = changed_page("chain-break");
     pager.flush_log();
-    pager.log().append(&change(p, Lsn(1)));
+    pager.log().append(&change(p, Lsn::from_raw(1)));
     pager.flush_log();
     drop(pager);
     let (pager, opening) = Pager::open(bed.rt(), &bed.options).expect("open");
     let recovery = opening.recovery().cloned().expect("the open recovered");
     let damage = Damage::Stale {
         expected: updated,
-        found: Lsn(1),
+        found: Lsn::from_raw(1),
     };
     assert_eq!(vec![(p, damage)], recovery.damaged);
     pager.close();
@@ -883,14 +893,14 @@ fn a_chain_break_after_a_replayed_change_refuses_the_page() {
 #[test]
 fn verify_reports_a_chain_break_of_a_page_freed_since() {
     let (_bed, pager, p, updated) = changed_page("freed-break");
-    pager.log().append(&change(p, Lsn(1)));
+    pager.log().append(&change(p, Lsn::from_raw(1)));
     pager.free(p).expect("free");
     pager.flush_log();
     let broken = super::Finding::Page {
         pid: p,
         damage: Damage::Stale {
             expected: updated,
-            found: Lsn(1),
+            found: Lsn::from_raw(1),
         },
     };
     let of_p = |f: &super::Finding| matches!(f, super::Finding::Page { pid, .. } if *pid == p);
@@ -969,15 +979,22 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
     let block = TAIL_BLOCK as u64;
     let mut seg = vec![0; len];
     for i in 0..batches {
-        let b = frame(Lsn(i * block), i + 1, 1, &[0; 16], &records(1), TAIL_BLOCK);
+        let b = frame(
+            Lsn::from_raw(i * block),
+            i + 1,
+            1,
+            &[0; 16],
+            &records(1),
+            TAIL_BLOCK,
+        );
         seg[(i * block) as usize..][..TAIL_BLOCK].copy_from_slice(&b);
     }
-    let lsn = Lsn(at * block);
+    let lsn = Lsn::from_raw(at * block);
     let mut b = match planted {
         Planted::Torn | Planted::Stale => frame(lsn, 1, 1, &[0; 16], &records(1), TAIL_BLOCK),
         Planted::Foreign => frame(lsn, batches + 1, 1, &[7; 16], &records(1), TAIL_BLOCK),
         Planted::Misplaced => frame(
-            Lsn(lsn.0 + block),
+            Lsn::from_raw(lsn.get() + block),
             batches + 1,
             1,
             &[0; 16],
@@ -998,21 +1015,25 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
 /// misplaced one stops recovery at a gap at the end of the log and is damage to verify.
 fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned {
     let block = TAIL_BLOCK as u64;
-    let lsn = Lsn(at * block);
+    let lsn = Lsn::from_raw(at * block);
     let finding = match (planted, mode) {
         (Planted::Torn, Mode::Recovery) => None,
         (Planted::Torn | Planted::Misplaced, Mode::Verify) => Some(found(lsn, LogProblem::Damaged)),
         (Planted::Stale, _) => Some(found(lsn, LogProblem::Stale)),
         (Planted::Foreign, _) => Some(found(lsn, LogProblem::Foreign)),
-        (Planted::Misplaced, Mode::Recovery) => Some(found(Lsn(batches * block), LogProblem::Gap)),
+        (Planted::Misplaced, Mode::Recovery) => {
+            Some(found(Lsn::from_raw(batches * block), LogProblem::Gap))
+        }
     };
     let fatal = finding.filter(|f| {
         mode == Mode::Recovery && matches!(f.problem, LogProblem::Foreign | LogProblem::Gap)
     });
     Scanned {
-        batches: (0..batches).map(|i| (Lsn(i * block), 1)).collect(),
+        batches: (0..batches)
+            .map(|i| (Lsn::from_raw(i * block), 1))
+            .collect(),
         resumed: Vec::new(),
-        end: Lsn(batches * block),
+        end: Lsn::from_raw(batches * block),
         fatal,
         findings: finding.into_iter().collect(),
     }
@@ -1021,7 +1042,7 @@ fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned
 /// Returns what a scan of `img` from its start in `mode` finds.
 fn tail_scanned<S: super::block::LogSource>(img: &mut LogImage<S>, mode: Mode) -> Scanned {
     let mut batches = Vec::new();
-    let s = scan(img, Lsn(0), mode, |b, _| {
+    let s = scan(img, Lsn::from_raw(0), mode, |b, _| {
         batches.push((b.start(), b.records(TAIL_BLOCK).map(Result::unwrap).count()));
     });
     Scanned {
@@ -1123,7 +1144,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                 ));
             }
             let mut segments = Segments::new("log".into(), (TAIL_BLOCK, segment), [0; 16], 4096);
-            segments.clear_tail(&mut drv, &mut image(), Lsn(batches * block));
+            segments.clear_tail(&mut drv, &mut image(), Lsn::from_raw(batches * block));
             segments.close(&mut drv);
             let after = drv
                 .read(file, 0, segment as usize)
@@ -1164,13 +1185,13 @@ fn verify_judges_the_batches_after_one_that_does_not_decode_and_no_chain_across_
     pager.flush_log();
     let after = pager.log().append(&change(p, undecoded));
     pager.flush_log();
-    pager.log().append(&change(p, Lsn(1)));
+    pager.log().append(&change(p, Lsn::from_raw(1)));
     pager.flush_log();
     let broken = super::Finding::Page {
         pid: p,
         damage: Damage::Stale {
             expected: after,
-            found: Lsn(1),
+            found: Lsn::from_raw(1),
         },
     };
     let malformed = super::Finding::Log(LogFinding {

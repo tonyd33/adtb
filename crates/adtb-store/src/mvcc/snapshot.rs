@@ -41,7 +41,7 @@ impl Snapshot {
         [self.xmin, self.xmax]
             .iter()
             .chain(&self.in_progress)
-            .flat_map(|x| x.0.to_le_bytes())
+            .flat_map(|x| x.get().to_le_bytes())
             .collect()
     }
 
@@ -54,7 +54,7 @@ impl Snapshot {
             .as_chunks::<8>()
             .0
             .iter()
-            .map(|c| Xid(u64::from_le_bytes(*c)))
+            .map(|c| Xid::from_le_bytes(*c))
             .collect();
         let (xmin, xmax, in_progress) = (ids[0], ids[1], ids[2..].to_vec());
         let valid = xmin <= xmax

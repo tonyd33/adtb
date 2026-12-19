@@ -71,7 +71,7 @@ impl Expected {
             folded: Vec::new(),
             logged: HashMap::new(),
             proven: true,
-            covered: Some(Lsn(0)),
+            covered: Some(Lsn::MIN),
             complete: true,
         }
     }
@@ -80,17 +80,17 @@ impl Expected {
         if let Some(&logged) = self.logged.get(&pid) {
             return Some(logged);
         }
-        let folded = self.folded.get(pid.0 as usize).copied();
-        folded.filter(|&l| l > Lsn(0)).map(Expect::AtLeast)
+        let folded = self.folded.get(pid.get() as usize).copied();
+        folded.filter(|&l| l > Lsn::MIN).map(Expect::AtLeast)
     }
 
     fn end(&self) -> u64 {
         let folded = self
             .folded
             .iter()
-            .rposition(|&l| l > Lsn(0))
+            .rposition(|&l| l > Lsn::MIN)
             .map_or(0, |i| i + 1);
-        let logged = self.logged.keys().map(|p| p.0 + 1).max().unwrap_or(0);
+        let logged = self.logged.keys().map(|p| p.get() + 1).max().unwrap_or(0);
         (folded as u64).max(logged)
     }
 
@@ -101,9 +101,9 @@ impl Expected {
         let mut latest = None;
         for (&pid, &lsn) in last {
             latest = latest.max(Some(lsn));
-            let at = pid.0 as usize;
+            let at = pid.get() as usize;
             if self.folded.len() <= at {
-                self.folded.resize(at + 1, Lsn(0));
+                self.folded.resize(at + 1, Lsn::MIN);
             }
             self.folded[at] = self.folded[at].max(lsn);
             if self
@@ -115,7 +115,7 @@ impl Expected {
             }
         }
         if let (Some(covered), Some(latest)) = (&mut self.covered, latest) {
-            *covered = (*covered).max(Lsn(latest.0 + 1));
+            *covered = (*covered).max(latest.next());
         }
     }
 
@@ -123,7 +123,7 @@ impl Expected {
     fn raise(&mut self, pid: Pid, expect: Expect) {
         if self
             .folded
-            .get(pid.0 as usize)
+            .get(pid.get() as usize)
             .is_none_or(|&f| f < expect.lsn())
         {
             self.logged.insert(pid, expect);
@@ -137,7 +137,7 @@ impl Expected {
         if let Some(behind) = expect.and_then(|x| behind(found, x.lsn())) {
             return behind;
         }
-        if found == Lsn(0) {
+        if found == Lsn::MIN {
             return Judged::Sound;
         }
         let last = match expect {
@@ -509,7 +509,7 @@ pub(super) struct Evidence {
     recovered: Lsn,
     /// Whether a detection logs its record. Off until the open's recovery ends.
     logging: bool,
-    /// The list page the file header names, `Pid(0)` while the file has none.
+    /// The list page the file header names, `Pid::NONE` while the file has none.
     named: Pid,
     /// The list page, while a checkpoint may write it.
     list: Option<Pid>,
@@ -555,7 +555,7 @@ impl Evidence {
             gate: Gate::Recovering,
             unarmed: None,
             armed_log: None,
-            recovered: Lsn(0),
+            recovered: Lsn::MIN,
             logging: false,
             named,
             list: None,
@@ -901,7 +901,7 @@ impl Evidence {
     /// later LSN of a page when it is no longer later.
     pub(super) fn absorb_folded(&mut self, last: &BTreeMap<Pid, Lsn>, end: u64) {
         if let Gate::Armed(e) = &mut self.gate {
-            e.absorb(last.range(..Pid(end)));
+            e.absorb(last.range(..Pid::from_raw(end)));
         }
     }
 
@@ -1121,7 +1121,7 @@ impl Evidence {
     pub(super) fn end(&self) -> u64 {
         let mut pages = self.pages.iter().rev();
         let last = pages.find(|(_, p)| p.refusal.is_some() || p.damage().is_some());
-        last.map_or(0, |(pid, _)| pid.0 + 1)
+        last.map_or(0, |(pid, _)| pid.get() + 1)
     }
 
     /// Returns each page whose damage is not mapped this open, whether a full list is not, and
@@ -1160,7 +1160,7 @@ impl Evidence {
             .collect()
     }
 
-    /// Returns the list page the file header names, `Pid(0)` while the file has none.
+    /// Returns the list page the file header names, `Pid::NONE` while the file has none.
     pub(super) fn list_page(&self) -> Pid {
         self.named
     }

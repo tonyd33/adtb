@@ -41,7 +41,7 @@ pub struct Past {
 
 fn commit_key(x: Xid) -> Vec<u8> {
     let mut k = vec![COMMIT];
-    k.extend(x.0.to_be_bytes());
+    k.extend(x.get().to_be_bytes());
     k
 }
 
@@ -128,7 +128,7 @@ impl Past {
         commit: Commit,
     ) -> Result<(), btree::Error> {
         let mut e = vec![POSITION];
-        e.extend(commit.xid.0.to_be_bytes());
+        e.extend(commit.xid.get().to_be_bytes());
         e.extend(commit.time.to_be_bytes());
         e.extend(commit.at.epoch.to_be_bytes());
         e.extend(commit.at.lsn.get().to_be_bytes());
@@ -141,7 +141,7 @@ impl Past {
         let mut cursor = self.tree.prefix(&[POSITION]);
         while let Some(e) = cursor.next(pager)? {
             let malformed = btree::Error::Rot(btree::Rot::Malformed(self.tree.root()));
-            let xid = Xid(word(&e, 1).ok_or(malformed)?);
+            let xid = Xid::from_raw(word(&e, 1).ok_or(malformed)?);
             let time = word(&e, 9).ok_or(malformed)?;
             let epoch = word(&e, 17).ok_or(malformed)?;
             let lsn = Lsn::from_raw(word(&e, 25).ok_or(malformed)?);

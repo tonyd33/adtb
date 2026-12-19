@@ -164,7 +164,7 @@ impl<R: Runtime> Pager<R> {
         }
         self.refuse_cut_pages(pages);
         let marks = self.quarantine_page();
-        if marks == Pid(0) {
+        if marks == Pid::NONE {
             let (new, marks) = self.reserve_marks()?;
             self.format_marks(new, marks)?;
         } else {

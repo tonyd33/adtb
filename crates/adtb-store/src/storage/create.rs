@@ -502,7 +502,7 @@ fn carries<R: Runtime>(
         .map_err(Failed::cause);
     drv.close(file);
     let block = block.map_err(OpenError::Io)?;
-    Ok(matches!(read_block(Lsn(0), &block), BlockState::Valid(h, _) if h.file_id == *id))
+    Ok(matches!(read_block(Lsn::MIN, &block), BlockState::Valid(h, _) if h.file_id == *id))
 }
 
 fn rename<R: Runtime>(

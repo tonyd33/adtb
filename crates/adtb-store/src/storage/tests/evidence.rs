@@ -10,14 +10,14 @@ use crate::storage::pager::{appending_for_test, wrote_for_test};
 use crate::storage::quarantine::Quarantine;
 use crate::storage::{Lsn, Pid};
 
-const P: Pid = Pid(9);
+const P: Pid = Pid::from_raw(9);
 const STALE: Damage = Damage::Stale {
-    expected: Lsn(40),
-    found: Lsn(20),
+    expected: Lsn::from_raw(40),
+    found: Lsn::from_raw(20),
 };
 const SETTLED: Damage = Damage::Settled {
-    expected: Lsn(40),
-    found: Lsn(20),
+    expected: Lsn::from_raw(40),
+    found: Lsn::from_raw(20),
 };
 
 fn log() -> Log {
@@ -26,7 +26,7 @@ fn log() -> Log {
 
 /// Returns evidence past recovery, recording and logging.
 fn recording(log: &mut Log) -> Evidence {
-    let mut e = Evidence::new(Pid(0));
+    let mut e = Evidence::new(Pid::from_raw(0));
     e.start_recording(&appending_for_test(), log, false);
     e
 }
@@ -37,7 +37,7 @@ fn refuse(e: &mut Evidence, log: &mut Log, pid: Pid, damage: Damage) -> Option<L
 }
 
 fn logged(e: &mut Evidence, pid: Pid, met: Met) {
-    e.logged_page(&appending_for_test(), pid, Lsn(100), Some(met));
+    e.logged_page(&appending_for_test(), pid, Lsn::from_raw(100), Some(met));
 }
 
 fn folded(e: &mut Evidence) -> Option<Damage> {
@@ -75,7 +75,7 @@ fn map(e: &mut Evidence, (pending, _, at): Begun) {
 #[test]
 fn a_refusal_is_recorded_by_the_step_that_refuses() {
     let mut log = log();
-    let mut e = Evidence::new(Pid(0));
+    let mut e = Evidence::new(Pid::from_raw(0));
     assert_eq!(None, refuse(&mut e, &mut log, P, Damage::Checksum));
     assert_eq!(
         (Some(Damage::Checksum), None),
@@ -84,7 +84,7 @@ fn a_refusal_is_recorded_by_the_step_that_refuses() {
     );
     e.start_recording(&appending_for_test(), &mut log, false);
     assert_eq!(Some(Damage::Checksum), e.damage(P), "the end of recovery");
-    let q = Pid(10);
+    let q = Pid::from_raw(10);
     let end = refuse(&mut e, &mut log, q, STALE);
     assert_eq!(Some(log.next_lsn()), end);
     assert_eq!((Some(STALE), Some(STALE)), (e.refusal(q), e.damage(q)));
@@ -191,34 +191,34 @@ fn a_write_out_that_exposes_a_record_a_hold_covered_leaves_it_unmapped_until_it_
     );
 }
 
-const END: Lsn = Lsn(100);
+const END: Lsn = Lsn::from_raw(100);
 
 /// Returns evidence whose page `P` must reach LSN 50 when read in.
 fn expecting() -> Evidence {
-    let mut e = Evidence::new(Pid(0));
+    let mut e = Evidence::new(Pid::from_raw(0));
     e.arm_created();
-    e.logged_page(&appending_for_test(), P, Lsn(50), None);
+    e.logged_page(&appending_for_test(), P, Lsn::from_raw(50), None);
     e
 }
 
 fn behind(expected: u64, found: u64) -> Judged {
     Judged::Behind(Damage::Stale {
-        expected: Lsn(expected),
-        found: Lsn(found),
+        expected: Lsn::from_raw(expected),
+        found: Lsn::from_raw(found),
     })
 }
 
 fn stale(found: u64) -> Judged {
     Judged::Stale(Damage::Stale {
         expected: END,
-        found: Lsn(found),
+        found: Lsn::from_raw(found),
     })
 }
 
 fn unlogged(at: u64, found: u64) -> Judged {
     Judged::Unlogged(Damage::Stale {
-        expected: Lsn(at),
-        found: Lsn(found),
+        expected: Lsn::from_raw(at),
+        found: Lsn::from_raw(found),
     })
 }
 
@@ -226,18 +226,30 @@ fn unlogged(at: u64, found: u64) -> Judged {
 /// 40 in a log retained with no gap from before 80, the end recovery kept, and from its start
 /// when `complete`.
 fn armed_file(complete: bool) -> Evidence {
-    let mut e = Evidence::new(Pid(0));
-    let mut folded = vec![Lsn(0); 11];
-    folded[10] = Lsn(40);
-    e.arm_for_test(folded, &[(P, Lsn(50))], None, Some(Lsn(80)), complete);
+    let mut e = Evidence::new(Pid::from_raw(0));
+    let mut folded = vec![Lsn::from_raw(0); 11];
+    folded[10] = Lsn::from_raw(40);
+    e.arm_for_test(
+        folded,
+        &[(P, Lsn::from_raw(50))],
+        None,
+        Some(Lsn::from_raw(80)),
+        complete,
+    );
     e
 }
 
 /// Returns evidence of a file whose retained log has its last gap at `gap` and page `P`'s last
 /// record at 50.
 fn gapped(gap: u64) -> Evidence {
-    let mut e = Evidence::new(Pid(0));
-    e.arm_for_test(Vec::new(), &[(P, Lsn(50))], Some(Lsn(gap)), None, false);
+    let mut e = Evidence::new(Pid::from_raw(0));
+    e.arm_for_test(
+        Vec::new(),
+        &[(P, Lsn::from_raw(50))],
+        Some(Lsn::from_raw(gap)),
+        None,
+        false,
+    );
     e
 }
 
@@ -255,12 +267,12 @@ type Row = ((Lsn, Verdict), [Judged; JUDGES]);
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach() {
     use Judged::{Corrupt, Orphan, Sound};
-    let valid = |lsn| (Lsn(lsn), Verdict::Valid);
+    let valid = |lsn| (Lsn::from_raw(lsn), Verdict::Valid);
     let (b, u, s) = (behind, unlogged, Sound);
     let rows: [Row; 8] = [
-        ((Lsn(50), Verdict::Corrupt), [Corrupt; JUDGES]),
+        ((Lsn::from_raw(50), Verdict::Corrupt), [Corrupt; JUDGES]),
         (
-            (Lsn(0), Verdict::Blank),
+            (Lsn::from_raw(0), Verdict::Blank),
             [
                 b(50, 0),
                 s,
@@ -333,18 +345,18 @@ fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach(
     let live = expecting();
     let mut freed = expecting();
     freed.free(&appending_for_test(), &mut log(), P, false);
-    let recovering = Evidence::new(Pid(0));
+    let recovering = Evidence::new(Pid::from_raw(0));
     let (recycled, complete) = (armed_file(false), armed_file(true));
     let (before_gap, after_gap) = (gapped(60), gapped(40));
     let judges: [(&Evidence, Pid, Against); JUDGES] = [
         (&live, P, Against::Read(None)),
-        (&live, Pid(10), Against::Read(None)),
+        (&live, Pid::from_raw(10), Against::Read(None)),
         (&freed, P, Against::Read(None)),
         (&recovering, P, Against::Read(None)),
-        (&live, P, Against::Read(Some(Lsn(60)))),
+        (&live, P, Against::Read(Some(Lsn::from_raw(60)))),
         (&recycled, P, Against::Read(None)),
-        (&recycled, Pid(10), Against::Read(None)),
-        (&complete, Pid(11), Against::Read(None)),
+        (&recycled, Pid::from_raw(10), Against::Read(None)),
+        (&complete, Pid::from_raw(11), Against::Read(None)),
         (&before_gap, P, Against::Verify),
         (&before_gap, P, Against::Read(None)),
         (&after_gap, P, Against::Verify),
@@ -358,7 +370,12 @@ fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach(
         }
     }
     assert_eq!(rows.len() * JUDGES, cells);
-    let blank = recovering.judge(P, (Lsn(0), Verdict::Blank), Against::Read(None), Lsn(0));
+    let blank = recovering.judge(
+        P,
+        (Lsn::from_raw(0), Verdict::Blank),
+        Against::Read(None),
+        Lsn::from_raw(0),
+    );
     assert_eq!(Sound, blank, "LSN 0 is never past the log");
 }
 
@@ -366,8 +383,18 @@ fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach(
 fn a_freed_pages_next_incarnation_is_judged_by_its_own_expected_lsn() {
     let mut e = expecting();
     e.free(&appending_for_test(), &mut log(), P, false);
-    e.logged_page(&appending_for_test(), P, Lsn(60), Some(Met::Start));
-    let found = e.judge(P, (Lsn(55), Verdict::Valid), Against::Read(None), END);
+    e.logged_page(
+        &appending_for_test(),
+        P,
+        Lsn::from_raw(60),
+        Some(Met::Start),
+    );
+    let found = e.judge(
+        P,
+        (Lsn::from_raw(55), Verdict::Valid),
+        Against::Read(None),
+        END,
+    );
     assert_eq!(behind(60, 55), found);
 }
 
@@ -462,7 +489,7 @@ fn only_a_change_of_damage_incarnation_or_retirement_supersedes_a_record() {
 fn a_fold_holds_the_redo_bound_until_its_change_of_the_list_is_logged() {
     let mut log = log();
     let mut e = recording(&mut log);
-    let list = Pid(2);
+    let list = Pid::from_raw(2);
     e.create_list(list);
     let at = log.next_lsn();
     refuse(&mut e, &mut log, P, Damage::Checksum);

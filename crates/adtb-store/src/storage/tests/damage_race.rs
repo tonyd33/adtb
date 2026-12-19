@@ -57,7 +57,7 @@ fn written() -> Written {
             .update(&[pid], |p| p[0][HEADER_LEN] = WRITTEN)
             .unwrap();
         let pad = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
-        while Probe::of(&pager).appended().0 < 2 * SEGMENT + SEGMENT / 2 {
+        while Probe::of(&pager).appended().get() < 2 * SEGMENT + SEGMENT / 2 {
             pager
                 .update(&[pad], |p| {
                     p[0][HEADER_LEN..].iter_mut().for_each(|b| *b ^= 1);

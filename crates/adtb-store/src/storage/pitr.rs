@@ -73,7 +73,7 @@ pub(super) fn extend<R: Runtime>(
         }
     }
     let segment = m.header.segment_size;
-    let end = m.end.lsn.0;
+    let end = m.end.lsn.get();
     let mut base = end - end % segment;
     let mut copied = 0;
     while let Some((path, hash)) = held.get(&base) {
@@ -180,7 +180,7 @@ pub(super) fn cut<R: Runtime>(
 
 fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cut> {
     let (end, block) = (m.end.lsn, img.block());
-    let first = Lsn(m.start.lsn.0 - m.start.lsn.0 % block as u64);
+    let first = m.start.lsn.minus(m.start.lsn.get() % block as u64);
     if img.slot(first) == Slot::Unreadable {
         return Err(read_failed(first));
     }
@@ -251,7 +251,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         .cut_after(lsn, block, &img.file_id())
         .ok_or_else(damaged)?;
     Ok(Cut {
-        end: Lsn(start.0 + blocks.len() as u64),
+        end: start.plus(blocks.len() as u64),
         batch: Some((start, blocks)),
     })
 }
@@ -272,7 +272,7 @@ fn write_log<R: Runtime>(
 ) -> Io<()> {
     let mut at = 0;
     while at < blocks.len() {
-        let lsn = start.0 + at as u64;
+        let lsn = start.get() + at as u64;
         let base = lsn - lsn % segment;
         let n = ((base + segment - lsn) as usize).min(blocks.len() - at);
         let path = inside(log_dir, &segment_name(base));
@@ -289,20 +289,20 @@ fn write_log<R: Runtime>(
 /// Zero the log in `log_dir` from `end` to the end of its segment, and remove every segment
 /// from `end` on.
 fn clear_after<R: Runtime>(fs: &mut Fs<R>, log_dir: &str, segment: u64, end: Lsn) -> Io<()> {
-    let base = end.0 - end.0 % segment;
+    let base = end.get() - end.get() % segment;
     for path in fs.list(log_dir)? {
-        if parse_segment(&path).is_some_and(|b| b >= end.0) {
+        if parse_segment(&path).is_some_and(|b| b >= end.get()) {
             fs.remove(&path)?;
         }
     }
-    if base == end.0 {
+    if base == end.get() {
         return Ok(());
     }
     let path = inside(log_dir, &segment_name(base));
     let (file, _) = fs.open(&path, false)?;
     fs.closing(&path, file, |fs| {
         let zeros = vec![0; IO_CHUNK as usize];
-        let mut at = end.0 - base;
+        let mut at = end.get() - base;
         while at < segment {
             let n = IO_CHUNK.min(segment - at).min(IO_CHUNK - at % IO_CHUNK);
             fs.write(&path, file, at, &zeros[..n as usize])?;

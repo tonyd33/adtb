@@ -322,8 +322,8 @@ impl<R: Runtime> Pager<R> {
         let mut log = self.read_log(live);
         let mut findings = std::mem::take(&mut log.findings);
         let mut unread: Vec<Unread> = log.unread.clone().map(Unread::Log).into_iter().collect();
-        for n in Pid::FIRST_DATA.0..self.pages_within() {
-            match self.check_page(Pid(n), &log) {
+        for n in Pid::FIRST_DATA.get()..self.pages_within() {
+            match self.check_page(Pid::from_raw(n), &log) {
                 Ok(found) => findings.extend(found),
                 Err(e) => unread.push(Unread::Page(e)),
             }

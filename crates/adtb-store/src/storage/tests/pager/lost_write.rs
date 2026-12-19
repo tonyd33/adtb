@@ -12,7 +12,7 @@ fn misdirected_to(trace: &str) -> Pid {
     let (_, _, at) = traced(trace, "fault misdirect")
         .find(|(path, ..)| path.ends_with(NAME))
         .expect("no write to the data file was misdirected");
-    Pid(at / PAGE as u64)
+    Pid::from_raw(at / PAGE as u64)
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn a_log_batch_lost_or_written_elsewhere_refuses_the_reopen_at_its_gap() {
         setup(&mut sim, &client, layout);
         let pages = client.world.lock().unwrap().pages.clone();
         let (mut earlier, mut starts) = (Vec::new(), Vec::new());
-        let mut after = Lsn(0);
+        let mut after = Lsn::from_raw(0);
         let outcome = sim.run(|rt| {
             let (p, _) = Pager::open(rt.clone(), &options(layout)).unwrap();
             let change = |pid| {
@@ -147,7 +147,7 @@ fn a_log_batch_lost_or_written_elsewhere_refuses_the_reopen_at_its_gap() {
         let cut = starts.pop().unwrap();
         let from = starts[0];
         let landed = traced(&sim.trace(), "fault misdirect")
-            .find_map(|(path, _, to)| log_range(path, to, after.0 - cut.0, layout));
+            .find_map(|(path, _, to)| log_range(path, to, after.get() - cut.get(), layout));
         let batches: Vec<Lsn> = earlier.iter().chain(&starts).copied().collect();
         let over = landed
             .clone()
@@ -165,7 +165,7 @@ fn a_log_batch_lost_or_written_elsewhere_refuses_the_reopen_at_its_gap() {
                 None if l.start >= cut => "past the log's end",
                 None => "below the batch recovery reads from",
             };
-            let aligned = l.start.0.is_multiple_of(u64::from(layout.log_block));
+            let aligned = l.start.get().is_multiple_of(u64::from(layout.log_block));
             *reached.entry((class, aligned)).or_default() += 1;
         }
         let refused = LogFinding {
@@ -214,7 +214,7 @@ pub(super) fn traced<'a>(
 pub(super) fn log_range(path: &str, offset: u64, len: u64, layout: Layout) -> Option<Range<Lsn>> {
     let log = format!("{}/", options(layout).log_dir());
     let start = parse_segment(path.strip_prefix(&log)?)? + offset;
-    Some(Lsn(start)..Lsn(start + len))
+    Some(Lsn::from_raw(start)..Lsn::from_raw(start + len))
 }
 
 /// Returns the file header of the database of `layout` and its log as the files hold it, read
@@ -255,13 +255,13 @@ pub(super) fn lost_batches<R: Runtime>(
     };
     let block = img.block() as u64;
     let mut spans = Vec::new();
-    for at in img.blocks_from(Lsn(0)).collect::<Vec<_>>() {
+    for at in img.blocks_from(Lsn::from_raw(0)).collect::<Vec<_>>() {
         if let Slot::Bytes(b) = img.slot(at)
             && let BlockState::Valid(h, _) = read_block(at, &b)
             && h.file_id == header.file_id
         {
-            let start = at.0 - u64::from(h.index) * block;
-            spans.push(Lsn(start)..Lsn(start + u64::from(h.count) * block));
+            let start = at.get() - u64::from(h.index) * block;
+            spans.push(Lsn::from_raw(start)..Lsn::from_raw(start + u64::from(h.count) * block));
         }
     }
     lost.iter()
@@ -324,7 +324,7 @@ fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
         let client = Client::new();
         setup(&mut sim, &client, PLAIN);
         let pages = client.world.lock().unwrap().pages.clone();
-        let (mut starts, mut cut) = (Vec::new(), Lsn(0));
+        let (mut starts, mut cut) = (Vec::new(), Lsn::from_raw(0));
         let log = format!("{}/", options(PLAIN).log_dir());
         let outcome = sim.run(|rt| {
             let (p, _) = Pager::open(rt.clone(), &options(PLAIN)).unwrap();
@@ -435,7 +435,7 @@ fn threads_lose_a_commit_only_to_a_lost_write_of_the_rest_of_its_batch() {
             let number = |name| write.split_once(name).unwrap().1.split([',', ' ']).next();
             let offset: u64 = number("offset: ").unwrap().parse().unwrap();
             let len: u64 = number("len: ").unwrap().parse().unwrap();
-            let lost = [Lsn(lost_in + offset)..Lsn(lost_in + offset + len)];
+            let lost = [Lsn::from_raw(lost_in + offset)..Lsn::from_raw(lost_in + offset + len)];
             assert_eq!(
                 Outcome::Finished,
                 sim.run(|rt| report = inspect(rt, &pages, layout, &lost)),
@@ -449,7 +449,7 @@ fn threads_lose_a_commit_only_to_a_lost_write_of_the_rest_of_its_batch() {
                 .filter(|v| !report.allows(v))
                 .collect();
             assert_eq!(Vec::<Violation>::new(), violations, "{case}: {report:?}");
-            let other_side = |x: &u64| (world.logged[x].0 >= boundary) == lose_first;
+            let other_side = |x: &u64| (world.logged[x].get() >= boundary) == lose_first;
             reached += usize::from(report.end.is_some() && report.lost.iter().any(other_side));
         }
         reached < 3

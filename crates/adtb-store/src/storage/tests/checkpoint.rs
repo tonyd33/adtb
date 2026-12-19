@@ -109,7 +109,7 @@ fn load(
     bytes: u64,
     base: u64,
 ) -> Load {
-    let start = Probe::of(pager).appended().0;
+    let start = Probe::of(pager).appended().get();
     let mut out = Load::default();
     let mut n = 0;
     let acked = |out: &mut Load, pid, value| {
@@ -122,7 +122,7 @@ fn load(
             appended: Probe::of(pager).appended(),
         });
     };
-    while Probe::of(pager).appended().0 < start + bytes {
+    while Probe::of(pager).appended().get() < start + bytes {
         n += 1;
         acked(
             &mut out,
@@ -161,7 +161,7 @@ fn log_end_by(acked: &[Ack], at: usize, last: Lsn) -> Lsn {
 fn log_bytes(files: &Files, lsn: Lsn, n: usize) -> Vec<u8> {
     let segment = harness::options(FRAMES).segment_size;
     let mut out = Vec::new();
-    let mut at = lsn.0;
+    let mut at = lsn.get();
     while out.len() < n {
         if at % BLOCK < BLOCK_HEADER {
             at += BLOCK_HEADER - at % BLOCK;
@@ -177,7 +177,7 @@ fn log_bytes(files: &Files, lsn: Lsn, n: usize) -> Vec<u8> {
 /// tag byte and length word.
 fn redo_of(files: &Files, lsn: Lsn) -> Lsn {
     let record = log_bytes(files, lsn, 13);
-    Lsn(u64::from_le_bytes(record[5..13].try_into().unwrap()))
+    Lsn::from_raw(u64::from_le_bytes(record[5..13].try_into().unwrap()))
 }
 
 /// Fail unless the redo LSN of each checkpoint of `checkpoints`, in log order, is at or past the
@@ -201,7 +201,7 @@ fn assert_redo_past_the_one_before(files: &Files, checkpoints: &[Lsn], what: &st
 /// the record's LSN at byte 64.
 fn header_checkpoint(files: &Files) -> (Lsn, Lsn) {
     let copy = |n: u64| {
-        let region = &PAGER.page(files, Pid(n))[..4096];
+        let region = &PAGER.page(files, Pid::from_raw(n))[..4096];
         let word = |o: usize| u64::from_le_bytes(region[o..o + 8].try_into().unwrap());
         let sum = Crc32c::new()
             .update(&n.to_le_bytes())
@@ -213,7 +213,10 @@ fn header_checkpoint(files: &Files) -> (Lsn, Lsn) {
         whole.then(|| (word(16), word(64)))
     };
     let (_, checkpoint) = copy(0).max(copy(1)).expect("a whole header copy");
-    (Lsn(checkpoint), redo_of(files, Lsn(checkpoint)))
+    (
+        Lsn::from_raw(checkpoint),
+        redo_of(files, Lsn::from_raw(checkpoint)),
+    )
 }
 
 /// What an open of a database found: how many records recovery applied, whether it, `verify`
@@ -263,7 +266,7 @@ fn written_within(acked: &[Ack], from: Lsn, end: Lsn) -> usize {
 
 fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
     let (files, pages) = created(atomic);
-    let ledger = Arc::new(Mutex::new((Load::default(), Lsn(0), 0)));
+    let ledger = Arc::new(Mutex::new((Load::default(), Lsn::from_raw(0), 0)));
     let mut points = 0;
     let mut ahead = 0;
     each_crash_image(
@@ -307,7 +310,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
                 "atomic {atomic}: crash after event {at}: redo {redo:?}, previous checkpoint {before:?}"
             );
             assert!(
-                named.0 - before.0 >= EVERY,
+                named.get() - before.get() >= EVERY,
                 "atomic {atomic}: crash after event {at}: checkpoints {before:?} and {named:?} are \
                  under the threshold apart"
             );
@@ -337,7 +340,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
     checkpoints.dedup();
     assert!(checkpoints.len() >= 8, "atomic {atomic}: {checkpoints:?}");
     for (end, named, dirty) in &load.samples {
-        let from = previous(&load.samples, *named).unwrap_or(Lsn(0));
+        let from = previous(&load.samples, *named).unwrap_or(Lsn::from_raw(0));
         let bound = written_within(&load.acked, from, *end);
         assert!(
             dirty.len() <= bound,
@@ -638,7 +641,7 @@ fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
             }
         }));
         let data_forces = Match::kind(OpKind::Sync).path(&data);
-        let page = pid.0 * u64::from(options.page_size);
+        let page = pid.get() * u64::from(options.page_size);
         logs = Some((
             rt.logged(data_forces.clone()),
             rt.logged(Match::kind(OpKind::Write).path(&data).covers(page)),

@@ -161,7 +161,7 @@ impl<R: Runtime> Pager<R> {
         let archived = match hook.map(|h| h()) {
             None => u64::MAX,
             Some(None) => return None,
-            Some(Some(through)) => through.0,
+            Some(Some(through)) => through.get(),
         };
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
@@ -174,7 +174,7 @@ impl<R: Runtime> Pager<R> {
             self.io(|d| segments.try_load(d)).ok()?
         };
         let start = img.batch_start(self.log().needed())?;
-        let floor = start.0.min(archived);
+        let floor = start.get().min(archived);
         img.keep_through(floor);
         let last = folded(&mut img, floor)?;
         let end = self.fold(&last).ok()?;
@@ -182,12 +182,12 @@ impl<R: Runtime> Pager<R> {
         self.absorb_folded(&last, end);
         let mut segments = self.segments().lock(self.rt());
         let needed = self.log().needed();
-        let floor = if needed.0 < floor {
+        let floor = if needed.get() < floor {
             self.log().owe_recycle();
             let Some(start) = img.batch_start(needed) else {
                 return Some(0);
             };
-            start.0
+            start.get()
         } else {
             floor
         };

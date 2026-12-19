@@ -118,7 +118,7 @@ pub(crate) fn directory_capacity(page_size: usize) -> usize {
 
 /// Returns the number of the status page holding `x`, and `x`'s index within it.
 pub(crate) fn locate(x: Xid, per_page: u64) -> (u64, usize) {
-    (x.0 / per_page, (x.0 % per_page) as usize)
+    (x.get() / per_page, (x.get() % per_page) as usize)
 }
 
 /// Returns the status the bits of the id at `index` of a status page record, or
@@ -175,9 +175,9 @@ impl Root {
     /// from the first id to the reservation or it names no directory.
     pub(crate) fn read(page: &[u8]) -> Result<Root, Shape> {
         let root = Root {
-            reserved: Xid(u64_at(page, ROOT_RESERVED)),
-            resolved: Xid(u64_at(page, ROOT_RESOLVED)),
-            bound: Xid(u64_at(page, ROOT_BOUND)),
+            reserved: Xid::from_raw(u64_at(page, ROOT_RESERVED)),
+            resolved: Xid::from_raw(u64_at(page, ROOT_RESOLVED)),
+            bound: Xid::from_raw(u64_at(page, ROOT_BOUND)),
             first_directory: pid_at(page, ROOT_FIRST_DIRECTORY),
         };
         let ordered = Xid::FIRST <= root.bound
@@ -193,9 +193,9 @@ impl Root {
 
     pub(crate) fn write(&self, page: &mut [u8]) {
         set_role(page, ROOT_PAGE);
-        put_u64(page, ROOT_RESERVED, self.reserved.0);
-        put_u64(page, ROOT_RESOLVED, self.resolved.0);
-        put_u64(page, ROOT_BOUND, self.bound.0);
+        put_u64(page, ROOT_RESERVED, self.reserved.get());
+        put_u64(page, ROOT_RESOLVED, self.resolved.get());
+        put_u64(page, ROOT_BOUND, self.bound.get());
         put_u64(page, ROOT_FIRST_DIRECTORY, self.first_directory.get());
     }
 }
@@ -252,7 +252,7 @@ impl Directory {
 /// entry, the one before it when that entry starts its directory, or the last when none follows.
 fn misshapen(root: &Root, dirs: &[Directory], per_page: u64) -> Option<usize> {
     let (first, _) = locate(root.bound, per_page);
-    let (end, _) = locate(Xid(root.bound.0.max(root.reserved.0 - 1)), per_page);
+    let (end, _) = locate(root.bound.max(root.reserved.prev()), per_page);
     let mut named = BTreeMap::new();
     let mut last = None;
     for (i, d) in dirs.iter().enumerate() {
@@ -468,7 +468,7 @@ impl CommitLog {
         let mut oldest: Option<(Lsn, Pid)> = None;
         for (&n, &pid) in &self.pages {
             let base = n * self.per_page;
-            let range = from.0.max(base)..to.0.min(base + self.per_page);
+            let range = from.get().max(base)..to.get().min(base + self.per_page);
             let judge = |p: &[u8]| StatusPage::of(p, n)?.in_progress(base, range.clone());
             let (page, refused, ids) = loop {
                 let (page, refused) = pager.read_stale(pid, &Settling(()))?;
@@ -547,8 +547,8 @@ impl CommitLog {
         if self.root.bound >= self.root.reserved {
             return Vec::new();
         }
-        let first = self.root.bound.0 / self.per_page;
-        let last = (self.root.reserved.0 - 1) / self.per_page;
+        let first = self.root.bound.get() / self.per_page;
+        let last = (self.root.reserved.get() - 1) / self.per_page;
         (first..=last)
             .filter(|n| !self.pages.contains_key(n))
             .collect()
@@ -605,7 +605,7 @@ impl CommitLog {
     ) -> Result<Lsn, PageError> {
         let from = self.root.reserved;
         assert!(
-            from < upto && upto.0 - from.0 <= self.per_page,
+            from < upto && upto.get() - from.get() <= self.per_page,
             "reservation from {from:?} to {upto:?} is not one page of ids"
         );
         assert!(
@@ -614,7 +614,7 @@ impl CommitLog {
             self.root.resolved
         );
         let (first, _) = locate(from, self.per_page);
-        let (last, _) = locate(Xid(upto.0 - 1), self.per_page);
+        let (last, _) = locate(upto.prev(), self.per_page);
         let mut new = pager.reserve();
         let mut fresh = Vec::new();
         for n in first..=last {
@@ -658,7 +658,7 @@ impl CommitLog {
         self.directories.pop();
         self.directories.extend(tail);
         self.pages.extend(fresh);
-        let lsn = pager.reserve_xids(upto.0);
+        let lsn = pager.reserve_xids(upto.get());
         pager.flush_log();
         Ok(lsn)
     }
@@ -689,11 +689,11 @@ impl CommitLog {
         to: Xid,
     ) -> Result<Xid, PageError> {
         let to = to.min(self.root.reserved);
-        let mut x = self.root.bound.0;
-        while x < to.0 {
-            let (n, _) = locate(Xid(x), self.per_page);
+        let mut x = self.root.bound.get();
+        while x < to.get() {
+            let (n, _) = locate(Xid::from_raw(x), self.per_page);
             let base = n * self.per_page;
-            let ids = x..to.0.min(base + self.per_page);
+            let ids = x..to.get().min(base + self.per_page);
             let end = ids.end;
             let first = self.read_status(pager, n, |p| {
                 for y in ids.clone() {
@@ -704,7 +704,7 @@ impl CommitLog {
                 Ok(None)
             })?;
             if let Some(y) = first {
-                return Ok(Xid(y));
+                return Ok(Xid::from_raw(y));
             }
             x = end;
         }
@@ -774,7 +774,7 @@ impl CommitLog {
     #[cfg(test)]
     pub fn commit<R: Runtime>(&mut self, pager: &Pager<R>, x: Xid) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
-        pager.commit(x.0, &[pid], |p| set_status(p[0], i, Status::Committed))
+        pager.commit(x.get(), &[pid], |p| set_status(p[0], i, Status::Committed))
     }
 
     /// Commit `x` as [`CommitLog::commit`] does, its commit record recording `time`, in
@@ -790,7 +790,7 @@ impl CommitLog {
     ) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
         let pages: Vec<Pid> = std::iter::once(pid).chain(pids.iter().copied()).collect();
-        pager.commit_at(x.0, time, &pages, |p| {
+        pager.commit_at(x.get(), time, &pages, |p| {
             set_status(p[0], i, Status::Committed);
             f(&mut p[1..]);
         })
@@ -799,7 +799,7 @@ impl CommitLog {
     /// Record that `x` aborted and log its abort record, in one batch.
     pub(super) fn abort<R: Runtime>(&self, pager: &Pager<R>, x: Xid) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
-        pager.abort(x.0, &[pid], |p| set_status(p[0], i, Status::Aborted))
+        pager.abort(x.get(), &[pid], |p| set_status(p[0], i, Status::Aborted))
     }
 
     /// Abort `x` as [`CommitLog::abort`] does, in a commit log no transactions hold.

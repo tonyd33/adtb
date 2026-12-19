@@ -82,11 +82,17 @@ impl<R: Runtime> Archiver<R> {
     /// Returns an archiver of `pager`'s log into `dest`.
     pub fn new(pager: Pager<R>, dest: &str) -> Archiver<R> {
         let (file_id, epoch, segment, start, branch) = pager.read_header(|h| {
-            let branch = h.history.last().copied().filter(|_| h.log_start.0 > 0);
-            (h.file_id, h.epoch, h.segment_size, h.log_start.0, branch)
+            let branch = h.history.last().copied().filter(|_| h.log_start.get() > 0);
+            (
+                h.file_id,
+                h.epoch,
+                h.segment_size,
+                h.log_start.get(),
+                branch,
+            )
         });
         let mut text = match branch {
-            Some((epoch, end)) => format!("adtb archive epoch\nparent {epoch} {}\n", end.0),
+            Some((epoch, end)) => format!("adtb archive epoch\nparent {epoch} {}\n", end.get()),
             None => "adtb archive epoch\nparent none\n".to_owned(),
         }
         .into_bytes();
@@ -196,13 +202,13 @@ impl<R: Runtime> Archiver<R> {
         }
         let (published, epoch) = self.listed(&mut fs)?;
         self.publish_epoch(&mut fs, epoch)?;
-        let (segment, durable) = (self.segment, self.pager.durable().0);
+        let (segment, durable) = (self.segment, self.pager.durable().get());
         let mut next = self.first;
         while let Some(held) = published.get(&next).filter(|_| next + segment <= durable) {
             if next >= *checked {
                 let path = inside(log_dir, &segment_name(next));
                 if read_segment(&mut fs, &path, None)?.is_some_and(|h| hex(h.as_bytes()) != *held) {
-                    self.status.lock(rt).through = Some(Lsn(next));
+                    self.status.lock(rt).through = Some(Lsn::from_raw(next));
                     return Err(BackupError::Damaged {
                         part: format!("{}-{held}", segment_name(next)),
                     });
@@ -212,7 +218,7 @@ impl<R: Runtime> Archiver<R> {
             next += segment;
         }
         let starts = published.is_empty() || published.contains_key(&self.first);
-        self.status.lock(rt).through = starts.then_some(Lsn(next.min(durable)));
+        self.status.lock(rt).through = starts.then_some(Lsn::from_raw(next.min(durable)));
         let mut local: Vec<u64> = fs
             .list(log_dir)?
             .iter()
@@ -236,7 +242,7 @@ impl<R: Runtime> Archiver<R> {
             )?;
             next = base + segment;
             *checked = next;
-            self.status.lock(rt).through = Some(Lsn(next));
+            self.status.lock(rt).through = Some(Lsn::from_raw(next));
         }
         Ok(())
     }
@@ -363,7 +369,7 @@ impl Status {
             BackupError::Absent(name) => format!("`{name}` is absent"),
             BackupError::Stopped => "the pass was stopped".to_owned(),
             BackupError::Quarantined => "the database is quarantined".to_owned(),
-            BackupError::Unreadable(e) => format!("page {} cannot be read", e.pid.0),
+            BackupError::Unreadable(e) => format!("page {} cannot be read", e.pid.get()),
             BackupError::UnknownFormat(n) => format!("format {n} is not one this engine reads"),
             BackupError::FileFormat(e) => format!("{e}"),
             BackupError::OtherKind(kind) => format!("a {kind} is not an archive"),

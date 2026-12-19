@@ -37,9 +37,9 @@ fn options(atomic: bool) -> Options {
 /// Recycle the log, then change `filler` until the log has grown by three segments.
 fn recycle_and_fill(pager: &Pager<SimRuntime>, filler: Pid) {
     pager.recycle_log();
-    let start = Probe::of(pager).appended().0;
+    let start = Probe::of(pager).appended().get();
     for n in (0..=u8::MAX).cycle() {
-        if Probe::of(pager).appended().0 >= start + 3 * SEGMENT {
+        if Probe::of(pager).appended().get() >= start + 3 * SEGMENT {
             return;
         }
         pager.update(&[filler], |v| v[0][HEADER_LEN] = n).unwrap();
@@ -456,7 +456,7 @@ fn allocation_skips_a_free_page_the_device_could_not_read() {
             damage: Damage::Unreadable,
         };
         assert_eq!(Err(unreadable), pager.read(p).map(drop));
-        let next = Pid(p.0 + 1);
+        let next = Pid::from_raw(p.get() + 1);
         assert_eq!(
             Ok(next),
             pager.allocate(1, PageKind::HeapSlotted, NEW_OWNER)

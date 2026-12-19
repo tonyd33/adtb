@@ -279,7 +279,7 @@ impl std::fmt::Display for MarkFailure {
         match self {
             MarkFailure::Page(e) => write!(f, "{e}"),
             MarkFailure::Unverified { page } => {
-                write!(f, "page {} was loaded with no check of its LSN", page.0)
+                write!(f, "page {} was loaded with no check of its LSN", page.get())
             }
         }
     }
@@ -854,7 +854,7 @@ impl<R: Runtime> Pager<R> {
         }
         match self.read_judged(pid) {
             JudgedRead::Read(Judged::Sound | Judged::Behind(_), buf)
-                if page::lsn(&buf) != Lsn(0) =>
+                if page::lsn(&buf) != Lsn::MIN =>
             {
                 Ok((buf.to_vec(), Some(StaleCopy::of(self, pid, e.damage))))
             }
@@ -875,7 +875,7 @@ impl<R: Runtime> Pager<R> {
         else {
             return None;
         };
-        let lost = found != Lsn(0) && self.bitmapped(pid) != Bitmapped::Free;
+        let lost = found != Lsn::MIN && self.bitmapped(pid) != Bitmapped::Free;
         lost.then(|| (buf.to_vec(), damage))
     }
 
@@ -1046,10 +1046,10 @@ impl<R: Runtime> Pager<R> {
         if self.is_bitmap_page(pid) {
             return Some(Holder::Bitmap);
         }
-        if pid != Pid(0) && pid == self.damage_list_page() {
+        if pid != Pid::NONE && pid == self.damage_list_page() {
             return Some(Holder::DamageList);
         }
-        if pid != Pid(0) && pid == self.quarantine_page() {
+        if pid != Pid::NONE && pid == self.quarantine_page() {
             return Some(Holder::MarksPage);
         }
         if self.holds_map_page(pid) {

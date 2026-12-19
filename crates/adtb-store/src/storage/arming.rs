@@ -25,7 +25,7 @@ impl std::fmt::Display for Unarmed {
                 write!(f, "the log at `{path}` cannot be read: {}", io_text(*error))
             }
             Unarmed::LogBlock(lsn) => {
-                write!(f, "the log block holding LSN {} cannot be read", lsn.0)
+                write!(f, "the log block holding LSN {} cannot be read", lsn.get())
             }
             Unarmed::Page(e) => write!(f, "{e}"),
             Unarmed::Late => f.write_str(

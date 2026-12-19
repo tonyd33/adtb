@@ -6,9 +6,9 @@ use crate::storage::Pid;
 fn root_and_directory_round_trip() {
     let mut page = vec![0; 4096];
     let root = Root {
-        reserved: Xid(5000),
-        resolved: Xid(4000),
-        bound: Xid(17),
+        reserved: Xid::from_raw(5000),
+        resolved: Xid::from_raw(4000),
+        bound: Xid::from_raw(17),
         first_directory: Pid::from_raw(9),
     };
     root.write(&mut page);

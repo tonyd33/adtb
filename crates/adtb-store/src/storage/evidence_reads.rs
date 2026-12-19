@@ -38,8 +38,7 @@ impl<R: Runtime> Pager<R> {
     /// Returns the judgement of `lsn`, the LSN of the pool's copy of `pid`, as `verify`'s.
     pub(in crate::storage) fn judge_resident(&self, pid: Pid, lsn: Lsn) -> Judged {
         let file = (lsn, Verdict::Valid);
-        self.evidence()
-            .judge(pid, file, Against::Verify, Lsn(u64::MAX))
+        self.evidence().judge(pid, file, Against::Verify, Lsn::MAX)
     }
 
     /// Returns the file's copy of `pid` with a read's judgement of it.
@@ -89,7 +88,7 @@ impl<R: Runtime> Pager<R> {
     ) -> (T, JudgedRead) {
         let size = self.page_size();
         let mut read = self
-            .io(|d| d.read(self.data(), pid.0 * size as u64, size))
+            .io(|d| d.read(self.data(), pid.get() * size as u64, size))
             .ok();
         let seen = match &mut read {
             Some(buf) => see(buf),
@@ -150,7 +149,7 @@ impl<R: Runtime> Pager<R> {
             logged: HashMap::new(),
             proven: gapless && map.is_ok(),
             covered: (gapless && log.first.is_none_or(|f| f <= end)).then_some(end),
-            complete: gapless && log.first.is_none_or(|f| f == Lsn(0)),
+            complete: gapless && log.first.is_none_or(|f| f == Lsn::MIN),
         };
         for (pid, lsn) in log.last {
             expected.raise(pid, read_past(log.gap, lsn));
@@ -232,7 +231,7 @@ fn retained<S: LogSource>(
 ) -> (Retained, Vec<LogFinding>) {
     let mut last = BTreeMap::new();
     let Some(first) = img.first_batch() else {
-        let gap = (end != Lsn(0)).then_some(end);
+        let gap = (end != Lsn::MIN).then_some(end);
         let none = Retained {
             last,
             first: None,

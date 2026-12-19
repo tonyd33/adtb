@@ -107,7 +107,7 @@ impl DirtyTable {
             assert!(
                 !self.unchained.contains(&pid),
                 "page {} was read in behind the log while free, and its change starts no chain",
-                pid.0
+                pid.get()
             );
         }
     }
@@ -137,7 +137,7 @@ impl DirtyTable {
             d.frame = Frame::Written;
         }
         self.written.insert(pid);
-        let (word, bit) = ((pid.0 / 64) as usize, pid.0 % 64);
+        let (word, bit) = ((pid.get() / 64) as usize, pid.get() % 64);
         if self.wrote.len() <= word {
             self.wrote.resize(word + 1, 0);
         }
@@ -262,7 +262,7 @@ impl DirtyTable {
     /// recovery kept: `recovered` until this open writes the page, then `None`, for the log's next
     /// LSN.
     pub(super) fn file_end(&self, pid: Pid, recovered: Lsn) -> Option<Lsn> {
-        let (word, bit) = ((pid.0 / 64) as usize, pid.0 % 64);
+        let (word, bit) = ((pid.get() / 64) as usize, pid.get() % 64);
         let wrote = self.wrote.get(word).is_some_and(|w| w >> bit & 1 == 1);
         (!wrote).then_some(recovered)
     }
@@ -283,7 +283,7 @@ mod tests {
 
     const PAGES: u64 = 6;
     const STEPS: usize = 300;
-    const RECOVERED: Lsn = Lsn(7);
+    const RECOVERED: Lsn = Lsn::from_raw(7);
 
     /// The table's facts as plain collections, with the pages refused holding changes the file
     /// lacks and the freed record logged of each.
@@ -472,7 +472,7 @@ mod tests {
             assert_eq!(model.oldest(n), table.oldest(n), "{at}: oldest({n})");
         }
         for p in 0..PAGES {
-            let pid = Pid(p);
+            let pid = Pid::from_raw(p);
             assert_eq!(
                 model.unwritten.contains(&pid),
                 table.is_unwritten(pid),
@@ -502,11 +502,11 @@ mod tests {
                 atomic,
                 ..Model::default()
             };
-            let mut next = Lsn(10);
-            let mut last_checkpoint = Lsn(0);
+            let mut next = Lsn::from_raw(10);
+            let mut last_checkpoint = Lsn::MIN;
             let mut forcing: Option<(super::Covered<'_>, BTreeSet<Pid>)> = None;
             for step in 0..STEPS {
-                let pid = Pid(rng.below(PAGES));
+                let pid = Pid::from_raw(rng.below(PAGES));
                 let in_covered = forcing.as_ref().is_some_and(|(_, c)| c.contains(&pid));
                 match rng.below(18) {
                     0..=5 => {
@@ -515,7 +515,7 @@ mod tests {
                             kind,
                             table.record_kind(&appending, pid, last_checkpoint),
                             "seed {seed} step {step}: record_kind({})",
-                            pid.0
+                            pid.get()
                         );
                         if kind == Logged::Change
                             && !atomic
@@ -537,7 +537,7 @@ mod tests {
                         }
                         model.logged(pid, next, kind);
                         table.logged(&appending, pid, next, kind);
-                        next = Lsn(next.0 + 1 + rng.below(3));
+                        next = next.plus(1 + rng.below(3));
                     }
                     6..=8 => {
                         if in_covered {
@@ -574,7 +574,7 @@ mod tests {
                     12 => {
                         model.replayed(pid, next);
                         table.replayed(&replaying, pid, next);
-                        next = Lsn(next.0 + 1);
+                        next = next.next();
                     }
                     13 => {
                         if model.rec_lsn.contains_key(&pid) {
@@ -586,14 +586,14 @@ mod tests {
                     14 => {
                         model.freeing(pid, next);
                         table.freeing(&appending, pid, next);
-                        next = Lsn(next.0 + 1);
+                        next = next.next();
                     }
                     15 => {
-                        let end = Lsn(next.0 - rng.below(4));
+                        let end = next.minus(rng.below(4));
                         reached.lost_freed += model.freed_durable(end);
                         table.freed_durable(end);
                     }
-                    _ => last_checkpoint = Lsn(last_checkpoint.0.max(next.0 - rng.below(8))),
+                    _ => last_checkpoint = last_checkpoint.max(next.minus(rng.below(8))),
                 }
                 agree(seed, step, &table, &model);
             }
@@ -607,10 +607,20 @@ mod tests {
     /// Change page 1 at 10, write it, change it at 12 and refuse it.
     fn refused_after_a_write(table: &mut DirtyTable) {
         let appending = appending_for_test();
-        table.logged(&appending, Pid(1), Lsn(10), Logged::Image);
-        table.written_out(wrote_for_test(Pid(1)));
-        table.logged(&appending, Pid(1), Lsn(12), Logged::Change);
-        table.refused(&refusal_for_test(Pid(1)));
+        table.logged(
+            &appending,
+            Pid::from_raw(1),
+            Lsn::from_raw(10),
+            Logged::Image,
+        );
+        table.written_out(wrote_for_test(Pid::from_raw(1)));
+        table.logged(
+            &appending,
+            Pid::from_raw(1),
+            Lsn::from_raw(12),
+            Logged::Change,
+        );
+        table.refused(&refusal_for_test(Pid::from_raw(1)));
     }
 
     #[test]
@@ -618,23 +628,34 @@ mod tests {
         let mut table = DirtyTable::new(false);
         let appending = appending_for_test();
         refused_after_a_write(&mut table);
-        table.freeing(&appending, Pid(1), Lsn(14));
-        table.logged(&appending, Pid(1), Lsn(16), Logged::Image);
-        table.freed_durable(Lsn(17));
-        assert_eq!(vec![(Pid(1), Lsn(10))], table.snapshot());
-        assert!(table.is_unwritten(Pid(1)));
-        table.refused(&refusal_for_test(Pid(1)));
-        assert_eq!(vec![(Pid(1), Lsn(10))], table.snapshot());
+        table.freeing(&appending, Pid::from_raw(1), Lsn::from_raw(14));
+        table.logged(
+            &appending,
+            Pid::from_raw(1),
+            Lsn::from_raw(16),
+            Logged::Image,
+        );
+        table.freed_durable(Lsn::from_raw(17));
+        assert_eq!(
+            vec![(Pid::from_raw(1), Lsn::from_raw(10))],
+            table.snapshot()
+        );
+        assert!(table.is_unwritten(Pid::from_raw(1)));
+        table.refused(&refusal_for_test(Pid::from_raw(1)));
+        assert_eq!(
+            vec![(Pid::from_raw(1), Lsn::from_raw(10))],
+            table.snapshot()
+        );
     }
 
     #[test]
     fn under_atomic_page_writes_no_change_logs_a_full_image() {
         let appending = appending_for_test();
-        let (pid, checkpoint) = (Pid(3), Lsn(100));
+        let (pid, checkpoint) = (Pid::from_raw(3), Lsn::from_raw(100));
         let kinds = |atomic| {
             let mut table = DirtyTable::new(atomic);
             let clean = table.record_kind(&appending, pid, checkpoint);
-            table.logged(&appending, pid, Lsn(10), Logged::Change);
+            table.logged(&appending, pid, Lsn::from_raw(10), Logged::Change);
             table.written_out(wrote_for_test(pid));
             [clean, table.record_kind(&appending, pid, checkpoint)]
         };

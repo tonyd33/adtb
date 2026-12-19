@@ -141,16 +141,16 @@ const _: () = {
 /// Panic on [`Damage::Unreadable`] and [`Damage::Unchecked`].
 pub(crate) fn damage_words(damage: Damage) -> (u8, Lsn, Lsn) {
     match damage {
-        Damage::Checksum => (CHECKSUM, Lsn(0), Lsn(0)),
+        Damage::Checksum => (CHECKSUM, Lsn::MIN, Lsn::MIN),
         Damage::Stale { expected, found } => (STALE, expected, found),
-        Damage::LogUnproven { at } => (LOG_UNPROVEN, at, Lsn(0)),
+        Damage::LogUnproven { at } => (LOG_UNPROVEN, at, Lsn::MIN),
         Damage::Settled { expected, found } => (SETTLED, expected, found),
         Damage::Shape(shape) => {
             let (code, _) = SHAPES
                 .into_iter()
                 .find(|&(_, s)| s == shape)
                 .expect("every shape is listed");
-            (SHAPE, Lsn(code), Lsn(0))
+            (SHAPE, Lsn::from_raw(code), Lsn::MIN)
         }
         Damage::Unreadable | Damage::Unchecked => {
             panic!("an unreadable or unchecked page is never recorded as damaged")
@@ -171,21 +171,21 @@ pub(crate) fn damage_of(kind: u8, a: Lsn, b: Lsn) -> Option<Damage> {
             expected: a,
             found: b,
         },
-        SHAPE => Damage::Shape(SHAPES.get(usize::try_from(a.0).ok()?)?.1),
+        SHAPE => Damage::Shape(SHAPES.get(usize::try_from(a.get()).ok()?)?.1),
         _ => return None,
     })
 }
 
 fn put_map(out: &mut Vec<u8>, m: &MapRoot) {
-    put_u64(out, m.root.0);
-    put_u64(out, m.lsn.0);
+    put_u64(out, m.root.get());
+    put_u64(out, m.lsn.get());
     put_u32(out, m.height);
 }
 
 fn map_root(b: &mut Reader<'_>) -> Result<MapRoot, Malformed> {
     Ok(MapRoot {
-        root: Pid(b.u64()?),
-        lsn: Lsn(b.u64()?),
+        root: Pid::from_raw(b.u64()?),
+        lsn: Lsn::from_raw(b.u64()?),
         height: b.u32()?,
     })
 }
@@ -286,8 +286,8 @@ impl Record {
         out.extend_from_slice(&[0; PREFIX]);
         let tag = match self {
             Record::Change { pid, prev, edits } => {
-                put_u64(out, pid.0);
-                put_u64(out, prev.0);
+                put_u64(out, pid.get());
+                put_u64(out, prev.get());
                 put_u32(out, len32(edits.len()));
                 for e in edits {
                     put_u32(out, e.offset);
@@ -298,8 +298,8 @@ impl Record {
             }
             Record::Image { pid, prev, page } => {
                 let (at, run) = longest_zero_run(page);
-                put_u64(out, pid.0);
-                put_u64(out, prev.0);
+                put_u64(out, pid.get());
+                put_u64(out, prev.get());
                 put_u32(out, len32(at));
                 put_u32(out, len32(run));
                 out.extend_from_slice(&page[..at]);
@@ -330,11 +330,11 @@ impl Record {
                 XID_ALLOCATION
             }
             Record::Checkpoint { redo, dirty, map } => {
-                put_u64(out, redo.0);
+                put_u64(out, redo.get());
                 put_u32(out, len32(dirty.len()));
                 for (pid, rec) in dirty {
-                    put_u64(out, pid.0);
-                    put_u64(out, rec.0);
+                    put_u64(out, pid.get());
+                    put_u64(out, rec.get());
                 }
                 if let Some(m) = map {
                     put_map(out, m);
@@ -342,26 +342,26 @@ impl Record {
                 CHECKPOINT
             }
             Record::MapRoot { root, height } => {
-                put_u64(out, root.0);
+                put_u64(out, root.get());
                 put_u32(out, *height);
                 MAP_ROOT
             }
             Record::SafeSnapshot { at, snapshot } => {
                 put_u64(out, at.epoch);
-                put_u64(out, at.lsn.0);
+                put_u64(out, at.lsn.get());
                 out.extend_from_slice(snapshot);
                 SAFE_SNAPSHOT
             }
             Record::Damaged { pid, damage } => {
                 let (kind, a, b) = damage_words(*damage);
-                put_u64(out, pid.0);
+                put_u64(out, pid.get());
                 out.push(kind);
-                put_u64(out, a.0);
-                put_u64(out, b.0);
+                put_u64(out, a.get());
+                put_u64(out, b.get());
                 DAMAGED
             }
             Record::Freed { pid } => {
-                put_u64(out, pid.0);
+                put_u64(out, pid.get());
                 FREED
             }
             Record::Closed => CLOSED,
@@ -391,8 +391,8 @@ impl Record {
         };
         let record = match tag {
             CHANGE => {
-                let pid = Pid(b.u64()?);
-                let prev = Lsn(b.u64()?);
+                let pid = Pid::from_raw(b.u64()?);
+                let prev = Lsn::from_raw(b.u64()?);
                 let n = b.u32()?;
                 let mut edits = Vec::new();
                 for _ in 0..n {
@@ -409,8 +409,8 @@ impl Record {
                 Record::Change { pid, prev, edits }
             }
             IMAGE => {
-                let pid = Pid(b.u64()?);
-                let prev = Lsn(b.u64()?);
+                let pid = Pid::from_raw(b.u64()?);
+                let prev = Lsn::from_raw(b.u64()?);
                 let at = b.u32()? as usize;
                 let run = b.u32()? as usize;
                 let kept = std::mem::take(&mut b.bytes);
@@ -436,11 +436,11 @@ impl Record {
             ABORT => Record::Abort { xid: b.u64()? },
             XID_ALLOCATION => Record::XidAllocation { next: b.u64()? },
             CHECKPOINT => {
-                let redo = Lsn(b.u64()?);
+                let redo = Lsn::from_raw(b.u64()?);
                 let n = b.u32()?;
                 let mut dirty = Vec::new();
                 for _ in 0..n {
-                    dirty.push((Pid(b.u64()?), Lsn(b.u64()?)));
+                    dirty.push((Pid::from_raw(b.u64()?), Lsn::from_raw(b.u64()?)));
                 }
                 let map = if b.is_empty() {
                     None
@@ -450,27 +450,29 @@ impl Record {
                 Record::Checkpoint { redo, dirty, map }
             }
             MAP_ROOT => Record::MapRoot {
-                root: Pid(b.u64()?),
+                root: Pid::from_raw(b.u64()?),
                 height: b.u32()?,
             },
             SAFE_SNAPSHOT => {
                 let epoch = b.u64()?;
-                let lsn = Lsn(b.u64()?);
+                let lsn = Lsn::from_raw(b.u64()?);
                 Record::SafeSnapshot {
                     at: Position { epoch, lsn },
                     snapshot: std::mem::take(&mut b.bytes).to_vec(),
                 }
             }
             DAMAGED => {
-                let pid = Pid(b.u64()?);
+                let pid = Pid::from_raw(b.u64()?);
                 let kind = b.take(1)?[0];
-                let (a, c) = (Lsn(b.u64()?), Lsn(b.u64()?));
+                let (a, c) = (Lsn::from_raw(b.u64()?), Lsn::from_raw(b.u64()?));
                 Record::Damaged {
                     pid,
                     damage: damage_of(kind, a, c).ok_or(Malformed)?,
                 }
             }
-            FREED => Record::Freed { pid: Pid(b.u64()?) },
+            FREED => Record::Freed {
+                pid: Pid::from_raw(b.u64()?),
+            },
             CLOSED => Record::Closed,
             _ => return Err(Malformed),
         };

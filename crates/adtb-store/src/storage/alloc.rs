@@ -120,12 +120,12 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the bitmap page that covers group `g` of [`Self::bitmap_span`] pages.
     fn bitmap_page(&self, g: u64) -> Pid {
-        Pid((g * self.bitmap_span()).max(Pid::FIRST_DATA.0))
+        Pid::from_raw((g * self.bitmap_span()).max(Pid::FIRST_DATA.get()))
     }
 
     /// Returns whether `pid` is an allocation bitmap page.
     pub(crate) fn is_bitmap_page(&self, pid: Pid) -> bool {
-        pid == self.bitmap_page(pid.0 / self.bitmap_span())
+        pid == self.bitmap_page(pid.get() / self.bitmap_span())
     }
 
     /// Count every group the file reaches into as started. Returns the pages the file holds.
@@ -150,8 +150,8 @@ impl<R: Runtime> Pager<R> {
         self.refuse_cut_group(pages, group);
         let end = self.evidence().expected_end();
         let later = (group + 1..).map(|g| self.bitmap_page(g));
-        for map in later.take_while(|m| m.0 < end) {
-            let blank = (Lsn(0), Verdict::Blank);
+        for map in later.take_while(|m| m.get() < end) {
+            let blank = (Lsn::MIN, Verdict::Blank);
             if let Some(damage) = self.judge(map, blank).refused() {
                 self.damage(map, damage);
             }
@@ -161,14 +161,14 @@ impl<R: Runtime> Pager<R> {
     fn refuse_cut_group(&self, pages: u64, group: u64) {
         let span = self.bitmap_span();
         let map = self.bitmap_page(group);
-        if map.0 >= pages {
+        if map.get() >= pages {
             self.damage(map, Damage::Checksum);
             return;
         }
         let Ok(bits) = self.read_map(group).map(|map| map.bits()) else {
             return;
         };
-        for pid in (pages..(group + 1) * span).map(Pid) {
+        for pid in (pages..(group + 1) * span).map(Pid::from_raw) {
             if bits.is_set(pid) {
                 self.damage(pid, Damage::Checksum);
             }
@@ -223,7 +223,10 @@ impl<R: Runtime> Pager<R> {
                     || state.is_held(pid)
                     || self.evidence().read_failed(pid)
             };
-            let Some(pid) = (first..first + span).map(Pid).find(|&p| !taken(p)) else {
+            let Some(pid) = (first..first + span)
+                .map(Pid::from_raw)
+                .find(|&p| !taken(p))
+            else {
                 g += 1;
                 continue;
             };
@@ -378,8 +381,8 @@ impl<R: Runtime> Pager<R> {
         let mut groups: Vec<u64> = new
             .pages
             .iter()
-            .map(|r| r.pid.0 / span)
-            .chain(new.freed.iter().map(|p| p.0 / span))
+            .map(|r| r.pid.get() / span)
+            .chain(new.freed.iter().map(|p| p.get() / span))
             .collect();
         groups.sort_unstable();
         groups.dedup();
@@ -403,8 +406,12 @@ impl<R: Runtime> Pager<R> {
             .map(|(g, new)| diff(g, new))
             .collect();
         for (map, &g) in maps.iter().zip(&groups) {
-            let owned = new.pages.iter().map(|r| r.pid).filter(|p| p.0 / span == g);
-            let freed = || new.freed.iter().copied().filter(|p| p.0 / span == g);
+            let owned = new
+                .pages
+                .iter()
+                .map(|r| r.pid)
+                .filter(|p| p.get() / span == g);
+            let freed = || new.freed.iter().copied().filter(|p| p.get() / span == g);
             edits.push(map.changed(owned, freed()));
             if freed().next().is_some() {
                 state.lower_group(g);
@@ -434,11 +441,11 @@ impl<R: Runtime> Pager<R> {
     /// Returns what the allocation bitmap says of `pid`.
     pub(crate) fn bitmapped(&self, pid: Pid) -> Bitmapped {
         let span = self.bitmap_span();
-        let map = self.bitmap_page(pid.0 / span);
+        let map = self.bitmap_page(pid.get() / span);
         if pid == map || pid < Pid::FIRST_DATA {
             return Bitmapped::Allocated;
         }
-        match self.read_map(pid.0 / span) {
+        match self.read_map(pid.get() / span) {
             Ok(page) if !page.is_formatted() || !page.is_set(pid) => Bitmapped::Free,
             Ok(_) => Bitmapped::Allocated,
             Err(e) => Bitmapped::Unknown(e),
@@ -474,7 +481,7 @@ impl<R: Runtime> Pager<R> {
             let bitmap = page.pid();
             out.extend(
                 (g * span..(g + 1) * span)
-                    .map(Pid)
+                    .map(Pid::from_raw)
                     .filter(|&p| page.is_set(p))
                     .filter(|&p| p != bitmap && p != marks && p >= Pid::FIRST_DATA)
                     .filter(|p| !map.contains(p)),
@@ -546,7 +553,7 @@ impl<'a, R: Runtime> Reservation<'a, R> {
     /// Panics:
     /// - `pid` is a file header or allocation bitmap page.
     pub fn free(&mut self, pid: Pid) {
-        let g = pid.0 / self.pager.bitmap_span();
+        let g = pid.get() / self.pager.bitmap_span();
         assert!(
             pid != self.pager.bitmap_page(g) && pid >= Pid::FIRST_DATA,
             "{pid:?} is not an allocatable page"
@@ -642,7 +649,7 @@ mod gate {
     }
 
     fn is_set(bits: &[u8], first: u64, pid: Pid) -> bool {
-        let i = pid.0 - first;
+        let i = pid.get() - first;
         bits[(i / 8) as usize] >> (i % 8) & 1 == 1
     }
 
@@ -695,11 +702,11 @@ mod gate {
                 0,
             ));
             for p in std::iter::once(self.pid).chain(allocated) {
-                let i = (p.0 - self.first) as usize;
+                let i = (p.get() - self.first) as usize;
                 bits[HEADER_LEN + i / 8] |= 1 << (i % 8);
             }
             for p in freed {
-                let i = (p.0 - self.first) as usize;
+                let i = (p.get() - self.first) as usize;
                 let byte = &mut bits[HEADER_LEN + i / 8];
                 assert!(*byte >> (i % 8) & 1 == 1, "{p:?} is not allocated");
                 *byte &= !(1 << (i % 8));

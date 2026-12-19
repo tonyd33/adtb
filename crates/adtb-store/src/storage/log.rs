@@ -53,7 +53,7 @@ pub(crate) struct Batch {
 
 impl Batch {
     pub(crate) fn end(&self) -> Lsn {
-        Lsn(self.start.0 + self.blocks.len() as u64)
+        self.start.plus(self.blocks.len() as u64)
     }
 }
 
@@ -90,16 +90,16 @@ impl Log {
             block,
             epoch,
             file_id,
-            start: Lsn(0),
+            start: Lsn::MIN,
             seq: 1,
             pending: Vec::new(),
-            durable: Lsn(0),
+            durable: Lsn::MIN,
             batches: 0,
-            redo: Lsn(0),
-            checkpoint: Lsn(0),
+            redo: Lsn::MIN,
+            checkpoint: Lsn::MIN,
             every: None,
             due: false,
-            session: Some(Lsn(0)),
+            session: Some(Lsn::MIN),
             pins: BTreeMap::new(),
             owed: false,
         }
@@ -191,7 +191,7 @@ impl Log {
     /// Returns whether the log forced past the last checkpoint has reached the threshold.
     pub(crate) fn checkpoint_due(&self) -> bool {
         self.every
-            .is_some_and(|every| self.durable.0.saturating_sub(self.checkpoint.0) >= every)
+            .is_some_and(|every| self.durable.get().saturating_sub(self.checkpoint.get()) >= every)
     }
 
     /// Returns the LSN of the last checkpoint record the file header durably names.
@@ -244,8 +244,8 @@ impl Log {
     /// `archived` when less. When only a pin stops it, owe a recycle, which the checkpointer runs
     /// once no pin holds the log.
     pub(crate) fn recyclable(&mut self, archived: u64, may_recycle: impl Fn(u64) -> bool) -> bool {
-        let may = may_recycle(self.needed().0.min(archived));
-        self.owed = !may && may_recycle(self.unpinned().0.min(archived));
+        let may = may_recycle(self.needed().get().min(archived));
+        self.owed = !may && may_recycle(self.unpinned().get().min(archived));
         may
     }
 
@@ -448,7 +448,7 @@ impl Segments {
         let mut writes = Vec::new();
         let mut at = 0;
         while at < bytes.len() {
-            let lsn = batch.start.0 + at as u64;
+            let lsn = batch.start.get() + at as u64;
             let base = lsn - lsn % self.segment;
             let room = (base + self.segment - lsn) as usize;
             let n = room.min(bytes.len() - at);
@@ -523,27 +523,27 @@ impl Segments {
         img: &mut LogImage<S>,
         end: Lsn,
     ) {
-        let base = end.0 - end.0 % self.segment;
+        let base = end.get() - end.get() % self.segment;
         let present = img.bases().contains(&base);
         if present {
             let mut last = None;
-            let mut at = end.0;
-            while at < base + self.segment {
-                let run = img.blank_run(Lsn(at));
+            let mut at = end;
+            while at.get() < base + self.segment {
+                let run = img.blank_run(at);
                 if run > 0 {
-                    at += run;
+                    at = at.plus(run);
                     continue;
                 }
-                if let Slot::Bytes(b) = img.slot(Lsn(at))
+                if let Slot::Bytes(b) = img.slot(at)
                     && !blank(&b)
                 {
-                    last = Some(at);
+                    last = Some(at.get());
                 }
-                at += self.block as u64;
+                at = at.plus(self.block as u64);
             }
             let file = self.segment_file(drv, base);
             if let Some(last) = last {
-                let from = end.0 - base;
+                let from = end.get() - base;
                 let to = last + self.block as u64 - base;
                 drv.write_all(vec![(file, from, AlignedBuf::zeroed((to - from) as usize))]);
             }
@@ -603,14 +603,14 @@ impl<R: Runtime> FileSource<R> {
     /// that holds `at`, reading the chunk unless it is the one held. `None` when its read failed.
     fn read(&mut self, file: FileId, base: u64, at: Lsn) -> Option<&[u8]> {
         let chunk = (CHUNK as u64).min(self.segment);
-        let start = base + (at.0 - base) / chunk * chunk;
+        let start = base + (at.get() - base) / chunk * chunk;
         if self.chunk.as_ref().is_none_or(|(s, _)| *s != start) {
             let len = chunk.min(base + self.segment - start) as usize;
             let bytes = self.drv.read(file, start - base, len).ok();
             self.chunk = Some((start, bytes));
         }
         match &self.chunk {
-            Some((_, Some(bytes))) => Some(&bytes[(at.0 - start) as usize..]),
+            Some((_, Some(bytes))) => Some(&bytes[(at.get() - start) as usize..]),
             _ => None,
         }
     }
@@ -758,7 +758,7 @@ impl<R: Runtime> Pager<R> {
             lsn < self.log().next_lsn(),
             "no record was appended at {lsn:?}"
         );
-        self.force_below(Lsn(lsn.0 + 1));
+        self.force_below(lsn.next());
         self.position(lsn)
     }
 
@@ -823,7 +823,7 @@ impl<R: Runtime> Pager<R> {
         drop(self.recycling().lock(self.rt()));
         let mut segments = self.segments().lock(self.rt());
         let img = self.io(|d| segments.try_load(d))?;
-        let at = img.first().unwrap_or(Lsn(0));
+        let at = img.first().unwrap_or(Lsn::MIN);
         let pin = LogPin::hold(self, &mut self.log(), at);
         Ok((pin, img))
     }
@@ -903,18 +903,18 @@ mod tests {
     #[test]
     fn each_pin_holds_the_log_from_its_lsn_until_it_is_given_back() {
         let mut log = Log::new(512, 1, [0; 16]);
-        log.checkpointed(Lsn(100), Lsn(100));
+        log.checkpointed(Lsn::from_raw(100), Lsn::from_raw(100));
         log.release_session();
-        assert_eq!(Lsn(100), log.needed());
-        let first = log.pin(Lsn(40));
-        let second = log.pin(Lsn(40));
-        let later = log.pin(Lsn(60));
-        assert_eq!(Lsn(40), log.needed());
+        assert_eq!(Lsn::from_raw(100), log.needed());
+        let first = log.pin(Lsn::from_raw(40));
+        let second = log.pin(Lsn::from_raw(40));
+        let later = log.pin(Lsn::from_raw(60));
+        assert_eq!(Lsn::from_raw(40), log.needed());
         log.unpin(first);
-        assert_eq!(Lsn(40), log.needed());
+        assert_eq!(Lsn::from_raw(40), log.needed());
         log.unpin(second);
-        assert_eq!(Lsn(60), log.needed());
+        assert_eq!(Lsn::from_raw(60), log.needed());
         log.unpin(later);
-        assert_eq!(Lsn(100), log.needed());
+        assert_eq!(Lsn::from_raw(100), log.needed());
     }
 }

@@ -52,7 +52,7 @@ struct Model {
 impl Model {
     fn committed_before(&self, x: u64, event: usize) -> bool {
         self.ended
-            .get(&Xid(x))
+            .get(&Xid::from_raw(x))
             .is_some_and(|&(at, s)| at < event && s == Status::Committed)
     }
 }
@@ -84,7 +84,7 @@ fn visibility_through_the_commit_log_matches_a_model() {
         let mut guards: BTreeMap<Xid, Begun> = BTreeMap::new();
         let mut checks = 0;
         let mut event = 0;
-        while TxnProbe::of(txns).next_xid().0 < 3 * txns.commit_log().ids_per_page() {
+        while TxnProbe::of(txns).next_xid().get() < 3 * txns.commit_log().ids_per_page() {
             event += 1;
             match rng.below(16) {
                 0..=3 => {
@@ -105,11 +105,11 @@ fn visibility_through_the_commit_log_matches_a_model() {
                 8 if !txns.running().is_empty() => {
                     let writer = pick(&mut rng, &txns.running());
                     if versions.is_empty() || rng.below(2) == 0 {
-                        versions.push((writer.0, 0));
+                        versions.push((writer.get(), 0));
                     } else {
                         let v = rng.below(versions.len() as u64) as usize;
                         if versions[v].1 == 0 {
-                            versions[v].1 = writer.0;
+                            versions[v].1 = writer.get();
                         }
                     }
                 }
@@ -140,14 +140,15 @@ fn visibility_through_the_commit_log_matches_a_model() {
                     let h = &held[rng.below(held.len() as u64) as usize];
                     for _ in 0..8 {
                         let (xmin, xmax) = versions[rng.below(versions.len() as u64) as usize];
-                        let counts =
-                            |x: u64| Some(Xid(x)) == h.reader || model.committed_before(x, h.taken);
+                        let counts = |x: u64| {
+                            Some(Xid::from_raw(x)) == h.reader || model.committed_before(x, h.taken)
+                        };
                         let concurrent = |x: u64| {
                             let aborted = model
                                 .ended
-                                .get(&Xid(x))
+                                .get(&Xid::from_raw(x))
                                 .is_some_and(|&(_, s)| s == Status::Aborted);
-                            (!counts(x) && !aborted).then_some(Xid(x))
+                            (!counts(x) && !aborted).then_some(Xid::from_raw(x))
                         };
                         let visible = counts(xmin) && (xmax == 0 || !counts(xmax));
                         let before = match xmax {
@@ -210,10 +211,10 @@ fn commit_log_pages_fill_and_page() {
         let cap = (PAGE - 40) / 16;
         while clog.directory_pages().len() < 3 {
             let from = clog.reserved_tested();
-            clog.reserve(pager, Xid(from.0 + per), from)
+            clog.reserve(pager, Xid::from_raw(from.get() + per), from)
                 .expect("reserve");
             for k in 0..3 {
-                let x = Xid(from.0 + (k * 7919 + from.0 % 13) % per);
+                let x = Xid::from_raw(from.get() + (k * 7919 + from.get() % 13) % per);
                 if k == 2 {
                     clog.abort_tested(pager, x).expect("abort");
                     resolved.insert(x, Status::Aborted);
@@ -222,7 +223,7 @@ fn commit_log_pages_fill_and_page() {
                     resolved.insert(x, Status::Committed);
                 }
             }
-            if from.0 % (per * 37) < per {
+            if from.get() % (per * 37) < per {
                 pager.checkpoint();
             }
         }
@@ -238,7 +239,7 @@ fn commit_log_pages_fill_and_page() {
         }
         clog.reserved_tested()
     });
-    let bound = Xid(per * (cap as u64 + 5) + 17);
+    let bound = Xid::from_raw(per * (cap as u64 + 5) + 17);
     let freed = with_pager(&mut sim, root, |pager, txns| {
         let before: BTreeSet<Pid> = txns
             .commit_log()
@@ -297,7 +298,7 @@ fn a_damaged_status_page_no_unresolved_id_lies_on_quarantines_the_database() {
     let (root, status) = run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
         let txns = Transactions::create(rt, &pager).expect("commit log");
-        while TxnProbe::of(&txns).next_xid().0 < 2 * txns.commit_log().ids_per_page() {
+        while TxnProbe::of(&txns).next_xid().get() < 2 * txns.commit_log().ids_per_page() {
             let begun = txns.begin(&pager).expect("begin");
             txns.abort(&pager, begun).expect("abort");
         }
@@ -337,7 +338,7 @@ struct Met {
 
 impl Histories<'_> {
     fn ended(&self, x: u64) -> Option<Status> {
-        self.model.ended.get(&Xid(x)).map(|&(_, s)| s)
+        self.model.ended.get(&Xid::from_raw(x)).map(|&(_, s)| s)
     }
 
     /// Returns whether the window bounded by `cutoff` keeps a version once it is dead: its
@@ -351,7 +352,7 @@ impl Histories<'_> {
 
     /// Returns whether the version's deleter committed at or after `cutoff`.
     fn deleted_within(&self, (_, xmax): (u64, u64), cutoff: Option<u64>) -> bool {
-        let time = self.times.get(&Xid(xmax));
+        let time = self.times.get(&Xid::from_raw(xmax));
         cutoff.is_some_and(|c| time.is_some_and(|&t| t >= c))
     }
 
@@ -366,8 +367,9 @@ impl Histories<'_> {
     /// and the transactions' ends.
     fn check_visibility(&self, fate: Verdict, (xmin, xmax): (u64, u64), heap: u32, at: &str) {
         let sees = |h: &Held| {
-            let counts =
-                |x: u64| Some(Xid(x)) == h.reader || self.model.committed_before(x, h.taken);
+            let counts = |x: u64| {
+                Some(Xid::from_raw(x)) == h.reader || self.model.committed_before(x, h.taken)
+            };
             counts(xmin) && (xmax == 0 || !counts(xmax))
         };
         match fate {
@@ -441,7 +443,7 @@ impl Histories<'_> {
             let dead = self.ended(xmin) == Some(Status::Committed)
                 && xmax != 0
                 && self.ended(xmax) == Some(Status::Committed)
-                && Xid(xmax) < watermark;
+                && Xid::from_raw(xmax) < watermark;
             let kept = dead && self.window_keeps(v, cutoff);
             assert_eq!(
                 kept,
@@ -523,11 +525,11 @@ fn fate_matches_a_model_of_random_histories() {
                 8 | 9 if !txns.running().is_empty() => {
                     let writer = pick(&mut rng, &txns.running());
                     if versions.is_empty() || rng.below(2) == 0 {
-                        versions.push((writer.0, 0));
+                        versions.push((writer.get(), 0));
                     } else {
                         let v = rng.below(versions.len() as u64) as usize;
                         if versions[v].1 == 0 {
-                            versions[v].1 = writer.0;
+                            versions[v].1 = writer.get();
                         }
                     }
                 }
@@ -1195,30 +1197,34 @@ fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
         let pager = Pager::create(rt, &options).unwrap();
         let mut clog = CommitLog::create(&pager).unwrap();
         let per = clog.ids_per_page();
-        clog.reserve(&pager, Xid(per), Xid::FIRST).unwrap();
+        clog.reserve(&pager, Xid::from_raw(per), Xid::FIRST)
+            .unwrap();
         for x in 1..per {
-            clog.abort_tested(&pager, Xid(x)).unwrap();
+            clog.abort_tested(&pager, Xid::from_raw(x)).unwrap();
         }
-        clog.reserve(&pager, Xid(2 * per), Xid(per)).unwrap();
+        clog.reserve(&pager, Xid::from_raw(2 * per), Xid::from_raw(per))
+            .unwrap();
         let old = clog.status_pages()[&0];
-        clog.truncate_tested(&pager, Xid(per)).unwrap();
+        clog.truncate_tested(&pager, Xid::from_raw(per)).unwrap();
         first = Some((clog.root(), old, per));
         pager.close();
     });
     let (root, old, per) = first.unwrap();
     let before = sim.files();
-    let committed = Xid(2 * per + 5);
+    let committed = Xid::from_raw(2 * per + 5);
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options).unwrap();
         let mut clog = CommitLog::open(&pager, root).unwrap();
-        clog.reserve(&pager, Xid(3 * per), Xid(per)).unwrap();
+        clog.reserve(&pager, Xid::from_raw(3 * per), Xid::from_raw(per))
+            .unwrap();
         assert_eq!(
             old,
             clog.status_pages()[&2],
             "the new status page reuses the freed pid"
         );
         clog.commit(&pager, committed).unwrap();
-        clog.reserve(&pager, Xid(4 * per), Xid(per)).unwrap();
+        clog.reserve(&pager, Xid::from_raw(4 * per), Xid::from_raw(per))
+            .unwrap();
         pager.close();
     });
     let lsn = |f: &Files| storage::lsn(PAGER.page(f, old));
@@ -1240,7 +1246,7 @@ fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
             Some(&damage.damage),
             Probe::of(&pager).records().pages().get(&old)
         );
-        let intact = Xid(3 * per + 1);
+        let intact = Xid::from_raw(3 * per + 1);
         let status = txns.commit_log().status(&pager, intact);
         assert_eq!(Ok(Status::InProgress), status, "{intact:?} on page 3");
     });

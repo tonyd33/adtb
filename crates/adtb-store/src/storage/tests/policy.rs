@@ -29,7 +29,7 @@ const CLASSES: [Class; 8] = adtb_testkit::every![Class;
 ];
 
 fn faults(class: Class) -> Vec<Fault> {
-    let (expected, found) = (Lsn(9), Lsn(5));
+    let (expected, found) = (Lsn::from_raw(9), Lsn::from_raw(5));
     match class {
         Class::Damaged => [
             Damage::Checksum,

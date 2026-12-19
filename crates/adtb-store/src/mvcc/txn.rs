@@ -25,7 +25,7 @@ pub(crate) const RESERVATION: u64 = 1024;
 
 /// Returns the reservation that follows one ending at `reserved`, or `None` once ids are spent.
 pub(crate) fn extend(reserved: Xid) -> Option<Xid> {
-    (reserved.0 < u64::MAX).then(|| Xid(reserved.0.saturating_add(RESERVATION)))
+    (reserved.get() < u64::MAX).then(|| Xid::from_raw(reserved.get().saturating_add(RESERVATION)))
 }
 
 /// What `begin` does with `next`, the next id, in a reservation ending at `reserved`.
@@ -284,7 +284,7 @@ impl<R: Runtime> Transactions<R> {
             Err(StatusError::Unreserved(_)) if clog.reserved() == Xid::FIRST => None,
             Err(e @ StatusError::Unreserved(_)) => return Err(e),
         };
-        Ok(settles(status, logged.contains(&x.0)))
+        Ok(settles(status, logged.contains(&x.get())))
     }
 
     /// Take the database's vacuum lock for `holder`, starting
@@ -317,7 +317,7 @@ impl<R: Runtime> Transactions<R> {
             pager: pager.clone(),
             clog: RwLock::new(clog),
             ser: Arc::new(Ranked::new(crate::ranks::SERIALIZER, Serializer::default())),
-            begun_below: AtomicU64::new(state.next.0),
+            begun_below: AtomicU64::new(state.next.get()),
             state: Ranked::new(crate::ranks::STATE, state),
             unresolved: Lock::new(Unresolved::default()),
             history: OnceLock::new(),
@@ -351,7 +351,7 @@ impl<R: Runtime> Transactions<R> {
 
     /// Returns an id above that of every transaction begun so far, read without a lock.
     pub fn begun_below(&self) -> Xid {
-        Xid(self.begun_below.load(Ordering::Acquire))
+        Xid::from_raw(self.begun_below.load(Ordering::Acquire))
     }
 
     /// Returns the id the next transaction gets.
@@ -405,7 +405,7 @@ impl<R: Runtime> Transactions<R> {
         let x = st.next;
         st.next = x.next();
         st.running.insert(x);
-        self.begun_below.store(st.next.0, Ordering::Release);
+        self.begun_below.store(st.next.get(), Ordering::Release);
         drop(st);
         self.waits.started(x);
         let txns: Weak<dyn Release> = Arc::<Shared<R>>::downgrade(&self.0);
@@ -661,7 +661,7 @@ impl<R: Runtime> Transactions<R> {
         if status != Status::InProgress {
             return Ok(status.into());
         }
-        let begun = x.0 < self.begun_below.load(Ordering::Acquire);
+        let begun = x.get() < self.begun_below.load(Ordering::Acquire);
         if begun && !self.unresolved.lock(&self.rt).contains(x) {
             return Ok(Standing::Running);
         }

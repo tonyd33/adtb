@@ -145,7 +145,7 @@ fn waiting_for_a_record_never_appended_panics() {
     create(&mut sim);
     sim.run(|rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
-        pager.wait_durable(Lsn(u64::MAX / 2));
+        pager.wait_durable(Lsn::from_raw(u64::MAX / 2));
     });
 }
 

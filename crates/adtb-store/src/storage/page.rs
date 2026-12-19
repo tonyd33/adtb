@@ -86,12 +86,12 @@ fn u16_at(page: &[u8], at: usize) -> u16 {
 }
 
 pub fn lsn(page: &[u8]) -> Lsn {
-    Lsn(u64::from_le_bytes(array_at(page, LSN)))
+    Lsn::from_raw(u64::from_le_bytes(array_at(page, LSN)))
 }
 
 /// Returns the offset and bytes of the LSN field holding `lsn`.
 pub(super) fn lsn_field(lsn: Lsn) -> (usize, [u8; 8]) {
-    (LSN, lsn.0.to_le_bytes())
+    (LSN, lsn.get().to_le_bytes())
 }
 
 pub fn format(page: &[u8]) -> u16 {
@@ -147,7 +147,7 @@ pub fn header_edit(format: u16, kind: PageKind, owner: u32, flags: u16) -> Vec<u
 }
 
 fn checksum(pid: Pid, page: &[u8]) -> u32 {
-    crc32c_skipping(Some(pid.0), page, CHECKSUM)
+    crc32c_skipping(Some(pid.get()), page, CHECKSUM)
 }
 
 /// Write the checksum of `page` as page `pid` into its header.

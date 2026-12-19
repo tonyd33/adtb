@@ -136,7 +136,7 @@ pub struct BackupRun<'a> {
     pub target: &'a str,
     pub envelope: Envelope,
     /// Called with each page as first read, unlatched and empty when the read failed, and with
-    /// `Pid(0)` and nothing before each stretch of the log. Returning false stops the backup.
+    /// `Pid::NONE` and nothing before each stretch of the log. Returning false stops the backup.
     pub visit: &'a mut dyn FnMut(Pid, &mut [u8]) -> bool,
     /// Returns the name a client sees of a quarantined object.
     pub name: &'a dyn Fn(Quarantine) -> String,
@@ -195,18 +195,18 @@ impl Manifest {
             format!("segment_size {}", h.segment_size),
             format!("atomic_page_writes {}", u8::from(h.atomic_page_writes)),
             format!("encryption {}", h.encryption),
-            format!("catalog_root {}", h.catalog_root.0),
-            format!("quarantine_page {}", h.quarantine.0),
-            format!("damage_list_page {}", h.damage_list.0),
+            format!("catalog_root {}", h.catalog_root.get()),
+            format!("quarantine_page {}", h.quarantine.get()),
+            format!("damage_list_page {}", h.damage_list.get()),
             format!("bitmap_groups {}", h.bitmap_groups),
             format!("file_pages {}", self.file_pages),
-            format!("start {}/{}", self.start.epoch, self.start.lsn.0),
-            format!("checkpoint {}", h.checkpoint.0),
-            format!("end {}/{}", self.end.epoch, self.end.lsn.0),
+            format!("start {}/{}", self.start.epoch, self.start.lsn.get()),
+            format!("checkpoint {}", h.checkpoint.get()),
+            format!("end {}/{}", self.end.epoch, self.end.lsn.get()),
             format!("end_time {}", self.end_time),
         ];
         for (epoch, end) in &h.history {
-            lines.push(format!("epoch_ended {epoch} {}", end.0));
+            lines.push(format!("epoch_ended {epoch} {}", end.get()));
         }
         if let Some(parent) = &self.parent {
             lines.push(format!("parent {parent}"));
@@ -215,7 +215,7 @@ impl Manifest {
             lines.push(format!("part {} {} {}", p.name, p.len, p.hash));
         }
         for pid in &self.damaged {
-            lines.push(format!("damaged {}", pid.0));
+            lines.push(format!("damaged {}", pid.get()));
         }
         for q in &self.quarantined {
             lines.push(format!("quarantined {q}"));
@@ -270,11 +270,11 @@ impl Manifest {
             let log = named("log/");
             (log || named("pages/")) && (!log || p.len <= h.segment_size)
         });
-        let pid_fits = |pid: Pid| pid.0 < self.file_pages;
+        let pid_fits = |pid: Pid| pid.get() < self.file_pages;
         log_fits
             && parts_fit
             && h.lowest_format <= h.highest_format
-            && self.file_pages >= Pid::FIRST_DATA.0
+            && self.file_pages >= Pid::FIRST_DATA.get()
             && pid_fits(h.catalog_root)
             && pid_fits(h.quarantine)
             && pid_fits(h.damage_list)
@@ -304,7 +304,7 @@ impl Manifest {
             let (epoch, lsn) = found(key)?.split_once('/')?;
             Some(Position {
                 epoch: epoch.parse().ok().filter(|&e| e <= MAX_EPOCH)?,
-                lsn: Lsn(lsn.parse().ok()?),
+                lsn: Lsn::from_raw(lsn.parse().ok()?),
             })
         };
         let (lowest, highest) = found("page_formats")?.split_once(' ')?;
@@ -320,11 +320,11 @@ impl Manifest {
         let mut history = Vec::new();
         for h in all("epoch_ended") {
             let (epoch, end) = h.split_once(' ')?;
-            history.push((epoch.parse().ok()?, Lsn(end.parse().ok()?)));
+            history.push((epoch.parse().ok()?, Lsn::from_raw(end.parse().ok()?)));
         }
         let mut damaged = Vec::new();
         for d in all("damaged") {
-            damaged.push(Pid(d.parse().ok()?));
+            damaged.push(Pid::from_raw(d.parse().ok()?));
         }
         let start = position("start")?;
         let header = FileHeader {
@@ -337,15 +337,15 @@ impl Manifest {
             highest_format: highest.parse().ok()?,
             upgrade_state: found("upgrade_state")?.parse().ok()?,
             atomic_page_writes: found("atomic_page_writes")? == "1",
-            checkpoint: Lsn(number("checkpoint")?),
-            catalog_root: Pid(number("catalog_root")?),
-            quarantine: Pid(number("quarantine_page")?),
+            checkpoint: Lsn::from_raw(number("checkpoint")?),
+            catalog_root: Pid::from_raw(number("catalog_root")?),
+            quarantine: Pid::from_raw(number("quarantine_page")?),
             epoch: start.epoch,
             encryption: small("encryption")?,
             bitmap_groups: number("bitmap_groups")?,
             history,
-            log_start: Lsn(0),
-            damage_list: Pid(number("damage_list_page")?),
+            log_start: Lsn::MIN,
+            damage_list: Pid::from_raw(number("damage_list_page")?),
             log_damage: Vec::new(),
             log_damage_full: false,
         };
@@ -403,7 +403,7 @@ impl<R: Runtime> PageWriter<'_, R> {
             return Ok(());
         };
         if self.open.is_none() {
-            let name = inside(PAGES, &segment_name(first.0));
+            let name = inside(PAGES, &segment_name(first.get()));
             let file = self.fs.create(&inside(&self.target, &name))?;
             self.open = Some(OpenPart {
                 name,
@@ -416,7 +416,7 @@ impl<R: Runtime> PageWriter<'_, R> {
         let mut chunk = vec![0; REGION];
         chunk[..8].copy_from_slice(&(self.pids.len() as u64).to_le_bytes());
         for (i, pid) in self.pids.iter().enumerate() {
-            chunk[8 + i * 8..16 + i * 8].copy_from_slice(&pid.0.to_le_bytes());
+            chunk[8 + i * 8..16 + i * 8].copy_from_slice(&pid.get().to_le_bytes());
         }
         chunk.append(&mut self.pages);
         self.pids.clear();
@@ -521,8 +521,8 @@ impl<R: Runtime> Pager<R> {
         run: (&mut BackupRun<'_>, Holders),
         (aside, base): (&str, Option<&Base>),
     ) -> Result<Manifest, BackupError> {
-        fs.make_dirs(&inside(aside, PAGES), || read_failed(Lsn(0)))?;
-        fs.make_dirs(&inside(aside, LOG), || read_failed(Lsn(0)))?;
+        fs.make_dirs(&inside(aside, PAGES), || read_failed(Lsn::MIN))?;
+        fs.make_dirs(&inside(aside, LOG), || read_failed(Lsn::MIN))?;
         let manifest = self.copy_to(fs, run, (aside, base))?;
         let path = inside(aside, MANIFEST);
         let file = fs.create(&path)?;
@@ -588,8 +588,8 @@ impl<R: Runtime> Pager<R> {
             pages: Vec::with_capacity(CHUNK_PAGES * self.page_size()),
         };
         let mut damaged = BTreeSet::new();
-        for n in Pid::FIRST_DATA.0..self.file_pages() {
-            let pid = Pid(n);
+        for n in Pid::FIRST_DATA.get()..self.file_pages() {
+            let pid = Pid::from_raw(n);
             let copied = self
                 .page_as_stored(pid, (&mut *run, holders), &mut damaged)
                 .and_then(|page| {
@@ -706,8 +706,8 @@ impl<R: Runtime> Pager<R> {
         let from = img.batch_start(redo).ok_or_else(|| read_failed(redo))?;
         let segment = img.segment();
         let mut parts = Vec::new();
-        let mut base = from.0 - from.0 % segment;
-        while base < end.0 {
+        let mut base = from.get() - from.get() % segment;
+        while base < end.get() {
             if !img.bases().contains(&base) {
                 return Err(BackupError::Io {
                     what: format!("log segment {}", segment_name(base)),
@@ -742,7 +742,7 @@ impl<R: Runtime> Pager<R> {
 
 pub(super) fn read_failed(at: Lsn) -> BackupError {
     BackupError::Io {
-        what: format!("log block at {}", at.0),
+        what: format!("log block at {}", at.get()),
         error: IoError::Failed,
     }
 }
@@ -759,28 +759,28 @@ fn copy_segment<R: Runtime>(
     let name = inside(LOG, &segment_name(base));
     let path = inside(aside, &name);
     let file = fs.create(&path)?;
-    let stop = end.0.min(base + img.segment());
+    let stop = end.get().min(base + img.segment());
     let block = img.block() as u64;
     let hash = fs.closing(&name, file, |fs| {
         let mut hash = blake3::Hasher::new();
         let mut at = base;
         while at < stop {
-            if !(run.visit)(Pid(0), &mut []) {
+            if !(run.visit)(Pid::NONE, &mut []) {
                 return Err(BackupError::Stopped);
             }
             let upto = (at + IO_CHUNK).min(stop);
             let mut bytes = Vec::with_capacity((upto - at) as usize);
-            for b in (at..upto).step_by(block as usize) {
-                match img.slot(Lsn(b)) {
+            for b in (at..upto).step_by(block as usize).map(Lsn::from_raw) {
+                match img.slot(b) {
                     Slot::Bytes(data) => {
-                        if let BlockState::Valid(h, _) = read_block(Lsn(b), &data)
+                        if let BlockState::Valid(h, _) = read_block(b, &data)
                             && h.file_id != img.file_id()
                         {
-                            return Err(read_failed(Lsn(b)));
+                            return Err(read_failed(b));
                         }
                         bytes.extend_from_slice(&data);
                     }
-                    Slot::Missing | Slot::Unreadable => return Err(read_failed(Lsn(b))),
+                    Slot::Missing | Slot::Unreadable => return Err(read_failed(b)),
                 }
             }
             hash.update(&bytes);
@@ -1115,7 +1115,7 @@ pub(super) fn open_segments<R: Runtime>(
 /// gap to `end`, holding its checkpoint.
 fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest, end: Lsn) -> Io<bool> {
     let start = manifest.start.lsn;
-    let first = Lsn(start.0 - start.0 % img.block() as u64);
+    let first = start.minus(start.get() % img.block() as u64);
     if img.slot(first) == Slot::Unreadable {
         return Err(read_failed(first));
     }
@@ -1242,7 +1242,7 @@ impl<S: LogSource> LogImage<S> {
             && h.index > 0
         {
             let left = u64::from(h.count - h.index);
-            return Some(Lsn(base.0 + left * self.block() as u64));
+            return Some(base.plus(left * self.block() as u64));
         }
         Some(base)
     }
