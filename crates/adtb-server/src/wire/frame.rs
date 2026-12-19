@@ -1,6 +1,6 @@
 use super::{Error, Result};
 
-pub const HEADER_LEN: usize = 12;
+const HEADER_LEN: usize = 12;
 pub const FAIR_CHUNK: u32 = 65536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

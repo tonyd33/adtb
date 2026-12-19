@@ -1,9 +1,9 @@
 extern crate adtb_lang as _;
 
-use adtb_server::wire::frame::{
-    Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId,
+use adtb_server::wire::{
+    Chunks, Decoder, Direction, Error, FAIR_CHUNK, Frame, Header, Kind, Message, MessageLimits,
+    Reassembler, StreamId,
 };
-use adtb_server::wire::{Error, Message, MessageLimits, Reassembler};
 
 fn frame(stream: u32, kind: Kind, body: &[u8], more: bool) -> Frame {
     Frame {

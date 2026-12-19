@@ -1,9 +1,11 @@
 //! Encode and decode the wire protocol: frames, primitives and message reassembly.
 
-pub mod frame;
-pub mod primitives;
+mod frame;
+mod primitives;
 mod reassembly;
 
+pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
+pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

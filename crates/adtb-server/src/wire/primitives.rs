@@ -20,7 +20,7 @@ pub struct Limits {
     pub items: usize,
 }
 
-pub type Options<'a> = Vec<(u64, &'a [u8])>;
+type Options<'a> = Vec<(u64, &'a [u8])>;
 
 #[derive(Clone, Debug)]
 pub struct Reader<'a> {
