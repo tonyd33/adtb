@@ -16,6 +16,22 @@ use super::value::{F32, F64, Val};
 use super::wide::Wide;
 use super::{Broken, Error, Fault};
 
+/// The variable a sink binds to each element of its set, under the frame `env` of the query.
+#[derive(Clone, Copy)]
+struct Elem<'e> {
+    var: u32,
+    env: &'e Frame,
+}
+
+impl Elem<'_> {
+    /// Returns a frame of one row per element of `elems`, each binding `var` to it under `env`.
+    fn frame(self, elems: Vec<Val>) -> Frame {
+        let mut f = self.env.widen(elems.len());
+        f.bind_all(self.var, elems);
+        f
+    }
+}
+
 fn fits(b: Base, v: i128) -> Option<i64> {
     let b = if b.int_range().is_some() {
         b
@@ -212,7 +228,7 @@ impl<R: Runtime> Ctx<R> {
             Sink::IsEmpty => Val::bool(set.is_empty()),
             Sink::Agg { op, var, body } => {
                 let mut acc = Acc::new(*op);
-                self.each_value(set, *var, body, env, |m| acc.push(m))?;
+                self.each_value(set, Elem { var: *var, env }, body, |m| acc.push(m))?;
                 acc.finish()?
             }
             Sink::Fold { var, body, fold } => {
@@ -221,7 +237,8 @@ impl<R: Runtime> Ctx<R> {
                     f: env.clone(),
                     state: None,
                 };
-                self.each_value(set, *var, body, env, |m| self.fold_in(&mut folding, m))?;
+                let elem = Elem { var: *var, env };
+                self.each_value(set, elem, body, |m| self.fold_in(&mut folding, m))?;
                 self.fold_out(folding)?
             }
             Sink::Group {
@@ -230,14 +247,14 @@ impl<R: Runtime> Ctx<R> {
                 aggs,
                 order,
                 ..
-            } => self.group(set, *var, by, aggs, order, env)?,
+            } => self.group(set, Elem { var: *var, env }, by, aggs, order)?,
             Sink::Top { keys, var, .. } => {
                 let Some(count) = count else {
                     unreachable!("a query evaluates its top sink's count before forming the sink")
                 };
                 let n = count.int()?;
                 let bound = usize::try_from(n).unwrap_or(0);
-                let top = self.ranked(set, keys, *var, env, bound, |_| true)?;
+                let top = self.ranked(set, keys, Elem { var: *var, env }, bound, |_| true)?;
                 if n < 0 {
                     return Err(Error::Fault(Fault::NegativeCount));
                 }
@@ -257,7 +274,7 @@ impl<R: Runtime> Ctx<R> {
                     Err(_) => (0, None),
                 };
                 let desc: Vec<bool> = keys.iter().map(|(_, d)| *d).collect();
-                let listed = self.ranked(set, keys, *var, env, n, |k| {
+                let listed = self.ranked(set, keys, Elem { var: *var, env }, n, |k| {
                     cursor
                         .as_ref()
                         .is_none_or(|c| cmp_keys(c, k, &desc) == Ordering::Less)
@@ -273,9 +290,8 @@ impl<R: Runtime> Ctx<R> {
     fn each_value(
         self: &Arc<Self>,
         set: Distinct,
-        var: u32,
+        elem: Elem<'_>,
         body: &Eval,
-        env: &Frame,
         mut each: impl FnMut(Val) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut m = set.merge(&self.spill)?;
@@ -284,8 +300,7 @@ impl<R: Runtime> Ctx<R> {
             if chunk.is_empty() {
                 return Ok(());
             }
-            let mut f = env.widen(chunk.len());
-            f.bind_all(var, chunk);
+            let mut f = elem.frame(chunk);
             let mut sel = f.all();
             for (_, v) in self.eval_rows(body, &mut f, &mut sel, &mut Catch::off(), false)? {
                 each(v)?;
@@ -317,16 +332,15 @@ impl<R: Runtime> Ctx<R> {
 
     /// Returns the records of a `Group` sink. The elements of `set` pass through a set of key
     /// and element pairs, which spills, and come back one group at a time.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn group(
         self: &Arc<Self>,
         set: Distinct,
-        var: u32,
+        elem: Elem<'_>,
         by: &Eval,
         aggs: &[GroupAgg],
         order: &[Option<Option<usize>>],
-        env: &Frame,
     ) -> Result<Val, Error> {
+        let env = elem.env;
         let mut pairs = Distinct::new(&self.grant);
         let mut m = set.merge(&self.spill)?;
         loop {
@@ -334,8 +348,7 @@ impl<R: Runtime> Ctx<R> {
             if chunk.is_empty() {
                 break;
             }
-            let mut f = env.widen(chunk.len());
-            f.bind_all(var, chunk.clone());
+            let mut f = elem.frame(chunk.clone());
             let mut sel = f.all();
             for (r, k) in self.eval_rows(by, &mut f, &mut sel, &mut Catch::off(), false)? {
                 pairs.insert(Val::record(vec![k, chunk[r as usize].clone()]), &self.spill)?;
@@ -385,15 +398,13 @@ impl<R: Runtime> Ctx<R> {
         Ok(Val::set(out))
     }
 
-    /// Returns the elements of `set` whose keys `keep` admits, ordered by `keys` over `var` and
+    /// Returns the elements of `set` whose keys `keep` admits, ordered by `keys` over `elem` and
     /// then by the element, at most the first `n` of them. Holds at most `n` elements.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn ranked(
         self: &Arc<Self>,
         set: Distinct,
         keys: &[(Eval, bool)],
-        var: u32,
-        env: &Frame,
+        elem: Elem<'_>,
         n: usize,
         keep: impl Fn(&[Val]) -> bool,
     ) -> Result<Vec<Val>, Error> {
@@ -406,7 +417,7 @@ impl<R: Runtime> Ctx<R> {
             if chunk.is_empty() {
                 break;
             }
-            for (k, v) in self.keyed(chunk, keys, var, env)? {
+            for (k, v) in self.keyed(chunk, keys, elem)? {
                 if n == 0 || !keep(&k) {
                     continue;
                 }
@@ -434,11 +445,9 @@ impl<R: Runtime> Ctx<R> {
         self: &Arc<Self>,
         elems: Vec<Val>,
         keys: &[(Eval, bool)],
-        var: u32,
-        env: &Frame,
+        elem: Elem<'_>,
     ) -> Result<Vec<(Vec<Val>, Val)>, Error> {
-        let mut f = env.widen(elems.len());
-        f.bind_all(var, elems.clone());
+        let mut f = elem.frame(elems.clone());
         let mut ks: Vec<Vec<Val>> = vec![Vec::with_capacity(keys.len()); elems.len()];
         for (k, _) in keys {
             let mut sel_f = f.all();
