@@ -955,14 +955,16 @@ type FatalReason = Malformed       { detail: Text }
 ```
 
 `Fault` is the prelude sum of faults ([prelude.md](prelude.md)). A
-`TxnId` is a random positive 63-bit integer. `Position` values fit the
-wire's 32-bit epoch and 64-bit log position.
+`TxnId` is a random positive 63-bit integer. A `Position`'s epoch and
+log sequence number are each 64-bit unsigned, `u64` on the wire and in
+process, and each stays below 2^63, so its `I64` fields hold them
+([transactions.md](transactions.md#8-commit-positions)).
 
 | Reason | When | Defined in |
 | --- | --- | --- |
 | `Serialization` | the transaction lost a serialization conflict, or conflicted with, waited on, or collided on a key with a row committed after its snapshot; `txn` is the caller's aborted transaction, which names the conflict's row in `sys::conflicts`, and `on` the constructor relation of the caller's own read or write on an edge of the conflict that aborted it, by qualified name, or `catalog` for a conflict on the file's deployment facts: its bundle registrations, leases and family owners | [transactions.md](transactions.md#61-serialization-failures), §6.4 |
 | `SafePointTimeout` | a replica read given a position waited the `ReplicaWait` setting without the replica reaching a safe point at or after it | [replication.md](replication.md#12-reads-on-a-replica) |
-| `Overloaded` | a connection, stream or admission queue bound was reached | [wire.md](wire.md#8-admission-and-overload), §8.1 |
+| `Overloaded` | a connection, stream or admission queue bound was reached; `retry_after` is a hint in whole milliseconds, 0 for none | [wire.md](wire.md#8-admission-and-overload), §8.1 |
 | `StreamIdle` | a result stream was given no credit for longer than the limit; never sent after the call's commit | [wire.md](wire.md#55-credit) |
 | `FileChanged` | a file read twice in one transaction changed between the reads | [interop.md](interop.md#33-file-integrity) |
 | `Fenced` | a commit reached a primary fenced by a promotion | [replication.md](replication.md#2-failover) |
@@ -1020,7 +1022,12 @@ wire's 32-bit epoch and 64-bit log position.
 
 `report` in `Violated` is a ResultType descriptor of the constraint's
 result type followed by a Rows body ([wire.md](wire.md#52-replies)),
-encoded at the database's current version, for every kind of constraint alike.
+for every kind of constraint and every result type alike, `()` and an
+anonymous sum included ([wire.md](wire.md#72-resulttype)). It is
+encoded at the version the call is pinned to: a registered call's
+bundle version, and the current version for ad hoc text. A violating
+row whose constructor that version lacks is left out and counted in
+`redacted`.
 The rows of a unique or a reference are the rows of the relation variable that violate it, of
 its row type, and the rows of a domain are the values of the newtype that fail it; an anonymous
 record's fields are in name order, as its descriptor lists them.
@@ -1071,7 +1078,7 @@ for an edition on a bound connection is refused with `EditionLocked`,
 and one that asks for an edition the server does not implement with
 `UnknownEdition`. Every error and
 notice value is length-prefixed on the wire, so a client can skip a
-reason it does not know.
+value it does not know.
 
 An edition that adds a constructor to one of these sums must state,
 for each added constructor, the constructor of the previous edition

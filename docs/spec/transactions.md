@@ -427,7 +427,9 @@ Rulings: repl/commit-ack/local, repl/commit-ack/quorum, repl/commit-ack/rpo/stat
 Every acknowledged commit of a read-write transaction returns its
 commit position, a value of the prelude type `Position = { epoch: I64,
 lsn: I64 }` ([prelude.md](prelude.md)): its place in the primary's log, where the epoch rises at each promotion (§7.2) and restore and the log sequence
-number is the place within the history of that epoch. Positions of one
+number is the place within the history of that epoch. The epoch and
+the log sequence number are each 64-bit unsigned, on the wire and in
+process, and each stays below 2^63, so the `I64` fields hold them. Positions of one
 history are totally ordered, and a transaction's position follows the
 position of every transaction whose commit was acknowledged before it
 began. A position that is not on the history a node serves, because it

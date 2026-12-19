@@ -388,6 +388,10 @@ impl<B: BundleDef> Bundle<B> {
 }
 
 pub struct Rows<T, E> { /* Iterator<Item = Result<T, E>> */ }
+impl<T, E> Rows<T, E> {
+    pub fn snapshot(&self) -> Position;
+}
+pub struct Evaluated<T> { pub value: T, pub snapshot: Position }
 pub struct Committed<T> { pub value: T, pub position: Position, pub attempts: u32 }
 pub struct Position { pub epoch: u64, pub lsn: u64 }
 
@@ -407,9 +411,13 @@ pub enum Durability { Local, Quorum }
 ```
 
 For a query or a function `C::Output` is `Rows<T, B::Error>` of its
-element type `T`, or the value itself for a function whose result is
-not a set; for a registered transaction it is `Committed<T>` of its
-result type.
+element type `T`, or `Evaluated<T>` of its result type for a function
+whose result is not a set; for a registered transaction it is
+`Committed<T>` of its result type. Each carries what the wire's End
+carries ([wire.md](wire.md#56-end)): `snapshot` is the position of the
+snapshot a call that only reads was evaluated at, and `position` and
+`attempts` are a registered transaction's commit position and the
+number of times the engine ran it, 1 when not rerun.
 
 ### 4.2 Arrow results
 
@@ -601,14 +609,18 @@ audit`, `rotate key`, `dump`, `restore` and `backup`
 [catalog.md](catalog.md#91-commands)), checked against the schema
 version of its transaction's snapshot. A free name in the text is a parameter that `params`
 must supply; several items in one text form one transaction.
-`query_text` returns one `DynRows` per item that yields a result, in
-item order. The first item that faults, fails, violates a constraint
+`query_text` returns in `items` one `DynRows` per item that yields a
+result, in item order. The first item that faults, fails, violates a constraint
 or is rejected ends the text: nothing of it commits, later items do
 not run, and the error names the item's ordinal. Text that writes
 returns no rows until it commits, and outside an interactive
 transaction the engine reruns it on serialization failure as the
 server does ([wire.md](wire.md#64-server-retry)); text that only reads
-streams its rows. A temp relation lives in the interactive transaction
+streams its rows. `query_text` returns, beside the items, what the
+wire's End carries ([wire.md](wire.md#56-end)): `attempts`, the number
+of times the engine ran the text, 1 when not rerun; `commit`, the commit
+position of text that wrote; and `snapshot`, the position of the snapshot
+text that only read was evaluated at. A temp relation lives in the interactive transaction
 or the one text that declares it, and is gone at its end. Constraints
 hold for ad hoc writes as for any other. Parameters are bound by name, so secrets such as a password
 in `alter role web password p` never appear in the text. Results carry
@@ -619,7 +631,14 @@ in no stated order.
 
 ```rust
 impl Database {
-    pub fn query_text(&self, text: &str, params: &[(&str, Value)], opts: &CallOptions) -> Result<Vec<DynRows>, adtb::Error>;
+    pub fn query_text(&self, text: &str, params: &[(&str, Value)], opts: &CallOptions) -> Result<TextResults, adtb::Error>;
+}
+
+pub struct TextResults {
+    pub items: Vec<DynRows>,
+    pub attempts: u32,
+    pub commit: Option<Position>,
+    pub snapshot: Option<Position>,
 }
 
 pub struct DynRows { /* Iterator<Item = Result<Value, adtb::Error>> */ }
