@@ -16,8 +16,8 @@ use super::{Lsn, Pid, Position};
 /// The redo log's appender: the batch being filled, behind the log lock.
 #[derive(Debug)]
 pub(crate) struct Log {
-    pub(crate) block: usize,
-    pub(crate) epoch: u64,
+    block: usize,
+    epoch: u64,
     file_id: [u8; 16],
     /// The first LSN of the batch being filled.
     start: Lsn,
@@ -47,8 +47,8 @@ pub(crate) struct Log {
 /// A batch taken from the appender, to be written and forced by the one flusher.
 #[derive(Debug)]
 pub(crate) struct Batch {
-    pub(crate) start: Lsn,
-    pub(crate) blocks: Vec<u8>,
+    start: Lsn,
+    blocks: Vec<u8>,
 }
 
 impl Batch {

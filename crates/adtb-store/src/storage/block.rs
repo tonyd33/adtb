@@ -17,12 +17,12 @@ const FILE_ID: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BlockHeader {
-    pub lsn: Lsn,
-    pub seq: u64,
+    lsn: Lsn,
+    seq: u64,
     pub count: u32,
     pub index: u32,
-    pub epoch: u64,
-    pub used: u16,
+    epoch: u64,
+    used: u16,
     /// The id of the file this log belongs to.
     pub file_id: [u8; 16],
 }
@@ -304,7 +304,7 @@ impl<S: LogSource> LogImage<S> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
-    pub start: Lsn,
+    start: Lsn,
     seq: u64,
     epoch: u64,
     blocks: u32,
@@ -317,6 +317,10 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    pub(crate) fn start(&self) -> Lsn {
+        self.start
+    }
+
     pub(crate) fn end(&self, block: usize) -> Lsn {
         Lsn(self.start.0 + u64::from(self.blocks) * block as u64)
     }

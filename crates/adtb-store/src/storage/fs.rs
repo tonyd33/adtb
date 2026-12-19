@@ -2,10 +2,11 @@
 
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
 
-use super::backup::Fs;
+use super::PageError;
 use super::backup::{BackupError, PARTIAL};
+use super::compaction::{Header, read_header};
 use super::create::parent;
-use super::driver::Failed;
+use super::driver::{Driver, Failed};
 use super::header::REGION;
 
 pub(super) type Io<T> = Result<T, BackupError>;
@@ -18,6 +19,65 @@ pub(super) fn io_error(what: impl Into<String>) -> impl FnOnce(IoError) -> Backu
 pub(super) fn failed(what: &str) -> impl FnOnce(Failed) -> BackupError {
     let refused = io_error(what);
     move |f| refused(f.cause())
+}
+
+/// File operations that report a failure to their caller and name the file.
+pub(super) struct Fs<R: Runtime> {
+    drv: Driver<R>,
+    /// The directory held open each path resolves from, the database directory when `None`.
+    root: Option<FileId>,
+}
+
+impl<R: Runtime> Drop for Fs<R> {
+    fn drop(&mut self) {
+        if let Some(root) = self.root.take() {
+            self.drv.attempt(Op::Close { file: root }).ok();
+        }
+    }
+}
+
+impl<R: Runtime> Fs<R> {
+    pub(super) fn new(rt: R) -> Fs<R> {
+        Fs {
+            drv: Driver::alone(rt),
+            root: None,
+        }
+    }
+
+    /// Returns file operations whose paths resolve from the directory `root`, made when absent
+    /// and held open from now on, with no path leaving it and no symbolic link followed; from the
+    /// database directory when `None`.
+    pub(super) fn under(rt: R, root: Option<&str>) -> Io<Fs<R>> {
+        let mut fs = Fs::new(rt);
+        if let Some(path) = root {
+            fs.make_dirs(path, || io_error(path)(IoError::NotADirectory))?;
+            let op = Op::OpenRoot {
+                path: path.to_owned(),
+            };
+            match fs.drv.attempt(op).map_err(failed(path))? {
+                Done::Opened { file, .. } => fs.root = Some(file),
+                other => unreachable!("a root opened as {other:?}"),
+            }
+        }
+        Ok(fs)
+    }
+
+    /// Returns the root each path resolves from, none for the database directory.
+    pub(super) fn root(&self) -> Option<FileId> {
+        self.root
+    }
+
+    /// Returns a driver over a new I/O queue, for reads of files these operations opened.
+    pub(super) fn fork(&self) -> Driver<R> {
+        self.drv.fork()
+    }
+
+    /// Returns what the header copies of the open file `file` hold, and close it.
+    pub(super) fn header_closing(&mut self, file: FileId) -> Result<Header, PageError> {
+        let read = read_header(&mut self.drv, file);
+        self.drv.close(file);
+        read
+    }
 }
 
 impl<R: Runtime> Fs<R> {
@@ -73,7 +133,7 @@ impl<R: Runtime> Fs<R> {
 
     /// Returns a private name beside `name`.
     pub(super) fn aside_name(&self, name: &str) -> String {
-        format!("{name}{PARTIAL}{:016x}", self.drv.rt.next_u64())
+        format!("{name}{PARTIAL}{:016x}", self.drv.rt().next_u64())
     }
 
     /// Create a new private directory beside `name` and return its path.

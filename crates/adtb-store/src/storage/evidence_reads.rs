@@ -245,12 +245,12 @@ fn retained<S: LogSource>(
     let mut undecoded = None;
     let s = scan(img, first, Mode::Verify, |batch, after_gap| {
         reading.visit(batch, after_gap, block);
-        if batch.start >= end || undecoded.is_some() {
+        if batch.start() >= end || undecoded.is_some() {
             return;
         }
         for record in batch.records(block) {
             let Ok((lsn, r)) = record else {
-                undecoded = Some(batch.start);
+                undecoded = Some(batch.start());
                 break;
             };
             last.extend(r.page().map(|(pid, _)| (pid, lsn)));

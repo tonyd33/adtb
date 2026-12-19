@@ -545,7 +545,7 @@ fn scanned(img: &mut LogImage<InMemory>, mode: Mode) -> Scanned {
         if after_gap {
             resumed.push(batches.len());
         }
-        batches.push((b.start, b.records(BLOCK).map(Result::unwrap).count()));
+        batches.push((b.start(), b.records(BLOCK).map(Result::unwrap).count()));
     });
     assert_eq!(s.batches, batches.len());
     assert_eq!(s.resumed, resumed.len());
@@ -1017,7 +1017,7 @@ fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned
 fn tail_scanned<S: super::block::LogSource>(img: &mut LogImage<S>, mode: Mode) -> Scanned {
     let mut batches = Vec::new();
     let s = scan(img, Lsn(0), mode, |b, _| {
-        batches.push((b.start, b.records(TAIL_BLOCK).map(Result::unwrap).count()));
+        batches.push((b.start(), b.records(TAIL_BLOCK).map(Result::unwrap).count()));
     });
     Scanned {
         batches,

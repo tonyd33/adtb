@@ -292,7 +292,7 @@ pub(crate) fn folded<S: LogSource>(
     let mut last = BTreeMap::new();
     let mut whole = true;
     let s = scan(img, first, Mode::Verify, |batch, _| {
-        if batch.start.0 >= floor {
+        if batch.start().0 >= floor {
             return;
         }
         for record in batch.records(block) {

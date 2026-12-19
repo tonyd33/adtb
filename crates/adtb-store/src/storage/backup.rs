@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, FileId, IoError, Op, Runtime};
 
 use super::alloc::Bitmapped;
 use super::block::{
@@ -15,10 +15,9 @@ use super::block::{
 use super::chain::{self, Base};
 use super::create::parent;
 use super::digest::{hex, sealed, unhex, unsealed};
-use super::driver::{Driver, Failed};
+use super::driver::Failed;
 use super::error::{Damage, OpenError};
 use super::evidence::JudgedRead;
-use super::fs::failed;
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
@@ -76,10 +75,10 @@ pub struct Part {
 /// What a backup holds and which state of the database restoring it yields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
-    pub envelope: Envelope,
+    envelope: Envelope,
     /// The source's header, naming the backup's checkpoint.
     pub header: FileHeader,
-    pub file_pages: u64,
+    file_pages: u64,
     pub start: Position,
     pub end: Position,
     /// The wall instant the copy ended, in microseconds.
@@ -155,54 +154,7 @@ impl std::fmt::Debug for BackupRun<'_> {
     }
 }
 
-/// File operations that report a failure to their caller and name the file.
-pub(super) struct Fs<R: Runtime> {
-    pub(super) drv: Driver<R>,
-    /// The directory held open each path resolves from, the database directory when `None`.
-    root: Option<FileId>,
-}
-
-impl<R: Runtime> Drop for Fs<R> {
-    fn drop(&mut self) {
-        if let Some(root) = self.root.take() {
-            self.drv.attempt(Op::Close { file: root }).ok();
-        }
-    }
-}
-
-impl<R: Runtime> Fs<R> {
-    pub(super) fn new(rt: R) -> Fs<R> {
-        Fs {
-            drv: Driver::alone(rt),
-            root: None,
-        }
-    }
-
-    /// Returns file operations whose paths resolve from the directory `root`, made when absent
-    /// and held open from now on, with no path leaving it and no symbolic link followed; from the
-    /// database directory when `None`.
-    pub(super) fn under(rt: R, root: Option<&str>) -> Io<Fs<R>> {
-        let mut fs = Fs::new(rt);
-        if let Some(path) = root {
-            fs.make_dirs(path, || io_error(path)(IoError::NotADirectory))?;
-            let op = Op::OpenRoot {
-                path: path.to_owned(),
-            };
-            match fs.drv.attempt(op).map_err(failed(path))? {
-                Done::Opened { file, .. } => fs.root = Some(file),
-                other => unreachable!("a root opened as {other:?}"),
-            }
-        }
-        Ok(fs)
-    }
-
-    /// Returns the root each path resolves from, none for the database directory.
-    pub(super) fn root(&self) -> Option<FileId> {
-        self.root
-    }
-}
-
-pub(super) use super::fs::{Io, io_error};
+pub(super) use super::fs::{Fs, Io, io_error};
 
 /// Returns `dir/name`, or `name` where `dir` is empty.
 pub(super) fn inside(dir: &str, name: &str) -> String {
@@ -1129,7 +1081,7 @@ fn restored_log_ends<R: Runtime>(
         );
         let file_id = manifest.header.file_id;
         let mut img = FileSource::image(
-            fs.drv.fork(),
+            fs.fork(),
             block,
             segment,
             file_id,

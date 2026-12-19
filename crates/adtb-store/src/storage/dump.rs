@@ -82,11 +82,9 @@ impl DumpManifest {
             body.push_str(&line);
             body.push('\n');
         }
-        if let Some((Kdf { m, t, p }, salt)) = &self.sealing {
-            let salt = hex(salt);
-            body.push_str(&format!(
-                "{ENCRYPTED}\nkdf argon2id {m} {t} {p}\nsalt {salt}\n"
-            ));
+        if let Some((kdf, salt)) = &self.sealing {
+            let (kdf, salt) = (kdf.line(), hex(salt));
+            body.push_str(&format!("{ENCRYPTED}\n{kdf}\nsalt {salt}\n"));
         }
         body
     }

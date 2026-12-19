@@ -36,9 +36,9 @@ impl Passphrase {
 /// The Argon2id parameters a key is derived under: memory in KiB, passes and lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kdf {
-    pub m: u32,
-    pub t: u32,
-    pub p: u32,
+    m: u32,
+    t: u32,
+    p: u32,
 }
 
 impl Kdf {
@@ -68,6 +68,11 @@ impl Kdf {
             p: words.next()?.ok()?,
         };
         (words.next().is_none() && kdf.bounded()).then_some(kdf)
+    }
+
+    /// Returns the manifest line [`Kdf::read`] reads back as these parameters.
+    pub(crate) fn line(self) -> String {
+        format!("kdf argon2id {} {} {}", self.m, self.t, self.p)
     }
 }
 

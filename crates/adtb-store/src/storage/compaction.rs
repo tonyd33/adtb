@@ -253,8 +253,7 @@ pub fn switch_compacted<R: Runtime>(rt: &R, old: &Options, new: &str) -> Io<Opti
         to: old.name.clone(),
         replace: true,
     };
-    fs.drv
-        .attempt(op)
+    fs.attempt(op)
         .map_err(Failed::cause)
         .map_err(io_error(&old.name))?;
     let after = fs
@@ -335,7 +334,7 @@ fn is_dir<R: Runtime>(fs: &mut Fs<R>, path: &str) -> Io<bool> {
     let op = Op::List {
         dir: path.to_owned(),
     };
-    match fs.drv.attempt(op).map_err(Failed::cause) {
+    match fs.attempt(op).map_err(Failed::cause) {
         Ok(_) => Ok(true),
         Err(IoError::NotFound | IoError::NotADirectory) => Ok(false),
         Err(e) => Err(io_error(path)(e)),
@@ -351,13 +350,12 @@ pub fn file_id_at<R: Runtime>(rt: &R, path: &str) -> Io<Option<[u8; 16]>> {
 /// Returns the id the header of the file at `path` names, `None` when no file is there or no
 /// header copy of it verifies.
 fn file_id_of<R: Runtime>(fs: &mut Fs<R>, path: &str) -> Io<Option<[u8; 16]>> {
-    let (file, _) = match fs.drv.open(path, false).map_err(Failed::cause) {
+    let (file, _) = match fs.open_file(path, false).map_err(Failed::cause) {
         Ok(opened) => opened,
         Err(IoError::NotFound) => return Ok(None),
         Err(e) => return Err(io_error(path)(e)),
     };
-    let read = read_header(&mut fs.drv, file);
-    fs.drv.close(file);
+    let read = fs.header_closing(file);
     match read.map_err(|_| io_error(path)(IoError::Failed))? {
         Header::Chosen(_, h, _) => Ok(Some(h.file_id)),
         Header::Unverified(_) => Ok(None),

@@ -97,7 +97,7 @@ impl<R: Runtime> Drives<R> {
 
 /// Blocking calls over one I/O queue, for a thread that waits on each op it submits.
 pub struct Driver<R: Runtime> {
-    pub(crate) rt: R,
+    rt: R,
     io: R::Io,
     ready: BTreeMap<Ticket, Completion>,
     stop: Stop,
@@ -120,6 +120,10 @@ impl<R: Runtime> Driver<R> {
     /// database opens or outside any.
     pub(crate) fn alone(rt: R) -> Self {
         Driver::new(rt, Stop::default())
+    }
+
+    pub(crate) fn rt(&self) -> &R {
+        &self.rt
     }
 
     /// Returns a driver over a new I/O queue that stops the same database.

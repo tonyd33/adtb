@@ -154,7 +154,7 @@ pub(super) fn cut<R: Runtime>(
     let mut files = BTreeMap::new();
     let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
         let mut img = FileSource::image(
-            fs.drv.fork(),
+            fs.fork(),
             m.header.log_block as usize,
             m.header.segment_size,
             m.header.file_id,
@@ -210,7 +210,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
                 early |= lsn < end;
                 later = true;
             } else if lsn >= end {
-                last = Some((lsn, batch.start));
+                last = Some((lsn, batch.start()));
             }
         }
     });

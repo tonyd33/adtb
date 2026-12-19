@@ -30,8 +30,6 @@ use super::{Lsn, Pid};
     )
 )]
 pub struct Recovery {
-    /// Where replay started.
-    pub redo: Lsn,
     /// The end of the last accepted batch, where the log continues.
     pub end: Lsn,
     /// The page records replay applied or installed.
@@ -234,19 +232,19 @@ impl<R: Runtime> Pager<R> {
         let mut closed = false;
         let mut broken = None;
         scan(&mut img, from, Mode::Recovery, |batch, _| {
-            if batch.start >= end || broken.is_some() {
+            if batch.start() >= end || broken.is_some() {
                 return;
             }
             for record in batch.records(block) {
                 let Ok((lsn, record)) = record else {
-                    broken = Some(batch.start);
+                    broken = Some(batch.start());
                     return;
                 };
                 if let Record::MapRoot { root, height } = record
                     && lsn > since
                 {
                     since = lsn;
-                    match replay.last.get(&root).filter(|&&l| l >= batch.start) {
+                    match replay.last.get(&root).filter(|&&l| l >= batch.start()) {
                         Some(&lsn) => map = Some(MapRoot { root, lsn, height }),
                         None => unproven = Some((root, lsn)),
                     }
@@ -284,7 +282,6 @@ impl<R: Runtime> Pager<R> {
         let pages = self.count_file_groups(&replay.replaying);
         let armed = self.arm();
         let recovery = Recovery {
-            redo,
             end: s.end,
             applied: replay.applied,
             log: s.findings,

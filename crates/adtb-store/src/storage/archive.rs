@@ -183,7 +183,6 @@ impl<R: Runtime> Archiver<R> {
         let mut fs = Fs::new(rt.clone());
         for dir in [parent(&self.dir), self.dir.as_str()] {
             match fs
-                .drv
                 .attempt(Op::CreateDir {
                     dir: dir.to_owned(),
                 })
