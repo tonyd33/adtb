@@ -6,7 +6,7 @@ use adtb_lang::ids::same_text;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
-use crate::exec::Val;
+use crate::exec::{Val, conv, from_stored_row};
 use crate::heap::FieldType;
 use crate::key::{Value, catalog};
 
@@ -455,6 +455,19 @@ impl<T: Decode> Codec<T> {
                     s.field.fields.ctor()
                 )
             })
+    }
+
+    /// Returns `row`, the position of a constructor and its stored fields in declared order, as
+    /// the executor reads it.
+    ///
+    /// Precondition: each field of `row` is a stored value of its declared type.
+    pub(crate) fn val(&self, schema: &Schema, (c, row): (u32, Vec<Value>)) -> Val {
+        let convs: Vec<_> = layout::row(schema, self.relation, c)
+            .iter()
+            .map(|(_, t)| conv(schema, t))
+            .collect();
+        let fields = from_stored_row(&convs, &row).expect("a stored field of its type reads");
+        Val::ctor(c, fields)
     }
 
     /// Returns `v` with field `f` of its constructor holding `value`.

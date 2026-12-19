@@ -542,10 +542,8 @@ fn fell(at: usize, (start, end): Span) -> Fell {
 /// kept, all at once.
 fn gate_workload(rt: &SimRuntime, f: &Fixture, seen: &Arc<std::sync::Mutex<GateSeen>>) {
     use crate::catalog::Rewrite;
-    use crate::catalog::codec::{Codec, ROLE_CREATED, ROLE_ID, ROLE_NAME, RoleRow};
-    use crate::key::Value as Field;
+    use crate::catalog::codec::{Codec, RoleRow};
     use crate::runtime::Threads;
-    use adtb_lang::ids::engine_ctor as k;
 
     let w = Arc::new(WritePath::loaded(rt, f, None).keeping_history(GATE_WINDOW));
     let tag = Arc::new(prep(&w, TAG, true));
@@ -582,14 +580,7 @@ fn gate_workload(rt: &SimRuntime, f: &Fixture, seen: &Arc<std::sync::Mutex<GateS
         let db = w.db();
         let codec = Codec::<RoleRow>::new(w.catalog().schema());
         for id in 100..100 + GATE_COMMITS as i64 {
-            let row = codec.encode(
-                k::ROLE,
-                [
-                    (ROLE_ID, Field::I64(id)),
-                    (ROLE_NAME, Field::Text(format!("r{id}"))),
-                    (ROLE_CREATED, Field::Instant(0)),
-                ],
-            );
+            let row = codec.role(id, &format!("r{id}"), 0);
             let start = rt2.recorded();
             seen2.lock().unwrap().roles_begun.insert(id);
             let at = w

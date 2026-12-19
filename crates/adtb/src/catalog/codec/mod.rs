@@ -15,7 +15,8 @@ use crate::key::{F64, Scalar, Value};
 use super::ids::{CatCtorId, EngineRel};
 use super::layout;
 use super::oplog::Hash;
-use super::{Broken, Error, Rot};
+use super::values::{boolean, none, some};
+use super::{Broken, Error, OWNER_ROLE, Rot};
 
 mod encode;
 
@@ -631,7 +632,7 @@ impl Row<'_> {
 
     /// Returns the duration an `Option Duration` field `f` holds, refusing one below 0 as out of
     /// range.
-    pub(crate) fn optional_length(&self, f: Field) -> Result<Option<NonNegative>, Rot> {
+    fn optional_length(&self, f: Field) -> Result<Option<NonNegative>, Rot> {
         self.optional_duration(f)?
             .map(|d| NonNegative::new(d).ok_or_else(|| self.out_of_range(f)))
             .transpose()
@@ -687,7 +688,7 @@ impl Row<'_> {
     }
 
     /// Returns the text an `Option Text` field holds.
-    pub(crate) fn optional_text(&self, f: Field) -> Result<Option<&str>, Rot> {
+    fn optional_text(&self, f: Field) -> Result<Option<&str>, Rot> {
         self.optional(f, |v| match v {
             Value::Text(t) => Some(t.as_str()),
             _ => None,
@@ -726,9 +727,24 @@ impl RoleRow {
 }
 
 const ROLE: Fields = ctor_fields(k::ROLE, &["id", "name", "created"]);
-pub(crate) const ROLE_ID: Field = field(ROLE, "id");
-pub(crate) const ROLE_NAME: Field = field(ROLE, "name");
-pub(crate) const ROLE_CREATED: Field = field(ROLE, "created");
+const ROLE_ID: Field = field(ROLE, "id");
+const ROLE_NAME: Field = field(ROLE, "name");
+const ROLE_CREATED: Field = field(ROLE, "created");
+
+impl Codec<RoleRow> {
+    /// Returns the position of the role constructor and the stored row of role `id`, named
+    /// `name` and created at `created`, in declared order.
+    pub(crate) fn role(&self, id: i64, name: &str, created: i64) -> (u32, Vec<Value>) {
+        self.encode(
+            k::ROLE,
+            [
+                (ROLE_ID, Value::I64(id)),
+                (ROLE_NAME, Value::Text(name.to_owned())),
+                (ROLE_CREATED, Value::Instant(created)),
+            ],
+        )
+    }
+}
 
 impl Relation for relation::Roles {
     type Row = RoleRow;
@@ -776,6 +792,42 @@ pub(crate) struct RoleGrant {
 }
 
 impl RoleGrant {
+    /// Returns the `Log` row `id` of grant `g` on `target`, granted by the schema owner.
+    pub(crate) fn log(id: i64, g: &LogGrant, target: String) -> RoleGrant {
+        RoleGrant {
+            id,
+            kind: GrantKind::Log,
+            privilege: g.privilege.privilege(),
+            target: Some(target),
+            grantee: g.role.clone(),
+            grantor: OWNER_ROLE.to_owned(),
+            grant_option: g.grant_option,
+            dormant: g.dormant,
+        }
+    }
+
+    /// Returns the `Deployment` row `id` of a grant of `privilege` on `target` to `grantee` by
+    /// `grantor`, not dormant.
+    pub(crate) fn deployment(
+        id: i64,
+        privilege: Privilege,
+        target: Option<String>,
+        grantee: String,
+        grantor: String,
+        grant_option: bool,
+    ) -> RoleGrant {
+        RoleGrant {
+            id,
+            kind: GrantKind::Deployment,
+            privilege,
+            target,
+            grantee,
+            grantor,
+            grant_option,
+            dormant: false,
+        }
+    }
+
     pub(crate) fn id(&self) -> i64 {
         self.id
     }
@@ -890,17 +942,51 @@ const GRANT: Fields = ctor_fields(
         "dormant",
     ],
 );
-pub(crate) const GRANT_ID: Field = field(GRANT, "id");
-pub(crate) const GRANT_KIND: Sum = sum(
+const GRANT_ID: Field = field(GRANT, "id");
+const GRANT_KIND: Sum = sum(
     field(GRANT, "kind"),
     &[nullary(k::GRANT_LOG), nullary(k::GRANT_DEPLOYMENT)],
 );
-pub(crate) const GRANT_PRIVILEGE: Field = field(GRANT, "privilege");
-pub(crate) const GRANT_TARGET: Field = field(GRANT, "target");
-pub(crate) const GRANT_GRANTEE: Field = field(GRANT, "grantee");
-pub(crate) const GRANT_GRANTOR: Field = field(GRANT, "grantor");
-pub(crate) const GRANT_OPTION: Field = field(GRANT, "grant_option");
-pub(crate) const GRANT_DORMANT: Field = field(GRANT, "dormant");
+const GRANT_PRIVILEGE: Field = field(GRANT, "privilege");
+const GRANT_TARGET: Field = field(GRANT, "target");
+const GRANT_GRANTEE: Field = field(GRANT, "grantee");
+const GRANT_GRANTOR: Field = field(GRANT, "grantor");
+const GRANT_OPTION: Field = field(GRANT, "grant_option");
+const GRANT_DORMANT: Field = field(GRANT, "dormant");
+
+impl Codec<RoleGrant> {
+    /// Returns the position of the grant constructor and the stored row of `g`, in declared
+    /// order.
+    pub(crate) fn grant(&self, g: &RoleGrant) -> (u32, Vec<Value>) {
+        let kind = match g.kind {
+            GrantKind::Log => k::GRANT_LOG,
+            GrantKind::Deployment => k::GRANT_DEPLOYMENT,
+        };
+        let text = |t: &str| Value::Text(t.to_owned());
+        self.encode(
+            k::ROLE_GRANT,
+            [
+                (GRANT_ID, Value::I64(g.id)),
+                (
+                    GRANT_KIND.field(),
+                    Value::Sum {
+                        ctor: self.tag(GRANT_KIND, kind),
+                        fields: Vec::new(),
+                    },
+                ),
+                (GRANT_PRIVILEGE, text(g.privilege.name())),
+                (
+                    GRANT_TARGET,
+                    g.target.as_deref().map(text).map_or_else(none, some),
+                ),
+                (GRANT_GRANTEE, text(&g.grantee)),
+                (GRANT_GRANTOR, text(&g.grantor)),
+                (GRANT_OPTION, boolean(g.grant_option)),
+                (GRANT_DORMANT, boolean(g.dormant)),
+            ],
+        )
+    }
+}
 
 impl Relation for relation::Grants {
     type Row = RoleGrant;

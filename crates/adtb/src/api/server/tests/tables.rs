@@ -21,7 +21,7 @@ use crate::write::RebuildTurn;
 use adtb_store::storage::{Damage, HEADER_LEN, Pager};
 
 use super::super::RoleAuthority;
-use super::{Capability, Error, Tables, Val};
+use super::{Capability, Error, Given, Tables, Val};
 
 type Authority = RoleAuthority<SimRuntime>;
 
@@ -337,17 +337,13 @@ fn an_overlapping_drop_forces_a_canonical_grant_writer_to_recheck_the_role() {
                         wait_for(&rt, &resume);
                     }
                     let id = t.next_grant_id(e, tx)?;
-                    changes.insert(
-                        t.grants,
-                        t.grant_value(
-                            id,
-                            "web",
-                            Privilege::Capability(Capability::Assert),
-                            None,
-                            "owner",
-                            true,
-                        ),
-                    );
+                    let given = Given {
+                        grantor: "owner",
+                        grantee: "web",
+                        privilege: Privilege::Capability(Capability::Assert),
+                        target: None,
+                    };
+                    changes.insert(t.grants, t.deployment_grant(id, &given, true)?.value);
                     t.audit(
                         e,
                         changes,

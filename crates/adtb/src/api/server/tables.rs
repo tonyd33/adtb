@@ -8,9 +8,8 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::catalog::codec::{
-    Codec, Ctor, Decode, Field, Fields, GRANT_DORMANT, GRANT_GRANTEE, GRANT_GRANTOR, GRANT_ID,
-    GRANT_KIND, GRANT_OPTION, GRANT_PRIVILEGE, GRANT_TARGET, GrantKind, ROLE_CREATED, ROLE_ID,
-    ROLE_NAME, Relation, RoleGrant, RoleRow, ctor_fields, field, relation,
+    Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, ctor_fields,
+    field, relation,
 };
 use crate::catalog::{Rot, engine_relation};
 use crate::exec::{self, Val};
@@ -133,6 +132,15 @@ impl<'s> Tables<'s> {
                 })
             })
             .transpose()?;
+        let row = RoleGrant::deployment(
+            id,
+            given.privilege,
+            text,
+            given.grantee.to_owned(),
+            given.grantor.to_owned(),
+            grant_option,
+        );
+        let codec = Codec::<RoleGrant>::new(self.schema);
         Ok(Grant {
             id,
             grantee: given.grantee.to_owned(),
@@ -142,14 +150,7 @@ impl<'s> Tables<'s> {
             privilege: given.privilege,
             target: given.target.cloned(),
             dormant: false,
-            value: self.grant_value(
-                id,
-                given.grantee,
-                given.privilege,
-                text.as_deref(),
-                given.grantor,
-                grant_option,
-            ),
+            value: codec.val(self.schema, codec.grant(&row)),
         })
     }
 
@@ -320,15 +321,8 @@ impl<'s> Tables<'s> {
     }
 
     pub(super) fn role_value(&self, role: &Role) -> Val {
-        let (c, fields) = Codec::<RoleRow>::new(self.schema).encode(
-            k::ROLE,
-            [
-                (ROLE_ID, Val::Int(role.id.0)),
-                (ROLE_NAME, Val::text(&role.name)),
-                (ROLE_CREATED, Val::Instant(role.created)),
-            ],
-        );
-        Val::ctor(c, fields)
+        let codec = Codec::<RoleRow>::new(self.schema);
+        codec.val(self.schema, codec.role(role.id.0, &role.name, role.created))
     }
 
     pub(super) fn grants<R: Runtime>(
@@ -356,37 +350,6 @@ impl<'s> Tables<'s> {
                 })
             })
             .collect()
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    pub(super) fn grant_value(
-        &self,
-        id: i64,
-        role: &str,
-        privilege: Privilege,
-        target: Option<&str>,
-        grantor: &str,
-        grant_option: bool,
-    ) -> Val {
-        let codec = Codec::<RoleGrant>::new(self.schema);
-        let kind = codec.tag(GRANT_KIND, k::GRANT_DEPLOYMENT);
-        let (c, fields) = codec.encode(
-            k::ROLE_GRANT,
-            [
-                (GRANT_ID, Val::Int(id)),
-                (GRANT_KIND.field(), Val::ctor(kind, Vec::new())),
-                (GRANT_PRIVILEGE, Val::text(privilege.name())),
-                (
-                    GRANT_TARGET,
-                    target.map_or_else(Val::none, |t| Val::some(Val::text(t))),
-                ),
-                (GRANT_GRANTEE, Val::text(role)),
-                (GRANT_GRANTOR, Val::text(grantor)),
-                (GRANT_OPTION, Val::bool(grant_option)),
-                (GRANT_DORMANT, Val::bool(false)),
-            ],
-        );
-        Val::ctor(c, fields)
     }
 
     /// Returns a new id of `catalog::roles`.

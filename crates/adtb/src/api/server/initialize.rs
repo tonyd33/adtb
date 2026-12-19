@@ -1,8 +1,5 @@
-use adtb_lang::ids::engine_ctor as k;
-
-use crate::catalog::codec::{Codec, ROLE_CREATED, ROLE_ID, ROLE_NAME, RoleRow};
+use crate::catalog::codec::{Codec, RoleRow};
 use crate::catalog::{Catalog, Rewrite};
-use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
@@ -24,14 +21,7 @@ pub(in crate::api) fn initialize<R: Runtime>(
     if !held.is_empty() {
         return Err(corrupt(Corruption::NoSchemaOwner));
     }
-    let row = codec.encode(
-        k::ROLE,
-        [
-            (ROLE_ID, Value::I64(OWNER_ID)),
-            (ROLE_NAME, Value::Text(OWNER_ROLE.to_owned())),
-            (ROLE_CREATED, Value::Instant(micros(pager.wall()))),
-        ],
-    );
+    let row = codec.role(OWNER_ID, OWNER_ROLE, micros(pager.wall()));
     catalog
         .deploy(
             pager,

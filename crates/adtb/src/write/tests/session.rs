@@ -86,9 +86,7 @@ fn a_drop_while_panicking_or_once_closed_releases_records_nothing_and_counts() {
 #[test]
 fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
     use crate::catalog::Rewrite;
-    use crate::catalog::codec::{Codec, ROLE_CREATED, ROLE_ID, ROLE_NAME, RoleRow};
-    use crate::key::Value as Field;
-    use adtb_lang::ids::engine_ctor as k;
+    use crate::catalog::codec::{Codec, RoleRow};
 
     let f = Fixture::new(ITEMS);
     let mut sim = write_path::sim(4, Config::default(), &f);
@@ -99,14 +97,7 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
         let y = user.xid().expect("a writer has an id");
         let x = db.txns().next();
         let codec = Codec::<RoleRow>::new(w.catalog().schema());
-        let row = codec.encode(
-            k::ROLE,
-            [
-                (ROLE_ID, Field::I64(100)),
-                (ROLE_NAME, Field::Text("r100".to_owned())),
-                (ROLE_CREATED, Field::Instant(0)),
-            ],
-        );
+        let row = codec.role(100, "r100", 0);
         let rewrite = Rewrite {
             relation: codec.relation(),
             deleted: Vec::new(),

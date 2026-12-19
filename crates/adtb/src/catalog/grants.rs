@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Privilege};
-use adtb_lang::ids::engine_ctor as k;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
@@ -15,12 +14,8 @@ use crate::sequence::{CounterError, Sequences};
 use adtb_store::storage::Pager;
 
 use super::Rot;
-use super::codec::{
-    Codec, GRANT_DORMANT, GRANT_GRANTEE, GRANT_GRANTOR, GRANT_ID, GRANT_KIND, GRANT_OPTION,
-    GRANT_PRIVILEGE, GRANT_TARGET, GrantKind, RoleGrant, RoleRow,
-};
+use super::codec::{Codec, GrantKind, RoleGrant, RoleRow};
 use super::roots::RootsRow;
-use super::values::{self, boolean};
 use super::{Broken, Catalog, Change, Error, Migrating, OWNER_ROLE, Snapshot, delete_rows};
 
 /// A log grant whose role did not exist when its row was written. It allows nothing.
@@ -72,27 +67,10 @@ impl Shape {
 
     /// Returns the `Log` row of grant `g` with row id `id`.
     fn log_row(&self, schema: &Schema, g: &LogGrant, id: i64) -> Result<Vec<Value>, Error> {
-        let kind = Value::Sum {
-            ctor: self.codec.tag(GRANT_KIND, k::GRANT_LOG),
-            fields: Vec::new(),
-        };
-        let (_, row) = self.codec.encode(
-            k::ROLE_GRANT,
-            [
-                (GRANT_ID, Value::I64(id)),
-                (GRANT_KIND.field(), kind),
-                (
-                    GRANT_PRIVILEGE,
-                    Value::Text(g.privilege.privilege().name().to_owned()),
-                ),
-                (GRANT_TARGET, values::some(Value::Text(target(schema, g)?))),
-                (GRANT_GRANTEE, Value::Text(g.role.clone())),
-                (GRANT_GRANTOR, Value::Text(OWNER_ROLE.to_owned())),
-                (GRANT_OPTION, boolean(g.grant_option)),
-                (GRANT_DORMANT, boolean(g.dormant)),
-            ],
-        );
-        Ok(row)
+        Ok(self
+            .codec
+            .grant(&RoleGrant::log(id, g, target(schema, g)?))
+            .1)
     }
 }
 
