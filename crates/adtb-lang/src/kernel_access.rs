@@ -1,4 +1,4 @@
-use super::{Kind, Tm, TxnOptions, Var};
+use super::{Const, Kind, Tm, TxnOptions, Var};
 
 impl Kind {
     /// Returns the variable this term reads, `None` for any other term.
@@ -45,6 +45,13 @@ impl Kind {
     pub fn as_transact(&self) -> Option<(Tm, &TxnOptions)> {
         match self {
             Kind::Transact(b, o) => Some((*b, o)),
+            _ => None,
+        }
+    }
+
+    pub fn as_const(&self) -> Option<&Const> {
+        match self {
+            Kind::Const(c) => Some(c),
             _ => None,
         }
     }

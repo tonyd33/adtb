@@ -488,8 +488,8 @@ impl Prepared {
         let literals: usize = self
             .terms
             .iter()
-            .map(|n| match &n.kind {
-                Kind::Const(Const::Text(t)) => t.len(),
+            .map(|n| match n.kind.as_const() {
+                Some(Const::Text(t)) => t.len(),
                 _ => 0,
             })
             .sum();

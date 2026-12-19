@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::*;
 use crate::ast::{Arm, CtorSel, Expr, ExprKind, Lit, Pattern, PatternKind, Payload, UnOp};
-use crate::kernel::{Kind, Prim};
+use crate::kernel::Prim;
 use crate::limit::{self, Pass};
 
 /// A pattern elaborated against the type of the value it matches.
@@ -203,8 +203,8 @@ impl Checker<'_> {
     }
 
     fn lit_eq(&self, a: Tm, b: Tm) -> bool {
-        match (self.terms.kind(a), self.terms.kind(b)) {
-            (Kind::Const(x), Kind::Const(y)) => x == y,
+        match (self.terms.kind(a).as_const(), self.terms.kind(b).as_const()) {
+            (Some(x), Some(y)) => x == y,
             _ => a == b,
         }
     }

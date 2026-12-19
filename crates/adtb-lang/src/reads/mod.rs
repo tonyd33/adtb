@@ -1024,9 +1024,7 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
             .iter()
             .map(|&a| (a, Whole::No, Use::Evaluated))
             .collect(),
-        Kind::Prim(Prim::Eq, xs)
-            if xs.iter().any(|&x| matches!(terms.kind(x), Kind::Const(..))) =>
-        {
+        Kind::Prim(Prim::Eq, xs) if xs.iter().any(|&x| terms.kind(x).as_const().is_some()) => {
             xs.iter().map(|&x| (x, Whole::Yes, tests)).collect()
         }
         Kind::Let(_, e, body) => vec![(*e, Whole::No, Use::Evaluated), (*body, whole, used)],

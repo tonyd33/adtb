@@ -364,7 +364,7 @@ impl<'s> Totality<'s> {
 
 /// Returns whether `count` is a nonnegative integer literal.
 pub fn literal_count(terms: &Terms, count: Tm) -> bool {
-    matches!(terms.kind(count), Kind::Const(Const::Int(n)) if *n >= 0)
+    matches!(terms.kind(count).as_const(), Some(Const::Int(n)) if *n >= 0)
 }
 
 fn is_float(t: &Ty) -> bool {

@@ -153,11 +153,9 @@ pub struct TermKind(pub Kind);
 
 impl PartialEq for TermKind {
     fn eq(&self, other: &TermKind) -> bool {
-        match (&self.0, &other.0) {
-            (Kind::Const(Const::Float(a)), Kind::Const(Const::Float(b))) => {
-                a.to_bits() == b.to_bits()
-            }
-            (a, b) => a == b,
+        match (self.0.as_const(), other.0.as_const()) {
+            (Some(Const::Float(a)), Some(Const::Float(b))) => a.to_bits() == b.to_bits(),
+            _ => self.0 == other.0,
         }
     }
 }
