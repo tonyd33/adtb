@@ -9,7 +9,13 @@ use crate::schema::Schema;
 use crate::span::*;
 use crate::types::*;
 
-pub use crate::elab::*;
+pub use crate::elab::{
+    Adhoc, AdhocCommand, AggregateTerms, AsCommitted, AsSchema, Bundles, Checker, Command,
+    Compiled, Explained, InScope, Pasts, Program, ProgramBody, Query, Ref, RestorePoint, RowBody,
+    Source, Txn, check_feed, check_row, element_refs, row_query, schema_refs, scope_refs,
+};
+pub(crate) use crate::elab::{Judge, Judged, view_element_refs};
+use crate::elab::{adhoc_in, bodies, past_in, query_in, script, txn_in};
 
 mod order;
 pub use order::{declaration_order, schema_migration};

@@ -48,7 +48,11 @@ mod types;
 
 pub use crate::refs::{CtorRef, FieldPart, FieldRef, Ref};
 pub use engine::EngineCtors;
-pub use ids::*;
+pub(crate) use ids::{ElementRefs, objects};
+pub use ids::{
+    KeyKind, Object, ObjectKey, Owner, anonymous_row, is_named, keyed, named_ids, placing,
+};
+use ids::{declared, engine};
 pub use inputs::{States, build_with};
 pub use prelude::{Prelude, ctor};
 pub(crate) use same::{

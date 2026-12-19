@@ -289,7 +289,7 @@ pub struct AggregateTerms {
 
 /// What a body may refer to besides its locals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Context {
+pub(crate) enum Context {
     /// A body a schema declares or a bundle registers.
     Schema,
     /// Ad hoc text: `_` covers a sum's remaining constructors.
@@ -770,7 +770,7 @@ pub fn check_feed(
 
 /// Returns the relation variable a feed of a bundle that reads the modules of `vis` names, as
 /// [`check_feed`] does.
-pub fn check_feed_in(
+fn check_feed_in(
     schema: &Schema,
     vis: Visible,
     f: &ast::FeedDecl,
