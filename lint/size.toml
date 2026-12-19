@@ -26,7 +26,7 @@
 "crates/adtb-file" = 6562
 "crates/adtb-heap" = 48784
 "crates/adtb-lang" = 366859
-"crates/adtb-server" = 3246
+"crates/adtb-server" = 5
 "crates/adtb-wire" = 5925
 "crates/adtb-shell" = 3866
 "crates/adtb-store" = 116959
@@ -46,7 +46,7 @@
 "crates/adtb-lang" = 88687
 "crates/adtb-reference" = 30147
 "crates/adtb-script" = 1861
-"crates/adtb-server" = 3539
+"crates/adtb-server" = 7
 "crates/adtb-wire" = 6664
 "crates/adtb-shell" = 8159
 "crates/adtb-sim" = 326714
