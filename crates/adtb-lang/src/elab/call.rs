@@ -56,7 +56,7 @@ impl Checker<'_> {
                     continue;
                 }
                 if wants_expected(e) {
-                    self.literal_parts(e, pty, n, &mut literals, &mut deferred, mine)?;
+                    self.literal_parts(e, pty, &mut literals, &mut deferred, mine)?;
                 } else {
                     let o = self.synth(e)?;
                     bound(self.schema, pty, &o.ty, Side::Lower, false, &mut bounds);
@@ -194,17 +194,16 @@ impl Checker<'_> {
 
     /// Bound each type parameter `pty` mentions by the parts of literal `e` that have a type
     /// without an expected one, and add to `deferred` each constructor at a bare parameter that
-    /// has none.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    /// has none. `literals` holds one bound per type parameter.
     fn literal_parts<'e>(
         &mut self,
         e: &'e Expr,
         pty: &Ty,
-        n: usize,
         literals: &mut [Bounds],
         deferred: &mut Vec<(&'e Expr, usize)>,
         mine: &mut Vec<*const Expr>,
     ) -> R<()> {
+        let n = literals.len();
         if !mentions_any_param(pty, n) || matches!(e.kind, ExprKind::Lambda(..)) {
             return Ok(());
         }
@@ -219,13 +218,13 @@ impl Checker<'_> {
             (ExprKind::Record(ast::RecordExpr::Fields(fs, _)), Ty::Record(ftys)) => {
                 for (name, f) in fs {
                     if let Some((_, t)) = ftys.iter().find(|(m, _)| *m == name.text) {
-                        self.literal_parts(f, t, n, literals, deferred, mine)?;
+                        self.literal_parts(f, t, literals, deferred, mine)?;
                     }
                 }
             }
             (ExprKind::Set(xs), Ty::Set(t) | Ty::NonEmpty(t)) => {
                 for x in xs {
-                    self.literal_parts(x, t, n, literals, deferred, mine)?;
+                    self.literal_parts(x, t, literals, deferred, mine)?;
                 }
             }
             (
@@ -244,7 +243,7 @@ impl Checker<'_> {
                 let ftys = ctor_fields(self.schema, d, args, c);
                 for (name, f) in fs {
                     if let Some((_, t, _)) = ftys.iter().find(|(m, _, _)| *m == name.text) {
-                        self.literal_parts(f, t, n, literals, deferred, mine)?;
+                        self.literal_parts(f, t, literals, deferred, mine)?;
                     }
                 }
             }
