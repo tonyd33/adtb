@@ -1408,6 +1408,10 @@ impl<R: Runtime> Registered<R> {
         (1..).zip(self.checked.entries.iter().map(Entry::callee))
     }
 
+    pub(super) fn schema(&self) -> &Arc<CommittedSchema> {
+        self.checked.schema()
+    }
+
     /// Returns the header of a bundle's registration.
     pub(super) fn header(&self) -> Option<&Header> {
         self.checked.header.as_ref()

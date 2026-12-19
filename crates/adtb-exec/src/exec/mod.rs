@@ -65,9 +65,7 @@ pub use store::{
 pub use store::{Conv, conv, from_stored, from_stored_row, to_key, to_stored};
 pub use stream::{Produced, Production, produce};
 pub use types::{ctor_set, ctors, key_fields};
-#[cfg(any(test, feature = "testing"))]
-pub use value::F32;
-pub use value::{F64, Val};
+pub use value::{F32, F64, Val};
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;

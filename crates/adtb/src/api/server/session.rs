@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use crate::api::entered::{Enters, WeakHandle};
-use adtb_lang::types::RelId;
+use adtb_lang::types::{Base, Fields, RelId, Ty};
+use adtb_wire::wire::{self, Type};
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::Txn;
 
 use super::super::bundle::BundleWriter;
+use super::super::wire::from_wire;
 use super::super::{Entered, Error, RejectReason, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
@@ -23,9 +25,39 @@ pub struct RoleSession<R: Runtime = adtb_sys::os::OsRuntime> {
 }
 
 impl<R: Runtime> RoleSession<R> {
+    /// Returns the session's id, as `sys::sessions` shows it.
+    pub fn id(&self) -> u64 {
+        self.live.id()
+    }
+
     /// Returns the role name authenticated when the session was issued.
     pub fn role_name(&self) -> &str {
         &self.name
+    }
+
+    /// Returns `params`, the parameters of a CallText, as the names, types and values
+    /// [`RoleSession::submit_text`] takes.
+    ///
+    /// Fail with `Malformed` naming a parameter whose value no value of its type encodes as, and
+    /// with `Invalid` naming one whose type is not a base type, a set or an anonymous record of
+    /// them, which the engine does not take as a parameter yet.
+    pub fn text_params(&self, params: &[wire::Param]) -> Result<Vec<(String, Ty, Val)>, Error> {
+        let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+        let schema = e.enter().schema().clone();
+        (params.iter())
+            .map(|p| {
+                let ty = param_ty(&p.ty).ok_or_else(|| {
+                    Error::invalid(format!(
+                        "parameter `{}` is of a type the server does not take yet",
+                        p.name
+                    ))
+                })?;
+                let v = from_wire(&schema, &ty, &p.ty, &p.value).ok_or_else(|| {
+                    Error::malformed(format!("parameter `{}` is no value of its type", p.name))
+                })?;
+                Ok((p.name.clone(), ty, v))
+            })
+            .collect()
     }
 
     pub(super) fn authority(&self) -> RoleAuthority<R> {
@@ -198,4 +230,46 @@ impl<R: Runtime> Entered<'_, R> {
             })
         })
     }
+}
+
+/// Returns the type a parameter's descriptor `w` describes: a base type, a set of one, or an
+/// anonymous record of them with no name twice. Returns `None` for any other.
+fn param_ty(w: &Type) -> Option<Ty> {
+    Some(Ty::Base(match w {
+        Type::I8 => Base::I8,
+        Type::I16 => Base::I16,
+        Type::I32 => Base::I32,
+        Type::I64 => Base::I64,
+        Type::F32 => Base::F32,
+        Type::F64 => Base::F64,
+        Type::Decimal(s) => Base::Decimal(*s),
+        Type::Text => Base::Text,
+        Type::Bytes => Base::Bytes,
+        Type::Instant => Base::Instant,
+        Type::Date => Base::Date,
+        Type::Time => Base::Time,
+        Type::DateTime => Base::DateTime,
+        Type::ZonedDateTime => Base::ZonedDateTime,
+        Type::Duration => Base::Duration,
+        Type::Period => Base::Period,
+        Type::SortKey => Base::SortKey,
+        Type::Set(e) => return Some(Ty::Set(Box::new(param_ty(e)?))),
+        Type::Record { name, fields } if name.is_empty() && fields.is_empty() => {
+            return Some(Ty::Unit);
+        }
+        Type::Record { name, fields } if name.is_empty() => {
+            let mut names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+            names.sort_unstable();
+            names.windows(2).all(|n| n[0] != n[1]).then_some(())?;
+            let fs = (fields.iter())
+                .map(|f| Some((f.name.clone(), param_ty(&f.ty)?)))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(Ty::Record(Fields::new(fs)));
+        }
+        Type::Uuid
+        | Type::Record { .. }
+        | Type::Sum { .. }
+        | Type::Key { .. }
+        | Type::Newtype { .. } => return None,
+    }))
 }

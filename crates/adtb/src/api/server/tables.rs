@@ -422,6 +422,41 @@ impl<'s> Tables<'s> {
         Ok(())
     }
 
+    /// Returns the rules of `listener`, in ordinal order.
+    pub(super) fn peer_rules<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        listener: &str,
+    ) -> Result<Vec<PeerRow>, Error> {
+        let codec = Codec::<PeerRow>::new(self.schema);
+        let mut rules: Vec<PeerRow> = (self.typed(e, tx, &codec)?.into_iter())
+            .map(|(p, _)| p)
+            .filter(|p| p.listener == listener)
+            .collect();
+        rules.sort_by_key(|p| p.ordinal);
+        Ok(rules)
+    }
+
+    /// Insert the row of rule `p`.
+    pub(super) fn add_peer(&self, changes: &mut Changes, p: &PeerRow) -> Result<(), Error> {
+        let codec = Codec::<PeerRow>::new(self.schema);
+        let ordinal = i32::try_from(p.ordinal).map_err(|_| {
+            Error::invalid(format!("listener `{}` has no ordinal left", p.listener))
+        })?;
+        let (c, fields) = codec.encode(
+            k::PEER_MAPPING,
+            [
+                (PEER_LISTENER, Val::text(&p.listener)),
+                (PEER_ORDINAL, Val::Int(i64::from(ordinal))),
+                (PEER_PATTERN, Val::text(&p.pattern)),
+                (PEER_ROLE, Val::text(&p.role)),
+            ],
+        );
+        changes.insert(self.peers, Val::ctor(c, fields));
+        Ok(())
+    }
+
     /// Record that `role`, running as its own service, made the deployment change `statement`.
     pub(super) fn audit<R: Runtime>(
         &self,
@@ -604,13 +639,20 @@ impl Decode for CredentialRow {
     })];
 }
 
-/// A row of `catalog::peer_mappings`, read for its role.
+/// A row of `catalog::peer_mappings`: a rule of a listener, by its ordinal, mapping the peers its
+/// pattern matches to a role.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct PeerRow {
-    role: String,
+    pub(super) listener: String,
+    pub(super) ordinal: i64,
+    pub(super) pattern: String,
+    pub(super) role: String,
 }
 
 const PEER: Fields = ctor_fields(k::PEER_MAPPING, &["listener", "ordinal", "pattern", "role"]);
+const PEER_LISTENER: Field = field(PEER, "listener");
+const PEER_ORDINAL: Field = field(PEER, "ordinal");
+const PEER_PATTERN: Field = field(PEER, "pattern");
 const PEER_ROLE: Field = field(PEER, "role");
 
 impl Relation for relation::PeerMappings {
@@ -621,6 +663,9 @@ impl Decode for PeerRow {
     type Relation = relation::PeerMappings;
     const CTORS: &'static [Ctor<PeerRow>] = &[Ctor::new(PEER, |r| {
         Ok(PeerRow {
+            listener: r.text(PEER_LISTENER)?.to_owned(),
+            ordinal: r.int32(PEER_ORDINAL)?,
+            pattern: r.text(PEER_PATTERN)?.to_owned(),
             role: r.text(PEER_ROLE)?.to_owned(),
         })
     })];

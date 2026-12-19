@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
 use adtb_lang::types::Ty;
+use adtb_wire::wire;
 
 use crate::catalog::{GrantKind, saturated};
 use crate::exec::Val;
@@ -10,6 +11,7 @@ use crate::runtime::Runtime;
 
 use super::super::bundle::{Callable, EDITION, Row, Stored};
 use super::super::registered::{Callee, Registered};
+use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
 use super::grant::Calls;
 use super::tables::{CallOrigin, Grant, Tables, service};
@@ -23,6 +25,8 @@ pub struct Pins {
     pub version: Option<(u64, String)>,
     /// The catalog version the bundle pins.
     pub catalog: Option<u64>,
+    /// Expect a bundle pinning no catalog version when `catalog` is `None`.
+    pub catalog_exact: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,9 +167,8 @@ impl<R: Runtime> RoleAuthority<R> {
                 version: header.map_or(0, |h| saturated(h.pins)),
             }));
         }
-        if let Some(catalog) = pins.catalog
-            && header.is_none_or(|h| h.catalog != Some(catalog))
-        {
+        let expected = pins.catalog.is_some() || pins.catalog_exact;
+        if expected && header.is_none_or(|h| h.catalog != pins.catalog) {
             let pinned = header.and_then(|h| h.catalog).unwrap_or(0);
             return Err(Error::rejected(RejectReason::CatalogMismatch {
                 bundle: bundle.to_owned(),
@@ -301,6 +304,44 @@ impl<R: Runtime> RoleBinding<R> {
             submit(&e, (admitted, work), Some(call), opts, None)
         };
         submitted().map_err(served)
+    }
+
+    /// Returns the arguments of the callable of `ordinal` that `bytes` encode: one value of each
+    /// parameter's type at the pinned version, in declared order, as the wire encodes them.
+    ///
+    /// Fail with `UnknownQuery` for an ordinal past the bundle's callables, and with `Malformed`
+    /// naming the first argument that is no value of its type, or the bytes past the last.
+    pub fn arguments(&self, ordinal: u32, bytes: &[u8]) -> Result<Vec<Val>, Error> {
+        let callee = (self.registered.callee(ordinal))
+            .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
+        let schema = self.registered.schema();
+        let limits = wire::Limits {
+            bytes: bytes.len(),
+            items: bytes.len().saturating_add(1),
+        };
+        let mut r = wire::Reader::new(bytes, limits);
+        let malformed = |i: usize| {
+            Error::malformed(format!(
+                "argument {} of `{}` is not a value of its declared parameter type",
+                i + 1,
+                callee.name
+            ))
+        };
+        let args = (callee.types.iter().enumerate())
+            .map(|(i, ty)| {
+                let w = result_type(schema, ty).ok_or_else(|| malformed(i))?;
+                let v = wire::decode(&w, &mut r).map_err(|_| malformed(i))?;
+                from_wire(schema, ty, &w, &v).ok_or_else(|| malformed(i))
+            })
+            .collect::<Result<Vec<Val>, Error>>()?;
+        let past = r.remaining().len();
+        if past > 0 {
+            return Err(Error::malformed(format!(
+                "the arguments of `{}` hold {past} bytes past its last parameter",
+                callee.name
+            )));
+        }
+        Ok(args)
     }
 
     pub(super) fn session(&self) -> &RoleSession<R> {

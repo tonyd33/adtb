@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::Committed;
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
+use adtb_wire::wire::{self, Type};
 
 use crate::exec::{Arena, Val};
 
 use super::super::arrow::{self, ArrowField, ArrowSchema, RecordBatch};
+use super::super::error_value::unwired;
+use super::super::wire::{Unencoded, Unwired};
 use super::super::{Error, Position, TxnId};
 
 /// The form a task's result batches take.
@@ -22,7 +25,10 @@ pub enum Format {
 /// The type and form of one result's elements, which every batch of the result shares.
 #[derive(Debug)]
 pub struct Layout {
+    schema: Arc<Committed>,
     ty: Ty,
+    /// The wire type of each element, for a task submitted for rows.
+    wire: Option<Type>,
     form: Form,
     ordered: bool,
     described: Option<Vec<u8>>,
@@ -31,21 +37,23 @@ pub struct Layout {
 
 impl Layout {
     pub(super) fn new(
-        schema: &Schema,
+        schema: &Arc<Committed>,
         ty: Ty,
         ordered: bool,
         format: Format,
     ) -> Result<Layout, Error> {
-        let (described, arrow) = match format {
+        let (wire, described, arrow) = match format {
             Format::Rows => {
                 let wire = super::super::wire::result_type(schema, &ty);
-                let described = super::super::wire::result_type_body(&ty, wire, ordered)?;
-                (Some(described), None)
+                let described = super::super::wire::result_type_body(&ty, wire.clone(), ordered)?;
+                (wire, Some(described), None)
             }
-            Format::Arrow => (None, Some(arrow::layout(schema, &ty)?)),
+            Format::Arrow => (None, None, Some(arrow::layout(schema, &ty)?)),
         };
         Ok(Layout {
             form: Form::of(schema, &ty),
+            schema: schema.clone(),
+            wire,
             ty,
             ordered,
             described,
@@ -73,6 +81,27 @@ impl Layout {
     /// submitted for Arrow.
     pub fn result_type(&self) -> Option<&[u8]> {
         self.described.as_deref()
+    }
+
+    /// Returns the wire encoding of each element of `batch`, a batch of this layout's task
+    /// submitted for rows, in the batch's order.
+    ///
+    /// Fail with an internal error naming the element type when the task was submitted for Arrow
+    /// or an element has no wire encoding.
+    pub fn rows(&self, batch: &ResultBatch) -> Result<Vec<Vec<u8>>, Error> {
+        let unwired = |why| Error::rejected(unwired(Unwired::Result(self.ty.clone()), why));
+        let (Some(w), Some(rows)) = (&self.wire, batch.rows()) else {
+            return Err(unwired(Unencoded::NoType));
+        };
+        (rows.iter())
+            .map(|v| {
+                let value = super::super::wire::to_wire(&self.schema, &self.ty, w, v)
+                    .ok_or_else(|| unwired(Unencoded::NotOfType))?;
+                let mut out = wire::Writer::new();
+                wire::encode(w, &value, &mut out).map_err(|e| unwired(Unencoded::Wire(e)))?;
+                Ok(out.into_bytes())
+            })
+            .collect()
     }
 
     /// Returns the schema of the record batches of a task submitted for Arrow.

@@ -962,10 +962,20 @@ mod codecs {
 
     impl Sampled for PeerRow {
         fn samples(_: &Schema) -> Vec<Sample<PeerRow>> {
-            let want = PeerRow { role: "web".into() };
+            let want = PeerRow {
+                listener: "local".into(),
+                ordinal: 3,
+                pattern: "dep*".into(),
+                role: "web".into(),
+            };
             vec![(
                 k::PEER_MAPPING,
-                vec![("role", Value::Text("web".into()))],
+                vec![
+                    ("listener", Value::Text("local".into())),
+                    ("ordinal", Value::I32(3)),
+                    ("pattern", Value::Text("dep*".into())),
+                    ("role", Value::Text("web".into())),
+                ],
                 want,
             )]
         }

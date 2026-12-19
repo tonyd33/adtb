@@ -702,7 +702,8 @@ fn a_bind_compares_the_pins_only_for_a_role_that_holds_a_call() {
                 "web",
                 Pins {
                     version: Some((1, hash.clone())),
-                    catalog: None
+                    catalog: None,
+                    ..Pins::default()
                 }
             )),
             RejectReason::VersionMismatch { version: 2, .. }
@@ -712,7 +713,8 @@ fn a_bind_compares_the_pins_only_for_a_role_that_holds_a_call() {
                 "web",
                 Pins {
                     version: Some((2, "0".repeat(64))),
-                    catalog: None
+                    catalog: None,
+                    ..Pins::default()
                 }
             )),
             RejectReason::VersionMismatch { .. }
@@ -722,7 +724,8 @@ fn a_bind_compares_the_pins_only_for_a_role_that_holds_a_call() {
                 "web",
                 Pins {
                     version: None,
-                    catalog: Some(4)
+                    catalog: Some(4),
+                    ..Pins::default()
                 }
             )),
             RejectReason::CatalogMismatch { .. }
@@ -732,6 +735,7 @@ fn a_bind_compares_the_pins_only_for_a_role_that_holds_a_call() {
             Pins {
                 version: Some((1, hash.clone())),
                 catalog: None,
+                ..Pins::default()
             },
         ));
         assert_eq!(before, f.renewed());
@@ -740,6 +744,7 @@ fn a_bind_compares_the_pins_only_for_a_role_that_holds_a_call() {
             Pins {
                 version: Some((2, hash)),
                 catalog: None,
+                ..Pins::default()
             },
         )
         .expect("the pins agree");

@@ -1,13 +1,15 @@
 //! Values of the schema's types in the wire value encoding, through the codec of `adtb_wire`.
 
+use std::sync::Arc;
+
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
-use adtb_lang::types::{RelRef, Ty, TypeId};
+use adtb_lang::types::{Base, RelRef, Ty, TypeId};
 use adtb_wire::wire::{self, Field, ResultType, Type, Value, Writer};
 
 pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
-use crate::exec::{Val, zoned_offset};
+use crate::exec::{F32, F64, Val, zoned_offset};
 
 use super::error::Error;
 use super::error_value::unwired;
@@ -273,5 +275,178 @@ fn scalar(v: &Val) -> Option<Value> {
         Val::Ctor(..) | Val::Record(_) | Val::Set(_) | Val::List(_) | Val::Placeholder { .. } => {
             return None;
         }
+    })
+}
+
+/// Returns `v`, a value of `w`, the wire type of `ty`, as a value of `ty` at `schema`: the inverse
+/// of [`to_wire`]. Returns `None` for a value no value of `ty` encodes as, among them a zoned
+/// date-time whose offset is not its zone's at its local time.
+pub(in crate::api) fn from_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Value) -> Option<Val> {
+    back(schema, (ty, &[]), w, v)
+}
+
+fn back(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Value) -> Option<Val> {
+    Some(match (ty, w, v) {
+        (Ty::Base(b), _, v) => unscalar(*b, v)?,
+        (Ty::Param(i), w, v) => back(schema, (env.get(*i as usize)?, &[]), w, v)?,
+        (Ty::Data { def, args, .. }, w, v) => {
+            let inner: Vec<Ty> = args.iter().map(|a| a.subst(env)).collect();
+            back_data(schema, (*def, &inner), w, v)?
+        }
+        (Ty::Key { rel, .. }, Type::Key { value: kw, .. }, v) => back_key(schema, *rel, kw, v)?,
+        (Ty::Tag(t), Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
+            fields.is_empty().then_some(())?;
+            let at = match &**t {
+                Ty::Data { def, .. } => ctor_at(schema, *def, *tag)?,
+                Ty::Sum { ctors, .. } => {
+                    let name = &wcs.iter().find(|c| c.tag == *tag)?.name;
+                    u32::try_from(ctors.iter().position(|(n, _)| n == name)?).ok()?
+                }
+                _ => return None,
+            };
+            Val::tag(at)
+        }
+        (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Value::Set(xs)) => Val::set(
+            (xs.iter())
+                .map(|x| back(schema, (t, env), we, x))
+                .collect::<Option<_>>()?,
+        ),
+        (Ty::Record(fs), Type::Record { fields: wfs, .. }, Value::Record(xs)) => {
+            Val::record(unname(schema, (fs, env), wfs, xs)?)
+        }
+        (Ty::Sum { ctors, .. }, Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
+            let c = wcs.iter().find(|c| c.tag == *tag)?;
+            let at = ctors.iter().position(|(n, _)| *n == c.name)?;
+            let fs = &ctors.get(at)?.1;
+            Val::ctor(
+                u32::try_from(at).ok()?,
+                unname(schema, (fs, env), &c.fields, fields)?,
+            )
+        }
+        (Ty::Unit, _, Value::Record(xs)) if xs.is_empty() => Val::record(Vec::new()),
+        _ => return None,
+    })
+}
+
+/// Returns the position of the constructor of `def` whose wire tag is `tag`.
+fn ctor_at(schema: &Schema, def: TypeId, tag: u64) -> Option<u32> {
+    let TypeDefKind::Sum { ctors, .. } = &schema.ty(def).kind else {
+        return None;
+    };
+    let count = u32::try_from(ctors.len()).ok()?;
+    (0..count).find(|&at| wire_tag(schema, def, at) == Some(tag))
+}
+
+fn back_data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Value) -> Option<Val> {
+    Some(match (&schema.ty(def).kind, w, v) {
+        (TypeDefKind::Newtype { base, .. }, Type::Newtype { inner: w, .. }, v) => {
+            back(schema, (base, env), w, v)?
+        }
+        (TypeDefKind::Sum { header, ctors, .. }, _, _) => {
+            let (at, wfs, xs) = match (w, v) {
+                (Type::Record { fields, .. }, Value::Record(xs)) if ctors.len() == 1 => {
+                    (0, fields, xs)
+                }
+                (Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
+                    let c = wcs.iter().find(|c| c.tag == *tag)?;
+                    (ctor_at(schema, def, *tag)?, &c.fields, fields)
+                }
+                _ => return None,
+            };
+            let declared: Vec<(String, Ty)> = (header.iter())
+                .chain(&ctors.get(at as usize)?.fields)
+                .map(|f| (f.name.clone(), f.ty.clone()))
+                .collect();
+            Val::ctor(at, unname(schema, (&declared, env), wfs, xs)?)
+        }
+        _ => return None,
+    })
+}
+
+/// Returns the values `xs` of the wire fields `wfs` in the order of fields `fs`, each taken by its
+/// name.
+fn unname(
+    schema: &Schema,
+    (fs, env): (&[(String, Ty)], &[Ty]),
+    wfs: &[Field],
+    xs: &[Value],
+) -> Option<Vec<Val>> {
+    (fs.len() == xs.len() && fs.len() == wfs.len()).then_some(())?;
+    (fs.iter())
+        .map(|(name, ty)| {
+            let at = wfs.iter().position(|f| f.name == *name)?;
+            back(schema, (ty, env), &wfs.get(at)?.ty, xs.get(at)?)
+        })
+        .collect()
+}
+
+fn back_key(schema: &Schema, rel: RelRef, w: &Type, v: &Value) -> Option<Val> {
+    let RelRef::Declared(rel) = rel else {
+        return None;
+    };
+    let r = schema.relation(rel);
+    Some(match (&r.generate, w, v) {
+        (Some(Generator::Uuidv7), Type::Uuid, Value::Uuid(b)) => Val::Bytes(Arc::from(&b[..])),
+        (Some(Generator::Sequence), _, Value::Int(n)) => Val::Int(*n),
+        (Some(Generator::Sequence | Generator::Uuidv7), _, _) => return None,
+        (None | Some(Generator::Clock), Type::Record { fields: wfs, .. }, Value::Record(xs))
+            if r.key.len() > 1 =>
+        {
+            let names = key_names(schema, rel);
+            (names.len() == xs.len() && names.len() == wfs.len()).then_some(())?;
+            Val::record(
+                (names.iter())
+                    .map(|n| {
+                        let at = wfs.iter().position(|f| f.name == *n)?;
+                        let t = key_field_ty(schema, rel, n);
+                        back(schema, (&t, &[]), &wfs.get(at)?.ty, xs.get(at)?)
+                    })
+                    .collect::<Option<_>>()?,
+            )
+        }
+        (None | Some(Generator::Clock), w, v) => {
+            let [f] = r.key.as_slice() else {
+                return None;
+            };
+            back(schema, (&key_field_ty(schema, rel, f), &[]), w, v)?
+        }
+    })
+}
+
+/// Returns `v` as a value of base type `b`. Returns `None` for a value of another base type and a
+/// zoned date-time whose offset is not its zone's at its local time.
+fn unscalar(b: Base, v: &Value) -> Option<Val> {
+    Some(match (b, v) {
+        (Base::I8 | Base::I16 | Base::I32 | Base::I64, Value::Int(n)) => Val::Int(*n),
+        (Base::F32, Value::F32(x)) => Val::F32(F32::new(*x)),
+        (Base::F64, Value::F64(x)) => Val::F64(F64::new(*x)),
+        (Base::Decimal(_), Value::Decimal(n)) => Val::Decimal(*n),
+        (Base::Text, Value::Text(t)) => Val::Text(Arc::from(t.as_str())),
+        (Base::Bytes, Value::Bytes(b)) => Val::Bytes(Arc::from(&b[..])),
+        (Base::SortKey, Value::SortKey(b)) => Val::SortKey(Arc::from(&b[..])),
+        (Base::Instant, Value::Instant(n)) => Val::Instant(*n),
+        (Base::Date, Value::Date(d)) => Val::Date(*d),
+        (Base::Time, Value::Time(n)) => Val::Time(*n),
+        (Base::DateTime, Value::DateTime(n)) => Val::DateTime(*n),
+        (
+            Base::ZonedDateTime,
+            Value::Zoned {
+                local,
+                zone,
+                offset,
+            },
+        ) => {
+            (zoned_offset(*local, zone)? == *offset).then_some(())?;
+            Val::Zoned {
+                local: *local,
+                zone: Arc::from(zone.as_str()),
+            }
+        }
+        (Base::Duration, Value::Duration(n)) => Val::Duration(*n),
+        (Base::Period, Value::Period { months, days }) => Val::Period {
+            months: *months,
+            days: *days,
+        },
+        _ => return None,
     })
 }
