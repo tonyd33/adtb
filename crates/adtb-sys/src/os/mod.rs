@@ -1,6 +1,6 @@
 //! The runtime over the host: its clocks, threads, entropy and files.
 
-pub(crate) mod beneath;
+mod beneath;
 mod faults;
 mod files;
 mod pool;
@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, SystemTime};
 
+pub(crate) use self::beneath::{held, is_outside, list, read_only, write_new};
 pub use self::faults::{Damage, DamageKind, Lasting, Loss};
 use self::files::Files;
 use self::pool::Pool;

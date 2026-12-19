@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 #[cfg(target_os = "linux")]
-use crate::os::beneath as at;
+use crate::os as at;
 
 /// A directory held open, each path of its ops resolved beneath it with no symbolic link
 /// followed.

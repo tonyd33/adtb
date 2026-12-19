@@ -167,7 +167,6 @@
 "crates/adtb-testkit/tests/differential.rs" = 1
 
 [module_facades]
-"crates/adtb-sys/src/os/mod.rs" = 1
 "crates/adtb/src/api/mod.rs" = 1
 "crates/adtb/src/delta/mod.rs" = 1
 "crates/adtb/src/write/mod.rs" = 1
