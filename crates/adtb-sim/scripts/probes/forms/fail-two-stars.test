@@ -1,0 +1,3 @@
+use stock
+
+fail write a*b*c

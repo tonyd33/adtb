@@ -1,0 +1,25 @@
+# A prove whose test database fails to open on the device fails as a storage failure naming the
+# file, and records no verdict: the backup holds no proof, and once the device heals the next
+# prove proves.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  backup to "bk"
+
+fail open bk/scratch.partial-*/restored.adt
+
+prove bk fatal Storage { detail: "`bk/scratch.partial-d147307416763355/restored.adt`: other error" }
+
+probe files bk/proof
+----
+
+heal
+
+prove bk
+----
+Proven
+Proven

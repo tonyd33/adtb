@@ -1,0 +1,50 @@
+# A restore whose read of the file it is creating fails on the device is fatal, naming the file
+# set aside, and leaves the device's files as they were.
+use dump-app
+
+run
+  dump to "d"
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+d/audit
+d/bundles/index
+d/data/app::shapes.Circle.arrows
+d/data/app::shapes.Circle.txt
+d/data/app::shapes.Square.arrows
+d/data/app::shapes.Square.txt
+d/data/app::users.User.arrows
+d/data/app::users.User.txt
+d/generators
+d/ids
+d/log
+d/manifest
+d/security
+d/settings
+
+fail read copy.adt.partial-*
+
+restore d to copy.adt fatal Storage { detail: "`copy.adt.partial-726a98ec23b4c4da`: other error" }
+
+heal
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+d/audit
+d/bundles/index
+d/data/app::shapes.Circle.arrows
+d/data/app::shapes.Circle.txt
+d/data/app::shapes.Square.arrows
+d/data/app::shapes.Square.txt
+d/data/app::users.User.arrows
+d/data/app::users.User.txt
+d/generators
+d/ids
+d/log
+d/manifest
+d/security
+d/settings

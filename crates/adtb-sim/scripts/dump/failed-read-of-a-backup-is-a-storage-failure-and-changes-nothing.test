@@ -1,0 +1,96 @@
+# A read of a backup failing on the device, of its manifest by a restore, of a part or the proof
+# by a prove, or of the restored log by a restore the source runs, is a storage failure naming
+# what failed, never damage, and leaves no file behind; the source keeps taking writes, and once
+# the device heals a restore restores.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "user 0" }
+
+run
+  backup to "bk"
+
+prove bk
+----
+Proven
+Proven
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+bk/log/0000000000000000
+bk/manifest
+bk/pages/0000000000000002
+bk/proof
+
+fail read bk/manifest
+
+restore bk to copy.adt fatal Storage { detail: "`bk/manifest`: the device refused the operation" }
+
+heal
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+bk/log/0000000000000000
+bk/manifest
+bk/pages/0000000000000002
+bk/proof
+
+fail read bk/pages/*
+
+prove bk fatal Storage { detail: "`bk/pages/0000000000000002`: the device refused the operation" }
+
+heal
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+bk/log/0000000000000000
+bk/manifest
+bk/pages/0000000000000002
+bk/proof
+
+fail read bk/proof
+
+prove bk fatal Storage { detail: "`bk/proof`: the device refused the operation" }
+
+heal
+
+reopen
+
+fail read copy.adt-log*
+
+fatal Storage { detail: "`log block at 268288`: the device refused the operation" }
+  restore from "bk" to "copy.adt"
+
+heal
+
+run
+  insert users { name: "user 1" }
+
+probe files
+----
+app.adt
+app.adt-log/0000000000000000
+bk/log/0000000000000000
+bk/manifest
+bk/pages/0000000000000002
+bk/proof
+
+reopen
+
+run
+  restore from "bk" to "copy.adt"
+
+probe files copy.adt
+----
+copy.adt
+copy.adt-log/0000000000000000

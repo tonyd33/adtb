@@ -40,11 +40,13 @@ scripts/probes/forms/crash-bodied.test:3: `crash after 1` takes no body
 scripts/probes/forms/damage-extra.test:3: `damage heap items Open extra` is not a directive
 scripts/probes/forms/drop-bare.test:3: `drop idle` is not a directive
 scripts/probes/forms/error-bare.test:3: `error` is not a directive
+scripts/probes/forms/fail-two-stars.test:3: `fail write a*b*c` is not a directive
 scripts/probes/forms/failed-bare.test:3: `failed Invalid { detail: "x" }` is not a directive
 scripts/probes/forms/fatal-bare.test:3: `fatal` is not a directive
 scripts/probes/forms/flip-nothing.test:3: `flip nothing` is not a directive
 scripts/probes/forms/free-bare.test:3: `free` is not a directive
 scripts/probes/forms/grant-bodiless.test:3: `grant` takes a body
+scripts/probes/forms/heal-word.test:3: `heal now` is not a directive
 scripts/probes/forms/host-bare.test:1: `host` is not a directive
 scripts/probes/forms/in-as.test:3: `in t as bob run` is not a directive
 scripts/probes/forms/in-begin.test:3: `in t begin u` is not a directive

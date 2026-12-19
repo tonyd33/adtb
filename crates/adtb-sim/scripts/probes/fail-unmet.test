@@ -1,0 +1,5 @@
+use dump-app
+
+fail write nothing/*
+
+reopen

@@ -1,0 +1,77 @@
+# Every read of a page the open needs failing on the device fails the open as an I/O failure
+# naming the page, and marks nothing: a page of the roles heap, the root of the catalog's own
+# rows, the catalog's root, the status page and the commit log's root and directory.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+fail page heap catalog::roles Role
+
+reopen refused Io { kind: "Other", detail: "page heap catalog::roles Role is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----
+
+fail page catalog
+
+reopen refused Io { kind: "Other", detail: "page catalog is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----
+
+fail page status
+
+reopen refused Io { kind: "Other", detail: "page status is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----
+
+fail page commit log
+
+reopen refused Io { kind: "Other", detail: "page commit log is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----
+
+fail page commit log directory
+
+reopen refused Io { kind: "Other", detail: "page commit log directory is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----
+
+fail page catalog rows
+
+reopen refused Io { kind: "Other", detail: "page catalog rows is unreadable" }
+
+heal
+
+reopen
+
+probe marks
+----

@@ -155,9 +155,9 @@
 //! `history RELATION CTOR`, the first data page of CTOR's history heap; `history large RELATION
 //! CTOR`, the first page of the store of that history heap's large values; `history index
 //! RELATION`, the root of the relation's history key index; `index RELATION CLAUSE`, the root of the index of clause CLAUSE as the schema writes it;
-//! `catalog`, the catalog's root; `commit log`, the commit log's root; `status`, the commit log's
-//! status page of the newest transaction ids. A page is found in the open database when the step
-//! runs.
+//! `catalog`, the catalog's root; `catalog rows`, the first data page of the heap of the catalog's
+//! own rows; `commit log`, the commit log's root; `commit log directory`, the first page of the
+//! commit log's directory; `status`, the commit log's status page of the newest transaction ids. A page is found in the open database when the step runs.
 //!
 //! - `mark OBJECT`: the mark of OBJECT set, durably: `database`, `heap RELATION CTOR` or `index
 //!   RELATION CLAUSE`.
@@ -217,6 +217,15 @@
 //!   A crash fires in the steps after it or the close, and a process that ends without it
 //!   differs. Steps after the one it fires in, up to the next `migrate`, `reopen` or `probe
 //!   files`, do not run, and differ.
+//! - `fail KIND PATH [full]`: each device op of KIND on PATH failing, as the device refusing it, or
+//!   with `full` as the device full, from this step on: in the process running, its close
+//!   included, and in each later one. KIND is a kind `crash at` names or `read`. PATH is a path,
+//!   or with one `*` each path starting with the text before it and ending with the text after
+//!   it.
+//! - `fail page PAGE`: as `fail`, each read of the database file covering the page.
+//! - `heal`: no op fails as a `fail` states from this step on. A `fail` that no op meets before
+//!   its `heal` or the script's end differs, as does a `heal` in a process with a `lose`, `tear`
+//!   or crash planted.
 //! - `probe marks`: the rows after `----` are the name of each mark set, in memory or in the
 //!   file, or held for this open only, as `Quarantined` names it, sorted.
 //! - `probe damage`: the rows are each damage recorded and not cleared: each page as `PAGE:
@@ -316,7 +325,9 @@
 //! `pins N` with no hash in a header or body gains the hash of the first N migrations of the log:
 //! of that open's in a bundle file, else of the script's, each `log` step's included.
 //!
-//! An open refused with VALUE, the open refusal in textual syntax, leaves the file closed. A
+//! An open refused with VALUE, the open refusal in textual syntax, leaves the file closed. An open
+//! that fails on the device is refused as `Io { kind: K, detail: D }`, K the name of the kind of
+//! its I/O error. A
 //! refusal `MigrationRefused` of version V leaves the log at its first V - 1 migrations. Any
 //! other refusal leaves the log as before the step, the migrations of each `log` step since
 //! the last open included. Each open is a new simulated process. No open runs the background
@@ -326,6 +337,7 @@
 
 mod checked;
 mod clock;
+mod fail;
 mod fault;
 mod pages;
 mod plan;
@@ -464,6 +476,8 @@ enum Head {
         page: fault::Page,
     },
     Crash(fault::CrashAt),
+    Fail(fail::Fail),
+    Heal,
     Restore(fault::Restore),
     Prove {
         source: String,

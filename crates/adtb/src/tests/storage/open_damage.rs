@@ -957,51 +957,6 @@ fn a_row_that_does_not_decode_on_a_good_page_fails_open_unmarked() {
     );
 }
 
-/// Space: every read of one page the open needs failing, for the catalog's rows, its root, the
-/// status page and the commit log's root and directory.
-#[test]
-fn an_unreadable_page_fails_open_unmarked() {
-    let (files, _) = seeded(62, status_page);
-    let mut sim = Sim::with_files(62, Config::default(), files.clone());
-    let marks = with_pager(&mut sim, Pager::quarantine_page);
-    let mut pages = Vec::new();
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        let picks = [
-            roles_page,
-            catalog_root,
-            status_page,
-            clog_root,
-            clog_directory,
-        ];
-        pages = picks.map(|pick| pick(&db)).to_vec();
-        db.close().unwrap();
-    });
-    let (mut got, mut want) = (Vec::new(), Vec::new());
-    for &pid in &pages {
-        let mut sim = Sim::with_files(62, Config::default(), files.clone());
-        finished(&mut sim, |rt| {
-            let reads = Match::kind(OpKind::Read)
-                .path(FILE)
-                .offset(DATA.range(pid).start as u64);
-            rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
-            let failed = match open::open(&rt, FILE, &app(), &open::options(2)) {
-                Err(OpenError::Io(e)) => (e.kind(), e.to_string()),
-                other => panic!("{pid:?}: not an I/O failure: {:?}", other.map(drop)),
-            };
-            got.push((pid, failed));
-        });
-        let unreadable = format!("page {} is unreadable", pid.0);
-        want.push((pid, (std::io::ErrorKind::Other, unreadable)));
-        assert_eq!(
-            DATA.page(&files, marks),
-            DATA.page(&sim.files(), marks),
-            "{pid:?}"
-        );
-    }
-    assert_eq!(want, got);
-}
-
 #[test]
 fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
     let (mut files, _) = seeded(42, catalog_root);
@@ -1041,34 +996,6 @@ fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
         );
         db.close().unwrap();
     });
-}
-
-#[test]
-fn an_open_whose_walk_of_the_roots_heap_cannot_read_its_damaged_page_marks_nothing() {
-    let (files, page) = seeded(44, |db| db.testing().root(Object::CatalogRows).unwrap());
-    let mut sim = Sim::with_files(44, Config::default(), files);
-    let marks = with_pager(&mut sim, Pager::quarantine_page);
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        let damage = Damage::Checksum;
-        db.testing().plant(Plant::Refuse { page, damage }).unwrap();
-        assert_eq!(BTreeSet::new(), db.testing().probe().marks());
-        db.close().unwrap();
-    });
-    finished(&mut sim, |rt| {
-        let reads = Match::kind(OpKind::Read).offset(DATA.range(page).start as u64);
-        rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
-        let Err(OpenError::Io(e)) = open::open(&rt, FILE, &app(), &open::options(2)) else {
-            panic!("the open reads the page");
-        };
-        let unreadable = format!("page {} is unreadable", page.0);
-        assert_eq!(
-            (std::io::ErrorKind::Other, unreadable),
-            (e.kind(), e.to_string())
-        );
-    });
-    let marked = adtb_store::storage::decode(DATA.page(&sim.files(), marks));
-    assert_eq!(Some(BTreeSet::new()), marked);
 }
 
 #[test]
@@ -1388,38 +1315,6 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
         unreachable!("the cause is a log finding");
     };
     assert_eq!(expected(finding), detail);
-}
-
-/// Space: a constraint whose validation joins every user, every spill write failing.
-#[test]
-fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
-    let mut sim = Sim::new(64, Config::default());
-    finished(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        for i in 1..=12000 {
-            let name = format!("n{i}");
-            api::results(
-                &db,
-                &format!(r#"insert users {{ id: users.key({i}), name: "{name}" }}"#),
-            );
-        }
-        db.close().unwrap();
-    });
-    let unique = "module app\nadd index (name) in users\nadd constraint shared = from a in users, b in users where a.name == b.name and key a != key b select a\n";
-    finished(&mut sim, |rt| {
-        let spills = Match::kind(OpKind::Write).prefixed("spill/");
-        rt.plan(Plan::new().rule(spills, Action::Fail(IoError::Failed)));
-        let options = OpenOptions {
-            query_memory: crate::QueryMemory::default().with_budget(Some(512 << 10)),
-            ..open::options(2)
-        };
-        let failed = match open::open(&rt, FILE, &Log::new([APP, unique]), &options) {
-            Err(OpenError::Io(e)) => (e.kind(), e.to_string()),
-            other => panic!("not an I/O failure: {:?}", other.map(drop)),
-        };
-        let want = "the spill file failed: the device refused the operation";
-        assert_eq!((std::io::ErrorKind::Other, want.to_owned()), failed);
-    });
 }
 
 /// Space: every read of the damage list page or of a page LSN map page failing, each beside a flip

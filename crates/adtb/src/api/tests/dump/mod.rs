@@ -1115,31 +1115,6 @@ fn a_refused_restore_to_a_nested_path_removes_the_directories_it_made_and_no_oth
     assert_eq!(bad, io_sim.files());
 }
 
-#[test]
-fn a_read_failure_creating_the_restored_file_is_fatal_and_leaves_nothing() {
-    let (files, _) = dumped();
-    let mut sim = Sim::with_files(21, Config::default(), files.clone());
-    let read = || Match::kind(OpKind::Read).containing(".creating/");
-    let (got, reads) = process::run(&mut sim, |rt| {
-        let reads = rt.logged(read());
-        rt.plan(Plan::new().first(read(), Action::Fail(IoError::Failed)));
-        (restore_dump(&rt), reads.entries())
-    });
-    let failed = reads
-        .first()
-        .and_then(|r| r.path())
-        .expect("the restore reads its file");
-    let (aside, _) = failed.split_once(".creating/").unwrap();
-    let detail = format!("`{aside}`: other error");
-    assert_eq!(
-        Err(Error::Fatal {
-            reason: FatalReason::Storage { detail }
-        }),
-        got
-    );
-    assert_eq!(files, sim.files());
-}
-
 const FAILURES: u64 = 4;
 const CRASH_POINTS: u64 = 4;
 const CRASH_IMAGES: usize = 2;

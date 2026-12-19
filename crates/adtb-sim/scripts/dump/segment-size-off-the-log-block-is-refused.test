@@ -1,0 +1,9 @@
+# A log segment size that is not a multiple of the log block fails the open that would create
+# the file with it as invalid input.
+option segment_size 16385
+
+migrate refused Io { kind: "InvalidInput", detail: "segment size 16385 is not a positive multiple of the log block" }
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence

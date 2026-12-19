@@ -7,6 +7,7 @@ use std::time::Duration;
 use adtb_script::{Rows, blocks};
 
 use super::checked::Checked;
+use super::fail;
 use super::fault::{self, Edit, Fault};
 use super::{Act, Head, Knob, Step, Until, shown};
 
@@ -57,7 +58,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 54] = [
+const DIRECTIVES: [(&str, Reader); 56] = [
     ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
     ("spoil", |rest| {
         fault::file_edit(rest, fault::FileEdit::Spoil)
@@ -126,6 +127,8 @@ const DIRECTIVES: [(&str, Reader); 54] = [
     ("scribble", |rest| fault::edit(Edit::Scribble, rest)),
     ("leak", |rest| fault::edit(Edit::Leak, rest)),
     ("crash", |rest| Some(Head::Crash(fault::crash_at(rest)?))),
+    ("fail", fail::fail),
+    ("heal", |rest| rest.is_empty().then_some(Head::Heal)),
     ("restore", fault::restore),
     ("prove", fault::prove),
     ("probe", fault::probe),

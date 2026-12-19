@@ -1,0 +1,10 @@
+use dump-app
+
+reopen
+
+lose heap app::shapes Circle
+
+heal
+
+run
+  insert shapes.Circle { name: "d", r: 1 }

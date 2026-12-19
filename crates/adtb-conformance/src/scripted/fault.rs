@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adtb::runtime::{AlignedBuf, Done, Io, Op, OpKind, Runtime, Threads};
+use adtb::runtime::{AlignedBuf, Done, Io, IoError, Op, OpKind, Runtime, Threads};
 use adtb::testing::{
     Damage, Gate, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing,
 };
@@ -18,6 +18,7 @@ use adtb_lang::types::Base;
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
 use super::checked;
+use super::fail::{Fail, Failing};
 use super::pages::{self, Names};
 use super::raw;
 use super::role::Sent;
@@ -49,6 +50,10 @@ pub(super) enum Page {
     Catalog,
     /// The root page of the commit log.
     CommitLog,
+    /// The first page of the commit log's directory.
+    CommitLogDirectory,
+    /// The first data page of the heap of the catalog's own rows.
+    CatalogRows,
     /// The status page of the commit log holding the newest transaction ids.
     Status,
 }
@@ -74,7 +79,9 @@ impl Page {
                 }
             }
             ("catalog", "") => Page::Catalog,
+            ("catalog", "rows") => Page::CatalogRows,
             ("commit", "log") => Page::CommitLog,
+            ("commit", "log directory") => Page::CommitLogDirectory,
             ("status", "") => Page::Status,
             _ => return None,
         })
@@ -112,6 +119,11 @@ impl Page {
             }
             Page::Catalog => (Object::Catalog, true),
             Page::CommitLog => return Ok(t.commit_log().root()),
+            Page::CommitLogDirectory => {
+                let first = t.commit_log().directory().first().copied();
+                return first.ok_or_else(|| "the commit log has no directory page".into());
+            }
+            Page::CatalogRows => (Object::CatalogRows, false),
             Page::Status => {
                 let last = t.commit_log().status().values().next_back().copied();
                 return last.ok_or_else(|| "the commit log has no status page".into());
@@ -146,6 +158,8 @@ impl fmt::Display for Page {
             Page::Index { relation, clause } => write!(f, "index {relation} {clause}"),
             Page::Catalog => f.write_str("catalog"),
             Page::CommitLog => f.write_str("commit log"),
+            Page::CommitLogDirectory => f.write_str("commit log directory"),
+            Page::CatalogRows => f.write_str("catalog rows"),
             Page::Status => f.write_str("status"),
         }
     }
@@ -426,7 +440,13 @@ pub(super) fn crash_at(rest: &str) -> Option<CrashAt> {
         return Some(CrashAt::After(n.parse().ok()?));
     }
     let (kind, path) = rest.strip_prefix("at ")?.split_once(' ')?;
-    let kind = match kind {
+    let kind = op_kind(kind)?;
+    (!path.contains(' ')).then(|| CrashAt::Op(kind, path.to_owned()))
+}
+
+/// Returns the kind of device op `word` names, `read` aside.
+pub(super) fn op_kind(word: &str) -> Option<OpKind> {
+    Some(match word {
         "open" => OpKind::Open,
         "create_new" => OpKind::CreateNew,
         "write" => OpKind::Write,
@@ -438,8 +458,7 @@ pub(super) fn crash_at(rest: &str) -> Option<CrashAt> {
         "rename" => OpKind::Rename,
         "create_dir" => OpKind::CreateDir,
         _ => return None,
-    };
-    (!path.contains(' ')).then(|| CrashAt::Op(kind, path.to_owned()))
+    })
 }
 
 /// Returns `rest` before ` error VALUE` or ` fatal VALUE`, and the refusal it states.
@@ -509,6 +528,7 @@ pub(super) struct State {
     acting: Vec<(Step, OpLog, Planned)>,
     /// The `crash` step whose crash this process owes.
     crashing: Option<Step>,
+    failing: Failing,
 }
 
 /// The file each open opens and what the script names its pages.
@@ -538,7 +558,59 @@ impl State {
             armed: Vec::new(),
             acting: Vec::new(),
             crashing: None,
+            failing: Failing::default(),
         }
+    }
+
+    /// Plan the failures not yet healed on `rt`, the runtime of a process starting.
+    pub(super) fn start(&self, rt: &SimRuntime) {
+        self.failing.start(rt);
+    }
+
+    /// Fail the ops `fail` names from now on, `db` the database open, if any.
+    pub(super) fn fail(
+        &mut self,
+        rt: &SimRuntime,
+        db: Option<&Database<SimRuntime>>,
+        step: &Step,
+        fail: &Fail,
+    ) -> Result<(), Differs> {
+        let (ops, error) = match fail {
+            Fail::Ops { kind, path, full } => {
+                let error = if *full {
+                    IoError::Full
+                } else {
+                    IoError::Failed
+                };
+                let ops = match path.split_once('*') {
+                    Some((head, tail)) => Match::kind(*kind).prefixed(head).suffixed(tail),
+                    None => Match::kind(*kind).path(path),
+                };
+                (ops, error)
+            }
+            Fail::Page(page) => {
+                let db = db.ok_or_else(|| Differs::at(step, "no database is open"))?;
+                let t = db.testing();
+                let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
+                self.opened.names.name_page(pid, page.to_string());
+                let offset = pid.0 * t.probe().page_size() as u64;
+                let reads = Match::kind(OpKind::Read).path(&self.opened.file);
+                (reads.covers(offset), IoError::Failed)
+            }
+        };
+        self.failing.plant(rt, step, ops, error);
+        Ok(())
+    }
+
+    /// Fail no op from now on. Returns a difference for each failure no op met, or for a `lose`,
+    /// `tear` or crash this process plants, which a heal would drop.
+    pub(super) fn heal(&mut self, rt: &SimRuntime, step: &Step) -> Vec<Differs> {
+        if !self.acting.is_empty() || self.crashing.is_some() {
+            let planted = "a heal drops the `lose`, `tear` or `crash` this process plants";
+            return vec![Differs::at(step, planted)];
+        }
+        rt.plan(Plan::new());
+        self.failing.heal()
     }
 
     /// Make the file of the `schema` step at `line` the one every later open opens, none of its
@@ -725,9 +797,11 @@ impl State {
             .collect()
     }
 
-    /// Returns a difference for each `flip` no read of the file has met since it was done.
+    /// Returns a difference for each `flip` no read of the file has met since it was done, and for
+    /// each failure not healed that no op met.
     pub(super) fn unread(&mut self) -> Vec<Differs> {
-        std::mem::take(&mut self.reading)
+        let mut out = self.failing.heal();
+        let reads = std::mem::take(&mut self.reading)
             .into_iter()
             .chain(
                 std::mem::take(&mut self.flips)
@@ -735,8 +809,9 @@ impl State {
                     .map(|(s, ..)| (s, OpLog::default())),
             )
             .filter(|(_, log)| log.entries().is_empty())
-            .map(|(step, _)| Differs::at(&step, "no read meets the fault"))
-            .collect()
+            .map(|(step, _)| Differs::at(&step, "no read meets the fault"));
+        out.extend(reads);
+        out
     }
 
     fn probe(

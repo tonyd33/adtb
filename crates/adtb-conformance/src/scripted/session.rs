@@ -70,7 +70,11 @@ pub(super) fn open_value(e: &OpenError) -> Result<String, String> {
         OpenError::Locked { .. } => {
             Err("the open is refused with `Locked`, which has no textual value".into())
         }
-        OpenError::Io(_) => Err("the open is refused with `Io`, which has no textual value".into()),
+        OpenError::Io(e) => Ok(format!(
+            "Io {{ kind: {}, detail: {} }}",
+            text(&format!("{:?}", e.kind())),
+            text(&e.to_string())
+        )),
     }
 }
 
@@ -402,6 +406,7 @@ impl Script {
         let first = self.steps[self.next].clone();
         self.next += 1;
         rt.disarm();
+        self.faults.start(rt);
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(rt.clone());
         self.handles = Handles::default();
         self.tasks = task::Tasks::default();
@@ -498,6 +503,16 @@ impl Script {
             }
             Head::Files(edit) => {
                 self.out.extend(fault::edit_files(rt, &first, edit).err());
+                return;
+            }
+            Head::Fail(fail) => {
+                self.out
+                    .extend(self.faults.fail(rt, None, &first, fail).err());
+                return;
+            }
+            Head::Heal => {
+                let unmet = self.faults.heal(rt, &first);
+                self.out.extend(unmet);
                 return;
             }
             _ => {
@@ -633,11 +648,11 @@ impl Script {
 
     /// Compare the refusal `got` of the open `step` states with `want`.
     fn refused_as(&mut self, step: &Step, want: Option<&String>, got: String) {
-        match want {
-            Some(want) if *want == got => {}
-            Some(want) => self.out.push(
-                Differs::at(step, "the open is refused otherwise").refusal(want.clone(), got),
-            ),
+        match want.map(|w| self.faults.numbered(w)) {
+            Some(want) if want == got => {}
+            Some(want) => self
+                .out
+                .push(Differs::at(step, "the open is refused otherwise").refusal(want, got)),
             None => self
                 .out
                 .push(Differs::at(step, format!("the open is refused: {got}"))),
@@ -869,6 +884,13 @@ impl Script {
             | Head::Crash(_)
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
+            Head::Fail(fail) => self.faults.fail(rt, Some(db), step, fail),
+            Head::Heal => {
+                let mut unmet = self.faults.heal(rt, step);
+                let first = unmet.pop();
+                self.out.extend(unmet);
+                first.map_or(Ok(()), Err)
+            }
             Head::Prove { source, want } => {
                 fault::test_restore(rt, &self.options, step, (source, want))
             }

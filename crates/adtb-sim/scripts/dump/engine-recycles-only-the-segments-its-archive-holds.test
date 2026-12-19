@@ -1,0 +1,107 @@
+# An engine with a log archive recycles only the log segments the archive holds: while the
+# archive cannot create a file the log keeps every segment past what it holds, and an open
+# without the archive recycles more.
+mkdir store
+
+option segment_size 16384
+
+option archive store
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 1 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 2 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 3 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 4 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 5 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 6 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first 7 " ++ print(a * 10 + b) })
+
+close
+
+fail create_new store* full
+
+reopen
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 1 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 2 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 3 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 4 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 5 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 6 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 7 " ++ print(a * 10 + b) })
+
+reopen
+
+# The archive holds the log through 475136, segment 74000 in hex: the log keeps that segment and
+# every later one.
+query
+  from a in sys::archive select a.archived
+----
+Some { value: Position { epoch: 1, lsn: 475136 } }
+
+probe files app.adt-log
+----
+app.adt-log/0000000000074000
+app.adt-log/0000000000078000
+app.adt-log/000000000007c000
+app.adt-log/0000000000080000
+app.adt-log/0000000000084000
+app.adt-log/0000000000088000
+app.adt-log/000000000008c000
+app.adt-log/0000000000090000
+app.adt-log/0000000000094000
+app.adt-log/0000000000098000
+app.adt-log/000000000009c000
+app.adt-log/00000000000a0000
+app.adt-log/00000000000a4000
+app.adt-log/00000000000a8000
+app.adt-log/00000000000ac000
+app.adt-log/00000000000b0000
+
+heal
+
+option archive
+
+reopen
+
+probe files app.adt-log
+----
+app.adt-log/00000000000b0000
+app.adt-log/00000000000b4000

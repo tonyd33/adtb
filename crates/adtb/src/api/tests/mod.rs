@@ -1,5 +1,4 @@
 mod apply;
-mod archive;
 mod arrows;
 mod backup;
 mod closed_file;
@@ -10,4 +9,3 @@ mod failure;
 mod maintenance;
 mod open;
 mod pitr;
-mod prove;
