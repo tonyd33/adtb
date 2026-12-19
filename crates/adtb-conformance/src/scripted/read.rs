@@ -546,6 +546,7 @@ impl Head {
             | Head::ProbePlan
             | Head::ProbeChecks(_)
             | Head::ProbeWire
+            | Head::ProbeArrow
             | Head::ProbeLocks(_)
             | Head::ProbeChecked(_)
             | Head::Probe(_)
@@ -622,6 +623,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
                 | Head::Plan
                 | Head::ProbePlan
                 | Head::ProbeWire
+                | Head::ProbeArrow
                 | Head::Error(_)
                 | Head::Adhoc(_)
                 | Head::Failed(_)

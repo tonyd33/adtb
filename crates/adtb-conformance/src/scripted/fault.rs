@@ -413,6 +413,7 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             }
             ("plan", "") => return Some(Head::ProbePlan),
             ("wire", "") => return Some(Head::ProbeWire),
+            ("arrow", "") => return Some(Head::ProbeArrow),
             ("checks", name) if !name.is_empty() => {
                 return Some(Head::ProbeChecks(name.to_owned()));
             }

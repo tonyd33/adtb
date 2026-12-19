@@ -85,7 +85,7 @@ use adtb_store::storage::{self, Opening, Pager};
 use entered::Entered;
 
 pub use crate::write::{CtorMetrics, Metrics};
-pub use arrow::{ArrowSchema, ArrowStream, Field, RecordBatch};
+pub use arrow::{ArrowField, ArrowSchema, ArrowStream, ArrowType, Field, RecordBatch};
 pub use backup::{
     ArchiveTarget, Proof, RestorePoint, Restored, proof_in, prove_in, restore_in, restore_report_in,
 };

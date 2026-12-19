@@ -20,6 +20,7 @@ use crate::exec::Val;
 use crate::write::{self, Items, Outcome};
 
 use super::TEXT_BYTES;
+use super::arrow::ArrowField;
 use super::bundle::Header;
 use super::cause::Broken;
 use super::command::{self, Within};
@@ -64,6 +65,12 @@ impl DynRows {
     /// type has no wire encoding.
     pub fn result_type(&self) -> Option<Vec<u8>> {
         super::wire::described(self.wire.clone()?, self.ordered).ok()
+    }
+
+    /// Returns the columns of the rows, read at `schema`, as the wire's Arrow format maps their
+    /// type, failing as a call returning them as Arrow batches fails.
+    pub fn arrow(&self, schema: &Schema) -> Result<Vec<ArrowField>, Error> {
+        Ok(super::arrow::layout(schema, &self.ty)?.mapped().to_vec())
     }
 
     /// Returns these rows, in the order of an `order by` when `ordered`.

@@ -91,6 +91,10 @@
 //! - `probe wire`: the body, one ad hoc query run in process; the rows after `----` are `ordered
 //!   1` or `ordered 0`, the ordered flag of the ResultType describing its result, then its element
 //!   type, read back from the ResultType's bytes, on one line.
+//! - `probe arrow`: the body, one ad hoc query run in process; the rows after `----` are the
+//!   columns of its result as the wire's Arrow format maps its type, one line each: `NAME: TYPE`,
+//!   then `nullable` for a nullable field and its metadata in braces, each struct, list and dense
+//!   union listing its children so in angle brackets, a union child after its type id.
 //! - `probe checks NAME`: the rows are, for each incremental check of constraint or check NAME, by
 //!   its qualified name, a row `on insert into REL`, `on delete from REL`, `on change to REL` or
 //!   `on any change`, REL the constructor relation whose change runs it, then the lines of its
@@ -462,6 +466,7 @@ enum Head {
     ProbePlan,
     ProbeChecks(String),
     ProbeWire,
+    ProbeArrow,
     ProbeLocks(String),
     ProbeChecked(checked::Checked),
     Error(String),

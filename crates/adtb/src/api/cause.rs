@@ -43,7 +43,9 @@ pub(super) enum Broken {
         owned: String,
     },
     HostCode(Vec<FileDiag>),
-    NoColumn(Ty),
+    /// A result of this type with a column of no batch type or no wire type, or whose batch
+    /// columns are not its Arrow columns, in order.
+    NoColumns(Ty),
     /// The report of the violated constraint this names, whose rows have no wire encoding.
     NoValue(String),
     /// A serialization failure on a heap or kept rows that no relation of the schema holds.
@@ -92,7 +94,12 @@ impl fmt::Display for Broken {
             }
             Broken::NoRole { id, owned } => write!(f, "no role has id {id}, which owns {owned}"),
             Broken::HostCode(ds) => write!(f, "{ds:?}"),
-            Broken::NoColumn(ty) => write!(f, "a result of type {ty:?} has no column"),
+            Broken::NoColumns(ty) => {
+                write!(
+                    f,
+                    "a result of type {ty:?} has no batch columns that are its Arrow columns"
+                )
+            }
             Broken::NoValue(c) => write!(f, "the report of `{c}` has no wire encoding"),
             Broken::Unnamed(on) => {
                 write!(

@@ -898,6 +898,7 @@ impl Script {
             }
             Head::ProbeChecks(name) => plan::checks(db, step, name),
             Head::ProbeWire => wire::result_type(db, step),
+            Head::ProbeArrow => wire::arrow(db, step),
             Head::Task { name, act } => task::acted(rt, db, &mut self.tasks, step, (name, act)),
             Head::ProbeChecked(probe) => checked::held(db)
                 .map_err(|e| Differs::at(step, e))

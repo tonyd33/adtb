@@ -1,0 +1,115 @@
+# The Arrow columns of a result follow the wire protocol's Arrow format: a record result's fields
+# in declared or written order, a sum result one dense union column `row`, any other one column
+# `value`; Bool as Boolean, an enum as UInt32 listing tag=name pairs in adt.enum, Option T as a
+# nullable T unless T is a sum, then a union of None and T's constructors; each union child tagged
+# in adt.ctor, children in increasing tag order over the static constructor set, nested past 127.
+# A sequence key is Int64, a uuidv7 key FixedSizeBinary(16), a composite key a struct in key clause
+# order, a newtype its wrapped type. Ids from 1024 in log order, a type before its constructors, a
+# newtype holding one, and a relation after them: Color 1024 (Red 1025 to Blue 1027), Shape 1028
+# (Circle 1029 to Dot 1031), Cents 1032 (1033), Thing 1034 (1035), things 1036, Via 1037 (Email
+# 1038 to Post 1040), vias 1041, Pair 1042 (1043), pairs 1044, Big 1045 (C1 1046 to C128 1173),
+# Holder 1174 (1175), holders 1176; None is 4. An anonymous result sum's tags are its
+# constructors' first appearance, from 1.
+
+migrate
+  module w
+  add module w
+  add type Color = Red | Green | Blue
+  add type Shape = Circle { r: F64 } | Square { side: F64 } | Dot
+  add type Cents = new I64
+  add type Thing = { id: Key things, price: Cents, color: Color, shape: Shape, note: Option Text, maybe: Option Shape, ok: Option Bool, flag: Bool, at: Instant, day: Date, tm: Time, dt: DateTime, span: Duration, zoned: ZonedDateTime, per: Period, cost: Decimal 2, raw: Bytes, small: I8, f: F32, n: I64 }
+  add relation things : Thing key id generate sequence
+  add type Via { id: Key vias } = Email { addr: Text } | Phone { num: Text } | Post
+  add relation vias : Via key id generate uuidv7
+  add type Pair = { zone: Text, code: I64 }
+  add relation pairs : Pair key (code, zone)
+  add type Big = C1 { x: I64 } | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 | C16 | C17 | C18 | C19 | C20 | C21 | C22 | C23 | C24 | C25 | C26 | C27 | C28 | C29 | C30 | C31 | C32 | C33 | C34 | C35 | C36 | C37 | C38 | C39 | C40 | C41 | C42 | C43 | C44 | C45 | C46 | C47 | C48 | C49 | C50 | C51 | C52 | C53 | C54 | C55 | C56 | C57 | C58 | C59 | C60 | C61 | C62 | C63 | C64 | C65 | C66 | C67 | C68 | C69 | C70 | C71 | C72 | C73 | C74 | C75 | C76 | C77 | C78 | C79 | C80 | C81 | C82 | C83 | C84 | C85 | C86 | C87 | C88 | C89 | C90 | C91 | C92 | C93 | C94 | C95 | C96 | C97 | C98 | C99 | C100 | C101 | C102 | C103 | C104 | C105 | C106 | C107 | C108 | C109 | C110 | C111 | C112 | C113 | C114 | C115 | C116 | C117 | C118 | C119 | C120 | C121 | C122 | C123 | C124 | C125 | C126 | C127 | C128
+  add type Holder = { id: Key holders, big: Big }
+  add relation holders : Holder key id generate sequence
+
+probe arrow
+  from t in w::things select t
+----
+id: Int64
+price: Int64
+color: UInt32 {adt.enum: "1025=Red,1026=Green,1027=Blue"}
+shape: DenseUnion<0 Circle: Struct<r: Float64> {adt.ctor: "1029"}, 1 Square: Struct<side: Float64> {adt.ctor: "1030"}, 2 Dot: Null {adt.ctor: "1031"}>
+note: Utf8 nullable
+maybe: DenseUnion<0 None: Null {adt.ctor: "4"}, 1 Circle: Struct<r: Float64> {adt.ctor: "1029"}, 2 Square: Struct<side: Float64> {adt.ctor: "1030"}, 3 Dot: Null {adt.ctor: "1031"}>
+ok: Boolean nullable
+flag: Boolean
+at: Timestamp(us, UTC)
+day: Date32
+tm: Time64(us)
+dt: Timestamp(us)
+span: Duration(us)
+zoned: Struct<local: Timestamp(us), zone: Utf8, offset: Int32>
+per: Struct<months: Int32, days: Int32>
+cost: Decimal128(38, 2)
+raw: Binary
+small: Int8
+f: Float32
+n: Int64
+
+probe arrow
+  from t in w::things select { shape: t.shape, inner: { z: t.flag, a: t.id } }
+----
+shape: DenseUnion<0 Circle: Struct<r: Float64> {adt.ctor: "1029"}, 1 Square: Struct<side: Float64> {adt.ctor: "1030"}, 2 Dot: Null {adt.ctor: "1031"}>
+inner: Struct<z: Boolean, a: Int64>
+
+probe arrow
+  from t in w::things select t.color
+----
+row: DenseUnion<0 Red: Null {adt.ctor: "1025"}, 1 Green: Null {adt.ctor: "1026"}, 2 Blue: Null {adt.ctor: "1027"}>
+
+probe arrow
+  from t in w::things select t.note
+----
+value: Utf8 nullable
+
+probe arrow
+  from t in w::things select match t.color | Red -> Zed { n: t.n } | Green -> Ann {} | Blue -> Ann {}
+----
+row: DenseUnion<0 Zed: Struct<n: Int64> {adt.ctor: "1"}, 1 Ann: Null {adt.ctor: "2"}>
+
+probe arrow
+  from t in w::things select { id: t.id, colors: from u in w::things select u.color }
+----
+id: Int64
+colors: List<item: UInt32 {adt.enum: "1025=Red,1026=Green,1027=Blue"}>
+
+probe arrow
+  from v in w::vias select v
+----
+row: DenseUnion<0 Email: Struct<id: FixedSizeBinary(16), addr: Utf8> {adt.ctor: "1038"}, 1 Phone: Struct<id: FixedSizeBinary(16), num: Utf8> {adt.ctor: "1039"}, 2 Post: Struct<id: FixedSizeBinary(16)> {adt.ctor: "1040"}>
+
+probe arrow
+  from v in w::vias.(Phone | Email) select v
+----
+row: DenseUnion<0 Email: Struct<id: FixedSizeBinary(16), addr: Utf8> {adt.ctor: "1038"}, 1 Phone: Struct<id: FixedSizeBinary(16), num: Utf8> {adt.ctor: "1039"}>
+
+probe arrow
+  from v in w::vias.Phone select v
+----
+id: FixedSizeBinary(16)
+num: Utf8
+
+probe arrow
+  from v in w::vias select key v
+----
+value: FixedSizeBinary(16)
+
+probe arrow
+  from p in w::pairs select key p
+----
+value: Struct<code: Int64, zone: Utf8>
+
+probe arrow
+  from t in w::things select match t.color | Red -> w::Big.C128 | Green -> w::Big.C2 | Blue -> w::Big.C1 { x: 1 }
+----
+row: DenseUnion<0 C1: Struct<x: Int64> {adt.ctor: "1046"}, 1 C2: Null {adt.ctor: "1047"}, 2 C128: Null {adt.ctor: "1173"}>
+
+probe arrow
+  from h in w::holders select h.big
+----
+row: DenseUnion<0 0: DenseUnion<0 C1: Struct<x: Int64> {adt.ctor: "1046"}, 1 C2: Null {adt.ctor: "1047"}, 2 C3: Null {adt.ctor: "1048"}, 3 C4: Null {adt.ctor: "1049"}, 4 C5: Null {adt.ctor: "1050"}, 5 C6: Null {adt.ctor: "1051"}, 6 C7: Null {adt.ctor: "1052"}, 7 C8: Null {adt.ctor: "1053"}, 8 C9: Null {adt.ctor: "1054"}, 9 C10: Null {adt.ctor: "1055"}, 10 C11: Null {adt.ctor: "1056"}, 11 C12: Null {adt.ctor: "1057"}, 12 C13: Null {adt.ctor: "1058"}, 13 C14: Null {adt.ctor: "1059"}, 14 C15: Null {adt.ctor: "1060"}, 15 C16: Null {adt.ctor: "1061"}, 16 C17: Null {adt.ctor: "1062"}, 17 C18: Null {adt.ctor: "1063"}, 18 C19: Null {adt.ctor: "1064"}, 19 C20: Null {adt.ctor: "1065"}, 20 C21: Null {adt.ctor: "1066"}, 21 C22: Null {adt.ctor: "1067"}, 22 C23: Null {adt.ctor: "1068"}, 23 C24: Null {adt.ctor: "1069"}, 24 C25: Null {adt.ctor: "1070"}, 25 C26: Null {adt.ctor: "1071"}, 26 C27: Null {adt.ctor: "1072"}, 27 C28: Null {adt.ctor: "1073"}, 28 C29: Null {adt.ctor: "1074"}, 29 C30: Null {adt.ctor: "1075"}, 30 C31: Null {adt.ctor: "1076"}, 31 C32: Null {adt.ctor: "1077"}, 32 C33: Null {adt.ctor: "1078"}, 33 C34: Null {adt.ctor: "1079"}, 34 C35: Null {adt.ctor: "1080"}, 35 C36: Null {adt.ctor: "1081"}, 36 C37: Null {adt.ctor: "1082"}, 37 C38: Null {adt.ctor: "1083"}, 38 C39: Null {adt.ctor: "1084"}, 39 C40: Null {adt.ctor: "1085"}, 40 C41: Null {adt.ctor: "1086"}, 41 C42: Null {adt.ctor: "1087"}, 42 C43: Null {adt.ctor: "1088"}, 43 C44: Null {adt.ctor: "1089"}, 44 C45: Null {adt.ctor: "1090"}, 45 C46: Null {adt.ctor: "1091"}, 46 C47: Null {adt.ctor: "1092"}, 47 C48: Null {adt.ctor: "1093"}, 48 C49: Null {adt.ctor: "1094"}, 49 C50: Null {adt.ctor: "1095"}, 50 C51: Null {adt.ctor: "1096"}, 51 C52: Null {adt.ctor: "1097"}, 52 C53: Null {adt.ctor: "1098"}, 53 C54: Null {adt.ctor: "1099"}, 54 C55: Null {adt.ctor: "1100"}, 55 C56: Null {adt.ctor: "1101"}, 56 C57: Null {adt.ctor: "1102"}, 57 C58: Null {adt.ctor: "1103"}, 58 C59: Null {adt.ctor: "1104"}, 59 C60: Null {adt.ctor: "1105"}, 60 C61: Null {adt.ctor: "1106"}, 61 C62: Null {adt.ctor: "1107"}, 62 C63: Null {adt.ctor: "1108"}, 63 C64: Null {adt.ctor: "1109"}, 64 C65: Null {adt.ctor: "1110"}, 65 C66: Null {adt.ctor: "1111"}, 66 C67: Null {adt.ctor: "1112"}, 67 C68: Null {adt.ctor: "1113"}, 68 C69: Null {adt.ctor: "1114"}, 69 C70: Null {adt.ctor: "1115"}, 70 C71: Null {adt.ctor: "1116"}, 71 C72: Null {adt.ctor: "1117"}, 72 C73: Null {adt.ctor: "1118"}, 73 C74: Null {adt.ctor: "1119"}, 74 C75: Null {adt.ctor: "1120"}, 75 C76: Null {adt.ctor: "1121"}, 76 C77: Null {adt.ctor: "1122"}, 77 C78: Null {adt.ctor: "1123"}, 78 C79: Null {adt.ctor: "1124"}, 79 C80: Null {adt.ctor: "1125"}, 80 C81: Null {adt.ctor: "1126"}, 81 C82: Null {adt.ctor: "1127"}, 82 C83: Null {adt.ctor: "1128"}, 83 C84: Null {adt.ctor: "1129"}, 84 C85: Null {adt.ctor: "1130"}, 85 C86: Null {adt.ctor: "1131"}, 86 C87: Null {adt.ctor: "1132"}, 87 C88: Null {adt.ctor: "1133"}, 88 C89: Null {adt.ctor: "1134"}, 89 C90: Null {adt.ctor: "1135"}, 90 C91: Null {adt.ctor: "1136"}, 91 C92: Null {adt.ctor: "1137"}, 92 C93: Null {adt.ctor: "1138"}, 93 C94: Null {adt.ctor: "1139"}, 94 C95: Null {adt.ctor: "1140"}, 95 C96: Null {adt.ctor: "1141"}, 96 C97: Null {adt.ctor: "1142"}, 97 C98: Null {adt.ctor: "1143"}, 98 C99: Null {adt.ctor: "1144"}, 99 C100: Null {adt.ctor: "1145"}, 100 C101: Null {adt.ctor: "1146"}, 101 C102: Null {adt.ctor: "1147"}, 102 C103: Null {adt.ctor: "1148"}, 103 C104: Null {adt.ctor: "1149"}, 104 C105: Null {adt.ctor: "1150"}, 105 C106: Null {adt.ctor: "1151"}, 106 C107: Null {adt.ctor: "1152"}, 107 C108: Null {adt.ctor: "1153"}, 108 C109: Null {adt.ctor: "1154"}, 109 C110: Null {adt.ctor: "1155"}, 110 C111: Null {adt.ctor: "1156"}, 111 C112: Null {adt.ctor: "1157"}, 112 C113: Null {adt.ctor: "1158"}, 113 C114: Null {adt.ctor: "1159"}, 114 C115: Null {adt.ctor: "1160"}, 115 C116: Null {adt.ctor: "1161"}, 116 C117: Null {adt.ctor: "1162"}, 117 C118: Null {adt.ctor: "1163"}, 118 C119: Null {adt.ctor: "1164"}, 119 C120: Null {adt.ctor: "1165"}, 120 C121: Null {adt.ctor: "1166"}, 121 C122: Null {adt.ctor: "1167"}, 122 C123: Null {adt.ctor: "1168"}, 123 C124: Null {adt.ctor: "1169"}, 124 C125: Null {adt.ctor: "1170"}, 125 C126: Null {adt.ctor: "1171"}, 126 C127: Null {adt.ctor: "1172"}>, 1 1: DenseUnion<0 C128: Null {adt.ctor: "1173"}>>

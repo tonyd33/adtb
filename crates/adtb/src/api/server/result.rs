@@ -6,9 +6,9 @@ use adtb_lang::schema::Schema;
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
 
-use crate::exec::{self, Arena, Val};
+use crate::exec::{Arena, Val};
 
-use super::super::arrow::{self, ArrowSchema, RecordBatch};
+use super::super::arrow::{self, ArrowField, ArrowSchema, RecordBatch};
 use super::super::{Error, Position};
 
 /// The form a task's result batches take.
@@ -26,7 +26,7 @@ pub struct Layout {
     form: Form,
     ordered: bool,
     described: Option<Vec<u8>>,
-    arrow: Option<(Arc<ArrowSchema>, exec::Rows)>,
+    arrow: Option<arrow::Columns>,
 }
 
 impl Layout {
@@ -77,7 +77,13 @@ impl Layout {
 
     /// Returns the schema of the record batches of a task submitted for Arrow.
     pub fn arrow(&self) -> Option<&Arc<ArrowSchema>> {
-        self.arrow.as_ref().map(|(s, _)| s)
+        self.arrow.as_ref().map(arrow::Columns::schema)
+    }
+
+    /// Returns the columns of a task submitted for Arrow as the wire's Arrow format maps the
+    /// element type, in the order of the schema's fields.
+    pub fn mapped(&self) -> Option<&[ArrowField]> {
+        self.arrow.as_ref().map(arrow::Columns::mapped)
     }
 
     /// Returns `rows` as one batch of this layout, charged to `held`.
@@ -85,7 +91,7 @@ impl Layout {
         let len = rows.len();
         let body = match &self.arrow {
             None => Body::Rows(rows),
-            Some((schema, by)) => Body::Arrow(arrow::record_batch(schema, *by, rows)?),
+            Some(cols) => Body::Arrow(arrow::record_batch(cols, rows)?),
         };
         Ok(ResultBatch { body, len, held })
     }

@@ -23,12 +23,12 @@ pub use adtb_sys::runtime;
 
 pub use adtb_store::storage::Passphrase;
 pub use api::{
-    AdHocTransaction, Appender, ArrowSchema, ArrowStream, CallOptions, Called, CancelToken,
-    Capability, Committed, ConflictOn, CreateOptions, CtorMetrics, Database, Determinism,
-    Durability, DynRows, Error, Evaluated, FatalReason, Fault, Field, HostFns, InTxn, Limit, Load,
-    LoadOptions, LoadReport, Log, Metrics, MetricsCallback, OpenError, OpenOptions, Position,
-    QueryMemory, RecordBatch, Registered, Registration, RejectReason, Report, RetryReason,
-    RoleAuthority, RoleSession, TextResults, TxnCallOptions, TxnId, TxnOptions,
+    AdHocTransaction, Appender, ArrowField, ArrowSchema, ArrowStream, ArrowType, CallOptions,
+    Called, CancelToken, Capability, Committed, ConflictOn, CreateOptions, CtorMetrics, Database,
+    Determinism, Durability, DynRows, Error, Evaluated, FatalReason, Fault, Field, HostFns, InTxn,
+    Limit, Load, LoadOptions, LoadReport, Log, Metrics, MetricsCallback, OpenError, OpenOptions,
+    Position, QueryMemory, RecordBatch, Registered, Registration, RejectReason, Report,
+    RetryReason, RoleAuthority, RoleSession, TextResults, TxnCallOptions, TxnId, TxnOptions,
 };
 pub use api::{
     ArchiveTarget, CompactError, Proof, RestorePoint, Restored, compact_in, proof_in, prove_in,
