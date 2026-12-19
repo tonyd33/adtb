@@ -1111,46 +1111,38 @@ paused, ended by the client's `Timer` and `Cancel`; no signal on a
 inherits none of the test's; and the test process's own credentials
 on a Unix connection, for peer authentication.
 
-Open questions, each with a recommendation:
+Rulings on the questions these slices raised:
 
-1. Where a completion goes. Recommend the submitting worker's queue,
-   as §2.2 states, over a backend that wakes a step's waker itself: the
-   simulator delivers under its state lock and the ring's reaping
-   thread would run scheduler code.
-2. The pool's readiness thread. Recommend it as part of the backend,
-   as the ring's reaping thread is, not one of the separate I/O threads
-   the server does without.
-3. Socket ops waiting on io_uring. Recommend a second ring for sockets
-   whose completions the one reaping thread also takes, over counting
-   them outside the ring's capacity on one ring.
-4. The buffer of a socket op. Recommend `AlignedBuf`, which the
-   completion already returns, over a second buffer type for milestone
-   10.
-5. The socket errors. Recommend adding `Reset`, `Refused` and
-   `Canceled` to `IoError`, one completion type for every op, over an
-   error type of their own; storage treats a socket error on a file as
-   `Failed`.
-6. Which scheduler runs a connection before Hello names its database.
-   Recommend the scheduler of the listener's default database, the
-   connection moving at Ready to its database's; one scheduler per
-   process later.
-7. A handshake time limit. The spec has none, so a client that never
-   sends Hello holds a connection of its listener's bound. Recommend a
-   listener setting after which the server closes the connection
-   without a reply, added to the spec through its revision.
-8. The peer's user name. Peer mappings match the OS user name, and the
-   host's user lookup is blocking I/O outside the runtime. Recommend an
-   op that names a user id, run on the pool, which the simulator answers
-   from a table the run states.
-9. Host names. Recommend numeric addresses only in the runtime, with
-   the client resolving a name outside the simulator before it
-   connects.
-10. A Unix path left by a killed server. Recommend that `Listen` replace
-    a path that is a socket nobody accepts on, and complete with
-    `Exists` for anything else.
-11. The listener and reaper roles. Recommend roles in the daemon
-    primitive's list, re-exported by `adtb`, over a second list in
-    `adtb-server`.
-12. A client that outlives a simulated server's crash. Recommend none
-    in milestone 10: the real-process checks kill the server.
-13. `TCP_NODELAY`. Recommend setting it on every TCP socket.
+1. A completion goes to the submitting worker's queue, as §2.2 states;
+   no backend wakes a step's waker itself, since the simulator
+   delivers under its state lock and the ring's reaping thread would
+   run scheduler code.
+2. The pool's readiness thread is part of the backend, as the ring's
+   reaping thread is, not one of the separate I/O threads the server
+   does without.
+3. Socket ops on io_uring go to a second ring of their own, whose
+   completions the one reaping thread also takes, so a socket op
+   waiting on its peer holds no slot of the file ring.
+4. The buffer of a socket op is an `AlignedBuf`, which the completion
+   returns; there is no second buffer type in milestone 10.
+5. Socket ops add `Reset`, `Refused` and `Canceled` to `IoError`, one
+   completion type for every op; storage treats a socket error on a
+   file as `Failed`.
+6. A connection runs on the scheduler of its listener's default
+   database until Hello names its database, and moves at Ready to that
+   database's; one scheduler per process comes later.
+7. Each listener has a handshake limit, an open-time setting of the
+   server process, 10 seconds by default: the server closes a
+   connection without a complete Hello by then, without a reply
+   ([../spec/wire.md §3.1](../spec/wire.md#31-sequence)).
+8. The peer's user name comes from an op that names a user id, run on
+   the pool, which the simulator answers from a table the run states.
+9. The runtime takes numeric addresses only; a client resolves a host
+   name outside the simulator before it connects.
+10. `Listen` on a Unix path that is a socket nobody accepts on replaces
+    it, and completes with `Exists` for anything else at the path.
+11. The listener and reaper are roles in the daemon primitive's list,
+    re-exported by `adtb`, not a second list in `adtb-server`.
+12. No client outlives a simulated server's crash in milestone 10: the
+    real-process checks kill the server.
+13. Every TCP socket is set `TCP_NODELAY`.

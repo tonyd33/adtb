@@ -184,9 +184,11 @@ A listener bounds its open connections as
 
 One reaper daemon wakes at the earliest deadline of the server's
 connections: a stream without credit past the stream idle limit,
-whose abandonment it requests (§1.3), and, once a handshake limit is
-settled, a handshake not finished within it. It wakes the connection
-and never writes to a socket.
+whose abandonment it requests (§1.3), and a connection without a
+complete Hello within its listener's handshake limit
+([../spec/wire.md §3.1](../spec/wire.md#31-sequence)), which the
+connection then closes without a reply. It wakes the connection and
+never writes to a socket.
 
 A server shuts down in this order:
 
