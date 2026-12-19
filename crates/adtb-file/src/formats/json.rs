@@ -31,7 +31,7 @@ impl Json {
 }
 
 /// Returns each nonblank line of `text`, with its row read at `row` or why it does not convert.
-pub(crate) fn records<V: Textual>(
+pub(crate) fn ndjson_records<V: Textual>(
     schema: &Committed,
     text: &str,
     row: &Ty,

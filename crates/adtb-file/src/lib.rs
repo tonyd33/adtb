@@ -371,8 +371,8 @@ pub fn records_in<V: Textual>(
         detail,
     };
     let read = match format {
-        FileFormat::Csv => formats::csv::records::<V>,
-        FileFormat::Ndjson => formats::json::records::<V>,
+        FileFormat::Csv => formats::csv_records::<V>,
+        FileFormat::Ndjson => formats::ndjson_records::<V>,
         FileFormat::Parquet => return Err(Error::NotYet("a Parquet file scan")),
         FileFormat::Arrow => return Err(Error::NotYet("an Arrow IPC file scan")),
     };

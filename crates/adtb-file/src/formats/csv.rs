@@ -23,7 +23,7 @@ impl Cell {
 
 /// Returns each record of `text` after its header, as the file holds it, with its row read at
 /// `row` or why it does not convert. Fails when the text is not CSV.
-pub(crate) fn records<V: Textual>(
+pub(crate) fn csv_records<V: Textual>(
     schema: &Committed,
     text: &str,
     row: &Ty,
