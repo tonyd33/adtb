@@ -33,20 +33,19 @@
 "crates/adtb-exec/src/exec/layout.rs" = 7
 "crates/adtb-exec/src/exec/store.rs" = 3
 "crates/adtb-heap/src/heap/blame.rs" = 1
-"crates/adtb-heap/src/heap/chain.rs" = 2
 "crates/adtb-heap/src/heap/dir.rs" = 10
 "crates/adtb-heap/src/heap/fixed.rs" = 1
-"crates/adtb-heap/src/heap/handle/mod.rs" = 7
+"crates/adtb-heap/src/heap/handle/mod.rs" = 5
 "crates/adtb-heap/src/heap/handle/observe.rs" = 1
-"crates/adtb-heap/src/heap/handle/successor.rs" = 3
-"crates/adtb-heap/src/heap/large.rs" = 12
-"crates/adtb-heap/src/heap/page.rs" = 4
+"crates/adtb-heap/src/heap/handle/successor.rs" = 1
+"crates/adtb-heap/src/heap/large.rs" = 4
+"crates/adtb-heap/src/heap/page.rs" = 1
 "crates/adtb-heap/src/heap/prune.rs" = 3
 "crates/adtb-heap/src/heap/rooted.rs" = 2
-"crates/adtb-heap/src/heap/row.rs" = 14
+"crates/adtb-heap/src/heap/row.rs" = 13
 "crates/adtb-heap/src/heap/slotted.rs" = 2
 "crates/adtb-heap/src/heap/stage.rs" = 3
-"crates/adtb-heap/src/heap/version.rs" = 3
+"crates/adtb-heap/src/heap/version.rs" = 1
 "crates/adtb-heap/src/heap/vm.rs" = 1
 "crates/adtb-heap/src/heap/write.rs" = 4
 "crates/adtb-store/src/btree/index.rs" = 2
@@ -54,9 +53,9 @@
 "crates/adtb-store/src/btree/tree.rs" = 2
 "crates/adtb-store/src/key/ctor_id.rs" = 1
 "crates/adtb-store/src/key/value.rs" = 2
-"crates/adtb-store/src/mvcc/clog.rs" = 12
-"crates/adtb-store/src/mvcc/snapshot.rs" = 2
-"crates/adtb-store/src/mvcc/ssi.rs" = 6
+"crates/adtb-store/src/mvcc/clog.rs" = 8
+"crates/adtb-store/src/mvcc/snapshot.rs" = 1
+"crates/adtb-store/src/mvcc/ssi.rs" = 4
 "crates/adtb-store/src/mvcc/txn.rs" = 7
 "crates/adtb-store/src/mvcc/wait.rs" = 1
 "crates/adtb-store/src/mvcc/watermark.rs" = 1
@@ -66,8 +65,7 @@
 "crates/adtb-store/src/storage/dump.rs" = 4
 "crates/adtb-store/src/storage/dump_crypt.rs" = 2
 "crates/adtb-store/src/storage/header.rs" = 4
-"crates/adtb-store/src/storage/page.rs" = 1
-"crates/adtb-store/src/storage/record.rs" = 4
+"crates/adtb-store/src/storage/record.rs" = 3
 
 [engine_names]
 "crates/adtb-lang/src/ids/fixed.rs" = 1
