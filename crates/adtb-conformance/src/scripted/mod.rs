@@ -267,6 +267,9 @@
 //! - `probe names N`: the rows are, for each name of the text of logged migration N that resolves
 //!   to an object, in text order, `NAME at START: SPACE ID, ...`, START its offset in the text and
 //!   each object by the space of its catalog id and the id; or one row stating why it has none.
+//! - `probe aborts`: one row, `N unwritten`, N the abort records this open has not written since
+//!   it began: each that failed or that a panicking thread skipped, of a transaction dropped, of
+//!   a commit that failed, or of a transaction a failing or released call abandons.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
 //!   path of each file on the device beginning with PREFIX, sorted.
 //!

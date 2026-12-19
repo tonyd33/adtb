@@ -1,0 +1,23 @@
+# A write that fails, and whose abort record then cannot be written, returns the record's failure
+# in place of its own and counts the record unwritten. The close then fails writing the open
+# window of query statistics on the same page.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+probe aborts
+----
+0 unwritten
+
+unreadable status
+
+fatal Storage { detail: "page status is unreadable" }
+  (insert users { name: "a" }, fail "no")
+
+probe aborts
+----
+1 unwritten
+
+close fatal Storage { detail: "the windows of sys::query_windows were not written: page status is unreadable" }

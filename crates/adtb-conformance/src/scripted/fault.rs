@@ -285,6 +285,8 @@ pub(super) enum Probed {
     Catalog(bool),
     /// The names of the text of the logged migration of this number.
     Names(u64),
+    /// The abort records this open did not write.
+    Aborts,
 }
 
 /// A restore of the dump or backup at `source` to the new file `to`.
@@ -380,6 +382,7 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("catalog", "") => Probed::Catalog(false),
             ("catalog", "engine") => Probed::Catalog(true),
             ("names", n) => Probed::Names(n.parse().ok()?),
+            ("aborts", "") => Probed::Aborts,
             ("plan", "") => return Some(Head::ProbePlan),
             ("checks", name) if !name.is_empty() => {
                 return Some(Head::ProbeChecks(name.to_owned()));
@@ -749,6 +752,10 @@ impl State {
             } => pages::laid(t, relation, ctor, *pages),
             Probed::Large(relation, ctor) => vec![t.chunks(relation, ctor)],
             Probed::Names(n) => logged_names(&t.source(), *n),
+            Probed::Aborts => vec![format!(
+                "{} unwritten",
+                t.transactions().unrecorded_aborts()
+            )],
         })
     }
 
