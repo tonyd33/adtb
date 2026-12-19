@@ -897,3 +897,11 @@ fn each_schema_refusal_built_renamed_or_written_in_a_macro_outside_its_gate_is_a
         lines_of("schema_refusals.rs.txt", &[1, 2, 3, 6, 7, 9])
     );
 }
+
+#[test]
+fn each_visible_child_module_of_a_file_is_a_site_unless_a_test_gate_marks_it() {
+    assert_eq!(
+        sites_of("facades.tql", "module_facades", "facades.rs.txt"),
+        lines_of("facades.rs.txt", &[1, 2, 3, 4, 7, 9, 10])
+    );
+}

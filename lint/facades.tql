@@ -1,0 +1,29 @@
+-- module_facades: each child module a unit's root file declares visible, a `mod` item among the
+-- file's top-level items with a visibility modifier (`pub`, `pub(crate)`, `pub(super)` or
+-- `pub(in ..)`), unless an outer `cfg` attribute on it implies `test` or the feature `testing`:
+-- `cfg(test)`, `cfg(feature = "testing")` or `cfg(any(..))` naming only those two. Not seen: a
+-- module a macro declares, one declared inside an inline module, and a private child re-exported
+-- whole by `pub use` or by a glob. A `cfg` implying a test in another form, such as
+-- `all(test, ..)`, counts.
+
+test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
+
+-- Returns the visible module items among the siblings `ns` that no test gate marks.
+visible gated ns = case ns of {
+  [] -> [];
+  n : rest -> if is_kind :attribute_item n then visible (gated `or` (text n ~ test_gate)) rest
+    else if is_extra n then visible gated rest
+    else if (not gated) `and` (is_kind :mod_item n) `and` has (children_of_kind :visibility_modifier) n then n : visible False rest
+    else visible False rest;
+};
+
+among m ns = case ns of {
+  [] -> False;
+  n : rest -> (range n == range m) `or` among m rest;
+};
+
+main = do {
+  m <- children_of_kind :mod_item;
+  guard $ has (parent | keep (\p -> among m (visible False (run children p)))) m;
+  return ("module_facades", range m);
+};

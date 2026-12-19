@@ -53,6 +53,42 @@ why = "A field visible past its module lets the rest of the crate break the inva
 fix = "Make the field private and give the crate operations that keep the type's invariant; a `&mut` getter, a setter, a `DerefMut` impl or a constructor taking every field still lends the field and does not count. A record, a value with no invariant between its fields (a result or report, an options or input bundle, a value its decode already checked, a plain value), keeps its fields visible with no getter or constructor added, and a new record raises its entry; an identifier, or a bundle with an unchecked relation between its fields, is no record."
 
 [[rule]]
+query = "facades.tql"
+include = [
+  "crates/*/src/*/mod.rs",
+  "crates/*/src/*.rs",
+  "crates/adtb-lang/src/elab/*/mod.rs",
+  "crates/adtb-lang/src/elab/*.rs",
+  "crates/adtb-lang/src/evolve/*/mod.rs",
+  "crates/adtb-lang/src/evolve/*.rs",
+  "xtask/src/*/mod.rs",
+  "xtask/src/*.rs",
+]
+exclude = [
+  "crates/*/src/lib.rs",
+  "crates/*/src/main.rs",
+  "xtask/src/main.rs",
+  "**/tests.rs",
+  "**/tests/**",
+  "crates/*/src/test_world/**",
+  "crates/*/src/testing/**",
+  "crates/adtb-lang/src/sampled/**",
+  "crates/adtb-codegen-tests/**",
+  "crates/adtb-conformance/**",
+  "crates/adtb-heap-cap/**",
+  "crates/adtb-reference/**",
+  "crates/adtb-script/**",
+  "crates/adtb-sim/**",
+  "crates/adtb-simkit/**",
+  "crates/adtb-testkit/**",
+]
+
+[rule.rows.module_facades]
+kind = "ratchet"
+why = "A visible child module lets any code in the crate reach a module's internals, so a change inside it breaks code outside it."
+fix = "Declare the child private and re-export at the unit root what other modules need; move an item only one outside module uses to that module or behind an operation of its own module. A `pub use` of the whole child or a glob re-export of its items in its place does not count."
+
+[[rule]]
 query = "lends.tql"
 include = ["crates/*/src/**/*.rs"]
 

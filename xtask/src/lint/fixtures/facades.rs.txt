@@ -1,0 +1,23 @@
+pub mod shown;
+pub(crate) mod crate_wide;
+pub(super) mod parent_wide;
+pub(in crate::a) mod path_wide;
+/// A doc comment does not hide it.
+#[cfg(not(test))]
+pub mod not_test;
+#[cfg(all(debug_assertions, not(test)))]
+pub mod debug_only;
+pub mod inline {
+    pub mod nested;
+}
+mod private;
+#[cfg(test)]
+pub(crate) mod tests;
+#[cfg(feature = "testing")]
+#[path = "testing.rs"]
+pub mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod world;
+fn body() {
+    pub mod in_block {}
+}
