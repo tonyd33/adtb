@@ -36,7 +36,6 @@ pub fn inhabits(value: &Value, ty: &Ty, schema: &Committed) -> Result<(), Mismat
     Judge::new(schema).value(value, ty)
 }
 
-/// The database a judgement reads, with the program that holds its schema's domains.
 /// A value under judgement and the type it is judged against.
 #[derive(Clone, Copy)]
 struct Judged<'v> {
@@ -44,6 +43,7 @@ struct Judged<'v> {
     ty: &'v Ty,
 }
 
+/// The database a judgement reads, with the program that holds its schema's domains.
 #[derive(Clone, Copy)]
 struct State<'a> {
     program: &'a Program,

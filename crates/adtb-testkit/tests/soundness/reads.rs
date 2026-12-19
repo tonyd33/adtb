@@ -236,7 +236,6 @@ impl Seen<'_> {
         }
     }
 
-    /// Record that the stored rows of `at` were read whole.
     /// Record in `at` the read features that `kind`, a node of `terms`, shows.
     fn note_kind(&self, at: &mut Recorded, terms: &Terms, kind: &Kind) {
         match kind {
@@ -312,6 +311,7 @@ impl Seen<'_> {
         }
     }
 
+    /// Record that the stored rows of `at` were read whole.
     fn read_whole(&self, at: &mut Recorded, stored: &BTreeSet<(RelId, u32)>) {
         for &(r, c) in stored {
             at.read_rels.insert(r);
