@@ -308,7 +308,7 @@ impl Serializer {
         }
         self.lock(id, Point::Tuple(heap, tid));
         let page = tid.page();
-        let on_page = self.tuples_on(id, heap, page);
+        let on_page = self.tuples_on(id, heap, tid);
         if on_page.len() > self.limits.tuples_per_page {
             for p in on_page {
                 self.unlock(id, p);
@@ -326,9 +326,9 @@ impl Serializer {
             || points.contains(&Point::Heap(heap))
     }
 
-    fn tuples_on(&self, id: SerialId, heap: u32, page: u64) -> Vec<Point> {
-        let first = Tid::new(page, 0).expect("a TID's page fits 48 bits");
-        let last = Tid::new(page, u16::MAX).expect("a TID's page fits 48 bits");
+    /// Returns the tuple locks `id` holds on the page of `tid`.
+    fn tuples_on(&self, id: SerialId, heap: u32, tid: Tid) -> Vec<Point> {
+        let (first, last) = (tid.at_slot(0), tid.at_slot(u16::MAX));
         self.get(id)
             .points
             .range(Point::Tuple(heap, first)..=Point::Tuple(heap, last))

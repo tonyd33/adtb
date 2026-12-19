@@ -622,19 +622,24 @@ impl CommitLog {
                 fresh.push((n, new.page(PAGE_FORMAT, PageKind::CommitLog, 0)?));
             }
         }
-        let mut tail = vec![self.directories.last().expect("a last directory").clone()];
+        let mut last = self.directories.last().expect("a last directory").clone();
+        let mut tail = Vec::new();
         for entry in &fresh {
-            if tail.last().unwrap().entries.len() == self.directory_capacity {
+            if last.entries.len() == self.directory_capacity {
                 let pid = new.page(PAGE_FORMAT, PageKind::CommitLog, 0)?;
-                tail.last_mut().unwrap().next = Some(pid);
-                tail.push(Directory {
-                    pid,
-                    next: None,
-                    entries: Vec::new(),
-                });
+                last.next = Some(pid);
+                tail.push(std::mem::replace(
+                    &mut last,
+                    Directory {
+                        pid,
+                        next: None,
+                        entries: Vec::new(),
+                    },
+                ));
             }
-            tail.last_mut().unwrap().entries.push(*entry);
+            last.entries.push(*entry);
         }
+        tail.push(last);
         let root = Root {
             reserved: upto,
             resolved,
@@ -859,29 +864,20 @@ impl CommitLog {
         }
         let (keep, _) = locate(bound, self.per_page);
         let last = self.directories.len() - 1;
-        let mut gone_dirs = Vec::new();
-        let mut kept = None;
-        for (i, d) in self.directories.iter().enumerate() {
-            let entries: Vec<(u64, Pid)> = d
+        let first = (self.directories.iter())
+            .position(|d| d.entries.iter().any(|&(n, _)| n >= keep))
+            .unwrap_or(last);
+        let gone_dirs: Vec<Pid> = self.directories[..first].iter().map(|d| d.pid).collect();
+        let d = &self.directories[first];
+        let dir = Directory {
+            entries: d
                 .entries
                 .iter()
                 .copied()
-                .filter(|(n, _)| *n >= keep)
-                .collect();
-            if entries.is_empty() && i < last {
-                gone_dirs.push(d.pid);
-                continue;
-            }
-            kept = Some((
-                i,
-                Directory {
-                    entries,
-                    ..d.clone()
-                },
-            ));
-            break;
-        }
-        let (first, dir) = kept.expect("the last directory is kept");
+                .filter(|&(n, _)| n >= keep)
+                .collect(),
+            ..d.clone()
+        };
         let root = Root {
             bound,
             first_directory: dir.pid,

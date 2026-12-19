@@ -13,14 +13,19 @@ pub struct Snapshot {
     in_progress: Vec<Xid>,
 }
 
+/// Returns whether `xmin` is not past `xmax` and `in_progress` is sorted within `[xmin, xmax)`.
+fn valid(xmin: Xid, xmax: Xid, in_progress: &[Xid]) -> bool {
+    xmin <= xmax
+        && in_progress.is_sorted_by(|a, b| a < b)
+        && in_progress.iter().all(|x| (xmin..xmax).contains(x))
+}
+
 impl Snapshot {
     /// Panics:
     /// - `in_progress` breaks the invariants.
     pub fn new(xmin: Xid, xmax: Xid, in_progress: Vec<Xid>) -> Snapshot {
-        assert!(xmin <= xmax, "snapshot xmin {xmin:?} is past xmax {xmax:?}");
         assert!(
-            in_progress.is_sorted_by(|a, b| a < b)
-                && in_progress.iter().all(|x| (xmin..xmax).contains(x)),
+            valid(xmin, xmax, &in_progress),
             "snapshot in-progress set {in_progress:?} is not sorted within [{xmin:?}, {xmax:?})"
         );
         Snapshot {
@@ -57,10 +62,7 @@ impl Snapshot {
             .map(|c| Xid::from_le_bytes(*c))
             .collect();
         let (xmin, xmax, in_progress) = (ids[0], ids[1], ids[2..].to_vec());
-        let valid = xmin <= xmax
-            && in_progress.is_sorted_by(|a, b| a < b)
-            && in_progress.iter().all(|x| (xmin..xmax).contains(x));
-        valid.then(|| Snapshot::new(xmin, xmax, in_progress))
+        valid(xmin, xmax, &in_progress).then(|| Snapshot::new(xmin, xmax, in_progress))
     }
 
     /// Returns whether the snapshot leaves `x` out without a commit log lookup: `x` is at or

@@ -18,6 +18,11 @@ impl Tid {
         (page < Tid::PAGE_LIMIT).then_some(Tid { page, slot })
     }
 
+    /// Returns the TID of `slot` on this TID's page.
+    pub fn at_slot(self, slot: u16) -> Tid {
+        Tid { slot, ..self }
+    }
+
     pub fn page(self) -> u64 {
         self.page
     }
