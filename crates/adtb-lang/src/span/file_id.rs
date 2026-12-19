@@ -9,11 +9,15 @@ impl FileId {
     /// The file a build reads first.
     pub const FIRST: FileId = FileId(0);
 
-    /// Returns the id of the file at `position` among the files a build reads.
+    /// Returns the id of the file at `position` among the files a build reads. Panics at
+    /// 2^32 - 3 and past it, where the ids of the engine's own files begin.
     ///
-    /// Preconditions: `position` is below 2^32.
+    /// Preconditions: `position` is below 2^32 - 3.
     pub fn at(position: usize) -> FileId {
-        FileId(u32::try_from(position).expect("a build reads fewer than 2^32 files"))
+        match u32::try_from(position) {
+            Ok(raw) if raw < FileId::EMPTY_MODULE.0 => FileId(raw),
+            _ => panic!("a build reads fewer files than the ids below the engine's own"),
+        }
     }
 
     /// Returns the file id `raw` names, whether or not a build reads that file.
