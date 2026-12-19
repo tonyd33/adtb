@@ -71,9 +71,9 @@ impl Checker<'_> {
         }
         let fields: Vec<&str> = keys
             .iter()
-            .filter_map(|&k| match self.terms.kind(k) {
-                Kind::Field(inner, f) if is_x(*inner) => Some(f.as_str()),
-                _ => None,
+            .filter_map(|&k| {
+                let (inner, f) = self.terms.kind(k).as_field()?;
+                is_x(inner).then_some(f)
             })
             .collect();
         let r = self.schema.relation(rel);

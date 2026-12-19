@@ -2,7 +2,7 @@ mod document;
 mod valid;
 
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Kind, Terms, Tm};
+use adtb_lang::kernel::{Terms, Tm};
 
 use super::fixture::{Fixture, running, variants};
 use super::*;
@@ -152,12 +152,12 @@ fn no_field_of_a_fused_group_plan_reads_a_label_its_record_lacks() {
     let missing: Vec<String> = p
         .terms
         .iter()
-        .filter_map(|n| match &n.kind {
-            Kind::Field(e, l) => match p.terms.ty(*e) {
-                Ty::Record(fs) if !fs.iter().any(|(name, _)| name == l) => Some(l.clone()),
+        .filter_map(|n| {
+            let (e, l) = n.kind.as_field()?;
+            match p.terms.ty(e) {
+                Ty::Record(fs) if !fs.iter().any(|(name, _)| name == l) => Some(l.to_owned()),
                 _ => None,
-            },
-            _ => None,
+            }
         })
         .collect();
     assert_eq!(Vec::<String>::new(), missing);

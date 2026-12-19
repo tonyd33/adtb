@@ -1403,8 +1403,8 @@ impl Checker<'_> {
                     arms.push((d, x, body));
                 }
                 // A settled pattern of every constructor of a field keeps its case.
-                let covers_field = matches!(self.terms.kind(y), Kind::Field(..))
-                    && arms.iter().all(|(_, _, b)| *b == k);
+                let covers_field =
+                    self.terms.kind(y).as_field().is_some() && arms.iter().all(|(_, _, b)| *b == k);
                 if settled && !covers_field && arms.iter().all(|(_, _, b)| *b == k || *b == f) {
                     return k;
                 }

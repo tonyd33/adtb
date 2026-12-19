@@ -24,4 +24,12 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Returns the record and the name of a field read, `None` for any other term.
+    pub fn as_field(&self) -> Option<(Tm, &str)> {
+        match self {
+            Kind::Field(x, f) => Some((*x, f)),
+            _ => None,
+        }
+    }
 }

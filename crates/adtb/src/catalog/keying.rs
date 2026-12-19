@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::kernel::{Kind, PathStep, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{PathStep, Terms, Tm, Valid, Var};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
@@ -209,12 +209,15 @@ fn fields_read(terms: &Terms, t: Tm, x: Var) -> Option<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     let mut todo = vec![t];
     while let Some(t) = todo.pop() {
-        match terms.kind(t) {
-            Kind::Field(row, f) if terms.kind(*row).as_var() == Some(x) => {
-                out.insert(f.clone());
-            }
-            Kind::Var(v) if *v == x => return None,
-            _ => todo.extend(terms.children(t)),
+        let k = terms.kind(t);
+        if let Some((row, f)) = k.as_field()
+            && terms.kind(row).as_var() == Some(x)
+        {
+            out.insert(f.to_owned());
+        } else if k.as_var() == Some(x) {
+            return None;
+        } else {
+            todo.extend(k.children());
         }
     }
     Some(out)

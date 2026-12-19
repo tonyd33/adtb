@@ -131,16 +131,18 @@ impl Planner<'_> {
     /// Returns the path from `x` that `t` reads, each variable of `arms` standing for the value at
     /// its path.
     fn path_of(&self, t: Tm, x: Var, arms: &HashMap<Var, Vec<PathStep>>) -> Option<Vec<PathStep>> {
-        match self.t.kind(t) {
-            Kind::Var(v) if *v == x => Some(Vec::new()),
-            Kind::Var(v) => arms.get(v).cloned(),
-            Kind::Field(row, f) => {
-                let mut p = self.path_of(*row, x, arms)?;
-                p.push(PathStep::Field(f.clone()));
-                Some(p)
-            }
-            _ => None,
+        let k = self.t.kind(t);
+        if let Some(v) = k.as_var() {
+            return if v == x {
+                Some(Vec::new())
+            } else {
+                arms.get(&v).cloned()
+            };
         }
+        let (row, f) = k.as_field()?;
+        let mut p = self.path_of(row, x, arms)?;
+        p.push(PathStep::Field(f.to_owned()));
+        Some(p)
     }
 
     /// Add to `out` what of row `x` of `rel` every result of set term `t` needs fixed: under a
