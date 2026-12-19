@@ -1,0 +1,622 @@
+//! The wire protocol over one connection: the preface, Hello and Ready, then calls on streams,
+//! their credit, cancellation and idle limit, Ping, Goodbye and shutdown.
+
+mod stream;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use adtb::runtime::{Instant, Peer, Runtime};
+use adtb::{
+    CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
+    RoleBinding, RoleSession, Task, TaskOptions,
+};
+use adtb_wire::wire::{
+    self, Call, CallText, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header, Hello, Kind,
+    Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused, StreamId,
+};
+
+use crate::link::{Served, Service, Turn};
+use stream::{Msg, Stop, Stream, error, shutdown};
+
+/// The only protocol version served.
+const PROTO: Proto = Proto { major: 1, minor: 0 };
+
+/// What a wire connection serves and its limits.
+#[derive(Clone, Debug)]
+pub struct Config<R: Runtime> {
+    pub db: Database<R>,
+    /// The name of the database served, which a Hello's empty `database` names too.
+    pub database: String,
+    /// The server release Ready names.
+    pub release: String,
+    /// The largest frame body it accepts after Ready.
+    pub max_frame: u32,
+    pub max_streams: u32,
+    pub stream_idle: Duration,
+    /// The most bytes of one request message, and of the partial messages buffered at once.
+    pub max_message: usize,
+}
+
+/// A connection's session once Ready is sent.
+struct Session<R: Runtime> {
+    role: RoleSession<R>,
+    binding: Option<RoleBinding<R>>,
+    /// The largest frame body the client accepts.
+    max_frame: u32,
+    streams: BTreeMap<u32, Stream<R>>,
+    /// The highest stream id a request used.
+    highest: u32,
+    /// The stream whose frame the next round sends first.
+    turn: u32,
+}
+
+enum Phase<R: Runtime> {
+    Preface,
+    Hello,
+    /// A Hello received, waiting for its peer's user name.
+    Authenticating(Box<Hello>),
+    Serving(Box<Session<R>>),
+    /// Its last message queued; nothing more is read.
+    Ended,
+}
+
+/// The wire protocol's service of one connection.
+pub struct Wire<R: Runtime> {
+    config: Arc<Config<R>>,
+    phase: Phase<R>,
+    decoder: Decoder,
+    messages: Reassembler,
+    /// Messages of no stream's call, sent ahead of every stream's.
+    ctl: VecDeque<(u32, Msg)>,
+    /// The bytes appended to the connection's output, counted from the first.
+    appended: u64,
+    greeted: bool,
+}
+
+impl<R: Runtime> std::fmt::Debug for Wire<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wire").finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> Wire<R> {
+    pub fn new(config: Arc<Config<R>>) -> Wire<R> {
+        let limits = MessageLimits {
+            message_bytes: config.max_message,
+            buffered_bytes: config.max_message,
+            partial_streams: usize::try_from(config.max_streams).unwrap_or(usize::MAX),
+        };
+        Wire {
+            config,
+            phase: Phase::Preface,
+            decoder: Decoder::new(Direction::Client, HANDSHAKE_FRAME),
+            messages: Reassembler::new(limits),
+            ctl: VecDeque::new(),
+            appended: 0,
+            greeted: false,
+        }
+    }
+
+    /// Queue `reason` before Ready and end the connection.
+    fn refuse(&mut self, reason: Refusal, message: &str) {
+        let refused = Refused {
+            reason,
+            message: message.to_owned(),
+        };
+        let body = refused.write().unwrap_or_else(|_| {
+            let plain = Refused {
+                reason,
+                message: String::new(),
+            };
+            plain.write().expect("an empty message is NFC")
+        });
+        self.ctl.push_back((0, Msg::new(Kind::Error, body)));
+        self.phase = Phase::Ended;
+    }
+
+    /// Queue `e` on stream 0 after Ready and end the connection.
+    fn fail(&mut self, e: &Error) {
+        let (kind, body) = error(e);
+        self.ctl.push_back((0, Msg::new(kind, body)));
+        self.phase = Phase::Ended;
+    }
+
+    /// Read the preface and the frames that have arrived, as far as the phase allows.
+    fn read(&mut self, turn: &mut Turn<'_>) {
+        if matches!(self.phase, Phase::Preface) {
+            if turn.inbound.len() < PREFACE.len() {
+                return;
+            }
+            if turn.inbound[..PREFACE.len()] != PREFACE {
+                turn.inbound.clear();
+                self.phase = Phase::Ended;
+                return;
+            }
+            turn.inbound.drain(..PREFACE.len());
+            self.phase = Phase::Hello;
+        }
+        let mut input: &[u8] = turn.inbound;
+        while matches!(self.phase, Phase::Hello | Phase::Serving(_)) {
+            match self.decoder.next(&mut input) {
+                Ok(Some(frame)) => {
+                    let header = frame.header;
+                    match self.messages.push(frame) {
+                        Ok(Some(m)) => self.message(m, turn),
+                        Ok(None) => {}
+                        Err(e) => self.malformed(header.stream, e.to_string()),
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => self.malformed(StreamId(0), e.to_string()),
+            }
+        }
+        let used = turn.inbound.len() - input.len();
+        turn.inbound.drain(..used);
+        if matches!(self.phase, Phase::Ended) {
+            turn.inbound.clear();
+        }
+    }
+
+    /// Answer a malformed message on `stream`: on stream 0 or before Ready, end the connection.
+    fn malformed(&mut self, stream: StreamId, detail: String) {
+        match &mut self.phase {
+            Phase::Serving(s) if stream.0 != 0 => {
+                self.messages.discard(stream);
+                s.streams.remove(&stream.0);
+                s.highest = s.highest.max(stream.0);
+                let (kind, body) = error(&malformed(detail));
+                self.ctl.push_back((stream.0, Msg::new(kind, body)));
+            }
+            Phase::Serving(_) => self.fail(&malformed(detail)),
+            _ => self.refuse(Refusal::Malformed, &detail),
+        }
+    }
+
+    fn message(&mut self, m: Message, turn: &Turn<'_>) {
+        if matches!(self.phase, Phase::Hello) {
+            if m.kind != Kind::Hello {
+                return self.refuse(Refusal::Malformed, "the first message is not Hello");
+            }
+            self.greeted = true;
+            match Hello::read(&m.body) {
+                Ok(h) => self.phase = Phase::Authenticating(Box::new(h)),
+                Err(e) => self.refuse(Refusal::Malformed, &e.to_string()),
+            }
+            return;
+        }
+        let Phase::Serving(s) = &mut self.phase else {
+            return;
+        };
+        let body = &m.body;
+        let id = m.stream.0;
+        match m.kind {
+            Kind::Ping => match wire::read_nonce(body) {
+                Ok(n) => self
+                    .ctl
+                    .push_back((0, Msg::new(Kind::Pong, n.to_le_bytes().to_vec()))),
+                Err(e) => self.malformed(m.stream, e.to_string()),
+            },
+            Kind::Goodbye => {
+                s.streams.clear();
+                self.phase = Phase::Ended;
+            }
+            Kind::Credit => match wire::read_credit_increment(body) {
+                Ok(n) => {
+                    if let Some(st) = s.streams.get_mut(&id) {
+                        st.credit(n);
+                    }
+                }
+                Err(e) => self.malformed(m.stream, e.to_string()),
+            },
+            Kind::Cancel => match wire::read_empty(body) {
+                Ok(()) => {
+                    if let Some(st) = s.streams.get_mut(&id) {
+                        st.stop(Stop::Cancel, self.config.stream_idle);
+                    }
+                }
+                Err(e) => self.malformed(m.stream, e.to_string()),
+            },
+            Kind::Hello | Kind::AuthResponse => {
+                self.fail(&malformed("a handshake message after Ready".into()));
+            }
+            _ => self.request(&m, turn),
+        }
+    }
+
+    /// Open stream `m.stream` with the request `m`, or answer it with its final message.
+    fn request(&mut self, m: &Message, turn: &Turn<'_>) {
+        let Phase::Serving(s) = &mut self.phase else {
+            return;
+        };
+        let id = m.stream.0;
+        if id <= s.highest {
+            return self.malformed(
+                m.stream,
+                format!("stream {id} is not above every stream used"),
+            );
+        }
+        s.highest = id;
+        let open = s.streams.len();
+        let opened = if turn.draining {
+            Err(shutdown())
+        } else if open >= usize::try_from(self.config.max_streams).unwrap_or(usize::MAX) {
+            Err(Error::Retry {
+                reason: RetryReason::Overloaded {
+                    retry_after: Duration::ZERO,
+                },
+            })
+        } else {
+            open_stream(s, m)
+        };
+        match opened {
+            Ok(st) => {
+                s.streams.insert(id, st);
+            }
+            Err(e) => {
+                let (kind, body) = error(&e);
+                self.ctl.push_back((id, Msg::new(kind, body)));
+            }
+        }
+    }
+
+    /// Authenticate the Hello waiting, once its peer's user is known, and bind it.
+    fn authenticate(&mut self, turn: &Turn<'_>) {
+        let Phase::Authenticating(hello) = &self.phase else {
+            return;
+        };
+        let Some(user) = &turn.origin.user else {
+            if !matches!(turn.origin.peer, Peer::Unix(_)) {
+                self.refuse(Refusal::AuthFailed, "");
+            }
+            return;
+        };
+        let hello = hello.clone();
+        let user = user.clone();
+        match self.accept(&hello, user.ok().as_deref(), &turn.origin.listener) {
+            Ok((ready, session)) => {
+                let body = ready.write().expect("Ready holds NFC text");
+                self.ctl.push_back((0, Msg::new(Kind::Ready, body)));
+                self.decoder = Decoder::new(Direction::Client, self.config.max_frame);
+                self.phase = Phase::Serving(Box::new(session));
+            }
+            Err((reason, message)) => self.refuse(reason, &message),
+        }
+    }
+
+    /// Returns Ready and the session of `hello` from the peer whose OS user is `user`, or the
+    /// refusal to answer it with.
+    fn accept(
+        &self,
+        hello: &Hello,
+        user: Option<&str>,
+        listener: &str,
+    ) -> Result<(Ready, Session<R>), (Refusal, String)> {
+        let c = &self.config;
+        if !(hello.proto_min <= PROTO && PROTO <= hello.proto_max) {
+            return Err((Refusal::UnsupportedProtocol, "1.0..1.0".into()));
+        }
+        if !(hello.database.is_empty() || hello.database == c.database) {
+            return Err((Refusal::UnknownDatabase, hello.database.clone()));
+        }
+        if !hello.initial.is_empty() && hello.mechanism == "peer" {
+            return Err((Refusal::Malformed, "peer takes no initial bytes".into()));
+        }
+        let authority = c.db.role_authority();
+        let failed = || (Refusal::AuthFailed, String::new());
+        let role = match (hello.mechanism.as_str(), user) {
+            ("peer", Some(user)) => authority.peer_role(listener, user).ok().flatten(),
+            _ => None,
+        };
+        if role.as_deref() != Some(hello.role.as_str()) {
+            return Err(failed());
+        }
+        let session = authority.session(&hello.role).map_err(|_| failed())?;
+        let binding = match &hello.binding {
+            None => None,
+            Some(b) => {
+                if hello.edition.is_some() {
+                    return Err((Refusal::EditionLocked, String::new()));
+                }
+                let pins = Pins {
+                    version: Some((b.version.number, hex(&b.version.hash))),
+                    catalog: b.catalog.map(|v| v.number),
+                    catalog_exact: true,
+                };
+                let bound = authority.bind(&session, &b.bundle, &pins);
+                Some(bound.map_err(|e| refusal(&e))?)
+            }
+        };
+        let edition = match (&binding, &hello.edition) {
+            (Some(b), _) => b.binding().edition.clone(),
+            (None, Some(e)) if e != authority.edition() => {
+                return Err((Refusal::UnknownEdition, e.clone()));
+            }
+            (None, _) => authority.edition().to_owned(),
+        };
+        let limits = authority.txn_limits().map_err(|e| refusal(&e))?;
+        let micros = |d: Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
+        let ready = Ready {
+            proto: PROTO,
+            features: Vec::new(),
+            codec: String::new(),
+            max_frame: c.max_frame,
+            max_streams: c.max_streams,
+            connection: session.id(),
+            server: c.release.clone(),
+            edition,
+            last: Vec::new(),
+            lease_until: binding.as_ref().and_then(|b| b.binding().lease_until),
+            stream_idle: micros(c.stream_idle),
+            txn_limit: limits.transaction.map(micros),
+            idle_limit: limits.idle.map(micros),
+        };
+        let session = Session {
+            role: session,
+            binding,
+            max_frame: hello.max_frame,
+            streams: BTreeMap::new(),
+            highest: 0,
+            turn: 0,
+        };
+        Ok((ready, session))
+    }
+
+    /// Take each stream's results, stop the streams idle past the limit or stopped by shutdown,
+    /// and queue the final message of each stream that has settled. Returns when it next needs a
+    /// turn for a stream's idle limit.
+    fn pump(&mut self, turn: &Turn<'_>) -> Option<Instant> {
+        let Phase::Serving(s) = &mut self.phase else {
+            return None;
+        };
+        let limit = self.config.stream_idle;
+        let mut wake: Option<Instant> = None;
+        let mut settled = Vec::new();
+        for (&id, st) in &mut s.streams {
+            if turn.draining {
+                st.stop(Stop::Shutdown, limit);
+            }
+            if let Err(e) = st.pump(turn.waker, turn.sent) {
+                st.stop(Stop::Cancel, limit);
+                settled.push((id, error(&e)));
+                continue;
+            }
+            match st.idle_at(turn.now, limit) {
+                Some(at) if at <= turn.now => {
+                    st.stop(Stop::Idle, limit);
+                    if let Err(e) = st.pump(turn.waker, turn.sent) {
+                        settled.push((id, error(&e)));
+                        continue;
+                    }
+                }
+                Some(at) => wake = Some(wake.map_or(at, |w| w.min(at))),
+                None => {}
+            }
+            if let Some(last) = st.last() {
+                settled.push((id, last));
+            }
+        }
+        for (id, (kind, body)) in settled {
+            s.streams.remove(&id);
+            self.ctl.push_back((id, Msg::new(kind, body)));
+        }
+        wake
+    }
+
+    /// Frame what is queued into `out` while it has room: the messages of no stream's call
+    /// whole, then one frame of each stream with a message in turn.
+    fn write(&mut self, out: &mut Vec<u8>, bound: usize) {
+        let max = match &self.phase {
+            Phase::Serving(s) => s.max_frame.min(FAIR_CHUNK),
+            _ => HANDSHAKE_FRAME,
+        };
+        while let Some((id, msg)) = self.ctl.front_mut() {
+            if !frame(out, bound, &mut self.appended, (*id, msg), max) {
+                return;
+            }
+            if msg.at == msg.body.len() {
+                self.ctl.pop_front();
+            }
+        }
+        let Phase::Serving(s) = &mut self.phase else {
+            return;
+        };
+        loop {
+            let ids: Vec<u32> = (s.streams.range(s.turn..).chain(s.streams.range(..s.turn)))
+                .filter(|(_, st)| !st.msgs.is_empty())
+                .map(|(&id, _)| id)
+                .collect();
+            if ids.is_empty() {
+                return;
+            }
+            for id in ids {
+                let st = s
+                    .streams
+                    .get_mut(&id)
+                    .expect("the id was listed from the map");
+                let msg = st
+                    .msgs
+                    .front_mut()
+                    .expect("the stream was listed with a message");
+                if !frame(out, bound, &mut self.appended, (id, msg), max) {
+                    s.turn = id;
+                    return;
+                }
+                if msg.at == msg.body.len() {
+                    let msg = st.msgs.pop_front().expect("the front message was framed");
+                    st.framed(self.appended, &msg);
+                }
+                s.turn = id.wrapping_add(1);
+            }
+        }
+    }
+}
+
+impl<R: Runtime> Service for Wire<R> {
+    fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
+        self.read(turn);
+        if matches!(self.phase, Phase::Authenticating(_)) {
+            self.authenticate(turn);
+            self.read(turn);
+        }
+        let wake_at = self.pump(turn);
+        self.write(turn.out, turn.bound);
+        let open = match &self.phase {
+            Phase::Serving(s) => !s.streams.is_empty(),
+            _ => false,
+        };
+        let done =
+            self.ctl.is_empty() && (matches!(self.phase, Phase::Ended) || !open && turn.draining);
+        Served {
+            greeted: self.greeted,
+            done,
+            wake_at,
+        }
+    }
+}
+
+/// Append the next frame of `msg` on stream `id`, at most `max` bytes of body, when `out` has
+/// room for it within `bound`. Returns whether it did.
+fn frame(
+    out: &mut Vec<u8>,
+    bound: usize,
+    appended: &mut u64,
+    (id, msg): (u32, &mut Msg),
+    max: u32,
+) -> bool {
+    let left = msg.body.len() - msg.at;
+    let len = left.min(max as usize);
+    if out.len() + 12 + len > bound {
+        return false;
+    }
+    let header = Header {
+        length: u32::try_from(len).expect("a frame body is at most max_frame"),
+        stream: StreamId(id),
+        kind: msg.kind,
+        more: len < left,
+        compressed: false,
+    };
+    let head = header
+        .encode(Direction::Server, max)
+        .expect("a server frame of a kind the server sends on its stream encodes");
+    out.extend_from_slice(&head);
+    out.extend_from_slice(&msg.body[msg.at..msg.at + len]);
+    msg.at += len;
+    *appended += (12 + len) as u64;
+    true
+}
+
+/// Returns the stream of the request `m`, its task submitted, or the error to answer it with.
+fn open_stream<R: Runtime>(s: &Session<R>, m: &Message) -> Result<Stream<R>, Error> {
+    match m.kind {
+        Kind::Call => {
+            let call = Call::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+            let Some(binding) = &s.binding else {
+                return Err(rejected(RejectReason::UnknownQuery));
+            };
+            let opts = options(&call.options, call.format)?;
+            let ordinal =
+                u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
+            let args = binding.arguments(ordinal, &call.args)?;
+            let task: Task<R> = binding.submit(ordinal, args, opts)?;
+            Ok(Stream::new(task, false, call.credit))
+        }
+        Kind::CallText => {
+            let text = CallText::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+            let opts = options(&text.options, text.format)?;
+            let params = s.role.text_params(&text.params)?;
+            let named: Vec<_> = (params.iter())
+                .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
+                .collect();
+            let task = s.role.submit_text(&text.text, &named, opts)?;
+            Ok(Stream::new(task, true, text.credit))
+        }
+        Kind::Subscribe | Kind::FeedAck => {
+            Err(malformed("the feature `feeds` was not granted".into()))
+        }
+        _ => Err(rejected(RejectReason::Denied {
+            detail: format!("this server does not serve {:?} yet", m.kind),
+        })),
+    }
+}
+
+/// Returns the task options of a call's `o`, or the error to answer it with.
+fn options(o: &wire::CallOptions, format: wire::Format) -> Result<TaskOptions, Error> {
+    if format == wire::Format::Arrow {
+        return Err(malformed("the feature `arrow` was not granted".into()));
+    }
+    if o.txn.is_some() {
+        return Err(rejected(RejectReason::UnknownTransaction));
+    }
+    let unserved = |what: &str| {
+        Err(rejected(RejectReason::Invalid {
+            detail: format!("this server does not take the option `{what}` yet"),
+        }))
+    };
+    if o.request.is_some() {
+        return unserved("request");
+    }
+    if o.assert.is_some() {
+        return unserved("assert");
+    }
+    let micros = |n: i64| Duration::from_micros(n.unsigned_abs());
+    let call = CallOptions {
+        deadline: o.deadline.map(|d| {
+            if d >= 0 {
+                SystemTime::UNIX_EPOCH + micros(d)
+            } else {
+                SystemTime::UNIX_EPOCH - micros(d)
+            }
+        }),
+        limit: o.limit.map(micros),
+        priority: o.priority,
+        durability: match o.durability {
+            Some(wire::Durability::Quorum) => adtb::Durability::Quorum,
+            _ => adtb::Durability::Local,
+        },
+        after: o.after.map(|p| adtb::Position {
+            epoch: p.epoch,
+            lsn: p.lsn,
+        }),
+        retry: o.retry.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+        ..CallOptions::default()
+    };
+    Ok(TaskOptions {
+        call,
+        format: Format::Rows,
+    })
+}
+
+fn rejected(reason: RejectReason) -> Error {
+    Error::Rejected { reason }
+}
+
+fn malformed(detail: String) -> Error {
+    Error::Fatal {
+        reason: FatalReason::Malformed { detail },
+    }
+}
+
+/// Returns the refusal before Ready of the bind error `e`.
+fn refusal(e: &Error) -> (Refusal, String) {
+    let detail = e.to_string();
+    let reason = match e {
+        Error::Rejected { reason } => match reason {
+            RejectReason::UnknownBundle { .. } => Refusal::UnknownBundle,
+            RejectReason::VersionMismatch { .. } => Refusal::VersionMismatch,
+            RejectReason::CatalogMismatch { .. } => Refusal::CatalogMismatch,
+            RejectReason::Retired { .. } => Refusal::Retired,
+            RejectReason::BundleExpired { .. } => Refusal::BundleExpired,
+            RejectReason::BundleSuperseded { .. } => Refusal::BundleSuperseded,
+            _ => Refusal::Denied,
+        },
+        Error::Retry { .. } => Refusal::Overloaded,
+        Error::Fatal { .. } => Refusal::Denied,
+    };
+    (reason, detail)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

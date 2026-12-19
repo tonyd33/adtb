@@ -134,12 +134,19 @@ socket ops and worker loop of
 [runtime.md §2.1 and §2.2](runtime.md#21-sockets). An open connection
 with no running call holds its socket, its buffers and one `Recv` in
 flight, as [../spec/wire.md §1.4](../spec/wire.md#14-server-scheduling)
-requires. Built so far, over a service of bytes in place of the wire
-protocol's frames: a connection's buffers, bounds, `Recv`, `Send` and
-end, the listener, the reaper's handshake limit and the shutdown order.
-Not built: frames, wire credit, `Retry { Shutdown }`, the stream idle
-limit and the listener's bound on its connections
+requires. Built: a connection's buffers, bounds, `Recv`, `Send` and
+end, the listener, the reaper's handshake limit and stream idle wakes,
+the shutdown order, and over them the wire protocol's preface, Hello
+with peer authentication and binding, Ready, Call and CallText with
+their ResultType, Rows, End and Error, Credit, Cancel, Ping, Goodbye,
+the stream idle limit and `Retry { Shutdown }`. Not built: TLS, SCRAM
+and certificate authentication, Begin, Commit, Rollback, Append,
+Subscribe, request numbers, assertions, compression, the admission
+byte bound on a request's bytes and the listener's bound on its
+connections
 ([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
+The stream idle limit is the server's setting, not yet the file's
+`StreamIdleLimit`.
 
 Postconditions of a connection:
 
@@ -314,6 +321,15 @@ that is not retired. Each migration refuses, naming every blocking
 bundle, when a live bundle's owner other than the schema owner would
 lack with grant option a grant its translation uses.
 
+`RoleAuthority::peer_role(listener, user)` returns the role the first
+rule of `listener` in `catalog::peer_mappings`, in ordinal order, maps
+the OS user `user` to, a `*` in its pattern matching any run of
+characters, or `None` when no rule matches; `map_peer` appends a rule
+with the listener's next ordinal as the embedded owner. The server
+compares the mapped role with the Hello's and issues the session; any
+mismatch, a missing rule or role and an unknown user answer one
+`AuthFailed`.
+
 `RoleAuthority::principal` derives Service from the authenticated role
 when no assertion is supplied. An assertion requires the current
 `assert` capability, must have the schema's Principal type, and cannot
@@ -353,6 +369,21 @@ Postconditions:
   before a refused call can renew a lease or execute.
 - An ad hoc role session has no bundle binding. Ad hoc operations
   still undergo the engine's schema, grant and principal checks.
+
+`Pins::catalog_exact` makes a bind expect exactly the catalog pin given,
+so a bundle pinning a catalog version is refused `CatalogMismatch` to a
+Hello naming none. `RoleBinding::arguments` decodes a Call's `args`
+against the callable's parameter types at the pinned version, refusing
+`Malformed` naming the first argument that is no value of its type or
+the bytes past the last, and `UnknownQuery` past the callables.
+`RoleSession::text_params` turns a CallText's parameters into the ones
+`submit_text` takes; it takes base types, sets and anonymous records of
+them and refuses any other with `Invalid`. `Layout::rows` returns each
+element of a rows batch in the wire encoding, which the server packs
+into Rows messages within the stream's credit. `RoleAuthority::txn_limits`
+and `edition` give Ready the file's transaction limits and the newest
+edition, `RoleSession::id` its connection id, and `Database::scheduler`
+the workers the server's connections share with its calls.
 
 This boundary preserves the earlier-pin refusal in §4 until version
 translation is implemented; a development listener does not replace

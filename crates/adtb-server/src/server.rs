@@ -8,11 +8,13 @@ use adtb::daemon::{Daemon, Role, Running};
 use adtb::runtime::{Addr, Done, Io, IoError, Op, Runtime, SocketId, Ticket};
 use adtb_sys::lock::Lock;
 
-use crate::link::{Bounds, Hub, Service};
+use crate::link::{Bounds, Hub, Origin, Service};
 
 /// The open-time settings of a listener.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// The name its peer mappings are kept under.
+    pub name: Arc<str>,
     /// How long a connection has to complete its first frame before it is closed without a
     /// reply.
     pub handshake: Duration,
@@ -22,6 +24,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
+            name: Arc::from("local"),
             handshake: Duration::from_secs(10),
             bounds: Bounds {
                 read: 256 << 10,
@@ -141,8 +144,13 @@ fn listen<R: Runtime>(run: &mut Running<R>, hub: &Arc<Hub<R>>, socket: SocketId,
             if accept == Some(c.ticket) {
                 accept = None;
                 match c.result {
-                    Ok(Done::Accepted { socket, .. }) => {
-                        if !hub.attach(socket, run.now() + s.handshake, s.bounds) {
+                    Ok(Done::Accepted { socket, peer }) => {
+                        let origin = Origin {
+                            listener: s.name.clone(),
+                            peer,
+                            user: None,
+                        };
+                        if !hub.attach(socket, origin, run.now() + s.handshake, s.bounds) {
                             close(run, socket);
                         }
                     }

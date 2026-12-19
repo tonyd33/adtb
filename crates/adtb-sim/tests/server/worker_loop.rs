@@ -14,7 +14,7 @@ use adtb::runtime::{
     ThreadId, Threads, Ticket,
 };
 use adtb_exec::exec::{Entry, Priority, Resumable, Scheduler, Step, Stopped};
-use adtb_server::{Bounds, Server, Service, Settings};
+use adtb_server::{Bounds, Served, Server, Service, Settings, Turn};
 use adtb_sim::{Config, NetFaults, Node, Sim, SimRuntime};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::{backends, profile, scratch::Scratch};
@@ -26,7 +26,8 @@ struct Echo {
 }
 
 impl Service for Echo {
-    fn serve(&mut self, inbound: &mut Vec<u8>, out: &mut Vec<u8>, bound: usize) -> bool {
+    fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
+        let (inbound, out, bound) = (&mut *turn.inbound, &mut *turn.out, turn.bound);
         let mut at = 0;
         while let Some(head) = inbound.get(at..at + 4) {
             let len = 4 + u32::from_le_bytes(head.try_into().unwrap()) as usize;
@@ -38,7 +39,11 @@ impl Service for Echo {
             self.greeted = true;
         }
         inbound.drain(..at);
-        self.greeted
+        Served {
+            greeted: self.greeted,
+            done: turn.draining,
+            wake_at: None,
+        }
     }
 }
 
@@ -491,6 +496,7 @@ fn serve(seed: u64, fault: Fault) -> Run {
         let settings = Settings {
             handshake: LIMIT,
             bounds: BOUNDS,
+            ..Settings::default()
         };
         let addr = Addr::Unix(PathBuf::from("/run/adtb/loop.sock"));
         let addr = server.listen(addr, settings).expect("the server listens");

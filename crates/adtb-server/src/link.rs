@@ -4,19 +4,58 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::task::{Wake, Waker};
 
 use adtb::daemon::Poke;
 use adtb::runtime::{
-    AlignedBuf, Completion, Done, Instant, IoError, Op, Runtime, Shut, SocketId, ThreadId, Ticket,
+    AlignedBuf, Completion, Done, Instant, IoError, Op, Peer, Runtime, Shut, SocketId, ThreadId,
+    Ticket,
 };
 use adtb::{Connection, Cx, Linked, Scheduler};
 use adtb_sys::lock::Lock;
 
 /// What a connection's bytes mean.
 pub trait Service: Send + 'static {
-    /// Consume what it can from the front of `inbound`, appending its replies to `out` only while
-    /// `out` stays within `bound` bytes. Returns whether the peer has completed its first frame.
-    fn serve(&mut self, inbound: &mut Vec<u8>, out: &mut Vec<u8>, bound: usize) -> bool;
+    /// Consume what it can from the front of `turn.inbound`, appending its replies to `turn.out`
+    /// only while `turn.out` stays within `turn.bound` bytes.
+    fn serve(&mut self, turn: &mut Turn<'_>) -> Served;
+}
+
+/// Who is at the other end of a connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// The name of the listener that accepted it.
+    pub listener: Arc<str>,
+    pub peer: Peer,
+    /// The name of the peer's OS user, once looked up; `None` until then and for a TCP peer.
+    pub user: Option<Result<String, IoError>>,
+}
+
+/// One turn of a service over its connection's buffers.
+#[derive(Debug)]
+pub struct Turn<'a> {
+    pub inbound: &'a mut Vec<u8>,
+    pub out: &'a mut Vec<u8>,
+    pub bound: usize,
+    pub now: Instant,
+    /// Wakes the connection for another turn.
+    pub waker: &'a Waker,
+    pub origin: &'a Origin,
+    /// The bytes of `out` sent so far, counted from the connection's first.
+    pub sent: u64,
+    /// Set once the server shuts down.
+    pub draining: bool,
+}
+
+/// What a turn left the connection to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Served {
+    /// The peer has completed its first message.
+    pub greeted: bool,
+    /// The service is done: the connection sends what `out` holds and closes.
+    pub done: bool,
+    /// When the service next needs a turn that nothing else wakes it for.
+    pub wake_at: Option<Instant>,
 }
 
 /// The bounds of a connection's buffers.
@@ -38,6 +77,41 @@ pub(crate) struct Watch {
     pub(crate) greeted: AtomicBool,
     /// Set once the server shuts down: the connection ends, sending its replies until then.
     pub(crate) drain_by: Lock<Option<Instant>>,
+    /// When its service next needs a turn.
+    pub(crate) wake_at: Lock<Option<Instant>>,
+}
+
+/// The wake of a connection, before and after the scheduler has taken it.
+struct Wakes<R: Runtime> {
+    rt: R,
+    /// The connection's wake once attached, and whether a wake came before.
+    linked: Lock<(Option<Linked<R>>, bool)>,
+}
+
+impl<R: Runtime> Wakes<R> {
+    fn set(&self, linked: Linked<R>) {
+        let missed = {
+            let mut l = self.linked.lock(&self.rt);
+            l.0 = Some(linked.clone());
+            l.1
+        };
+        if missed {
+            linked.wake();
+        }
+    }
+}
+
+impl<R: Runtime> Wake for Wakes<R> {
+    fn wake(self: Arc<Self>) {
+        let linked = {
+            let mut l = self.linked.lock(&self.rt);
+            l.1 = l.0.is_none();
+            l.0.clone()
+        };
+        if let Some(l) = linked {
+            l.wake();
+        }
+    }
 }
 
 struct Entry<R: Runtime> {
@@ -95,6 +169,7 @@ impl<R: Runtime> Hub<R> {
     pub(crate) fn attach(
         self: &Arc<Self>,
         socket: SocketId,
+        origin: Origin,
         handshake_by: Instant,
         bounds: Bounds,
     ) -> bool {
@@ -102,6 +177,11 @@ impl<R: Runtime> Hub<R> {
             handshake_by,
             greeted: AtomicBool::new(false),
             drain_by: Lock::new(None),
+            wake_at: Lock::new(None),
+        });
+        let wakes = Arc::new(Wakes {
+            rt: self.rt.clone(),
+            linked: Lock::new((None, false)),
         });
         let id = {
             let mut r = self.registry.lock(&self.rt);
@@ -122,10 +202,14 @@ impl<R: Runtime> Hub<R> {
             service: (self.make)(),
             bounds,
             watch,
+            origin,
+            waker: Waker::from(wakes.clone()),
             inbound: Vec::new(),
             out: Vec::new(),
+            sent: 0,
             recv: None,
             send: None,
+            lookup: None,
             ctl: None,
             peer_ended: false,
             failed: None,
@@ -133,6 +217,7 @@ impl<R: Runtime> Hub<R> {
         };
         match self.sched.attach(Box::new(link)) {
             Ok(linked) => {
+                wakes.set(linked.clone());
                 if let Some(e) = self.registry.lock(&self.rt).open.get_mut(&id) {
                     e.linked = Some(linked);
                 }
@@ -194,7 +279,8 @@ impl<R: Runtime> Hub<R> {
                 let handshake =
                     (!e.watch.greeted.load(Ordering::Acquire)).then_some(e.watch.handshake_by);
                 let drain = *e.watch.drain_by.lock(&self.rt);
-                let Some(at) = handshake.into_iter().chain(drain).min() else {
+                let wake = *e.watch.wake_at.lock(&self.rt);
+                let Some(at) = handshake.into_iter().chain(drain).chain(wake).min() else {
                     continue;
                 };
                 if at > now {
@@ -251,10 +337,16 @@ struct Link<R: Runtime> {
     service: Box<dyn Service>,
     bounds: Bounds,
     watch: Arc<Watch>,
+    origin: Origin,
+    waker: Waker,
     inbound: Vec<u8>,
     out: Vec<u8>,
+    /// The bytes sent, counted from the first.
+    sent: u64,
     recv: Option<Ticket>,
     send: Option<Ticket>,
+    /// The `UserName` of a Unix peer's user, in flight.
+    lookup: Option<Ticket>,
     /// The `Shutdown` or `CloseSocket` in flight.
     ctl: Option<Ticket>,
     peer_ended: bool,
@@ -279,10 +371,20 @@ impl<R: Runtime> Link<R> {
         } else if self.send == Some(c.ticket) {
             self.send = None;
             match c.result {
-                Ok(Done::Sent(n)) => drop(self.out.drain(..n)),
+                Ok(Done::Sent(n)) => {
+                    self.out.drain(..n);
+                    self.sent += n as u64;
+                }
                 Err(e) => self.failed = self.failed.or(Some(e)),
                 Ok(other) => panic!("a Send completed as {other:?}"),
             }
+        } else if self.lookup == Some(c.ticket) {
+            self.lookup = None;
+            self.origin.user = Some(match c.result {
+                Ok(Done::UserName(name)) => Ok(name),
+                Err(e) => Err(e),
+                Ok(other) => panic!("a UserName completed as {other:?}"),
+            });
         } else if self.ctl == Some(c.ticket) {
             self.ctl = None;
             self.phase = match self.phase {
@@ -298,21 +400,44 @@ impl<R: Runtime> Link<R> {
 
     /// Serve what has arrived, then end the connection if it must.
     fn serve(&mut self, now: Instant) {
-        if self.watch.drain_by.lock(&self.hub.rt).is_some() || self.failed.is_some() {
+        if self.failed.is_some() {
             self.phase = Phase::Draining;
             return;
         }
-        let greeted = self
-            .service
-            .serve(&mut self.inbound, &mut self.out, self.bounds.out);
-        if greeted {
+        let drain_by = *self.watch.drain_by.lock(&self.hub.rt);
+        if drain_by.is_some_and(|d| now >= d) {
+            self.phase = Phase::Draining;
+            return;
+        }
+        let draining = drain_by.is_some();
+        let mut turn = Turn {
+            inbound: &mut self.inbound,
+            out: &mut self.out,
+            bound: self.bounds.out,
+            now,
+            waker: &self.waker,
+            origin: &self.origin,
+            sent: self.sent,
+            draining,
+        };
+        let served = self.service.serve(&mut turn);
+        let earlier = {
+            let mut at = self.watch.wake_at.lock(&self.hub.rt);
+            let earlier = served.wake_at.is_some_and(|w| at.is_none_or(|a| w < a));
+            *at = served.wake_at;
+            earlier
+        };
+        if earlier {
+            self.hub.poke_reaper();
+        }
+        if served.greeted {
             self.watch.greeted.store(true, Ordering::Release);
         } else if now >= self.watch.handshake_by {
             self.out.clear();
             self.phase = Phase::Draining;
             return;
         }
-        if self.peer_ended && self.out.is_empty() {
+        if served.done || (self.peer_ended && self.out.is_empty()) {
             self.phase = Phase::Draining;
         }
     }
@@ -320,6 +445,11 @@ impl<R: Runtime> Link<R> {
     /// Submit the ops its phase needs.
     fn submit(&mut self, cx: &mut Cx<'_, R>) {
         let now = cx.now();
+        if let (Phase::Open, None, None, Peer::Unix(creds)) =
+            (self.phase, self.lookup, &self.origin.user, self.origin.peer)
+        {
+            self.lookup = Some(cx.submit(Op::UserName { uid: creds.uid }));
+        }
         if self.phase == Phase::Open
             && self.recv.is_none()
             && !self.peer_ended
@@ -368,7 +498,9 @@ impl<R: Runtime> Link<R> {
             Phase::ShutBoth => {
                 self.ctl = Some(cx.submit(shut(Shut::Both)));
             }
-            Phase::Settling if self.send.is_none() && self.recv.is_none() => {
+            Phase::Settling
+                if self.send.is_none() && self.recv.is_none() && self.lookup.is_none() =>
+            {
                 let socket = self.socket;
                 self.ctl = Some(cx.submit(Op::CloseSocket { socket }));
                 self.phase = Phase::Closing;

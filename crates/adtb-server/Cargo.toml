@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 adtb.workspace = true
 adtb-sys.workspace = true
+adtb-wire.workspace = true
 
 [dev-dependencies]
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }

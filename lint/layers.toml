@@ -115,6 +115,11 @@
   "source",
   "names",
 ]
+"adtb-server" = [
+  "link",
+  "conn",
+  "server",
+]
 "adtb-shell" = [
   "schema",
   "session",

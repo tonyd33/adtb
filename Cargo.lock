@@ -143,6 +143,7 @@ dependencies = [
  "adtb",
  "adtb-lang",
  "adtb-sys",
+ "adtb-wire",
 ]
 
 [[package]]
@@ -173,6 +174,7 @@ dependencies = [
  "adtb-store",
  "adtb-sys",
  "adtb-testkit",
+ "adtb-wire",
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
