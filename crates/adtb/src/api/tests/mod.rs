@@ -8,7 +8,6 @@ pub(super) mod dump;
 mod entry_fault;
 mod failure;
 mod maintenance;
-mod metrics;
 mod open;
 mod pitr;
 mod prove;

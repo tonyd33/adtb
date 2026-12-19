@@ -276,6 +276,11 @@
 //!   `readers N`, the read-only transactions keeping a snapshot for their safe snapshot marker;
 //!   and `dropped N`, those ended by being dropped since the last `probe transactions` of this
 //!   open, which the probe counts again from 0.
+//! - `probe metrics RELATION`: for each constructor the database's metrics count of relation
+//!   RELATION, by its qualified name, in their order, a row `CTOR: live L, dead D, failures F,
+//!   quarantined Q, last vacuum V`: its live rows, dead versions and serialization failures,
+//!   `True` or `False`, and `None` or `Some { value: INSTANT }`, each in textual syntax. A
+//!   relation the metrics count no constructor of differs.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
 //!   path of each file on the device beginning with PREFIX, sorted.
 //!

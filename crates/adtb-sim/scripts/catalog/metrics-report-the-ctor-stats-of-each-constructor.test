@@ -1,0 +1,44 @@
+# The database's metrics report, for each constructor relation, the counters its row of
+# sys::ctor_stats holds: the live rows the writes left, dead versions, serialization failures,
+# whether it is quarantined and when it was last vacuumed.
+migrate
+  module shop
+  add module shop
+  add type Payment { id: Key payments }
+    = Card { last4: Text }
+    | Invoice { due: Text }
+  add relation payments : Payment key id generate sequence
+
+run
+  insert payments.Card { last4: "1234" }
+
+run
+  insert payments.Card { last4: "5678" }
+
+run
+  insert payments.Invoice { due: "May" }
+
+run
+  delete p in payments.Card where p.last4 == "1234"
+
+run
+  vacuum payments
+
+run
+  insert payments.Invoice { due: "June" }
+
+run
+  delete p in payments.Invoice where p.due == "May"
+
+probe metrics shop::payments
+----
+Card: live 1, dead 0, failures 0, quarantined False, last vacuum Some { value: t1 }
+Invoice: live 1, dead 1, failures 0, quarantined False, last vacuum Some { value: t1 }
+
+query rowsort
+  from s in sys::ctor_stats, r in catalog::relations, c in catalog::constructors
+  where s.relation == key r and s.ctor == key c and r.module == "shop"
+  select { ctor: c.name, live: s.live_rows, dead: s.dead_versions, failures: s.serialization_failures, quarantined: s.quarantined, vacuumed: s.last_vacuum }
+----
+{ ctor: "Card", dead: 0, failures: 0, live: 1, quarantined: False, vacuumed: Some { value: t1 } }
+{ ctor: "Invoice", dead: 1, failures: 0, live: 1, quarantined: False, vacuumed: Some { value: t1 } }

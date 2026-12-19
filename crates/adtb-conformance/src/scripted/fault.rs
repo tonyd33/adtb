@@ -2,17 +2,19 @@
 //! of the marks, the damage records and the device's files.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adtb::runtime::{AlignedBuf, Done, Io, Op, OpKind, Runtime, Threads};
 use adtb::testing::{
     Damage, Gate, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing,
 };
 use adtb::{
-    ArchiveTarget, Database, Log, OpenOptions, Position, RestorePoint, proof_in, prove_in,
+    ArchiveTarget, Database, Log, OpenOptions, Position, RestorePoint, Value, proof_in, prove_in,
     restore_report_in,
 };
 use adtb_lang::evolve::Source;
+use adtb_lang::textual::{Form, print};
+use adtb_lang::types::Base;
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
 use super::checked;
@@ -291,6 +293,9 @@ pub(super) enum Probed {
     Aborts,
     /// What the transactions of the open database hold.
     Transactions,
+    /// The counters the database's metrics report for the constructors of the relation, by its
+    /// qualified name.
+    Metrics(String),
 }
 
 /// A restore of the dump or backup at `source` to the new file `to`.
@@ -388,6 +393,9 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("names", n) => Probed::Names(n.parse().ok()?),
             ("aborts", "") => Probed::Aborts,
             ("transactions", "") => Probed::Transactions,
+            ("metrics", relation) if !relation.is_empty() && !relation.contains(' ') => {
+                Probed::Metrics(relation.to_owned())
+            }
             ("plan", "") => return Some(Head::ProbePlan),
             ("checks", name) if !name.is_empty() => {
                 return Some(Head::ProbeChecks(name.to_owned()));
@@ -758,6 +766,7 @@ impl State {
             Probed::Large(relation, ctor) => vec![t.chunks(relation, ctor)],
             Probed::Names(n) => logged_names(&t.source(), *n),
             Probed::Transactions => transactions(t),
+            Probed::Metrics(relation) => metrics(db, relation)?,
             Probed::Aborts => vec![format!(
                 "{} unwritten",
                 t.transactions().unrecorded_aborts()
@@ -1005,4 +1014,38 @@ fn transactions(t: Testing<'_, SimRuntime>) -> Vec<String> {
         format!("readers {}", t.readers()),
         format!("dropped {}", t.take_ends_by_drop()),
     ]
+}
+
+/// Returns the rows of `probe metrics` of `relation` in `db`, or why they do not print: an
+/// instant out of range, or a relation the metrics count no constructor of.
+fn metrics(db: &Database<SimRuntime>, relation: &str) -> Result<Vec<String>, String> {
+    let instant = |t: SystemTime| -> Result<String, String> {
+        let since = t.duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+        let micros = i64::try_from(since.as_micros()).map_err(|e| e.to_string())?;
+        print(&Value::Instant(micros), &Form::Base(Base::Instant)).map_err(|e| e.message)
+    };
+    let mut out = Vec::new();
+    for c in db
+        .metrics()
+        .ctors()
+        .iter()
+        .filter(|c| c.relation() == relation)
+    {
+        let vacuumed = match c.last_vacuum() {
+            Some(t) => format!("Some {{ value: {} }}", instant(t)?),
+            None => "None".to_owned(),
+        };
+        out.push(format!(
+            "{}: live {}, dead {}, failures {}, quarantined {}, last vacuum {vacuumed}",
+            c.ctor(),
+            c.live_rows(),
+            c.dead_versions(),
+            c.serialization_failures(),
+            if c.quarantined() { "True" } else { "False" },
+        ));
+    }
+    if out.is_empty() {
+        return Err(format!("the metrics count no constructor of `{relation}`"));
+    }
+    Ok(out)
 }
