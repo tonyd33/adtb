@@ -1173,6 +1173,7 @@ The reasons this part produces:
 | --- | --- | --- | --- |
 | `Retry` | `Serialization` | A transaction lost a serialization conflict and was not, or no longer, retried by the server | Rerun the transaction |
 | `Retry` | `Overloaded` | Connection, stream or queue bound reached (§8); carries `retry_after` after Ready | Retry, after `retry_after` when it is not 0 |
+| `Retry` | `Shutdown` | The server refused or stopped the call because it is shutting down (below) | Retry once the server serves again; resend with its request number to learn the outcome of a commit it stopped |
 | `Retry` | `StreamIdle` | No credit for longer than the limit before commit (§5.8) | Read faster or grant more credit |
 | `Rejected` | `TransactionExpired` | The interactive transaction was aborted at its time or idle limit (§6.2) | Shorten the transaction |
 | `Rejected` | `TransactionBusy` | The transaction is in use from another connection (§6.2) | Wait for the other connection's request |
@@ -1218,6 +1219,14 @@ The report is encoded at the version the call is pinned to: a
 registered call's bound version, and for ad hoc text the version its
 results are encoded at (§7.1). A violating row whose constructor that
 version lacks is not sent and is counted among the rows redacted.
+
+A call that the server refuses as it shuts down, or that is running
+or waiting when it shuts down, is answered with `Retry { reason:
+Shutdown }`, never with `Closed`, which only the in-process API raises
+([embedding.md](embedding.md#43-errors)). A call stopped before its
+commit has no effect. A call stopped while its commit was being made
+may have committed: a resend with its request number (§6.5) returns
+its End and rows when it committed and runs it again when it did not.
 
 ### 11.3 Malformed messages
 

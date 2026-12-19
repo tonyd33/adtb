@@ -453,7 +453,9 @@ it forwards itself (§12.2), and the same holds there.
 A call, an interactive transaction's statement or commit, or a load on
 a database after `close` (§2.3), through any handle, fails with
 `Rejected` `Closed` and has no effect. Only the in-process API raises
-`Closed`.
+`Closed`; a server refusing or stopping a call as it shuts down
+answers `Retry { reason: Shutdown }`
+([wire.md](wire.md#112-errors-of-the-protocol)).
 
 ### 4.4 Feeds
 

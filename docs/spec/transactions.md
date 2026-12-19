@@ -489,7 +489,11 @@ request id is handled in this order:
 
 A client that loses its connection before a commit is acknowledged
 resends the call with the same request id; the write is then applied
-at most once, and the client learns its reply. The attempts the server
+at most once, and the client learns its reply. The same holds for a call
+the server stopped as it shut down while the call's commit was being made,
+answered with `Retry { reason: Shutdown }`
+([wire.md](wire.md#112-errors-of-the-protocol)): a resend with its request
+id returns its reply when it committed and runs it again when it did not. The attempts the server
 makes for one call (§4) are one request: only the attempt that commits
 has a reply a resend returns. Once a transaction has committed, its
 reply stream is never cancelled for idleness: a client that stops
