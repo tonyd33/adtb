@@ -10,6 +10,7 @@ mod document;
 mod explain;
 #[cfg(any(test, feature = "testing"))]
 pub mod fixture;
+mod ids;
 mod lower;
 mod programs;
 mod reads;
@@ -20,8 +21,9 @@ mod validate;
 mod tests;
 
 pub use broken::Broken;
-pub use catalog::{Catalog, Element, HeapId, IndexDesc, IndexId, RelationDesc, declared_elements};
+pub use catalog::{Catalog, Element, IndexDesc, RelationDesc, declared_elements};
 pub use explain::{Actual, Arm, Node, Pruned, Unnamed, ctor_of, json_text};
+pub use ids::{BuildId, HeapId, IndexId};
 pub use lower::{plan, plan_bounded};
 pub use programs::{Pasts, Programs};
 pub use terms::Facts;
@@ -178,21 +180,6 @@ pub struct Build {
     pub var: Var,
     pub key: Vec<Tm>,
     pub pipelines: Vec<Pipeline>,
-}
-
-/// An index into the builds of the query a step belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BuildId(u32);
-
-impl BuildId {
-    /// Returns the build id `raw` names, whether or not its query has that build.
-    pub const fn from_raw(raw: u32) -> BuildId {
-        BuildId(raw)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
 }
 
 #[derive(Clone, Debug)]

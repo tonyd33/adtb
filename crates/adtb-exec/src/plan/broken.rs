@@ -163,12 +163,16 @@ impl fmt::Display for Broken {
                 bound.0
             ),
             Broken::UnknownBuild(b) => {
-                write!(f, "a probe reads a build of its query, not build {}", b.0)
+                write!(
+                    f,
+                    "a probe reads a build of its query, not build {}",
+                    b.get()
+                )
             }
             Broken::BuildShape(b) => write!(
                 f,
                 "build {} is filtered scans emitting a value or nothing",
-                b.0
+                b.get()
             ),
             Broken::PastGroups(v) => write!(
                 f,
@@ -182,7 +186,7 @@ impl fmt::Display for Broken {
                 write!(f, "a bounded plan scans no heap, not heap {}", h.get())
             }
             Broken::BoundedBuild(b) => {
-                write!(f, "a bounded plan holds no build, not build {}", b.0)
+                write!(f, "a bounded plan holds no build, not build {}", b.get())
             }
             Broken::Unplanned(t) => {
                 write!(f, "a plan computes the form of term {}", t.0)

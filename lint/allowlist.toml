@@ -598,8 +598,7 @@
 "crates/adtb-exec/src/batch/buffer.rs" = 1
 "crates/adtb-exec/src/batch/mod.rs" = 1
 "crates/adtb-exec/src/exec/mod.rs" = 1
-"crates/adtb-exec/src/plan/catalog.rs" = 2
-"crates/adtb-exec/src/plan/mod.rs" = 1
+"crates/adtb-exec/src/plan/ids.rs" = 3
 "crates/adtb-heap/src/heap/blame.rs" = 1
 "crates/adtb-heap/src/heap/handle/heap_no.rs" = 1
 "crates/adtb-heap/src/heap/page.rs" = 4

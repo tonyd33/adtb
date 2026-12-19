@@ -250,7 +250,7 @@ impl<'a> Walk<'a, '_> {
 
     fn query_in(&mut self, q: &'a Query) -> R {
         for (i, b) in q.builds.iter().enumerate() {
-            self.build(BuildId(i as u32), b)?;
+            self.build(BuildId::at(i), b)?;
         }
         self.spine(&q.spine)?;
         self.sink(&q.sink)?;
@@ -381,7 +381,7 @@ impl<'a> Walk<'a, '_> {
                 }
                 Step::Probe { build, key, var } => {
                     self.seen.probes = true;
-                    if build.0 as usize >= self.builds {
+                    if build.get() as usize >= self.builds {
                         return Err(Broken::UnknownBuild(*build));
                     }
                     self.exprs(key)?;

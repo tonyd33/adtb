@@ -819,7 +819,7 @@ impl Planner<'_> {
                 chain: chain(steps, end),
             });
         }
-        let id = BuildId(q.builds.len() as u32);
+        let id = BuildId::at(q.builds.len());
         q.builds.push(Build {
             var: y,
             key,

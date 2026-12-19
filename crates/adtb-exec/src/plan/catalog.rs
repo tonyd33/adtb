@@ -1,48 +1,9 @@
 use std::collections::BTreeMap;
 
-use adtb_heap::heap::HeapNo;
+use super::ids::{HeapId, IndexId};
 use adtb_lang::ast::{ExprKind, QName};
-use adtb_lang::ids::CatIndexId;
 use adtb_lang::schema::{IndexDef, Schema};
 use adtb_lang::types::{CtorSet, RelId};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct HeapId(u64);
-
-impl HeapId {
-    /// Returns the id plans name heap `no` by.
-    pub fn of(no: HeapNo) -> HeapId {
-        HeapId(u64::from(no.get()))
-    }
-
-    /// Returns the heap id `raw` names, whether or not a heap has that number.
-    pub const fn from_raw(raw: u64) -> HeapId {
-        HeapId(raw)
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct IndexId(u64);
-
-impl IndexId {
-    /// Returns the id plans name the index of catalog id `id` by.
-    pub fn of(id: CatIndexId) -> IndexId {
-        IndexId(id.raw())
-    }
-
-    /// Returns the index id `raw` names, whether or not an index has that id.
-    pub const fn from_raw(raw: u64) -> IndexId {
-        IndexId(raw)
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
 
 /// The heaps and indexes of every relation variable a planned term may read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
