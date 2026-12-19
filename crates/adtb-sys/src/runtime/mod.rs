@@ -4,6 +4,7 @@ use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
 mod faults;
+mod ids;
 
 pub use crate::buf::AlignedBuf;
 pub use crate::fatal::{FATAL_IO, FatalIo, IoError};
@@ -11,6 +12,7 @@ pub use faults::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
     decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
 };
+pub use ids::{FileId, ThreadId};
 
 #[cfg(test)]
 mod tests;
@@ -55,20 +57,6 @@ pub trait Clock {
 
     /// Returns the wall-clock time, which may jump in either direction.
     fn wall(&self) -> SystemTime;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ThreadId(u64);
-
-impl ThreadId {
-    /// Returns the thread id `raw` names, whether or not a runtime started that thread.
-    pub const fn from_raw(raw: u64) -> ThreadId {
-        ThreadId(raw)
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
-    }
 }
 
 pub trait Threads {
@@ -122,20 +110,6 @@ pub trait Entropy {
             let word = self.next_u64().to_le_bytes();
             chunk.copy_from_slice(&word[..chunk.len()]);
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FileId(u32);
-
-impl FileId {
-    /// Returns the file id `raw` names, whether or not a runtime opened that file.
-    pub const fn from_raw(raw: u32) -> FileId {
-        FileId(raw)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
     }
 }
 

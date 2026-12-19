@@ -642,7 +642,8 @@
 "crates/adtb-store/src/storage/pager.rs" = 3
 "crates/adtb-sys/src/buf.rs" = 1
 "crates/adtb-sys/src/lock.rs" = 2
-"crates/adtb-sys/src/runtime/mod.rs" = 4
+"crates/adtb-sys/src/runtime/ids.rs" = 2
+"crates/adtb-sys/src/runtime/mod.rs" = 2
 "crates/adtb-testkit/src/crash.rs" = 3
 "crates/adtb-testkit/src/rng.rs" = 1
 "crates/adtb/src/api/admitted.rs" = 1
