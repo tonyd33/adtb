@@ -652,7 +652,7 @@ fn each_plain_pub_item_field_method_and_re_exported_name_is_exposed_outside_an_i
 }
 
 #[test]
-fn a_module_a_cfg_naming_the_feature_testing_gates_holds_its_file_and_every_file_below_it() {
+fn a_module_a_gate_holds_its_file_and_every_file_below_it() {
     let root = std::env::temp_dir().join(format!("xtask-lint-gated-{}", std::process::id()));
     let gated_mod = "#[cfg(feature = \"testing\")]\n";
     for (file, text) in [
@@ -684,12 +684,13 @@ fn a_module_a_cfg_naming_the_feature_testing_gates_holds_its_file_and_every_file
             .expect("the scratch tree is written");
         std::fs::write(&path, text).expect("the scratch tree is written");
     }
-    let of = |pattern: &str| {
+    let of = |pattern: &str, gate: gated::Gate| {
         let files = glob::files(&root, &[pattern.to_owned()], &[]).expect("the pattern matches");
-        gated::testing_files(&root, &files)
+        gated::gated_files(&root, &files, gate)
     };
-    let a = of("crates/a/**/*.rs");
-    let b = of("crates/b/**/*.rs");
+    let a = of("crates/a/**/*.rs", cfg::names_testing);
+    let tested = of("crates/a/**/*.rs", cfg::gated);
+    let b = of("crates/b/**/*.rs", cfg::names_testing);
     std::fs::remove_dir_all(&root).expect("the scratch tree is removed");
     assert_eq!(
         a,
@@ -707,6 +708,9 @@ fn a_module_a_cfg_naming_the_feature_testing_gates_holds_its_file_and_every_file
             .map(String::from)
         ))
     );
+    let mut with_tests = a.expect("the tree parses");
+    with_tests.insert("crates/a/src/tests.rs".to_owned());
+    assert_eq!(tested, Ok(with_tests));
     assert_eq!(
         b,
         Err("crates/b/src/lib.rs: no file holds the module gone".to_owned())
@@ -749,6 +753,15 @@ fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_i
     assert_eq!(
         sites_of("from-raw.tql", "from_raw", "fromraw.rs.txt"),
         lines_of("fromraw.rs.txt", &[1, 2, 4, 5, 6, 7, 10, 11])
+    );
+}
+
+#[test]
+fn an_id_from_raw_by_path_qualified_path_value_macro_argument_rename_or_alias_outside_a_test_gate_is_a_site()
+ {
+    assert_eq!(
+        sites_of("id-from-raw.tql", "id_from_raw", "id_from_raw.rs.txt"),
+        lines_of("id_from_raw.rs.txt", &[1, 2, 4, 5, 6, 7, 8, 27])
     );
 }
 

@@ -173,6 +173,29 @@ why = "Decoding a raw value as one catalog id kind can make an id of the wrong k
 fix = "Take the id from the catalog read or the value that holds it typed; `from_raw` or `Stored::new` under a `use .. as` rename, a type alias, a turbofish or passed as a value does not count."
 
 [[rule]]
+query = "id-from-raw.tql"
+include = ["crates/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "**/test_world/**",
+  "crates/adtb-codegen-tests/**",
+  "crates/adtb-conformance/**",
+  "crates/adtb-heap-cap/**",
+  "crates/adtb-reference/**",
+  "crates/adtb-script/**",
+  "crates/adtb-sim/**",
+  "crates/adtb-simkit/**",
+  "crates/adtb-testkit/**",
+]
+within = "shipped"
+
+[rule.rows.id_from_raw]
+kind = "ratchet"
+why = "A raw number is not proof the page, log record, transaction, constructor, heap, thread, file, index or build an id names exists."
+fix = "Take the id from where the thing is created or decoded: its minter, a decode from the bytes it was written to, or a named operation on another id such as `Pid::next` or `Pid::of`; `from_raw` under a `use .. as` rename, a type alias, a qualified path, passed as a value or written in a macro does not count, nor does a helper of another name that wraps it."
+
+[[rule]]
 query = "schema-refusals.tql"
 include = ["crates/adtb/src/**/*.rs"]
 exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]

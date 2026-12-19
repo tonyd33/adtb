@@ -1,0 +1,28 @@
+use adtb_store::storage::Pid as Page;
+type Txn = crate::api::TxnId;
+fn f(raw: u64) {
+    let a = Pid::from_raw(raw);
+    let b = raws.map(Xid::from_raw);
+    let c = adtb_store::storage::Lsn::from_raw(raw);
+    let d = <HeapNo>::from_raw(7);
+    let e = vec![FileId::from_raw(0)];
+    let g = CatRelId::from_raw(raw);
+    let h = Pid::of(tid);
+    let i = Pid::NONE;
+    #[cfg(test)]
+    let j = Pid::from_raw(raw);
+}
+#[cfg(any(test, feature = "testing"))]
+fn k() -> Xid {
+    Xid::from_raw(1)
+}
+#[cfg(all(test, not(adtb_loom)))]
+mod l {
+    fn m() -> ThreadId {
+        ThreadId::from_raw(0)
+    }
+}
+#[cfg(not(test))]
+fn n() -> CtorId {
+    CtorId::from_raw(0)
+}

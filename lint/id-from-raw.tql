@@ -1,0 +1,58 @@
+-- id_from_raw: an identifier newtype's `from_raw` (`Xid`, `Pid`, `Lsn`, `CtorId`, `HeapNo`,
+-- `ThreadId`, `FileId`, `HeapId`, `IndexId`, `BuildId`, `TxnId`), named by a path with or without
+-- a qualified `<..>` type, called or passed as a value, or written in a macro's arguments; and a
+-- `use .. as` rename or a `type` alias of one of those types, under which a call is not seen. A
+-- macro holding several counts once. A site inside an item, statement or module an outer `cfg`
+-- attribute marks as test code does not count: `cfg(test)`, `cfg(feature = "testing")`,
+-- `cfg(any(..))` naming only those two, or `cfg(all(..))` naming one of them before any nested
+-- predicate. Not seen: a call through a function of another name that wraps one, and an id built
+-- by a macro from tokens that do not spell the path.
+
+test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
+all_gate = r"^#\[\s*cfg\s*\(\s*all\s*\(([^()]*,)?\s*(test|feature\s*=\s*\x22testing\x22)\s*[,)]";
+
+-- Returns the nodes among the siblings `ns` that a test gate marks.
+marked gated ns = case ns of {
+  [] -> [];
+  n : rest -> if is_kind :attribute_item n then marked (gated `or` (text n ~ test_gate) `or` (text n ~ all_gate)) rest
+    else if is_extra n then marked gated rest
+    else if gated then n : marked False rest
+    else marked False rest;
+};
+
+among m ns = case ns of {
+  [] -> False;
+  n : rest -> (range n == range m) `or` among m rest;
+};
+
+-- Returns whether `n` lies in a node a test gate marks.
+tested n = has (ancestors | keep (\a -> has (parent | keep (\p -> among a (marked False (run children p)))) a)) n;
+
+paths = do {
+  p <- descendants_of_kind :scoped_identifier;
+  guard $ text p ~ r"(^|::|<)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)>?::from_raw$";
+  guard $ not (tested p);
+  return p;
+};
+
+macro_args = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*from_raw\b";
+  guard $ not (tested m);
+  return m;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s+as\s";
+  return u;
+};
+
+aliases = do {
+  t <- descendants_of_kind :type_item;
+  v <- pure t | #type;
+  guard $ text v ~ r"^((\w+::)*)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\b";
+  return t;
+};
+
+main = paths `alt` macro_args `alt` renames `alt` aliases | arr range;

@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{ratchet, step};
+use crate::{cfg, ratchet, step};
 use allowlist::Counts;
 
 pub(crate) const STEP: &str = "lint";
@@ -56,6 +56,8 @@ struct Declared {
 enum Within {
     /// The sources modules gated on the feature `testing` hold.
     Testing,
+    /// The sources no module under a `cfg` implying `test` or the feature `testing` holds.
+    Shipped,
 }
 
 /// One run of a query over one file set, and the rows it feeds.
@@ -266,10 +268,14 @@ fn tally(root: &Path, rules: &[Rule]) -> Result<Tally, String> {
         }
         let mut files = glob::files(root, &rule.include, &rule.exclude)
             .map_err(|e| format!("{STEP}: {name}: {e}"))?;
-        if rule.within == Some(Within::Testing) {
-            let gated =
-                gated::testing_files(root, &files).map_err(|e| format!("{STEP}: {name}: {e}"))?;
-            files.retain(|file| gated.contains(file));
+        if let Some(within) = rule.within {
+            let gate: gated::Gate = match within {
+                Within::Testing => cfg::names_testing,
+                Within::Shipped => cfg::gated,
+            };
+            let gated = gated::gated_files(root, &files, gate)
+                .map_err(|e| format!("{STEP}: {name}: {e}"))?;
+            files.retain(|file| gated.contains(file) == (within == Within::Testing));
         }
         if files.is_empty() {
             return Err(format!(

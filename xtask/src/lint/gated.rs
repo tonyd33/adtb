@@ -1,4 +1,4 @@
-//! The sources that modules gated on the feature `testing` hold.
+//! The sources that modules a `cfg` gates hold.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -6,7 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use syn::ext::IdentExt;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta};
 
-use crate::cfg::names_testing;
+/// Returns whether attributes gate what they annotate.
+pub(super) type Gate = fn(&[Attribute]) -> bool;
 
 /// A module a source declares in a file of its own.
 struct Declared {
@@ -14,8 +15,7 @@ struct Declared {
     inline: Vec<String>,
     name: String,
     path: Option<String>,
-    /// Whether a `cfg` naming the feature `testing` sits on the declaration or an inline module
-    /// around it.
+    /// Whether a gate sits on the declaration or an inline module around it.
     gated: bool,
 }
 
@@ -26,20 +26,20 @@ struct Parsed {
     declared: Vec<Declared>,
 }
 
-/// Returns the sources under `root` that a module gated on the feature `testing` holds: each
-/// source of `files` whose inner `cfg` names the feature, the file of each module a source of
-/// `files` declares under a `cfg` naming it, and every file the module tree of such a source
-/// reaches. A `cfg` that does not parse counts as naming it.
+/// Returns the sources under `root` that a module `gate` gates holds: each source of `files` whose
+/// inner attributes `gate` holds of, the file of each module a source of `files` declares under
+/// attributes it holds of, and every file the module tree of such a source reaches.
 ///
 /// Returns an error naming a source that does not parse or a module of a gated source whose file
 /// is not found.
-pub(super) fn testing_files(
+pub(super) fn gated_files(
     root: &Path,
     files: &BTreeSet<String>,
+    gate: Gate,
 ) -> Result<BTreeSet<String>, String> {
     let mut parsed = BTreeMap::new();
     for file in files {
-        parsed.insert(file.clone(), parse(root, file)?);
+        parsed.insert(file.clone(), parse(root, file, gate)?);
     }
     let path_targets: BTreeSet<PathBuf> = parsed
         .values()
@@ -69,7 +69,7 @@ pub(super) fn testing_files(
             continue;
         }
         if !parsed.contains_key(&file) {
-            parsed.insert(file.clone(), parse(root, &file)?);
+            parsed.insert(file.clone(), parse(root, &file, gate)?);
         }
         for d in &parsed[&file].declared {
             queue.push(child(root, &file, d, &path_targets)?);
@@ -78,28 +78,34 @@ pub(super) fn testing_files(
     Ok(gated)
 }
 
-fn parse(root: &Path, file: &str) -> Result<Parsed, String> {
+fn parse(root: &Path, file: &str, gate: Gate) -> Result<Parsed, String> {
     let text =
         std::fs::read_to_string(root.join(file)).map_err(|e| format!("reading {file}: {e}"))?;
     let tree = syn::parse_file(&text).map_err(|e| format!("{file} does not parse: {e}"))?;
     let mut declared = Vec::new();
-    collect(&tree.items, &mut Vec::new(), false, &mut declared);
+    collect(&tree.items, &mut Vec::new(), false, gate, &mut declared);
     Ok(Parsed {
         file: file.to_owned(),
-        gated: names_testing(&tree.attrs),
+        gated: gate(&tree.attrs),
         declared,
     })
 }
 
-fn collect(items: &[Item], inline: &mut Vec<String>, gated: bool, out: &mut Vec<Declared>) {
+fn collect(
+    items: &[Item],
+    inline: &mut Vec<String>,
+    gated: bool,
+    gate: Gate,
+    out: &mut Vec<Declared>,
+) {
     for item in items {
         let Item::Mod(m) = item else { continue };
-        let gated = gated || names_testing(&m.attrs);
+        let gated = gated || gate(&m.attrs);
         let name = m.ident.unraw().to_string();
         match &m.content {
             Some((_, items)) => {
                 inline.push(name);
-                collect(items, inline, gated, out);
+                collect(items, inline, gated, gate, out);
                 inline.pop();
             }
             None => out.push(Declared {
