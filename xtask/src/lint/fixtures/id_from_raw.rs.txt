@@ -43,3 +43,13 @@ macro_rules! plain {
         Some($v)
     };
 }
+fn u(raw: u64, at: Lsn) {
+    let v = Lsn::MIN.plus(raw);
+    let w = adtb_store::storage::Lsn::MAX.minus(raw);
+    let x = <Lsn>::MIN . plus(raw);
+    let y = at.plus(raw);
+    let z = Lsn::MIN.next();
+    let a = vec![Lsn::UNCHAINED.minus(1)];
+    let b = Pid::NONE.next();
+    let c = Duration::ZERO.plus(raw);
+}

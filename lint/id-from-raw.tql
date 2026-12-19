@@ -1,14 +1,17 @@
 -- id_from_raw: an identifier newtype's `from_raw` or `from_le_bytes` (`Xid`, `Pid`, `Lsn`,
 -- `CtorId`, `HeapNo`, `ThreadId`, `FileId`, `HeapId`, `IndexId`, `BuildId`, `TxnId`), named by a
 -- path with or without a qualified `<..>` type, a raw identifier or spaces around `::`, called or
--- passed as a value, or written in a macro's arguments; a `macro_rules!` whose body calls either on
+-- passed as a value, or written in a macro's arguments; a `plus` or `minus` called on a constant of
+-- one of those types named by such a path, as `Lsn::MIN.plus(n)`, which builds any id from a raw
+-- number, or written in a macro's arguments; a `macro_rules!` whose body calls either on
 -- a metavariable, as `$t::from_raw`; and a `use .. as` rename or a `type` alias of one of those
 -- types, under which a call is not seen. A macro holding several counts once. A site inside an
 -- item, statement or module an outer `cfg` attribute marks as test code does not count:
 -- `cfg(test)`, `cfg(feature = "testing")`, `cfg(any(..))` naming only those two, or `cfg(all(..))`
 -- naming one of them before any nested predicate. Not seen: a call through a function of another
--- name that wraps one, an id built by a macro from tokens that do not spell the path, and a tuple
--- build such as `Pid(n)` inside the module that defines the type.
+-- name that wraps one, an id built by a macro from tokens that do not spell the path, an offset
+-- from a constant first bound to a name, as `let m = Lsn::MIN; m.plus(n)`, and a tuple build such
+-- as `Pid(n)` inside the module that defines the type.
 
 test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
 all_gate = r"^#\[\s*cfg\s*\(\s*all\s*\(([^()]*,)?\s*(test|feature\s*=\s*\x22testing\x22)\s*[,)]";
@@ -37,9 +40,18 @@ paths = do {
   return p;
 };
 
+offsets = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  guard $ has (#field | keep (\n -> text n ~ r"^(plus|minus)$")) f;
+  guard $ has (#value | keep (\v -> text v ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*$")) f;
+  guard $ not (tested c);
+  return c;
+};
+
 macro_args = do {
   m <- descendants_of_kind :macro_invocation;
-  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw|from_le_bytes)\b";
+  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw|from_le_bytes|[A-Z][A-Z0-9_]*\s*\.\s*(plus|minus))\b";
   guard $ not (tested m);
   return m;
 };
@@ -64,4 +76,4 @@ aliases = do {
   return t;
 };
 
-main = paths `alt` macro_args `alt` generic_macros `alt` renames `alt` aliases | arr range;
+main = paths `alt` offsets `alt` macro_args `alt` generic_macros `alt` renames `alt` aliases | arr range;
