@@ -20,7 +20,7 @@
 "crates/adtb-testkit/tests/differential.rs" = 10369
 
 [prod]
-"crates/adtb" = 294587
+"crates/adtb" = 293873
 "crates/adtb-codegen" = 4766
 "crates/adtb-exec" = 111497
 "crates/adtb-file" = 6562
