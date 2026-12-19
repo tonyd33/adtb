@@ -979,11 +979,7 @@ fn crash_row(
 /// acknowledged commit the reopen lacks fails the round unless the round accounts for its loss as
 /// [`Report::accounts_for`] states.
 fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
-    let unit = if layout.atomic { PAGE as u64 } else { 512 };
-    let quiet = Faults {
-        geometry: Geometry::new(512, unit).expect("a page is whole sectors"),
-        ..Faults::none(512)
-    };
+    let quiet = lost_write::quiet(layout);
     let faults = Faults {
         geometry: quiet.geometry,
         ..fault.faults()
