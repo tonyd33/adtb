@@ -155,16 +155,16 @@ impl<R: Runtime> Ctx<R> {
     /// Returns the value of the plan's root in `env`.
     pub(super) fn root(self: &Arc<Self>, env: &Frame) -> Result<Val, Error> {
         let program = self.program.clone();
-        self.eval_env(&program.root, env, true)
+        self.eval_env(program.root(), env, true)
     }
 
     fn row(&self, heap: HeapId, fields: &[Value]) -> Result<Val, Error> {
-        let info = &self.program.heaps[&heap];
+        let info = self.program.heap(heap);
         Ok(Val::ctor(info.ctor, from_stored_row(&info.fields, fields)?))
     }
 
     fn batch_rows(&self, heap: HeapId, b: &Batch) -> Result<Vec<Val>, Error> {
-        let info = &self.program.heaps[&heap];
+        let info = self.program.heap(heap);
         (0..b.len())
             .map(|i| {
                 Ok(Val::ctor(
@@ -256,7 +256,7 @@ impl<R: Runtime> Ctx<R> {
                 for (r, v) in vs {
                     if v.truth()? { t.push(r) } else { e.push(r) }
                 }
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = self.eval_rows(a, f, &mut t, catch, par)?;
                 out.extend(self.eval_rows(b, f, &mut e, catch, par)?);
                 catch.drop_faulted(since, sel);
@@ -268,7 +268,7 @@ impl<R: Runtime> Ctx<R> {
                 for (r, v) in vs {
                     by.entry(v.ctor_of()?).or_default().push((r, v));
                 }
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = Vec::new();
                 for (c, rows) in by {
                     let (var, arm) = super::arm(arms.by(), c)?;
@@ -289,7 +289,7 @@ impl<R: Runtime> Ctx<R> {
                     .collect();
                 out.extend(
                     inner
-                        .faults
+                        .faults()
                         .iter()
                         .map(|(r, x)| (*r, Val::ctor(ctor::ERR, vec![Val::tag(x.ctor())]))),
                 );
@@ -297,7 +297,7 @@ impl<R: Runtime> Ctx<R> {
             }
             Eval::Lookup(l) => {
                 let keys = self.eval_keys(&l.key, f, sel, catch)?;
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = Vec::new();
                 for &r in sel.iter() {
                     match self.lookup(l, &keys[&r]) {
@@ -309,7 +309,7 @@ impl<R: Runtime> Ctx<R> {
                 Ok(out)
             }
             Eval::Query(q) => {
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = Vec::new();
                 for &r in sel.iter() {
                     match self.query(q, f.row(r), par && f.len() == 1) {
@@ -331,7 +331,7 @@ impl<R: Runtime> Ctx<R> {
                 Ok(out)
             }
             Eval::Fix(fx) => {
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = Vec::new();
                 for &r in sel.iter() {
                     match self.fix(fx, &f.row(r), par && f.len() == 1) {
@@ -344,7 +344,7 @@ impl<R: Runtime> Ctx<R> {
             }
             Eval::At(a) => {
                 let points = a.point.eval(f, sel, catch, self.sh())?;
-                let since = catch.faults.len();
+                let since = catch.faults().len();
                 let mut out = Vec::new();
                 for (r, at) in points {
                     match self.at(a, &at, &f.row(r)) {
@@ -368,7 +368,7 @@ impl<R: Runtime> Ctx<R> {
         let store = past.store(point, a.instant, a.pins, &a.reads)?;
         let (program, body, env) = match &a.body {
             Eval::Typed(t) => {
-                let mut inner = Frame::unit(t.program().vars);
+                let mut inner = Frame::unit(t.program().vars());
                 for (v, arg) in t.args() {
                     let mut row = env.clone();
                     let vs = arg.eval(&mut row, &mut vec![0], &mut Catch::off(), self.sh())?;
@@ -377,7 +377,7 @@ impl<R: Runtime> Ctx<R> {
                     };
                     inner.bind_one(*v, x);
                 }
-                (t.program().clone(), &t.program().root, inner)
+                (t.program().clone(), t.program().root(), inner)
             }
             body => (self.program.clone(), body, env.clone()),
         };
@@ -633,12 +633,12 @@ impl<R: Runtime> Ctx<R> {
                 continue;
             };
             let listing = self.store.pages(*heap)?;
-            if listing.pages.len() <= self.options.pack_pages {
+            if listing.pages().len() <= self.options.pack_pages {
                 small.push((p, env, Some(listing)));
                 continue;
             }
             let read = Arc::new(Lock::new(Vec::new()));
-            for range in listing.pages.chunks(self.options.range_pages.max(1)) {
+            for range in listing.pages().chunks(self.options.range_pages.max(1)) {
                 let (p, env, range, read) = (p.clone(), env.clone(), range.to_vec(), read.clone());
                 jobs.push(Box::new(move |cx, run| {
                     cx.range_task(run, &p, &env, &range, &read)

@@ -360,10 +360,15 @@ pub struct Listing {
     reads: Arc<dyn Reads>,
     heap: HeapNo,
     scan: Option<ScanId>,
-    pub pages: Vec<Pid>,
+    pages: Vec<Pid>,
 }
 
 impl Listing {
+    /// Returns the heap's pages in directory order.
+    pub fn pages(&self) -> &[Pid] {
+        &self.pages
+    }
+
     /// Record that the scan, stopped early, read only the versions on the pages of `read`.
     pub fn stopped(mut self, early: StopsEarly, read: &[Pid]) {
         if let Some(scan) = self.scan.take() {

@@ -142,7 +142,7 @@ impl<'a> Describe<'a> {
     /// when given.
     pub fn program(&self, program: &Program, ran: Option<&Tallies>) -> Described {
         let ran = &Ran(ran);
-        let root = self.eval(ran, &program.root)?;
+        let root = self.eval(ran, program.root())?;
         Ok(root.reading(self.reads(program.reads())?))
     }
 
@@ -258,7 +258,7 @@ impl<'a> Describe<'a> {
                     estimates: self.estimates,
                     ..Describe::new(schema, catalog, self.from_heaps.clone())
                 };
-                return apart.eval(&Ran(None), &t.program().root);
+                return apart.eval(&Ran(None), t.program().root());
             }
             Eval::Fix(f) => {
                 let mut children = Vec::new();

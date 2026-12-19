@@ -16,9 +16,9 @@ pub const FORMAT: u32 = 1;
 /// One operator of a plan.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
-    pub kind: String,
+    kind: String,
     /// What the operator reads or computes, for people.
-    pub detail: String,
+    detail: String,
     pub children: Vec<Node>,
     /// The arm of each constructor a routing operator routes to, by constructor index.
     pub arms: Vec<Arm>,

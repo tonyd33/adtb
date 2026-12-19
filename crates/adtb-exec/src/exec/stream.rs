@@ -56,7 +56,7 @@ pub struct Production<R: Runtime> {
 /// else as its whole value.
 pub fn produce<R: Runtime>(rt: R, bound: Bound, call: Call<R>) -> Result<Produced<R>, Error> {
     let (cx, env) = super::start(rt, bound, Call { pool: None, ..call })?;
-    let q = match &cx.program.root {
+    let q = match cx.program.root() {
         Eval::Query(q) if matches!(q.sink, Sink::Set) => q.clone(),
         _ => return Ok(Produced::Whole(cx.root(&env)?)),
     };
@@ -67,7 +67,7 @@ pub fn produce<R: Runtime>(rt: R, bound: Bound, call: Call<R>) -> Result<Produce
         match &p.source {
             Source::Scan { heap, .. } => {
                 let listing = cx.store.pages(*heap)?;
-                for range in listing.pages.chunks(cx.options.range_pages.max(1)) {
+                for range in listing.pages().chunks(cx.options.range_pages.max(1)) {
                     units.push_back(Unit::Pages(p.clone(), env.clone(), range.to_vec()));
                 }
             }

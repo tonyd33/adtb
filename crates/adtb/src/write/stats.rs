@@ -336,7 +336,7 @@ impl<R: Runtime> Database<R> {
         let store = exec::Store::untracked(reader, self.bindings.clone());
         let ctor = &rel.ctors[of.ctor as usize];
         let listing = store.pages(ctor.heap)?;
-        for p in &listing.pages {
+        for p in listing.pages() {
             if !pace() {
                 return Err(exec::Error::Cancelled.into());
             }
@@ -360,7 +360,7 @@ impl<R: Runtime> Database<R> {
         let (sketches, frequent): (Vec<Sketch>, Vec<Frequent>) = each.into_iter().unzip();
         Ok(Gathered {
             rows,
-            pages: listing.pages.len(),
+            pages: listing.pages().len(),
             fields: names.iter().cloned().zip(sketches).collect(),
             values: names.into_iter().zip(frequent).collect(),
             at,

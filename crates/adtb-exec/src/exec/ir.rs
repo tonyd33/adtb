@@ -283,7 +283,7 @@ pub struct FixBind {
 
 /// What the executor knows of a heap a plan reads.
 #[derive(Debug)]
-pub struct HeapInfo {
+pub(super) struct HeapInfo {
     pub ctor: u32,
     /// How each field of a row converts.
     pub fields: Vec<Conv>,
@@ -292,9 +292,9 @@ pub struct HeapInfo {
 /// A plan compiled for the executor.
 #[derive(Debug)]
 pub struct Program {
-    pub root: Eval,
-    pub vars: usize,
-    pub heaps: BTreeMap<HeapId, HeapInfo>,
+    root: Eval,
+    vars: usize,
+    heaps: BTreeMap<HeapId, HeapInfo>,
     pub shared: Shared,
     reads: Arc<plan::Reads>,
     params: Vec<(Var, String)>,
@@ -323,6 +323,20 @@ impl Program {
     /// Returns the heaps and indexes the program reads.
     pub fn reads(&self) -> &Arc<plan::Reads> {
         &self.reads
+    }
+
+    pub fn root(&self) -> &Eval {
+        &self.root
+    }
+
+    /// Returns the variables a frame of the program binds.
+    pub(super) fn vars(&self) -> usize {
+        self.vars
+    }
+
+    /// Returns how rows of `heap`, one of the heaps the program reads, convert.
+    pub(super) fn heap(&self, heap: HeapId) -> &HeapInfo {
+        &self.heaps[&heap]
     }
 
     /// Returns the program run for `caller`, the value `Caller` denotes if the statement has

@@ -130,8 +130,8 @@ pub(super) enum Ins {
 /// Instructions, and the operand holding their value once they have run.
 #[derive(Clone, Debug)]
 pub(super) struct Block {
-    pub ins: Vec<Ins>,
-    pub out: Opd,
+    ins: Vec<Ins>,
+    out: Opd,
 }
 
 /// A compiled scalar expression.
@@ -167,8 +167,8 @@ impl Regs {
 #[derive(Debug, Default)]
 pub struct Catch {
     /// Whether a fault is caught; when false it aborts the evaluation.
-    pub on: bool,
-    pub faults: Vec<(u32, Fault)>,
+    on: bool,
+    faults: Vec<(u32, Fault)>,
 }
 
 impl Catch {
@@ -193,6 +193,11 @@ impl Catch {
         }
     }
 
+    /// Returns the faults caught so far, each with its row, in the order they were caught.
+    pub fn faults(&self) -> &[(u32, Fault)] {
+        &self.faults
+    }
+
     /// Remove from `sel` the rows faulted since the catch held `since` faults.
     pub fn drop_faulted(&self, since: usize, sel: &mut Sel) {
         if self.faults.len() == since {
@@ -206,9 +211,9 @@ impl Catch {
 /// What every evaluation of a plan shares.
 #[derive(Clone, Debug)]
 pub struct Shared {
-    pub caller: Option<Val>,
+    caller: Option<Val>,
     /// The grant of the running call, charged for what a value grows to.
-    pub grant: Option<Arc<Grant>>,
+    grant: Option<Arc<Grant>>,
     pub hosts: Arc<Hosts>,
     /// What counts the rows the call reads of each heap, `None` for a call nothing counts.
     reads: Option<Arc<dyn super::RowsRead>>,
@@ -342,7 +347,7 @@ impl Code {
         catch: &mut Catch,
         mut each: impl FnMut(&dyn Fn(Opd) -> &'a Val) -> Result<Result<Val, Fault>, Error>,
     ) -> Result<Vec<(u32, Val)>, Error> {
-        let since = catch.faults.len();
+        let since = catch.faults().len();
         let mut out = Vec::with_capacity(sel.len());
         for &r in sel.iter() {
             let get = |o: Opd| self.get(o, f, regs, r);
@@ -377,7 +382,7 @@ impl Code {
             match ins {
                 Ins::Prim { op, args, dst } => {
                     let mut xs: Vec<&Val> = Vec::with_capacity(args.len());
-                    let since = catch.faults.len();
+                    let since = catch.faults().len();
                     let mut out = Vec::with_capacity(sel.len());
                     for &r in sel.iter() {
                         xs.clear();
@@ -535,7 +540,7 @@ impl Code {
                     dst,
                 } => {
                     let (mut t, mut e) = split_bool(sel, |r| self.get(*cond, f, regs, r).truth())?;
-                    let since = catch.faults.len();
+                    let since = catch.faults().len();
                     let mut out = Vec::new();
                     for (blk, s) in [(then, &mut t), (els, &mut e)] {
                         self.run(blk, f, regs, s, catch, sh)?;
@@ -554,7 +559,7 @@ impl Code {
                         super::arm(arms, c)?;
                         by[c as usize].push(r);
                     }
-                    let since = catch.faults.len();
+                    let since = catch.faults().len();
                     let mut out = Vec::new();
                     for (c, mut s) in by.into_iter().enumerate() {
                         if s.is_empty() {
@@ -590,7 +595,7 @@ impl Code {
                         .collect();
                     out.extend(
                         inner
-                            .faults
+                            .faults()
                             .iter()
                             .map(|(r, x)| (*r, Val::ctor(ctor::ERR, vec![Val::tag(x.ctor())]))),
                     );
@@ -612,7 +617,7 @@ impl Code {
                             Code::put(regs, len, *dst, out);
                         }
                         Err(fault) => {
-                            let since = catch.faults.len();
+                            let since = catch.faults().len();
                             for &r in sel.iter() {
                                 catch.fault(r, fault)?;
                             }
@@ -621,7 +626,7 @@ impl Code {
                     }
                 }
                 Ins::Fault(fault) => {
-                    let since = catch.faults.len();
+                    let since = catch.faults().len();
                     for &r in sel.iter() {
                         catch.fault(r, *fault)?;
                     }

@@ -332,14 +332,14 @@ impl<R: Runtime> Ctx<R> {
                     .as_chunks::<2>()
                     .0
                     .iter()
-                    .map(|[v, x]| Ok((spilled_var(v, self.program.vars)?, x.clone())))
+                    .map(|[v, x]| Ok((spilled_var(v, self.program.vars())?, x.clone())))
                     .collect::<Result<Vec<_>, Error>>()?;
                 bound.push(row);
             }
             if bound.is_empty() {
                 return Ok(());
             }
-            let f = Frame::rebuild(self.program.vars, bound)?;
+            let f = Frame::rebuild(self.program.vars(), bound)?;
             let _held = self.grant.take(f.size())?;
             let sel = f.all();
             let input = Probed {

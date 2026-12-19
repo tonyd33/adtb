@@ -439,7 +439,7 @@ fn start<R: Runtime>(
 ) -> Result<(Arc<run::Ctx<R>>, frame::Frame), Error> {
     let (program, caller, params) = bound.into_parts();
     let store = Arc::new(call.store.narrowed(program.reads())?);
-    let mut env = frame::Frame::unit(program.vars);
+    let mut env = frame::Frame::unit(program.vars());
     for (v, x) in params {
         env.bind_one(v.0, x);
     }
