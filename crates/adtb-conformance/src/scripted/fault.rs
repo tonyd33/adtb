@@ -5,7 +5,9 @@ use std::fmt;
 use std::time::Duration;
 
 use adtb::runtime::{AlignedBuf, Done, Io, Op, OpKind, Runtime, Threads};
-use adtb::testing::{Damage, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing};
+use adtb::testing::{
+    Damage, Gate, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing,
+};
 use adtb::{
     ArchiveTarget, Database, Log, OpenOptions, Position, RestorePoint, proof_in, prove_in,
     restore_report_in,
@@ -287,6 +289,8 @@ pub(super) enum Probed {
     Names(u64),
     /// The abort records this open did not write.
     Aborts,
+    /// What the transactions of the open database hold.
+    Transactions,
 }
 
 /// A restore of the dump or backup at `source` to the new file `to`.
@@ -383,6 +387,7 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("catalog", "engine") => Probed::Catalog(true),
             ("names", n) => Probed::Names(n.parse().ok()?),
             ("aborts", "") => Probed::Aborts,
+            ("transactions", "") => Probed::Transactions,
             ("plan", "") => return Some(Head::ProbePlan),
             ("checks", name) if !name.is_empty() => {
                 return Some(Head::ProbeChecks(name.to_owned()));
@@ -752,6 +757,7 @@ impl State {
             } => pages::laid(t, relation, ctor, *pages),
             Probed::Large(relation, ctor) => vec![t.chunks(relation, ctor)],
             Probed::Names(n) => logged_names(&t.source(), *n),
+            Probed::Transactions => transactions(t),
             Probed::Aborts => vec![format!(
                 "{} unwritten",
                 t.transactions().unrecorded_aborts()
@@ -985,4 +991,18 @@ fn logged_names(source: &Source, number: u64) -> Vec<String> {
             .collect(),
         Err(e) => vec![format!("{e:?}")],
     }
+}
+
+/// Returns the rows of `probe transactions` of the database `t` tests, taking its count of
+/// transactions ended by drop.
+fn transactions(t: Testing<'_, SimRuntime>) -> Vec<String> {
+    let gates = [Gate::Offline.xid(), Gate::VacuumHolder.xid()];
+    let waits = t.waits_running().into_iter().filter(|x| !gates.contains(x));
+    vec![
+        format!("running {}", t.running().len()),
+        format!("waits {}", waits.count()),
+        format!("serializer {}", t.tracked()),
+        format!("readers {}", t.readers()),
+        format!("dropped {}", t.take_ends_by_drop()),
+    ]
 }

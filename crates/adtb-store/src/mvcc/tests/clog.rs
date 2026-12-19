@@ -750,21 +750,6 @@ fn a_guard_dropped_after_its_pager_closes_releases_its_id_and_writes_nothing() {
     });
 }
 
-#[test]
-fn a_failed_commit_takes_its_id_out_of_running_and_returns_the_commit_failure() {
-    let mut sim = Sim::new(8, Config::default());
-    let (root, _) = setup(&mut sim, 0);
-    with_pager(&mut sim, root, |pager, txns| {
-        let begun = txns.begin(pager).expect("begin");
-        let (status, _) = status_slot(txns, &begun);
-        let damage = pager.plant_damage(status, Damage::Checksum);
-        let committed = txns.commit(pager, begun).map(|c| c.lsn());
-        let got = (committed, txns.running(), txns.unrecorded_aborts());
-        let refused = crate::mvcc::Error::Corrupt(damage);
-        assert_eq!((Err(refused), BTreeSet::new(), 1), got);
-    });
-}
-
 /// A call of the transactions layer that reads the commit log at runtime.
 #[derive(Clone, Copy, Debug)]
 enum ClogRead {

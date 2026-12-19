@@ -270,6 +270,12 @@
 //! - `probe aborts`: one row, `N unwritten`, N the abort records this open has not written since
 //!   it began: each that failed or that a panicking thread skipped, of a transaction dropped, of
 //!   a commit that failed, or of a transaction a failing or released call abandons.
+//! - `probe transactions`: the rows are `running N`, the transactions begun and neither recorded
+//!   ended nor kept unresolved; `waits N`, those a waiter may wait on, begun and not ended;
+//!   `serializer N`, those the serializer tracks, running or kept for a running one's conflicts;
+//!   `readers N`, the read-only transactions keeping a snapshot for their safe snapshot marker;
+//!   and `dropped N`, those ended by being dropped since the last `probe transactions` of this
+//!   open, which the probe counts again from 0.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
 //!   path of each file on the device beginning with PREFIX, sorted.
 //!

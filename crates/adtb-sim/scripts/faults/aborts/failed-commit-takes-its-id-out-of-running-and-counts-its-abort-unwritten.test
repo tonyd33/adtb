@@ -1,0 +1,39 @@
+# A commit that fails on the damaged status page of its id returns the failure, leaves no
+# transaction running or held, and counts its abort record unwritten.
+migrate
+  module app
+  add module app
+  add type Counter = { id: Key counters, n: I64 }
+  add relation counters : Counter key id generate sequence
+
+run
+  insert counters { id: counters.key(1), n: 0 }
+
+begin w
+
+in w run
+  update c in counters where key c == counters.key(1) set Counter { c with n: c.n + 1 }
+
+probe transactions
+----
+running 1
+waits 1
+serializer 1
+readers 0
+dropped 0
+
+damage status
+
+commit w fatal Quarantined { what: "the database" }
+
+probe transactions
+----
+running 0
+waits 0
+serializer 0
+readers 0
+dropped 0
+
+probe aborts
+----
+1 unwritten
