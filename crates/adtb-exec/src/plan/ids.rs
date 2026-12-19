@@ -49,7 +49,8 @@ impl BuildId {
         BuildId(raw)
     }
 
-    /// Returns the id of the build at `position` in its query's builds.
+    /// Returns the id of the build at `position` in its query's builds. Panics at 2^32 and past
+    /// it, where a position no longer fits the `u32` a step names its build by.
     ///
     /// Preconditions: `position` is below 2^32.
     pub fn at(position: usize) -> BuildId {
