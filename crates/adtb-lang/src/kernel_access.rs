@@ -1,4 +1,4 @@
-use super::{Const, Kind, Tm, TxnOptions, Var};
+use super::{Const, Kind, Prim, StatedVersion, Tm, TxnOptions, Var};
 
 /// Define, for each variant given, a method returning its parts, `None` for any other term, or
 /// returning whether the term is of the variants named.
@@ -77,6 +77,64 @@ pub enum Form<'k> {
 }
 
 impl Kind {
+    /// Returns the version this term states it reads at: an `at`'s or a file scan's; `None` when
+    /// it states none.
+    pub fn stated_version(&self) -> Option<&StatedVersion> {
+        match self {
+            Kind::At { pins, .. }
+            | Kind::AtApart { pins, .. }
+            | Kind::Prim(Prim::ReadFile { pins, .. }, _) => pins.as_ref(),
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => None,
+        }
+    }
+
     pub fn form(&self) -> Form<'_> {
         match self {
             Kind::EmptySet => Form::Empty,
