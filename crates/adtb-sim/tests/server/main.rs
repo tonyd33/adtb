@@ -14,6 +14,7 @@ mod metrics;
 mod name_oracle;
 mod principal;
 mod registered;
+mod registry;
 mod server_adhoc;
 mod server_authority;
 mod server_binding;
