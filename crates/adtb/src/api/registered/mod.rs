@@ -1402,7 +1402,7 @@ impl<R: Runtime> Registered<R> {
             .entry(ordinal)
             .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
         if args.len() != entry.params.len() {
-            return Err(Error::invalid(format!(
+            return Err(Error::malformed(format!(
                 "`{}` takes {} arguments, not {}",
                 entry.name,
                 entry.params.len(),

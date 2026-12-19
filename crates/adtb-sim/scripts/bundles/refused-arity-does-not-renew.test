@@ -12,7 +12,7 @@ t1
 
 advance 4h
 
-call web-1.0 1 error Invalid { detail: "`names` takes 0 arguments, not 1" }
+call web-1.0 1 fatal Malformed { detail: "`names` takes 0 arguments, not 1" }
   1
 
 query

@@ -14,7 +14,7 @@ advance 4h
 
 begin read only t
 
-in t call web-1.0 1 error Invalid { detail: "`names` takes 0 arguments, not 1" }
+in t call web-1.0 1 fatal Malformed { detail: "`names` takes 0 arguments, not 1" }
   1
 
 in t call web-1.0 2 fatal Malformed { detail: "argument 1 of `add` is not a value of its declared parameter type" }

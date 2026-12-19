@@ -15,7 +15,7 @@ t1
 
 advance 4h
 
-call web-1.0 2 error Invalid { detail: "`add` takes 1 arguments, not 0" }
+call web-1.0 2 fatal Malformed { detail: "`add` takes 1 arguments, not 0" }
 
 query
   from b in catalog::bundles select b.renewed

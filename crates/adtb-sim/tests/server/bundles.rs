@@ -426,12 +426,16 @@ fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
             assert_eq!(before, renewed(), "a refused principal writes no renewal");
         }
         let got = web.call_arrow(1, &[Value::Int(1)], &CallOptions::default());
-        let invalid = Error::Rejected {
-            reason: RejectReason::Invalid {
+        let arity = Error::Fatal {
+            reason: adtb::FatalReason::Malformed {
                 detail: "`names` takes 0 arguments, not 1".to_owned(),
             },
         };
-        adtb_testkit::refused_as(got.map(drop), &invalid, "`names` takes 0 arguments, not 1");
+        adtb_testkit::refused_as(
+            got.map(drop),
+            &arity,
+            "fatal: malformed: `names` takes 0 arguments, not 1",
+        );
         assert_eq!(before, renewed(), "a refused Arrow call writes no renewal");
         let got = web.call_arrow(2, &[Value::Int(1)], &CallOptions::default());
         let malformed = Error::Fatal {
