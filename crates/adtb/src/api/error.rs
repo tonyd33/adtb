@@ -71,6 +71,9 @@ pub enum RetryReason {
     ReplayConflict {
         waited: Duration,
     },
+    /// The server refused or stopped the call as it shut down. A call stopped while its commit
+    /// was being made may have committed.
+    Shutdown,
 }
 
 /// The report of a `Violated` error: the rows the violated constraint's query returns, and its
@@ -646,6 +649,7 @@ impl fmt::Display for RetryReason {
             RetryReason::ReplayConflict { waited } => {
                 write!(f, "replay conflicted with the call after {}", Dur(*waited))
             }
+            RetryReason::Shutdown => f.write_str("the server is shutting down"),
         }
     }
 }

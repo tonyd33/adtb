@@ -1505,8 +1505,8 @@ fn stopped_at_wait(
         let done = settled(&rt, &t);
         let open = !matches!(
             &done,
-            Some(Completion::Failed(Error::Rejected {
-                reason: RejectReason::Closed
+            Some(Completion::Failed(Error::Retry {
+                reason: RetryReason::Shutdown
             }))
         );
         let (setting, values) = if open {
@@ -1592,7 +1592,12 @@ fn closing_the_engine_stops_a_write_waiting_after_a_command() {
         |_, db, _| db.clone().close().unwrap(),
     );
     assert!(got.waited, "the text waits on the holder");
-    rejected(got.done, |r| matches!(r, RejectReason::Closed));
+    assert_eq!(
+        Some(Completion::Failed(Error::Retry {
+            reason: RetryReason::Shutdown
+        })),
+        got.done
+    );
 }
 
 const BUMP_FIRST: &str = "update i in items where i.id == items.key(1) set { i with n: i.n + 1 }";

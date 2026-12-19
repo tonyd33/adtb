@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Waker;
 
-use crate::exec::{self, Budget, Entry, Priority, Quota, Refusal, Requested};
+use crate::exec::{self, Budget, Declined, Entry, Priority, Quota, Requested};
 use crate::runtime::{Instant, Runtime};
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
@@ -249,8 +249,8 @@ impl<R: Runtime> Database<R> {
         self.budget
             .request(entry, self.grant, quota)
             .map_err(|r| match r {
-                Refusal::Overloaded | Refusal::ShutDown => Error::Exec(exec::Error::Overloaded),
-                Refusal::TooLarge => self.past_byte_bound(),
+                Declined::Overloaded => Error::Exec(exec::Error::Overloaded),
+                Declined::TooLarge => self.past_byte_bound(),
             })
     }
 

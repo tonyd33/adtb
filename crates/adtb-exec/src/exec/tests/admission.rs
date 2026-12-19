@@ -9,8 +9,8 @@ use adtb_testkit::Rng;
 use adtb_testkit::admission::{self, Answer, Case};
 use adtb_testkit::profile::{assert_reached, sweep};
 
-use crate::exec::memory::{Budget, Grant, Quota, Requested, Ticket};
-use crate::exec::sched::{Admission, Entry, Priority, Refusal};
+use crate::exec::memory::{Budget, Declined, Grant, Quota, Requested, Ticket};
+use crate::exec::sched::{Admission, Entry, Priority};
 use crate::runtime::Instant;
 
 const SEEDS: std::ops::Range<u64> = 0..16;
@@ -119,8 +119,8 @@ fn request(w: &mut World, (call, entry): (Drawn, Entry), at: &str) {
     match (answer, got) {
         (Answer::Runs(_), Ok(Requested::Granted(g))) => w.running.push((seq, g)),
         (Answer::Waits, Ok(Requested::Queued(t))) => w.waiting.push((seq, t)),
-        (Answer::Overloaded, Err(Refusal::Overloaded))
-        | (Answer::TooLarge, Err(Refusal::TooLarge)) => {}
+        (Answer::Overloaded, Err(Declined::Overloaded))
+        | (Answer::TooLarge, Err(Declined::TooLarge)) => {}
         (want, got) => panic!("{at}: {call:?} answered {got:?}, the rules say {want:?}"),
     }
 }

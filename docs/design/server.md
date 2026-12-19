@@ -607,7 +607,9 @@ then transaction start, and hands a refused call
 back to its caller, refusing a call larger than the byte bound as
 never admissible. It stops a queued, ready or
 waiting call on cancellation, deadline or shutdown, and never starts or
-resumes a call past its deadline. A transaction wait, including
+resumes a call past its deadline. A submit refused, or a task stopped,
+because the database closes fails with `Retry { Shutdown }`, never with
+`Closed`. A transaction wait, including
 a deferrable read's wait for a safe snapshot, can suspend its call and
 release the worker, and a call waiting with a statement limit is woken
 when the limit runs out; the synchronous facade still parks its thread.

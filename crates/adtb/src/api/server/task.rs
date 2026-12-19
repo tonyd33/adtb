@@ -113,15 +113,19 @@ impl State {
     }
 
     /// Settle the task with `c` unless it has settled, discarding unobserved batches of a
-    /// failure.
+    /// failure. A failure is settled as [`served`] answers it.
     pub(super) fn settle(&mut self, c: Completion) {
         if self.settled.is_some() {
             return;
         }
-        if matches!(c, Completion::Failed(_)) {
-            self.out.clear();
-            self.produced = true;
-        }
+        let c = match c {
+            Completion::Failed(e) => {
+                self.out.clear();
+                self.produced = true;
+                Completion::Failed(served(e))
+            }
+            c => c,
+        };
         self.settled = Some(c);
     }
 
@@ -491,16 +495,33 @@ impl<R: Runtime> RoleSession<R> {
     /// A role but the embedded owner holds `adhoc`, and its text needs what each command requires
     /// and the grants for all it reads and writes, checked at submit and again when the task leaves
     /// the queue. Refuse other text with `Denied`, recorded in the audit, and a call the admission
-    /// queue has no room for, without running it.
+    /// queue has no room for, without running it. A call refused or stopped as the database closes
+    /// fails with `Retry { Shutdown }`.
     pub fn submit_text(
         &self,
         text: &str,
         params: &[(&str, Ty, Val)],
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
-        let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-        let (admitted, call, _open) = self.admit_text(&e, text, params, &opts)?;
-        submit(&e, (admitted, Work::Text), Some(call), opts)
+        let submitted = || {
+            let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+            let (admitted, call, _open) = self.admit_text(&e, text, params, &opts)?;
+            submit(&e, (admitted, Work::Text), Some(call), opts)
+        };
+        submitted().map_err(served)
+    }
+}
+
+/// Returns `e` as a server answers it: a call the closing database refused or stopped fails
+/// with `Retry { Shutdown }`, never with `Closed`, which only the in-process API raises.
+pub(super) fn served(e: Error) -> Error {
+    match e {
+        Error::Rejected {
+            reason: RejectReason::Closed,
+        } => Error::Retry {
+            reason: RetryReason::Shutdown,
+        },
+        e => e,
     }
 }
 
@@ -605,7 +626,9 @@ fn refusal(reason: Refusal, bound: usize) -> Error {
                 bytes: saturated(bound),
             },
         }),
-        Refusal::ShutDown => Error::closed(),
+        Refusal::ShutDown => Error::Retry {
+            reason: RetryReason::Shutdown,
+        },
     }
 }
 
@@ -614,7 +637,9 @@ pub(super) fn stopped(why: Stopped) -> Error {
     match why {
         Stopped::Cancelled => Error::rejected(RejectReason::Cancelled),
         Stopped::DeadlineExceeded => Error::rejected(RejectReason::DeadlineExceeded),
-        Stopped::ShutDown => Error::closed(),
+        Stopped::ShutDown => Error::Retry {
+            reason: RetryReason::Shutdown,
+        },
     }
 }
 
@@ -798,7 +823,12 @@ mod tests {
             }
         };
         assert!(
-            matches!(&got, Completion::Failed(e) if *e == Error::closed()),
+            matches!(
+                &got,
+                Completion::Failed(Error::Retry {
+                    reason: RetryReason::Shutdown
+                })
+            ),
             "{got:?}"
         );
         let mut rows = db
@@ -827,8 +857,11 @@ mod tests {
             }),
             refusal(Refusal::TooLarge, 64)
         );
-        assert_eq!(Error::closed(), refusal(Refusal::ShutDown, 64));
-        assert_eq!(Error::closed(), stopped(Stopped::ShutDown));
+        let shutdown = Error::Retry {
+            reason: RetryReason::Shutdown,
+        };
+        assert_eq!(shutdown, refusal(Refusal::ShutDown, 64));
+        assert_eq!(shutdown, stopped(Stopped::ShutDown));
         assert_eq!(
             Error::rejected(RejectReason::DeadlineExceeded),
             stopped(Stopped::DeadlineExceeded)

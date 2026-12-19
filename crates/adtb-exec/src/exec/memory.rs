@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
-use super::sched::{Admission, Entry, Priority, Refusal};
+use super::sched::{Admission, Entry, Priority};
 use super::{Error, Exceeded};
 use crate::runtime::Instant;
 
@@ -63,6 +63,15 @@ impl Quota {
             workers: workers.map(|w| w.max(1)),
         }
     }
+}
+
+/// Why [`Budget::request`] refused a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The queue would pass its bounds. The same call may be granted later.
+    Overloaded,
+    /// The call's bytes alone pass the queue's byte bound, or its grant the budget.
+    TooLarge,
 }
 
 /// How a request for a grant ended.
@@ -170,9 +179,9 @@ impl Budget {
         entry: &Entry,
         bytes: usize,
         quota: Option<Quota>,
-    ) -> Result<Requested, Refusal> {
+    ) -> Result<Requested, Declined> {
         if entry.bytes > self.bound.bytes || bytes > self.limit {
-            return Err(Refusal::TooLarge);
+            return Err(Declined::TooLarge);
         }
         let grant = quota.and_then(|q| q.bytes).map_or(bytes, |b| bytes.min(b));
         let mut woken = Vec::new();
@@ -197,7 +206,7 @@ impl Budget {
         if full && !heads.iter().any(|(o, _)| *o == order) {
             q.waiting.remove(&order);
             q.held -= entry.bytes;
-            return Err(Refusal::Overloaded);
+            return Err(Declined::Overloaded);
         }
         self.admit_all(&mut q, heads, &mut woken);
         let requested = match q.admitted.remove(&order.3) {
@@ -858,8 +867,8 @@ mod tests {
     use std::sync::Arc;
     use std::task::Waker;
 
-    use super::{Budget, Requested, Ticket};
-    use crate::exec::sched::{Admission, Entry, Priority, Refusal};
+    use super::{Budget, Declined, Requested, Ticket};
+    use crate::exec::sched::{Admission, Entry, Priority};
     use crate::runtime::Instant;
 
     fn entry(priority: Priority, start: u64, bytes: usize) -> Entry {
@@ -900,12 +909,12 @@ mod tests {
         let early = queued(&b, &entry(Priority::AdHoc, 1, 10));
         let high = queued(&b, &entry(Priority::Regular, 9, 10));
         assert_eq!(
-            Refusal::Overloaded,
+            Declined::Overloaded,
             b.request(&entry(Priority::Regular, 0, 0), 10, None)
                 .unwrap_err()
         );
         assert_eq!(
-            Refusal::TooLarge,
+            Declined::TooLarge,
             b.request(&entry(Priority::Regular, 0, 31), 10, None)
                 .unwrap_err()
         );

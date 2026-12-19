@@ -758,8 +758,8 @@ fn closing_the_database_stops_its_tasks() {
             }
         };
         assert_eq!(
-            Completion::Failed(Error::Rejected {
-                reason: RejectReason::Closed
+            Completion::Failed(Error::Retry {
+                reason: RetryReason::Shutdown
             }),
             done
         );
@@ -1311,8 +1311,8 @@ fn an_observer_closing_from_a_close_on_a_worker_returns() {
             assert!(
                 matches!(
                     done,
-                    Observation::Done(Completion::Failed(Error::Rejected {
-                        reason: RejectReason::Closed
+                    Observation::Done(Completion::Failed(Error::Retry {
+                        reason: RetryReason::Shutdown
                     }))
                 ),
                 "{done:?}"

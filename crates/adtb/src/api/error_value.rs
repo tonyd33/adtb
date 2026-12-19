@@ -83,6 +83,7 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::ORIGIN_AD_HOC, &["text"]),
     ctor_fields(k::OUTCOME_FAILED, &["error"]),
     ctor_fields(k::RETRY_FENCED, &[]),
+    ctor_fields(k::RETRY_SHUTDOWN, &[]),
     ctor_fields(k::REJECT_CANCELLED, &[]),
     ctor_fields(k::REJECT_TERMINATED, &[]),
     ctor_fields(k::REJECT_DEADLINE_EXCEEDED, &[]),
@@ -327,6 +328,7 @@ impl RetryReason {
             RetryReason::ReplayConflict { waited } => {
                 ctor!(k::RETRY_REPLAY_CONFLICT, "waited": Dur(*waited))
             }
+            RetryReason::Shutdown => ctor!(k::RETRY_SHUTDOWN),
         }
     }
 }

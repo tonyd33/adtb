@@ -94,6 +94,7 @@ pub const TYPES: &[FixedType] = &[
             ("FileChanged", 63),
             ("Fenced", 64),
             ("ReplayConflict", 341),
+            ("Shutdown", 481),
         ],
     ),
     (
@@ -1193,6 +1194,7 @@ pub mod engine_ctor {
             RETRY_FILE_CHANGED "FileChanged",
             RETRY_FENCED "Fenced",
             RETRY_REPLAY_CONFLICT "ReplayConflict",
+            RETRY_SHUTDOWN "Shutdown",
         }
         "prelude" "RejectReason" {
             REJECT_VIOLATED "Violated",

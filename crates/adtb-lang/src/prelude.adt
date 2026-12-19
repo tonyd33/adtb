@@ -35,6 +35,7 @@ type RetryReason = Serialization      { txn: TxnId, on: Text }
                  | FileChanged        { path: Text }
                  | Fenced
                  | ReplayConflict     { waited: Duration }
+                 | Shutdown
 
 type RejectReason = Violated             { constraint: Text, report: Report, redacted: I64 }
                   | KeyViolation         { relation: Text, key: Text }

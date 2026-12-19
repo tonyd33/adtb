@@ -72,6 +72,7 @@ fn retry_cases() -> Vec<(Error, &'static str)> {
             retry(R::ReplayConflict { waited: ms(5) }),
             "Retry { reason: ReplayConflict { waited: 5ms } }",
         ),
+        (retry(R::Shutdown), "Retry { reason: Shutdown }"),
     ]
 }
 
@@ -403,7 +404,7 @@ fn fatal_cases() -> Vec<(Error, &'static str)> {
     ]
 }
 
-const SLOTS: usize = 62;
+const SLOTS: usize = 63;
 
 fn slot(e: &Error) -> usize {
     use RejectReason as R;
@@ -416,6 +417,7 @@ fn slot(e: &Error) -> usize {
             RetryReason::FileChanged { .. } => 4,
             RetryReason::Fenced => 5,
             RetryReason::ReplayConflict { .. } => 6,
+            RetryReason::Shutdown => 62,
         },
         Error::Rejected { reason } => match reason {
             R::Violated { .. } => 7,
@@ -701,7 +703,7 @@ fn preludes() -> [Schema; 2] {
 fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_its_fields() {
     let [shipped, reversed] = preludes();
     let ids = ids();
-    assert_eq!(72, ids.len());
+    assert_eq!(73, ids.len());
     let mut fields_moved = 0;
     for id in ids {
         let (def, at) = position(&shipped, id);

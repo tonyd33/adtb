@@ -44,7 +44,7 @@ pub use layout::{
     type_nodes,
 };
 pub use memory::{
-    Arena, Budget, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
+    Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
 };
 pub use meter::{Meters, Tallies, Tally};
 pub use prim::{print, zoned_offset};
