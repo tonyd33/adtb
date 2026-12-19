@@ -583,8 +583,7 @@ impl Model {
             let used = used_files(schema, refs, file);
             let gone = removed.iter().find_map(|&i| {
                 let k = self.decl_at(i)?;
-                used.contains(&FileId::from_raw(u32::try_from(k).ok()?))
-                    .then(|| self.shown_decl(k))
+                used.contains(&FileId::at(k)).then(|| self.shown_decl(k))
             });
             return Err(unchecked(gone.unwrap_or_else(|| self.shown_decl(j))));
         };
