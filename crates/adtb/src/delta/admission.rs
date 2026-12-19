@@ -15,24 +15,24 @@ use super::Broken;
 /// when the schema admits every one.
 ///
 /// Errors:
-/// - [`Unadmitted::Broken`] with the guarantee of the checker that planning a check breaks.
-/// - [`Unadmitted::Exec`] with the constraint and the executor's failure to compile one of its
+/// - [`AdmissionError::Broken`] with the guarantee of the checker that planning a check breaks.
+/// - [`AdmissionError::Exec`] with the constraint and the executor's failure to compile one of its
 ///   queries for another reason than a form it does not run.
-/// - [`Unadmitted::Spent`] when building the incremental checks spends past the allowance of the
+/// - [`AdmissionError::Spent`] when building the incremental checks spends past the allowance of the
 ///   text this thread compiles.
 pub(crate) fn refusals(
     schema: &Committed,
     normal: &NormalProgram,
     catalog: &Catalog,
-) -> Result<Vec<(String, String)>, Unadmitted> {
+) -> Result<Vec<(String, String)>, AdmissionError> {
     let mut terms = normal.terms().clone();
     let checks = match super::compile(schema, normal, &mut terms, catalog) {
         Ok(checks) => checks,
         Err(super::Unadmitted::Refused(why)) => {
             return Ok(why.into_iter().map(|r| (r.constraint, r.detail)).collect());
         }
-        Err(super::Unadmitted::Internal(b)) => return Err(Unadmitted::Broken(b)),
-        Err(super::Unadmitted::Spent(s)) => return Err(Unadmitted::Spent(s)),
+        Err(super::Unadmitted::Internal(b)) => return Err(AdmissionError::Broken(b)),
+        Err(super::Unadmitted::Spent(s)) => return Err(AdmissionError::Spent(s)),
     };
     let mut out = Vec::new();
     for c in &checks {
@@ -43,7 +43,7 @@ pub(crate) fn refusals(
     }
     let roots: Vec<(Tm, Vec<Var>)> = checks.iter().map(|c| (c.whole(), Vec::new())).collect();
     let terms = adtb_lang::kernel::ValidTerms::new(schema, terms, &roots)
-        .map_err(|e| Unadmitted::Broken(Broken::IllTyped(e)))?;
+        .map_err(|e| AdmissionError::Broken(Broken::IllTyped(e)))?;
     for c in &checks {
         let options = plan::Options::default();
         let planned = plan::plan(
@@ -57,7 +57,7 @@ pub(crate) fn refusals(
         );
         let whole = match planned.map_err(plan::Error::broken) {
             Ok(whole) => whole,
-            Err(Ok(b)) => return Err(Unadmitted::Broken(Broken::WholePlan(b))),
+            Err(Ok(b)) => return Err(AdmissionError::Broken(Broken::WholePlan(b))),
             Err(Err(e)) => {
                 out.push((c.name.clone(), e.to_string()));
                 continue;
@@ -72,7 +72,7 @@ pub(crate) fn refusals(
 
 /// Why the admission of a schema's constraints did not finish.
 #[derive(Debug)]
-pub(crate) enum Unadmitted {
+pub(crate) enum AdmissionError {
     Broken(Broken),
     /// Compiling a query of this constraint fails in this class.
     Exec(String, exec::Error),
@@ -85,10 +85,10 @@ pub(crate) enum Unadmitted {
 fn uncompiled<T>(
     constraint: &str,
     compiled: Result<T, exec::Error>,
-) -> Result<Option<String>, Unadmitted> {
+) -> Result<Option<String>, AdmissionError> {
     match compiled {
         Ok(_) => Ok(None),
         Err(exec::Error::Unsupported(why)) => Ok(Some(why)),
-        Err(e) => Err(Unadmitted::Exec(constraint.to_owned(), e)),
+        Err(e) => Err(AdmissionError::Exec(constraint.to_owned(), e)),
     }
 }

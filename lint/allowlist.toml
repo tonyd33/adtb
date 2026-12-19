@@ -168,8 +168,6 @@
 
 [module_facades]
 "crates/adtb/src/api/mod.rs" = 1
-"crates/adtb/src/delta/mod.rs" = 1
-"crates/adtb/src/write/mod.rs" = 1
 
 [new_text]
 "crates/adtb/src/api/mod.rs" = 1

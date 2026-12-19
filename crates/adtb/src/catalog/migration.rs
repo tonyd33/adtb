@@ -15,7 +15,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use super::saturated;
 use crate::btree::Index;
-use crate::delta::{self, admission::Unadmitted};
+use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
@@ -238,10 +238,10 @@ impl Catalog {
             index_keys(schema, Some(&normal), spec, &self.hosts)?;
         }
         let catalog = planned(schema, specs.values(), &heaps);
-        let why = delta::admission::refusals(schema, &normal, &catalog).map_err(|e| match e {
-            Unadmitted::Broken(b) => Error::from(Broken::Admission(b)),
-            Unadmitted::Spent(s) => Error::Refused(vec![s.to_string()]),
-            Unadmitted::Exec(c, e) => classify(&format!("constraint {c}"), e, |b| {
+        let why = delta::refusals(schema, &normal, &catalog).map_err(|e| match e {
+            AdmissionError::Broken(b) => Error::from(Broken::Admission(b)),
+            AdmissionError::Spent(s) => Error::Refused(vec![s.to_string()]),
+            AdmissionError::Exec(c, e) => classify(&format!("constraint {c}"), e, |b| {
                 Broken::Admission(delta::Broken::Compile(b))
             }),
         })?;

@@ -28,7 +28,7 @@ mod quarantine;
 mod query_stats;
 mod query_windows;
 mod reindex;
-pub(crate) mod restore;
+mod restore;
 mod rot;
 mod schema;
 mod session;

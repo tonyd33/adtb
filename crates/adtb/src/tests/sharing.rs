@@ -17,7 +17,7 @@ use adtb_lang::span::FileId;
 use adtb_testkit::profile::every_case;
 
 use super::spend::ALLOCATIONS_PER_SPEND;
-use crate::delta::admission::{Unadmitted, refusals};
+use crate::delta::{AdmissionError, refusals};
 use crate::plan::{self, fixture};
 
 const RAWS: &str = "type Raw = { id: Key raws, n: I64 }
@@ -233,7 +233,7 @@ fn constraint(text: &str) -> Option<String> {
     match refusals(compiled.committed(), &normal, &catalog) {
         Ok(why) if why.is_empty() => None,
         Ok(why) => panic!("the witness is not admitted: {why:?}"),
-        Err(Unadmitted::Spent(s)) => Some(s.to_string()),
+        Err(AdmissionError::Spent(s)) => Some(s.to_string()),
         Err(e) => panic!("the witness breaks the checker: {e:?}"),
     }
 }

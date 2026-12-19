@@ -14,7 +14,7 @@ use crate::exec::{self, Describe};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
 use crate::plan::{Node, Unnamed};
 
-pub(crate) mod admission;
+mod admission;
 mod arms;
 mod broken;
 mod polarity;
@@ -22,6 +22,7 @@ mod reads;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use admission::{AdmissionError, refusals};
 pub(crate) use broken::Broken;
 
 /// The rows of a constructor set that a delta query reads from the change set.
