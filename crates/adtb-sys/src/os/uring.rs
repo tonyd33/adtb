@@ -17,6 +17,7 @@ use super::files::{self, Files, Outcome};
 use super::host_thread;
 use super::pool::Pool;
 use super::queue::Waiter;
+use super::uring_net::{self, NetRing};
 use crate::runtime::{AlignedBuf, Done, IoError, Op};
 
 /// Why the host refused an io_uring backend.
@@ -53,9 +54,11 @@ const NEEDED: [(u8, &str); 8] = [
 
 /// File operations submitted to one io_uring, completed by one reaping thread.
 ///
-/// `List`, which io_uring has no operation for, runs on a one-thread pool.
+/// `List`, which io_uring has no operation for, runs on a one-thread pool, as does `UserName`.
+/// Socket ops go to a second ring, whose completions the same thread reaps.
 pub(crate) struct Uring {
     ring: IoUring,
+    net: NetRing,
     events: OwnedFd,
     state: Mutex<State>,
     files: Arc<Files>,
@@ -324,18 +327,24 @@ impl Uring {
         ring.submitter()
             .register_probe(&mut probe)
             .map_err(Unavailable::Refused)?;
-        if let Some((_, name)) = NEEDED.iter().find(|(op, _)| !probe.is_supported(*op)) {
+        if let Some((_, name)) = NEEDED
+            .iter()
+            .chain(&uring_net::NEEDED)
+            .find(|(op, _)| !probe.is_supported(*op))
+        {
             return Err(Unavailable::Missing(name));
         }
         let events = eventfd().map_err(Unavailable::Refused)?;
         ring.submitter()
             .register_eventfd(events.as_raw_fd())
             .map_err(Unavailable::Refused)?;
+        let net = NetRing::start(entries, events.as_raw_fd())?;
         let uring = Arc::new(Uring {
             ring,
+            net,
             events,
             state: Mutex::default(),
-            pool: Pool::start(Arc::clone(&files), 1, true),
+            pool: Pool::start(Arc::clone(&files), 1, false),
             files,
             reaper: Mutex::default(),
         });
@@ -347,7 +356,7 @@ impl Uring {
 
     #[cfg(test)]
     pub(crate) fn sockets(&self) -> &super::sockets::Sockets {
-        self.pool.sockets()
+        self.net.sockets()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -358,17 +367,19 @@ impl Uring {
     ///
     /// Panic on a `Timer`, which no file operation completes.
     pub(crate) fn push(&self, op: Op, waiter: Waiter) {
-        if op.kind().is_net()
-            || matches!(
-                op,
-                Op::List { .. }
-                    | Op::CreateNew { .. }
-                    | Op::RemoveDir { .. }
-                    | Op::Rename { .. }
-                    | Op::OpenRoot { .. }
-                    | Op::Beneath { .. }
-            )
-        {
+        if op.kind().is_net() && !matches!(op, Op::UserName { .. }) {
+            return self.net.push(op, waiter);
+        }
+        if matches!(
+            op,
+            Op::List { .. }
+                | Op::CreateNew { .. }
+                | Op::RemoveDir { .. }
+                | Op::Rename { .. }
+                | Op::OpenRoot { .. }
+                | Op::Beneath { .. }
+                | Op::UserName { .. }
+        ) {
             return self.pool.push(op, waiter);
         }
         let (op, after) = match self.files.admit(op) {
@@ -475,6 +486,13 @@ impl Uring {
     ///
     /// Precondition: the caller is not the reaping thread or the pool's.
     pub(crate) fn stop(&self) {
+        if !self.net.is_idle() {
+            assert!(
+                std::thread::panicking(),
+                "a runtime is dropped with a socket op in flight"
+            );
+            self.net.cancel_all();
+        }
         self.lock().stop = true;
         self.pool.stop();
         self.signal();
@@ -537,8 +555,9 @@ impl Uring {
                     res,
                 );
             }
+            self.net.reap();
             let st = self.lock();
-            if st.stop && st.in_ring == 0 && st.waiting.is_empty() {
+            if st.stop && st.in_ring == 0 && st.waiting.is_empty() && self.net.is_idle() {
                 return;
             }
         }

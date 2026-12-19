@@ -36,6 +36,10 @@ impl Sock {
     pub(crate) fn fd(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
+
+    pub(crate) fn is_tcp(&self) -> bool {
+        self.tcp
+    }
 }
 
 /// Which readiness a waiting socket op waits for.
@@ -447,19 +451,28 @@ impl Sockets {
         }
     }
 
+    /// Returns a new socket to connect to `addr` and the address in the kernel's form.
+    pub(crate) fn connecting(&self, addr: &Addr) -> Result<(Arc<Sock>, RawAddr), IoError> {
+        let raw = RawAddr::of(addr).ok_or(IoError::Failed)?;
+        let sock = self.socket(raw.family).map_err(connect_error)?;
+        Ok((sock, raw))
+    }
+
+    /// Returns the `Connected` of `sock`, whose connect succeeded, opening it.
+    pub(crate) fn connected(&self, sock: Arc<Sock>) -> Done {
+        Done::Connected {
+            socket: self.insert(sock),
+        }
+    }
+
     fn connect(&self, addr: &Addr) -> Attempt {
-        let Some(raw) = RawAddr::of(addr) else {
-            return failed(IoError::Failed);
-        };
-        let sock = match self.socket(raw.family) {
-            Ok(sock) => sock,
-            Err(e) => return failed(connect_error(e)),
+        let (sock, raw) = match self.connecting(addr) {
+            Ok(opened) => opened,
+            Err(e) => return failed(e),
         };
         // SAFETY: `raw` is a valid address of the length passed.
         match cvt(unsafe { libc::connect(sock.fd(), raw.ptr(), raw.len()) }) {
-            Ok(_) => ok(Done::Connected {
-                socket: self.insert(sock),
-            }),
+            Ok(_) => ok(self.connected(sock)),
             Err(libc::EINPROGRESS) => Attempt::Wait(Job::Connect(sock)),
             Err(e) => failed(connect_error(e)),
         }
@@ -471,9 +484,7 @@ impl Sockets {
             Job::Accept(sock) => self.accept(sock),
             Job::Connect(sock) => {
                 match get::<libc::c_int>(sock.fd(), libc::SOL_SOCKET, libc::SO_ERROR) {
-                    Ok(0) => ok(Done::Connected {
-                        socket: self.insert(sock),
-                    }),
+                    Ok(0) => ok(self.connected(sock)),
                     Ok(e) | Err(e) => failed(connect_error(e)),
                 }
             }

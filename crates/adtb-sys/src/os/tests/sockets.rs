@@ -633,3 +633,74 @@ fn no_socket_reaches_a_spawned_process() {
         }
     }
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri runs no sockets")]
+fn a_socket_op_waiting_on_its_peer_holds_no_backend_thread() {
+    let uring = backends()
+        .into_iter()
+        .filter(|b| matches!(b, Backend::Uring { .. }));
+    for backend in [Backend::Pool { threads: 1 }].into_iter().chain(uring) {
+        let dir = Dir::new();
+        let mut q = Q::new(backend, &dir);
+        let (listener, addr) = q.listen(loopback());
+        let (client, server, _) = q.pair(listener, &addr);
+        let recvs: Vec<Ticket> = [client, server]
+            .into_iter()
+            .map(|socket| {
+                q.submit(Op::Recv {
+                    socket,
+                    buf: AlignedBuf::zeroed(16),
+                })
+            })
+            .collect();
+        let accept = q.submit(Op::Accept { socket: listener });
+        let dir_op = Op::CreateDir {
+            dir: "d".to_owned(),
+        };
+        assert_eq!(Ok(Done::Created), q.run(dir_op), "{backend:?}");
+        let listed = q.run(Op::List { dir: String::new() });
+        assert_eq!(
+            Ok(Done::Listed(vec!["d".to_owned()])),
+            listed,
+            "{backend:?}"
+        );
+        let removed = q.run(Op::RemoveDir {
+            path: "d".to_owned(),
+        });
+        assert_eq!(Ok(Done::Removed), removed, "{backend:?}");
+        assert_eq!(
+            Ok(Done::UserName("root".to_owned())),
+            q.run(Op::UserName { uid: 0 })
+        );
+        assert_eq!(
+            Err(IoError::Canceled),
+            cancel(&mut q, accept, "accept"),
+            "{backend:?}"
+        );
+        assert_eq!(
+            Ok(Done::Shut),
+            q.run(Op::Shutdown {
+                socket: client,
+                how: Shut::Both
+            })
+        );
+        assert_eq!(
+            Ok(Done::Shut),
+            q.run(Op::Shutdown {
+                socket: server,
+                how: Shut::Both
+            })
+        );
+        for t in recvs {
+            let r = q.wait(t).result;
+            assert!(
+                matches!(r, Ok(Done::Received(0)) | Err(IoError::Reset)),
+                "{backend:?}: {r:?}"
+            );
+        }
+        for s in [client, server, listener] {
+            q.close(s);
+        }
+    }
+}

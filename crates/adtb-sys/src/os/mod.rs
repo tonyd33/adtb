@@ -9,6 +9,7 @@ mod ready;
 mod sockets;
 mod timer;
 mod uring;
+mod uring_net;
 
 #[cfg(test)]
 mod tests;

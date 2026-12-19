@@ -333,10 +333,9 @@ Rulings: project/arch/runtime/own-loop, buffer/io-path/direct, buffer/async/urin
 The server's transports and the clients that tests drive reach sockets
 through ops of this interface, submitted on a queue as file ops are,
 and the simulator runs them over the network of §5.1. No thread of the
-engine or the server blocks in a socket system call. The pool runs
-them as this subsection states; `Uring` runs them on its one-thread
-pool's readiness thread until its own socket ring is built, and the
-simulator refuses them until its network is (§7.8).
+engine or the server blocks in a socket system call. Both backends
+run them as this subsection states; the simulator refuses them until
+its network is built (§7.8).
 
 A socket is named by an id of its own kind: no file op takes it, and
 no socket op takes a `FileId`. An address is a Unix stream socket path,
@@ -415,12 +414,16 @@ Socket ops add the errors `Reset`, `Refused` and `Canceled` to
 | `Failed` | any other failure |
 
 Under `Uring`, `Accept`, `Connect`, `Recv`, `Send`, `Shutdown` and
-`Cancel` are io_uring operations completed on the reaping thread, which
-reads an accepted Unix socket's credentials before it completes the
-`Accept`; `Listen` and `CloseSocket` complete on the submitting thread, as a
-file's `Close` does. `try_new` refuses `Uring` with `Unavailable` when
-the host lacks one of these operations, so `on_host` falls back to
-`Pool`. Under `Pool`, sockets are non-blocking: a pool thread makes an
+`Cancel` are operations of a second ring of the same entries, whose
+completions the one reaping thread takes and which keeps every
+completion the kernel posts, so the socket ops waiting on their peers
+hold no entry of the file ring. The reaping thread reads an accepted
+Unix socket's credentials before it completes the `Accept`; `Listen`
+and `CloseSocket` complete on the submitting thread, as a file's
+`Close` does, and `UserName` runs on the one-thread pool. `try_new`
+refuses `Uring` with `Unavailable` when the host lacks one of these
+operations or a completion queue that drops nothing, so `on_host`
+falls back to `Pool`. Under `Pool`, sockets are non-blocking: a pool thread makes an
 op's system call, and when it would block, hands the op to the backend's
 one readiness thread, which returns it to the pool once the socket is
 ready. `Cancel` withdraws an op waiting for readiness or for a pool
