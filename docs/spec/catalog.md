@@ -1028,11 +1028,13 @@ for every kind of constraint and every result type alike, `()` and an
 anonymous sum included ([wire.md](wire.md#72-resulttype)). It is
 encoded at the version the call is pinned to: a registered call's
 bundle version, and the current version for ad hoc text. A violating
-row whose constructor that version lacks is left out and counted in
-`redacted`.
+row that has no value at that version, because that version lacks its
+constructor or a field's value has no representation in that
+version's type of the field, is left out and counted in `redacted`.
 The rows of a unique or a reference are the rows of the relation variable that violate it, of
 its row type, and the rows of a domain are the values of the newtype that fail it; an anonymous
-record's fields are in name order, as its descriptor lists them.
+record's fields and an anonymous sum's constructors are in the order the constraint's text writes
+them, as its descriptor lists them ([wire.md](wire.md#43-records-and-sums)).
 It holds the violation rows the caller may read; the others are left
 out and counted in `redacted` ([security.md](security.md#6-leaks)).
 For a registered call the bundle owner's grants decide, and for an ad

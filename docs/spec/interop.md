@@ -39,10 +39,12 @@ those of [syntax.md](syntax.md#25-literals):
 - A constructor value prints its constructor name, then, if it has
   fields, `{ f: v, ... }` with every field, header fields first, each
   in declaration order. A record of an anonymous record type prints
-  only the braces. A nullary constructor prints its name.
+  only the braces, its fields in the order its type writes them. A
+  nullary constructor prints its name.
 - The unit value prints as `()`.
 - A key prints as the call that builds it ([model.md](model.md)):
-  `users.key(3)`, or `r.key(f: v, g: w)` for a composite key. In the
+  `users.key(3)`, or `r.key(f: v, g: w)` for a composite key, its
+  fields in the order the relation's `key` clause writes them. In the
   flat formats of §2 a key is written as its key value.
 - A `Decimal` prints exactly as many fractional digits as its type's
   scale. A float prints the shortest decimal that reads back to the

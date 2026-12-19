@@ -415,8 +415,12 @@ the signature writes them, counting from 1, and its payload is its
 fields in the order written. The signature of an imported function is
 its declaration. In an ad hoc statement, which has no signature, the
 constructors of an anonymous result sum are numbered by their first
-appearance in the statement text, counting from 1. Numbering does not
-change type equality
+appearance in the statement text, counting from 1. The report of a
+`Violated` error (§11.2) takes the fields of each anonymous record and
+the constructors of each anonymous sum of the constraint's result in
+the order the constraint's text writes them, its constructors numbered
+by first appearance in that text, counting from 1. Neither field
+order nor numbering changes type equality
 ([queries.md §4.3](queries.md#43-result-sums)).
 
 With constructor ids Identity 1040, EmailPass 1041 and Google 1042,
@@ -920,6 +924,19 @@ with an empty name, each constructor listed with its tag as §4.3
 numbers it. A sum descriptor that lists one constructor describes
 values that carry no tag (§4.3).
 
+A ResultType message body is the descriptor of the item's element
+type followed by one byte, the ordered flag: 1 when the item's query
+orders its result by `order by`, so that its rows arrive in that order
+(§5.3), and 0 when the result is a set. Any other value of the byte is
+malformed. The report of a `Violated` error (§11.2) is a ResultType
+body whose ordered flag is 0.
+
+A decoder refuses as malformed a descriptor that nests more than 256
+levels deep, the outermost type at level 1 and the type of each field
+of a record or constructor, the element type of a `Set`, the value
+type of a key and the type a newtype wraps one level below the type
+holding it. Values nest no deeper than their types.
+
 Values that follow are encoded exactly as §4 would encode a value of
 the described type.
 
@@ -1217,8 +1234,10 @@ its bundle owner's rights, ad hoc text with its role's own grants
 ([security.md](security.md#61-constraint-violations)).
 The report is encoded at the version the call is pinned to: a
 registered call's bound version, and for ad hoc text the version its
-results are encoded at (§7.1). A violating row whose constructor that
-version lacks is not sent and is counted among the rows redacted.
+results are encoded at (§7.1). A violating row that has no value at
+that version, because that version lacks its constructor or a field's
+value has no representation in that version's type of the field, is
+not sent and is counted among the rows redacted.
 
 A call that the server refuses as it shuts down, or that is running
 or waiting when it shuts down, is answered with `Retry { reason:
