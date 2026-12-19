@@ -36,6 +36,12 @@ impl Judged {
     }
 }
 
+/// A role session asking for ad hoc text, and the caller it asks as.
+struct Asking<'a, R: Runtime> {
+    session: &'a RoleSession<R>,
+    caller: &'a Val,
+}
+
 impl<R: Runtime> RoleSession<R> {
     /// Admit ad hoc `text` of the session, each free name typed and bound by `params`, to run as
     /// a task under `opts`. Returns the admitted program, its call and the engine held open.
@@ -59,7 +65,13 @@ impl<R: Runtime> RoleSession<R> {
         let entered = e.call()?;
         let e = &entered;
         let mut issuer = match &parsed {
-            Ok(parsed) => authority.admit_items(self, e, parsed.items(), &names, &caller, &hash)?,
+            Ok(parsed) => {
+                let asking = Asking {
+                    session: self,
+                    caller: &caller,
+                };
+                authority.admit_items(asking, e, parsed.items(), &names, &hash)?
+            }
             Err(_) => None,
         };
         let held = (self.name != OWNER_ROLE)
@@ -148,8 +160,11 @@ impl<R: Runtime> RoleSession<R> {
             Err(TextError::Other(err)) => return Err(failed(&args, err)),
         };
         if let Some(issuer) = &mut issuer {
-            issuer.holds =
-                Some(authority.admit_prepared(self, e, &p, &caller, issuer, Some(&args))?);
+            let asking = Asking {
+                session: self,
+                caller: &caller,
+            };
+            issuer.holds = Some(authority.admit_prepared(asking, e, &p, issuer, Some(&args))?);
         }
         let readmission = (self.name != OWNER_ROLE).then(|| Readmission::Text {
             session: self.clone(),
@@ -305,14 +320,12 @@ impl<R: Runtime> RoleAuthority<R> {
     /// them and they hold no statement of management, with `Denied` recorded in the audit, before
     /// the checker reads them. Returns the issuer of a role but the schema owner;
     /// [`RoleAuthority::admit_prepared`] decides its queries and writes once they are checked.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn admit_items(
         &self,
-        session: &RoleSession<R>,
+        Asking { session, caller }: Asking<'_, R>,
         e: &Entered<'_, R>,
         items: &[AdhocItem],
         params: &[String],
-        caller: &Val,
         text: &[u8; 32],
     ) -> Result<Option<Issuer>, Error> {
         if session.name == OWNER_ROLE {
@@ -389,13 +402,11 @@ impl<R: Runtime> RoleAuthority<R> {
     /// `Denied` recorded in the audit, and name what it lacks only to a role that may read the
     /// schema. Refuse a text it cannot analyse, with its `Call` row recorded under `args` when
     /// given. Returns what the role holds.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn admit_prepared(
         &self,
-        session: &RoleSession<R>,
+        Asking { session, caller }: Asking<'_, R>,
         e: &Entered<'_, R>,
         p: &Prepared,
-        caller: &Val,
         issuer: &Issuer,
         args: Option<&[u8; 32]>,
     ) -> Result<Holds, Error> {
@@ -529,11 +540,15 @@ impl<R: Runtime> Readmission<R> {
             } => {
                 let authority = session.authority();
                 let caller = authority.admit_caller(session, text, assertion.as_ref())?;
-                let issuer = authority.admit_items(session, e, items, params, &caller, text)?;
+                let asking = || Asking {
+                    session,
+                    caller: &caller,
+                };
+                let issuer = authority.admit_items(asking(), e, items, params, text)?;
                 issuer
                     .map(|issuer| {
                         let p = admitted.prepared();
-                        authority.admit_prepared(session, e, p, &caller, &issuer, None)
+                        authority.admit_prepared(asking(), e, p, &issuer, None)
                     })
                     .transpose()
             }
