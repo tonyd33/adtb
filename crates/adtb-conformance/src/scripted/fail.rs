@@ -1,7 +1,7 @@
 //! Device ops a script fails until a `heal`.
 
 use adtb::runtime::{IoError, OpKind};
-use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
+use adtb_sim::{Action, Count, Match, Plan, SimRuntime};
 
 use super::fault::{self, Page};
 use super::session::Differs;
@@ -45,12 +45,12 @@ pub(super) fn fail(rest: &str) -> Option<Head> {
     })
 }
 
-/// A failure a `fail` step planted, with the ops it matched since.
+/// A failure a `fail` step planted, with the count of the ops it failed since.
 struct Planted {
     step: Step,
     ops: Match,
     error: IoError,
-    log: OpLog,
+    taken: Count,
 }
 
 /// The failures planted and not yet healed.
@@ -63,19 +63,20 @@ impl Failing {
     /// Plan each failure on `rt`, the runtime of a process starting.
     pub(super) fn start(&self, rt: &SimRuntime) {
         for p in &self.planted {
-            rt.extend(Plan::new().rule(p.ops.clone(), Action::Fail(p.error)));
+            let fail = Action::Fail(p.error);
+            rt.extend(Plan::new().rule_counted(p.ops.clone(), fail, &p.taken));
         }
     }
 
     /// Fail each op `ops` matches with `error` from now on, in this process and each later one.
     pub(super) fn plant(&mut self, rt: &SimRuntime, step: &Step, ops: Match, error: IoError) {
-        let log = rt.logged(ops.clone());
-        rt.extend(Plan::new().rule(ops.clone(), Action::Fail(error)));
+        let taken = Count::default();
+        rt.extend(Plan::new().rule_counted(ops.clone(), Action::Fail(error), &taken));
         self.planted.push(Planted {
             step: step.clone(),
             ops,
             error,
-            log,
+            taken,
         });
     }
 
@@ -84,12 +85,7 @@ impl Failing {
     pub(super) fn heal(&mut self) -> Vec<Differs> {
         std::mem::take(&mut self.planted)
             .into_iter()
-            .filter(|p| {
-                !p.log
-                    .entries()
-                    .iter()
-                    .any(|e| e.planned() == Some(Planned::Fail(p.error)))
-            })
+            .filter(|p| p.taken.get() == 0)
             .map(|p| Differs::at(&p.step, "no op meets the failure"))
             .collect()
     }

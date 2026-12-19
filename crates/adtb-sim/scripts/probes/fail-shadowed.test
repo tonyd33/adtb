@@ -1,0 +1,12 @@
+use stocked
+option query_memory_bytes 131072
+option morsel_rows 16
+
+fail write spill/*
+
+fail write spill/*
+
+migrate refused Io { kind: "Other", detail: "the spill file failed: the device refused the operation" }
+  module app
+  add index (name) in stock
+  add constraint shared = from a in stock, b in stock where a.name == b.name and key a != key b select a

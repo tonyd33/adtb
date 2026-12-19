@@ -304,6 +304,7 @@ struct Rule {
     action: Action,
     once: bool,
     lasting: bool,
+    taken: Option<Count>,
 }
 
 /// Rules for every op that matches them, and actions at numbered ops.
@@ -342,6 +343,17 @@ impl Plan {
         self.add(ops, action, true)
     }
 
+    /// Returns this plan as [`Plan::rule`] makes it, adding one to `taken` at each op the rule
+    /// acts on.
+    #[must_use]
+    pub fn rule_counted(self, ops: Match, action: Action, taken: &Count) -> Plan {
+        let mut plan = self.rule(ops, action);
+        if let Some(rule) = plan.rules.last_mut() {
+            rule.taken = Some(taken.clone());
+        }
+        plan
+    }
+
     fn add(mut self, ops: Match, action: Action, once: bool) -> Plan {
         assert!(
             !(matches!(action, Action::Fail(_)) && ops.may_close()),
@@ -357,6 +369,7 @@ impl Plan {
             action,
             once,
             lasting: false,
+            taken: None,
         });
         self
     }
@@ -708,6 +721,9 @@ impl Planner {
             .iter()
             .position(|r| r.ops.matches(op, path, thread))
         {
+            if let Some(taken) = &self.rules[i].taken {
+                taken.0.fetch_add(1, Ordering::SeqCst);
+            }
             if self.rules[i].once {
                 return Some(self.rules.remove(i).action);
             }
