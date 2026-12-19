@@ -348,7 +348,7 @@ impl<R: Runtime> Engine<R> {
             };
             let e = self.enter().map_err(refused)?;
             e.replanned(&[&**c], Owed::Shape)
-                .map_err(|err| refused(e.write_error(TxnId(0), err)))?;
+                .map_err(|err| refused(e.write_error(TxnId::NONE, err)))?;
         }
         Ok(())
     }

@@ -93,7 +93,9 @@ pub(super) fn migrate<'p, R: Runtime>(
             }),
             catalog::Error::MissingFunction(name) => OpenError::HostFnMissing { name },
             catalog::Error::OtherVersion(name) => OpenError::HostFnMismatch { name },
-            catalog::Error::Exec(e) => refused(Error::of_exec(TxnId(0), e.into_error(), |_| None)),
+            catalog::Error::Exec(e) => {
+                refused(Error::of_exec(TxnId::NONE, e.into_error(), |_| None))
+            }
             e @ (catalog::Error::Page(_)
             | catalog::Error::Heap(_)
             | catalog::Error::Index(_)
@@ -183,7 +185,7 @@ impl<R: Runtime> Opened<R> {
             .refusal()
             .expect("the whole-database mark an open found holds until the engine closes");
         let schema = self.parts.compiled.committed();
-        let reason = Error::of_write(&self.db, schema, TxnId(0), refused);
+        let reason = Error::of_write(&self.db, schema, TxnId::NONE, refused);
         Err(OpenError::MigrationRefused { version, reason })
     }
 }

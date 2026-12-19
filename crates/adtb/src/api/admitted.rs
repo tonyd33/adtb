@@ -124,7 +124,7 @@ impl<R: Runtime> Entered<'_, R> {
         let prepared = self.admit_text(Ok(p))?;
         self.db
             .within_byte_bound(queued.bytes)
-            .map_err(|e| self.write_error(TxnId(0), e))?;
+            .map_err(|e| self.write_error(TxnId::NONE, e))?;
         let (query, fingerprint) = prepared.fingerprint();
         let plan = prepared.plan();
         let prepared = prepared.counting(self.db.query_tally(query, fingerprint, plan));
@@ -169,7 +169,7 @@ impl<R: Runtime> Entered<'_, R> {
         let grant: Arc<exec::Grant> = self
             .db
             .admit_entry((&entry, &admitted.ask), tx.and_then(Txn::xid), &stop)
-            .map_err(|e| self.write_error(TxnId(0), e))?;
+            .map_err(|e| self.write_error(TxnId::NONE, e))?;
         Ok(Bounds {
             grant: Some(grant),
             ..bounds

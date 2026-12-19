@@ -518,7 +518,7 @@ impl<R: Runtime> Entered<'_, R> {
             Ok(manifest) => Ok(manifest_row(p.schema(), &manifest.text())),
             Err(BackupError::Stopped) => {
                 let e = write::Error::from(stopped.unwrap_or(exec::Error::Cancelled));
-                Err(self.write_error(TxnId(0), e))
+                Err(self.write_error(TxnId::NONE, e))
             }
             Err(BackupError::Quarantined) => Err(self
                 .refusal()
@@ -548,7 +548,7 @@ impl<R: Runtime> Entered<'_, R> {
 
     fn outside(&self, path: &str) -> Error {
         let outside = format!("path `{path}` is outside export_roots");
-        self.write_error(TxnId(0), write::Error::Denied(outside))
+        self.write_error(TxnId::NONE, write::Error::Denied(outside))
     }
 
     /// Returns the root `path` of a call resolves from and the path from it: the export root it

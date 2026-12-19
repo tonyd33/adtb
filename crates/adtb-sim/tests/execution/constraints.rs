@@ -124,7 +124,7 @@ fn serial_or_violated(
     if let Some(on) = on.iter().find(|on| serialization(on) == *e) {
         let reason = format!(
             "transaction {} conflicts with a concurrent transaction on `{on}`; retry",
-            txn.0
+            txn.get()
         );
         let serialization = serialization(on);
         refused_as(got.clone(), &serialization, &reason);

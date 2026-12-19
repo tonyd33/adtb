@@ -257,7 +257,7 @@ pub(super) fn call_hashes<R: Runtime>(
     schema: Arc<adtb_lang::schema::Committed>,
 ) -> Hashes {
     Hashes::new(hash, move |e| {
-        Error::of_write(&db, &schema, TxnId(0), db.mapping().fail(e.into()))
+        Error::of_write(&db, &schema, TxnId::NONE, db.mapping().fail(e.into()))
     })
 }
 
@@ -298,7 +298,12 @@ impl<R: Runtime> Engine<R> {
     /// whole, mapping no damage. `None` while the database is not quarantined whole.
     pub(super) fn refused_whole(&self) -> Option<Error> {
         let refused = self.db.refused_whole()?;
-        Some(Error::of_write(&self.db, self.schema(), TxnId(0), refused))
+        Some(Error::of_write(
+            &self.db,
+            self.schema(),
+            TxnId::NONE,
+            refused,
+        ))
     }
 
     /// Returns the engine held open for one call, `None` when it is closed or closing.
@@ -355,7 +360,7 @@ impl<R: Runtime> Entered<'_, R> {
     /// Returns the failure of every call but `verify` and `dump` on a database quarantined whole.
     pub(super) fn refusal(&self) -> Option<Error> {
         let refused = self.db.admit_database().err()?;
-        Some(self.write_error(TxnId(0), refused))
+        Some(self.write_error(TxnId::NONE, refused))
     }
 
     /// Returns the client error of `e`, met writing catalog rows in transaction `txn`.
@@ -396,7 +401,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         Some(
             self.verified(p.schema(), rel, write::HoldWait::unbounded())
-                .map_err(|e| self.write_error(TxnId(0), e)),
+                .map_err(|e| self.write_error(TxnId::NONE, e)),
         )
     }
 

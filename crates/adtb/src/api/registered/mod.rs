@@ -1106,7 +1106,7 @@ impl<R: Runtime> Database<R> {
         let found = Registered::served(&self.engine, name);
         if found.is_none() {
             e.db.admit_database()
-                .map_err(|err| e.write_error(TxnId(0), err))?;
+                .map_err(|err| e.write_error(TxnId::NONE, err))?;
         }
         found.ok_or_else(|| {
             Error::rejected(RejectReason::UnknownBundle {
@@ -1232,14 +1232,14 @@ impl<R: Runtime> Registered<R> {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
         let served =
-            (e.served_as(checked, &entry.name)).map_err(|err| e.write_error(TxnId(0), err))?;
+            (e.served_as(checked, &entry.name)).map_err(|err| e.write_error(TxnId::NONE, err))?;
         let runs_from = &*served;
         let run = runs_from.entry(ordinal).unwrap_or(entry);
         let (p, _) = prepared(runs_from, run, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
         let at = ordinal as usize - 1;
         let runs = (e.runs_of(runs_from, at, in_txn.is_none()))
-            .map_err(|err| e.write_error(TxnId(0), err))?;
+            .map_err(|err| e.write_error(TxnId::NONE, err))?;
         let (terms, body) = match &run.served {
             Some(s) => (&s.terms, s.body),
             None => (&run.terms, run.body),

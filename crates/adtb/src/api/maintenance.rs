@@ -342,7 +342,7 @@ impl<R: Runtime> Background<R> {
                 if failures == TRUNCATION_FAILURES {
                     let names = |objects: &BTreeMap<_, _>| v.db.quarantined_names(objects);
                     let relation = |heap| v.db.relation_of(heap);
-                    let e = Error::of_unmapped(&self.schema, TxnId(0), e, (names, relation));
+                    let e = Error::of_unmapped(&self.schema, TxnId::NONE, e, (names, relation));
                     let at =
                         format!("the commit log's truncation failed {failures} looks running: {e}");
                     v.keep_truncation_findings(&self.schema, self.findings, Some(at));

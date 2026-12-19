@@ -336,7 +336,7 @@ pub(in crate::api) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error
         | C::Spill(_)
         | C::Exec(_)) => Error::of_unmapped(
             schema,
-            TxnId(0),
+            TxnId::NONE,
             e.into(),
             (|_: &BTreeMap<_, _>| String::new(), |_| None),
         ),

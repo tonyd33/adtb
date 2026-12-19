@@ -1203,7 +1203,7 @@ impl<R: Runtime> Entered<'_, R> {
             return Err(Error::storage(Failure::Unarmed(why)));
         }
         self.verified_holding(schema)
-            .map_err(|e| self.write_error(TxnId(0), e))
+            .map_err(|e| self.write_error(TxnId::NONE, e))
     }
 
     /// Run `verify` over `rel`, or the whole database. Returns the rows it wrote.

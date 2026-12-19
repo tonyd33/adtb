@@ -1368,7 +1368,7 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
             super::command::Old::Rows([t.bundle_value(old)].into()),
             [t.bundle_value(new)].into(),
         )
-        .map_err(|err| e.write_error(super::TxnId(0), err))
+        .map_err(|err| e.write_error(super::TxnId::NONE, err))
     }
 }
 

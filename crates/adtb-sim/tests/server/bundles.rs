@@ -648,7 +648,7 @@ fn admission_ended_transaction_does_not_renew() {
         };
         let reason = format!(
             "transaction {} conflicts with a concurrent transaction on `auth::users.User`; retry",
-            txn.0
+            txn.get()
         );
         adtb_testkit::refused_as(got, &failed, &reason);
         sleep(&rt, 4 * HOUR);

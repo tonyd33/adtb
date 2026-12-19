@@ -1091,7 +1091,7 @@ fn fill<R: Runtime>(
     {
         return Err(damaged(GENERATORS));
     }
-    let failed = |w| engine.write_error(super::TxnId(0), w);
+    let failed = |w| engine.write_error(super::TxnId::NONE, w);
     let restoring = engine.db.admit_restored_rows();
     for (r, c, name) in &data {
         restoring.write_distinct((*r, *c), failed, |each| {
@@ -1107,7 +1107,7 @@ fn fill<R: Runtime>(
         engine
             .db
             .resume_sequence(r, next)
-            .map_err(|w| engine.write_error(super::TxnId(0), w))?;
+            .map_err(|w| engine.write_error(super::TxnId::NONE, w))?;
     }
     Ok(dormant)
 }
@@ -1269,7 +1269,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
     fn admit_dump(&self) -> Result<(), Error> {
         let refused = self.db.admit_database().err();
         let unarmed = matches!(refused, Some(write::Error::Unarmed(_)));
-        let Some(refused) = refused.map(|e| self.write_error(super::TxnId(0), e)) else {
+        let Some(refused) = refused.map(|e| self.write_error(super::TxnId::NONE, e)) else {
             return Ok(());
         };
         let unread = |failure| {
@@ -1346,7 +1346,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
             clock: self.clock(),
             caller: None,
         };
-        let failed = |w| self.write_error(super::TxnId(0), w);
+        let failed = |w| self.write_error(super::TxnId::NONE, w);
         let tx = self.db.begin().map_err(failed)?;
         let w = tx
             .catalog_writer()

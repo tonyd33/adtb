@@ -146,7 +146,7 @@ pub(super) fn record_batch(
 
 /// Returns the client error of a batch that the executor could not fill with `e`.
 fn unbatched(e: exec::Error) -> Error {
-    Error::of_exec(TxnId(0), e, |_| None)
+    Error::of_exec(TxnId::NONE, e, |_| None)
 }
 
 /// Returns the fields of the columns of a result whose elements are of type `elem`, and how

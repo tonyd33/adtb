@@ -279,7 +279,21 @@ impl Position {
 
 /// The id of a transaction: a random positive 63-bit integer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TxnId(pub i64);
+pub struct TxnId(i64);
+
+impl TxnId {
+    /// The id an error carries for work outside every transaction, which no transaction takes.
+    pub const NONE: TxnId = TxnId(0);
+
+    /// Returns the transaction id `raw` names, whether or not a transaction took it.
+    pub const fn from_raw(raw: i64) -> TxnId {
+        TxnId(raw)
+    }
+
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
 
 /// The durability a commit acknowledgement promises.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -671,7 +685,7 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn verify_holding(&self) -> Result<DynRows, Error> {
         let e = &self.engine.call()?;
         e.verified_holding(e.schema())
-            .map_err(|w| e.write_error(TxnId(0), w))
+            .map_err(|w| e.write_error(TxnId::NONE, w))
     }
 
     /// Run `verify` as [`Database::verify_holding`] does, for the proof of a backup. Fail with the
@@ -690,7 +704,7 @@ impl<R: Runtime> Database<R> {
         let plans = e.db.checks(name).ok_or_else(|| {
             Error::invalid(format!("the schema has no constraint or check `{name}`"))
         })?;
-        plans.map_err(|w| e.write_error(TxnId(0), w))
+        plans.map_err(|w| e.write_error(TxnId::NONE, w))
     }
 
     /// Close the database once every running call has returned: write every changed page, take

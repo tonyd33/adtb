@@ -339,7 +339,7 @@ impl<R: Runtime> Call<R> {
                         }
                         t
                     }
-                    Err(err) => return Err(e.write_error(TxnId(0), err)),
+                    Err(err) => return Err(e.write_error(TxnId::NONE, err)),
                 }
             }
         };
@@ -580,7 +580,7 @@ impl<R: Runtime> Call<R> {
             let vals: Vec<Val> = r.collect::<Result<_, _>>()?;
             let mut held = self.arena();
             held.grow(vals.iter().map(Val::size).sum())
-                .map_err(|err| e.write_error(TxnId(0), err.into()))?;
+                .map_err(|err| e.write_error(TxnId::NONE, err.into()))?;
             out.push_back((layout, Source::Whole(vals.into_iter(), held)));
         }
         Ok(out)
@@ -916,7 +916,7 @@ impl<R: Runtime> Call<R> {
                 Room::Abandoned => return Ok(None),
                 Room::Stopped(err) => return Err(err),
             }
-            let id = o.tx.as_ref().map_or(TxnId(0), |(id, _)| *id);
+            let id = o.tx.as_ref().map_or(TxnId::NONE, |(id, _)| *id);
             let rows = self.take(e, id, source)?;
             if rows.is_empty() {
                 if source.finished() {

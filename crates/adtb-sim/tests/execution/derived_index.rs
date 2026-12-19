@@ -113,7 +113,7 @@ fn serialization(got: Result<(), Error>, txn: TxnId) {
     };
     let reason = format!(
         "transaction {} conflicts with a concurrent transaction on `billing::invoices.Invoice`; retry",
-        txn.0
+        txn.get()
     );
     adtb_testkit::refused_as(got, &serialization, &reason);
 }

@@ -127,7 +127,7 @@ fn main() -> Result<(), adtb::Error> {
     first.query_text("insert pets.Cat { name: \"tom\", lives: 9 }", &[], &opts)?;
     second.query_text("insert pets.Dog { name: \"rex\", good: true }", &[], &opts)?;
     first.commit(None)?;
-    let id = second.id().0.to_string();
+    let id = second.id().get().to_string();
     if let Err(e) = second.commit(None) {
         println!("{}", e.to_string().replace(&id, "N"));
         println!("{}", e.is_serialization());

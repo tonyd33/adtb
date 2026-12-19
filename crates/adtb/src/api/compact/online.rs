@@ -363,7 +363,7 @@ impl<R: Runtime> Engine<R> {
                 let read = qe.db.deployed(&qtx, &qe.deployment).map_err(Into::into);
                 qe.db.abort_returning(qtx, read)
             });
-            let there = there.map_err(|w| qe.write_error(TxnId(0), w))?;
+            let there = there.map_err(|w| qe.write_error(TxnId::NONE, w))?;
             here.map_err(|e| failed(e.into()))?.beyond(&there)
         } else {
             Vec::new()
@@ -389,7 +389,7 @@ impl<R: Runtime> Engine<R> {
             for r in generated(schema, true) {
                 qe.db
                     .resume_sequence(r, self.db.sequence_next(r))
-                    .map_err(|w| qe.write_error(TxnId(0), w))?;
+                    .map_err(|w| qe.write_error(TxnId::NONE, w))?;
             }
             self.windows.close_early()?;
             let kept = self.verifier.carried_rows(schema);
@@ -704,7 +704,7 @@ impl<R: Runtime> Engine<R> {
     /// Returns the client error of write-path failure `w` of the job, the damage recorded mapped
     /// first.
     fn job_error(&self, mapping: &write::Mapping<'_, R>, w: write::Error) -> Error {
-        Error::of_write(&self.db, self.schema(), TxnId(0), mapping.fail(w))
+        Error::of_write(&self.db, self.schema(), TxnId::NONE, mapping.fail(w))
     }
 
     pub(in crate::api) fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {

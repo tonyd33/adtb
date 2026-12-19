@@ -287,7 +287,7 @@ impl Worker {
         Worker {
             mailbox,
             thread,
-            id: TxnId(began[0]),
+            id: TxnId::from_raw(began[0]),
         }
     }
 
@@ -300,7 +300,7 @@ impl Worker {
             Ok(tx) => tx,
             Err(e) => return reply(Err(e)),
         };
-        reply(Ok(vec![tx.id().0]));
+        reply(Ok(vec![tx.id().get()]));
         loop {
             let r = match take(rt, &m.req) {
                 Req::Append(k, e) => elems.append(&mut tx, k, e).map(|()| vec![]),

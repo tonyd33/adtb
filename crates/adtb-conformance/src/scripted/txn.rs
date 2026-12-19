@@ -99,7 +99,7 @@ pub(super) fn ended<'a>(
             };
             let got = db.begin(&opts).map(|t| {
                 if let Some(id) = id {
-                    positions.insert(id.clone(), format!("TxnId({})", t.id().0));
+                    positions.insert(id.clone(), format!("TxnId({})", t.id().get()));
                 }
                 txns.insert(name.clone(), t);
             });

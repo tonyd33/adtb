@@ -317,7 +317,7 @@ fn a_serialization_failure_names_the_transaction_by_its_id() {
         let mut a = db.begin(&TxnOptions::default()).expect("begin a");
         let mut b = db.begin(&TxnOptions::default()).expect("begin b");
         assert_ne!(a.id(), b.id());
-        assert!(b.id().0 > 0, "{:?}", b.id());
+        assert!(b.id().get() > 0, "{:?}", b.id());
         a.query_text(BUMP, &body("a"), &TxnCallOptions::default())
             .expect("a writes");
         a.commit(None).expect("a commits");
@@ -331,7 +331,7 @@ fn a_serialization_failure_names_the_transaction_by_its_id() {
         };
         let reason = format!(
             "transaction {} conflicts with a concurrent transaction on `shop::notes.Note`; retry",
-            id.0
+            id.get()
         );
         adtb_testkit::refused_as(got.map(drop), &serialization, &reason);
     });
@@ -472,7 +472,7 @@ fn serialization<T: std::fmt::Debug>(got: Result<T, Error>, txn: TxnId) {
     };
     let reason = format!(
         "transaction {} conflicts with a concurrent transaction on `shop::notes.Note`; retry",
-        txn.0
+        txn.get()
     );
     adtb_testkit::refused_as(got, &serialization, &reason);
 }
@@ -567,7 +567,7 @@ fn a_write_skew_between_interactive_transactions_does_not_commit_both() {
                 };
                 let reason = format!(
                     "transaction {} conflicts with a concurrent transaction on `shop::notes.Note`; retry",
-                    txn.0
+                    txn.get()
                 );
                 adtb_testkit::refused_as(got, &serialization, &reason);
             }

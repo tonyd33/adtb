@@ -729,5 +729,5 @@ fn the_activity_relations_hold_what_generated_calls_waits_and_conflicts_did() {
 
 /// Returns `id` as a value of `TxnId` prints.
 fn txn(id: TxnId) -> String {
-    format!("TxnId({})", id.0)
+    format!("TxnId({})", id.get())
 }

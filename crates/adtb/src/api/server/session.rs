@@ -139,18 +139,18 @@ impl<R: Runtime> Entered<'_, R> {
     /// Returns the next audit sequence number, drawn outside any transaction that adds a row so
     /// that concurrent calls do not conflict over it.
     pub(super) fn audit_seq(&self) -> Result<i64, Error> {
-        let audit = Tables::new(self.schema(), TxnId(0), None).audit_relation();
+        let audit = Tables::new(self.schema(), TxnId::NONE, None).audit_relation();
         self.db
             .deployment_id(audit, 1)
-            .map_err(|error| self.write_error(TxnId(0), error))
+            .map_err(|error| self.write_error(TxnId::NONE, error))
     }
 
     /// Returns the failure of a change that must record a row of `catalog::audit`, while a mark
     /// on the database, or on a constructor or index of the audit, stops that row.
     pub(super) fn audit_unwritable(&self) -> Option<Error> {
-        let audit = Tables::new(self.schema(), TxnId(0), None).audit_relation();
+        let audit = Tables::new(self.schema(), TxnId::NONE, None).audit_relation();
         let marked = self.db.admit_relation(audit).err()?;
-        Some(self.write_error(TxnId(0), marked))
+        Some(self.write_error(TxnId::NONE, marked))
     }
 
     /// Record the call `call`, in a transaction of its own charged to the call's `grant`, unless
