@@ -18,7 +18,7 @@ use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, RwLock};
 
 use crate::catalog::saturated;
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{self, Estimates, F64, Frequent, Sketch, Val};
 use crate::mvcc::{Hold, On, Scope};
 use crate::plan::HeapId;

@@ -9,7 +9,7 @@ mod frame;
 mod host;
 mod ir;
 mod join;
-pub mod layout;
+mod layout;
 mod memory;
 mod meter;
 mod passed;
@@ -23,7 +23,7 @@ mod sketch;
 mod spill;
 mod store;
 mod stream;
-pub mod types;
+mod types;
 mod value;
 mod wide;
 
@@ -38,6 +38,11 @@ pub use draws::Draws;
 pub use host::admit;
 pub use host::{HostBody, HostError, Hosts};
 pub use ir::{Bound, Program, compile};
+pub use layout::{
+    OrderKeys, RowStep, batch_type, ctor_fields, ctor_nodes, declared_sums, definition_nodes,
+    field_type, is_record, key_type, key_value_ty, new_order_keys, row, scalar, stored_ctors,
+    type_nodes,
+};
 pub use memory::{
     Arena, Budget, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
 };
@@ -57,6 +62,7 @@ pub use store::{
 };
 pub use store::{Conv, conv, from_stored, from_stored_row, to_key, to_stored};
 pub use stream::{Produced, Production, produce};
+pub use types::{ctor_set, ctors, key_fields};
 #[cfg(any(test, feature = "testing"))]
 pub use value::F32;
 pub use value::{F64, Val};

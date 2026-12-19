@@ -36,8 +36,8 @@ use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
     Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id, ctor_index,
     ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys, indexes,
-    layout, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key,
-    row_type, rows, steps,
+    moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key, row_type,
+    rows, steps,
 };
 
 impl Catalog {
@@ -468,7 +468,7 @@ impl Catalog {
         let mut why = Vec::new();
         for (r, rid) in schema.ids().relation_ids() {
             let fields: Vec<Vec<(String, Ty)>> = (0..ctor_count(schema, r))
-                .map(|k| layout::row(schema, r, k))
+                .map(|k| exec::row(schema, r, k))
                 .collect();
             let reached = fields.iter().flatten().any(|(_, t)| schema.reaches(t, def));
             if !reached {
@@ -937,13 +937,13 @@ fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
     };
     match (repr(schema, t), v) {
         (Ty::Tag(_), _) => false,
-        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &layout::key_value_ty(schema, rel), v, id),
+        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::key_value_ty(schema, rel), v, id),
         (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),
-        (t, Value::Record(vs)) if layout::is_record(schema, &t) => {
-            within(&layout::ctors(schema, &t)[0].1, vs)
+        (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
+            within(&exec::stored_ctors(schema, &t)[0].1, vs)
         }
         (t @ (Ty::Data { .. } | Ty::Sum { .. }), Value::Sum { ctor, fields }) => {
-            layout::ctors(schema, &t)
+            exec::stored_ctors(schema, &t)
                 .get(*ctor as usize)
                 .is_some_and(|(c, fs)| *c == id || within(fs, fields))
         }
@@ -1017,7 +1017,7 @@ type Held<'a> = (RelId, &'a [(u32, Vec<Value>)]);
 /// Returns the position of each key field of relation `r` of `schema` in a stored row of its
 /// constructor `c`, in key order.
 fn key_fields(schema: &Schema, r: RelId, c: u32) -> Vec<usize> {
-    let fields = layout::row(schema, r, c);
+    let fields = exec::row(schema, r, c);
     key_names(schema, r)
         .iter()
         .map(|k| {

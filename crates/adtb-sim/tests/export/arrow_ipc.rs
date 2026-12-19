@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use adtb::batch::ipc::{
-    self, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind,
+use adtb::batch::{
+    Batch, BatchBuilder, Budget, Datum, FileCtor, FileField, FileSchema, FileType, IpcError,
+    SumKind, read_ipc, write_ipc,
 };
-use adtb::batch::{Batch, BatchBuilder, Datum};
 use adtb::key::{CtorId, F32, F64, Scalar, Value};
 use adtb_testkit::Rng;
 use adtb_testkit::profile::{every_case, sweep};
@@ -518,7 +518,7 @@ fn engine_stream(file: &FileSchema, rows: &[Vec<Datum>]) -> Vec<u8> {
         b.push_datums(r).expect("a test row fits a batch");
     }
     let mut bytes = Vec::new();
-    ipc::write(file, [&b.finish()], &mut bytes).unwrap();
+    write_ipc(file, [&b.finish()], &mut bytes).unwrap();
     bytes
 }
 
@@ -535,7 +535,7 @@ fn arrow_stream(schema: Schema, cols: Vec<ArrayRef>) -> Vec<u8> {
 
 /// Returns the rows the engine reads from `bytes` within a budget of `rows` rows.
 fn read(bytes: &[u8], file: &FileSchema, rows: usize) -> Result<Vec<Vec<Datum>>, IpcError> {
-    let batches = ipc::read(bytes, file, &mut Budget::new(rows))?;
+    let batches = read_ipc(bytes, file, &mut Budget::new(rows))?;
     Ok(batches
         .iter()
         .flat_map(|b| (0..b.len()).map(|i| b.datums(i)))
@@ -828,7 +828,7 @@ fn a_stream_of_another_schema_is_refused_naming_the_first_difference() {
     };
     let file = FileSchema::new(vec![col("a", Scalar::I32)]);
     let mut bytes = Vec::new();
-    ipc::write(&file, [], &mut bytes).unwrap();
+    write_ipc(&file, [], &mut bytes).unwrap();
     let differs = |path: &str, what| {
         Err(IpcError::SchemaDiffers {
             path: path.into(),
@@ -975,7 +975,7 @@ fn a_dictionary_is_charged_once_however_many_batches_follow_it() {
     w.finish().unwrap();
     drop(w);
     let mut budget = Budget::new(0);
-    let read = ipc::read(&bytes, &file, &mut budget).unwrap();
+    let read = read_ipc(&bytes, &file, &mut budget).unwrap();
     assert_eq!(
         read.iter().map(Batch::len).collect::<Vec<_>>(),
         vec![0; 200]
@@ -1029,7 +1029,7 @@ fn padding_a_stream_claims_reads_nothing_past_what_rows_refer_to() {
     let mut bytes = engine_stream(&file, &rows);
     let (mut plain, mut padded) = (Budget::new(units), Budget::new(units));
     assert_eq!(
-        ipc::read(&bytes, &file, &mut plain).map(|b| b[0].len()),
+        read_ipc(&bytes, &file, &mut plain).map(|b| b[0].len()),
         Ok(2)
     );
     let to = 7 * bytes.len() as i64;
@@ -1038,7 +1038,7 @@ fn padding_a_stream_claims_reads_nothing_past_what_rows_refer_to() {
         6 * 129 + 3 + 2,
         "every node padded"
     );
-    let read = ipc::read(&bytes, &file, &mut padded).unwrap();
+    let read = read_ipc(&bytes, &file, &mut padded).unwrap();
     assert_eq!((0..2).map(|i| read[0].datums(i)).collect::<Vec<_>>(), rows);
     assert_eq!(
         (padded.datums(), padded.bytes()),

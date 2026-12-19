@@ -7,9 +7,8 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
 use crate::batch::{self, Batch, BatchBuilder};
-use crate::catalog::layout::{self, batch_type, is_record};
-use crate::exec::types::ctor_set;
-use crate::exec::{self, Val};
+use crate::exec::ctor_set;
+use crate::exec::{self, Val, batch_type, is_record};
 
 use super::TxnId;
 use super::cause::Broken;
@@ -163,8 +162,8 @@ fn columns(schema: &Schema, elem: &Ty) -> Result<(Vec<Field>, exec::Rows), Error
     };
     let fields: Option<Vec<(String, Ty)>> = match (&t, ctor_set(schema, &t).as_slice()) {
         (Ty::Record(fs), _) => Some(fs.to_vec()),
-        (t, _) if is_record(schema, t) => Some(layout::ctors(schema, t).swap_remove(0).1),
-        (Ty::Data { .. }, &[c]) => Some(layout::ctors(schema, &t).swap_remove(c as usize).1),
+        (t, _) if is_record(schema, t) => Some(exec::stored_ctors(schema, t).swap_remove(0).1),
+        (Ty::Data { .. }, &[c]) => Some(exec::stored_ctors(schema, &t).swap_remove(c as usize).1),
         _ => None,
     };
     if let Some(fs) = fields {

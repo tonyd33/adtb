@@ -14,7 +14,7 @@ use adtb_sys::lock::{Lock, RankedGuard};
 use crate::exec;
 use crate::mvcc::{Conflict, On, Xid};
 use crate::plan::IndexId;
-use crate::plan::explain::Node;
+use crate::plan::Node;
 use crate::runtime::Runtime;
 
 use super::{Bounds, Broken, Database, Error, Text, Txn};

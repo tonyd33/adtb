@@ -4,7 +4,7 @@ use adtb_lang::kernel::{Invalid, PathStep};
 use adtb_lang::textual::PrintError;
 use adtb_lang::types::Ty;
 
-use super::layout::Step;
+use super::layout::RowStep;
 use crate::batch;
 use crate::heap::{FieldType, HeapNo};
 use crate::key::{EncodeError, KeyType, Scalar, Value};
@@ -107,7 +107,7 @@ pub enum Broken {
         path: Vec<PathStep>,
         field: String,
     },
-    StepsStart(Vec<Step>),
+    StepsStart(Vec<RowStep>),
     NoNormal {
         index: usize,
         element: usize,

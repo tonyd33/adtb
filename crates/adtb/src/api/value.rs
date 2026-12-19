@@ -8,9 +8,9 @@ use adtb_lang::textual::Textual;
 use adtb_lang::types::{Base, Ty, decimal_in_range};
 use unicode_normalization::is_nfc;
 
-use crate::catalog::layout;
+use crate::exec;
 use crate::exec::Val;
-use crate::exec::types::{ctor_set, ctors};
+use crate::exec::{ctor_set, ctors};
 
 type Node = (*const Val, Ty);
 
@@ -144,7 +144,7 @@ fn check<'v>(schema: &Schema, ty: &Ty, value: &'v Val, work: &mut Vec<Work<'v>>)
         }
         Ty::Sum { .. } | Ty::Tag(_) => sum(schema, ty, value, work),
         Ty::Key { rel, .. } => {
-            work.push(Work::Check(layout::key_value_ty(schema, *rel), value));
+            work.push(Work::Check(exec::key_value_ty(schema, *rel), value));
             true
         }
         Ty::Record(fields) => {

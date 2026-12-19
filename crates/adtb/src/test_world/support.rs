@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::catalog::layout::key_value_ty;
+use crate::exec::key_value_ty;
 use crate::exec::{self, Val};
 use crate::plan::repr;
 use adtb_lang::schema::Schema;

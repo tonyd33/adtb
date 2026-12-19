@@ -2,12 +2,14 @@ use adtb_lang::evolve::Source;
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, ValueDef};
 
-use crate::batch::ipc::{self, Budget, FileField, FileSchema, FileType, IpcError};
-use crate::batch::{Batch, Schema as Columns};
+use crate::batch::{
+    Batch, Budget, FileField, FileSchema, FileType, IpcError, Schema as Columns, read_ipc,
+    write_ipc,
+};
 use crate::key::Value;
 
 use super::super::arrows::{file_schema, row_budget};
-use crate::exec::layout::{batch_type, row};
+use crate::exec::{batch_type, row};
 
 const APP: &str = "module app
 add module app
@@ -137,9 +139,9 @@ fn a_stream_of_more_than_one_row_of_no_bits_is_refused() {
     let rows = vec![[Value::Record(Vec::new())]; 2];
     let batch = Batch::from_rows(file.schema().clone(), rows.iter().map(|r| &r[..]));
     let mut bytes = Vec::new();
-    ipc::write(&file, [&batch], &mut bytes).unwrap();
+    write_ipc(&file, [&batch], &mut bytes).unwrap();
     assert!(bytes.len() > 2, "a byte a row would admit both rows");
     let budget = row_budget(&file, bytes.len());
-    let got = ipc::read(&bytes, &file, &mut Budget::new(budget));
+    let got = read_ipc(&bytes, &file, &mut Budget::new(budget));
     assert_eq!(Err(IpcError::OverBudget("rows")), got.map(drop));
 }

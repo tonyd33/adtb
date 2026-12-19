@@ -33,7 +33,7 @@ use fixture::{Fixture, variants};
 
 use adtb::test_world::support::{row_ty, to_ref, to_val};
 use adtb::test_world::{load, open};
-use adtb_exec::exec::layout::field_type;
+use adtb_exec::exec::field_type;
 use adtb_testkit::process::finished;
 use adtb_testkit::seeds::{assert_reached, sweep};
 

@@ -16,7 +16,7 @@ use adtb_lang::types::{Base, CtorSet, Ctors, DenialIdx, Fields, KeyCtors, RelId,
 
 use crate::catalog::{Codec, Rot, SettingRow, engine_relation, saturated};
 use crate::exec::{self, Val};
-use crate::plan::explain::Node;
+use crate::plan::Node;
 use crate::runtime::Runtime;
 use crate::write::{
     self, Bounds, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,

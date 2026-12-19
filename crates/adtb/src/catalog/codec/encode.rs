@@ -12,11 +12,11 @@ use crate::key::{Value, catalog};
 
 use super::super::Rot;
 use super::super::ids::{CatCtorId, ctor_id, engine_relation};
-use super::super::layout;
 use super::{
     Codec, Decode, Field, Fields, Kind, Listed, Nested, Payload, SettingRow, Shape, Sum, Table,
     Variant, coded, counted,
 };
+use crate::exec;
 
 /// Returns the fields `names` of constructor `ctor`. Fails to compile in a constant when `names`
 /// lists a name twice.
@@ -209,10 +209,10 @@ impl Table {
         at: &(&str, &str, CatCtorId),
     ) -> Table {
         let (name, field, row) = *at;
-        let FieldType::Sum(cs) = layout::field_type(schema, ty) else {
+        let FieldType::Sum(cs) = exec::field_type(schema, ty) else {
             panic!("field `{field}` of constructor {row} of {name} is a sum");
         };
-        let declared = layout::ctors(schema, ty);
+        let declared = exec::stored_ctors(schema, ty);
         let mut variants = Vec::new();
         let mut have = Vec::new();
         for (c, (_, fields)) in cs.iter().zip(declared) {
@@ -234,7 +234,7 @@ impl Table {
                 .map(|(k, f)| match k {
                     Kind::Scalar(s) => {
                         assert!(
-                            layout::field_type(schema, listed.ty(f)) == FieldType::Scalar(*s),
+                            exec::field_type(schema, listed.ty(f)) == FieldType::Scalar(*s),
                             "{}",
                             broken()
                         );
@@ -316,7 +316,7 @@ impl<T: Decode> Codec<T> {
             .map(|c| {
                 let c = u32::try_from(c).expect("a constructor position fits 32 bits");
                 let id = ctor_id(schema, r, c);
-                let declared_fields = layout::row(schema, r, c);
+                let declared_fields = exec::row(schema, r, c);
                 let ctor = T::CTORS
                     .iter()
                     .find(|k| k.id() == id)
@@ -338,7 +338,7 @@ impl<T: Decode> Codec<T> {
                 let types = listed
                     .types
                     .iter()
-                    .map(|t| layout::field_type(schema, t))
+                    .map(|t| exec::field_type(schema, t))
                     .collect();
                 Shape {
                     ctor,
@@ -462,7 +462,7 @@ impl<T: Decode> Codec<T> {
     ///
     /// Precondition: each field of `row` is a stored value of its declared type.
     pub(crate) fn val(&self, schema: &Schema, (c, row): (u32, Vec<Value>)) -> Val {
-        let convs: Vec<_> = layout::row(schema, self.relation, c)
+        let convs: Vec<_> = exec::row(schema, self.relation, c)
             .iter()
             .map(|(_, t)| conv(schema, t))
             .collect();

@@ -1,4 +1,4 @@
-//! A reader of the JSON text [`super::explain::Node::document`] writes.
+//! A reader of the JSON text [`super::Node::document`] writes.
 
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq)]

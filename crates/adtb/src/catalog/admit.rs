@@ -18,9 +18,10 @@ use super::change::Data;
 use super::roots::RootsRow;
 use super::{
     CatRelId, Catalog, Checked, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
-    ctor_relations, index_keys, index_program, key_schema, layout, pending, rel_id, row_key,
-    row_type, stored,
+    ctor_relations, index_keys, index_program, key_schema, pending, rel_id, row_key, row_type,
+    stored,
 };
+use crate::exec;
 
 /// Rows of constructor relations, each within the row and value limits of its heap and the key
 /// limit of every index over its constructor. Only this module builds one.
@@ -93,7 +94,7 @@ impl<'a> Indexing<'a> {
         readers: &'a Readers,
     ) -> Result<Indexing<'a>, Error> {
         let mut keys = catalog.keys.clone();
-        let fresh = layout::new_order_keys(next.schema(), &keys);
+        let fresh = exec::new_order_keys(next.schema(), &keys);
         keys.extend(fresh.clone());
         let (compiled, texts) = readers.checking(next.judged());
         let held = compiled.committed();
@@ -173,7 +174,7 @@ pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
         }
         let d = schema.ty(def);
         let n = match &d.kind {
-            TypeDefKind::Newtype { base, .. } => layout::type_nodes(schema, base, false, &mut memo),
+            TypeDefKind::Newtype { base, .. } => exec::type_nodes(schema, base, false, &mut memo),
             TypeDefKind::Sum { .. } => {
                 let args = (0..d.params.len() as u32).map(Ty::Param).collect();
                 let ty = Ty::Data {
@@ -181,7 +182,7 @@ pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
                     args,
                     ctors: None,
                 };
-                layout::definition_nodes(schema, &ty, false, &mut memo)
+                exec::definition_nodes(schema, &ty, false, &mut memo)
             }
         };
         declared = declared.zip(n).and_then(|(a, b)| a.checked_add(b));
@@ -209,7 +210,7 @@ pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
         if schema.module(rel.module).engine {
             continue;
         }
-        let n = layout::ctor_nodes(schema, &layout::row(schema, r, c), true, &mut memo);
+        let n = exec::ctor_nodes(schema, &exec::row(schema, r, c), true, &mut memo);
         if n.is_some_and(|n| n <= limit) {
             continue;
         }

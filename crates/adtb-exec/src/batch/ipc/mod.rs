@@ -16,8 +16,8 @@ use super::{Schema, Type};
 use crate::exec::Val;
 use crate::key::{CtorId, Scalar, Value};
 
-pub use read::{Batches, read};
-pub use write::{write, write_batch, write_end, write_head};
+pub use read::{Batches, read_ipc};
+pub use write::{write_ipc, write_ipc_batch, write_ipc_end, write_ipc_head};
 
 /// A column or field: its name and type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +132,7 @@ pub enum IpcError {
     Unread(std::io::ErrorKind),
 }
 
-/// What one [`read`] may materialise.
+/// What one [`read_ipc`] may materialise.
 #[derive(Clone, Debug)]
 pub struct Budget {
     rows: usize,

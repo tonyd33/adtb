@@ -6,7 +6,8 @@ use adtb_lang::types::RelId;
 use super::{FindingRow, Findings, fields};
 use crate::api::OpenError;
 use crate::catalog::testing::{Sample, Sampled, fields_reversed, reversed};
-use crate::catalog::{KeptField, KeptRow, layout};
+use crate::catalog::{KeptField, KeptRow};
+use crate::exec;
 use crate::exec::Val;
 use crate::key::Value;
 use crate::write::Found;
@@ -150,7 +151,7 @@ fn a_kept_finding_reads_back_by_name_under_reversed_constructors_and_reversed_fi
         for schema in [&shipped, &ctors, &fields_reversed] {
             let kept = kept(schema, "database", Some(ctor), written.fields((7, 3, 11)));
             let read = Findings::of(vec![kept], schema, table(schema)).expect("the row reads");
-            let declared = layout::row(schema, table(schema), at(schema));
+            let declared = exec::row(schema, table(schema), at(schema));
             assert_eq!(named.len(), declared.len(), "{ctor}");
             let fields = declared
                 .iter()

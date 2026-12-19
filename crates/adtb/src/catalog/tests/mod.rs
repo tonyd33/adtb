@@ -19,7 +19,8 @@ use adtb_lang::schema::Schema;
 use crate::key::Value;
 
 use super::Rot;
-use super::{Broken, ElementTexts, Error, check_order_keys, declared, engine_schema, fold, layout};
+use super::{Broken, ElementTexts, Error, check_order_keys, declared, engine_schema, fold};
+use crate::exec;
 
 const FIRST: &str = "module app
 add module app
@@ -134,14 +135,14 @@ fn sum(ctor: u32, fields: Vec<Value>) -> Vec<Value> {
 fn stored_order_keys_order_every_declared_sum() {
     let source = migrated(&Source::default(), FIRST);
     let schema = source.schema().expect("the schema builds");
-    let keys = layout::new_order_keys(&schema, &layout::OrderKeys::new());
+    let keys = exec::new_order_keys(&schema, &exec::OrderKeys::new());
     assert_eq!(Ok(()), check_order_keys(&schema, &keys));
     let mut missing = keys.clone();
     let (last, _) = missing.pop_last().expect("an order key");
     let got = check_order_keys(&schema, &missing);
     assert_eq!(Err(Rot::NoOrderKey(last).into()), got);
     let mut reversed = keys.clone();
-    let ids: Vec<u64> = layout::declared_sums(&schema)
+    let ids: Vec<u64> = exec::declared_sums(&schema)
         .into_iter()
         .find(|cs| cs.len() > 1)
         .expect("a sum of two constructors");
@@ -236,7 +237,7 @@ fn an_index_path_naming_no_field_is_internal() {
     let (sa, _, r, _) = gaining_a_field();
     let path = [adtb_lang::kernel::PathStep::Field("missing".into())];
     let got = super::rows::path_steps(&sa, r, 0, &path);
-    let want = crate::exec::Broken::PathRowField {
+    let want = exec::Broken::PathRowField {
         path: path.to_vec(),
         field: "missing".into(),
     };
@@ -289,16 +290,17 @@ fn an_executor_failure_is_a_refusal_naming_its_object_or_keeps_its_class() {
 
 #[test]
 fn a_stored_row_without_the_shape_of_an_index_path_is_corrupt() {
-    use super::rows::{Step, at_path};
-    let steps = [Step::Field(0), Step::Ctor(1), Step::Field(0)];
+    use super::rows::at_path;
+    use crate::exec::RowStep;
+    let steps = [RowStep::Field(0), RowStep::Ctor(1), RowStep::Field(0)];
     let held = [sum(1, vec![Value::I64(7)]).remove(0)];
     assert_eq!(Ok(Some(&Value::I64(7))), at_path(&held, &steps));
     let other = [sum(0, vec![]).remove(0)];
     assert_eq!(Ok(None), at_path(&other, &steps));
     for row in [vec![], vec![Value::I64(1)], vec![sum(1, vec![]).remove(0)]] {
         let got = at_path(&row, &steps);
-        let rot = crate::exec::Rot::StoredPath(steps.to_vec());
-        assert_eq!(Err(crate::exec::Error::Corrupt(rot)), got, "{row:?}");
+        let rot = exec::Rot::StoredPath(steps.to_vec());
+        assert_eq!(Err(exec::Error::Corrupt(rot)), got, "{row:?}");
     }
 }
 
@@ -309,7 +311,7 @@ fn a_derived_index_element_without_the_normal_program_is_internal() {
         index: 0,
         element: 0,
     }];
-    let none = crate::exec::Broken::NoNormal {
+    let none = exec::Broken::NoNormal {
         index: 0,
         element: 0,
     };
@@ -441,7 +443,7 @@ fn the_fields_of_one_constructor_are_written_in_name_order() {
         .ctor_named("Payload")
         .unwrap()
         .index();
-    let declared_fields = layout::row(&schema, fields, payload);
+    let declared_fields = exec::row(&schema, fields, payload);
     let at = |name: &str| declared_fields.iter().position(|(n, _)| n == name).unwrap();
     let compiled = source
         .check()
@@ -496,7 +498,7 @@ fn a_refusal_met_enforcing_pending_drops_is_unaccepted_and_every_other_failure_k
         Error::Unaccepted(2, vec!["no `x` in scope".into()]),
         Error::Internal(Box::new(Broken::PendingRelations)),
         Error::PastLimits("auth::users".into()),
-        super::hosts::classify("x", crate::exec::Error::Cancelled, Broken::IndexKey),
+        super::hosts::classify("x", exec::Error::Cancelled, Broken::IndexKey),
     ];
     for e in kept {
         assert_eq!(e.clone(), unaccepted_at(4, e));

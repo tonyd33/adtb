@@ -76,7 +76,7 @@ pub enum Broken {
     IllTyped(Invalid),
     Unprintable(PrintError),
     /// A plan `explain` describes names what the schema or the catalog does not hold.
-    Unexplained(plan::explain::Unnamed),
+    Unexplained(plan::Unnamed),
     NoValueOutcome,
     NoSettingOutcome,
     NoPointOutcome,

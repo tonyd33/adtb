@@ -13,7 +13,7 @@ use adtb_lang::schema::{FunctionDef, Schema};
 use adtb_lang::types::FnId;
 
 use crate::batch::Batch;
-use crate::catalog::layout::batch_type;
+use crate::exec::batch_type;
 use crate::exec::{HostBody, HostError, Hosts};
 
 use super::text::parse_new;

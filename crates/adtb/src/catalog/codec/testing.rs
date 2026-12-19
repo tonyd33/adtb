@@ -11,8 +11,9 @@ use crate::key::{F64, Scalar, Value};
 
 use super::super::ids::{ctor_index, stored};
 pub(crate) use super::super::values::{boolean, none, some};
-use super::super::{engine_schema, layout, row_type};
+use super::super::{engine_schema, row_type};
 use super::{Codec, Ctor, Decode, Field, Fields, Kind, Nested, Payload, Sum, coded};
+use crate::exec;
 
 /// A row's constructor id, the fields its reader reads by name, and the typed row it reads as.
 pub(crate) type Sample<T> = (CatCtorId, Vec<(&'static str, Value)>, T);
@@ -56,17 +57,17 @@ pub(crate) fn filled<T: Decode>(
     let c = position(schema, codec, id);
     for (name, _) in given {
         assert!(
-            layout::row(schema, codec.relation(), c)
+            exec::row(schema, codec.relation(), c)
                 .iter()
                 .any(|(n, _)| n == name),
             "constructor {id} has field `{name}`"
         );
     }
-    layout::row(schema, codec.relation(), c)
+    exec::row(schema, codec.relation(), c)
         .into_iter()
         .map(|(name, ty)| {
             given.iter().find(|(n, _)| *n == name).map_or_else(
-                || filler(&layout::field_type(schema, &ty)),
+                || filler(&exec::field_type(schema, &ty)),
                 |(_, v)| v.clone(),
             )
         })
@@ -154,7 +155,7 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
         .header()
         .len();
     let names = |s: &Schema, c: &Codec<T>, id| -> Vec<String> {
-        layout::row(s, c.relation(), position(s, c, id))
+        exec::row(s, c.relation(), position(s, c, id))
             .into_iter()
             .map(|(n, _)| n)
             .collect()
@@ -211,7 +212,7 @@ fn by_handle<T: Decode>(
     id: CatCtorId,
     row: &[Value],
 ) -> Vec<(Field, Value)> {
-    let declared = layout::row(schema, codec.relation(), position(schema, codec, id));
+    let declared = exec::row(schema, codec.relation(), position(schema, codec, id));
     let ctor = T::CTORS
         .iter()
         .find(|k| k.id() == id)
@@ -299,7 +300,7 @@ pub(crate) fn types_by_handle<T: Decode>() -> Vec<String> {
                     at: n,
                 };
                 let declared = field_ty(schema, codec.relation(), at, field);
-                let want = layout::field_type(schema, &declared);
+                let want = exec::field_type(schema, &declared);
                 let got = codec.field_type(f);
                 handles += 1;
                 if *got != want {
@@ -341,7 +342,7 @@ fn fields_written<T: Decode>(
     let mut out = Vec::new();
     for k in T::CTORS {
         let at = position(schema, codec, k.id());
-        let declared = layout::row(schema, codec.relation(), at);
+        let declared = exec::row(schema, codec.relation(), at);
         let value = |field: &str| {
             let n = (k.fields.names().iter())
                 .position(|f| *f == field)
@@ -350,7 +351,7 @@ fn fields_written<T: Decode>(
                 .iter()
                 .find(|(d, _)| d == field)
                 .unwrap_or_else(|| panic!("constructor {} declares `{field}`", k.id()));
-            distinct(&layout::field_type(schema, ty), n, field)
+            distinct(&exec::field_type(schema, ty), n, field)
         };
         let want: Vec<Value> = declared.iter().map(|(d, _)| value(d)).collect();
         let given = (0..k.fields.names().len()).map(|n| {
@@ -456,7 +457,7 @@ fn unmirrored(
 ) -> Vec<String> {
     let mut out = Vec::new();
     let at = |s: &Schema, ty: &Ty, id: CatCtorId| {
-        let FieldType::Sum(cs) = layout::field_type(s, ty) else {
+        let FieldType::Sum(cs) = exec::field_type(s, ty) else {
             panic!("{ty:?} is a sum");
         };
         cs.iter()
@@ -476,7 +477,7 @@ fn unmirrored(
                 ctors.len() - 1 - was
             ));
         }
-        let fields = |s: &Schema, ty: &Ty, at: usize| layout::ctors(s, ty).swap_remove(at).1;
+        let fields = |s: &Schema, ty: &Ty, at: usize| exec::stored_ctors(s, ty).swap_remove(at).1;
         let (old, new) = (fields(from, tys.0, was), fields(to, tys.1, now));
         for (f, k) in p.fields().names().iter().zip(p.kinds) {
             let Kind::Sum(sub) = k else { continue };
@@ -541,7 +542,7 @@ fn chosen(p: Payload, n: usize, count: &mut i64) -> Nested {
 
 /// Returns the type of field `field` of constructor `c` of `r` in `schema`.
 pub(crate) fn field_ty(schema: &Schema, r: RelId, c: u32, field: &str) -> Ty {
-    layout::row(schema, r, c)
+    exec::row(schema, r, c)
         .into_iter()
         .find(|(n, _)| n == field)
         .unwrap_or_else(|| panic!("the row has field `{field}`"))
@@ -557,14 +558,14 @@ pub(crate) fn by_name(schema: &Schema, ty: &Ty, v: &Nested) -> Value {
         };
         return v.clone();
     };
-    let FieldType::Sum(cs) = layout::field_type(schema, ty) else {
+    let FieldType::Sum(cs) = exec::field_type(schema, ty) else {
         panic!("{ty:?} is a sum");
     };
     let at = cs
         .iter()
         .position(|k| k.id == stored(*id))
         .unwrap_or_else(|| panic!("{id} is a constructor of {ty:?}"));
-    let declared = layout::ctors(schema, ty).swap_remove(at).1;
+    let declared = exec::stored_ctors(schema, ty).swap_remove(at).1;
     assert_eq!(
         declared.len(),
         fields.names().len(),
@@ -750,7 +751,7 @@ pub(crate) fn position<T: Decode>(schema: &Schema, codec: &Codec<T>, id: CatCtor
 /// Returns the stored row of constructor `c` of `r` in `schema` whose fields `fields` gives by
 /// name.
 pub(crate) fn row(schema: &Schema, r: RelId, c: u32, fields: &[(&str, Value)]) -> Vec<Value> {
-    let names = layout::row(schema, r, c);
+    let names = exec::row(schema, r, c);
     assert_eq!(names.len(), fields.len(), "the row gives every field");
     names
         .iter()
@@ -779,11 +780,11 @@ pub(crate) fn tag(
     id: CatCtorId,
     fields: Vec<Value>,
 ) -> Value {
-    let (_, ty) = layout::row(schema, r, c)
+    let (_, ty) = exec::row(schema, r, c)
         .into_iter()
         .find(|(n, _)| n == field)
         .unwrap_or_else(|| panic!("the row has field `{field}`"));
-    let FieldType::Sum(cs) = layout::field_type(schema, &ty) else {
+    let FieldType::Sum(cs) = exec::field_type(schema, &ty) else {
         panic!("field `{field}` is a sum");
     };
     let at = cs

@@ -16,7 +16,7 @@ use super::super::bundle::Header;
 use super::super::command::Old;
 use super::super::{Engine, OpenError, TxnId};
 use super::{Callable, Checked, Entry, prepared};
-use crate::plan::explain::{Node, json_text};
+use crate::plan::{Node, json_text};
 
 /// The fields of a row of `catalog::plans`, in the order [`Engine::replan_in`] gives them.
 const PLAN: [CatFieldId; 8] = [

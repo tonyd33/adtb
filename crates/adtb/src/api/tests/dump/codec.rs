@@ -3,8 +3,8 @@ use adtb_lang::ids::CatCtorId;
 use adtb_lang::schema::ctor;
 
 use super::*;
+use crate::catalog::engine_schema;
 use crate::catalog::testing::{Sample, Sampled, position, row, tag};
-use crate::catalog::{engine_schema, layout};
 use crate::exec;
 use crate::key::Value;
 
@@ -17,7 +17,7 @@ fn none() -> Value {
 
 /// Returns the value of `stored`, a stored row of constructor `c` of `r`.
 fn val(schema: &Schema, r: RelId, c: u32, stored: &[Value]) -> Val {
-    let fields = layout::row(schema, r, c)
+    let fields = exec::row(schema, r, c)
         .iter()
         .zip(stored)
         .map(|((_, t), v)| exec::from_stored(&exec::conv(schema, t), v))
@@ -110,7 +110,7 @@ fn grant(schema: &Schema, kind: CatCtorId, id: i64, dormant: bool, target: Optio
     let Value::Sum { ctor: kind, .. } = tag(schema, at, "kind", kind, Vec::new()) else {
         panic!("a grant kind is a sum");
     };
-    let fields = layout::row(schema, at.0, at.1)
+    let fields = exec::row(schema, at.0, at.1)
         .iter()
         .map(|(n, _)| match n.as_str() {
             "id" => Val::Int(id),

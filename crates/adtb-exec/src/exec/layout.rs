@@ -14,7 +14,7 @@ use crate::plan::repr;
 /// One step of a field path through a row: a field by its position, or the constructor by its
 /// position that the value the steps before it reach must hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
+pub enum RowStep {
     Field(usize),
     Ctor(u32),
 }
@@ -72,10 +72,10 @@ pub fn declared_sums(schema: &Schema) -> Vec<Vec<u64>> {
 /// Returns the constructors of the sum `ty`, each with its catalog id and its fields, the header
 /// fields first. An anonymous sum's constructors have their positions for ids. The constructors
 /// of `Tag T` are those of `T` without fields.
-pub fn ctors(schema: &Schema, ty: &Ty) -> Vec<(CtorId, Vec<(String, Ty)>)> {
+pub fn stored_ctors(schema: &Schema, ty: &Ty) -> Vec<(CtorId, Vec<(String, Ty)>)> {
     let fields = ctor_fields(schema, ty);
     match repr(schema, ty) {
-        Ty::Tag(t) => ctors(schema, &t)
+        Ty::Tag(t) => stored_ctors(schema, &t)
             .into_iter()
             .map(|(id, _)| (id, Vec::new()))
             .collect(),
@@ -189,14 +189,14 @@ pub fn field_type(schema: &Schema, ty: &Ty) -> FieldType {
             FieldType::Record(fs.iter().map(|(_, t)| field_type(schema, t)).collect())
         }
         t if is_record(schema, &t) => FieldType::Record(
-            ctors(schema, &t)[0]
+            stored_ctors(schema, &t)[0]
                 .1
                 .iter()
                 .map(|(_, f)| field_type(schema, f))
                 .collect(),
         ),
         t => FieldType::Sum(
-            ctors(schema, &t)
+            stored_ctors(schema, &t)
                 .into_iter()
                 .map(|(id, fs)| heap::CtorType {
                     id,
@@ -283,9 +283,9 @@ pub fn batch_type(schema: &Schema, ty: &Ty) -> Option<batch::Type> {
         Ty::Unit => batch::Type::Record(Vec::new()),
         Ty::Set(e) | Ty::NonEmpty(e) => batch::Type::List(Box::new(batch_type(schema, &e)?)),
         Ty::Fn(..) | Ty::Param(_) | Ty::Group(..) | Ty::Change => return None,
-        t if is_record(schema, &t) => batch::Type::Record(all(&ctors(schema, &t)[0].1)?),
+        t if is_record(schema, &t) => batch::Type::Record(all(&stored_ctors(schema, &t)[0].1)?),
         t => batch::Type::Sum(
-            ctors(schema, &t)
+            stored_ctors(schema, &t)
                 .into_iter()
                 .map(|(id, fs)| {
                     Some(batch::Ctor {
@@ -332,7 +332,7 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
             .expect("a sum's constructors have distinct names"),
         ),
         t if is_record(schema, &t) => KeyType::Record(
-            ctors(schema, &t)[0]
+            stored_ctors(schema, &t)[0]
                 .1
                 .iter()
                 .map(|(_, f)| key_type(schema, keys, f))
@@ -340,7 +340,7 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
         ),
         t => KeyType::Sum(
             SumType::new(
-                ctors(schema, &t)
+                stored_ctors(schema, &t)
                     .into_iter()
                     .map(|(id, fs)| key::CtorType {
                         order_key: keys

@@ -65,7 +65,7 @@ use crate::key::CtorId;
 use crate::mvcc::{
     Begun, Hold, Limits, Safety, SerialId, Serializer, Snapshot, Taken, Transactions, Xid,
 };
-use crate::plan::explain::Node;
+use crate::plan::Node;
 use crate::plan::{Catalog, HeapId, IndexId};
 use crate::ranks;
 use crate::runtime::{Instant, Runtime, ThreadId};

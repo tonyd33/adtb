@@ -16,20 +16,20 @@ type Slot<'a> = Option<&'a Datum>;
 ///
 /// Errors:
 /// - `InvalidInput` when a batch's schema is not `file`'s, the stream then cut before it.
-pub fn write<'a>(
+pub fn write_ipc<'a>(
     file: &FileSchema,
     batches: impl IntoIterator<Item = &'a Batch>,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    write_head(file, out)?;
+    write_ipc_head(file, out)?;
     for batch in batches {
-        write_batch(file, batch, out)?;
+        write_ipc_batch(file, batch, out)?;
     }
-    write_end(out)
+    write_ipc_end(out)
 }
 
 /// Write the schema and dictionaries that start an Arrow IPC stream of `file`'s columns.
-pub fn write_head(file: &FileSchema, out: &mut impl Write) -> io::Result<()> {
+pub fn write_ipc_head(file: &FileSchema, out: &mut impl Write) -> io::Result<()> {
     let (schema, dicts) = schema::schema(file);
     message(out, 1, schema, &[])?;
     for (id, cs) in dicts.into_iter().enumerate() {
@@ -52,12 +52,12 @@ pub fn write_head(file: &FileSchema, out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
-/// Write `batch` as the next record batch of a stream [`write_head`] started for `file`.
+/// Write `batch` as the next record batch of a stream [`write_ipc_head`] started for `file`.
 ///
-/// Preconditions: as [`write`]'s.
+/// Preconditions: as [`write_ipc`]'s.
 ///
 /// Errors: `InvalidInput`, writing nothing, when the batch's schema is not `file`'s.
-pub fn write_batch(file: &FileSchema, batch: &Batch, out: &mut impl Write) -> io::Result<()> {
+pub fn write_ipc_batch(file: &FileSchema, batch: &Batch, out: &mut impl Write) -> io::Result<()> {
     if batch.schema() != file.schema() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -73,7 +73,7 @@ pub fn write_batch(file: &FileSchema, batch: &Batch, out: &mut impl Write) -> io
 }
 
 /// Write the marker that ends a stream.
-pub fn write_end(out: &mut impl Write) -> io::Result<()> {
+pub fn write_ipc_end(out: &mut impl Write) -> io::Result<()> {
     out.write_all(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
 }
 

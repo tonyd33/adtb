@@ -2,7 +2,7 @@
 
 mod buffer;
 mod column;
-pub mod ipc;
+mod ipc;
 mod types;
 
 #[cfg(test)]
@@ -10,6 +10,10 @@ mod tests;
 
 pub use buffer::{ALIGN, Buffer};
 pub use column::Column;
+pub use ipc::{
+    Batches, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind, read_ipc,
+    write_ipc, write_ipc_batch, write_ipc_end, write_ipc_head,
+};
 pub use types::{Ctor, Datum, Shape, Type, UNION_LIMIT, shape, tag_width};
 
 use crate::heap::FieldType;

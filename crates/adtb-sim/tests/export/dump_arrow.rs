@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use ::arrow_ipc::reader::StreamReader;
-use adtb::batch::Datum;
-use adtb::batch::ipc::{FileField, FileType};
+use adtb::batch::{Datum, FileField, FileType};
 use adtb::key::{F32, F64, Scalar, Value as Key};
 use adtb::testing::dump::{self, file_schema};
 use adtb::{

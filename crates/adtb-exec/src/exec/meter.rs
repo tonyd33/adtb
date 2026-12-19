@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use adtb_sys::lock::Lock;
 
-use crate::plan::explain::Actual;
+use crate::plan::Actual;
 use crate::runtime::Runtime;
 
 /// What one operator did over every run: the rows it passed on, the times it ran and how long.

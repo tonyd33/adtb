@@ -10,7 +10,8 @@ use adtb_lang::translate::operator_text;
 use crate::key::Value;
 
 use super::ids::{CatRelId, ctor_id, type_ctor_id};
-use super::{Broken, Data, Error, ctor_count, ctor_index, ctor_relations, layout, relation};
+use super::{Broken, Data, Error, ctor_count, ctor_index, ctor_relations, relation};
+use crate::exec;
 
 /// Returns the schema `step` of operator `op` leaves, `text` the migration's text, or `None`
 /// when that schema does not build and the step moves no rows; refuses the migration, naming the
@@ -80,7 +81,7 @@ pub(super) fn row_key(
     row: &[Value],
 ) -> Option<Vec<Value>> {
     let r = relation(schema, rid)?;
-    let fields = layout::row(schema, r, ctor_index(schema, r, cid)?);
+    let fields = exec::row(schema, r, ctor_index(schema, r, cid)?);
     (key_names(schema, r).iter())
         .map(|k| Some(row.get(fields.iter().position(|(f, _)| f == k)?)?.clone()))
         .collect()

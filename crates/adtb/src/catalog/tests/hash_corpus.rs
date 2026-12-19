@@ -10,7 +10,8 @@ use adtb_lang::types::Ty;
 use crate::heap::FieldType;
 use crate::key::Value;
 
-use super::super::{layout, oplog};
+use super::super::oplog;
+use crate::exec;
 
 const SAMPLE_LOG: [&str; 5] = [
     include_str!("hash_corpus/0001.adt"),
@@ -238,7 +239,7 @@ fn field_ty(schema: &Schema, relation: &str, field: &str) -> Ty {
     let Some(&ValueDef::Relation(r)) = schema.module(m).values.get(relation) else {
         panic!("the catalog declares relation `{relation}`")
     };
-    layout::row(schema, r, 0)
+    exec::row(schema, r, 0)
         .into_iter()
         .find(|(n, _)| n == field)
         .unwrap_or_else(|| panic!("a row of `{relation}` has field `{field}`"))
@@ -258,7 +259,7 @@ fn reach(schema: &Schema, ty: &Ty, v: &Value, out: &mut BTreeSet<(String, String
         declared.name.clone(),
         declared.ctors()[*ctor as usize].name.clone(),
     ));
-    let types = layout::ctors(schema, ty).swap_remove(*ctor as usize).1;
+    let types = exec::stored_ctors(schema, ty).swap_remove(*ctor as usize).1;
     for ((_, t), v) in types.iter().zip(fields) {
         reach(schema, t, v, out);
     }
@@ -267,11 +268,11 @@ fn reach(schema: &Schema, ty: &Ty, v: &Value, out: &mut BTreeSet<(String, String
 /// Add the type and constructor names of every constructor of `ty`, when it is a sum, and of
 /// every sum a field of one of them holds, at any depth.
 fn every_ctor(schema: &Schema, ty: &Ty, out: &mut BTreeSet<(String, String)>) {
-    let (FieldType::Sum(_), Ty::Data { def, .. }) = (layout::field_type(schema, ty), ty) else {
+    let (FieldType::Sum(_), Ty::Data { def, .. }) = (exec::field_type(schema, ty), ty) else {
         return;
     };
     let declared = schema.ty(*def);
-    for (c, (_, fields)) in declared.ctors().iter().zip(layout::ctors(schema, ty)) {
+    for (c, (_, fields)) in declared.ctors().iter().zip(exec::stored_ctors(schema, ty)) {
         if out.insert((declared.name.clone(), c.name.clone())) {
             for (_, t) in &fields {
                 every_ctor(schema, t, out);

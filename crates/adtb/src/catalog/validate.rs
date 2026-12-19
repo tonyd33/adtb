@@ -8,7 +8,7 @@ use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
 
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{self, Budget, Call, Store, Val};
 use crate::plan;
 use crate::runtime::Runtime;

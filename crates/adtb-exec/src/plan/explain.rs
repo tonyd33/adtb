@@ -11,7 +11,7 @@ use super::document::Json;
 use super::{HeapId, IndexId};
 
 /// The version of the shape of [`Node::document`].
-pub const FORMAT: u32 = 1;
+const FORMAT: u32 = 1;
 
 /// One operator of a plan.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -285,7 +285,7 @@ pub fn json_text(t: &str) -> String {
 }
 
 /// Returns the JSON object of `members`, each a name and a JSON value.
-pub fn object(members: &[(String, String)]) -> String {
+fn object(members: &[(String, String)]) -> String {
     let ms: Vec<String> = members
         .iter()
         .map(|(n, v)| format!("{}: {v}", json_text(n)))

@@ -8,9 +8,8 @@ use adtb_lang::schema::{Schema, ValueDef};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
-use crate::catalog::layout::{self, batch_type};
 use crate::catalog::saturated;
-use crate::exec::{self, Conv, Val};
+use crate::exec::{self, Conv, Val, batch_type};
 use crate::runtime::Runtime;
 
 use super::arrow::{ArrowSchema, Field, RecordBatch};
@@ -324,7 +323,7 @@ fn staged(schema: &Schema, target: &str) -> Result<Staged, Error> {
     };
     let mut columns = Vec::new();
     let mut fields = Vec::new();
-    for (name, ty) in layout::row(schema, rel, ctor) {
+    for (name, ty) in exec::row(schema, rel, ctor) {
         let field = def.field(def.ctor_at(ctor), &name);
         let filled =
             generated.contains(name.as_str()) || r.defaults.iter().any(|d| Some(d.field) == field);

@@ -9,7 +9,7 @@ use adtb_lang::kernel::{Build, FileFormat, Kind, Prim, StatedVersion, Terms, Tm,
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::exec::types::key_fields;
+use crate::exec::key_fields;
 use crate::exec::{self, Val};
 
 use super::eval::Eff;

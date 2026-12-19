@@ -5,11 +5,12 @@ use adtb_lang::schema::{self, ENGINE_SRC, ctor};
 use crate::exec::Val;
 use crate::key::{F64, Value};
 
-use super::super::{engine_schema, layout};
+use super::super::engine_schema;
 use super::testing::{Sample, Sampled, position, reversed, row, tag};
 use super::{
     Codec, Decode, GrantKind, MigrationRow, NonNegative, RoleGrant, RoleRow, Rot, SettingRow,
 };
+use crate::exec;
 
 #[test]
 #[should_panic(expected = "the codec of catalog::settings lists the fields of constructor 451")]
@@ -89,7 +90,7 @@ fn a_row_past_the_relations_constructors_is_refused_as_damage() {
 fn a_role_row_holding_another_type_is_refused() {
     let schema = engine_schema();
     let codec = Codec::<RoleRow>::new(&schema);
-    let names: Vec<String> = layout::row(&schema, codec.relation(), 0)
+    let names: Vec<String> = exec::row(&schema, codec.relation(), 0)
         .into_iter()
         .map(|(n, _)| n)
         .collect();

@@ -10,9 +10,9 @@ use adtb_lang::kernel::{Kind, Terms, Tm, Valid, ValidTerms, Var};
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{self, Footprint, Held, Val, from_stored_row, to_key};
-use crate::plan::explain::Node;
+use crate::plan::Node;
 use crate::plan::{IndexId, repr};
 use crate::runtime::{Instant, Runtime};
 

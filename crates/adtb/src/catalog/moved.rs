@@ -19,7 +19,7 @@ use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
     type_ctor_id, type_ctor_index, type_def, type_id,
 };
-use super::{Broken, Error, layout};
+use super::{Broken, Error};
 
 /// Returns what `maps`, the row maps of one step from schema `a` to schema `b`, give the rows of
 /// `data`, which are in `a`'s layout.
@@ -109,7 +109,7 @@ fn relations_of(a: &Schema, b: &Schema, def: TypeId) -> Vec<(RelId, CatRelId, Re
 
 /// The conversions of the fields of a row of constructor `c` of relation `r`.
 fn row_convs(schema: &Schema, r: RelId, c: u32) -> Vec<Conv> {
-    layout::row(schema, r, c)
+    exec::row(schema, r, c)
         .iter()
         .map(|(_, t)| conv(schema, t))
         .collect()
@@ -204,7 +204,7 @@ fn data(def: TypeId, args: &[Ty]) -> Ty {
 
 /// Returns the fields of constructor `c` of type `def` at arguments `args`, the header's first.
 fn instance(schema: &Schema, def: TypeId, args: &[Ty], c: u32) -> Vec<(String, Ty)> {
-    layout::ctors(schema, &data(def, args))
+    exec::stored_ctors(schema, &data(def, args))
         .swap_remove(c as usize)
         .1
 }
@@ -335,8 +335,8 @@ fn lift(
         .ok_or_else(|| Failed::from(Broken::NoCounterpart(shown_id(id))))?;
     Ok(Lift::At(
         at,
-        layout::field_type(a, &from[at].1),
-        layout::field_type(b, t),
+        exec::field_type(a, &from[at].1),
+        exec::field_type(b, t),
     ))
 }
 
@@ -377,7 +377,7 @@ fn carried(
 
 /// The declared type of the last field of constructor `c` of relation `r`.
 fn last_field_def(schema: &Schema, r: RelId, c: u32) -> Result<TypeId, Failed> {
-    match layout::row(schema, r, c).last() {
+    match exec::row(schema, r, c).last() {
         Some((_, Ty::Data { def, .. })) => Ok(*def),
         _ => Err(Failed::from(Broken::LastNotSum)),
     }
@@ -448,12 +448,12 @@ impl Refs {
                 if !seen.insert(s) {
                     return None;
                 }
-                let refs = Refs::within(schema, &layout::key_value_ty(schema, s), rel, seen);
+                let refs = Refs::within(schema, &exec::key_value_ty(schema, s), rel, seen);
                 seen.remove(&s);
                 return refs;
             }
             Ty::Record(fs) => vec![fs.into_iter().map(|(_, t)| t).collect()],
-            t @ (Ty::Data { .. } | Ty::Sum { .. }) => layout::ctors(schema, &t)
+            t @ (Ty::Data { .. } | Ty::Sum { .. }) => exec::stored_ctors(schema, &t)
                 .into_iter()
                 .map(|(_, fs)| fs.into_iter().map(|(_, t)| t).collect())
                 .collect(),
@@ -556,7 +556,7 @@ impl Mapping<'_> {
         if !b.ty(db).params.is_empty() {
             return Ok(());
         }
-        let before = layout::ctor_fields(&fill.schema, &data(def, &[]));
+        let before = exec::ctor_fields(&fill.schema, &data(def, &[]));
         for &c in ctors {
             let Some(cb) = type_ctor_index(b, db, type_ctor_id(a, def, c)) else {
                 continue;
@@ -567,7 +567,7 @@ impl Mapping<'_> {
             else {
                 continue;
             };
-            let ty = layout::field_type(b, &ty);
+            let ty = exec::field_type(b, &ty);
             let convs: Vec<Conv> = before[c as usize]
                 .iter()
                 .map(|(_, t)| conv(&fill.schema, t))
@@ -690,7 +690,7 @@ impl Mapping<'_> {
                             let to = instance_ids(b, db, ab, p).into_iter().map(|(id, t)| Field {
                                 id,
                                 name: String::new(),
-                                ty: layout::field_type(b, &t),
+                                ty: exec::field_type(b, &t),
                             });
                             (p, to.collect())
                         });
@@ -705,7 +705,7 @@ impl Mapping<'_> {
                         }
                     })
                     .collect();
-                let record = layout::is_record(b, &data(db, ab));
+                let record = exec::is_record(b, &data(db, ab));
                 let (f, object) = (f.clone(), object.clone());
                 Ok(Box::new(move |_, vals| {
                     let held = row_val(c, &routed[c as usize].convs, vals)?;
@@ -758,13 +758,13 @@ impl Mapping<'_> {
                                     ctor_name(a, def, c).to_owned(),
                                 ))
                             })?;
-                            let v = to_stored(&layout::field_type(b, &t), &Val::tag(tag));
+                            let v = to_stored(&exec::field_type(b, &t), &Val::tag(tag));
                             return Ok(Lift::Value(v.map_err(shown)?));
                         }
                         lift(a, &fa, b, paired(&pairs, id), &t)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let record = layout::is_record(b, &data(db, ab));
+                let record = exec::is_record(b, &data(db, ab));
                 Ok(Box::new(move |_, vals| {
                     let fields = parts
                         .iter()
@@ -806,9 +806,9 @@ impl Mapping<'_> {
                     .iter()
                     .map(|(id, t)| lift(a, &fa[..header], b, *id, t))
                     .collect::<Result<Vec<_>, _>>()?;
-                let held = layout::field_type(b, held);
+                let held = exec::field_type(b, held);
                 let convs: Vec<Conv> = fa[header..].iter().map(|(_, t)| conv(a, t)).collect();
-                let record = layout::is_record(b, &data(db, ab));
+                let record = exec::is_record(b, &data(db, ab));
                 Ok(Box::new(move |_, vals| {
                     let mut fields = parts
                         .iter()
@@ -853,7 +853,7 @@ impl Mapping<'_> {
                         .into_iter()
                         .enumerate()
                         .map(|(at, (id, t))| match at.checked_sub(hb) {
-                            Some(at) => Ok(Lift::Inner(at, layout::field_type(b, &t))),
+                            Some(at) => Ok(Lift::Inner(at, exec::field_type(b, &t))),
                             None => lift(a, &fa[..header], b, id, &t),
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -861,7 +861,7 @@ impl Mapping<'_> {
                 })
                 .collect::<Result<Vec<_>, Failed>>()?;
             let held = conv(a, held);
-            let record = layout::is_record(b, &data(db, ab));
+            let record = exec::is_record(b, &data(db, ab));
             Ok(Box::new(move |_, vals| {
                 let last = vals.last().map(|v| from_stored(&held, v)).transpose();
                 let Some(Val::Ctor(k, inner)) = last.map_err(shown)? else {
@@ -899,7 +899,7 @@ impl Mapping<'_> {
             let disc = to
                 .iter()
                 .position(|t| t.id == Some(discriminator))
-                .and_then(|at| match &layout::row(b, rb, cb)[at].1 {
+                .and_then(|at| match &exec::row(b, rb, cb)[at].1 {
                     Ty::Data { def, .. } => Some(*def),
                     _ => None,
                 })
@@ -1044,7 +1044,7 @@ impl Mapping<'_> {
             let Some(xb) = relation(b, x) else { continue };
             let def = b.relation(xb).elem_def;
             for c in 0..b.ty(def).ctors().len() as u32 {
-                let named = layout::row(b, xb, c);
+                let named = exec::row(b, xb, c);
                 for (f, (_, ty)) in fields(b, xb, c).into_iter().zip(named) {
                     let (Some(refs), Some(id)) = (Refs::of(b, &ty, rb), f.id) else {
                         continue;

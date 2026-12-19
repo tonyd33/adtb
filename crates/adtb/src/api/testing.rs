@@ -3,7 +3,7 @@ use std::sync::Arc;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::batch::ipc::{FileSchema, IpcError};
+use crate::batch::{FileSchema, IpcError};
 use crate::exec::{self, Val};
 use crate::runtime::{Runtime, ThreadId};
 use crate::testing::Site;

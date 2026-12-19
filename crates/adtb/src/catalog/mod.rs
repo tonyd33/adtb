@@ -17,7 +17,6 @@ mod kept;
 mod keyed;
 mod keying;
 mod limits;
-pub(crate) use crate::exec::layout;
 mod memo;
 mod migration;
 mod moved;
@@ -72,6 +71,7 @@ use crate::runtime::{IoError, Runtime};
 use crate::verify::{self, Depth, Problem, Report};
 use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 
+pub(crate) use crate::exec::OrderKeys;
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
 pub(crate) use codec::{
@@ -97,7 +97,6 @@ pub(crate) use kept::{KeptField, KeptRow};
 pub(crate) use keyed::Writer;
 pub(crate) use keying::{IndexKeys, element_types};
 use keying::{index_keys, row_key};
-pub(crate) use layout::OrderKeys;
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
@@ -310,9 +309,9 @@ fn int(n: u64) -> Value {
 }
 
 fn row_type(schema: &Schema, r: RelId, ctor: u32) -> Vec<FieldType> {
-    layout::row(schema, r, ctor)
+    exec::row(schema, r, ctor)
         .iter()
-        .map(|(_, t)| layout::field_type(schema, t))
+        .map(|(_, t)| exec::field_type(schema, t))
         .collect()
 }
 
@@ -330,7 +329,7 @@ fn key_schema(
     Ok(KeySchema::new(
         types
             .iter()
-            .map(|t| (layout::key_type(schema, keys, t), Dir::Asc))
+            .map(|t| (exec::key_type(schema, keys, t), Dir::Asc))
             .collect(),
     ))
 }
@@ -567,7 +566,7 @@ fn fold_onto<'t>(
 /// Returns whether `keys` holds an order key for each constructor of every declared sum of
 /// `schema`, rising in declaration order.
 fn check_order_keys(schema: &Schema, keys: &OrderKeys) -> Result<(), Error> {
-    for cs in layout::declared_sums(schema) {
+    for cs in exec::declared_sums(schema) {
         let mut last: Option<&OrderKey> = None;
         for id in cs {
             let Some(key) = keys.get(&id) else {

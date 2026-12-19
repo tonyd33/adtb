@@ -13,7 +13,8 @@ use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
     stored, type_id,
 };
-use super::{Broken, Error, ctor_relations, layout, row_type, rows};
+use super::{Broken, Error, ctor_relations, row_type, rows};
+use crate::exec;
 
 /// The rows of the relations a migration rewrites, by relation id and then constructor id, each
 /// row in the layout of the schema the operators applied so far produce.
@@ -30,7 +31,7 @@ pub(super) struct Field {
 /// Returns the fields of a row of constructor `c` of relation `r`, the header's first.
 pub(super) fn fields(schema: &Schema, r: RelId, c: u32) -> Vec<Field> {
     let def = schema.relation(r).elem_def;
-    layout::row(schema, r, c)
+    exec::row(schema, r, c)
         .into_iter()
         .zip(row_type(schema, r, c))
         .map(|((name, _), ty)| Field {
@@ -79,7 +80,10 @@ fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds)
             }
         }
         Ty::Data { .. } => {
-            for (_, f) in layout::ctors(schema, &t).into_iter().flat_map(|(_, fs)| fs) {
+            for (_, f) in exec::stored_ctors(schema, &t)
+                .into_iter()
+                .flat_map(|(_, fs)| fs)
+            {
                 reached_keys(schema, &f, seen, keys);
             }
         }
@@ -97,7 +101,7 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
             keys: BTreeMap::new(),
         });
         let mut seen = Vec::new();
-        for (_, t) in layout::row(schema, r, c) {
+        for (_, t) in exec::row(schema, r, c) {
             reached_keys(schema, &t, &mut seen, &mut shape.keys);
         }
         shape
@@ -379,10 +383,10 @@ fn carried<'m>(
     }
     let (a, b) = (types.a, types.b);
     let fields_a = fields(a, from.0, from.1);
-    let tys_a = layout::row(a, from.0, from.1);
+    let tys_a = exec::row(a, from.0, from.1);
     let parts = fields(b, to.0, to.1)
         .into_iter()
-        .zip(layout::row(b, to.0, to.1))
+        .zip(exec::row(b, to.0, to.1))
         .map(|(t, (_, tb))| {
             let id = t.id.ok_or_else(|| Broken::NoFieldId(t.name.clone()))?;
             if let Some(f) = fill(id) {
@@ -462,8 +466,7 @@ fn plan<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Result<Plan<'m>, Failed> {
         (Ty::Tag(x), Ty::Tag(y)) => tagged(types, &x, &y),
         _ => None,
     };
-    Ok(matched
-        .unwrap_or_else(|| Plan::Convert(layout::field_type(a, ta), layout::field_type(b, tb))))
+    Ok(matched.unwrap_or_else(|| Plan::Convert(exec::field_type(a, ta), exec::field_type(b, tb))))
 }
 
 /// Returns how a stored value of `Key ra` of `types.a` becomes one of `Key rb` of `types.b`,
@@ -541,8 +544,8 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
     let Some((tid, (da, aa), (db, ab))) = same_type(a, ra, b, rb) else {
         return Ok(None);
     };
-    let ctors_b = layout::ctors(b, rb);
-    let images = layout::ctors(a, ra)
+    let ctors_b = exec::stored_ctors(b, rb);
+    let images = exec::stored_ctors(a, ra)
         .into_iter()
         .enumerate()
         .map(|(ca, (cid, fields_a))| {
@@ -594,9 +597,9 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
     let (a, b) = (types.a, types.b);
     let (ra, rb) = (repr(a, ta), repr(b, tb));
     let (tid, (da, _), _) = same_type(a, &ra, b, &rb)?;
-    let ctors_b = layout::ctors(b, &rb);
+    let ctors_b = exec::stored_ctors(b, &rb);
     let at = |id: CtorId| ctors_b.iter().position(|(c, _)| *c == id).map(|k| k as u32);
-    let images = layout::ctors(a, &ra)
+    let images = exec::stored_ctors(a, &ra)
         .into_iter()
         .enumerate()
         .map(|(k, (cid, _))| {

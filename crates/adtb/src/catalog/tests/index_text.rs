@@ -7,7 +7,8 @@ use adtb_lang::types::RelId;
 use adtb_lang::visit::each_expr;
 use adtb_sim::{Config, Sim, SimRuntime};
 
-use crate::catalog::{Catalog, Migrating, Snapshot, delete_rows, layout};
+use crate::catalog::{Catalog, Migrating, Snapshot, delete_rows};
+use crate::exec;
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
 use crate::test_world::{finished, options};
@@ -137,7 +138,7 @@ fn relation(schema: &Schema, module: &str, name: &str) -> RelId {
 
 /// Returns the position of field `field` in a row of `catalog::indexes`.
 fn index_field(catalog: &Catalog, field: &str) -> usize {
-    layout::row(catalog.schema(), rel(catalog, "catalog", "indexes"), 0)
+    exec::row(catalog.schema(), rel(catalog, "catalog", "indexes"), 0)
         .iter()
         .position(|(n, _)| n == field)
         .expect("an Index row has the field")

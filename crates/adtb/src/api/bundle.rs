@@ -16,8 +16,7 @@ use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin,
-    Relation, Rewrite, Rot, Sum, ctor_fields, field, layout, nullary, payload, relation, saturated,
-    sum,
+    Relation, Rewrite, Rot, Sum, ctor_fields, field, nullary, payload, relation, saturated, sum,
 };
 use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
@@ -693,10 +692,10 @@ impl<'s> Tables<'s> {
         let Val::Ctor(c, fs) = v else {
             return Err(corrupt(BadRow::NotARow(v.clone())));
         };
-        let fields = layout::row(self.schema, rel, *c)
+        let fields = exec::row(self.schema, rel, *c)
             .iter()
             .zip(fs.iter())
-            .map(|((_, t), v)| exec::to_stored(&layout::field_type(self.schema, t), v))
+            .map(|((_, t), v)| exec::to_stored(&exec::field_type(self.schema, t), v))
             .collect::<Result<Vec<_>, _>>()
             .map_err(corrupt)?;
         Ok((*c, fields))

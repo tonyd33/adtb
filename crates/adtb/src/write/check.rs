@@ -8,7 +8,7 @@ use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, Ty, TypeId};
 
 use crate::delta::{self, Delta, Input, Part};
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{self, Held, Shared, Val};
 use crate::plan::Catalog;
 use crate::runtime::Runtime;

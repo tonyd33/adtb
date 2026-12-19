@@ -13,7 +13,6 @@ use crate::heap::FieldType;
 use crate::key::{F64, Scalar, Value};
 
 use super::ids::{CatCtorId, EngineRel};
-use super::layout;
 use super::oplog::Hash;
 use super::values::{boolean, none, some};
 use super::{Broken, Error, OWNER_ROLE, Rot};
@@ -391,7 +390,7 @@ impl<T: Decode> Codec<T> {
             });
         };
         let shape = self.shape(*c)?;
-        let declared = layout::row(schema, self.relation, *c);
+        let declared = exec::row(schema, self.relation, *c);
         if fields.len() != declared.len() {
             return Err(Rot::CatalogRow {
                 row: format!("{}.{}", self.name, shape.name),
@@ -401,7 +400,7 @@ impl<T: Decode> Codec<T> {
         let stored = declared
             .iter()
             .zip(fields.iter())
-            .map(|((_, t), v)| exec::to_stored(&layout::field_type(schema, t), v).ok())
+            .map(|((_, t), v)| exec::to_stored(&exec::field_type(schema, t), v).ok())
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| Rot::CatalogRow {
                 row: self.name.clone(),

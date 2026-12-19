@@ -5,7 +5,7 @@ use adtb_lang::kernel::{Kind, Tm};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::Describe;
-use crate::plan::explain::{Actual, Arm, Node, Unnamed, ctor_of};
+use crate::plan::{Actual, Arm, Node, Unnamed, ctor_of};
 use crate::runtime::Runtime;
 
 use super::eval::Stmt;

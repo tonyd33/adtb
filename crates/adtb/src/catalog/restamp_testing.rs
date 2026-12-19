@@ -7,7 +7,8 @@ use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::codec::{Codec, MigrationRow, SettingRow};
-use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, layout, read};
+use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, read};
+use crate::exec;
 
 impl Catalog {
     /// Replace the hash the row of version `version` of `catalog::migrations` holds by `hash`, or
@@ -83,7 +84,7 @@ impl Catalog {
         let Some(hash) = hash else {
             return Ok(());
         };
-        let at = layout::row(self.schema(), r, c)
+        let at = exec::row(self.schema(), r, c)
             .iter()
             .position(|(n, _)| n == "hash")
             .expect("a row of catalog::migrations has a hash");

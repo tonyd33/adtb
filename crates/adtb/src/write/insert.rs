@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_lang::kernel::{Conflict, Kind, Tm, Var};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{self, Footprint, Held, Val};
 use crate::runtime::Runtime;
 

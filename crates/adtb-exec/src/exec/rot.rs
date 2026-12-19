@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::layout::Step;
+use super::layout::RowStep;
 use crate::btree;
 
 use super::{Broken, Error, Exceeded};
@@ -17,7 +17,7 @@ pub enum Rot {
     /// A deferred row binds a variable twice, out of order or past the plan's variables.
     DeferredShape,
     Index(btree::Rot),
-    StoredPath(Vec<Step>),
+    StoredPath(Vec<RowStep>),
     RetentionWindow(btree::Rot),
     Markers(btree::Rot),
     /// A migration the record of the retention window holds names a writer that is not reserved
@@ -117,8 +117,8 @@ impl fmt::Display for Rot {
                 f.write_str("a stored row does not hold path")?;
                 for step in steps {
                     match step {
-                        Step::Field(at) => write!(f, " .{at}")?,
-                        Step::Ctor(c) => write!(f, " #{c}")?,
+                        RowStep::Field(at) => write!(f, " .{at}")?,
+                        RowStep::Ctor(c) => write!(f, " #{c}")?,
                     }
                 }
                 Ok(())

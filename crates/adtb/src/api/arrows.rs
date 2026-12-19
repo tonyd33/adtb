@@ -3,16 +3,16 @@
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
 
-use crate::batch::Batch;
-use crate::batch::ipc::{
-    self, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind,
+use crate::batch::{
+    Batch, Batches, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind,
+    write_ipc_batch, write_ipc_end, write_ipc_head,
 };
 use crate::exec::{Val, conv, from_stored, from_stored_row, to_stored};
 use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
 
-use crate::exec::layout::{ctors, field_type, is_record, key_value_ty, row, scalar};
+use crate::exec::{field_type, is_record, key_value_ty, row, scalar, stored_ctors};
 
 /// Returns the columns of a row of constructor `ctor` of relation `rel`.
 pub(crate) fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
@@ -35,12 +35,14 @@ fn file_type(schema: &Schema, ty: &Ty) -> FileType {
         Ty::Record(fs) => FileType::Record(fields(schema, &fs)),
         Ty::Unit => FileType::Record(Vec::new()),
         Ty::Set(e) | Ty::NonEmpty(e) => FileType::List(Box::new(file_type(schema, &e))),
-        t if is_record(schema, &t) => FileType::Record(fields(schema, &ctors(schema, &t)[0].1)),
+        t if is_record(schema, &t) => {
+            FileType::Record(fields(schema, &stored_ctors(schema, &t)[0].1))
+        }
         t => FileType::Sum(
             kind(schema, &t),
             ctor_names(schema, &t)
                 .into_iter()
-                .zip(ctors(schema, &t))
+                .zip(stored_ctors(schema, &t))
                 .map(|(name, (id, fs))| FileCtor {
                     id,
                     name,
@@ -99,7 +101,7 @@ impl RowsWriter {
             .iter()
             .map(|(_, t)| field_type(schema, t))
             .collect();
-        ipc::write_head(&file, out).expect("a Vec takes any bytes");
+        write_ipc_head(&file, out).expect("a Vec takes any bytes");
         RowsWriter {
             file,
             types,
@@ -126,7 +128,7 @@ impl RowsWriter {
     fn flush(&mut self, out: &mut Vec<u8>) {
         let rows = self.held.iter().map(Vec::as_slice);
         let batch = Batch::from_rows(self.file.schema().clone(), rows);
-        ipc::write_batch(&self.file, &batch, out)
+        write_ipc_batch(&self.file, &batch, out)
             .expect("a Vec takes any bytes and each batch has the file's schema");
         self.held.clear();
         self.used = 0;
@@ -135,7 +137,7 @@ impl RowsWriter {
     /// Write the last batch and the stream's end to `out`.
     pub(crate) fn finish(mut self, out: &mut Vec<u8>) {
         self.flush(out);
-        ipc::write_end(out).expect("a Vec takes any bytes");
+        write_ipc_end(out).expect("a Vec takes any bytes");
     }
 }
 
@@ -175,7 +177,7 @@ pub(crate) fn each_batch<E: From<IpcError>>(
     let fields = row(schema, rel, ctor);
     let convs: Vec<_> = fields.iter().map(|(_, t)| conv(schema, t)).collect();
     let budget = Budget::new(row_budget(&file, len));
-    let mut batches = ipc::Batches::new(src, len, &file, &budget)?;
+    let mut batches = Batches::new(src, len, &file, &budget)?;
     while let Some(b) = batches.next_batch()? {
         let rows = (0..b.len())
             .map(|i| {

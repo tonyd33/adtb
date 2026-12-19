@@ -94,7 +94,7 @@ impl Meter {
 /// Refuse a stream that is malformed, cut short, of another schema, holding a value outside its
 /// type's domain or more than `budget` allows; never read past `bytes` or allocate past what the
 /// budget and `bytes` bound.
-pub fn read(bytes: &[u8], file: &FileSchema, budget: &mut Budget) -> R<Vec<Batch>> {
+pub fn read_ipc(bytes: &[u8], file: &FileSchema, budget: &mut Budget) -> R<Vec<Batch>> {
     let mut batches = Batches::new(bytes, bytes.len(), file, budget)?;
     let mut out = Vec::new();
     let read = (|| {
@@ -109,7 +109,7 @@ pub fn read(bytes: &[u8], file: &FileSchema, budget: &mut Budget) -> R<Vec<Batch
 }
 
 /// The record batches of an Arrow IPC stream read from a source one message at a time, each
-/// refused as [`read`] refuses it.
+/// refused as [`read_ipc`] refuses it.
 pub struct Batches<'f, S> {
     msgs: Messages<S>,
     file: &'f FileSchema,

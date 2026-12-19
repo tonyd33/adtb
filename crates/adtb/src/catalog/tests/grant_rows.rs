@@ -8,7 +8,8 @@ use adtb_testkit::process::finished;
 use std::collections::BTreeMap;
 
 use crate::catalog::codec::testing::tag;
-use crate::catalog::{Catalog, Error as CatalogError, layout, values};
+use crate::catalog::{Catalog, Error as CatalogError, values};
+use crate::exec;
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::verify::{self, Depth};
@@ -47,7 +48,7 @@ fn stored(
 ) -> (Vec<LogRow>, Vec<i64>) {
     let schema = catalog.schema();
     let (r, c) = grants::catalog_relation(schema, "grants", "RoleGrant");
-    let names = layout::row(schema, r, c);
+    let names = exec::row(schema, r, c);
     let at = |n: &str| names.iter().position(|(f, _)| f == n).expect("a field");
     let yes = values::boolean(true);
     let log = tag(schema, (r, c), "kind", engine_ctor::GRANT_LOG, Vec::new());
@@ -214,7 +215,7 @@ fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() 
             .migrate(&pager, &txns, "module shop\ngrant read customers to web\n")
             .expect("the grant applies");
         let (r, c) = grants::catalog_relation(catalog.schema(), "grants", "RoleGrant");
-        let kind = layout::row(catalog.schema(), r, c)
+        let kind = exec::row(catalog.schema(), r, c)
             .iter()
             .position(|(n, _)| n == "kind")
             .expect("RoleGrant declares kind");

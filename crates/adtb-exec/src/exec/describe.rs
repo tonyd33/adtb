@@ -6,7 +6,7 @@ use adtb_lang::ids::CatCtorId;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::plan::explain::{Actual, Arm, Node, Pruned, Unnamed, ctor_of};
+use crate::plan::{Actual, Arm, Node, Pruned, Unnamed, ctor_of};
 use crate::plan::{Catalog, Element, HeapId, IndexId, Reads};
 
 use super::ir::{

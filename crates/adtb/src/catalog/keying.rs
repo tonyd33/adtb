@@ -11,9 +11,9 @@ use crate::key::{KeySchema, KeyType, Value};
 use crate::plan::Element;
 
 use super::hosts::classify;
-use super::layout;
-use super::rows::{IndexSpec, Step, at_path, path_steps};
+use super::rows::{IndexSpec, at_path, path_steps};
 use super::{Broken, Error};
+use crate::exec::RowStep;
 
 /// How the rows of a relation's constructors are keyed in one index.
 #[derive(Clone, Debug)]
@@ -35,7 +35,7 @@ struct Ctor {
 enum Part {
     /// The value the steps reach, when every value on the way holds the constructor a step
     /// names.
-    At(Vec<Step>),
+    At(Vec<RowStep>),
     Expr(exec::Scalar),
 }
 
@@ -55,14 +55,14 @@ impl IndexKeys {
     ) -> Result<IndexKeys, exec::Error> {
         let mut out = BTreeMap::new();
         for &c in ctors {
-            let row = layout::row(schema, rel, c);
+            let row = exec::row(schema, rel, c);
             let mut parts = Vec::new();
             let mut reads = BTreeSet::new();
             for e in elements {
                 match derived(normal, rel, e)? {
                     Derived::Path(path) => {
                         let (steps, _) = path_steps(schema, rel, c, &path)?;
-                        if let Some(Step::Field(i)) = steps.first() {
+                        if let Some(RowStep::Field(i)) = steps.first() {
                             reads.insert(*i);
                         }
                         parts.push(Part::At(steps));

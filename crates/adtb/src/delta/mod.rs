@@ -11,8 +11,8 @@ use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 use adtb_lang::ast::{ExprKind, QName};
 
 use crate::exec::{self, Describe};
-use crate::plan::explain::{Node, Unnamed};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
+use crate::plan::{Node, Unnamed};
 
 pub(crate) mod admission;
 mod arms;

@@ -7,7 +7,7 @@ use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
 use crate::catalog::{IndexKeys, IndexSpec};
-use crate::exec::types::ctors;
+use crate::exec::ctors;
 use crate::exec::{Conv, Routes, Val, conv};
 use crate::plan::{Catalog, HeapId, IndexDesc, IndexId};
 

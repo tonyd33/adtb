@@ -10,7 +10,7 @@ use adtb_lang::schema::{Committed, Generator, Schema};
 use adtb_lang::textual::{Form, Header, print, read_document};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::batch::ipc::IpcError;
+use crate::batch::IpcError;
 use crate::catalog::{
     self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, KeptRow, Mark,
     OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow, ctor_fields,

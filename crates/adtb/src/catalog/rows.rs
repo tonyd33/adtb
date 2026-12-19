@@ -14,7 +14,7 @@ use adtb_lang::span::Span;
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, FnId, RelId, Ty, TypeId};
 
-pub(super) use crate::exec::layout::Step;
+use crate::exec::RowStep;
 use crate::exec::{self, Broken};
 use crate::key::Value;
 use crate::plan::{Element, declared_elements, repr};
@@ -43,7 +43,7 @@ use super::operators::{
     MIGRATION_OP_MIGRATION, MIGRATION_OP_OP, MIGRATION_OP_ORDINAL, OP_CLAUSE_BODY,
     OP_CLAUSE_CLAUSE, OP_CLAUSE_MIGRATION, OP_CLAUSE_ORDINAL,
 };
-use super::{layout, oplog, values};
+use super::{oplog, values};
 
 /// Rows of relations, each with its constructor index and as a heap of that constructor holds it.
 pub(crate) type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
@@ -226,7 +226,7 @@ fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<(usize, usize)>> {
     let n = schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
     (0..n)
         .map(|c| {
-            let fields = layout::row(schema, r, c);
+            let fields = exec::row(schema, r, c);
             let at = |name: &str| fields.iter().position(|(f, _)| f == name);
             Some((at("id")?, at("dropped")?))
         })
@@ -507,7 +507,7 @@ pub(super) fn path_steps(
     r: RelId,
     c: u32,
     path: &[PathStep],
-) -> Result<(Vec<Step>, Ty), exec::Error> {
+) -> Result<(Vec<RowStep>, Ty), exec::Error> {
     let Some((PathStep::Field(first), rest)) = path.split_first() else {
         return Err(Broken::PathStart(path.to_vec()).into());
     };
@@ -515,7 +515,7 @@ pub(super) fn path_steps(
         path: path.to_vec(),
         field: field.into(),
     };
-    let row = layout::row(schema, r, c);
+    let row = exec::row(schema, r, c);
     let at = row
         .iter()
         .position(|(n, _)| n == first)
@@ -523,14 +523,14 @@ pub(super) fn path_steps(
             path: path.to_vec(),
             field: first.clone(),
         })?;
-    let mut steps = vec![Step::Field(at)];
+    let mut steps = vec![RowStep::Field(at)];
     let mut ty = row[at].1.clone();
     let mut fields: Option<Vec<(String, Ty)>> = None;
     for step in rest {
         let name = match step {
             PathStep::Ctor(k) => {
-                steps.push(Step::Ctor(*k));
-                let mut ctors = layout::ctors(schema, &repr(schema, &ty));
+                steps.push(RowStep::Ctor(*k));
+                let mut ctors = exec::stored_ctors(schema, &repr(schema, &ty));
                 if *k as usize >= ctors.len() {
                     return Err(Broken::PathCtor {
                         path: path.to_vec(),
@@ -547,7 +547,7 @@ pub(super) fn path_steps(
             Some(fs) => fs,
             None => match repr(schema, &ty) {
                 Ty::Record(fs) => fs.into(),
-                t => match layout::ctors(schema, &t).into_iter().next() {
+                t => match exec::stored_ctors(schema, &t).into_iter().next() {
                     Some((_, fs)) => fs,
                     None => return Err(reached(name).into()),
                 },
@@ -557,7 +557,7 @@ pub(super) fn path_steps(
             .iter()
             .position(|(n, _)| n == name)
             .ok_or_else(|| reached(name))?;
-        steps.push(Step::Field(at));
+        steps.push(RowStep::Field(at));
         ty = fs[at].1.clone();
     }
     Ok((steps, ty))
@@ -571,25 +571,25 @@ pub(super) fn path_steps(
 ///   give it.
 pub(super) fn at_path<'v>(
     row: &'v [Value],
-    steps: &[Step],
+    steps: &[RowStep],
 ) -> Result<Option<&'v Value>, exec::Error> {
     let corrupt = || exec::Error::from(exec::Rot::StoredPath(steps.to_vec()));
     let Some((first, rest)) = steps.split_first() else {
         return Ok(None);
     };
-    let Step::Field(i) = first else {
+    let RowStep::Field(i) = first else {
         return Err(Broken::StepsStart(steps.to_vec()).into());
     };
     let mut at = row.get(*i).ok_or_else(corrupt)?;
     for step in rest {
         at = match (step, at) {
-            (Step::Ctor(k), Value::Sum { ctor, .. }) => {
+            (RowStep::Ctor(k), Value::Sum { ctor, .. }) => {
                 if ctor != k {
                     return Ok(None);
                 }
                 at
             }
-            (Step::Field(i), Value::Sum { fields, .. } | Value::Record(fields)) => {
+            (RowStep::Field(i), Value::Sum { fields, .. } | Value::Record(fields)) => {
                 fields.get(*i).ok_or_else(corrupt)?
             }
             _ => return Err(corrupt()),

@@ -6,7 +6,7 @@ use crate::catalog;
 use crate::exec::{self, Class, Exceeded};
 use crate::mvcc::{self, Conflict, On, Xid};
 use crate::plan::HeapId;
-use crate::plan::explain::Unnamed;
+use crate::plan::Unnamed;
 use crate::runtime::IoError;
 use crate::write::{By, Rerun, Rot};
 use adtb_store::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};

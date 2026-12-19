@@ -12,7 +12,8 @@ use adtb_testkit::refused_as;
 
 use crate::api::bundle::Stored;
 use crate::api::{Database, Log, OpenError, Registration, RejectReason};
-use crate::catalog::{Catalog, Codec, RoleRow, layout};
+use crate::catalog::{Catalog, Codec, RoleRow};
+use crate::exec;
 use crate::runtime::{Runtime as _, Threads as _};
 use crate::test_world::api::query as rows;
 use crate::test_world::open;
@@ -63,7 +64,7 @@ fn replace_grant(authority: &Authority, field: &str, value: Val) {
             let Val::Ctor(ctor, values) = row else {
                 panic!("the grant fixture is a constructor");
             };
-            let declared = layout::row(e.schema(), t.grants, *ctor);
+            let declared = exec::row(e.schema(), t.grants, *ctor);
             let mut fields: Vec<_> = declared
                 .iter()
                 .zip(values.iter())
@@ -89,7 +90,7 @@ fn replace_grant(authority: &Authority, field: &str, value: Val) {
 /// Returns the value of constructor `ctor` of `relation` whose fields `fields` gives by name.
 fn fixture_row(schema: &Schema, relation: RelId, ctor: CtorRef, fields: Vec<(&str, Val)>) -> Val {
     let mut values: BTreeMap<_, _> = fields.into_iter().collect();
-    let fields = layout::row(schema, relation, ctor.index())
+    let fields = exec::row(schema, relation, ctor.index())
         .iter()
         .map(|(name, _)| {
             values
@@ -473,12 +474,11 @@ fn legacy_roles(rt: &SimRuntime, roles: &[(i64, &str)]) {
             let Val::Ctor(c, fields) = row else {
                 panic!("the role fixture is a constructor");
             };
-            let stored = layout::row(catalog.schema(), t.roles, c)
+            let stored = exec::row(catalog.schema(), t.roles, c)
                 .iter()
                 .zip(fields.iter())
                 .map(|((_, ty), value)| {
-                    crate::exec::to_stored(&layout::field_type(catalog.schema(), ty), value)
-                        .unwrap()
+                    exec::to_stored(&exec::field_type(catalog.schema(), ty), value).unwrap()
                 })
                 .collect();
             (c, stored)
@@ -621,7 +621,7 @@ fn dormant_owner_grant(authority: &Authority) {
                 let Val::Ctor(ctor, values) = &row else {
                     panic!("the grant fixture is a constructor");
                 };
-                let declared = layout::row(e.schema(), t.grants, *ctor);
+                let declared = exec::row(e.schema(), t.grants, *ctor);
                 let mut fields: Vec<_> = declared
                     .iter()
                     .zip(values.iter())

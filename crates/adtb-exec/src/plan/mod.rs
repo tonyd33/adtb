@@ -7,7 +7,7 @@ mod aborts;
 mod broken;
 mod catalog;
 mod document;
-pub mod explain;
+mod explain;
 #[cfg(any(test, feature = "testing"))]
 pub mod fixture;
 mod lower;
@@ -21,6 +21,7 @@ mod tests;
 
 pub use broken::Broken;
 pub use catalog::{Catalog, Element, HeapId, IndexDesc, IndexId, RelationDesc, declared_elements};
+pub use explain::{Actual, Arm, Node, Pruned, Unnamed, ctor_of, json_text};
 pub use lower::{plan, plan_bounded};
 pub use programs::{Pasts, Programs};
 pub use terms::Facts;

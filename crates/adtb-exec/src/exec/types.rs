@@ -70,7 +70,7 @@ impl At {
 
 /// Returns where field `name` of a value of type `ty` lies. A type whose constructor set is empty
 /// holds no value, and the field lies at no constructor.
-pub fn field(schema: &Schema, ty: &Ty, name: &str) -> Result<At, Error> {
+pub(super) fn field(schema: &Schema, ty: &Ty, name: &str) -> Result<At, Error> {
     if let Ty::Record(fs) = repr(schema, ty) {
         let i = fs
             .iter()
@@ -120,7 +120,7 @@ pub fn key_fields(schema: &Schema, rel: RelId, row: &Ty) -> Result<(Vec<At>, boo
 }
 
 /// Returns the base type `ty` represents, if it represents one.
-pub fn base(schema: &Schema, ty: &Ty) -> Option<Base> {
+pub(super) fn base(schema: &Schema, ty: &Ty) -> Option<Base> {
     match repr(schema, ty) {
         Ty::Base(b) => Some(b),
         _ => None,
@@ -128,7 +128,7 @@ pub fn base(schema: &Schema, ty: &Ty) -> Option<Base> {
 }
 
 /// Returns the type an `Option` type holds.
-pub fn option_arg(schema: &Schema, ty: &Ty) -> Option<Ty> {
+pub(super) fn option_arg(schema: &Schema, ty: &Ty) -> Option<Ty> {
     match repr(schema, ty) {
         Ty::Data { def, args, .. } if def == schema.prelude().option() => args.first().cloned(),
         _ => None,
@@ -136,7 +136,7 @@ pub fn option_arg(schema: &Schema, ty: &Ty) -> Option<Ty> {
 }
 
 /// Returns the element type of a set type.
-pub fn elem(schema: &Schema, ty: &Ty) -> Option<Ty> {
+pub(super) fn elem(schema: &Schema, ty: &Ty) -> Option<Ty> {
     match repr(schema, ty) {
         Ty::Set(t) | Ty::NonEmpty(t) => Some(*t),
         _ => None,
