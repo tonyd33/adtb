@@ -592,7 +592,8 @@ impl State {
                 let db = db.ok_or_else(|| Differs::at(step, "no database is open"))?;
                 let t = db.testing();
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.opened.names.name_page(pid, page.to_string());
+                (self.opened.names.name_page(pid, page.to_string()))
+                    .map_err(|e| Differs::at(step, e))?;
                 let offset = pid.get() * t.probe().page_size() as u64;
                 let reads = Match::kind(OpKind::Read).path(&self.opened.file);
                 (reads.covers(offset), IoError::Failed)
@@ -669,13 +670,20 @@ impl State {
             }
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.opened.names.name_page(pid, page.to_string());
+                (self.opened.names.name_page(pid, page.to_string()))
+                    .map_err(|e| Differs::at(step, e))?;
                 self.fault(rt, t, step, *fault, pid)
                     .map_err(|e| failed("the fault is not planted", &e))
             }
+            Head::Name(page) => {
+                let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
+                (self.opened.names.name_page(pid, page.to_string()))
+                    .map_err(|e| Differs::at(step, e))
+            }
             Head::Edit { edit, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.opened.names.name_page(pid, page.to_string());
+                (self.opened.names.name_page(pid, page.to_string()))
+                    .map_err(|e| Differs::at(step, e))?;
                 match edit {
                     Edit::Scribble => {
                         pages::scribble(t, page, pid, &step.body, &mut self.opened.names)
@@ -685,9 +693,9 @@ impl State {
                         let leaked = t
                             .leak(pid)
                             .map_err(|e| failed("no page is allocated", &e))?;
-                        self.opened
-                            .names
-                            .name_page(leaked, format!("a page leaked beside {page}"));
+                        (self.opened.names)
+                            .name_page(leaked, format!("a page leaked beside {page}"))
+                            .map_err(|e| Differs::at(step, e))?;
                     }
                 }
                 Ok(())

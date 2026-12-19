@@ -882,6 +882,7 @@ impl Script {
             | Head::Fault { .. }
             | Head::Edit { .. }
             | Head::Crash(_)
+            | Head::Name(_)
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
             Head::Fail(fail) => self.faults.fail(rt, Some(db), step, fail),

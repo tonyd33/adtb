@@ -1,7 +1,8 @@
 # A file with a page no relation holds failing its checksum opens, twice, for verify only: the
 # database is marked, every other call is refused naming it, and verify and the run holding the
 # database name the page. The page is the catalog's root, a page of the roles heap, the directory
-# of the empty grants heap, the status page, or the commit log's root or directory.
+# of the empty grants heap, the status page, or the commit log's root or directory, six distinct
+# pages.
 migrate
   module app
   add module app
@@ -10,6 +11,18 @@ migrate
 
 run
   insert users { name: "a" }
+
+name catalog
+
+name heap catalog::roles Role
+
+name directory catalog::grants RoleGrant
+
+name status
+
+name commit log
+
+name commit log directory
 
 flip catalog
 

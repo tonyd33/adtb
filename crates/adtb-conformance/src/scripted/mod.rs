@@ -158,7 +158,9 @@
 //! `catalog`, the catalog's root; `catalog rows`, the first data page of the heap of the catalog's
 //! own rows; `commit log`, the commit log's root; `commit log directory`, the first page of the
 //! commit log's directory; `status`, the commit log's status page of the newest transaction ids. A page is found in the open database when the step runs.
+//! A step naming a page that another name already names in the file the opens open differs.
 //!
+//! - `name PAGE`: page PAGE named, as a step that names a page names it, and nothing changed.
 //! - `mark OBJECT`: the mark of OBJECT set, durably: `database`, `heap RELATION CTOR` or `index
 //!   RELATION CLAUSE`.
 //! - `restamp migration V HASH`: the hash the row of version V of `catalog::migrations` holds
@@ -476,6 +478,7 @@ enum Head {
         page: fault::Page,
     },
     Crash(fault::CrashAt),
+    Name(fault::Page),
     Fail(fail::Fail),
     Heal,
     Restore(fault::Restore),

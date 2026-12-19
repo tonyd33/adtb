@@ -58,7 +58,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 56] = [
+const DIRECTIVES: [(&str, Reader); 57] = [
     ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
     ("spoil", |rest| {
         fault::file_edit(rest, fault::FileEdit::Spoil)
@@ -129,6 +129,7 @@ const DIRECTIVES: [(&str, Reader); 56] = [
     ("crash", |rest| Some(Head::Crash(fault::crash_at(rest)?))),
     ("fail", fail::fail),
     ("heal", |rest| rest.is_empty().then_some(Head::Heal)),
+    ("name", |rest| Some(Head::Name(fault::Page::parse(rest)?))),
     ("restore", fault::restore),
     ("prove", fault::prove),
     ("probe", fault::probe),

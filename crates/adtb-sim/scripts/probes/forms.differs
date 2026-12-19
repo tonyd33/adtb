@@ -59,6 +59,7 @@ scripts/probes/forms/lose-bare.test:3: `lose` is not a directive
 scripts/probes/forms/mark-catalog.test:3: `mark catalog` is not a directive
 scripts/probes/forms/migrate-at-zero.test:3: `migrate at 0` is not a directive
 scripts/probes/forms/mkdir-bare.test:3: `mkdir` is not a directive
+scripts/probes/forms/name-nothing.test:3: `name nothing` is not a directive
 scripts/probes/forms/observe-two-stops.test:2: `observe t end error Cancelled` is not a directive
 scripts/probes/forms/option-bare.test:3: `option lock_total` is not a directive
 scripts/probes/forms/option-negative.test:3: `option morsel_rows -1` is not a directive

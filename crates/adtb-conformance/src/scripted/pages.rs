@@ -44,7 +44,7 @@ pub(super) fn scribble(
             let at: usize = at.parse().map_err(|_| bad())?;
             let slot = slot.parse().map_err(|_| bad())?;
             let (held, name) = again(t, page, at, slot)?;
-            names.name_page(held, name);
+            names.name_page(held, name)?;
             return Ok(());
         }
         ["leftmost", "leaf", "ends", "its", "level"] => {
@@ -55,7 +55,7 @@ pub(super) fn scribble(
             let planted = t.plant(Plant::EndLeftmostLeaf { index });
             let leaf = planted.map_err(|e| format!("the edit is not made: {e:?}"))?;
             let leaf = leaf.page().ok_or("the edit answers no page")?;
-            names.name_page(leaf, format!("the leftmost leaf of {page}"));
+            names.name_page(leaf, format!("the leftmost leaf of {page}"))?;
             return Ok(());
         }
         ["kind", kind] => Edit::Kind(kind_named(kind).ok_or_else(bad)?),
@@ -66,7 +66,7 @@ pub(super) fn scribble(
             let other = Page::parse(other).ok_or_else(bad)?;
             let named = other.pid(t)?;
             let at = at.parse().map_err(|_| bad())?;
-            names.name_page(named, other.to_string());
+            names.name_page(named, other.to_string())?;
             Edit::Entry { at, names: named }
         }
         ["slot", slot, ref rest @ ..] => {
@@ -179,8 +179,18 @@ const SAID: [(&str, Kind, bool); 14] = [
 ];
 
 impl Names {
-    pub(super) fn name_page(&mut self, pid: Pid, name: String) {
-        self.pages.insert(pid, name);
+    /// Name page `pid` `name`. Fails when another name already names it.
+    pub(super) fn name_page(&mut self, pid: Pid, name: String) -> Result<(), String> {
+        match self.pages.get(&pid) {
+            Some(old) if *old != name => Err(format!(
+                "`{name}` is page {} that `{old}` names already",
+                pid.get()
+            )),
+            _ => {
+                self.pages.insert(pid, name);
+                Ok(())
+            }
+        }
     }
 
     /// Returns the name of `pid`.

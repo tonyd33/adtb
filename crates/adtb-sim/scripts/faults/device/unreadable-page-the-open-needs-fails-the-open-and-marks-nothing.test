@@ -1,6 +1,7 @@
 # Every read of a page the open needs failing on the device fails the open as an I/O failure
 # naming the page, and marks nothing: a page of the roles heap, the root of the catalog's own
-# rows, the catalog's root, the status page and the commit log's root and directory.
+# rows, the catalog's root, the status page and the commit log's root and directory, six distinct
+# pages.
 migrate
   module app
   add module app
