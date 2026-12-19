@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::profile;
 use adtb_wire::wire::{
-    Ctor, DEPTH, Error, Field, Limits, Reader, Type, Value, Writer, decode, encode,
+    Ctor, DEPTH, Error, Field, Limits, Reader, ResultType, Type, Value, Writer, decode, encode,
 };
 
 const LIMITS: Limits = Limits {
@@ -292,6 +292,19 @@ fn described(ty: &Type) -> Vec<u8> {
     w.into_bytes()
 }
 
+fn result_type(t: &ResultType) -> Vec<u8> {
+    let mut w = Writer::new();
+    t.write(&mut w)
+        .unwrap_or_else(|e| panic!("{t:?} is written: {e}"));
+    w.into_bytes()
+}
+
+/// Returns whether `names` are not in name order, as a written order can list them.
+fn unsorted<'a>(names: impl IntoIterator<Item = &'a String>) -> bool {
+    let names: Vec<&String> = names.into_iter().collect();
+    names.windows(2).any(|p| p[0] > p[1])
+}
+
 /// Returns what `read` makes of `bytes`, with the bytes it consumed.
 fn read_whole<T>(
     bytes: &[u8],
@@ -343,10 +356,10 @@ fn damage(
     }
 }
 
-/// Each generated type's descriptor and each generated value of it read back as written, every
-/// strict prefix of either is refused as incomplete, and bytes with one byte altered are either
-/// refused with a typed error or read as a value whose encoding is the bytes read, so no input
-/// has two readings and none panics.
+/// Each generated type's ResultType, its descriptor in the order written and its ordered flag, and
+/// each generated value of it read back as written, every strict prefix of either is refused as
+/// incomplete, and bytes with one byte altered are either refused with a typed error or read as
+/// a value whose encoding is the bytes read, so no input has two readings and none panics.
 #[test]
 fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
     let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
@@ -360,11 +373,26 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
             if matches!(t, Type::Record { fields, .. } if fields.is_empty()) {
                 *reached.entry("Unit").or_default() += 1;
             }
+            let written = match t {
+                Type::Record { fields, .. } => unsorted(fields.iter().map(|f| &f.name)),
+                Type::Sum { ctors, .. } => unsorted(ctors.iter().map(|c| &c.name)),
+                _ => false,
+            };
+            if written {
+                *reached.entry("WrittenOrder").or_default() += 1;
+            }
         });
+        let t = ResultType {
+            ty: ty.clone(),
+            ordered: rng.below(2) == 1,
+        };
+        *reached
+            .entry(if t.ordered { "Ordered" } else { "Unordered" })
+            .or_default() += 1;
 
-        let desc = described(&ty);
-        let (back, used) = read_whole(&desc, Type::read).expect("a descriptor reads back");
-        assert_eq!((back, used), (ty.clone(), desc.len()), "seed {seed}");
+        let desc = result_type(&t);
+        let (back, used) = read_whole(&desc, ResultType::read).expect("a ResultType reads back");
+        assert_eq!((back, used), (t, desc.len()), "seed {seed}");
         let bytes = encoded(&ty, &v);
         let (got, used) =
             read_whole(&bytes, |r| decode(&ty, r)).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -374,7 +402,7 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
         for (whole, is_desc) in [(&desc, true), (&bytes, false)] {
             let read = |b: &[u8]| {
                 if is_desc {
-                    read_whole(b, Type::read).map(|(t, n)| (described(&t), n))
+                    read_whole(b, ResultType::read).map(|(t, n)| (result_type(&t), n))
                 } else {
                     read_whole(b, |r| decode(&ty, r)).map(|(x, n)| (encoded(&ty, &x), n))
                 }
@@ -382,7 +410,10 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
             damage(seed, &mut rng, whole, read, &mut outcomes);
         }
     }
-    for k in KINDS {
+    for k in KINDS
+        .iter()
+        .chain(&["WrittenOrder", "Ordered", "Unordered"])
+    {
         profile::assert_reached(k, reached.get(k).copied().unwrap_or(0), 50);
     }
     for o in [
@@ -393,6 +424,7 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
         "SetOrder",
         "InvalidUtf8",
         "UnknownDescriptor",
+        "InvalidOrdered",
     ] {
         profile::assert_reached(o, outcomes.get(o).copied().unwrap_or(0), 10);
     }
@@ -482,6 +514,15 @@ fn the_specification_examples_encode_as_written() {
         fields: vec![],
     };
     assert_eq!(described(&unit), [0x20, 0x00, 0x00]);
+    let report = ResultType {
+        ty: unit.clone(),
+        ordered: false,
+    };
+    assert_eq!(result_type(&report), [0x20, 0x00, 0x00, 0x00]);
+    assert_eq!(
+        read_whole(&[0x04, 0x02], ResultType::read).map(|_| ()),
+        Err(Error::InvalidOrdered(2))
+    );
     assert_eq!(encoded(&unit, &Value::Record(vec![])), b"");
     let mut w = Writer::new();
     key_uuid.write(&mut w).expect("a key describes");
