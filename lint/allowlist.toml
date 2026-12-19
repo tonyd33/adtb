@@ -305,7 +305,6 @@
 "crates/adtb-lang/src/parse/op.rs" = 1
 "crates/adtb-lang/src/reads/mod.rs" = 3
 "crates/adtb-lang/src/reads/origin.rs" = 1
-"crates/adtb-lang/src/resolve.rs" = 3
 "crates/adtb-lang/src/schema/build.rs" = 1
 "crates/adtb-lang/src/schema/ids/objects.rs" = 1
 "crates/adtb-lang/src/schema/mod.rs" = 1

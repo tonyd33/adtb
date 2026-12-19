@@ -1,7 +1,7 @@
 use super::*;
 use crate::parse::{Options, parse_schema};
 use crate::schema::build;
-use crate::span::FileId;
+use crate::span::{FileId, Span};
 
 #[test]
 fn root_principal_resolves_from_empty_imports_and_the_prelude() {
