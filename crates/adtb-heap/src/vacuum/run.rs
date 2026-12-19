@@ -43,8 +43,6 @@ pub struct Report {
     pub scanned: usize,
     /// Heap pages skipped as all-visible.
     pub skipped: usize,
-    /// Slots found dead and named by index entries.
-    pub dead: usize,
     /// Index entries deleted.
     pub entries: usize,
     /// Heap slots emptied.
@@ -286,7 +284,6 @@ fn run<R: Runtime>(
     let mut report = Report {
         scanned: 0,
         skipped: 0,
-        dead: 0,
         entries: 0,
         freed: 0,
         cleared: 0,
@@ -318,7 +315,6 @@ fn run<R: Runtime>(
             }
             let w = marks.of(txns, id);
             let slots = heap.dead_slots(pager, *pid, txns.judge(pager, w))?;
-            report.dead += slots.len();
             progress.set(id, |s| s.dead_versions += slots.len());
             dead.add(id, *pid, &slots);
             if dead.bytes() >= budget {

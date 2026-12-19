@@ -113,10 +113,10 @@ pub struct Depth {
     /// Check every page and the whole retained log as the pager does, its findings kept as the
     /// pager gives them. Without it, only the pages the structures read are verified, as every
     /// read verifies them.
-    pub log: bool,
+    log: bool,
     /// Check every index's own structure, and with `contents` its entries against the heaps.
     /// Without it, the indexes are read only for the pages they own.
-    pub indexes: bool,
+    indexes: bool,
     /// Check every heap's rows and version chains, every large-value store's counts and writers,
     /// every directory's settled entries and every index entry. Without it, only the checks that
     /// decide which pages a structure owns run, and the pager checks each page a structure owns.

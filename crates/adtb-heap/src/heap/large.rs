@@ -128,14 +128,14 @@ pub(super) struct Misnamed;
 /// The header of one chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Chunk {
-    pub next: Option<Tid>,
+    next: Option<Tid>,
     /// The transaction that wrote the chunk.
-    pub writer: Xid,
+    writer: Xid,
     /// The first chunk of a value, the one a pointer names; every other chunk is named by the
     /// chunk before it.
-    pub head: bool,
+    head: bool,
     /// The number of versions that point at the value, kept in its first chunk.
-    pub count: u32,
+    count: u32,
 }
 
 fn chunk(tuple: &[u8]) -> Chunk {

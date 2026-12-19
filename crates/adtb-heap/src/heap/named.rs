@@ -67,7 +67,7 @@ pub fn refuse_named<R: Runtime, E: From<PageError> + From<OrphanEntry>>(
     if !named()? || gone()? != Some(foreign) {
         return Ok(());
     }
-    if foreign && heap.space.refuse_misnamed(pager, pid)? {
+    if foreign && heap.space().refuse_misnamed(pager, pid)? {
         return Ok(());
     }
     Err(OrphanEntry { index }.into())

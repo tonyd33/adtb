@@ -179,11 +179,11 @@ pub(super) type Read<R> = for<'p> fn(&'p Pager<R>, Pid) -> Result<PageShared<'p>
 
 /// The row versions of one constructor relation.
 pub struct Heap {
-    pub(super) id: u32,
+    id: u32,
     page_size: usize,
     /// The longest value a row holds.
     value_limit: u64,
-    pub(super) space: Space,
+    space: Space,
     large: LargeStore,
     layout: Layout,
     arrangement: Arrangement,
@@ -212,6 +212,10 @@ pub(super) fn tid(pid: Pid, slot: usize) -> Tid {
 }
 
 impl Heap {
+    pub(super) fn space(&self) -> &Space {
+        &self.space
+    }
+
     /// Create an empty heap with id `id` whose rows have fields `row`, and the empty store of its
     /// out-of-line values, with id `store`.
     pub fn create<R: Runtime>(

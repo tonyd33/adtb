@@ -531,7 +531,7 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
                 let leaf = |pid: Pid| {
                     let page = db.pager.read(pid).unwrap();
                     let position = super::super::page::HeapPage::any(&page).unwrap().position();
-                    db.heap.space.leaf_of(&db.pager, position).unwrap()
+                    db.heap.space().leaf_of(&db.pager, position).unwrap()
                 };
                 let shared = leaf(*emptied);
                 assert!(

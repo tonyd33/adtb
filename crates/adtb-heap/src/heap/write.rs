@@ -259,7 +259,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
         let above = match took {
             Some((heap, pid)) => {
                 fault(Step::Reflect)?;
-                heap.space
+                heap.space()
                     .reflect(&mut self.stage, pager, pid, Fit::Category)?
             }
             None => Above::default(),
@@ -313,7 +313,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     fn write_refused(mut self, heap: &Heap, pid: Pid) -> Result<Above, Refused> {
         let pager = self.pager;
         let above = heap
-            .space
+            .space()
             .reflect(&mut self.stage, pager, pid, Fit::Category)?;
         self.stage.commit(pager)?;
         Ok(above)
@@ -371,10 +371,10 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
         let mut gone = pager.reserve();
         let above = if removed {
             gone.free(pid);
-            heap.space
+            heap.space()
                 .vacate(&mut self.stage, pager, pid, page.position())?
         } else {
-            heap.space
+            heap.space()
                 .reflect(&mut self.stage, pager, pid, Fit::Category)?
         };
         if visible && !bit {

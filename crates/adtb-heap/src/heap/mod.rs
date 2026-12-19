@@ -165,7 +165,7 @@ impl Superseded {
 /// A version to change, optionally requiring its header to remain unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WriteTarget {
-    pub tid: Tid,
+    tid: Tid,
     expected: Option<Header>,
 }
 
