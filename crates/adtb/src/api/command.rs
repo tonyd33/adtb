@@ -339,6 +339,13 @@ pub(super) fn holds_off_vacuum(c: &Command) -> bool {
     )
 }
 
+/// A prepared text `p` running in transaction `tx`.
+#[derive(Clone, Copy)]
+pub(super) struct Running<'a> {
+    pub(super) tx: &'a Txn,
+    pub(super) p: &'a Prepared,
+}
+
 /// Where a command would run inside a transaction.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Within {
@@ -483,11 +490,10 @@ impl<R: Runtime> Engine<R> {
         Ok(out)
     }
 
-    /// Returns the value of `t`, a term of `p` reading no relation.
+    /// Returns the value of `t`, a term of the text of `run` reading no relation.
     pub(super) fn value_of(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        Running { tx, p }: Running<'_>,
         t: Tm,
         local: &mut Local,
         bounds: Bounds,
@@ -506,14 +512,14 @@ impl<R: Runtime> Engine<R> {
     /// runs, and its one root.
     fn call_of(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        run: Running<'_>,
         (bundle, query, args): (&BundleName, &str, &[Tm]),
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<(Prepared, Tm), write::Error> {
+        let p = run.p;
         let values = (args.iter())
-            .map(|a| self.value_of(tx, p, *a, local, bounds.clone()))
+            .map(|a| self.value_of(run, *a, local, bounds.clone()))
             .collect::<Result<Vec<Val>, _>>()?;
         let name = format!("{}-{}", bundle.family, bundle.version);
         let served = self.registered.lock(&self.rt);
@@ -531,14 +537,14 @@ impl<R: Runtime> Engine<R> {
     /// its refusal does not say whether the call exists. Returns the row of the call stopped.
     fn cancel_call(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        run: Running<'_>,
         key: Tm,
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
+        let p = run.p;
         let schema = p.schema();
-        let Val::Int(id) = self.value_of(tx, p, key, local, bounds)? else {
+        let Val::Int(id) = self.value_of(run, key, local, bounds)? else {
             return Err(write::Broken::KeyNotInt {
                 relation: "sys::calls",
             }
@@ -566,12 +572,12 @@ impl<R: Runtime> Engine<R> {
     /// Returns the path and the number of rows.
     fn export(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        run: Running<'_>,
         (source, path, sums_text): (Tm, &str, bool),
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
+        let p = run.p;
         let schema = p.schema();
         let confined = bounds.confined;
         if !path.ends_with(".csv") {
@@ -582,7 +588,7 @@ impl<R: Runtime> Engine<R> {
         let Ty::Set(elem) = p.terms().ty(source) else {
             return Err(write::Broken::ExportNotSetTyped.into());
         };
-        let Val::Set(found) = self.value_of(tx, p, source, local, bounds)? else {
+        let Val::Set(found) = self.value_of(run, source, local, bounds)? else {
             return Err(write::Broken::ExportNotSet.into());
         };
         let bytes = export_csv(schema, elem, found.iter(), sums_text)?;
@@ -753,15 +759,14 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Replace the row of constructor `setting` of `catalog::settings` by one holding the
-    /// fields of `value`, a term of `p`, in a transaction of its own. Returns the new row.
+    /// fields of `value`, a term of the text of `run`, in a transaction of its own. Returns the
+    /// new row.
     ///
     /// A lease setting first latches every bundle expired under the old values. A setting no part
     /// of the engine reads yet is refused.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn set_setting(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        Running { tx, p }: Running<'_>,
         (setting, value): (u32, Tm),
         local: &mut Local,
         bounds: Bounds,
@@ -925,16 +930,16 @@ impl<R: Runtime> Entered<'_, R> {
         Ok(rows(schema, elem, vec![row]))
     }
 
-    /// Run command `c` of `p` in `tx`, over `local`, what `tx` holds outside the file. Returns
-    /// its rows.
+    /// Run command `c` of the text of `run`, over `local`, what its transaction holds outside the
+    /// file. Returns its rows.
     pub(super) fn command(
         &self,
-        tx: &Txn,
-        p: &Prepared,
+        run: Running<'_>,
         (c, at): (&Command, usize),
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
+        let Running { tx, p } = run;
         let schema = p.schema();
         match c {
             Command::Explain { analyze, target } => {
@@ -966,7 +971,7 @@ impl<R: Runtime> Entered<'_, R> {
                             return Ok(explained(schema, document, text, None));
                         }
                         let (call, t) =
-                            self.call_of(tx, p, (bundle, query, args), local, bounds.clone())?;
+                            self.call_of(run, (bundle, query, args), local, bounds.clone())?;
                         explain(self.text_of(&call, &[t]), t, local)?
                     }
                     Explained::Pinned { bundle, query } => {
@@ -998,11 +1003,11 @@ impl<R: Runtime> Entered<'_, R> {
             }
             Command::SetSetting { setting, value } => {
                 let held = self.db.hold_vacuum(HoldWait::of(&bounds, at))?;
-                self.set_setting(tx, p, (*setting, *value), local, bounds, &held)
+                self.set_setting(run, (*setting, *value), local, bounds, &held)
             }
-            Command::CancelCall(key) => self.cancel_call(tx, p, *key, local, bounds),
+            Command::CancelCall(key) => self.cancel_call(run, *key, local, bounds),
             Command::TerminateSession(key) => {
-                let Val::Int(id) = self.value_of(tx, p, *key, local, bounds)? else {
+                let Val::Int(id) = self.value_of(run, *key, local, bounds)? else {
                     return Err(write::Broken::KeyNotInt {
                         relation: "sys::sessions",
                     }
@@ -1015,7 +1020,7 @@ impl<R: Runtime> Entered<'_, R> {
                 source,
                 path,
                 sums_text,
-            } => self.export(tx, p, (*source, path, *sums_text), local, bounds),
+            } => self.export(run, (*source, path, *sums_text), local, bounds),
             Command::FinalizeUpgrade => self.finalize_upgrade(schema),
             Command::PrintSchema => Err(write::Broken::Undispatched(word(c)).into()),
             other => Err(write::Error::Exec(exec::Error::Unsupported(format!(

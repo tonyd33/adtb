@@ -8,7 +8,7 @@ use adtb_lang::types::{Base, Fields, Ty};
 use crate::catalog::Dormant;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, Stop, Txn};
+use crate::write::{self, Bounds, Local, Stop};
 use adtb_store::storage::{
     self, BackupError, BackupRun, Envelope, Manifest, Passphrase, Point, Proved,
 };
@@ -16,6 +16,7 @@ use adtb_store::storage::{
 use adtb_sys::panics::{Inside, inside};
 
 use super::cause::Failure;
+use super::command::Running;
 use super::error::{FatalReason, RejectReason};
 use super::statements::Refusal;
 use super::text::{DynRows, Prepared, rows};
@@ -584,16 +585,15 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run `c` when it is `backup` or `restore`, whose refusals name their own reasons. Returns its
     /// rows, `None` for any other command.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn file_command(
         &self,
         id: TxnId,
-        tx: &Txn,
+        run: Running<'_>,
         c: &Command,
-        p: &Prepared,
         local: &mut Local,
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
+        let Running { tx, p } = run;
         match c {
             Command::Backup { path, incremental } => Some(
                 self.backup_to((path, *incremental), p, bounds)
@@ -612,7 +612,7 @@ impl<R: Runtime> Entered<'_, R> {
                         .map_err(Refusal::own)
                         .and_then(|at| {
                             let phrase =
-                                self.passphrase(id, tx, encrypt.as_ref(), p, local, bounds)?;
+                                self.passphrase(id, run, encrypt.as_ref(), local, bounds)?;
                             let grant =
                                 self.db.grant_of(tx, bounds).map_err(|e| self.met(id, e))?;
                             let to = (path.as_str(), at);
@@ -628,9 +628,9 @@ impl<R: Runtime> Entered<'_, R> {
                 decrypt,
             } => {
                 let at = point.as_ref().map_or(Ok(RestorePoint::Latest), |point| {
-                    self.point_of(id, tx, point, p, local, bounds)
+                    self.point_of(id, run, point, local, bounds)
                 });
-                let phrase = self.passphrase(id, tx, decrypt.as_ref(), p, local, bounds);
+                let phrase = self.passphrase(id, run, decrypt.as_ref(), local, bounds);
                 Some(at.and_then(|at| {
                     self.restore_from(from, to, at, phrase?.as_ref(), (p, bounds))
                         .map_err(Refusal::own)
@@ -641,20 +641,18 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the passphrase `term` evaluates to, if any.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn passphrase(
         &self,
         id: TxnId,
-        tx: &Txn,
+        run: Running<'_>,
         term: Option<&adtb_lang::kernel::Tm>,
-        p: &Prepared,
         local: &mut Local,
         bounds: &Bounds,
     ) -> Result<Option<Passphrase>, Refusal> {
         let Some(term) = term else {
             return Ok(None);
         };
-        let value = self.value_of(tx, p, *term, local, bounds.clone());
+        let value = self.value_of(run, *term, local, bounds.clone());
         match value.map_err(|e| self.met(id, e))? {
             Val::Text(text) => Ok(Some(Passphrase::new(text.to_string()))),
             _ => Err(Refusal::own(Error::invalid(
@@ -664,21 +662,20 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the point a `restore` names.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn point_of(
         &self,
         id: TxnId,
-        tx: &Txn,
+        run: Running<'_>,
         point: &adtb_lang::check::RestorePoint,
-        p: &Prepared,
         local: &mut Local,
         bounds: &Bounds,
     ) -> Result<RestorePoint, Refusal> {
+        let Running { tx, p } = run;
         use adtb_lang::check::RestorePoint as Named;
         let term = match point {
             Named::BeforeVersion(version) => return Ok(RestorePoint::Version(*version)),
             Named::AtInstant(term) => {
-                let value = self.value_of(tx, p, *term, local, bounds.clone());
+                let value = self.value_of(run, *term, local, bounds.clone());
                 return match value.map_err(|e| self.met(id, e))? {
                     Val::Instant(micros) => Ok(RestorePoint::Instant(micros)),
                     _ => Err(Refusal::own(Error::invalid(

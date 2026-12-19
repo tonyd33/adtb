@@ -3,6 +3,7 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Halt, Local, Stopped, Text, Txn};
 
 use super::admitted::Admitted;
+use super::command::Running;
 use super::text::DynRows;
 use super::{Entered, Error, TxnId};
 
@@ -126,7 +127,9 @@ impl<R: Runtime> Entered<'_, R> {
                 let run = self
                     .deployment_command(&c.command, p, (bounds.grant.as_ref(), bounds.confined))
                     .map(|done| done.map_err(Refusal::own))
-                    .or_else(|| self.file_command(id, tx, &c.command, p, local, &bounds))
+                    .or_else(|| {
+                        self.file_command(id, Running { tx, p }, &c.command, local, &bounds)
+                    })
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));
                 match run {
                     Some(Ok(rows)) => ran.push((at, rows)),
@@ -150,7 +153,7 @@ impl<R: Runtime> Entered<'_, R> {
                                 ..bounds.clone()
                             }
                         };
-                        ran.push((at, self.command(tx, p, c, local, bounds)?));
+                        ran.push((at, self.command(Running { tx, p }, c, local, bounds)?));
                     }
                 }
             }
