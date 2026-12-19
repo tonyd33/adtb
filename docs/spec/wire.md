@@ -1307,6 +1307,10 @@ transport, authentication, flow control and encoding.
 | Cancel | `CancelToken::cancel` |
 | Push | `Bundle::notices` |
 
+Subscribe, FeedAck and Push are outside the parity set of milestone 10
+of the implementation plan: they join it, on both sides, in milestone
+10b. Their rows above, and §9 and §10, state what they mean.
+
 The in-process API has operations with no message: opening a file,
 host functions and the metrics callback
 ([embedding.md](embedding.md#11-parity-with-the-server)). Credit,
