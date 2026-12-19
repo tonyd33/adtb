@@ -53,3 +53,13 @@ fn u(raw: u64, at: Lsn) {
     let b = Pid::NONE.next();
     let c = Duration::ZERO.plus(raw);
 }
+fn v(raw: u64, at: Lsn) {
+    let d = Lsn::plus(Lsn::MIN, raw);
+    let e = (Lsn::MIN).plus(raw);
+    let f = adtb_store::storage::Lsn::minus(<Lsn>::MAX, raw);
+    let g = ((adtb_store::storage::Lsn::MIN)).plus(raw);
+    let h = Lsn::plus(at, raw);
+    let i = (f(Lsn::MIN)).plus(raw);
+    let j = vec![Lsn::plus(Lsn::MIN, 1), (Lsn::MIN).minus(1)];
+    let k = Duration::plus(Duration::ZERO, raw);
+}

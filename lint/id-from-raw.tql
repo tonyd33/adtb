@@ -2,8 +2,9 @@
 -- `CtorId`, `HeapNo`, `ThreadId`, `FileId`, `HeapId`, `IndexId`, `BuildId`, `TxnId`), named by a
 -- path with or without a qualified `<..>` type, a raw identifier or spaces around `::`, called or
 -- passed as a value, or written in a macro's arguments; a `plus` or `minus` called on a constant of
--- one of those types named by such a path, as `Lsn::MIN.plus(n)`, which builds any id from a raw
--- number, or written in a macro's arguments; a `macro_rules!` whose body calls either on
+-- one of those types named by such a path, as `Lsn::MIN.plus(n)` or `(Lsn::MIN).plus(n)`, or
+-- through the call path with such a constant first, as `Lsn::plus(Lsn::MIN, n)`, which builds any
+-- id from a raw number, or written in a macro's arguments; a `macro_rules!` whose body calls either on
 -- a metavariable, as `$t::from_raw`; and a `use .. as` rename or a `type` alias of one of those
 -- types, under which a call is not seen. A macro holding several counts once. A site inside an
 -- item, statement or module an outer `cfg` attribute marks as test code does not count:
@@ -40,18 +41,29 @@ paths = do {
   return p;
 };
 
+-- A constant of an id type named by a path, inside any parentheses.
+constant = r"^(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*$";
+
 offsets = do {
   c <- descendants_of_kind :call_expression;
   f <- pure c | #function | keep (is_kind :field_expression);
   guard $ has (#field | keep (\n -> text n ~ r"^(plus|minus)$")) f;
-  guard $ has (#value | keep (\v -> text v ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*$")) f;
+  guard $ has (#value | keep (\v -> text v ~ constant)) f;
+  guard $ not (tested c);
+  return c;
+};
+
+path_offsets = do {
+  c <- descendants_of_kind :call_expression;
+  guard $ has (#function | keep (\f -> text f ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(plus|minus)$")) c;
+  guard $ has (#arguments | keep (\a -> text a ~ r"^\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,")) c;
   guard $ not (tested c);
   return c;
 };
 
 macro_args = do {
   m <- descendants_of_kind :macro_invocation;
-  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw|from_le_bytes|[A-Z][A-Z0-9_]*\s*\.\s*(plus|minus))\b";
+  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw\b|from_le_bytes\b|[A-Z][A-Z0-9_]*[\s)]*\.\s*(plus|minus)\b|(plus|minus)\s*\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,)";
   guard $ not (tested m);
   return m;
 };
@@ -76,4 +88,4 @@ aliases = do {
   return t;
 };
 
-main = paths `alt` offsets `alt` macro_args `alt` generic_macros `alt` renames `alt` aliases | arr range;
+main = paths `alt` offsets `alt` path_offsets `alt` macro_args `alt` generic_macros `alt` renames `alt` aliases | arr range;

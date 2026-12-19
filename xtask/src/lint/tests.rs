@@ -765,7 +765,9 @@ fn an_id_from_raw_from_le_bytes_or_offset_from_a_constant_by_any_path_value_macr
         sites_of("id-from-raw.tql", "id_from_raw", "id_from_raw.rs.txt"),
         lines_of(
             "id_from_raw.rs.txt",
-            &[1, 2, 4, 5, 6, 7, 8, 27, 30, 31, 32, 33, 36, 47, 48, 49, 52]
+            &[
+                1, 2, 4, 5, 6, 7, 8, 27, 30, 31, 32, 33, 36, 47, 48, 49, 52, 57, 58, 59, 60, 63
+            ]
         )
     );
 }
