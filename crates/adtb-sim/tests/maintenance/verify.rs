@@ -97,9 +97,9 @@ fn a_planted_insert_that_fails_leaves_nothing_of_its_transaction() {
             "serializer, waits"
         );
         assert_eq!(
-            1,
+            0,
             t.take_ends_by_drop(),
-            "the insert's transaction ended by drop"
+            "the insert's transaction aborted, none dropped"
         );
     });
 }

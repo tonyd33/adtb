@@ -218,9 +218,12 @@ impl<R: Runtime> Testing<'_, R> {
         let tx = w.begin().map_err(Failed::Write)?;
         let xid = tx.xid().expect("a read-write transaction has an id");
         let tids = rows.iter().map(|row| heap.insert(pager, xid, row));
-        let tids = tids.collect::<Result<Vec<_>, _>>()?;
-        w.commit(tx).map_err(Failed::Write)?;
-        Ok(tids)
+        match tids.collect::<Result<Vec<_>, _>>() {
+            Ok(tids) => w.commit(tx).map(|_| tids).map_err(Failed::Write),
+            Err(e) => Err(w
+                .abandon(tx, || Failed::from(e), Failed::Write)
+                .unwrap_or_else(|failed| failed)),
+        }
     }
 }
 

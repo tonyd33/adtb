@@ -11,3 +11,11 @@ raw stock::items Nope
 
 raw stock::items Open
   Text("a"), I64(1), I64(2)
+
+probe transactions
+----
+running 0
+waits 0
+serializer 0
+readers 0
+dropped 0

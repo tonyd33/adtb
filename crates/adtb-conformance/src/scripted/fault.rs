@@ -663,12 +663,7 @@ impl State {
                         .ok_or_else(|| Differs::at(step, "no such constructor"))?,
                 };
                 let rows = raw::rows(&step.body).map_err(|e| Differs::at(step, e))?;
-                let written = t.plant(Plant::Insert { heap, rows });
-                if written.is_err() {
-                    // A failed insert plant ends its transaction by drop, which the close refuses.
-                    t.take_ends_by_drop();
-                }
-                written
+                t.plant(Plant::Insert { heap, rows })
                     .map(drop)
                     .map_err(|e| failed("the rows are not written", &e))
             }
