@@ -1,0 +1,53 @@
+# Only a call the transaction admits to run fixes the version its statements run at: a call
+# cancelled before it starts fixes none, so the next call runs at its own version, which a later
+# call at another version then mixes with. A call admitted that then fails fixes the version.
+seed 7
+use auth
+log
+  module auth
+  rename field User.name to display
+bundle web-1.0 pins 1 edition "2026-10" use names
+bundle web-2.0 pins 2 edition "2026-10"
+  import auth
+  query names () -> Set Text = from u in users select u.display
+reopen
+
+call web-1.0 2 committed
+  "ann"
+----
+users.key(1)
+
+begin text_first
+
+in text_first cancelled error Cancelled
+  from u in users select u.display
+
+in text_first call web-1.0 1
+----
+"ann"
+
+in text_first error MixedVersions
+  from u in users select u.display
+
+rollback text_first
+
+begin call_first
+
+in call_first cancelled call web-1.0 1 error Cancelled
+
+in call_first call web-2.0 1
+----
+"ann"
+
+in call_first call web-1.0 1 error MixedVersions
+
+rollback call_first
+
+begin failed_first
+
+in failed_first error Faulted { fault: DivisionByZero }
+  from u in users select 1 / 0
+
+in failed_first call web-2.0 1 error MixedVersions
+
+rollback failed_first

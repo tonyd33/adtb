@@ -440,17 +440,21 @@ fn duration(text: &str) -> Option<Duration> {
 #[derive(Default)]
 struct Prefix<'a> {
     txn: Option<&'a str>,
+    cancelled: bool,
     role: Option<&'a str>,
     assert: Option<&'a str>,
 }
 
-/// Returns the `in NAME`, `as ROLE` and `assert VALUE` prefixes of `line`, in that order, and the
-/// directive after them.
+/// Returns the `in NAME [cancelled]`, `as ROLE` and `assert VALUE` prefixes of `line`, in that
+/// order, and the directive after them.
 fn prefixed(line: &str) -> (Prefix<'_>, &str) {
     let mut p = Prefix::default();
     let mut line = line;
     if let Some((txn, rest)) = line.strip_prefix("in ").and_then(|r| r.split_once(' ')) {
         (p.txn, line) = (Some(txn), rest);
+        if let Some(rest) = line.strip_prefix("cancelled ") {
+            (p.cancelled, line) = (true, rest);
+        }
     }
     if let Some((role, rest)) = line.strip_prefix("as ").and_then(|r| r.split_once(' ')) {
         (p.role, line) = (Some(role), rest);
@@ -510,7 +514,9 @@ impl Prefix<'_> {
                 ));
         let assert = sent || call || matches!(head, Head::Begin { .. });
         let failed = !matches!(head, Head::Failed(_)) || self.role.is_some();
+        let cancelled = matches!(head, Head::Error(_) | Head::Call { error: Some(_), .. });
         failed
+            && (!self.cancelled || cancelled)
             && (self.role.is_none() || role)
             && (self.txn.is_none() || txn)
             && (self.assert.is_none() || assert)
@@ -684,6 +690,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
             via: None,
             role: prefix.role.map(str::to_owned),
             txn: prefix.txn.map(str::to_owned),
+            cancelled: prefix.cancelled,
             assert: prefix.assert.map(str::to_owned),
             head,
             body,

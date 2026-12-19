@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use adtb::{
-    AdHocTransaction, CallOptions, Database, Error, InTxn, TxnCallOptions, TxnOptions, Value,
+    AdHocTransaction, CallOptions, CancelToken, Database, Error, InTxn, TxnCallOptions, TxnOptions,
+    Value,
 };
 use adtb_lang::textual::{self, Form};
 use adtb_lang::types::Ty;
@@ -46,6 +47,20 @@ pub(super) fn named<'t, 'a>(
     }
 }
 
+/// Returns the options of the step's call of a transaction, its cancel token already cancelled
+/// when the step states `cancelled`.
+pub(super) fn call_options(step: &Step) -> TxnCallOptions {
+    let cancel = step.cancelled.then(|| {
+        let token = CancelToken::new();
+        token.cancel();
+        token
+    });
+    TxnCallOptions {
+        cancel,
+        ..TxnCallOptions::default()
+    }
+}
+
 /// Returns how the step's body ended, sent as one call in process for the asserted principal
 /// or as one call of the transaction the step names.
 pub(super) fn texted(
@@ -54,7 +69,7 @@ pub(super) fn texted(
     step: &Step,
 ) -> Result<Sent, Differs> {
     let got = match named(txns, step)? {
-        Some(t) => t.query_text(&step.body, &[], &TxnCallOptions::default()),
+        Some(t) => t.query_text(&step.body, &[], &call_options(step)),
         None => {
             let opts = CallOptions {
                 assert: asserted(db, step)?,

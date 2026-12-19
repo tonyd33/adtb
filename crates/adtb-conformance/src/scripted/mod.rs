@@ -139,7 +139,8 @@
 //! - `in NAME` before `run`, `query`, `error`, `fatal`, `retry`, `plan`, `probe plan` or a `call`
 //!   with an ordinal:
 //!   one call of transaction NAME; `committed` states a registered transaction committing with
-//!   it.
+//!   it. `in NAME cancelled` before `error` or a `call` with an ordinal and a refusal makes the
+//!   call with a cancel token already cancelled.
 //! - `assert VALUE` before `run`, `query`, `error`, `call` or `begin`, after any `as`: the call
 //!   or transaction runs for principal VALUE. With `in` or `assert` a body is one call.
 //! - `fatal VALUE`, `retry VALUE`: the body, one ad hoc call in process, failing with exactly
@@ -544,6 +545,8 @@ struct Step {
     role: Option<String>,
     /// The transaction an `in` prefix names, the step then one call of it.
     txn: Option<String>,
+    /// Whether the `in` prefix states `cancelled`, the call then made already cancelled.
+    cancelled: bool,
     /// The principal an `assert` prefix states, in textual syntax.
     assert: Option<String>,
     head: Head,

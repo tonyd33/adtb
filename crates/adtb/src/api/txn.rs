@@ -331,7 +331,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     /// before beginning execution.
     ///
     /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
-    /// from the first statement's.
+    /// from that of the first statement admitted. A statement refused before its grant is admitted
+    /// fixes no version.
     pub(super) fn run(
         &mut self,
         e: &Entered<'_, R>,
@@ -341,22 +342,23 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         on_ready: impl FnOnce(),
     ) -> Result<Evaluated<Vec<DynRows>>, Error> {
         let lent = self.take(e)?;
-        if *self.runs_at.get_or_insert(at) != at {
+        if self.runs_at.is_some_and(|fixed| fixed != at) {
             return Err(Error::rejected(RejectReason::MixedVersions));
         }
-        match self.run_taken(e, lent.txn(), admitted, opts, on_ready) {
+        match self.run_taken(e, lent.txn(), (admitted, at), opts, on_ready) {
             Ok(rows) => Ok(rows),
             Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
             Err(Failed { error, ends: false }) => Err(error),
         }
     }
 
-    /// Run the call as [`AdHocTransaction::run`] does on `tx`, taken for it.
+    /// Run the call as [`AdHocTransaction::run`] does on `tx`, taken for it, fixing the
+    /// transaction's version at `at` once its grant is admitted.
     fn run_taken(
         &mut self,
         e: &Entered<'_, R>,
         tx: &Txn,
-        admitted: &Admitted,
+        (admitted, at): (&Admitted, RunsAt),
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
     ) -> Result<Evaluated<Vec<DynRows>>, Failed> {
@@ -389,6 +391,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 ends: expired(&error),
                 error,
             })?;
+        self.runs_at = Some(at);
         on_ready();
         let ran = e.statements(self.id, tx, admitted, &mut self.local, bounds);
         self.slot.rest(e.rt.now());

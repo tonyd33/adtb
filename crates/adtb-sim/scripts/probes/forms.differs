@@ -50,6 +50,7 @@ scripts/probes/forms/heal-word.test:3: `heal now` is not a directive
 scripts/probes/forms/host-bare.test:1: `host` is not a directive
 scripts/probes/forms/in-as.test:3: `in t as bob run` is not a directive
 scripts/probes/forms/in-begin.test:3: `in t begin u` is not a directive
+scripts/probes/forms/in-cancelled-run.test:3: `in t cancelled run` is not a directive
 scripts/probes/forms/in-unbound-call.test:3: `in t call app` is not a directive
 scripts/probes/forms/leak-bodied.test:3: `leak heap items Open` takes no body
 scripts/probes/forms/log-bodiless.test:2: `log` takes a body

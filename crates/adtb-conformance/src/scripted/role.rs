@@ -11,7 +11,7 @@ use adtb::key::Scalar;
 use adtb::runtime::{ThreadId, Threads};
 use adtb::{
     CallOptions, Called, Completion, Database, Determinism, DynRows, Error, Observation,
-    OpenOptions, Pins, Registered, RoleBinding, Task, TaskOptions, TxnCallOptions, Value,
+    OpenOptions, Pins, Registered, RoleBinding, Task, TaskOptions, Value,
 };
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
@@ -19,7 +19,7 @@ use adtb_sim::SimRuntime;
 
 use super::plan;
 use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected, sleep};
-use super::txn::{Txns, asserted, named, pending};
+use super::txn::{Txns, asserted, call_options, named, pending};
 use super::{Head, Step};
 
 /// The schema owner's role, which a `grant`, `revoke` or `register` step with no `as` prefix
@@ -88,7 +88,7 @@ pub(super) fn called(
     let opts = asserting(db, step)?;
     let got = match (handle, named(txns, step)?) {
         (Handle::Owner(reg), Some(t)) => t
-            .call(reg, ordinal, &args, &TxnCallOptions::default())
+            .call(reg, ordinal, &args, &call_options(step))
             .and_then(pending)
             .map(|(committed, r)| (committed, vec![r])),
         (Handle::Role(_), Some(_)) => unreachable!("a role calls in no transaction"),
