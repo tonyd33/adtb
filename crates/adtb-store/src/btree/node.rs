@@ -177,7 +177,8 @@ impl<'a> Node<'a> {
     }
 
     /// Returns the remainders of the posting cell at `at`, or `None` for a
-    /// cell that is not a posting.
+    /// cell that is not a posting, `Malformed` when they are none or do not
+    /// increase.
     fn rest_at(&self, at: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
         let key = self.key_at(at)?;
         if u16_at(self.page, at) & POSTING == 0 {
@@ -193,7 +194,11 @@ impl<'a> Node<'a> {
         let mut rest = Vec::with_capacity(n.min(self.page.len()));
         for _ in 0..n {
             let len = usize::from(*self.page.get(p).ok_or(Malformed)?);
-            rest.push(self.page.get(p + 1..p + 1 + len).ok_or(Malformed)?);
+            let r = self.page.get(p + 1..p + 1 + len).ok_or(Malformed)?;
+            if rest.last().is_some_and(|&last| last >= r) {
+                return Err(Malformed);
+            }
+            rest.push(r);
             p += 1 + len;
         }
         if rest.is_empty() {
@@ -236,7 +241,8 @@ impl<'a> Node<'a> {
         self.key_at(self.slot(i)?)
     }
 
-    /// Returns the remainders of slot `i` if it is a posting.
+    /// Returns the remainders of slot `i` if it is a posting, `Malformed` when
+    /// they are none or do not increase.
     pub(super) fn rest(&self, i: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
         self.rest_at(self.slot(i)?)
     }
@@ -482,20 +488,18 @@ impl Item {
     }
 
     /// Keep the remainders of this posting below the first that, joined to
-    /// the key, passes `x`, and return a posting of the others.
-    ///
-    /// Preconditions:
-    /// - This is a posting whose first entry is below `x` and whose last is
-    ///   above it.
-    pub(super) fn cut(&mut self, x: &[u8]) -> Item {
+    /// the key, passes `x`, and return a posting of the others, `Malformed`
+    /// when either part would be empty.
+    pub(super) fn cut(&mut self, x: &[u8]) -> Result<Item, Malformed> {
         let j = self
             .rest
             .partition_point(|s| cmp_joined(x, &self.key, s) == Ordering::Greater);
-        Item {
-            key: self.key.clone(),
-            child: None,
-            rest: self.rest.split_off(j),
+        if j == 0 {
+            return Err(Malformed);
         }
+        let upper = Item::posting(self.key.clone(), self.rest[j..].to_vec()).ok_or(Malformed)?;
+        self.rest.truncate(j);
+        Ok(upper)
     }
 
     /// Returns this item with the entries `keep` refuses removed, `None` when

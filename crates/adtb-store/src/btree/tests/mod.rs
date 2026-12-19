@@ -363,7 +363,7 @@ fn a_full_posting_is_cut_around_an_entry_inside_it() {
         vec![Item::posting(b"k".to_vec(), rest.clone()).expect("an increasing posting")];
     let cap = items[0].cost();
     let added = leaf::add(&mut items, &[b'k', 100, 1], cap);
-    assert_eq!(added, leaf::Added::Cut(1));
+    assert_eq!(added, Ok(leaf::Added::Cut(1)));
     let entries: Vec<Vec<u8>> = items.iter().flat_map(Item::entries).collect();
     let mut expected: Vec<Vec<u8>> = rest.iter().map(|r| [&b"k"[..], r].concat()).collect();
     expected.insert(101, vec![b'k', 100, 1]);
@@ -417,10 +417,9 @@ fn remainders_that_do_not_increase_are_malformed_in_a_page_and_build_no_posting(
         bad[at + 6] = first;
         bad[at + 8] = second;
         let n = Node::new(&bad).unwrap();
-        assert_eq!(
-            leaf::entries(&n),
-            Ok(vec![vec![b'k', first], vec![b'k', second]])
-        );
+        assert_eq!(n.rest(0), Err(Malformed));
+        assert_eq!(leaf::entries(&n), Err(Malformed));
+        assert_eq!(leaf::contains(&n, &[b'k', first]), Err(Malformed));
         assert_eq!(n.item(0), Err(Malformed));
         let run = [leaf(&[b'k', first]), leaf(&[b'k', second])];
         assert_eq!(leaf::dedup(&run, &|_| Some(1), 1000), Err(Malformed));

@@ -135,7 +135,9 @@ impl Added {
 
 /// Add `x`, which is not among them, to the leaf items `items`, joining the
 /// posting whose key it starts with while the posting costs at most `cap`.
-pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
+/// Returns `Malformed`, `items` unchanged, when the posting it lands inside
+/// cannot be cut around it.
+pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Result<Added, Malformed> {
     let last_below = |it: &Item| it.entries().last().is_some_and(|l| l.as_slice() < x);
     let c = items.partition_point(last_below);
     if let Some(it) = items.get(c)
@@ -144,22 +146,22 @@ pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
     {
         if let Some(grown) = it.joined(x).filter(|g| g.cost() <= cap) {
             items[c] = grown;
-            return Added::Joined(c);
+            return Ok(Added::Joined(c));
         }
-        let upper = items[c].cut(x);
+        let upper = items[c].cut(x)?;
         items.insert(c + 1, upper);
         items.insert(c + 1, Item::entry(x.to_vec()));
-        return Added::Cut(c + 1);
+        return Ok(Added::Cut(c + 1));
     }
     for at in [c, c.wrapping_sub(1)] {
         let joined = items.get(at).and_then(|it| it.joined(x));
         if let Some(grown) = joined.filter(|g| g.cost() <= cap) {
             items[at] = grown;
-            return Added::Joined(at);
+            return Ok(Added::Joined(at));
         }
     }
     items.insert(c, Item::entry(x.to_vec()));
-    Added::Inserted(c)
+    Ok(Added::Inserted(c))
 }
 
 /// Returns `items` with each run of entries that share a key, as `key_len`
@@ -237,7 +239,7 @@ pub(super) fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
         return Ok(true);
     }
     let mut items = n.view().items()?;
-    add(&mut items, x, cap);
+    add(&mut items, x, cap)?;
     if !n.view().fits(&items)? {
         return Ok(false);
     }

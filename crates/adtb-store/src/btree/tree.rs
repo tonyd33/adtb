@@ -842,7 +842,9 @@ impl BTree {
             }
         }
         let mut items = latched(&g, pid, self.owner)?.items().map_err(malformed)?;
-        let at = leaf::add(&mut items, entry, cap).index();
+        let at = leaf::add(&mut items, entry, cap)
+            .map_err(malformed)?
+            .index();
         if let Some((sep, q)) = self.split_page(pager, &mut g, 0, &items, at, None)? {
             drop(g);
             let from = stack.pop().unwrap_or(self.root);
