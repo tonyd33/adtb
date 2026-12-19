@@ -12,9 +12,9 @@ the same scheduler that runs the engine's own pipelines.
 `RoleBinding::submit`, `RoleSession::submit_text` and the owned `Task`
 they return implement §1.1, §1.2, §3.1 and §3.2, and the cancellation,
 completion and notification of §1.3 for calls outside an interactive
-transaction. The interactive transaction registry of §3.3, the parts of
-§1.3 that name it, and the connection side of §1.3 are planned for
-milestone 10 (§5.2). This boundary is separate from the synchronous
+transaction. The interactive transaction registry of §3.3 and the parts
+of §1.3 that name it exist as §5.1 states; the connection side of §1.3
+is planned for milestone 10 (§5.2). This boundary is separate from the synchronous
 embedded-owner entry points of §4; those remain usable with their
 existing meaning. The names in the operation tables describe
 ownership, not public Rust methods.
@@ -603,7 +603,34 @@ may occupy its worker.
 The statement limit of a produced read counts only the time its units
 run, not its waits for capacity; a slow reader meets the stream idle
 limit instead.
-There is no transaction registry. The scheduler
+The registry of §3.3 exists. `RoleSession::begin` and
+`RoleBinding::begin` return a task whose completion, `Begun`, names
+the transaction; `submit_text_in`, `RoleBinding::submit_in`, `commit`
+and `rollback` submit its requests, each a task. Its key is the role's
+id and, for a binding, the registration's name with the versions the
+binding observed. A role session stands for one connection: while
+requests of one session are queued, running or draining, a request of
+another is refused `TransactionBusy` at the submit, and requests of one
+session run in the order submitted, each waiting without a worker for
+the one before it to let go of the transaction. A request lets go when
+its task ends: once drained, cancelled or dropped. A call settles
+`Provisional`, with the position of the transaction's snapshot, when
+its statements end; a later cancel, drop or idle expiry abandons its
+remaining output and leaves its effects. Cancelling or dropping a
+Begin, Commit or Rollback does not stop it, and none of them takes a
+memory grant. A failed call takes back its statements; a failure whose
+class ends the transaction, a serialization failure or the transaction
+limit, aborts it. The engine ends a transaction past its transaction or
+idle limit, the file's limits when it began, while no call runs its
+statements, a call waiting for capacity included; later requests are
+answered `TransactionExpired` until a Commit or Rollback has been so
+answered, and the registry then forgets it. A call states no
+assertion, position to read after or rerun count: each is refused with
+`Invalid`. Text runs at the snapshot's version and a registered call at
+its pinned version, and a transaction refuses the second with
+`MixedVersions`. Each call is checked against the schema alone, so a
+temp relation one call declares is unknown to the next, and a commit is
+`local` whatever durability it names. The scheduler
 admits resumable calls within bounded queue entries and bytes, orders
 them by priority class, then the call's priority within the class,
 then transaction start, and hands a refused call
@@ -633,6 +660,9 @@ shared api exports and scheduler signatures at a time.
 | Result/task ownership | `crates/adtb/src/api/server/{task,result}.rs` and executor batch handoff, preserving `api/{text,arrow,typed}.rs` facades. Verify slow readers stop actual production within grants, snapshots remain held through encoded-but-unsent data until drain/drop, transferred batches stay charged, no failed-attempt rows escape, and cancel/commit/idle races retain the correct outcome. |
 | Interactive registry | `crates/adtb/src/api/server/transaction.rs`, `api/txn.rs` integration and simulator tests after task and authority APIs land. Verify same-role/binding reconnection, wrong-authority hiding, busy/FIFO behavior, call rollback vs serialization abort, limits and disconnect. |
 | Transport consumer | `crates/adtb-server/src/connection/` and Unix transport modules after providers land. Verify actual peer authentication, wire credit/compression accounting and disconnect/cancel parity against provider tests. |
+
+The authority and binding, resumable engine work, result/task ownership
+and interactive registry slices exist; the transport consumer does not.
 
 A first Unix development milestone uses an explicitly provisioned
 current-version bundle and zero optional client request ids. It still
