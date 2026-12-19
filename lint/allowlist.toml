@@ -143,7 +143,6 @@
 "crates/adtb-lang/src/analysis/volatile.rs" = 1
 "crates/adtb-lang/src/capability.rs" = 1
 "crates/adtb-lang/src/depends.rs" = 1
-"crates/adtb-lang/src/elab/mod.rs" = 1
 "crates/adtb-lang/src/elab/query.rs" = 2
 "crates/adtb-lang/src/norm/fix.rs" = 5
 "crates/adtb-lang/src/norm/limit.rs" = 2
@@ -157,7 +156,7 @@
 "crates/adtb-lang/src/translate/walk_keys.rs" = 1
 "crates/adtb-reference/src/eval.rs" = 2
 "crates/adtb-reference/src/stmt.rs" = 8
-"crates/adtb-testkit/tests/soundness/reads.rs" = 5
+"crates/adtb-testkit/tests/soundness/reads.rs" = 4
 "crates/adtb/src/api/reads.rs" = 1
 "crates/adtb/src/api/stated.rs" = 1
 "crates/adtb/src/catalog/moved.rs" = 1

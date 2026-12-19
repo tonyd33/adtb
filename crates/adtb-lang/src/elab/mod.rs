@@ -724,17 +724,15 @@ impl<'a> Source<'a> {
     /// another variable; `None` when it begins with no such `match` or the `match` has no arm
     /// for `ctor`.
     pub fn branch(self, ctor: u32) -> Option<Source<'a>> {
-        let Kind::Lam(row, body) = self.terms.kind(self.root) else {
-            return None;
-        };
-        let (row, body) = match self.terms.kind(*body) {
-            Kind::Let(x, e, k) if self.terms.kind(*e).as_var() == Some(*row) => (x, k),
+        let (row, body) = self.terms.lambda(self.root)?;
+        let (row, body) = match self.terms.kind(body).as_let() {
+            Some((x, e, k)) if self.terms.kind(e).as_var() == Some(row) => (x, k),
             _ => (row, body),
         };
-        let Kind::Case { scrutinee, arms } = self.terms.kind(*body) else {
+        let Kind::Case { scrutinee, arms } = self.terms.kind(body) else {
             return None;
         };
-        if self.terms.kind(*scrutinee).as_var() != Some(*row) {
+        if self.terms.kind(*scrutinee).as_var() != Some(row) {
             return None;
         }
         arms.iter()

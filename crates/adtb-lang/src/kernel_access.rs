@@ -81,4 +81,12 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Returns the variable, bound value and body of a `let`, `None` for any other term.
+    pub fn as_let(&self) -> Option<(Var, Tm, Tm)> {
+        match self {
+            Kind::Let(x, e, body) => Some((*x, *e, *body)),
+            _ => None,
+        }
+    }
 }

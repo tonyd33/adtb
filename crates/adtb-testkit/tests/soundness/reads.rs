@@ -294,10 +294,7 @@ impl Observe for Seen<'_> {
             .or_insert_with(|| {
                 terms
                     .iter()
-                    .filter_map(|n| match n.kind {
-                        Kind::Let(_, e, _) => Some(e),
-                        _ => None,
-                    })
+                    .filter_map(|n| n.kind.as_let().map(|(_, e, _)| e))
                     .collect()
             })
             .contains(&t);
