@@ -106,6 +106,13 @@ struct Selected {
     body: Tm,
 }
 
+/// A term under match and its type.
+#[derive(Clone, Copy)]
+struct Scrutinee<'t> {
+    tm: Tm,
+    ty: &'t Ty,
+}
+
 /// Where matching continues: `k` on a match, `f` otherwise.
 #[derive(Clone, Copy)]
 struct Cont {
@@ -372,7 +379,8 @@ impl Checker<'_> {
                     let row = restrict(self.schema, &sty, vec![c]);
                     let x = self.fresh(row.clone());
                     let xt = self.var_tm(x);
-                    let m = self.chain(Some(c), xt, &row, &irs, &selected, &ty);
+                    let y = Scrutinee { tm: xt, ty: &row };
+                    let m = self.chain(Some(c), y, &irs, &selected, &ty);
                     case_arms.push((c, x, m));
                 }
                 let xt = self.var_tm(xi);
@@ -380,7 +388,8 @@ impl Checker<'_> {
             }
             None => {
                 let xt = self.var_tm(xi);
-                self.chain(None, xt, &sty, &irs, &selected, &ty)
+                let y = Scrutinee { tm: xt, ty: &sty };
+                self.chain(None, y, &irs, &selected, &ty)
             }
         };
         let tm = self.b().let_(xi, s.tm, body, ty);
@@ -1135,12 +1144,10 @@ impl Checker<'_> {
     /// Compile the arms that can match constructor `c` of the scrutinee, every arm when `c` is `None`, to tests tried in order and ending in `Unreachable`.
     /// Each arm is `If(test, body, rest)`: `test` holds its pattern's tests and then its guard, and `body` matches the pattern again to bind its names.
     /// An arm with a `selected` entry takes its guard and body from it and binds nothing in `test`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn chain(
         &mut self,
         c: Option<u32>,
-        y: Tm,
-        y_ty: &Ty,
+        y: Scrutinee<'_>,
         arms: &[ArmIr],
         selected: &[Option<Selected>],
         res: &Ty,
@@ -1170,7 +1177,7 @@ impl Checker<'_> {
                         res: &bt,
                     };
                     let k = sel.guard.unwrap_or(yes);
-                    let test = self.alts(c, y, y_ty, &alts, &tests, Cont { k, f: no });
+                    let test = self.alts(c, y, &alts, &tests, Cont { k, f: no });
                     (test, sel.body)
                 }
                 None => {
@@ -1182,13 +1189,13 @@ impl Checker<'_> {
                         res: &bt,
                     };
                     let k = arm.guard.unwrap_or(yes);
-                    let test = self.alts(c, y, y_ty, &alts, &tests, Cont { k, f: no });
+                    let test = self.alts(c, y, &alts, &tests, Cont { k, f: no });
                     let binds = Cx {
                         binds: Binding::Lets(&arm.binds),
                         res,
                     };
                     let k = arm.body.as_ref().expect("checked").tm;
-                    let body = self.alts(c, y, y_ty, &alts, &binds, Cont { k, f: unreachable });
+                    let body = self.alts(c, y, &alts, &binds, Cont { k, f: unreachable });
                     (test, body)
                 }
             };
@@ -1204,14 +1211,13 @@ impl Checker<'_> {
     }
 
     /// Match `y` against the alternatives `alts` in order, continuing with `cont.k` under the binders of the first that matches.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    fn alts(&mut self, c: Option<u32>, y: Tm, y_ty: &Ty, alts: &[&Pat], cx: &Cx, cont: Cont) -> Tm {
+    fn alts(&mut self, c: Option<u32>, y: Scrutinee<'_>, alts: &[&Pat], cx: &Cx, cont: Cont) -> Tm {
         let mut f = cont.f;
         for p in alts.iter().rev() {
             let cont = Cont { k: cont.k, f };
             f = match (p, c) {
-                (Pat::Ctor { .. }, Some(c)) => self.compile_fields(y, y_ty, c, p, cx, cont),
-                _ => self.compile(y, y_ty, p, cx, cont),
+                (Pat::Ctor { .. }, Some(c)) => self.compile_fields(y, c, p, cx, cont),
+                _ => self.compile(y, p, cx, cont),
             };
         }
         f
@@ -1275,7 +1281,8 @@ impl Checker<'_> {
     fn selector(&mut self, xi: Var, sty: &Ty, alts: &[&Pat], name: &str, ty: &Ty) -> Tm {
         let xt = self.var_tm(xi);
         let Some(sig) = self.signature(sty) else {
-            return self.select_chain(None, xt, sty, alts, name, ty);
+            let y = Scrutinee { tm: xt, ty: sty };
+            return self.select_chain(None, y, alts, name, ty);
         };
         let mut arms = Vec::new();
         for (c, _) in sig {
@@ -1290,7 +1297,8 @@ impl Checker<'_> {
                     _ => true,
                 })
                 .collect();
-            let body = self.select_chain(Some(c), y, &row, &here, name, ty);
+            let y = Scrutinee { tm: y, ty: &row };
+            let body = self.select_chain(Some(c), y, &here, name, ty);
             arms.push((c, x, body));
         }
         self.b().case(xt, arms, ty.clone())
@@ -1299,12 +1307,10 @@ impl Checker<'_> {
     /// Returns the value `name` takes in the first of `alts` that matches `y`, binding no variable;
     /// the last is taken untested, and an alternative that selects the same value as those after
     /// it is not tested.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn select_chain(
         &mut self,
         c: Option<u32>,
-        y: Tm,
-        y_ty: &Ty,
+        y: Scrutinee<'_>,
         alts: &[&Pat],
         name: &str,
         ty: &Ty,
@@ -1323,7 +1329,7 @@ impl Checker<'_> {
             f: unreachable,
         };
         for p in alts.iter().rev() {
-            let bound = self.alts(c, y, y_ty, &[*p], &cx, settled);
+            let bound = self.alts(c, y, &[*p], &cx, settled);
             if out == unreachable {
                 out = bound;
                 continue;
@@ -1335,7 +1341,7 @@ impl Checker<'_> {
                 binds: Binding::None,
                 res: &bt,
             };
-            let test = self.alts(c, y, y_ty, &[*p], &tests, Cont { k: yes, f: no });
+            let test = self.alts(c, y, &[*p], &tests, Cont { k: yes, f: no });
             out = if test == yes {
                 bound
             } else {
@@ -1363,7 +1369,8 @@ impl Checker<'_> {
     }
 
     /// Match `y` against `p`, continuing with `k`, under the binders of `p`, on a match and with `f` otherwise.
-    fn compile(&mut self, y: Tm, y_ty: &Ty, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
+    fn compile(&mut self, s: Scrutinee<'_>, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
+        let Scrutinee { tm: y, ty: y_ty } = s;
         let Cont { k, f } = cont;
         let settled = self.terms.kind(f).is_unreachable();
         match p {
@@ -1382,7 +1389,7 @@ impl Checker<'_> {
             Pat::Or(alts) => {
                 let mut out = f;
                 for a in alts.iter().rev() {
-                    out = self.compile(y, y_ty, a, cx, Cont { k, f: out });
+                    out = self.compile(s, a, cx, Cont { k, f: out });
                 }
                 out
             }
@@ -1396,7 +1403,8 @@ impl Checker<'_> {
                     let x = self.fresh(row.clone());
                     let body = if set.contains(&d) {
                         let xt = self.var_tm(x);
-                        self.compile_fields(xt, &row, d, p, cx, cont)
+                        let x = Scrutinee { tm: xt, ty: &row };
+                        self.compile_fields(x, d, p, cx, cont)
                     } else {
                         f
                     };
@@ -1414,8 +1422,8 @@ impl Checker<'_> {
     }
 
     /// Match the binder and field patterns of `p` against `y`, a value known to have constructor `c`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    fn compile_fields(&mut self, y: Tm, y_ty: &Ty, c: u32, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
+    fn compile_fields(&mut self, s: Scrutinee<'_>, c: u32, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
+        let Scrutinee { tm: y, ty: y_ty } = s;
         let Pat::Ctor { binder, fields, .. } = p else {
             unreachable!("compile_fields takes a constructor pattern")
         };
@@ -1429,7 +1437,8 @@ impl Checker<'_> {
                 .map(|(_, t)| t.clone())
                 .expect("a field of the constructor");
             let fy = self.b().field(y, name.clone());
-            out = self.compile(fy, &fty, sub, cx, Cont { k: out, f: cont.f });
+            let fy = Scrutinee { tm: fy, ty: &fty };
+            out = self.compile(fy, sub, cx, Cont { k: out, f: cont.f });
         }
         match binder {
             Some(n) if !selects => self.let_binder(cx, n, y, out),
