@@ -32,4 +32,12 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Returns the row whose key this reads, `None` for any other term.
+    pub fn as_key(&self) -> Option<Tm> {
+        match self {
+            Kind::Key(x) => Some(*x),
+            _ => None,
+        }
+    }
 }

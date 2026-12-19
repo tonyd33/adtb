@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::Kind;
 
 impl Checker<'_> {
     /// `r.S` as a set of rows.
@@ -65,7 +64,7 @@ impl Checker<'_> {
         };
         if keys
             .iter()
-            .any(|&k| matches!(self.terms.kind(k), Kind::Key(inner) if is_x(*inner)))
+            .any(|&k| self.terms.kind(k).as_key().is_some_and(is_x))
         {
             return true;
         }

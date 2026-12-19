@@ -1128,10 +1128,9 @@ impl Compiler<'_> {
         };
         let [a, b] = args[..] else { return false };
         [(a, b), (b, a)].into_iter().any(|(this, other)| {
-            let on_y = match self.terms.kind(this) {
-                Kind::Field(row, _) | Kind::Key(row) => self.terms.kind(*row).as_var() == Some(y),
-                _ => false,
-            };
+            let k = self.terms.kind(this);
+            let row = k.as_field().map(|(row, _)| row).or(k.as_key());
+            let on_y = row.is_some_and(|row| self.terms.kind(row).as_var() == Some(y));
             on_y && self
                 .facts
                 .free(self.terms, other)
@@ -1320,14 +1319,14 @@ impl Compiler<'_> {
                 if self.facts.mentions(self.terms, other, &[y]) {
                     continue;
                 }
-                match self.kind(this) {
-                    Kind::Field(row, f) if self.terms.kind(row).as_var() == Some(y) => {
-                        out.push(f);
-                    }
-                    Kind::Key(row) if self.terms.kind(row).as_var() == Some(y) => {
-                        out.extend(self.schema.relation(rel).key.iter().cloned());
-                    }
-                    _ => {}
+                let k = self.terms.kind(this);
+                let on_y = |row: Tm| self.terms.kind(row).as_var() == Some(y);
+                if let Some((row, f)) = k.as_field()
+                    && on_y(row)
+                {
+                    out.push(f.to_owned());
+                } else if k.as_key().is_some_and(on_y) {
+                    out.extend(self.schema.relation(rel).key.iter().cloned());
                 }
             }
         }
