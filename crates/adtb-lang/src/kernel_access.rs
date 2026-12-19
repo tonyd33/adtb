@@ -54,3 +54,81 @@ impl Kind {
         is_branch is Kind::If(..) | Kind::Case { .. },
     }
 }
+
+/// A term's form as a walk through sets, branches, bindings and statements sees it.
+#[derive(Clone, Copy, Debug)]
+pub enum Form<'k> {
+    /// The empty set.
+    Empty,
+    /// The set of one element.
+    One(Tm),
+    Union(Tm, Tm),
+    /// The union, over each element of the source bound to the variable, of the body.
+    For(Var, Tm, Tm),
+    If(Tm, Tm, Tm),
+    Case(Tm, &'k [(u32, Var, Tm)]),
+    Let(Var, Tm, Tm),
+    /// The rows of the write bound to the variable around the body.
+    LetBang(Var, Tm, Tm),
+    /// The write, then the body.
+    Block(Tm, Tm),
+    /// Any other term, whose value its own kind computes.
+    Whole,
+}
+
+impl Kind {
+    pub fn form(&self) -> Form<'_> {
+        match self {
+            Kind::EmptySet => Form::Empty,
+            Kind::Singleton(e) => Form::One(*e),
+            Kind::Union(a, b) => Form::Union(*a, *b),
+            Kind::For(x, s, b) => Form::For(*x, *s, *b),
+            Kind::If(c, a, b) => Form::If(*c, *a, *b),
+            Kind::Case { scrutinee, arms } => Form::Case(*scrutinee, arms),
+            Kind::Let(x, e, b) => Form::Let(*x, *e, *b),
+            Kind::LetBang(x, w, b) => Form::LetBang(*x, *w, *b),
+            Kind::Block(w, b) => Form::Block(*w, *b),
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::Transact(..) => Form::Whole,
+        }
+    }
+}

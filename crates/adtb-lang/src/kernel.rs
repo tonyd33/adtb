@@ -23,6 +23,7 @@ mod tests;
 #[path = "kernel_valid.rs"]
 mod valid;
 
+pub use access::Form;
 pub use build::Build;
 pub use ends::{Kept, Write};
 #[cfg(test)]
