@@ -1,11 +1,12 @@
 //! The engine-free helpers the tests share: fixtures, generators, sweep sizes, byte damage, the
 //! storage design's mark table and the isolation checker. The `sim` feature adds the crash loops,
-//! failure searches, the loading of rows through a session and runs of a simulation, which need
-//! `adtb-sim` and `adtb-sys`.
+//! failure searches, the choice of the host's I/O backends, the loading of rows through a session
+//! and runs of a simulation, which need `adtb-sim` and `adtb-sys`.
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "sim")]
 pub mod admission;
+#[cfg(feature = "sim")]
 pub mod backends;
 pub mod cases;
 #[cfg(feature = "sim")]

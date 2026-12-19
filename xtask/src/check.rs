@@ -287,11 +287,16 @@ pub(crate) fn stage(
             };
             let all = ["--workspace", "--all-targets"].map(str::to_owned);
             step::run(name, &mut clippy(&all))?;
-            let shipped: Vec<String> = shipped(workspace)?
+            let (shipped, support) = members(workspace)?;
+            let shipped: Vec<String> = shipped
                 .into_iter()
                 .flat_map(|package| ["-p".to_owned(), package])
                 .collect();
-            step::run(name, &mut clippy(&shipped))
+            step::run(name, &mut clippy(&shipped))?;
+            for package in support {
+                step::run(name, &mut clippy(&["-p".to_owned(), package]))?;
+            }
+            Ok(())
         }
         Stage::Fmt => step::run(name, workspace.fmt().args(["--all", "--check"])),
         Stage::Lint => lint::run(&workspace.root, base, false),
@@ -590,10 +595,10 @@ fn docs(workspace: &Workspace, name: &str) -> Result<(), String> {
     )
 }
 
-/// Returns the workspace members whose manifest has no `test-support = true` under
-/// `[package.metadata.adtb]`.
-fn shipped(workspace: &Workspace) -> Result<Vec<String>, String> {
-    let name = "shipped crates";
+/// Returns the names of the workspace members whose manifest has no `test-support = true` under
+/// `[package.metadata.adtb]`, then those of the members whose manifest has it.
+fn members(workspace: &Workspace) -> Result<(Vec<String>, Vec<String>), String> {
+    let name = "workspace members";
     let metadata = step::output(
         name,
         workspace
@@ -605,16 +610,19 @@ fn shipped(workspace: &Workspace) -> Result<Vec<String>, String> {
     let packages = metadata["packages"]
         .as_array()
         .ok_or_else(|| format!("{name}: cargo metadata printed no `packages`"))?;
-    packages
-        .iter()
-        .filter(|package| package["metadata"]["adtb"]["test-support"] != true)
-        .map(|package| {
-            package["name"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("{name}: a package with no name"))
-        })
-        .collect()
+    let (mut shipped, mut support) = (Vec::new(), Vec::new());
+    for package in packages {
+        let named = package["name"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{name}: a package with no name"))?;
+        if package["metadata"]["adtb"]["test-support"] == true {
+            support.push(named);
+        } else {
+            shipped.push(named);
+        }
+    }
+    Ok((shipped, support))
 }
 
 /// Returns the parent of `revset`'s root.

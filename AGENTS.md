@@ -56,7 +56,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   the dependency policy stage runs offline. Clippy lints the workspace with every target, then, with `-p`, every
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
-  a new test-support crate so. One build stage builds the test binaries; the suite and the damage
+  a new test-support crate so. Then it lints each member so marked alone, without test targets, so
+  a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries; the suite and the damage
   profile run those binaries and build nothing, so no build runs in the target while a test runs.
   In the memory scope on 8 or more cores the build runs beside clippy, which builds into
   `target/clippy`, and once it passes the suite and the damage profile run at once, the damage
