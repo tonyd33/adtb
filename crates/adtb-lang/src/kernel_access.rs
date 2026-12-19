@@ -1,4 +1,5 @@
-use super::{Const, Kind, Prim, StatedVersion, Tm, TxnOptions, Var};
+use super::{Agg, Const, Kind, Prim, StatedVersion, Tm, Transition, TxnOptions, Var};
+use crate::types::{CtorSet, FnId, RelId};
 
 /// Define, for each variant given, a method returning its parts, `None` for any other term, or
 /// returning whether the term is of the variants named.
@@ -43,6 +44,31 @@ impl Kind {
         as_if -> (Tm, Tm, Tm) { Kind::If(c, a, b) => (*c, *a, *b) }
         /// Returns the variable, bound value and body of a `let`.
         as_let -> (Var, Tm, Tm) { Kind::Let(x, e, body) => (*x, *e, *body) }
+        /// Returns the fields of a record value.
+        as_record -> &[(String, Tm)] { Kind::Record(fs) => fs }
+        /// Returns the relation a relation read reads and the constructors it keeps.
+        as_rel -> (RelId, &Option<CtorSet>) { Kind::Rel(r, s) => (*r, s) }
+        /// Returns the set a restriction restricts and the constructors it keeps.
+        as_restrict -> (Tm, &CtorSet) { Kind::Restrict(x, s) => (*x, s) }
+        /// Returns the primitive and operands of a primitive application.
+        as_prim -> (&Prim, &[Tm]) { Kind::Prim(p, xs) => (p, xs) }
+        /// Returns the bindings and body of a fixpoint.
+        as_fix -> (&[(Var, Tm)], Tm) { Kind::Fix(binds, body) => (binds, *body) }
+        /// Returns the operation, variable, source and body of an aggregate.
+        as_agg -> (Agg, Var, Tm, Tm) {
+            Kind::Agg { op, var, source, body } => (*op, *var, *source, *body)
+        }
+        /// Returns the transition, relation and kept constructors of a read of a statement's
+        /// transition.
+        as_transition -> (Transition, RelId, &Option<CtorSet>) {
+            Kind::Transition(x, r, s) => (*x, *r, s)
+        }
+        /// Returns the function and arguments of a call.
+        as_call -> (FnId, &[Tm]) { Kind::Call { func, args, .. } => (*func, args) }
+        /// Returns the value whose constructor tag this reads.
+        as_tag -> Tm { Kind::Tag(x) => *x }
+        /// Returns the key a dereference follows.
+        deref_key -> Tm { Kind::Deref { key, .. } => *key }
     }
 
     accessors! {
