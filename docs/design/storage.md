@@ -350,7 +350,7 @@ Postconditions:
   it covers commits. Markers are durable like any record; recovery
   ignores them and `verify` lists them.
 - `catalog_root` returns the page the file header names as the
-  catalog's root (§1.2), `Pid(0)` before one is set.
+  catalog's root (§1.2), `Pid::NONE` before one is set.
   `set_catalog_root(pid)` forces the log, then writes and forces a
   header copy naming `pid`; a crash keeps the old root or the new
   one, and the new one only with every record logged before the call.
