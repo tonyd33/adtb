@@ -487,8 +487,9 @@ surface reaches the engine unmarked.
 ## 5. Simulated storage
 
 The whole engine runs inside a simulator that supplies time, I/O,
-network, randomness and thread scheduling through the interfaces of
-§1 and §2. A deterministic scheduler replaces the operating system's
+randomness and thread scheduling through the interfaces of §1 and §2.
+A simulated network, for the server's transports, is planned for
+milestone 10. A deterministic scheduler replaces the operating system's
 scheduling of the engine's threads, so morsel workers, the pager and
 SSI run multi-threaded under it; a seed replays a run exactly.
 
@@ -819,9 +820,9 @@ Histories come from two places:
 
 - Simulated clients inside the simulator run registered transactions;
   a cycle comes with the seed that produced it.
-- Real server processes are killed, paused and restarted while clients
-  drive them over the wire protocol, which finds what the simulation
-  does not model.
+- Planned for milestone 10: real server processes are killed, paused
+  and restarted while clients drive them over the wire protocol, which
+  finds what the simulation does not model.
 
 ### 7.5 Memory model
 

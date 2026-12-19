@@ -9,11 +9,15 @@ Calls from the server become tasks on the engine's worker scheduler
 ([execution.md §7.1](execution.md#71-adaptive-compilation-and-morsels)),
 the same scheduler that runs the engine's own pipelines.
 
-The server boundary below is approved but not yet implemented. It is
-separate from the synchronous embedded-owner entry points of §4; those
-remain usable with their existing meaning. The names in the operation
-tables describe ownership, not additional public Rust methods available
-in the current crate.
+`RoleBinding::submit`, `RoleSession::submit_text` and the owned `Task`
+they return implement §1.1, §1.2, §3.1 and §3.2, and the cancellation,
+completion and notification of §1.3 for calls outside an interactive
+transaction. The interactive transaction registry of §3.3, the parts of
+§1.3 that name it, and the connection side of §1.3 are planned for
+milestone 10 (§5.2). This boundary is separate from the synchronous
+embedded-owner entry points of §4; those remain usable with their
+existing meaning. The names in the operation tables describe
+ownership, not public Rust methods.
 
 ### 1.1 Submission and ownership
 
@@ -519,9 +523,10 @@ The embedded facade already binds and renews registered calls, runs
 transaction retries, and propagates stop options. It currently
 materializes DynRows and ArrowStream and uses owner authority. The
 role administration, capability checks and principal derivation of
-§3.1 are implemented, as are call and family grants and checked binding.
-Role-backed ad hoc reads and writes, relation and field grants,
-authentication and complete audit recording remain unimplemented.
+§3.1 are implemented, as are call and family grants, checked binding,
+and role-backed ad hoc reads and writes checked against the role's
+grants on constructor sets and fields. Authentication and complete
+audit recording remain unimplemented.
 Checked registration through a role session, durable family ownership
 and the definer recheck at migration are implemented; the `register
 bundle` command and `BlockingMigration` notices are not.
@@ -544,16 +549,15 @@ attempt. `Binding` omits the idle and transaction limits, which no
 setting holds yet, and compares a catalog pin by position, since the
 catalog has no version hashes. A descriptor's types name schema ids,
 with no constructor identifiers until the wire conversion exists.
-`RoleSession::submit_text` runs a query, a write or a
-command that names a statement only for the embedded owner's role, and
-refuses every other role with `Denied`; any other role holding `adhoc` submits
-commands that capabilities or bundle ownership alone decide, and
-`register bundle`, which registers as the submitting role under
-registration's checks, and the
-engine decides each from the parsed text at submit, before checking it
-against the schema. A command value counts when it computes from
-literals and the call's parameters alone, reading no relation; any other
-value leaves the text to the embedded owner. The engine decides the same
+`RoleSession::submit_text` runs the text of a role holding `adhoc` when
+the role's grants cover what its queries and writes read and write and
+it holds what each command requires: a capability, bundle ownership,
+or for `register bundle`, which registers as the submitting role,
+registration's checks. Text whose reads or writes the grants do not
+cover is refused with `Denied` ``role `NAME` may not run this text``,
+and a command whose requirement the role lacks with `Denied` naming
+the requirement. The embedded owner's role runs any text. The engine decides a command from the parsed text at
+submit, before checking it against the schema, and decides the same
 again when the task leaves the queue, before it runs: a revoke or role
 drop while queued stops the task with `Denied`. A revoke or drop while
 the statement runs does not stop it. A refusal for a lack of privilege, also

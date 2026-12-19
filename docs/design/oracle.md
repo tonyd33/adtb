@@ -385,9 +385,10 @@ for flags in subsets(rewrites): assert run(q, D, flags) == run(q, D, none)
 
 ### 5.6 Front-end fuzzing
 
-Coverage-guided fuzzing drives the parser, the type checker and the
-wire decoder with arbitrary bytes. Every input is either accepted or
-refused with a typed error; none crashes.
+Coverage-guided fuzzing drives the parser and the type checker with
+arbitrary bytes. Every input is either accepted or refused with a typed
+error; none crashes. Fuzzing of the wire decoder under the same rule is
+planned under milestone 10.
 
 ### 5.7 Schema operator laws
 
