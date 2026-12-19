@@ -757,11 +757,14 @@ fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_i
 }
 
 #[test]
-fn an_id_from_raw_by_path_qualified_path_value_macro_argument_rename_or_alias_outside_a_test_gate_is_a_site()
+fn an_id_from_raw_or_from_le_bytes_by_any_path_value_macro_argument_generic_macro_rename_or_alias_outside_a_test_gate_is_a_site()
  {
     assert_eq!(
         sites_of("id-from-raw.tql", "id_from_raw", "id_from_raw.rs.txt"),
-        lines_of("id_from_raw.rs.txt", &[1, 2, 4, 5, 6, 7, 8, 27])
+        lines_of(
+            "id_from_raw.rs.txt",
+            &[1, 2, 4, 5, 6, 7, 8, 27, 30, 31, 32, 33, 36]
+        )
     );
 }
 

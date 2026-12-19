@@ -95,11 +95,16 @@
 "crates/adtb-exec/src/exec/layout.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
+"crates/adtb-heap/src/heap/large.rs" = 1
+"crates/adtb-heap/src/heap/page.rs" = 1
 "crates/adtb-heap/src/heap/vm.rs" = 1
+"crates/adtb-store/src/btree/node.rs" = 2
 "crates/adtb-store/src/key/entry.rs" = 1
-"crates/adtb-store/src/mvcc/clog.rs" = 5
+"crates/adtb-store/src/mvcc/clog.rs" = 6
 "crates/adtb-store/src/mvcc/past.rs" = 3
+"crates/adtb-store/src/mvcc/snapshot.rs" = 1
 "crates/adtb-store/src/mvcc/txn.rs" = 2
+"crates/adtb-store/src/mvcc/writers.rs" = 1
 "crates/adtb-store/src/storage/alloc.rs" = 4
 "crates/adtb-store/src/storage/archive.rs" = 3
 "crates/adtb-store/src/storage/backup.rs" = 9
@@ -121,7 +126,7 @@
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/catalog/history.rs" = 2
 "crates/adtb/src/catalog/migration.rs" = 1
-"crates/adtb/src/catalog/root.rs" = 1
+"crates/adtb/src/catalog/root.rs" = 2
 "crates/adtb/src/catalog/roots.rs" = 2
 "crates/adtb/src/catalog/structures.rs" = 2
 "crates/adtb/src/write/mod.rs" = 1

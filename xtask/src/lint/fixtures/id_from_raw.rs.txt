@@ -26,3 +26,20 @@ mod l {
 fn n() -> CtorId {
     CtorId::from_raw(0)
 }
+fn o(raw: u64) {
+    let p = Pid :: from_raw(raw);
+    let q = r#Pid::from_raw(raw);
+    let r = Pid::from_le_bytes(raw.to_le_bytes());
+    let s = words.map(Xid::from_le_bytes);
+    let t = u64::from_le_bytes(bytes);
+}
+macro_rules! mk {
+    ($t:ident, $v:expr) => {
+        $t::from_raw($v)
+    };
+}
+macro_rules! plain {
+    ($v:expr) => {
+        Some($v)
+    };
+}
