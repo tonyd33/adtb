@@ -14,7 +14,7 @@ they return implement §1.1, §1.2, §3.1 and §3.2, and the cancellation,
 completion and notification of §1.3 for calls outside an interactive
 transaction. The interactive transaction registry of §3.3 and the parts
 of §1.3 that name it exist as §5.1 states; the connection side of §1.3
-is planned for milestone 10 (§5.2). This boundary is separate from the synchronous
+and the connections of §1.4 are planned for milestone 10 (§5.2). This boundary is separate from the synchronous
 embedded-owner entry points of §4; those remain usable with their
 existing meaning. The names in the operation tables describe
 ownership, not public Rust methods.
@@ -126,6 +126,83 @@ future; adapters may connect its readiness to their own event loop.
 
 Rulings: net/server/async, net/task-boundary/owned,
 net/task-resumption-cost/implement, net/flow/held/idle-limit
+
+### 1.4 Connections on the workers
+
+A connection is work on the scheduler's workers, not a thread, over the
+socket ops and worker loop of
+[runtime.md §2.1 and §2.2](runtime.md#21-sockets). An open connection
+with no running call holds its socket, its buffers and one `Recv` in
+flight, as [../spec/wire.md §1.4](../spec/wire.md#14-server-scheduling)
+requires. None of this subsection is built yet
+([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
+
+Postconditions of a connection:
+
+- A step of a connection decodes the frames received, submits requests
+  as tasks (§1.1), encodes what its tasks have produced, and submits at
+  most one `Recv` and one `Send`. It runs no statement, and it waits on
+  no socket and no task on its worker. Connection steps run ahead of
+  call steps and outside the admission bounds; a connection woken
+  several times before it runs takes one step.
+- It keeps a `Recv` in flight while its received and unconsumed bytes
+  are under its read bound. It consumes each Credit, Cancel, Ping and
+  Goodbye as it arrives, so a client's Credit and Cancel reach their
+  tasks while its requests wait. A request whose bytes pass the
+  admission byte bound is refused as
+  [../spec/wire.md §8](../spec/wire.md#8-admission-and-overload)
+  states, and its later frames are discarded unbuffered. Reading
+  pauses only while its queued replies to control frames pass their
+  bound, which a client that does not read reaches.
+- It encodes frames into a bounded outbound buffer, one frame per ready
+  stream in turn. It encodes a stream's result data only within the
+  stream's wire credit, and supplies the stream's task capacity only as
+  far as that credit and the buffer's room allow, so a stream without
+  credit or a peer that does not read stops production at the engine's
+  bounded handoff (§1.2). It acknowledges a result's drain once the
+  `Send` of its last bytes has completed.
+- A `Recv` of zero or a `Reset` on its socket is a disconnect, as §1.3
+  and §3.3 state.
+- It ends by sending its final frames, shutting its socket's sending
+  side, then both sides, waiting for every op in flight on the socket
+  and closing it. No socket is closed with an op in flight.
+
+A connection relies on nothing of the runtime but the order, short
+counts, end of stream, credentials and errors of runtime.md §2.1, the
+routing of its completions in §2.2 and, under test, the network of
+runtime.md §5.1. TLS is a transform of the connection's bytes between
+its frames and its socket ops, and changes no op.
+
+Each listener is a daemon of the store's daemon primitive that latches
+no page and that a process may end without. It keeps one `Accept` in
+flight and hands each accepted socket, with its peer's address and
+credentials, to the server, which makes it a connection. On `Full` it
+sleeps before it accepts again. Its stop wakes it; it cancels its
+`Accept`, waits for both completions and closes the listening socket.
+A listener bounds its open connections as
+[../spec/wire.md §8](../spec/wire.md#8-admission-and-overload) states.
+
+One reaper daemon wakes at the earliest deadline of the server's
+connections: a stream without credit past the stream idle limit,
+whose abandonment it requests (§1.3), and, once a handshake limit is
+settled, a handshake not finished within it. It wakes the connection
+and never writes to a socket.
+
+A server shuts down in this order:
+
+1. It stops each listener, so no connection starts.
+2. Each connection answers a request that arrives with
+   `Retry { Shutdown }`, and sends the final frames of its tasks as the
+   engine stops them, until a drain deadline.
+3. Each connection shuts its socket, waits for the ops in flight on it
+   and closes it.
+4. It stops the reaper.
+5. It closes its databases, whose workers return, each with no op in
+   flight on its queue. No connection step runs after its database's
+   workers have stopped, since each connection closed in step 3.
+
+Rulings: net/server/async, net/pool/none-needed, net/flow/credit,
+net/cancel/in-band, net/admission/connections
 
 ## 2. Retry
 

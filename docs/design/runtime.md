@@ -328,6 +328,128 @@ Postconditions every backend must meet:
 
 Rulings: project/arch/runtime/own-loop, buffer/io-path/direct, buffer/async/uring-fallback, buffer/platform/linux-first
 
+### 2.1 Sockets
+
+The server's transports and the clients that tests drive reach sockets
+through ops of this interface, submitted on a queue as file ops are,
+and the simulator runs them over the network of §5.1. No thread of the
+engine or the server blocks in a socket system call. None of this
+subsection is built yet (§7.8).
+
+A socket is named by an id of its own kind: no file op takes it, and
+no socket op takes a `FileId`. An address is a Unix stream socket path,
+absolute on the host and never relative to the runtime's directory, or
+a numeric TCP address and port; port 0 binds a free port.
+
+| Op | Completes with |
+| --- | --- |
+| `Listen` | a listening socket and the address it bound; `Exists` when the address is taken |
+| `Accept` | a connected socket, the peer's address and, on a Unix socket, the peer's credentials |
+| `Connect` | a connected socket; `Refused` when nothing accepts at the address; `NotFound` when a Unix path is absent |
+| `Recv` | the count of bytes received into its buffer, at least one, or zero at the end of the peer's stream |
+| `Send` | the count of bytes of its buffer sent, at least one |
+| `Shutdown` | done, the socket's sending side or both sides shut |
+| `Close` | done, the socket released |
+| `Cancel` | done, once the op it names has completed |
+
+Preconditions:
+
+- At most one `Recv` and one `Send` are in flight on a connected
+  socket at a time, and at most one `Accept` on a listening socket.
+- `Cancel` names a socket op submitted on the same queue whose
+  completion has not been polled.
+- `Close` is submitted with no other op on the socket in flight, and
+  the socket's id is never used after it.
+- No runtime is dropped with a socket op in flight. A socket op waiting
+  on its peer completes only when the peer acts, the connection fails,
+  or a `Shutdown` or `Cancel` ends it, and dropping the runtime waits
+  for every admitted op (§2).
+
+Postconditions every backend must meet:
+
+- A connected socket receives the bytes its peer sent, in order, with
+  no gap and no repeat, until the stream ends or the connection fails.
+  A `Recv` or a `Send` may move fewer bytes than its buffer holds; the
+  caller submits the rest.
+- A socket op waiting on its peer holds no backend thread and delays no
+  file op: file ops are admitted to the backend as if it were absent.
+- A connection the peer reset, or whose peer process ended, completes
+  the `Recv` and `Send` on it with `Reset`, or a `Recv` with zero when
+  the peer's end closed cleanly first. A `Send` to a failed connection
+  raises no signal in the process.
+- After a `Shutdown` of both sides, each op in flight on the socket
+  completes without waiting on the peer: a `Recv` with zero or `Reset`,
+  a `Send` with a count or `Reset`. After a `Shutdown` of the sending
+  side, the peer receives every byte sent before it, then the end of
+  the stream.
+- `Cancel` completes its target with `Canceled` unless the target
+  completed first, then completes itself. After a `Recv` or `Send`
+  completes `Canceled`, the socket's place in the stream is unknown, and
+  it takes only `Shutdown` and `Close`. A listening socket whose
+  `Accept` was canceled may accept again.
+- The credentials `Accept` returns on a Unix socket are the user id,
+  group id and process id the kernel recorded for the peer when it
+  connected (`SO_PEERCRED`), whatever the peer does later. The backend
+  reads them; no byte the peer sends reaches them. A TCP socket has
+  none.
+- Every socket is opened close-on-exec, so a process the runtime's host
+  spawns inherits none.
+- A socket op's failure is an operating error of its connection: it
+  raises no `FatalIo`, sets no database's `Stop` (§4) and ends no
+  thread.
+
+Socket ops add the errors `Reset`, `Refused` and `Canceled` to
+`IoError`. Each failure of a socket op has one:
+
+| Error | Failure |
+| --- | --- |
+| `Reset` | an established connection was reset, broke or timed out |
+| `Refused` | a `Connect` that nothing accepted: refused, unreachable or timed out |
+| `Canceled` | a `Cancel` took the op |
+| `Exists` | a `Listen` on an address in use |
+| `NotFound` | a `Connect` to a Unix path that is absent |
+| `Full` | the process or host is out of descriptors or socket memory |
+| `Failed` | any other failure |
+
+Under `Uring`, `Accept`, `Connect`, `Recv`, `Send`, `Shutdown` and
+`Cancel` are io_uring operations completed on the reaping thread, which
+reads an accepted Unix socket's credentials before it completes the
+`Accept`; `Listen` and `Close` complete on the submitting thread, as a
+file's `Close` does. `try_new` refuses `Uring` with `Unavailable` when
+the host lacks one of these operations, so `on_host` falls back to
+`Pool`. Under `Pool`, sockets are non-blocking: a pool thread makes an
+op's system call, and when it would block, hands the op to the backend's
+one readiness thread, which returns it to the pool once the socket is
+ready. `Cancel` withdraws an op waiting for readiness; an op a pool
+thread is running completes with its own result. Under either, an op's
+completion unparks the thread that submitted it, as in §2. `with_faults`
+injects no fault into a socket op.
+
+Rulings: net/transport/tcp, net/transport/unix, net/authn/peer, net/server/async, project/arch/runtime/own-loop
+
+### 2.2 The worker loop
+
+The scheduler's workers run the engine's steps and the server's
+connections over socket ops of §2.1 without parking on a socket.
+
+Postconditions of the scheduler:
+
+- Each worker owns one queue for its life. Before it takes a task or a
+  step, and before it parks, it polls the queue, hands each completion
+  to the step that submitted the op and wakes that step. A completion
+  no step submitted crashes the process.
+- A step that needs a socket op submits it on its worker's queue and
+  returns waiting; it never waits for the completion on the worker. Its
+  next step may run on another worker; the completion still arrives on
+  the submitting worker's queue.
+- A completion waits at most until the worker it arrived on ends its
+  current task or step. A worker blocked on storage I/O inside a step
+  ([server.md §5.1](server.md#51-implementation-status)) delays the completions on its queue by as long.
+- A worker returns at shutdown only with no op in flight on its queue.
+
+Precondition on a step: it submits no socket op on a queue it does not
+run on, and it holds no latch and no state lock across the wait.
+
 ## 3. Faults a backend may produce
 
 The engine is written against this fault model, and every backend may
@@ -487,9 +609,8 @@ surface reaches the engine unmarked.
 ## 5. Simulated storage
 
 The whole engine runs inside a simulator that supplies time, I/O,
-randomness and thread scheduling through the interfaces of §1 and §2.
-A simulated network, for the server's transports, is planned for
-milestone 10. A deterministic scheduler replaces the operating system's
+randomness and thread scheduling through the interfaces of §1 and §2,
+and the network of §5.1 for the server's transports. A deterministic scheduler replaces the operating system's
 scheduling of the engine's threads, so morsel workers, the pager and
 SSI run multi-threaded under it; a seed replays a run exactly.
 
@@ -650,6 +771,91 @@ The reopened database supplies the commits it reports and the findings
 of `verify`.
 
 Rulings: buffer/test/dst, buffer/test/dst-threads/sim-scheduler
+
+### 5.1 Simulated network
+
+The simulator runs the socket ops of §2.1 over a network held in
+memory. It is specified here and not built yet (§7.8).
+
+A simulated client and server are threads of one simulated process:
+the server's listeners and workers, and the client threads a test
+spawns, are scheduled as §7.6 states and reach each other only through
+socket ops. The network belongs to the process: a crash or the end of
+a run closes every socket and frees every address, and the next run
+starts with none. A test whose client must outlive a server's crash
+keeps what the client knows outside the process, as the crash loop
+does (§5).
+
+Postconditions of the network:
+
+- A Unix address is a name in the network, not a file of the simulated
+  disk. `Listen` on a name a listener holds completes with `Exists`;
+  `Connect` to a name no listener holds completes with `NotFound` for a
+  Unix name and `Refused` for a TCP one. A TCP `Listen` on port 0 binds
+  the lowest free port.
+- Each socket belongs to a node. A thread connects from the node its
+  run gave it, one node unless the run names others; an accepted socket
+  belongs to its listener's node. A partition is between two sets of
+  nodes.
+- Each direction of a connection carries its bytes in order through a
+  bounded buffer. A `Send` completes once its bytes enter the buffer,
+  waiting while it is full. Bytes arrive at the receiver after a delay,
+  never before bytes sent earlier in the same direction, and a `Recv`
+  completes once bytes have arrived. The network never reorders,
+  repeats or alters a connection's bytes.
+- A socket op that waits on its peer, a partition or a full buffer is
+  not pending. It does not move the clock. A thread that is no daemon,
+  blocked with only such ops between it and progress while no thread
+  can run and no event is due, deadlocks the run, and the deadlock names
+  the ops. A daemon blocked on them is idle.
+- A run whose threads that are no daemons have returned while a socket
+  op one of them submitted is in flight fails, naming the op, as a run
+  with an op held does.
+- `Accept` on a Unix socket returns the credentials the connecting
+  thread's run states, a fixed user, group and process until it states
+  others.
+
+The network's faults are a policy beside `Faults`, set in the
+configuration or from inside a run, from then on. Each chance and
+range is drawn from a generator of the network's own, seeded from the
+simulation's seed, so a seed replays the network byte for byte, and a
+run that submits no socket op draws nothing from it and replays as it
+did before the network.
+
+| Fault | Effect |
+| --- | --- |
+| Delay | A range of delays, drawn per `Send`, before its bytes arrive; socket ops complete after the latency file ops take |
+| Short count | A `Recv` or `Send` moves a count drawn from one to all it could |
+| Reset | The connection fails: bytes in flight are lost, and each op in flight or later on either end completes with `Reset` |
+| Drop | The connection stops delivering: later bytes go nowhere while `Send` still completes, and after a stall drawn from a range the connection resets |
+| Partition | For a drawn time nothing crosses between two sets of nodes: bytes and connects wait and cross in order at the heal; a connection held past the policy's stall limit resets |
+
+A test steers the network three ways. Plans match socket ops by kind
+and by address, the address being the path the op names: a `Listen`'s
+or a `Connect`'s address, and for any op on a socket, the listener's
+address it was accepted on or the address it connected to. `Fail` with
+`Reset` resets the connection at that op, `Fail` with `Refused` refuses
+a `Connect`, `Hold` holds the op, and a short count completes a `Recv`
+or `Send` with at most that many bytes. Numbering, counts and logs
+take socket ops as they take file ops, and a logged `Send` or `Recv`
+holds the bytes it moved, so a test reads the frames that crossed.
+From inside a run a test partitions two sets of nodes, heals them, and
+resets every connection to an address.
+
+The server's network search, over drops, resets, delays and
+partitions between clients and a server, needs of the network:
+
+- a fault struck at a numbered socket op, so a search walks the points
+  of a call and a seed replays the one that failed;
+- the bytes of each logged op, from which the search counts the resets
+  that struck after a stream's first result frame and before its End,
+  and after a Commit reached the server and before its reply, and
+  asserts a floor on each;
+- a heal, and a new connection after it, so the client learns the
+  outcome of a call whose reply was lost and compares it with the
+  outcomes the in-process call can give;
+- deadlock detection across a connection, so a server that never
+  answers fails the run instead of hanging it.
 
 ## 6. Isolation histories
 
@@ -880,3 +1086,71 @@ takes the smallest default count that still exercises its claim, and
 builds what does not depend on the seed once per test.
 
 Rulings: buffer/test/fault-fs, buffer/test/crash-replay, project/testing/isolation-check, project/testing/elle/row-per-element, project/testing/where/in-sim, project/testing/where/real-process, project/testing/memory-model/loom, project/testing/memory-model/miri
+
+### 7.8 Sockets: slices and open questions
+
+Sockets (§2.1), the worker loop (§2.2), the simulated network (§5.1)
+and the server's connections ([server.md §1.4](server.md#14-connections-on-the-workers))
+are built in these slices, each landing before the next. Sizes are
+lines of Rust with tests.
+
+| Slice | Contents and acceptance | Size |
+| --- | --- | --- |
+| Socket ops on the pool | The op kinds, the socket id, the errors, and the pool backend with its readiness thread, in `adtb-sys`. Tests over Unix and TCP loopback: bytes in order under short counts, the end of a stream, `Reset` when the peer closes with bytes unread, `Shutdown` completing ops in flight, `Cancel` of `Accept`, `Connect` and `Recv`, the credentials of an accepted Unix socket, no signal on a `Send` to a failed connection. | about 700 |
+| Socket ops on io_uring | The same ops on the ring, probed at construction, with waiting socket ops kept from the capacity file ops use; the tests of the pool slice run on both backends. | about 450 |
+| Simulated network | A module of its own in `adtb-sim` (`sim.rs` is near its size limit): addresses, nodes, the byte queues, waiting ops in the deadlock rule, the check at a run's end, the fault policy, plans, numbering and logs of socket ops. Tests: a seed replays the bytes and the trace; a search reaches each fault with a floor; a deadlock across a connection names its `Recv`. | about 1000 |
+| Worker loop | Each scheduler worker's queue, polled before work and before parking, completions waking their steps; listener and reaper daemons on the daemon primitive. Test: one worker serving many idle connections still runs a call, in the simulator and on real threads. | about 500 |
+
+The real-process checks of milestone 10 run the server as a separate
+process on `OsRuntime` and drive it from the test process over the same
+ops. They need: `Refused` or `NotFound` from `Connect` while the server
+is killed, so the client retries on a timer; `Recv` ending with zero or
+`Reset` when the server dies; ops that wait while the server is
+paused, ended by the client's `Timer` and `Cancel`; no signal on a
+`Send` to a killed server; sockets closed on exec, so the server
+inherits none of the test's; and the test process's own credentials
+on a Unix connection, for peer authentication.
+
+Open questions, each with a recommendation:
+
+1. Where a completion goes. Recommend the submitting worker's queue,
+   as §2.2 states, over a backend that wakes a step's waker itself: the
+   simulator delivers under its state lock and the ring's reaping
+   thread would run scheduler code.
+2. The pool's readiness thread. Recommend it as part of the backend,
+   as the ring's reaping thread is, not one of the separate I/O threads
+   the server does without.
+3. Socket ops waiting on io_uring. Recommend a second ring for sockets
+   whose completions the one reaping thread also takes, over counting
+   them outside the ring's capacity on one ring.
+4. The buffer of a socket op. Recommend `AlignedBuf`, which the
+   completion already returns, over a second buffer type for milestone
+   10.
+5. The socket errors. Recommend adding `Reset`, `Refused` and
+   `Canceled` to `IoError`, one completion type for every op, over an
+   error type of their own; storage treats a socket error on a file as
+   `Failed`.
+6. Which scheduler runs a connection before Hello names its database.
+   Recommend the scheduler of the listener's default database, the
+   connection moving at Ready to its database's; one scheduler per
+   process later.
+7. A handshake time limit. The spec has none, so a client that never
+   sends Hello holds a connection of its listener's bound. Recommend a
+   listener setting after which the server closes the connection
+   without a reply, added to the spec through its revision.
+8. The peer's user name. Peer mappings match the OS user name, and the
+   host's user lookup is blocking I/O outside the runtime. Recommend an
+   op that names a user id, run on the pool, which the simulator answers
+   from a table the run states.
+9. Host names. Recommend numeric addresses only in the runtime, with
+   the client resolving a name outside the simulator before it
+   connects.
+10. A Unix path left by a killed server. Recommend that `Listen` replace
+    a path that is a socket nobody accepts on, and complete with
+    `Exists` for anything else.
+11. The listener and reaper roles. Recommend roles in the daemon
+    primitive's list, re-exported by `adtb`, over a second list in
+    `adtb-server`.
+12. A client that outlives a simulated server's crash. Recommend none
+    in milestone 10: the real-process checks kill the server.
+13. `TCP_NODELAY`. Recommend setting it on every TCP socket.
