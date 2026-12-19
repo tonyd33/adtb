@@ -788,7 +788,7 @@ impl<R: Runtime> Ctx<R> {
             Source::Unit => {
                 self.check_cancel()?;
                 self.meter(&p.source, since, 1);
-                self.chain(run, &p.chain, 0, env.clone(), vec![0], out)?;
+                self.chain(run, StepAt::start(&p.chain), env.clone(), vec![0], out)?;
                 1
             }
             Source::Scan { heap, .. } => {
@@ -837,40 +837,37 @@ impl<R: Runtime> Ctx<R> {
         let mut f = env.widen(rows.len());
         f.bind_all(*var, rows);
         let sel = f.all();
-        self.chain(run, &p.chain, 0, f, sel, out)?;
+        self.chain(run, StepAt::start(&p.chain), f, sel, out)?;
         Ok(match run.stops_early() {
             Some(early) => ControlFlow::Break(early),
             None => ControlFlow::Continue(()),
         })
     }
 
-    /// Pass the rows of `sel` through the steps of `c` from step `from` on, then its end.
+    /// Pass the rows of `sel` through the steps of a chain from `at` on, then its end.
     ///
     /// Precondition: `f` holds at most `morsel_rows` rows.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn chain(
         self: &Arc<Self>,
         run: &Run,
-        c: &Arc<Chain>,
-        from: usize,
+        at: StepAt<'_>,
         f: Frame,
         sel: Sel,
         out: &mut Distinct,
     ) -> Result<(), Error> {
-        if from > 0 {
-            return self.steps(run, c, from, (f, sel), out);
+        if at.step > 0 {
+            return self.steps(run, at, (f, sel), out);
         }
         let (since, rows) = (self.since(), sel.len());
-        self.steps(run, c, 0, (f, sel), out)?;
-        self.meter(&**c, since, rows);
+        self.steps(run, at, (f, sel), out)?;
+        self.meter(&**at.chain, since, rows);
         Ok(())
     }
 
     fn steps(
         self: &Arc<Self>,
         run: &Run,
-        c: &Arc<Chain>,
-        from: usize,
+        at: StepAt<'_>,
         (mut f, mut sel): (Frame, Sel),
         out: &mut Distinct,
     ) -> Result<(), Error> {
@@ -881,7 +878,12 @@ impl<R: Runtime> Ctx<R> {
             self.options.morsel_rows
         );
         let off = &mut Catch::off();
-        for (i, step) in c.steps.iter().enumerate().skip(from) {
+        let c = at.chain;
+        for (i, step) in c.steps.iter().enumerate().skip(at.step) {
+            let next = StepAt {
+                chain: c,
+                step: i + 1,
+            };
             if sel.is_empty() {
                 return Ok(());
             }
@@ -904,12 +906,12 @@ impl<R: Runtime> Ctx<R> {
                         for e in v.as_set()? {
                             n += 1;
                             if let Some((g, s)) = rows.push(r, e.clone()) {
-                                self.chain(run, c, i + 1, g, s, out)?;
+                                self.chain(run, next, g, s, out)?;
                             }
                         }
                     }
                     if let Some((g, s)) = rows.rest() {
-                        self.chain(run, c, i + 1, g, s, out)?;
+                        self.chain(run, next, g, s, out)?;
                     }
                     self.meter(step, since, n);
                     return Ok(());
@@ -923,7 +925,7 @@ impl<R: Runtime> Ctx<R> {
                         keys: &keys,
                         var: *var,
                     };
-                    return self.probe(run, c, i, &table, &input, out);
+                    return self.probe(run, StepAt { chain: c, step: i }, &table, &input, out);
                 }
             }
         }
@@ -967,7 +969,7 @@ impl<R: Runtime> Ctx<R> {
             }
             End::Fork(cs) => {
                 for c in cs {
-                    self.chain(run, c, 0, f.clone(), sel.clone(), out)?;
+                    self.chain(run, StepAt::start(c), f.clone(), sel.clone(), out)?;
                 }
                 Ok(())
             }
@@ -976,8 +978,8 @@ impl<R: Runtime> Ctx<R> {
                 for (r, v) in c.eval(&mut f, &mut sel, off, self.sh())? {
                     if v.truth()? { t.push(r) } else { e.push(r) }
                 }
-                self.chain(run, a, 0, f.clone(), t, out)?;
-                self.chain(run, b, 0, f, e, out)
+                self.chain(run, StepAt::start(a), f.clone(), t, out)?;
+                self.chain(run, StepAt::start(b), f, e, out)
             }
             End::Case(s, arms) => {
                 let mut by: BTreeMap<u32, Vec<(u32, Val)>> = BTreeMap::new();
@@ -989,7 +991,7 @@ impl<R: Runtime> Ctx<R> {
                     let s: Sel = rows.iter().map(|(r, _)| *r).collect();
                     let mut g = f.clone();
                     g.bind(*var, rows);
-                    self.chain(run, arm, 0, g, s, out)?;
+                    self.chain(run, StepAt::start(arm), g, s, out)?;
                 }
                 Ok(())
             }
@@ -1098,14 +1100,14 @@ impl<R: Runtime> Ctx<R> {
                 if seen.insert(t)?
                     && let Some((g, s)) = hits[i].push(r, v)
                 {
-                    self.chain(run, &at.routes[i].1, 0, g, s, out)?;
+                    self.chain(run, StepAt::start(&at.routes[i].1), g, s, out)?;
                 }
                 Ok(())
             })?;
         }
         for (rows, (_, chain)) in hits.into_iter().zip(at.routes) {
             if let Some((g, s)) = rows.rest() {
-                self.chain(run, chain, 0, g, s, out)?;
+                self.chain(run, StepAt::start(chain), g, s, out)?;
             }
         }
         Ok(())
@@ -1117,6 +1119,20 @@ type Each<'a> = dyn FnMut(Named) -> Result<(), Error> + 'a;
 
 /// One part of a parallel run's work.
 type Job<R> = Box<dyn FnOnce(&Arc<Ctx<R>>, &Arc<Run>) -> Result<(), Error> + Send>;
+
+/// Step `step` of `chain`, where rows passed to it continue.
+#[derive(Clone, Copy)]
+pub(super) struct StepAt<'c> {
+    pub chain: &'c Arc<Chain>,
+    pub step: usize,
+}
+
+impl<'c> StepAt<'c> {
+    /// Returns the first step of `chain`.
+    pub(super) fn start(chain: &'c Arc<Chain>) -> Self {
+        StepAt { chain, step: 0 }
+    }
+}
 
 /// An index end's probe: its index, each row's key values, its variable and its routes.
 struct IndexEnd<'a> {

@@ -8,7 +8,7 @@ use super::code::Catch;
 use super::frame::{Frame, Sel};
 use super::ir::{Build, Chain, Step};
 use super::memory::Arena;
-use super::run::{Ctx, Expand, Run};
+use super::run::{Ctx, Expand, Run, StepAt};
 use super::spill::{Distinct, Records, Stream, Writer};
 use super::value::Val;
 use super::{Error, Rot};
@@ -156,20 +156,24 @@ impl<R: Runtime> Ctx<R> {
     }
 
     /// Pass each row of `sel`, once per element of `table` its key matches, on from the probe
-    /// at step `at` of `c`; a row of a partitioned table waits for its partition.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    /// at step `at`; a row of a partitioned table waits for its partition.
     pub(super) fn probe(
         self: &Arc<Self>,
         run: &Run,
-        c: &Arc<Chain>,
-        at: usize,
+        StepAt { chain: c, step: at }: StepAt<'_>,
         table: &Table,
         input: &Probed<'_>,
         out: &mut Distinct,
     ) -> Result<(), Error> {
         let Probed { f, sel, keys, .. } = *input;
         match table {
-            Table::Mem { rows, .. } => self.matches(run, c, at + 1, rows, input, out),
+            Table::Mem { rows, .. } => {
+                let next = StepAt {
+                    chain: c,
+                    step: at + 1,
+                };
+                self.matches(run, next, rows, input, out)
+            }
             Table::Parts(parts) => {
                 let Step::Probe { build, .. } = c.steps[at] else {
                     unreachable!("a probe defers at a probe step")
@@ -197,12 +201,10 @@ impl<R: Runtime> Ctx<R> {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn matches(
         self: &Arc<Self>,
         run: &Run,
-        c: &Arc<Chain>,
-        next: usize,
+        next: StepAt<'_>,
         rows: &HashMap<Vec<Val>, Vec<Val>>,
         input: &Probed<'_>,
         out: &mut Distinct,
@@ -220,14 +222,14 @@ impl<R: Runtime> Ctx<R> {
             for e in hits {
                 n += 1;
                 if let Some((g, s)) = found.push(r, e.clone()) {
-                    self.chain(run, c, next, g, s, out)?;
+                    self.chain(run, next, g, s, out)?;
                 }
             }
         }
         if let Some((g, s)) = found.rest() {
-            self.chain(run, c, next, g, s, out)?;
+            self.chain(run, next, g, s, out)?;
         }
-        self.meter(&c.steps[next - 1], since, n);
+        self.meter(&next.chain.steps[next.step - 1], since, n);
         Ok(())
     }
 
@@ -348,7 +350,11 @@ impl<R: Runtime> Ctx<R> {
                 keys: &keys,
                 var: *var,
             };
-            self.matches(run, &w.chain, w.step + 1, rows, &input, out)?;
+            let next = StepAt {
+                chain: &w.chain,
+                step: w.step + 1,
+            };
+            self.matches(run, next, rows, &input, out)?;
         }
     }
 }
