@@ -14,9 +14,16 @@ use crate::plan::{
     Route, Source, Spine, Step,
 };
 
-/// The rows `x` a probe binds, then `conds` in order, then `rest`.
+/// The rows `var` of the constructors `ctors` of relation `rel`.
+#[derive(Clone, Copy)]
+pub(super) struct Rows<'a> {
+    pub(super) rel: RelId,
+    pub(super) ctors: &'a CtorSet,
+    pub(super) var: Var,
+}
+
+/// The conditions `conds` in order, then `rest`, over the rows a probe binds.
 struct Then<'a> {
-    x: Var,
     conds: &'a [Tm],
     rest: Tm,
 }
@@ -300,16 +307,16 @@ impl Planner<'_> {
             .all(|(x, y)| self.same_term(x, y, vars))
     }
 
-    /// Returns the best index of `rel` covering `ctors` whose elements the conditions of
-    /// `prefix`, or the arms of `rest` as [`Planner::arm_equalities`] reads them, fix for row `x`.
+    /// Returns the best index of the relation of `rows` covering its constructors whose elements
+    /// the conditions of `prefix`, or the arms of `rest` as [`Planner::arm_equalities`] reads
+    /// them, fix for its row.
     pub(super) fn index_for(
         &mut self,
-        rel: RelId,
-        ctors: &CtorSet,
-        x: Var,
+        rows: Rows<'_>,
         prefix: &Movable,
         rest: Tm,
     ) -> Option<IndexProbe> {
+        let Rows { rel, ctors, var: x } = rows;
         if self.past {
             return None;
         }
@@ -432,9 +439,9 @@ impl Planner<'_> {
         None
     }
 
-    /// Returns the refusal of a read of the rows `x` of `ctors` of `rel` under `conds` that no
-    /// index probe reaches.
-    fn unbounded(&mut self, rel: RelId, ctors: &CtorSet, x: Var, prefix: &Movable) -> Error {
+    /// Returns the refusal of a read of `rows` under `prefix` that no index probe reaches.
+    fn unbounded(&mut self, rows: Rows<'_>, prefix: &Movable) -> Error {
+        let Rows { rel, ctors, var: x } = rows;
         let mut fields: Vec<String> = Vec::new();
         for (_, c) in prefix.iter() {
             for (f, _) in self
@@ -455,23 +462,25 @@ impl Planner<'_> {
         }
     }
 
-    /// Returns the pipelines reading the rows `x` of `ctors` of `r` at the start of a query.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    /// Returns the pipelines reading `rows` at the start of a query, then `body`.
     pub(super) fn scan(
         &mut self,
-        r: RelId,
-        ctors: &CtorSet,
-        x: Var,
+        rows: Rows<'_>,
         body: Tm,
         q: &mut QueryCx,
         sc: &Scope,
     ) -> Result<Spine, Error> {
+        let Rows {
+            rel: r,
+            ctors,
+            var: x,
+        } = rows;
         let (conds, rest) = self.pulled(body);
         let prefix = self.total_prefix(&conds);
         if (self.rw.index_scan || self.bounded)
-            && let Some(probe) = self.index_for(r, ctors, x, &prefix, rest)
+            && let Some(probe) = self.index_for(rows, &prefix, rest)
         {
-            let rows = if probe.unique() { 1.0 } else { PROBE_ROWS };
+            let n = if probe.unique() { 1.0 } else { PROBE_ROWS };
             let IndexProbe {
                 index,
                 key,
@@ -479,12 +488,8 @@ impl Planner<'_> {
                 used,
             } = probe;
             let left = prefix.without(&used)?;
-            let then = Then {
-                x,
-                conds: &left,
-                rest,
-            };
-            let routes = self.routes(r, ctors, &index.ctors, then, q, &sc.clone().times(rows))?;
+            let then = Then { conds: &left, rest };
+            let routes = self.routes(rows, &index.ctors, then, q, &sc.clone().times(n))?;
             let key = key.into_iter().map(Moved::place).collect();
             let ends = self.index_ends(&index, key, range, x, routes);
             return Ok(union(
@@ -499,7 +504,7 @@ impl Planner<'_> {
             ));
         }
         if self.bounded {
-            return Err(self.unbounded(r, ctors, x, &prefix));
+            return Err(self.unbounded(rows, &prefix));
         }
         let heaps = if self.rw.prune {
             ctors.clone()
@@ -529,22 +534,22 @@ impl Planner<'_> {
         Ok(union(out))
     }
 
-    /// Returns one route per constructor an index probe reaches, each continuing with `then`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    /// Returns one route per constructor an index probe of `rows` reaches, each continuing with
+    /// `then`.
     fn routes(
         &mut self,
-        r: RelId,
-        ctors: &CtorSet,
+        rows: Rows<'_>,
         covered: &CtorSet,
         then: Then<'_>,
         q: &mut QueryCx,
         sc: &Scope,
     ) -> Result<Vec<Route>, Error> {
+        let Rows { rel: r, ctors, var } = rows;
         let reached = if self.rw.prune { ctors } else { covered };
         let mut out = Vec::new();
         for c in reached {
             let ch = if ctors.contains(c) {
-                let inner = sc.bind_known(then.x, Some(*c));
+                let inner = sc.bind_known(var, Some(*c));
                 self.filtered(then.conds, then.rest, q, &inner)?
             } else {
                 nothing()
@@ -612,19 +617,17 @@ impl Planner<'_> {
         })
     }
 
-    /// Returns the chain reading the rows `y` of `ctors` of `r` for each row reaching it, then `body`.
+    /// Returns the chain reading `rows` for each row reaching it, then `body`.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn join(
         &mut self,
-        r: RelId,
-        ctors: &CtorSet,
-        y: Var,
+        rows: Rows<'_>,
         body: Tm,
         q: &mut QueryCx,
         sc: &Scope,
     ) -> Result<Chain, Error> {
+        let Rows { ctors, var: y, .. } = rows;
         let outer = sc;
         let (all, rest) = self.pulled(body);
         let hoisted = self.total_prefix(&all);
@@ -642,7 +645,7 @@ impl Planner<'_> {
         let prefix = self.total_prefix(&conds);
         let mut options: Vec<(f64, Access)> = Vec::new();
         if (self.rw.index_join || self.bounded)
-            && let Some(probe) = self.index_for(r, ctors, y, &prefix, rest)
+            && let Some(probe) = self.index_for(rows, &prefix, rest)
         {
             let per = if probe.unique() {
                 PROBE_COST
@@ -653,19 +656,20 @@ impl Planner<'_> {
         }
         if options.is_empty() && ctors.len() > 1 && (self.rw.index_join || self.bounded) {
             let each: Vec<CtorSet> = ctors.iter().map(|&c| CtorSet::from([c])).collect();
+            let one = |ctors| Rows { ctors, ..rows };
             if each
                 .iter()
-                .all(|one| self.index_for(r, one, y, &prefix, rest).is_some())
+                .all(|c| self.index_for(one(c), &prefix, rest).is_some())
             {
                 let arms = each
                     .iter()
-                    .map(|one| self.join(r, one, y, body, q, outer))
+                    .map(|c| self.join(one(c), body, q, outer))
                     .collect::<Result<_, _>>()?;
                 return Ok(chain(Vec::new(), End::Fork(arms)));
             }
         }
         if self.bounded && options.is_empty() {
-            return Err(self.unbounded(r, ctors, y, &prefix));
+            return Err(self.unbounded(rows, &prefix));
         }
         let mut keys = Vec::new();
         let mut filters = Vec::new();
@@ -710,7 +714,7 @@ impl Planner<'_> {
             .expect("a cross join is always an option");
         match access {
             Access::Index(probe) => {
-                let rows = if probe.unique() { 1.0 } else { PROBE_ROWS };
+                let n = if probe.unique() { 1.0 } else { PROBE_ROWS };
                 let IndexProbe {
                     index,
                     key,
@@ -718,13 +722,9 @@ impl Planner<'_> {
                     used,
                 } = probe;
                 let left = prefix.without(&used)?;
-                let inner = sc.clone().times(rows);
-                let then = Then {
-                    x: y,
-                    conds: &left,
-                    rest,
-                };
-                let routes = self.routes(r, ctors, &index.ctors, then, q, &inner)?;
+                let inner = sc.clone().times(n);
+                let then = Then { conds: &left, rest };
+                let routes = self.routes(rows, &index.ctors, then, q, &inner)?;
                 let key = key
                     .into_iter()
                     .map(|k| self.here(k.place(), sc))
@@ -742,7 +742,7 @@ impl Planner<'_> {
                 })
             }
             Access::Build { keys, filters } => {
-                let rows = if keys.is_empty() { kept } else { 1.0 };
+                let n = if keys.is_empty() { kept } else { 1.0 };
                 let mut moved = Vec::new();
                 let (mut build_keys, mut probe) = (Vec::new(), Vec::new());
                 for (s, b, p) in keys {
@@ -755,10 +755,10 @@ impl Planner<'_> {
                     moved.push(s);
                     build_filters.push(f);
                 }
-                let build = self.build(r, ctors, y, build_keys, build_filters, q)?;
+                let build = self.build(rows, build_keys, build_filters, q)?;
                 let left = prefix.without(&moved)?;
                 let known = (ctors.len() == 1).then(|| ctors[0]);
-                let inner = sc.bind_known(y, known).times(rows);
+                let inner = sc.bind_known(y, known).times(n);
                 let rest = self.filtered(&left, rest, q, &inner)?;
                 let probe = probe
                     .into_iter()
@@ -774,16 +774,18 @@ impl Planner<'_> {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn build(
         &mut self,
-        r: RelId,
-        ctors: &CtorSet,
-        y: Var,
+        rows: Rows<'_>,
         key: Vec<Moved>,
         filters: Vec<Moved>,
         q: &mut QueryCx,
     ) -> Result<BuildId, Error> {
+        let Rows {
+            rel: r,
+            ctors,
+            var: y,
+        } = rows;
         let key: Vec<Tm> = key.into_iter().map(Moved::place).collect();
         let filters: Vec<Tm> = filters.into_iter().map(Moved::place).collect();
         let memo = BuildKey {

@@ -23,6 +23,7 @@ mod probe;
 mod split;
 
 use movable::{Movable, Moved, Slot};
+use probe::Rows;
 
 /// The rows the fixed cost model assumes in every heap.
 const HEAP_ROWS: f64 = 1000.0;
@@ -1079,7 +1080,15 @@ impl Planner<'_> {
         }
         let heap_rows = ctors.len() as f64 * HEAP_ROWS;
         let per_row = match self.rw.index_scan {
-            true => match self.index_for(r, &ctors, y, &prefix, rest) {
+            true => match self.index_for(
+                Rows {
+                    rel: r,
+                    ctors: &ctors,
+                    var: y,
+                },
+                &prefix,
+                rest,
+            ) {
                 Some(p) if p.unique() => PROBE_COST,
                 Some(_) => PROBE_COST + PROBE_ROWS,
                 None => heap_rows,
@@ -1188,7 +1197,12 @@ impl Planner<'_> {
                     {
                         return self.spine(u, q, sc);
                     }
-                    return self.scan(r, &ctors, x, body, q, sc);
+                    let rows = Rows {
+                        rel: r,
+                        ctors: &ctors,
+                        var: x,
+                    };
+                    return self.scan(rows, body, q, sc);
                 }
                 Ok(Spine::Pipeline(Pipeline {
                     source: Source::Unit,
@@ -1350,7 +1364,12 @@ impl Planner<'_> {
             {
                 return self.chain(split, q, sc);
             }
-            return self.join(r, &ctors, y, body, q, sc);
+            let rows = Rows {
+                rel: r,
+                ctors: &ctors,
+                var: y,
+            };
+            return self.join(rows, body, q, sc);
         }
         if self.rw.group_agg
             && !self.bounded
