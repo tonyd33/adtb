@@ -23,6 +23,7 @@ use super::{chain, prune};
 
 mod decode;
 mod deleters;
+mod heap_no;
 mod limits;
 mod put;
 mod successor;
@@ -30,6 +31,7 @@ mod successor;
 use decode::Bad;
 #[cfg(test)]
 pub(in crate::heap) use decode::before_next_row_refusal;
+pub use heap_no::HeapNo;
 pub use limits::{Oversize, RowLimits};
 use limits::{arrangement_of, oversize, smallest};
 
@@ -129,27 +131,6 @@ pub struct Updated {
     pub tid: Tid,
     /// The new version is on the old one's page and needs no index entries.
     pub heap_only: bool,
-}
-
-/// The number a heap stamps on its pages as their owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HeapNo(u32);
-
-impl HeapNo {
-    /// Returns the heap number `raw` names, whether or not a heap stamps it.
-    pub const fn from_raw(raw: u32) -> HeapNo {
-        HeapNo(raw)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl std::fmt::Display for HeapNo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
 }
 
 /// One version of a chain, as [`super::walk`] finds it.
@@ -298,7 +279,7 @@ impl Heap {
     }
 
     pub fn id(&self) -> HeapNo {
-        HeapNo(self.id)
+        HeapNo::from_raw(self.id)
     }
 
     /// Returns the root page of the heap's directory, which never changes.

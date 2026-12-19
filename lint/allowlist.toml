@@ -94,7 +94,7 @@
 [id_from_raw]
 "crates/adtb-exec/src/exec/layout.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
-"crates/adtb-heap/src/heap/handle/mod.rs" = 1
+"crates/adtb-heap/src/heap/handle/mod.rs" = 2
 "crates/adtb-heap/src/heap/vm.rs" = 1
 "crates/adtb-lang/src/evolve/model/structural/checks.rs" = 1
 "crates/adtb-store/src/key/entry.rs" = 1
@@ -601,7 +601,7 @@
 "crates/adtb-exec/src/plan/catalog.rs" = 2
 "crates/adtb-exec/src/plan/mod.rs" = 1
 "crates/adtb-heap/src/heap/blame.rs" = 1
-"crates/adtb-heap/src/heap/handle/mod.rs" = 1
+"crates/adtb-heap/src/heap/handle/heap_no.rs" = 1
 "crates/adtb-heap/src/heap/page.rs" = 4
 "crates/adtb-heap/src/heap/stage.rs" = 2
 "crates/adtb-heap/src/heap/vm.rs" = 1
