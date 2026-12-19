@@ -9,7 +9,7 @@ pub struct Section {
     pub kind: String,
     pub name: Vec<String>,
     pub text: String,
-    pub parts: Vec<(String, String)>,
+    parts: Vec<(String, String)>,
 }
 
 impl Section {

@@ -195,7 +195,7 @@ impl fmt::Display for Val {
 pub(super) struct Row {
     pub(super) rel: usize,
     pub(super) ctor: usize,
-    pub(super) key: u64,
+    key: u64,
     pub(super) fields: Vec<(String, Val)>,
 }
 
@@ -207,7 +207,7 @@ pub(super) struct World {
     pub(super) rows: Vec<Row>,
     /// The number of names drawn after the world, for fields and constructors a schema
     /// operator adds or renames.
-    pub(super) names: usize,
+    names: usize,
     /// The index in [`SHADE`] of the body of `shade`.
     pub(super) shade: usize,
 }

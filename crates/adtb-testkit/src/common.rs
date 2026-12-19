@@ -165,7 +165,7 @@ pub fn commit_all(rt: &SimRuntime, ledger: &Ledger, ids: &[u64], durability: Dur
 #[derive(Debug, Default)]
 pub struct Store {
     pub ids: BTreeSet<u64>,
-    pub damaged: BTreeMap<u64, Vec<u8>>,
+    damaged: BTreeMap<u64, Vec<u8>>,
 }
 
 pub fn recover(rt: &SimRuntime) -> Store {

@@ -350,11 +350,7 @@ pub fn case(seed: u64, queries: usize) -> Case {
 }
 
 fn query(rng: &mut Rng, world: &Arc<World>) -> Query {
-    let mut g = Gen {
-        w: world,
-        scope: Vec::new(),
-        next: 0,
-    };
+    let mut g = Gen::new(world);
     let sel = g.select_ty(rng);
     let comp = g.comp(rng, &sel, 3, 3);
     let (p, group) = g.within(&comp.gens, |g| {

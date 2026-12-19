@@ -137,7 +137,7 @@ pub struct Failed<T> {
     pub out: T,
     /// The device after the workload, as a reader sees it.
     pub files: Files,
-    pub dirs: BTreeSet<String>,
+    dirs: BTreeSet<String>,
 }
 
 /// Returns the ops `workload` numbers on a device holding `files`, run with no fault.

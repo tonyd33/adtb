@@ -4,9 +4,9 @@ use crate::Rng;
 
 /// A generator of expressions over the relations of one world, naming variables freshly.
 pub(super) struct Gen<'w> {
-    pub(super) w: &'w World,
-    pub(super) scope: Vec<(String, T)>,
-    pub(super) next: usize,
+    w: &'w World,
+    scope: Vec<(String, T)>,
+    next: usize,
 }
 
 /// A field a variable in scope reads: the path, its type and the relation it belongs to.
@@ -16,7 +16,16 @@ struct Read {
     field: Option<(usize, String)>,
 }
 
-impl Gen<'_> {
+impl<'w> Gen<'w> {
+    /// Returns a generator over `w` with no variable in scope.
+    pub(super) fn new(w: &'w World) -> Gen<'w> {
+        Gen {
+            w,
+            scope: Vec::new(),
+            next: 0,
+        }
+    }
+
     fn fresh(&mut self, prefix: &str) -> String {
         self.next += 1;
         format!("{prefix}{}", self.next)

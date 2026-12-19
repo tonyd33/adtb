@@ -44,9 +44,8 @@
 "crates/adtb-sim/src/disk.rs" = 6
 "crates/adtb-store/src/btree/tree.rs" = 5
 "crates/adtb-store/src/storage/log.rs" = 1
-"crates/adtb-testkit/src/cases/draw.rs" = 3
 "crates/adtb-testkit/src/cases/expr.rs" = 11
-"crates/adtb-testkit/src/cases/world.rs" = 31
+"crates/adtb-testkit/src/cases/world.rs" = 29
 "crates/adtb/src/api/bundle.rs" = 34
 "crates/adtb/src/api/mod.rs" = 3
 "crates/adtb/src/api/registered/mod.rs" = 10
@@ -339,7 +338,7 @@
 "crates/adtb-sys/src/runtime/mod.rs" = 5
 "crates/adtb-testkit/src/cases/mod.rs" = 12
 "crates/adtb-testkit/src/cases/walk.rs" = 8
-"crates/adtb-testkit/src/common.rs" = 2
+"crates/adtb-testkit/src/common.rs" = 1
 "crates/adtb-testkit/src/corpus.rs" = 1
 "crates/adtb-testkit/src/fixture.rs" = 3
 "crates/adtb-testkit/src/fuzz.rs" = 3
@@ -347,8 +346,8 @@
 "crates/adtb-testkit/src/isolation/harness.rs" = 2
 "crates/adtb-testkit/src/isolation/history.rs" = 8
 "crates/adtb-testkit/src/running.rs" = 5
-"crates/adtb-testkit/src/search.rs" = 5
-"crates/adtb-testkit/src/sections.rs" = 4
+"crates/adtb-testkit/src/search.rs" = 4
+"crates/adtb-testkit/src/sections.rs" = 3
 "crates/adtb-testkit/src/spec.rs" = 9
 "crates/adtb/src/api/arrow.rs" = 3
 "crates/adtb/src/api/backup.rs" = 3
