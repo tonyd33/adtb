@@ -5,10 +5,12 @@
 -- then returns `self` or nothing; an impl of `DerefMut`, `AsMut`, `BorrowMut` or `IndexMut`; and a
 -- visible constructor whose body only builds `Self`, or the type its impl names, from each of its
 -- parameters as one field, bare or wrapped in calls of a path, methods on the literal `true` and
--- closures, such as `Some(S {..})`, `Ok(S {..})`, `Box::new(S {..})` or `true.then(|| S {..})`. A
--- method on any other receiver, such as `(a > 0).then_some(S {..})`, is taken to check and is not
--- seen, a constant condition such as `(1 > 0)` included; a function called on the built value
--- counts, whatever it checks. Not seen: a lend or setter a macro generates, a setter of a trait
+-- closures, such as `Some(S {..})`, `Ok(S {..})`, `Box::new(S {..})` or `true.then(|| S {..})`, or
+-- as an element of a tuple whose other elements are the other parameters or anything else, such as
+-- `(S {..}, n)`. A method on any other receiver, such as `(a > 0).then_some(S {..})`, is taken to
+-- check and is not seen, a constant condition such as `(1 > 0)` included; a function called on the
+-- built value and a method of the built value, such as `S {..}.into()`, count, whatever they check.
+-- Not seen: a lend or setter a macro generates, a setter of a trait
 -- impl, a setter through a lock on `&self`, a setter assigning an element of a list field, a setter
 -- that computes or checks before it assigns, a setter passing a parameter to a call beside a
 -- constant or a local, a free function building the struct, a constructor of a generic type that
@@ -88,11 +90,18 @@ whole owner names e = has (#name `or_else` #function | keep (\n -> (text n == "S
   `and` (let { args = run (#body `or_else` #arguments | named_children) e; } in
     (length args == length names) `and` from_params args names);
 
--- Returns whether `e` is such a build, or wraps one as an argument of a call that checks nothing or
--- as a closure's body.
+-- Returns whether `e` is such a build, or wraps one as an argument of a call that checks nothing,
+-- the receiver of a method call, a closure's body or an element of a tuple.
 builds owner names e = whole owner names e
   `or` ((is_kind :call_expression e) `and` unchecked e `and` any_builds owner names (run (#arguments | named_children) e))
-  `or` ((is_kind :closure_expression e) `and` any_builds owner names (run #body e));
+  `or` ((is_kind :call_expression e) `and` has (#function | of_kind :field_expression | #value | keep (builds owner names)) e)
+  `or` ((is_kind :closure_expression e) `and` any_builds owner names (run #body e))
+  `or` ((is_kind :tuple_expression e) `and` (let { es = run named_children e; } in any_builds owner (without (texts es) names) es));
+
+without xs names = case names of {
+  [] -> [];
+  n : rest -> if member n xs then without xs rest else n : without xs rest;
+};
 
 -- Returns whether call `c` checks nothing: it calls a path, or a method on the literal `true`.
 unchecked c = has (#function | keep (\f -> not (is_kind :field_expression f) `or` has (#value | keep (\v -> text v == "true")) f)) c;

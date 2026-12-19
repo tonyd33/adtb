@@ -568,7 +568,7 @@ fn every_write_lend_form_is_a_site_and_a_read_lend_or_a_private_or_checked_one_i
     apply(&lends, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let file = "xtask/src/lint/fixtures/lends.rs.txt";
     let mut expected: Vec<String> = [
-        3, 4, 5, 6, 7, 8, 21, 24, 25, 26, 27, 30, 34, 35, 37, 38, 39, 44,
+        3, 4, 5, 6, 7, 8, 21, 24, 25, 26, 27, 30, 34, 35, 37, 38, 39, 44, 46, 47, 48,
     ]
     .iter()
     .map(|line| format!("{file}:{line}: write_lends"))

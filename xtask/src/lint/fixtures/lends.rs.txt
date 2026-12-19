@@ -42,3 +42,9 @@ impl S {
     pub fn wrapped_converted(a: u16, b: Option<u32>) -> Option<Self> { Some(Self { a: a.into(), b }) }
 }
 impl T { pub fn some(n: u32) -> Option<Self> { Some(Self(n)) } }
+impl S {
+    pub fn into_built(a: u32, b: Option<u32>) -> Box<S> { Self { a, b }.into() }
+    pub fn paired(a: u32, b: Option<u32>, n: u8) -> (Self, u8) { (Self { a, b }, n) }
+    pub fn tagged(a: u32, b: Option<u32>) -> (Self, u8) { (Self { a, b }, 0) }
+    pub fn short_pair(a: u32, n: u8) -> (Self, u8) { (Self { a, b: None }, n) }
+}
