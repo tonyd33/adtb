@@ -105,6 +105,23 @@ impl Queued {
     }
 }
 
+impl Queued {
+    /// Returns the queue entry of a call admitted now on `rt`.
+    pub(super) fn entry<R: Runtime>(&self, rt: &R) -> Entry {
+        let deadline = self.deadline.map(|d| {
+            let left = d.duration_since(rt.wall()).unwrap_or_default();
+            rt.now() + left
+        });
+        Entry {
+            priority: self.class,
+            rank: self.rank.unwrap_or(u8::MAX),
+            start: rt.now(),
+            bytes: self.bytes,
+            deadline,
+        }
+    }
+}
+
 impl<R: Runtime> Entered<'_, R> {
     /// Admit `p` to run as a call queued as `queued`, under `authority`, counting it in
     /// `sys::query_stats` under its fingerprint.
@@ -128,21 +145,9 @@ impl<R: Runtime> Entered<'_, R> {
         let (query, fingerprint) = prepared.fingerprint();
         let plan = prepared.plan();
         let prepared = prepared.counting(self.db.query_tally(query, fingerprint, plan));
-        let rt = &self.rt;
-        let deadline = queued.deadline.map(|d| {
-            let left = d.duration_since(rt.wall()).unwrap_or_default();
-            rt.now() + left
-        });
-        let entry = Entry {
-            priority: queued.class,
-            rank: queued.rank.unwrap_or(u8::MAX),
-            start: rt.now(),
-            bytes: queued.bytes,
-            deadline,
-        };
         Ok(Admitted {
             prepared,
-            entry,
+            entry: queued.entry(&self.rt),
             ask: queued.ask.clone(),
             leave: Leave::admitted(),
         })
