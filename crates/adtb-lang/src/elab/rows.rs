@@ -49,7 +49,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn empty_row_term(&self, tm: Tm) -> bool {
-        self.empty_row_terms.contains(&tm) || matches!(self.terms.kind(tm), Kind::EmptySet)
+        self.empty_row_terms.contains(&tm) || self.terms.kind(tm).is_empty_set()
     }
 
     pub(super) fn with_row_origin(&mut self, mut out: Out, origin: RowOrigin) -> Out {

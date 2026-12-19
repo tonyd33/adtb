@@ -84,7 +84,7 @@ impl Strata<'_> {
             Kind::Union(a, b) | Kind::For(_, a, b) => positive.then(|| vec![(*a, pos), (*b, pos)]),
             Kind::If(c, a, b) => match pos {
                 Pos::Positive => {
-                    let cond = if matches!(self.terms.kind(*b), Kind::EmptySet) {
+                    let cond = if self.terms.kind(*b).is_empty_set() {
                         Pos::Condition
                     } else {
                         Pos::Not("a condition whose `else` is not empty")

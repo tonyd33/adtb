@@ -479,7 +479,7 @@ impl Planner<'_> {
     }
 
     fn is_empty_set(&self, t: Tm) -> bool {
-        matches!(self.t.kind(t), Kind::EmptySet)
+        self.t.kind(t).is_empty_set()
     }
 
     fn empty(&mut self, ty: Ty) -> Tm {

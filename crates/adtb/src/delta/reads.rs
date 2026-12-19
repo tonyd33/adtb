@@ -150,7 +150,7 @@ impl Compiler<'_> {
             }
             Kind::If(c, a, b) => {
                 self.nested(c, within, out);
-                if matches!(self.terms.kind(b), Kind::EmptySet) || self.is_false(b) {
+                if self.terms.kind(b).is_empty_set() || self.is_false(b) {
                     let n = within.guards.len();
                     self.conjuncts(c, &mut within.guards);
                     self.nested(a, within, out);

@@ -8,4 +8,8 @@ impl Kind {
             _ => None,
         }
     }
+
+    pub fn is_empty_set(&self) -> bool {
+        matches!(self, Kind::EmptySet)
+    }
 }

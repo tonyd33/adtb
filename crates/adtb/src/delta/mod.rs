@@ -1026,7 +1026,7 @@ impl Compiler<'_> {
                     links.push(Link::Gen(x, src));
                     t = body;
                 }
-                Kind::If(c, a, b) if matches!(self.terms.kind(b), Kind::EmptySet) => {
+                Kind::If(c, a, b) if self.terms.kind(b).is_empty_set() => {
                     let mut cs = Vec::new();
                     self.conjuncts(c, &mut cs);
                     links.extend(cs.into_iter().map(Link::Cond));
@@ -1249,7 +1249,7 @@ impl Compiler<'_> {
     /// Returns `body` with `cond` guarding what its leading conditions guard.
     fn guard_inside(&mut self, body: Tm, cond: Tm, ty: &Ty) -> Tm {
         match self.kind(body) {
-            Kind::If(c, a, b) if matches!(self.terms.kind(b), Kind::EmptySet) => {
+            Kind::If(c, a, b) if self.terms.kind(b).is_empty_set() => {
                 let a = self.guard_inside(a, cond, ty);
                 let body_ty = self.ty(body);
                 self.b().if_(c, a, b, body_ty)
@@ -1300,7 +1300,7 @@ impl Compiler<'_> {
     fn peel(&mut self, mut body: Tm) -> (Vec<Tm>, Tm) {
         let mut conds = Vec::new();
         while let Kind::If(c, a, b) = self.terms.kind(body)
-            && matches!(self.terms.kind(*b), Kind::EmptySet)
+            && self.terms.kind(*b).is_empty_set()
         {
             let (c, a) = (*c, *a);
             self.conjuncts(c, &mut conds);
