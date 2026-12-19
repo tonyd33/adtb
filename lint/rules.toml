@@ -45,12 +45,12 @@ include = ["crates/*/src/**/*.rs"]
 [rule.rows.pub_fields]
 kind = "ratchet"
 why = "A `pub` field lets any caller break the invariant its type keeps."
-fix = "Make the field private and give callers operations that keep the type's invariant; a `&mut` getter, a setter, a `DerefMut` impl or a public constructor taking every field still lends the field and does not count."
+fix = "Make the field private and give callers operations that keep the type's invariant; a `&mut` getter, a setter, a `DerefMut` impl or a public constructor taking every field still lends the field and does not count. A record, a value with no invariant between its fields (a result or report, an options or input bundle, a value its decode already checked, a plain value), keeps its fields visible with no getter or constructor added, and a new record raises its entry; an identifier, or a bundle with an unchecked relation between its fields, is no record."
 
 [rule.rows.crate_fields]
 kind = "ratchet"
 why = "A field visible past its module lets the rest of the crate break the invariant its type keeps."
-fix = "Make the field private and give the crate operations that keep the type's invariant; a `&mut` getter, a setter, a `DerefMut` impl or a constructor taking every field still lends the field and does not count."
+fix = "Make the field private and give the crate operations that keep the type's invariant; a `&mut` getter, a setter, a `DerefMut` impl or a constructor taking every field still lends the field and does not count. A record, a value with no invariant between its fields (a result or report, an options or input bundle, a value its decode already checked, a plain value), keeps its fields visible with no getter or constructor added, and a new record raises its entry; an identifier, or a bundle with an unchecked relation between its fields, is no record."
 
 [[rule]]
 query = "lends.tql"
