@@ -241,7 +241,7 @@ backup), [design/storage.md](design/storage.md) §8 and §10.5,
 - Statistics, plan pinning with last-good fallback, `explain`.
 - `verify` cross and logical checks, scrub, vacuum scheduling,
   resource control and budgets, configuration, metrics. OpenTelemetry
-  export and request traces (catalog.md §13) move to milestone 10.
+  export and request traces (catalog.md §13) move to milestone 10b.
 - Zone rules and collations in the catalog.
 - Dump, restore, online backup, point-in-time restore.
 - Fault-injecting file system tests on the real backends
@@ -261,15 +261,15 @@ parts).
 - The worker event loop and a simulated network, so transports run
   under the deterministic simulator first.
 - `adtb-server`: transports, framing, handshake and binding, calls,
-  transactions, ad hoc text, appends, admission, feeds, pushes,
-  idempotency, compression, protocol versions.
+  transactions, ad hoc text, appends, admission, idempotency, protocol
+  versions. Feeds, pushes and compression move to milestone 10b.
 - Roles, authentication sources, grants, peer mappings, audit with
-  the ledger.
+  the ledger. `sys::sessions` and `sys::calls` stay here.
 - Real-process isolation checks under kills and pauses.
-- Client SDKs for TypeScript, Python, Go, Java and Haskell, plus the existing
-  Rust generator retargeted to the wire. Each SDK has a client for the
-  wire protocol: connect and authenticate, calls, transactions with
-  retry, feeds and errors. It also has a generator that turns a bundle
+- A Rust client, and client SDKs for TypeScript and Python, plus the
+  existing Rust generator retargeted to the wire. Each SDK has a client
+  for the wire protocol: connect and authenticate, calls, transactions
+  with retry, and errors. It also has a generator that turns a bundle
   file into typed calls, with ids and ordinals from `adtb-lang`'s
   `signature` ([design/kernel.md §8](design/kernel.md#8-code-generators)).
   Each SDK runs the wire parity tests and an end-to-end test against a
@@ -279,8 +279,23 @@ parts).
   first authenticated server path passes parity and lifecycle checks.
 
 Exit: the parity tests between the in-process API and the wire pass
-(wire.md §14, embedding.md §11), from the Rust client and from every
-SDK.
+(wire.md §14, embedding.md §11, without Subscribe, FeedAck and Push),
+from the Rust client and from the TypeScript and Python SDKs.
+
+### 10b. Server: feeds, pushes and further SDKs
+
+Covers wire.md §9, §10 and §12, catalog.md §13.
+
+- Feeds and pushes on both sides: `Bundle::subscribe`, `Feed::ack` and
+  `Bundle::notices` in process, Subscribe, FeedAck and Push on the
+  wire, and feeds in every SDK's client.
+- Compression of frames.
+- OpenTelemetry export of metrics and request traces.
+- Client SDKs for Go, Java and Haskell, as milestone 10 states for its
+  SDKs.
+
+Exit: the parity tests pass with Subscribe, FeedAck and Push, from the
+Rust client and from every SDK.
 
 ### 11. Replication
 
@@ -321,8 +336,8 @@ and [design/maintenance.md](design/maintenance.md) §2, §4 and §5.
 
 Milestone 0 first. Then milestones 1 and 3 start together and each
 track proceeds in order (1, 2 and 3, 4, 5, 6). Milestone 7 needs 2 and
-6. Milestones 8 to 13 are sequential, except that 12's derived
-features may start once 8 is done.
+6. Milestones 8 to 13, with 10b after 10, are sequential, except that
+12's derived features may start once 8 is done.
 
 The storage track is the critical path: milestones 4, 5, 6, then 7.
 The language track must finish before 7 but is shorter. The storage
