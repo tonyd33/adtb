@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use super::node::{self, Item, Malformed, Node, NodeMut};
+use super::node::{self, Item, Malformed, Node, NodeMut, cmp_joined, remainder};
 
 /// Where an entry stands among a leaf's: the cell that holds it or that it
 /// would go before, its position among that cell's remainders, and whether it
@@ -10,20 +10,6 @@ pub(super) struct Place {
     pub cell: usize,
     pub at: usize,
     pub found: bool,
-}
-
-/// Returns how `x` compares with `key` followed by `rest`.
-fn cmp_joined(x: &[u8], key: &[u8], rest: &[u8]) -> Ordering {
-    if x.len() < key.len() {
-        return match x.cmp(&key[..x.len()]) {
-            Ordering::Equal => Ordering::Less,
-            o => o,
-        };
-    }
-    match x[..key.len()].cmp(key) {
-        Ordering::Equal => x[key.len()..].cmp(rest),
-        o => o,
-    }
 }
 
 /// Returns how `x` compares with the last entry of slot `i`.
@@ -127,13 +113,6 @@ pub(super) fn posting_cap(page_size: usize) -> usize {
     node::capacity(page_size) / 5
 }
 
-/// Returns `x`'s remainder after `key`, if `x` starts with `key` and the
-/// remainder is short enough to be a posting's.
-fn remainder<'a>(x: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    x.strip_prefix(key)
-        .filter(|r| r.len() <= usize::from(u8::MAX))
-}
-
 /// How [`add`] placed an entry among a leaf's items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Added {
@@ -159,39 +138,22 @@ impl Added {
 pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
     let last_below = |it: &Item| it.entries().last().is_some_and(|l| l.as_slice() < x);
     let c = items.partition_point(last_below);
-    let join = |it: &Item| -> Option<Item> {
-        if it.rest.is_empty() {
-            return None;
-        }
-        let r = remainder(x, &it.key)?;
-        let mut grown = it.clone();
-        let j = grown.rest.partition_point(|s| s.as_slice() < r);
-        grown.rest.insert(j, r.to_vec());
-        Some(grown)
-    };
     if let Some(it) = items.get(c)
-        && !it.rest.is_empty()
+        && it.is_posting()
         && it.first().as_slice() < x
     {
-        if let Some(grown) = join(it).filter(|g| g.cost() <= cap) {
+        if let Some(grown) = it.joined(x).filter(|g| g.cost() <= cap) {
             items[c] = grown;
             return Added::Joined(c);
         }
-        let j = it
-            .rest
-            .partition_point(|s| cmp_joined(x, &it.key, s) == Ordering::Greater);
-        let upper = Item {
-            key: it.key.clone(),
-            child: None,
-            rest: it.rest[j..].to_vec(),
-        };
-        items[c].rest.truncate(j);
+        let upper = items[c].cut(x);
         items.insert(c + 1, upper);
         items.insert(c + 1, Item::entry(x.to_vec()));
         return Added::Cut(c + 1);
     }
     for at in [c, c.wrapping_sub(1)] {
-        if let Some(grown) = items.get(at).and_then(join).filter(|g| g.cost() <= cap) {
+        let joined = items.get(at).and_then(|it| it.joined(x));
+        if let Some(grown) = joined.filter(|g| g.cost() <= cap) {
             items[at] = grown;
             return Added::Joined(at);
         }
@@ -225,27 +187,8 @@ pub(super) fn dedup(
         }
         match key {
             Some(key) if j - i >= 2 => {
-                let mut posting = Item {
-                    key: key.clone(),
-                    child: None,
-                    rest: Vec::new(),
-                };
-                for e in &entries[i..j] {
-                    let r = e[key.len()..].to_vec();
-                    let mut grown = posting.clone();
-                    grown.rest.push(r.clone());
-                    if grown.cost() > cap && !posting.rest.is_empty() {
-                        out.push(posting);
-                        posting = Item {
-                            key: key.clone(),
-                            child: None,
-                            rest: vec![r],
-                        };
-                    } else {
-                        posting = grown;
-                    }
-                }
-                out.push(posting);
+                let rest = entries[i..j].iter().map(|e| e[key.len()..].to_vec());
+                out.extend(Item::postings(&key, rest.collect(), cap));
             }
             _ => out.extend(entries[i..j].iter().cloned().map(Item::entry)),
         }
@@ -273,12 +216,9 @@ pub(super) fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
             continue;
         }
         let it = n.view().item(c)?;
-        let Some(r) = remainder(x, &it.key).filter(|_| !it.rest.is_empty()) else {
+        let Some(grown) = it.joined(x) else {
             continue;
         };
-        let mut grown = it.clone();
-        let j = grown.rest.partition_point(|s| s.as_slice() < r);
-        grown.rest.insert(j, r.to_vec());
         if grown.cost() <= cap {
             if room + it.cost() < grown.cost() {
                 return Ok(false);
@@ -310,13 +250,15 @@ pub(super) fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
 /// - The leaf holds no entry there.
 #[cfg(any(test, feature = "testing"))]
 pub(super) fn remove(n: &mut NodeMut, place: Place) -> Result<(), Malformed> {
-    let mut it = n.view().item(place.cell)?;
-    if it.rest.len() <= 1 {
-        n.remove(place.cell);
-        return Ok(());
+    let it = n.view().item(place.cell)?;
+    let gone = it.entries().swap_remove(place.at);
+    match it.retained(&mut |e| e != gone.as_slice()).0 {
+        Some(kept) => n.replace(place.cell, &kept),
+        None => {
+            n.remove(place.cell);
+            Ok(())
+        }
     }
-    it.rest.remove(place.at);
-    n.replace(place.cell, &it)
 }
 
 /// Returns `items` with the entries `keep` refuses removed, postings left
@@ -325,26 +267,9 @@ pub(super) fn retain(items: &[Item], mut keep: impl FnMut(&[u8]) -> bool) -> (Ve
     let mut out = Vec::new();
     let mut gone = 0;
     for it in items {
-        if it.rest.is_empty() {
-            if keep(&it.key) {
-                out.push(it.clone());
-            } else {
-                gone += 1;
-            }
-            continue;
-        }
-        let mut kept = it.clone();
-        kept.rest.clear();
-        for r in &it.rest {
-            if keep(&[&it.key[..], r].concat()) {
-                kept.rest.push(r.clone());
-            } else {
-                gone += 1;
-            }
-        }
-        if !kept.rest.is_empty() {
-            out.push(kept);
-        }
+        let (kept, removed) = it.retained(&mut keep);
+        out.extend(kept);
+        gone += removed;
     }
     (out, gone)
 }

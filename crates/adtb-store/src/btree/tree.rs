@@ -1075,17 +1075,17 @@ impl BTree {
         let mut first = true;
         let mut passed = Vec::new();
         let added = loop {
-            let c = item.child.expect("a downlink names a child");
+            let c = item.child().expect("a downlink names a child");
             let mut child = pager.exclusive(c)?;
             let cn = latched(&child, c, self.owner)?;
-            let same = cn.low().map_err(node_fault(c))? == Some(item.key.as_slice());
+            let same = cn.low().map_err(node_fault(c))? == Some(item.key());
             if !cn.incomplete() || cn.deleted() || cn.level() + 1 != level || !same {
                 break !first;
             }
             let pid = g.pid();
             let malformed = node_fault(pid);
             let n = latched(&g, pid, self.owner)?;
-            let i = n.search(&item.key, true).map_err(malformed)?;
+            let i = n.search(item.key(), true).map_err(malformed)?;
             if n.room().map_err(malformed)? >= item.cost() {
                 let (linked, ()) = node::edit(&g, |n| n.insert(i, &item)).map_err(malformed)?;
                 let completed = marked_complete(&child)?;

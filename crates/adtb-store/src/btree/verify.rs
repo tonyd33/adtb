@@ -104,13 +104,13 @@ fn local_fault(l: &Live, level: u16, low: Option<&[u8]>) -> Option<&'static str>
 /// Returns whether `items` increase strictly, lie at or above `low` and lie
 /// below `high`.
 fn in_order(items: &[Item], low: Option<&[u8]>, high: Option<&[u8]>) -> bool {
-    items.windows(2).all(|w| w[0].key < w[1].key)
+    items.windows(2).all(|w| w[0].key() < w[1].key())
         && items
             .first()
-            .is_none_or(|i| low.is_none_or(|l| i.key.as_slice() >= l))
+            .is_none_or(|i| low.is_none_or(|l| i.key() >= l))
         && items
             .last()
-            .is_none_or(|i| high.is_none_or(|h| i.key.as_slice() < h))
+            .is_none_or(|i| high.is_none_or(|h| i.key() < h))
 }
 
 impl BTree {
@@ -169,15 +169,19 @@ impl BTree {
                     return Err(malformed(pid));
                 }
                 if level == 0 {
-                    entries.extend(page.items.into_iter().map(|i| i.key));
+                    entries.extend(page.items.iter().map(|i| i.key().to_vec()));
                 } else {
                     let first = page.items.first().ok_or(malformed(pid))?;
-                    if first.key != low.clone().unwrap_or_default() {
+                    if first.key() != low.as_deref().unwrap_or_default() {
                         return Err(malformed(pid));
                     }
                     for (i, item) in page.items.into_iter().enumerate() {
-                        let sep = if i == 0 { low.clone() } else { Some(item.key) };
-                        below.push((item.child.ok_or(malformed(pid))?, sep));
+                        let sep = if i == 0 {
+                            low.clone()
+                        } else {
+                            Some(item.key().to_vec())
+                        };
+                        below.push((item.child().ok_or(malformed(pid))?, sep));
                     }
                 }
                 chain.insert(pid, (chain.len(), low, page.incomplete));
@@ -354,7 +358,7 @@ impl BTree {
             .descend(pager, self.root(), low.unwrap_or_default(), level + 1)?
             .pid;
         let parent = live_at(pager, self.owner(), above)?;
-        let named = parent.is_ok_and(|p| p.page.items.iter().any(|i| i.child == Some(pid)));
+        let named = parent.is_ok_and(|p| p.page.items.iter().any(|i| i.child() == Some(pid)));
         Ok(named || !unchanged(pager, pid, lsn)?)
     }
 
@@ -370,7 +374,7 @@ impl BTree {
     ) -> Result<(), Error> {
         let low = l.page.low.clone();
         for (i, item) in l.page.items.iter().enumerate() {
-            let child = item.child.ok_or(malformed(pid))?;
+            let child = item.child().ok_or(malformed(pid))?;
             below.insert(child);
             let read = live_at(pager, self.owner(), child)?;
             if !unchanged(pager, pid, l.lsn)? {
@@ -379,7 +383,7 @@ impl BTree {
             let sep = if i == 0 {
                 low.as_deref()
             } else {
-                Some(item.key.as_slice())
+                Some(item.key())
             };
             let bad = match read {
                 Err(_) => Some("is no node of its tree"),

@@ -316,7 +316,7 @@
 "crates/adtb-sim/src/check.rs" = 2
 "crates/adtb-sim/src/sim.rs" = 5
 "crates/adtb-store/src/btree/leaf.rs" = 3
-"crates/adtb-store/src/btree/node.rs" = 8
+"crates/adtb-store/src/btree/node.rs" = 5
 "crates/adtb-store/src/key/entry.rs" = 4
 "crates/adtb-store/src/key/value.rs" = 2
 "crates/adtb-store/src/mvcc/mod.rs" = 1

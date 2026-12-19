@@ -132,7 +132,7 @@ impl BTree {
             _ => return Ok(None),
         };
         let empty = |n: &Node| Ok(n.is_leaf() && n.count() == 0);
-        let child = moved.first().and_then(|m| m.child);
+        let child = moved.first().and_then(Item::child);
         let full = match child {
             Some(c) if ln.level() == 1 => !visit(pager, self.owner(), c, empty)?,
             _ => false,
@@ -271,7 +271,7 @@ impl BTree {
         let (relinked, ()) = node::edit(parent, |n| {
             n.remove(j + 1);
             let mut items = n.view().items()?;
-            items[j].child = Some(next);
+            items[j] = Item::link(items[j].key().to_vec(), next);
             n.rebuild(&items)
         })
         .map_err(pm)?;

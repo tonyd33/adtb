@@ -257,11 +257,8 @@ fn the_incomplete_mark_survives_rebuilds_and_keeps_other_flags() {
 }
 
 fn posting(key: &[u8], rest: &[&[u8]]) -> Item {
-    Item {
-        key: key.to_vec(),
-        child: None,
-        rest: rest.iter().map(|r| r.to_vec()).collect(),
-    }
+    let rest = rest.iter().map(|r| r.to_vec()).collect();
+    Item::posting(key.to_vec(), rest).expect("an increasing posting")
 }
 
 fn leaf_of(items: &[Item]) -> Vec<u8> {
@@ -334,11 +331,8 @@ fn an_entry_sharing_a_postings_key_joins_it() {
 #[test]
 fn a_full_posting_is_cut_around_an_entry_inside_it() {
     let rest: Vec<Vec<u8>> = (0..200_u8).map(|i| vec![i, 0]).collect();
-    let mut items = vec![Item {
-        key: b"k".to_vec(),
-        child: None,
-        rest: rest.clone(),
-    }];
+    let mut items =
+        vec![Item::posting(b"k".to_vec(), rest.clone()).expect("an increasing posting")];
     let cap = items[0].cost();
     let added = leaf::add(&mut items, &[b'k', 100, 1], cap);
     assert_eq!(added, leaf::Added::Cut(1));

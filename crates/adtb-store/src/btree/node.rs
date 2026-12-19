@@ -336,11 +336,32 @@ impl<'a> Node<'a> {
 /// an inner page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Item {
-    pub key: Vec<u8>,
-    pub child: Option<Pid>,
-    /// The remainders of a posting, in increasing order; empty for any other
-    /// item.
-    pub rest: Vec<Vec<u8>>,
+    key: Vec<u8>,
+    child: Option<Pid>,
+    /// The remainders of a posting, in increasing order, each at most 255
+    /// bytes; empty for any other item, and for every item of an inner page.
+    rest: Vec<Vec<u8>>,
+}
+
+/// Returns how `x` compares with `key` followed by `rest`.
+pub(super) fn cmp_joined(x: &[u8], key: &[u8], rest: &[u8]) -> Ordering {
+    if x.len() < key.len() {
+        return match x.cmp(&key[..x.len()]) {
+            Ordering::Equal => Ordering::Less,
+            o => o,
+        };
+    }
+    match x[..key.len()].cmp(key) {
+        Ordering::Equal => x[key.len()..].cmp(rest),
+        o => o,
+    }
+}
+
+/// Returns `x`'s remainder after `key`, if `x` starts with `key` and the
+/// remainder is short enough to be a posting's.
+pub(super) fn remainder<'a>(x: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    x.strip_prefix(key)
+        .filter(|r| r.len() <= usize::from(u8::MAX))
 }
 
 impl Item {
@@ -396,6 +417,118 @@ impl Item {
             Some(r) => [&self.key[..], r].concat(),
             None => self.key.clone(),
         }
+    }
+
+    /// Returns the posting of `key` holding the remainders `rest`, or `None`
+    /// unless `rest` is not empty, increasing and each remainder at most 255
+    /// bytes.
+    #[cfg(test)]
+    pub(super) fn posting(key: Vec<u8>, rest: Vec<Vec<u8>>) -> Option<Item> {
+        let ordered = rest.windows(2).all(|w| w[0] < w[1]);
+        let short = rest.iter().all(|r| r.len() <= usize::from(u8::MAX));
+        (!rest.is_empty() && ordered && short).then_some(Item {
+            key,
+            child: None,
+            rest,
+        })
+    }
+
+    /// Returns the postings of `key` holding the remainders `rest` in their
+    /// order, each costing at most `cap` unless it holds one remainder alone.
+    ///
+    /// Preconditions:
+    /// - `rest` is increasing, each remainder at most 255 bytes.
+    pub(super) fn postings(key: &[u8], rest: Vec<Vec<u8>>, cap: usize) -> Vec<Item> {
+        let mut out = Vec::new();
+        let mut posting = Item::entry(key.to_vec());
+        for r in rest {
+            let mut grown = posting.clone();
+            grown.rest.push(r.clone());
+            if grown.cost() > cap && posting.is_posting() {
+                out.push(posting);
+                posting = Item {
+                    key: key.to_vec(),
+                    child: None,
+                    rest: vec![r],
+                };
+            } else {
+                posting = grown;
+            }
+        }
+        if posting.is_posting() {
+            out.push(posting);
+        }
+        out
+    }
+
+    pub(super) fn key(&self) -> &[u8] {
+        &self.key
+    }
+
+    pub(super) fn child(&self) -> Option<Pid> {
+        self.child
+    }
+
+    pub(super) fn is_posting(&self) -> bool {
+        !self.rest.is_empty()
+    }
+
+    /// Returns this posting holding `x` too, or `None` unless this is a
+    /// posting and `x` is its key followed by a remainder it can hold.
+    ///
+    /// Preconditions:
+    /// - The posting does not hold `x`.
+    pub(super) fn joined(&self, x: &[u8]) -> Option<Item> {
+        if !self.is_posting() {
+            return None;
+        }
+        let r = remainder(x, &self.key)?;
+        let mut grown = self.clone();
+        let j = grown.rest.partition_point(|s| s.as_slice() < r);
+        grown.rest.insert(j, r.to_vec());
+        Some(grown)
+    }
+
+    /// Keep the remainders of this posting below the first that, joined to
+    /// the key, passes `x`, and return a posting of the others.
+    ///
+    /// Preconditions:
+    /// - This is a posting whose first entry is below `x` and whose last is
+    ///   above it.
+    pub(super) fn cut(&mut self, x: &[u8]) -> Item {
+        let j = self
+            .rest
+            .partition_point(|s| cmp_joined(x, &self.key, s) == Ordering::Greater);
+        Item {
+            key: self.key.clone(),
+            child: None,
+            rest: self.rest.split_off(j),
+        }
+    }
+
+    /// Returns this item with the entries `keep` refuses removed, `None` when
+    /// it keeps none, and the number removed.
+    pub(super) fn retained(&self, keep: &mut impl FnMut(&[u8]) -> bool) -> (Option<Item>, usize) {
+        if !self.is_posting() {
+            return if keep(&self.key) {
+                (Some(self.clone()), 0)
+            } else {
+                (None, 1)
+            };
+        }
+        let rest: Vec<Vec<u8>> = self
+            .rest
+            .iter()
+            .filter(|r| keep(&[&self.key[..], r].concat()))
+            .cloned()
+            .collect();
+        let gone = self.rest.len() - rest.len();
+        let kept = (!rest.is_empty()).then(|| Item {
+            key: self.key.clone(),
+            child: None,
+            rest,
+        });
+        (kept, gone)
     }
 }
 
