@@ -650,6 +650,36 @@ impl Net {
         Ok(Done::Closed)
     }
 
+    /// Returns why `op` breaks the precondition of a `CloseSocket`, when it closes a socket that
+    /// an op the network holds or one of `pending` is on.
+    pub(crate) fn busy<'a>(
+        &self,
+        op: &Op,
+        mut pending: impl Iterator<Item = &'a Event>,
+    ) -> Option<String> {
+        let Op::CloseSocket { socket } = op else {
+            return None;
+        };
+        let on = |e: &&Event| match &e.op {
+            Op::Accept { socket: s }
+            | Op::Recv { socket: s, .. }
+            | Op::Send { socket: s, .. }
+            | Op::Shutdown { socket: s, .. } => s == socket,
+            _ => false,
+        };
+        let busy = self.parked.iter().find(on).or_else(|| pending.find(on))?;
+        Some(format!(
+            "{socket:?} is closed with a {:?} of thread {} in flight on it",
+            busy.op.kind(),
+            busy.submitter
+        ))
+    }
+
+    /// Returns how many sockets are open.
+    pub(crate) fn open_sockets(&self) -> usize {
+        self.socks.iter().flatten().count()
+    }
+
     /// Returns the ops the network holds, as a deadlock or an end of run names them.
     pub(crate) fn describe(&self, of: impl Fn(&Event) -> bool) -> String {
         let mut out = String::new();
@@ -713,6 +743,11 @@ impl crate::SimRuntime {
     /// End every partition.
     pub fn heal(&self) {
         self.on_net(|net, q, _| net.heal(q));
+    }
+
+    /// Returns how many sockets of the process are open.
+    pub fn open_sockets(&self) -> usize {
+        self.on_net(|net, _, _| net.open_sockets())
     }
 
     /// Reset every connection to the listener at `addr`.

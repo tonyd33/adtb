@@ -1415,6 +1415,10 @@ impl Io for SimIo {
         let Some(mut st) = self.rt.enter() else {
             return self.unrun(op);
         };
+        if let Some(busy) = st.net.busy(&op, st.events.values().chain(&st.held)) {
+            drop(st);
+            panic!("{busy}");
+        }
         let ticket = st.next_ticket;
         st.next_ticket += 1;
         let now = st.now;

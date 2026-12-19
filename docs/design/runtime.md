@@ -817,6 +817,8 @@ Postconditions of the network:
 - A run whose threads that are no daemons have returned while a socket
   op one of them submitted is in flight fails, naming the op, as a run
   with an op held does.
+- A `CloseSocket` submitted while another op on its socket is in
+  flight panics the submitting thread, naming that op.
 - `Accept` on a Unix socket returns the credentials the connecting
   thread's run states, a fixed user, group and process until it states
   others.
