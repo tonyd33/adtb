@@ -2,7 +2,8 @@
 -- `unwrap`, `expect_err` and `unwrap_err` as methods, as paths (`Option::unwrap(x)`,
 -- `.map(Result::unwrap)`) and inside the tokens of another macro; `panic::panic_any` and
 -- `process::abort`; and a function declared `-> !`. A panicking macro in a `const` item's value is
--- evaluated at compile time and is not counted. Not seen: a call of a diverging function
+-- evaluated at compile time and is not counted; one inside a closure or a function within that
+-- value runs when called and is counted. Not seen: a call of a diverging function
 -- defined in another file, an `abort` or `panic_any` imported under its bare name and called, an
 -- index or a slice past its end, arithmetic overflow, and a panic inside a function of another
 -- module the decode calls. A decode of bytes read from a page
@@ -13,15 +14,19 @@
 -- catalog codec's builders and encoders (catalog/codec/encode.rs) guard values the engine built and
 -- are in neither file set.
 
-import Data.List (Sized(..));
+import Data.List (Sized(..), take);
 
 panic_macro = r"^((::)?(std|core)::)?(debug_)?(panic|unreachable|todo|unimplemented|assert|assert_eq|assert_ne)$";
+
+-- Returns whether `m` is evaluated at compile time: a `const` item holds it with no closure or
+-- function between them.
+const_time m = has (Filter (\x -> take 1 (run (ancestors | keep (\a -> (is_kind :const_item a) `or` (is_kind :closure_expression a) `or` (is_kind :function_item a))) x)) | keep (is_kind :const_item)) m;
 
 panicking_macros = do {
   m <- descendants_of_kind :macro_invocation;
   n <- pure m | #macro;
   guard $ text n ~ panic_macro;
-  guard $ not (has (ancestors | keep (is_kind :const_item)) m);
+  guard $ not (const_time m);
   return m;
 };
 

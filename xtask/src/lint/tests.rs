@@ -847,7 +847,8 @@ fn a_seed_or_case_loop_over_fixed_bounds_in_a_test_is_a_site_and_one_a_profile_s
 }
 
 #[test]
-fn a_panic_by_any_path_macro_or_diverging_function_is_a_decode_panic() {
+fn a_panic_by_any_path_macro_or_diverging_function_is_a_decode_panic_and_one_in_a_const_value_only_inside_a_closure_or_function()
+ {
     let decode = rule("structure.tql", &[("decode_panics", Kind::Ratchet)]);
     let files = fixture_paths(&["decode.rs.txt"]);
     let output = query(repository(), "structure.tql", &files, 1).expect("tql exits 0");
@@ -861,7 +862,7 @@ fn a_panic_by_any_path_macro_or_diverging_function_is_a_decode_panic() {
     .expect("the fixture parses");
     assert_eq!(
         tally.counts,
-        counts(&[("decode_panics", "xtask/src/lint/fixtures/decode.rs.txt", 11)])
+        counts(&[("decode_panics", "xtask/src/lint/fixtures/decode.rs.txt", 13)])
     );
 }
 

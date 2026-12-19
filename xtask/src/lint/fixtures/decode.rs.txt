@@ -17,3 +17,14 @@ fn more(r: Result<u8, u8>) {
 fn fail() -> ! {
     loop {}
 }
+const _: () = assert!(N > 0);
+const DECODE: fn(&[u8]) -> u8 = |b| {
+    assert!(!b.is_empty(), "short");
+    b[0]
+};
+const CHECKED: u8 = {
+    const fn first() -> u8 {
+        panic!("x")
+    }
+    first()
+};
