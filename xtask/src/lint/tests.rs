@@ -989,3 +989,15 @@ fn each_visible_child_module_of_a_file_is_a_site_unless_a_test_gate_marks_it() {
         lines_of("facades.rs.txt", &[1, 2, 3, 4, 7, 9, 10])
     );
 }
+
+#[test]
+fn each_star_of_a_visible_use_is_a_site_and_a_private_use_is_not() {
+    assert_eq!(
+        sites_of(
+            "glob-reexports.tql",
+            "glob_reexports",
+            "glob_reexports.rs.txt"
+        ),
+        lines_of("glob_reexports.rs.txt", &[1, 2, 3, 4, 5, 10, 18])
+    );
+}

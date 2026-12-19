@@ -1,0 +1,19 @@
+pub use a::*;
+pub(crate) use b::c::*;
+pub(super) use d::{e, f::*};
+pub(in crate::g) use h::{i, *};
+pub use j::{k, l::{m, *}};
+use n::*;
+pub use o::{p, q};
+mod tests {
+    use super::*;
+    pub use r::*;
+}
+macro_rules! out {
+    () => {
+        pub use s::*;
+    };
+}
+fn body() {
+    pub use t::*;
+}

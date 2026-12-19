@@ -1,0 +1,12 @@
+-- glob_reexports: each `*` in a `use` declaration with a visibility modifier (`pub`,
+-- `pub(crate)`, `pub(super)` or `pub(in ..)`), whole path or inside a brace group. A private `use`,
+-- such as a test module's `use super::*`, is no re-export and is not counted; a visible glob in a
+-- module a test gate marks inline in a shipped file counts. Not seen: a `use` a macro emits or
+-- one written in a macro's tokens.
+
+main = do {
+  u <- descendants_of_kind :use_declaration;
+  guard $ has (children_of_kind :visibility_modifier) u;
+  w <- pure u | descendants_of_kind :use_wildcard;
+  return ("glob_reexports", range w);
+};

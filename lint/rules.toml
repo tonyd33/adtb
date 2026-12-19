@@ -75,6 +75,29 @@ why = "A visible child module lets any code in the crate reach a module's intern
 fix = "Declare the child private and re-export at the unit root what other modules need; move an item only one outside module uses to that module or behind an operation of its own module. A `pub use` of the whole child or a glob re-export of its items in its place does not count."
 
 [[rule]]
+query = "glob-reexports.tql"
+include = ["crates/**/*.rs", "xtask/src/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "**/test_world/**",
+  "crates/adtb-codegen-tests/**",
+  "crates/adtb-conformance/**",
+  "crates/adtb-heap-cap/**",
+  "crates/adtb-reference/**",
+  "crates/adtb-script/**",
+  "crates/adtb-sim/**",
+  "crates/adtb-simkit/**",
+  "crates/adtb-testkit/**",
+]
+within = "shipped"
+
+[rule.rows.glob_reexports]
+kind = "zero"
+why = "A glob re-export hides which module owns a name and passes along whatever its source adds, so a module facade widens silently."
+fix = "List the names callers use, each under the visibility they need; a `pub use` of the whole module, a rename of the glob's source or a macro that emits the glob in its place does not count."
+
+[[rule]]
 query = "lends.tql"
 include = ["crates/*/src/**/*.rs"]
 
