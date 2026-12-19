@@ -315,6 +315,16 @@ why = "A thread the engine spawns without the `serving` mark takes a fatal I/O f
 fix = "Pass the body as `serving(move || ..)` in the call; a body built by `serving` and bound to a name first, or a wrapper of another name, does not count."
 
 [[rule]]
+query = "registered-spawns.tql"
+include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
+exclude = ["crates/adtb-store/src/daemon.rs", "**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
+
+[rule.rows.unregistered_spawns]
+kind = "zero"
+why = "A thread the engine spawns outside the registry of its threads goes uncounted in the page pool's frame reserve, so the pool can find every frame latched."
+fix = "Spawn it through `adtb_store::daemon`: `Daemon::start` or `spawn` with a `Role`, adding the role to the registry, or `spawn_worker`; a wrapper of another name does not count."
+
+[[rule]]
 query = "engine-handles.tql"
 include = ["crates/adtb/src/**/*.rs"]
 

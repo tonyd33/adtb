@@ -1,0 +1,13 @@
+-- unregistered_spawns: a call of `spawn` or `spawn_daemon`, by method or by path, with a name and
+-- a body. Not counted: a `spawn` of another arity, such as the one of exec/run.rs that submits a
+-- task to the scheduler's workers. Not seen: a call under a `use .. as` rename and a call through
+-- a function of another name that wraps one.
+
+main = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  guard $ text f ~ r"(\.|::)spawn(_daemon)?(::<.*>)?$";
+  a <- pure c | #arguments;
+  guard $ length (run named_children a) == 2;
+  return c;
+} | arr range;

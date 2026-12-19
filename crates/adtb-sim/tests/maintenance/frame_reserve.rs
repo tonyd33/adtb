@@ -1,6 +1,7 @@
 //! The pool's frame reserve at its least: a database opened with the smallest pool its workers
-//! allow runs writes that split its trees beside the checkpointer, the background scrub and the
-//! background vacuum, and no page-in finds every frame latched.
+//! allow runs writes that split its trees beside the checkpointer, the background scrub, the
+//! background vacuum and a reindex job, no page-in finds every frame latched, and every read or
+//! write of the data file is on the caller, a worker or a thread the registry counts as latching.
 
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use adtb::runtime::Runtime;
 use adtb::testing::Knobs;
 use adtb_sim::{Match, Sim};
 use adtb_simkit::{api, open};
+use adtb_store::daemon::Role;
 use adtb_sys::runtime::OpKind;
 use adtb_testkit::common;
 use adtb_testkit::profile::sweep;
@@ -29,12 +31,30 @@ const FILE: &str = "reserve.adt";
 /// vacuum.
 const ROUNDS: i64 = 6;
 
-/// The threads beside the caller's that latch pages, by the name each runs under.
-const DAEMONS: [&str; 3] = ["checkpoint", "background", "vacuum"];
+/// The workers the database opens with.
+const WORKERS: usize = 1;
 
-/// What one case reached: the page-ins that found every frame latched, and the reads and writes
-/// of the data file each daemon made, each under a latch of the page.
-fn case(seed: u64) -> (u64, [u64; 3]) {
+/// The threads the case drives to read the data file.
+const DRIVEN: [Role; 4] = [
+    Role::Checkpoint,
+    Role::Background,
+    Role::Vacuum,
+    Role::Reindex,
+];
+
+/// What one case reached.
+struct Reached {
+    /// The page-ins that found every frame latched.
+    exhausted: u64,
+    /// The reads and writes of the data file each driven thread made, each under a latch of the
+    /// page.
+    driven: [u64; 4],
+    /// The reads and writes of the data file on threads other than the caller, the workers and
+    /// those the registry counts as latching.
+    uncounted: u64,
+}
+
+fn case(seed: u64) -> Reached {
     let mut sim = Sim::new(seed, adtb_sim::Config::default());
     let mut reached = None;
     adtb_testkit::process::run(&mut sim, |rt| {
@@ -44,12 +64,19 @@ fn case(seed: u64) -> (u64, [u64; 3]) {
                 .with_segment_size(64 * 1024)
                 .with_checkpoint_every(32 * 1024)
                 .with_sweep_lag(4),
-            ..open::options(1)
+            ..open::options(WORKERS)
         };
         let pages = Match::kinds([OpKind::Read, OpKind::Write])
             .containing(FILE)
             .except(Match::any().containing("-log/"));
-        let reads = DAEMONS.map(|t| rt.counted(pages.clone().on_thread(t)));
+        let reads = DRIVEN.map(|r| rt.counted(pages.clone().on_thread(r.name())));
+        let counted = (Role::ALL.iter())
+            .filter(|r| r.latches())
+            .map(|r| r.name().to_owned())
+            .chain((0..WORKERS).map(|i| format!("morsel worker {i}")))
+            .chain(["main".to_owned()]);
+        let uncounted =
+            rt.counted(counted.fold(pages, |m, t| m.except(Match::any().on_thread(&t))));
         let db = open::opened(&rt, FILE, &Log::new([SCHEMA]), &options);
         api::results(
             &db,
@@ -78,31 +105,43 @@ fn case(seed: u64) -> (u64, [u64; 3]) {
                 &db,
                 &format!("delete i in items where i.n % 5 == {}", round % 5),
             );
+            if round == ROUNDS / 2 {
+                api::results(&db, "reindex items");
+            }
             common::sleep(&rt, &mut rt.io(), Duration::from_millis(50));
         }
-        reached = Some((db.testing().pool_exhausted(), reads.map(|c| c.get())));
+        reached = Some(Reached {
+            exhausted: db.testing().pool_exhausted(),
+            driven: reads.map(|c| c.get()),
+            uncounted: uncounted.get(),
+        });
         db.close().expect("the database closes");
     });
     reached.expect("the case ran")
 }
 
 #[test]
-fn no_page_in_finds_every_frame_latched_at_the_smallest_pool_beside_every_daemon() {
-    let mut read = [0; 3];
+fn smallest_pool_page_ins_find_a_frame_and_only_counted_threads_read_the_file() {
+    let mut read = [0; 4];
     for seed in sweep(0..4) {
-        let (exhausted, reads) = case(seed);
+        let reached = case(seed);
         assert_eq!(
-            0, exhausted,
+            0, reached.exhausted,
             "seed {seed}: page-ins that found every frame latched"
         );
-        for (total, n) in read.iter_mut().zip(reads) {
+        assert_eq!(
+            0, reached.uncounted,
+            "seed {seed}: reads and writes of the data file on a thread the reserve does not count"
+        );
+        for (total, n) in read.iter_mut().zip(reached.driven) {
             *total += n;
         }
     }
-    for (thread, n) in DAEMONS.iter().zip(read) {
+    for (role, n) in DRIVEN.iter().zip(read) {
         assert!(
             n >= 1,
-            "{thread} read or wrote the data file {n} times, under the floor of 1"
+            "{} read or wrote the data file {n} times, under the floor of 1",
+            role.name()
         );
     }
 }

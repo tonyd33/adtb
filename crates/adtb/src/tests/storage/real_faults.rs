@@ -16,10 +16,12 @@ use crate::testing::{Failed, Object};
 use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
 };
-use adtb_store::storage::Holder;
+use adtb_store::daemon;
 use adtb_store::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
+use adtb_store::storage::{Holder, LATCHES_PER_THREAD};
 
 const RUNS: u64 = 12;
+const WORKERS: usize = 2;
 const POOL_BYTES: u64 = 256 * 1024;
 const NAME_PAD: usize = 6000;
 const DATA: &str = "shop.adt";
@@ -96,10 +98,17 @@ fn scratch(backend: Backend, seed: u64) -> Scratch {
 fn create() -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
-        workers: Some(2),
+        workers: Some(WORKERS),
         pool_bytes: Some(POOL_BYTES),
         ..OpenOptions::default()
     }
+}
+
+/// Returns the rows each run commits: eight more than the frames of the pool an open derives
+/// from [`create`], each row filling a page.
+fn rows() -> usize {
+    let least = (WORKERS + daemon::latching()) * LATCHES_PER_THREAD;
+    least.max((POOL_BYTES / PAGE) as usize) + 8
 }
 
 /// Returns the name a backend's directories begin with.
@@ -596,7 +605,7 @@ fn workload(
         };
         damage_failure(&judge, what, e);
     };
-    for i in 0..40 {
+    for i in 0..rows() {
         let name = format!("\"c{i}{}\"", "x".repeat(NAME_PAD));
         let insert = format!("insert customers {{ name: {name} }}");
         assert_eq!(

@@ -4,10 +4,11 @@ use std::ops::Deref;
 
 use adtb_sys::runtime::{HostSize, HostUnread};
 
+use adtb_store::daemon;
 use adtb_store::storage::{self, LATCHES_PER_THREAD};
 
 use super::settings::Shown;
-use super::{DAEMONS, OpenError, OpenOptions, PAGE_SIZE};
+use super::{OpenError, OpenOptions, PAGE_SIZE};
 
 /// The part of the host's memory the page pool takes by default, and the query memory budget
 /// apart from it, as a divisor.
@@ -59,7 +60,7 @@ impl<'o> Sized<'o> {
         let budget = budget.or(share).unwrap_or_default();
         let bound = per_query.unwrap_or(budget / QUERY_SHARE).min(budget);
         let frames = usize::try_from(pool / u64::from(PAGE_SIZE)).unwrap_or(usize::MAX);
-        let pool_frames = frames.max((workers + DAEMONS) * LATCHES_PER_THREAD);
+        let pool_frames = frames.max((workers + daemon::latching()) * LATCHES_PER_THREAD);
         Ok(Sized {
             options,
             pool_frames,
@@ -78,9 +79,10 @@ impl<'o> Sized<'o> {
         self.workers
     }
 
-    /// Returns the threads that may latch pages at once: the workers and the daemons.
+    /// Returns the threads that may latch pages at once: the workers and each other thread the
+    /// engine spawns that may latch.
     fn latching(&self) -> usize {
-        self.workers + DAEMONS
+        self.workers + daemon::latching()
     }
 
     fn pool_bytes(&self) -> u64 {

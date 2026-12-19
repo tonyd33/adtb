@@ -124,9 +124,6 @@ use crate::catalog::OWNER_ROLE;
 const OWNER_ID: i64 = 1;
 
 const PAGE_SIZE: u32 = 8192;
-/// The threads of a database beside its workers that latch pages: the checkpointer, the
-/// background scrub and the background vacuum.
-const DAEMONS: usize = 3;
 /// The most bytes of one new text, refused before it is parsed.
 pub(crate) const TEXT_BYTES: usize = 256 << 10;
 /// The submission entries of the io_uring an open tries first.
