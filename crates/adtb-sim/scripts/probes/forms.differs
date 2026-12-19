@@ -25,6 +25,7 @@ scripts/probes/forms/call-rows.test:3: `call` takes its rows after `----`
 scripts/probes/forms/call-rowsort-error.test:3: `call web-1.0 1 rowsort error UnknownQuery` is not a directive
 scripts/probes/forms/call-rowsort-unbound.test:3: `call web-1.0 rowsort` is not a directive
 scripts/probes/forms/cancel-idle-unit.test:2: `cancel t idle 3` is not a directive
+scripts/probes/forms/close-word.test:3: `close nothing` is not a directive
 scripts/probes/forms/command-bodiless.test:3: `command` takes a body
 scripts/probes/forms/command-rows.test:3: `command` takes its rows after `----`
 scripts/probes/forms/command-suffix.test:3: `command sorted` is not a directive
@@ -94,5 +95,6 @@ scripts/probes/forms/submit-call-bare.test:2: `submit t call shop` is not a dire
 scripts/probes/forms/submit-stop.test:2: `submit t end` is not a directive
 scripts/probes/forms/supply-bare.test:2: `supply t` is not a directive
 scripts/probes/forms/tear-bare.test:3: `tear` is not a directive
+scripts/probes/forms/unreadable-extra.test:3: `unreadable heap items Open extra` is not a directive
 scripts/probes/forms/unseed-two-names.test:3: `unseed Retry Limit` is not a directive
 scripts/probes/forms/use-bare.test:3: `use` is not a directive

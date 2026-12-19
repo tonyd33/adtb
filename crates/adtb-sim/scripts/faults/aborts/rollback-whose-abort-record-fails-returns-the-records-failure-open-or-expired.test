@@ -1,0 +1,37 @@
+# A rollback whose abort record cannot be written returns the record's failure, whether the
+# transaction is still open or its transaction limit ended it first. The close then fails
+# writing the open window of query statistics on the same page.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+begin t
+
+in t run
+  update u in users where u.name == "a" set User { u with name: "b" }
+
+unreadable status
+
+rollback t fatal Storage { detail: "page status is unreadable" }
+
+close fatal Storage { detail: "the windows of sys::query_windows were not written: page status is unreadable" }
+
+reopen
+
+begin t
+
+in t run
+  update u in users where u.name == "a" set User { u with name: "b" }
+
+unreadable status
+
+advance 5s
+
+rollback t fatal Storage { detail: "page status is unreadable" }
+
+close fatal Storage { detail: "the windows of sys::query_windows were not written: page status is unreadable" }

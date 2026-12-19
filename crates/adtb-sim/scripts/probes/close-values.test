@@ -1,0 +1,15 @@
+use stock
+
+run
+  insert items.Closed { name: "a" }
+
+unreadable heap stock::items Closed
+
+close fatal Storage { detail: "x" }
+
+run
+  insert items.Closed { name: "a" }
+
+reopen
+
+close

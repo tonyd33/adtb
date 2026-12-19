@@ -33,7 +33,7 @@ use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
 use super::txn::{self, Txns};
-use super::{Head, Step, checked, plan, task};
+use super::{Act, Head, Step, Until, checked, plan, task};
 
 const FILE: &str = "app.adt";
 
@@ -549,33 +549,63 @@ impl Script {
                 return;
             }
         };
-        let mut txns = Txns::new();
-        while let Some(step) = self.steps.get(self.next).cloned() {
-            if starts_process(&step.head) {
-                break;
-            }
-            self.next += 1;
-            let step = self.resolved(step);
-            if let Err(d) = step.and_then(|step| self.step(rt, &db, &mut txns, &step)) {
-                self.out.push(d);
-            }
-        }
-        for name in txns.into_keys() {
-            let open = format!("transaction `{name}` is open at the next open");
-            self.out.push(Differs::at(&first, open));
-        }
+        let closing = self.opened(rt, &db, &first);
         let unmet = self.faults.unmet_damage(db.testing());
         self.out.extend(unmet);
-        if let Err(e) = db.close() {
-            let closed = format!("the database does not close: {}", e.value());
-            self.out.push(Differs::at(&first, closed));
-        }
+        self.close(db, &first, closing);
         let unmet = self.faults.unmet();
         self.out.extend(unmet);
         if let Err(e) = self.faults.flip(rt) {
             self.out
                 .push(Differs::at(&first, format!("the flip fails: {e}")));
         }
+    }
+
+    /// Run each step up to the next open or `close` against `db`, opened by `first`. Returns the
+    /// `close` step it stopped at, if any.
+    fn opened(&mut self, rt: &SimRuntime, db: &Database<SimRuntime>, first: &Step) -> Option<Step> {
+        let mut txns = Txns::new();
+        let mut closing = None;
+        while let Some(step) = self.steps.get(self.next).cloned() {
+            if starts_process(&step.head) {
+                break;
+            }
+            self.next += 1;
+            if matches!(step.head, Head::Close { .. }) {
+                closing = Some(step);
+                break;
+            }
+            let step = self.resolved(step);
+            if let Err(d) = step.and_then(|step| self.step(rt, db, &mut txns, &step)) {
+                self.out.push(d);
+            }
+        }
+        for name in txns.into_keys() {
+            let open = format!("transaction `{name}` is open at the next open");
+            self.out.push(Differs::at(first, open));
+        }
+        closing
+    }
+
+    /// Close `db`, opened by `first`, comparing how it closes with the `close` step `closing`,
+    /// or else with a close that succeeds.
+    fn close(&mut self, db: Database<SimRuntime>, first: &Step, closing: Option<Step>) {
+        let closed = db.close();
+        let Some(step) = closing else {
+            if let Err(e) = closed {
+                let closed = format!("the database does not close: {}", e.value());
+                self.out.push(Differs::at(first, closed));
+            }
+            return;
+        };
+        let compared = self.resolved(step).and_then(|step| {
+            let Head::Close { error } = &step.head else {
+                unreachable!("a resolved step keeps its head");
+            };
+            let got = closed.map(|()| Vec::new()).map_err(|e| refused(&e));
+            settled(&step, error.clone(), got, "the close differs")
+        });
+        self.out.extend(compared.err());
     }
 
     /// Returns whether every step up to the next open is a `probe type`, `probe kernel` or `probe
@@ -664,6 +694,16 @@ impl Script {
             done = done.and_then(|()| place(&mut step.body));
             done = done.and_then(|()| pinned(&step.body, &self.log).map(|b| step.body = b));
         }
+        if let Some(want) = compared(&mut step.head) {
+            *want = self.faults.numbered(want);
+        }
+        if let Head::Task {
+            act: Act::Observe(Until::Failed(want)),
+            ..
+        } = &mut step.head
+        {
+            *want = self.faults.numbered(want);
+        }
         done = done.and_then(|()| compared(&mut step.head).map_or(Ok(()), compare));
         match done {
             Ok(()) => Ok(step),
@@ -730,9 +770,12 @@ impl Script {
             | Head::Use(_)
             | Head::Migrate { .. }
             | Head::Reopen { .. }
+            | Head::Close { .. }
             | Head::Schema { .. }
             | Head::Files(_) => {
-                unreachable!("read takes seeds and uses, and session takes opens and file edits")
+                unreachable!(
+                    "read takes seeds and uses, and session takes opens, closes and file edits"
+                )
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
@@ -928,6 +971,7 @@ pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
 fn compared(head: &mut Head) -> Option<&mut String> {
     match head {
         Head::Error(v)
+        | Head::Close { error: Some(v) }
         | Head::Adhoc(v)
         | Head::Failed(v)
         | Head::Fatal(v)

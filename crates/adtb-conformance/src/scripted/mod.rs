@@ -34,6 +34,10 @@
 //! - `migrate stored`: as `migrate`, the open applying the body's migrations as a restore
 //!   replays a dump's log, as stored text, never judged as new text.
 //! - `reopen [refused VALUE]`: the file reopened with the same log.
+//! - `close [REFUSAL]`: the database closed, failing with REFUSAL as a `commit`'s, or
+//!   succeeding with none. Each later step up to the next open differs as one with no database
+//!   open; without a `close`, the next open or the script's end closes the database, and a close
+//!   that fails differs.
 //! - `schema [use NAME] [refused VALUE]`: the log becomes one migration per module file the body
 //!   declares, after the text of `fixtures/NAME.schema` with `use NAME`, as a conformance
 //!   script's `schema` makes it, and every later open opens a new file of this step. VALUE is
@@ -164,6 +168,7 @@
 //!   catalog transaction.
 //! - `damage PAGE`: every later read of the page in this open refused as failing its checksum,
 //!   and the damage recorded.
+//! - `unreadable PAGE`: as `damage`, each read refused as the device failing to read the page.
 //! - `arm damage PAGE`: the page refused as `damage` refuses it once the open of the next step,
 //!   a `migrate`, has mapped what it read and begins applying its migrations. The next open differs
 //!   when it is no `migrate`.
@@ -175,10 +180,10 @@
 //! - `tear PAGE`: of the next write covering the page, a crash before its force lands only the
 //!   first atomic unit.
 //!
-//!   A `damage` that no read or latch of its page meets before the close differs, as does a
-//!   `flip` that no read of its page meets by the end of the script, and a `lose` or `tear`
-//!   whose process ends with no write it acts on. A `damage` or `flip` of a process that crashes
-//!   differs, and the flip is not done.
+//!   A `damage` or `unreadable` that no read or latch of its page meets before the close
+//!   differs, as does a `flip` that no read of its page meets by the end of the script, and a
+//!   `lose` or `tear` whose process ends with no write it acts on. A `damage`, `unreadable` or
+//!   `flip` of a process that crashes differs, and the flip is not done.
 //! - `scribble PAGE`: the page edited as the body's one line states, as one logged change that
 //!   keeps its checksum valid: `kind KIND`, its header relabelled to page kind KIND, by name as
 //!   `HeapFixed`; `format N`, its format byte set to N; `entry N names PAGE`, entry N of a directory page naming that page, its count
@@ -275,6 +280,10 @@
 //! number after `heap `, `large-value store `, `store `, `index ` and `tree `, a structure's
 //! storage id, which a finding names by what it stores. Every other value is compared as it is.
 //!
+//! In the refusal a step compares, `page NAME`, NAME a page a fault in this file named as
+//! PAGE, stands for `page N`, N the number of that page. A name stands only whole, and of two
+//! that match the longer.
+//!
 //! An instant is compared by rank, not value: `tN` in a row or an expected error, outside a text
 //! literal, stands for the instant of rank N, in time order, among the distinct instants the run
 //! produces where the script's tokens stand. A script with a token refuses one in a body. In a
@@ -344,6 +353,10 @@ enum Head {
     },
     Reopen {
         refused: Option<String>,
+    },
+    /// `error` is how the close fails, in textual syntax.
+    Close {
+        error: Option<String>,
     },
     /// `fixture` is the text of the fixture once read.
     Schema {

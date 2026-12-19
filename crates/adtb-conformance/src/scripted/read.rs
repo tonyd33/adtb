@@ -57,7 +57,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 51] = [
+const DIRECTIVES: [(&str, Reader); 53] = [
     ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
     ("spoil", |rest| {
         fault::file_edit(rest, fault::FileEdit::Spoil)
@@ -69,6 +69,7 @@ const DIRECTIVES: [(&str, Reader); 51] = [
     ("use", |rest| valued(rest).map(Head::Use)),
     ("option", option),
     ("migrate", migrate),
+    ("close", close),
     ("reopen", |rest| {
         Some(Head::Reopen {
             refused: refused(rest)?,
@@ -112,6 +113,7 @@ const DIRECTIVES: [(&str, Reader); 51] = [
             .then(|| Head::Plant(adtb::testing::Plant::Unseed(name.to_owned())))
     }),
     ("damage", |rest| fault::fault(Fault::Damage, rest)),
+    ("unreadable", |rest| fault::fault(Fault::Unreadable, rest)),
     ("flip", |rest| fault::fault(Fault::Flip, rest)),
     ("lose", |rest| fault::fault(Fault::Lose, rest)),
     ("tear", |rest| fault::fault(Fault::Tear, rest)),
@@ -313,6 +315,17 @@ fn commit(rest: &str) -> Option<Head> {
         },
         error,
     })
+}
+
+fn close(rest: &str) -> Option<Head> {
+    let error = match rest {
+        "" => None,
+        rest => match refusal(&format!(" {rest}"))? {
+            ("", Some(error)) => Some(error),
+            _ => return None,
+        },
+    };
+    Some(Head::Close { error })
 }
 
 fn rollback(rest: &str) -> Option<Head> {

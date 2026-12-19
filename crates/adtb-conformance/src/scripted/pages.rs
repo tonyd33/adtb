@@ -188,6 +188,37 @@ impl Names {
             .unwrap_or_else(|| "a page no fault names".to_owned())
     }
 
+    /// Returns `text` with each `page NAME` written `page N`, NAME the name a fault gave page
+    /// N. A name matches only whole: the text ends after it, or a character no name continues
+    /// with follows it. Of names that both match, the longer is taken.
+    pub(super) fn numbered(&self, text: &str) -> String {
+        const PHRASE: &str = "page ";
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
+        let mut named: Vec<(&str, Pid)> =
+            self.pages.iter().map(|(p, n)| (n.as_str(), *p)).collect();
+        named.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find(PHRASE) {
+            out.push_str(&rest[..at]);
+            let starts = !out.chars().next_back().is_some_and(word);
+            out.push_str(PHRASE);
+            let after = &rest[at + PHRASE.len()..];
+            rest = after;
+            if !starts {
+                continue;
+            }
+            let whole =
+                |n: &&(&str, Pid)| after.starts_with(n.0) && !after[n.0.len()..].starts_with(word);
+            if let Some((name, pid)) = named.iter().find(whole) {
+                out.push_str(&pid.0.to_string());
+                rest = &after[name.len()..];
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
     /// Returns the names of the numbers the engine writes in the open database `db`.
     pub(super) fn seen<'s>(&'s self, db: &'s Database<SimRuntime>) -> Seen<'s> {
         Seen {

@@ -1,0 +1,5 @@
+scripts/probes/close-values.test:6: no read meets the fault
+scripts/probes/close-values.test:8: the close differs
+  expected: Fatal { reason: Storage { detail: "x" } }
+  actual:   []
+scripts/probes/close-values.test:10: no database is open: `migrate` or `reopen` first

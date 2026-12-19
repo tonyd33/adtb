@@ -151,6 +151,9 @@ impl fmt::Display for Page {
 pub(super) enum Fault {
     /// Refuse every later read of the page as failing its checksum, recording the damage.
     Damage,
+    /// Refuse every later read of the page as the device failing to read it, recording the
+    /// damage.
+    Unreadable,
     /// Invert a byte of the page's body on the device once the process closes the file.
     Flip,
     /// Lose every later write of the process that covers the page.
@@ -481,7 +484,7 @@ pub(super) struct State {
     flips: Vec<(Step, Pid, usize)>,
     /// Each `flip` step done, with the reads of its page since.
     reading: Vec<(Step, OpLog)>,
-    /// Each `damage` step of this process, with its page.
+    /// Each `damage` and `unreadable` step of this process, with its page.
     planted: Vec<(Step, Pid)>,
     /// The page of each `arm damage` step, for the next open.
     armed: Vec<Pid>,
@@ -530,6 +533,12 @@ impl State {
     /// Returns the file each open opens.
     pub(super) fn file(&self) -> &str {
         &self.opened.file
+    }
+
+    /// Returns `text` with each page a fault named written by number, as [`Names::numbered`]
+    /// writes it.
+    pub(super) fn numbered(&self, text: &str) -> String {
+        self.opened.names.numbered(text)
     }
 
     /// Returns the `crash` step whose crash the process that ended owed, and owes it no more.
@@ -614,11 +623,12 @@ impl State {
                 .covers(offset)
         };
         match fault {
-            Fault::Damage => {
-                t.plant(Plant::Refuse {
-                    page: pid,
-                    damage: Damage::Checksum,
-                })?;
+            Fault::Damage | Fault::Unreadable => {
+                let damage = match fault {
+                    Fault::Damage => Damage::Checksum,
+                    _ => Damage::Unreadable,
+                };
+                t.plant(Plant::Refuse { page: pid, damage })?;
                 self.planted.push((step.clone(), pid));
             }
             Fault::Flip => self.flips.push((step.clone(), pid, size)),
