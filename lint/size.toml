@@ -13,31 +13,31 @@
 # is a maintainer's act on main. `cargo xtask size --counts` prints this file for the tree.
 
 [over]
-"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13480
-"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10262
-"crates/adtb-sim/tests/server/bundles.rs" = 14079
+"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13487
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10264
+"crates/adtb-sim/tests/server/bundles.rs" = 14087
 "crates/adtb-store/src/storage/tests/pager/mod.rs" = 10825
-"crates/adtb-testkit/tests/differential.rs" = 10362
+"crates/adtb-testkit/tests/differential.rs" = 10369
 
 [prod]
-"crates/adtb" = 290039
-"crates/adtb-codegen" = 4764
-"crates/adtb-exec" = 111440
+"crates/adtb" = 290484
+"crates/adtb-codegen" = 4766
+"crates/adtb-exec" = 111453
 "crates/adtb-file" = 6562
 "crates/adtb-heap" = 48784
-"crates/adtb-lang" = 366852
+"crates/adtb-lang" = 366859
 "crates/adtb-server" = 3246
-"crates/adtb-shell" = 3858
+"crates/adtb-shell" = 3866
 "crates/adtb-store" = 116959
 "crates/adtb-sys" = 23674
 "crates/adtb-tree-sitter" = 107
 "xtask" = 30620
 
 [test]
-"crates/adtb" = 176370
+"crates/adtb" = 176424
 "crates/adtb-codegen" = 996
-"crates/adtb-codegen-tests" = 4453
-"crates/adtb-conformance" = 52197
+"crates/adtb-codegen-tests" = 4572
+"crates/adtb-conformance" = 52219
 "crates/adtb-exec" = 22798
 "crates/adtb-file" = 1168
 "crates/adtb-heap" = 64709
@@ -47,11 +47,11 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3539
 "crates/adtb-shell" = 8159
-"crates/adtb-sim" = 326325
-"crates/adtb-simkit" = 5367
+"crates/adtb-sim" = 326714
+"crates/adtb-simkit" = 5372
 "crates/adtb-store" = 100267
 "crates/adtb-sys" = 11669
-"crates/adtb-testkit" = 155837
+"crates/adtb-testkit" = 155847
 "crates/adtb-tree-sitter" = 1237
 "xtask" = 8185
 
