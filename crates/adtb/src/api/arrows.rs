@@ -12,17 +12,10 @@ use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
 
-use super::layout::{ctors, field_type, is_record, key_value_ty, row, scalar};
+use crate::exec::layout::{ctors, field_type, is_record, key_value_ty, row, scalar};
 
 /// Returns the columns of a row of constructor `ctor` of relation `rel`.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
+pub(crate) fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
     FileSchema::new(fields(schema, &row(schema, rel, ctor)))
 }
 
@@ -79,30 +72,6 @@ fn ctor_names(schema: &Schema, t: &Ty) -> Vec<String> {
         Ty::Sum { ctors, .. } => ctors.into_iter().map(|(name, _)| name).collect(),
         t => panic!("{t:?} is not a sum"),
     }
-}
-
-/// The most [`weight`] one record batch of [`write_rows`] holds: any column's offsets stay
-/// within `i32`.
-#[cfg(any(test, feature = "testing"))]
-pub const BATCH_LIMIT: usize = (1 << 31) - 1;
-
-/// Returns `rows`, rows of constructor `ctor` of `rel`, as one Arrow IPC stream, a record batch
-/// ending before the row that would take its [`weight`] past `limit`.
-#[cfg(any(test, feature = "testing"))]
-pub fn write_rows<'a>(
-    schema: &Schema,
-    rel: RelId,
-    ctor: u32,
-    rows: impl IntoIterator<Item = &'a Val>,
-    limit: usize,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut w = RowsWriter::new(schema, rel, ctor, limit, &mut out);
-    for row in rows {
-        w.push(row, &mut out);
-    }
-    w.finish(&mut out);
-    out
 }
 
 /// An Arrow IPC stream of rows of one constructor being written, the rows of its last record
@@ -191,23 +160,6 @@ pub(crate) fn row_budget(file: &FileSchema, len: usize) -> usize {
         0 => 1,
         w => 8 * len / w,
     }
-}
-
-/// Returns the rows of constructor `ctor` of `rel` that the Arrow IPC stream `bytes` holds, at
-/// most [`row_budget`].
-#[cfg(any(test, feature = "testing"))]
-pub fn read_rows(
-    schema: &Schema,
-    rel: RelId,
-    ctor: u32,
-    bytes: &[u8],
-) -> Result<Vec<Val>, IpcError> {
-    let mut out = Vec::new();
-    each_batch(schema, (rel, ctor), (bytes, bytes.len()), |rows| {
-        out.extend(rows);
-        Ok(())
-    })?;
-    Ok(out)
 }
 
 /// Call `each` with the rows of each record batch of constructor `ctor` of `rel` that the Arrow

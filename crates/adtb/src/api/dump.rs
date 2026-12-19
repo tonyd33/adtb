@@ -16,13 +16,14 @@ use crate::catalog::codec::{
     ctor_fields, relation,
 };
 use crate::catalog::{
-    self, Deployed, Dormant, Fact, KeptRow, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
+    self, Deployed, Dormant, Fact, KeptRow, Mark, OWNER_ROLE, Origin, Rot, engine_relation,
 };
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
 use adtb_store::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 
+use super::arrows;
 use super::backup::{CATALOG_VERSION, RestorePoint, refused};
 use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;

@@ -1,11 +1,16 @@
 use std::sync::Arc;
 
-use crate::exec;
+use adtb_lang::schema::Schema;
+use adtb_lang::types::RelId;
+
+use crate::batch::ipc::{FileSchema, IpcError};
+use crate::exec::{self, Val};
 use crate::runtime::{Runtime, ThreadId};
 use crate::testing::Site;
 use crate::write;
 use adtb_store::storage::{self, Pager, Pid};
 
+use super::arrows;
 use super::{CreateOptions, Database, Engine};
 
 impl CreateOptions {
@@ -141,4 +146,47 @@ impl<R: Runtime> Engine<R> {
             );
         }
     }
+}
+
+/// Returns the columns of a row of constructor `ctor` of relation `rel`.
+pub fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
+    arrows::file_schema(schema, rel, ctor)
+}
+
+/// The most weight one record batch of [`write_rows`] holds: any column's offsets stay
+/// within `i32`.
+pub const BATCH_LIMIT: usize = (1 << 31) - 1;
+
+/// Returns `rows`, rows of constructor `ctor` of `rel`, as one Arrow IPC stream, a record batch
+/// ending before the row that would take its weight past `limit`.
+pub fn write_rows<'a>(
+    schema: &Schema,
+    rel: RelId,
+    ctor: u32,
+    rows: impl IntoIterator<Item = &'a Val>,
+    limit: usize,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut w = arrows::RowsWriter::new(schema, rel, ctor, limit, &mut out);
+    for row in rows {
+        w.push(row, &mut out);
+    }
+    w.finish(&mut out);
+    out
+}
+
+/// Returns the rows of constructor `ctor` of `rel` that the Arrow IPC stream `bytes` holds, at
+/// most the row budget of its length.
+pub fn read_rows(
+    schema: &Schema,
+    rel: RelId,
+    ctor: u32,
+    bytes: &[u8],
+) -> Result<Vec<Val>, IpcError> {
+    let mut out = Vec::new();
+    arrows::each_batch(schema, (rel, ctor), (bytes, bytes.len()), |rows| {
+        out.extend(rows);
+        Ok(())
+    })?;
+    Ok(out)
 }

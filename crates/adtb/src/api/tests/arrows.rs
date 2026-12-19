@@ -7,7 +7,7 @@ use crate::batch::{Batch, Schema as Columns};
 use crate::key::Value;
 
 use super::super::arrows::{file_schema, row_budget};
-use super::super::layout::{batch_type, row};
+use crate::exec::layout::{batch_type, row};
 
 const APP: &str = "module app
 add module app

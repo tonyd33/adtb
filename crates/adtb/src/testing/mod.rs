@@ -52,7 +52,7 @@ pub mod page {
 
 /// Read, write and encode the entries of a dump.
 pub mod dump {
-    pub use crate::catalog::arrows::{BATCH_LIMIT, file_schema, read_rows, write_rows};
+    pub use crate::api::testing::{BATCH_LIMIT, file_schema, read_rows, write_rows};
     pub use adtb_store::storage::{read_dump, write_dump};
 }
 

@@ -3,6 +3,7 @@
 mod admitted;
 mod apply;
 mod arrow;
+mod arrows;
 mod backup;
 mod bundle;
 mod cause;
@@ -37,7 +38,7 @@ mod stated;
 mod statements;
 mod stop;
 #[cfg(any(test, feature = "testing"))]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod text;

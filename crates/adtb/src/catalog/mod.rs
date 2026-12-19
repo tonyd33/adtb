@@ -1,7 +1,6 @@
 //! Hold the catalog: relations, deployments, grants and their rows, and open and migrate them.
 
 mod admit;
-pub(crate) mod arrows;
 mod broken;
 mod change;
 pub(crate) mod codec;
