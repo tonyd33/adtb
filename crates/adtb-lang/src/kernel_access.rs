@@ -78,6 +78,15 @@ impl Kind {
         is_for is Kind::For(..),
         /// Returns whether this chooses one of its subterms by a value: an `if` or a `case`.
         is_branch is Kind::If(..) | Kind::Case { .. },
+        is_exists is Kind::Exists(_),
+        /// Returns whether this is an aggregate, a built-in or a user one.
+        is_agg is Kind::Agg { .. },
+        /// Returns whether this reduces the set it ranges over: an aggregate, a group or a top.
+        is_reduction is Kind::Agg { .. } | Kind::Group { .. } | Kind::Top { .. },
+        /// Returns whether this is an `at` whose body is in this arena.
+        is_at is Kind::At { .. },
+        is_fresh is Kind::Fresh(..),
+        is_upsert is Kind::Upsert { .. },
     }
 }
 
