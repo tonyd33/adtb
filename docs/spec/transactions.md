@@ -250,6 +250,12 @@ statements is refused with `Rejected { reason: MixedVersions }`, and
 the transaction stays open. In particular, ad hoc text in a transaction
 that has made a registered call, and a registered call in one that has
 run ad hoc text, are refused.
+Only a call the transaction admits to run fixes these versions: one
+refused before it runs, as one that fails its check, is denied, is
+cancelled or passes its deadline before it starts, or is refused by the
+admission queue ([wire.md §8](wire.md#8-admission-and-overload)), fixes
+none, and the next call admitted fixes them. A call admitted fixes them
+even when it then fails.
 
 A registered transaction or a `transact` block run within an
 interactive transaction is one statement of it, and never commits on

@@ -939,6 +939,14 @@ holding it. Values nest no deeper than their types. A migration is
 refused when a type of no parameters it leaves declared, or the row
 type of a relation, would be described more than 256 levels deep; the refusal names each
 such type, how deep it nests and the limit.
+A query whose result would be described more than 256 levels deep is
+refused when it is checked, and so is a constraint or check whose
+report would be: ad hoc text with `Invalid`, a bundle whose query,
+transaction or imported function returns such a result with `Invalid`
+at its registration, and a migration leaving such a constraint or check
+with `SchemaRefused`. The type that counts is a result's element type
+when the result is a set, else the result's type, and a report's row
+type. The refusal names the type, how deep it nests and the limit.
 
 Values that follow are encoded exactly as §4 would encode a value of
 the described type.
