@@ -8,8 +8,7 @@ use crate::canon::Names;
 use crate::evolve::Written;
 use crate::evolve::model::inverse::{Late, Recreated, dropped, word};
 use crate::ids::{FIRST_LOG_ID, Space};
-use crate::schema::same::{Tree, tree};
-use crate::schema::{Adder, ObjectKey};
+use crate::schema::{Adder, ObjectKey, Tree, tree};
 use crate::span::Span;
 
 /// What a name of a term resolves to: the objects it holds, or the keys of dropped ones.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::ty::{sum_sel, sum_selected};
+use crate::schema::{sum_sel, sum_selected};
 use crate::types::{Ctors, Fields, SumClass};
 
 /// The anonymous sums of the statement being checked: one class per constructor occurrence,
@@ -176,7 +176,7 @@ impl Checker<'_> {
             ) if d1 == d2 => {
                 let mut args = Vec::new();
                 for (i, (x, y)) in a1.iter().zip(a2).enumerate() {
-                    if !ty::occurs_in_field(self.schema, *d1, i as u32) {
+                    if !occurs_in_field(self.schema, *d1, i as u32) {
                         args.push(x.clone());
                         continue;
                     }
@@ -383,7 +383,7 @@ impl Checker<'_> {
                     site: *site,
                 },
                 Kind::Restrict(e, set) => {
-                    let of = ty::elem(terms.ty(*e)).cloned().unwrap_or(Ty::Unit);
+                    let of = elem(terms.ty(*e)).cloned().unwrap_or(Ty::Unit);
                     let into = self.closed(&of);
                     let mut set: CtorSet = set.iter().map(|&c| index(&of, &into, c)).collect();
                     set.sort_unstable();

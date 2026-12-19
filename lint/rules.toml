@@ -204,7 +204,7 @@ exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 [rule.rows.prelude_positions]
 kind = "zero"
 why = "A constructor position written as a number names a prelude constructor by where it sits today."
-fix = "Name it with `schema::prelude::ctor`; a const or a cast holding the number does not count."
+fix = "Name it with `schema::ctor`; a const or a cast holding the number does not count."
 
 [[rule]]
 query = "sys-rows.tql"

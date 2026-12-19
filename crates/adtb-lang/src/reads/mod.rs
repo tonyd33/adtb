@@ -10,8 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
 use crate::kernel::{Agg, Kind, Prim, Search, Terms, Tm, Var};
 use crate::limit::{self, Pass, Spent};
-use crate::schema::prelude::ctor;
-use crate::schema::{FieldRef, Schema};
+use crate::schema::{FieldRef, Schema, ctor};
 use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
 
 mod origin;

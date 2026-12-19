@@ -4,7 +4,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 use adtb_sys::fatal::{contain, reraise};
 use adtb_sys::lock::Lock;
 

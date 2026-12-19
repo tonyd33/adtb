@@ -9,8 +9,7 @@ use crate::canon::{Names, canonical_term};
 use crate::check;
 use crate::evolve::{Clause, Resolved};
 use crate::lex::{Tok, lex};
-use crate::schema::same::{self, Place};
-use crate::schema::{KeyKind, ObjectKey, Owner};
+use crate::schema::{self, KeyKind, ObjectKey, Owner, Place};
 use crate::span::{FileId, Span};
 use crate::types::RelId;
 
@@ -75,7 +74,7 @@ impl Model {
     }
 
     /// Returns the relation variable `r` is in `schema`.
-    pub(super) fn rel_in(schema: &crate::schema::Schema, r: u64) -> Res<RelId> {
+    pub(super) fn rel_in(schema: &schema::Schema, r: u64) -> Res<RelId> {
         match schema.ids().relation_of(cat_rel(r)) {
             Some(rel) => Ok(rel),
             None => broken("a relation variable the built schema does not hold"),
@@ -275,7 +274,7 @@ impl Model {
             fields
                 .iter()
                 .map(|e| {
-                    same::placed_tree(e, &mut |q, p| drop_name(&names, &checked, &module, (q, p)))
+                    schema::placed_tree(e, &mut |q, p| drop_name(&names, &checked, &module, (q, p)))
                 })
                 .collect()
         });
@@ -341,7 +340,7 @@ impl Model {
     /// object the migration dropped that one of them names.
     fn unmatched_name(
         &self,
-        schema: &crate::schema::Schema,
+        schema: &schema::Schema,
         (r, own, module): (u64, Option<BTreeSet<u64>>, &str),
         fields: &[Expr],
         refs: &dyn Fn(Option<&BTreeSet<u64>>) -> ElementRefs,
@@ -363,7 +362,7 @@ impl Model {
             let names = noted(schema, &refs);
             let mut here = Vec::new();
             for e in fields {
-                same::placed_tree(e, &mut |q, p| {
+                schema::placed_tree(e, &mut |q, p| {
                     let n = drop_name(&names, &checked, module, (q, p));
                     if let Some(w @ DropName::Unheld { .. }) = &n
                         && !rel.names_dropped(w)
@@ -628,7 +627,7 @@ type ElementRefs = (Vec<(Span, check::Ref)>, Vec<Span>);
 /// Returns the constructor or named set each of `idents`, a scope of relation `rel`, names in
 /// `schema` as the checker resolves it, `None` for one it resolves to neither.
 pub(super) fn scope_objects(
-    schema: &crate::schema::Schema,
+    schema: &schema::Schema,
     rel: RelId,
     idents: &[ast::Ident],
 ) -> Vec<Option<Obj>> {
@@ -641,7 +640,7 @@ pub(super) fn scope_objects(
 }
 
 /// Returns the names `refs` resolve, `schema` holding what they name.
-fn noted(schema: &crate::schema::Schema, refs: &[(Span, check::Ref)]) -> Names {
+fn noted(schema: &schema::Schema, refs: &[(Span, check::Ref)]) -> Names {
     let mut names = Names::default();
     for (span, r) in refs {
         names.note(schema, *span, r);

@@ -1,7 +1,6 @@
 use adtb_lang::evolve::Privilege;
 use adtb_lang::ids::{CatCtorId, engine_ctor as k};
-use adtb_lang::schema::prelude::ctor;
-use adtb_lang::schema::{self, ENGINE_SRC};
+use adtb_lang::schema::{self, ENGINE_SRC, ctor};
 
 use crate::exec::Val;
 use crate::key::{F64, Value};

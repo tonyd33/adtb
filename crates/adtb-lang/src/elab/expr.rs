@@ -2,6 +2,7 @@ use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit, UnOp};
 use crate::kernel::{Const, Prim};
 use crate::limit::{self, Pass};
+use crate::schema::{FN_FIELD, FN_SET_ELEMENT};
 use crate::types::decimal_in_range;
 
 pub(super) fn is_literal(e: &Expr) -> bool {
@@ -75,6 +76,57 @@ fn is_int(ty: &Ty) -> bool {
     matches!(ty, Ty::Base(b) if b.int_range().is_some())
 }
 
+/// Returns why no value has type `ty`: a function type inside a set element, a field or a type
+/// argument, at the top or on either side of an arrow.
+fn fn_inside_value(ty: &Ty) -> Option<&'static str> {
+    match ty {
+        Ty::Fn(a, b) => fn_inside_value(a).or_else(|| fn_inside_value(b)),
+        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Group(_, t) if t.mentions_fn() => Some(FN_SET_ELEMENT),
+        Ty::Group(k, _) if k.mentions_fn() => Some(FN_FIELD),
+        Ty::Record(_) | Ty::Sum { .. } if ty.mentions_fn() => Some(FN_FIELD),
+        Ty::Data { args, .. } if args.iter().any(Ty::mentions_fn) => Some(FN_TYPE_ARGUMENT),
+        Ty::Tag(t) => fn_inside_value(t),
+        _ => None,
+    }
+}
+
+/// Returns whether `a <: b` admits a key of `a` as a key of `b` whose selection resolves at the
+/// migration's end, without checking its constructors.
+fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
+    if a == b {
+        return false;
+    }
+    let admits = |x: &Ty, y: &Ty| admits_late_key(schema, x, y);
+    match (a, b) {
+        (Ty::Data { def, args: a1, .. }, Ty::Data { args: a2, .. }) => a1
+            .iter()
+            .zip(a2)
+            .enumerate()
+            .any(|(i, (x, y))| occurs_in_field(schema, *def, i as u32) && admits(x, y)),
+        (
+            Ty::Key { .. },
+            Ty::Key {
+                ctors: KeyCtors::Late(_),
+                ..
+            },
+        ) => true,
+        (Ty::Set(x) | Ty::NonEmpty(x), Ty::Set(y) | Ty::NonEmpty(y)) => admits(x, y),
+        (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => admits(p2, p1) || admits(r1, r2),
+        (Ty::Record(x), Ty::Record(y)) => x
+            .iter()
+            .any(|(n, t)| y.iter().any(|(m, u)| n == m && admits(t, u))),
+        (Ty::Sum { ctors: x, .. }, Ty::Sum { ctors: y, .. }) => x.iter().any(|(c, fs)| {
+            y.iter().any(|(d, gs)| {
+                c == d
+                    && fs
+                        .iter()
+                        .any(|(n, t)| gs.iter().any(|(m, u)| n == m && admits(t, u)))
+            })
+        }),
+        _ => false,
+    }
+}
+
 /// The most levels the type of an expression may have, within any thread's default stack.
 const MAX_TYPE_HEIGHT: u32 = 64;
 
@@ -84,7 +136,7 @@ impl Checker<'_> {
         if !out.ty.within(usize::MAX, MAX_TYPE_HEIGHT) {
             return Err(diag(span, "the type of this expression is too large"));
         }
-        if let Some(why) = ty::fn_inside_value(&out.ty) {
+        if let Some(why) = fn_inside_value(&out.ty) {
             return Err(diag(span, why));
         }
         Ok(out)
@@ -1076,7 +1128,7 @@ impl Checker<'_> {
                 ));
             }
         };
-        let narrowed = ty::restrict(self.schema, &elem, set.clone());
+        let narrowed = restrict(self.schema, &elem, set.clone());
         let out = Out::of(self.b().restrict(o.tm, set), Ty::Set(Box::new(narrowed)));
         Ok(self.with_row_origin(out, self.row_origin(&o)))
     }
@@ -1222,7 +1274,7 @@ impl Checker<'_> {
         let Some(rel) = self.relation_name(x) else {
             return Err(diag(x.span, "`.key(...)` follows a relation name"));
         };
-        let vty = ty::key_value_ty(self.schema, rel).map_err(|e| diag(span, e))?;
+        let vty = schema::key_value_ty(self.schema, rel).map_err(|e| diag(span, e))?;
         let value = match (args, &vty) {
             (ast::KeyArgs::Value(_), Ty::Record(_)) => {
                 return Err(diag(

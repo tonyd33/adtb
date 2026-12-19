@@ -77,7 +77,7 @@ fn the_bundle_writer_waited_for_at_or_under_a_higher_rank_panics() {
 
 mod codecs {
     use adtb_lang::ids::{CatCtorId, engine_ctor as k};
-    use adtb_lang::schema::prelude::ctor;
+    use adtb_lang::schema::ctor;
     use adtb_lang::schema::{self, ENGINE_SRC, Schema};
 
     use crate::catalog::codec::Codec;

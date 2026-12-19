@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::FnBody;
 use adtb_lang::kernel::{self, Const, Kind, Terms, Tm};
-use adtb_lang::schema::Schema;
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::types::{Base, FnId, RelRef, Ty, decimal_in_range};
 
 use super::layout::batch_type;

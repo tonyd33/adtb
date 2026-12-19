@@ -8,10 +8,10 @@ use crate::ast;
 use crate::capability::RootKind;
 use crate::kernel::{Build, Frees, IndexField, Kind, PathStep, Terms, Tm, Var};
 use crate::resolve::{Scope, Visible};
-use crate::schema::prelude::ctor;
 use crate::schema::{
-    Committed, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes, PRELUDE, Schema,
-    TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef,
+    self, Committed, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes, PRELUDE,
+    Schema, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields, ctor_names,
+    elem, held_fields, join, occurs_in_field, restrict, subtype,
 };
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 use crate::types::*;
@@ -38,7 +38,6 @@ mod row_body;
 mod rows;
 mod sums;
 mod txn;
-use crate::schema::ty;
 mod write;
 
 #[cfg(test)]
@@ -58,10 +57,21 @@ pub(crate) use row_body::view_element_refs;
 pub use row_body::{RowBody, check_row, element_refs, row_query, scope_refs};
 pub use txn::Txn;
 pub(crate) use txn::txn_in;
-use ty::admits_late_key;
-pub use ty::{join, subtype};
 
 type R<T> = Result<T, Diag>;
+
+/// The fields of one constructor of a sum type at its arguments, header first.
+fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
+    match ty {
+        Ty::Data { def, args, .. } => ctor_fields(schema, *def, args, c),
+        Ty::Sum { ctors, .. } => ctors[c as usize]
+            .1
+            .iter()
+            .map(|(n, t)| (n.clone(), t.clone(), false))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 /// The `at` blocks of a text that pin a version before the one it is checked at.
 pub trait Pasts {
@@ -824,11 +834,7 @@ impl Checker<'_> {
         tm
     }
 
-    fn function(
-        &mut self,
-        def: &crate::schema::FunctionDef,
-        body: &ast::Expr,
-    ) -> R<(Tm, Option<RelId>)> {
+    fn function(&mut self, def: &schema::FunctionDef, body: &ast::Expr) -> R<(Tm, Option<RelId>)> {
         self.tparams = def.type_params.clone();
         self.scope.push();
         let mut vars = Vec::new();
@@ -843,7 +849,7 @@ impl Checker<'_> {
         Ok((self.lams(vars, out.tm, def.result.clone()), rows))
     }
 
-    fn aggregate_decl(&mut self, def: &crate::schema::AggregateDef) -> R<AggregateTerms> {
+    fn aggregate_decl(&mut self, def: &schema::AggregateDef) -> R<AggregateTerms> {
         let a = &def.decl;
         let [(_, input)] = def.params.as_slice() else {
             return Err(diag(
@@ -1005,9 +1011,9 @@ impl Checker<'_> {
         scope: Option<CtorSet>,
         e: &ast::Expr,
     ) -> R<(IndexField, Ty)> {
-        let elem = scope.map_or_else(|| row.clone(), |cs| ty::restrict(self.schema, row, cs));
+        let elem = scope.map_or_else(|| row.clone(), |cs| restrict(self.schema, row, cs));
         self.declared_by_every_member(&elem, e)?;
-        let fields = ty::held_fields(self.schema, &elem);
+        let fields = held_fields(self.schema, &elem);
         let segs = ctor_path(e).filter(|(root, _)| fields.iter().any(|(n, _)| *n == root.text));
         let Some((root, segs)) = segs else {
             let (x, out) = self.in_row_with(&elem, fields, rel, &mut |c| c.synth(e))?;
@@ -1039,7 +1045,7 @@ impl Checker<'_> {
         let (Some(root), Ty::Data { def, args, ctors }) = (path_root(e), elem) else {
             return Ok(());
         };
-        if ty::held_fields(self.schema, elem)
+        if held_fields(self.schema, elem)
             .iter()
             .any(|(n, _)| *n == root.text)
         {
@@ -1077,7 +1083,7 @@ impl Checker<'_> {
     /// Refuse element `k` of index `ix` of `owner`, of type `ty`, when the type has no key form,
     /// or is a set and `ix` is a unique or interval index, or `k` is the last element of an
     /// interval index and the type is no `Span` of an ordered type.
-    fn keyable(&self, owner: &str, ix: &crate::schema::IndexDef, k: usize, ty: &Ty) -> R<()> {
+    fn keyable(&self, owner: &str, ix: &schema::IndexDef, k: usize, ty: &Ty) -> R<()> {
         let refused = |why: String| {
             let (e, ty) = (ix.text(k), self.show(ty));
             let message = format!("index element `{e}` of `{owner}` has type {ty}, {why}");
@@ -1140,7 +1146,7 @@ impl Checker<'_> {
                 self.along(next, rest, path)
             }
             Seg::Ctor(c) => {
-                let sig = ty::ctor_names(self.schema, &o.ty)
+                let sig = ctor_names(self.schema, &o.ty)
                     .filter(|_| matches!(o.ty, Ty::Data { .. } | Ty::Sum { .. }))
                     .ok_or_else(|| {
                         diag(
@@ -1158,7 +1164,7 @@ impl Checker<'_> {
                     self.declared_ctor(c.span, *def, &c.text);
                 }
                 path.push(PathStep::Ctor(want));
-                let row = ty::restrict(self.schema, &o.ty, vec![want]);
+                let row = restrict(self.schema, &o.ty, vec![want]);
                 let y = self.fresh(row.clone());
                 let yt = self.var_tm(y);
                 let body = self.along(
@@ -1176,7 +1182,7 @@ impl Checker<'_> {
                     if d == want {
                         arms.push((d, y, body.tm));
                     } else {
-                        let z = self.fresh(ty::restrict(self.schema, &o.ty, vec![d]));
+                        let z = self.fresh(restrict(self.schema, &o.ty, vec![d]));
                         let none = self.b().unreachable(body.ty.clone());
                         arms.push((d, z, none));
                     }

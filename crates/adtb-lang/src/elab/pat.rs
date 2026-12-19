@@ -189,14 +189,14 @@ impl Checker<'_> {
             {
                 None
             }
-            Ty::Data { .. } | Ty::Sum { .. } | Ty::Tag(_) => ty::ctor_names(self.schema, ty),
+            Ty::Data { .. } | Ty::Sum { .. } | Ty::Tag(_) => ctor_names(self.schema, ty),
             _ => None,
         }
     }
 
     /// The fields of constructor `c` of a sum position, header first.
     fn ctor_cols(&self, ty: &Ty, c: u32) -> Vec<(String, Ty)> {
-        ty::fields_of_ctor(self.schema, ty, c)
+        fields_of_ctor(self.schema, ty, c)
             .into_iter()
             .map(|(n, t, _)| (n, t))
             .collect()
@@ -369,7 +369,7 @@ impl Checker<'_> {
             Some(sig) => {
                 let mut case_arms = Vec::new();
                 for (c, _) in sig {
-                    let row = ty::restrict(self.schema, &sty, vec![c]);
+                    let row = restrict(self.schema, &sty, vec![c]);
                     let x = self.fresh(row.clone());
                     let xt = self.var_tm(x);
                     let m = self.chain(Some(c), xt, &row, &irs, &selected, &ty);
@@ -565,7 +565,7 @@ impl Checker<'_> {
                 } else {
                     self.anonymous_ctor(name.span);
                 }
-                let row = ty::restrict(self.schema, ty, set.clone());
+                let row = restrict(self.schema, ty, set.clone());
                 let cols: Vec<(String, Ty)> = if set.len() == 1 {
                     self.ctor_cols(ty, set[0])
                 } else {
@@ -990,7 +990,7 @@ impl Checker<'_> {
         };
         let n = self.schema.ty(def).params.len() as u32;
         let params: Vec<Ty> = (0..n).map(Ty::Param).collect();
-        let fields = ty::ctor_fields(self.schema, def, &params, c);
+        let fields = ctor_fields(self.schema, def, &params, c);
         (0..n).all(|i| {
             fields
                 .iter()
@@ -1279,7 +1279,7 @@ impl Checker<'_> {
         };
         let mut arms = Vec::new();
         for (c, _) in sig {
-            let row = ty::restrict(self.schema, sty, vec![c]);
+            let row = restrict(self.schema, sty, vec![c]);
             let x = self.fresh(row.clone());
             let y = self.var_tm(x);
             let here: Vec<&Pat> = alts
@@ -1392,7 +1392,7 @@ impl Checker<'_> {
                     .expect("a constructor pattern is on a sum");
                 let mut arms = Vec::new();
                 for (d, _) in sig {
-                    let row = ty::restrict(self.schema, y_ty, vec![d]);
+                    let row = restrict(self.schema, y_ty, vec![d]);
                     let x = self.fresh(row.clone());
                     let body = if set.contains(&d) {
                         let xt = self.var_tm(x);

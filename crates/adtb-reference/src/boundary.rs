@@ -3,8 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use adtb_lang::schema::prelude::ctor;
-use adtb_lang::schema::{OnDelete, Stage as SchemaStage, TypeDefKind};
+use adtb_lang::schema::{OnDelete, Stage as SchemaStage, TypeDefKind, ctor};
 use adtb_lang::types::{CtorSet, KeyCtors, RelId, RelRef, Ty, TypeId};
 
 use crate::eval::{

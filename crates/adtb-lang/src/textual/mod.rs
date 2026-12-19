@@ -7,7 +7,7 @@ mod form;
 mod print;
 mod read;
 
-pub use crate::schema::ty::{key_field_ty, key_names};
+pub use crate::schema::{key_field_ty, key_names};
 pub use document::{Document, Header, print_document, read_document};
 pub use form::{Ctor, Form, KeyForm};
 pub use print::{PrintError, print, to_text};

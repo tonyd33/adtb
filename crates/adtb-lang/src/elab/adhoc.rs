@@ -693,7 +693,7 @@ impl Checker<'_> {
         rel: RelId,
         scope: Option<CtorSet>,
         fields: &[ast::Expr],
-        candidate: impl Fn(&crate::schema::IndexDef) -> bool,
+        candidate: impl Fn(&schema::IndexDef) -> bool,
     ) -> R<Option<usize>> {
         self.index_terms(rel, scope, fields)?;
         for (i, ix) in self.schema.relation(rel).indexes.iter().enumerate() {
@@ -912,7 +912,7 @@ pub(super) fn temp_relations(
 /// included.
 pub(crate) fn adhoc_in(
     c: &Compiled<impl AsCommitted>,
-    (scope, pasts): (Option<&crate::schema::Scope>, &dyn Pasts),
+    (scope, pasts): (Option<&schema::Scope>, &dyn Pasts),
     items: &[AdhocItem],
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,
@@ -961,7 +961,7 @@ pub(crate) fn script(
 
 /// Ad hoc text and what it is checked with.
 struct Text<'a> {
-    scope: Option<&'a crate::schema::Scope>,
+    scope: Option<&'a schema::Scope>,
     items: &'a [AdhocItem],
     params: &'a BTreeMap<String, Ty>,
     bundles: &'a Bundles,

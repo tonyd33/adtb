@@ -4,7 +4,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 pub use adtb_lang::textual::{Scalar, Textual};
 pub use adtb_lang::types::Base;
 use adtb_lang::types::Ty;

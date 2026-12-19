@@ -24,11 +24,11 @@ impl Checker<'_> {
     }
 
     pub(super) fn elem_ty(&self, ty: &Ty) -> Option<Ty> {
-        ty::elem(ty).cloned()
+        elem(ty).cloned()
     }
 
     pub(super) fn fields_of(&self, ty: &Ty) -> Vec<(String, Ty)> {
-        ty::fields(self.schema, ty)
+        schema::fields(self.schema, ty)
     }
 
     /// The relation whose single key field is a `Key` of itself declared in `def`, with that field.

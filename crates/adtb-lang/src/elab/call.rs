@@ -137,7 +137,7 @@ impl Checker<'_> {
                 let t = self.current(t);
                 upper = Some(match upper {
                     None => t,
-                    Some(u) => ty::meet(self.schema, &u, &t).ok_or_else(|| {
+                    Some(u) => schema::meet(self.schema, &u, &t).ok_or_else(|| {
                         refused(format!(
                             "no type is below both {} and {}",
                             self.show(&u),
@@ -241,7 +241,7 @@ impl Checker<'_> {
                 if d != *def {
                     return Ok(());
                 }
-                let ftys = ty::ctor_fields(self.schema, d, args, c);
+                let ftys = ctor_fields(self.schema, d, args, c);
                 for (name, f) in fs {
                     if let Some((_, t, _)) = ftys.iter().find(|(m, _, _)| *m == name.text) {
                         self.literal_parts(f, t, n, literals, deferred, mine)?;
@@ -682,7 +682,7 @@ fn bound(
             },
         ) if d1 == d2 => {
             for (i, (p, a)) in a1.iter().zip(a2).enumerate() {
-                if ty::occurs_in_field(schema, *d1, i as u32) {
+                if occurs_in_field(schema, *d1, i as u32) {
                     bound(schema, p, a, side, literal, bounds);
                 }
             }
@@ -749,7 +749,7 @@ fn variance(schema: &Schema, ty: &Ty, i: u32) -> Option<Variance> {
             }
             Ty::Data { def, args, .. } => {
                 for (k, a) in args.iter().enumerate() {
-                    if ty::occurs_in_field(schema, *def, k as u32) {
+                    if occurs_in_field(schema, *def, k as u32) {
                         walk(schema, a, i, co, out);
                     }
                 }

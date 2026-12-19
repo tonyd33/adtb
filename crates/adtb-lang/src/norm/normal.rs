@@ -447,7 +447,7 @@ fn normal(
     };
     let tops: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
     if let Root::Function(f) = root
-        && !crate::schema::ty::subtype(schema, terms.ty(tops[0]), &schema.function(f).result)
+        && !crate::schema::subtype(schema, terms.ty(tops[0]), &schema.function(f).result)
     {
         let e = Invalid::new(
             tops[0],

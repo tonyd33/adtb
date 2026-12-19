@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::kernel::{Kind, Prim, Terms, Tm, Var};
-use crate::schema::prelude::ctor;
+use crate::schema::ctor;
 
 /// Where a subterm of a `fix` body sits, for stratification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -287,7 +287,7 @@ impl Builder<'_> {
                 .iter()
                 .map(|f| f.name.clone())
                 .collect(),
-            _ => ty::held_fields(&self.schema, row)
+            _ => held_fields(&self.schema, row)
                 .into_iter()
                 .map(|(n, _)| n)
                 .collect(),

@@ -1,5 +1,5 @@
 -- prelude_positions: a constructor position other than 0 written as a literal or as `u32::from` of a
--- bool. A prelude constructor is named by `schema::prelude::ctor`.
+-- bool. A prelude constructor is named by `schema::ctor`.
 
 import Data.List (take);
 

@@ -47,7 +47,7 @@ impl Checker<'_> {
     /// Preconditions:
     /// - The type of `x` is below the element type of `set`.
     pub(super) fn singleton_checked(&mut self, x: Tm, set: Ty) -> Tm {
-        let elem = ty::elem(&set).expect("a set type").clone();
+        let elem = elem(&set).expect("a set type").clone();
         let x = self.placed_checked(x, &elem);
         self.b().singleton(x, set)
     }

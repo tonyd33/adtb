@@ -7,8 +7,7 @@ use super::term::Bound;
 use super::*;
 use crate::ast::Expr;
 use crate::evolve::Clause;
-use crate::schema::same::{self, Atom, Place, Said, Tree};
-use crate::schema::{KeyKind, ObjectKey, Owner};
+use crate::schema::{self, Atom, KeyKind, ObjectKey, Owner, Place, Said, Tree};
 
 /// The clauses of a relation variable in written order, each unique and index held beside the
 /// marker of its clause.
@@ -148,18 +147,18 @@ struct Identity<N> {
 }
 
 impl<N> Identity<N> {
-    /// Returns whether they are one, as `same::same_unique` and `same::same_index` decide,
+    /// Returns whether they are one, as `schema::same_unique` and `schema::same_index` decide,
     /// `name` deciding whether two names are one.
     fn same<M>(&self, other: &Identity<M>, name: &dyn Fn(&N, &M) -> bool) -> bool {
         let interval = |k: IndexKind| k == IndexKind::Interval;
         match (self.kind, other.kind) {
-            (IndexKind::Unique, IndexKind::Unique) => same::same_unique(
+            (IndexKind::Unique, IndexKind::Unique) => schema::same_unique(
                 (&self.reach, &self.trees),
                 (&other.reach, &other.trees),
                 name,
             ),
             (IndexKind::Unique, _) | (_, IndexKind::Unique) => false,
-            _ => same::same_index(
+            _ => schema::same_index(
                 (interval(self.kind), self.written.as_ref(), &self.trees),
                 (interval(other.kind), other.written.as_ref(), &other.trees),
                 name,
@@ -420,7 +419,7 @@ impl NewIndex {
 pub(super) struct ImageIdentity(Identity<Bound>);
 
 impl ImageIdentity {
-    /// Returns whether the two images are one, as `same::same_unique` and `same::same_index`
+    /// Returns whether the two images are one, as `schema::same_unique` and `schema::same_index`
     /// decide.
     pub(super) fn is_one(&self, other: &ImageIdentity) -> bool {
         self.0.same(&other.0, &|a, b| a == b)
@@ -1350,8 +1349,8 @@ impl Model {
     }
 
     /// Refuse a unique or index one name of whose elements reads fields of two names, and two
-    /// uniques or two indexes of one relation variable that are one, as `same::same_unique` and
-    /// `same::same_index` decide. A refusal
+    /// uniques or two indexes of one relation variable that are one, as `schema::same_unique` and
+    /// `schema::same_index` decide. A refusal
     /// names the clause as `prior` printed it, or the clause it is the image of, when it held
     /// it; a collision names, as it is now, the one `prior` held as it is, else the earlier in
     /// clause order, and is refused as one declaration's when `prior` held neither nor a clause
@@ -1428,7 +1427,7 @@ impl Model {
                         continue;
                     }
                     if !held_before(b) && !held_before(a) {
-                        return refuse(same::one_refusal(
+                        return refuse(schema::one_refusal(
                             Said::Declaration,
                             &rel.name,
                             &self.clause_text(rel, &rel.clauses[*bt]),
@@ -1443,7 +1442,7 @@ impl Model {
                     } else {
                         ((*at, *a), *bt)
                     };
-                    return refuse(same::one_refusal(
+                    return refuse(schema::one_refusal(
                         Said::Migration,
                         &rel.name,
                         &shown(r, rel, oat, other),

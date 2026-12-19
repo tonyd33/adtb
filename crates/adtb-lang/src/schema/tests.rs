@@ -54,13 +54,11 @@ fn shouted(ctor: &str) -> String {
 #[test]
 fn every_prelude_constructor_constant_is_named_for_its_constructor_at_its_parsed_position() {
     let s = build_src(&[]).unwrap();
-    let mut unmatched: BTreeSet<(&str, &str)> = prelude::ctor::NAMED
-        .iter()
-        .map(|&(_, t, c, _)| (t, c))
-        .collect();
+    let mut unmatched: BTreeSet<(&str, &str)> =
+        ctor::NAMED.iter().map(|&(_, t, c, _)| (t, c)).collect();
     for (name, &def) in &s.module(PRELUDE).types {
         for (at, c) in s.ty(def).ctors().iter().enumerate() {
-            let Some(&(constant, t, n, pos)) = prelude::ctor::NAMED
+            let Some(&(constant, t, n, pos)) = ctor::NAMED
                 .iter()
                 .find(|&&(_, t, n, _)| t == name && n == c.name)
             else {

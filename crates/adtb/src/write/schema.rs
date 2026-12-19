@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 
 use adtb_lang::ids::{CatIndexId, Rule, Stored};
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::prelude::ctor;
-use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, Schema};
+use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, Schema, ctor};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 

@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 
 use crate::big::Big;
 use crate::eval::Closure;

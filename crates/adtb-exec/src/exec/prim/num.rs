@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 use adtb_lang::types::decimal_in_range;
 
 use super::super::{Error, Fault};

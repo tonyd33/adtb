@@ -1,6 +1,6 @@
 use adtb_lang::evolve::Privilege;
 use adtb_lang::ids::CatCtorId;
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 
 use super::*;
 use crate::catalog::codec::testing::{Sample, Sampled, position, row, tag};

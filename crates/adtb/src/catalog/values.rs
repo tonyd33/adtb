@@ -1,6 +1,6 @@
 //! Values of the prelude sums catalog rows hold.
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 
 use crate::key::Value;
 

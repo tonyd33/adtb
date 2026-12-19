@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::ast;
-use crate::ids::{CatCtorId, CatRelId, CatalogIds, TempRelId, is_prelude_type};
+use crate::ids::{CatCtorId, CatRelId, CatalogIds, PRINCIPAL, TempRelId, is_prelude_type};
 use crate::span::{Diag, FileDiag, FileId, Span};
 use crate::types::*;
 
@@ -38,21 +38,29 @@ pub use committed::Committed;
 mod engine;
 mod ids;
 mod inputs;
-pub mod prelude;
+mod prelude;
 mod relation;
-pub(crate) mod same;
+mod same;
 mod scope;
 mod temps;
-pub(crate) mod ty;
+mod ty;
 mod types;
 
 pub use crate::refs::{CtorRef, FieldPart, FieldRef, Ref};
 pub use engine::EngineCtors;
 pub use ids::*;
 pub use inputs::{States, build_with};
-pub use prelude::Prelude;
+pub use prelude::{Prelude, ctor};
+pub(crate) use same::{
+    Atom, Place, Said, Tree, each_expr, one_refusal, placed_tree, same_index, same_unique, tree,
+};
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
+pub(crate) use ty::{
+    ctor_fields, ctor_names, elem, fields, held_fields, key_value_ty, meet, occurs_in_field,
+    restrict, sum_sel, sum_selected,
+};
+pub use ty::{join, key_field_ty, key_names, subtype};
 
 pub(crate) use types::{
     FN_AGGREGATE, FN_FIELD, FN_QUERY_RESULT, FN_RELATION, FN_SET_ELEMENT, FN_TYPE_ARGUMENT,
@@ -647,7 +655,7 @@ impl Schema {
                 .map(TypeName::Decl)
                 .ok_or_else(|| format!("module `{}` declares no type `{text}`", m.text));
         }
-        if text == prelude::PRINCIPAL {
+        if text == PRINCIPAL {
             return Ok(TypeName::Decl(self.principal));
         }
         if let Some(t) = self.type_in(module, text, scope) {

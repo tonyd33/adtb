@@ -109,7 +109,7 @@ impl Builder<'_> {
         let text = name.text.as_str();
         if RESERVED_TYPE_NAMES.contains(&text) {
             self.err(file, name.span, format!("`{text}` is a reserved type name"));
-        } else if text == prelude::PRINCIPAL {
+        } else if text == PRINCIPAL {
             if principal_seen {
                 self.err(file, name.span, "the schema declares `Principal` once");
             }
@@ -745,7 +745,7 @@ impl<'a> Builder<'a> {
         if !prelude {
             self.check_type_name(file, &t.name, d.principal.is_some());
         }
-        if !prelude && t.name.text == prelude::PRINCIPAL {
+        if !prelude && t.name.text == PRINCIPAL {
             d.principal = Some((id, file, t.name.span));
         } else if self.schema.defs_mut().modules[module.0 as usize]
             .types

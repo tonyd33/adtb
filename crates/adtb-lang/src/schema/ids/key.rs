@@ -1,5 +1,5 @@
 use crate::ids::Space;
-use crate::schema::same::{Atom, Tree};
+use crate::schema::{Atom, Tree};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The kind of object an [`ObjectKey`] names.

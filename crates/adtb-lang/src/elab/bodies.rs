@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::same::{self, Said, Tree};
+use crate::schema::{self, Said, Tree};
 
 /// A schema object a name of an index element resolves to, as two elements compare it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,7 +61,7 @@ struct Owner<'s> {
     file: FileId,
     /// The type of a row of every constructor.
     row: Ty,
-    indexes: &'s [crate::schema::IndexDef],
+    indexes: &'s [schema::IndexDef],
     /// The name of each constructor of the rows, by index.
     ctors: Vec<&'s str>,
     /// The name of each named set, by position.
@@ -384,7 +384,7 @@ impl<'s> Bodies<'s, '_> {
         }
     }
 
-    fn relation(&mut self, rel: RelId, r: &crate::schema::RelationDef) {
+    fn relation(&mut self, rel: RelId, r: &schema::RelationDef) {
         let mut checked: Vec<(Span, Ty, Option<Tm>)> = Vec::new();
         for (j, d) in r.defaults.iter().enumerate() {
             let DefaultValue::Expr(e) = &d.value else {
@@ -446,7 +446,7 @@ impl<'s> Bodies<'s, '_> {
                         Indexed::View(f) => self.program.view_index_fields.insert((f, j, k), field),
                     };
                 }
-                let tree = same::tree(e, &mut |q| object_at(&seen, q));
+                let tree = schema::tree(e, &mut |q| object_at(&seen, q));
                 elems = elems.zip(tree).map(|(mut ts, t)| {
                     ts.push(t);
                     ts
@@ -460,28 +460,27 @@ impl<'s> Bodies<'s, '_> {
     }
 
     /// Refuse each unique or index of `o` that is one with an earlier one, as
-    /// `same::same_unique` and `same::same_index` decide over `trees`, its elements' trees, an
+    /// `schema::same_unique` and `schema::same_index` decide over `trees`, its elements' trees, an
     /// index with an element that does not check being one with none.
     fn indexes_once(&mut self, o: &Owner, trees: &[Option<Vec<Tree<BTreeSet<Object>>>>]) {
         let every = || (0..o.ctors.len() as u32).collect();
-        let reach = |ix: &crate::schema::IndexDef| -> BTreeSet<u32> {
+        let reach = |ix: &schema::IndexDef| -> BTreeSet<u32> {
             ix.scope
                 .clone()
                 .map_or_else(every, |cs| cs.into_iter().collect())
         };
-        let written =
-            |ix: &crate::schema::IndexDef| ix.written().map(|w| w.iter().copied().collect());
+        let written = |ix: &schema::IndexDef| ix.written().map(|w| w.iter().copied().collect());
         let eq = |a: &BTreeSet<Object>, b: &BTreeSet<Object>| a == b;
         for (i, (x, xt)) in o.indexes.iter().zip(trees).enumerate() {
             let Some(xt) = xt else { continue };
             let held = o.indexes[..i].iter().zip(trees).position(|(y, yt)| {
                 let Some(yt) = yt else { return false };
                 match (x.unique, y.unique) {
-                    (true, true) => same::same_unique((&reach(x), xt), (&reach(y), yt), &eq),
+                    (true, true) => schema::same_unique((&reach(x), xt), (&reach(y), yt), &eq),
                     (false, false) => {
                         let (xw, yw): (Option<BTreeSet<_>>, Option<BTreeSet<_>>) =
                             (written(x), written(y));
-                        same::same_index(
+                        schema::same_index(
                             (x.interval, xw.as_ref(), xt),
                             (y.interval, yw.as_ref(), yt),
                             &eq,
@@ -491,7 +490,7 @@ impl<'s> Bodies<'s, '_> {
                 }
             });
             let Some(j) = held else { continue };
-            let why = same::one_refusal(
+            let why = schema::one_refusal(
                 Said::Declaration,
                 o.name,
                 &o.indexes[j].shown(&o.ctors, &o.sets),

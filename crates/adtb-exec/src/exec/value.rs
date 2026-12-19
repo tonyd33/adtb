@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 
 use super::{Broken, Error};
 

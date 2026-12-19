@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 use adtb_lang::types::Base;
 
 use crate::big::Big;

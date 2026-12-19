@@ -1,7 +1,7 @@
 use super::{PRELUDE, SchemaDefs};
 use crate::types::TypeId;
 
-pub use crate::ids::PRINCIPAL;
+use crate::ids::PRINCIPAL;
 
 macro_rules! prelude_types {
     ($($field:ident $name:expr),* $(,)?) => {

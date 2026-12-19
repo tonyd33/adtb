@@ -1,6 +1,5 @@
 use adtb_lang::ids::{CatCtorId, engine_ctor as k};
-use adtb_lang::schema::Schema;
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::{Schema, ctor};
 
 use crate::key::Value;
 

@@ -1,7 +1,5 @@
 use super::{Const, Kind, Prim, Terms, Tm};
-use crate::schema::prelude::ctor;
-use crate::schema::ty::{join, key_value_ty, subtype};
-use crate::schema::{Schema, TypeDefKind};
+use crate::schema::{Schema, TypeDefKind, ctor, join, key_value_ty, subtype};
 use crate::types::{Base, Bound, Ty, TypeId, forms_of_one_class};
 
 /// The bounds of the type parameters the types of a body may name, by position; `Unknown` where

@@ -707,7 +707,7 @@ impl Terms {
             let s = match image(self, t, &new) {
                 Some(s) => {
                     let (got, want) = (&self.node(s).ty, &self.node(t).ty);
-                    if !crate::schema::ty::subtype(schema, got, want) {
+                    if !crate::schema::subtype(schema, got, want) {
                         let reason = format!(
                             "the image of {t:?} is `{}`, not a subtype of `{}`",
                             schema.show_ty(got),

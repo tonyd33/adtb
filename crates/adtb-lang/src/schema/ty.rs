@@ -1,4 +1,4 @@
-use crate::schema::{FN_FIELD, FN_SET_ELEMENT, FN_TYPE_ARGUMENT, Schema, TypeDefKind};
+use crate::schema::{Schema, TypeDefKind};
 use crate::types::*;
 
 /// Returns whether type parameter `i` of `def` occurs in a field, so is covariant; otherwise it is bivariant.
@@ -113,20 +113,6 @@ fn same_ctors(schema: &Schema, a: &Ctors, b: &Ctors) -> bool {
             .all(|((c, fs), (d, gs))| c == d && same_fields(schema, fs, gs))
 }
 
-/// Returns why no value has type `ty`: a function type inside a set element, a field or a type
-/// argument, at the top or on either side of an arrow.
-pub(crate) fn fn_inside_value(ty: &Ty) -> Option<&'static str> {
-    match ty {
-        Ty::Fn(a, b) => fn_inside_value(a).or_else(|| fn_inside_value(b)),
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Group(_, t) if t.mentions_fn() => Some(FN_SET_ELEMENT),
-        Ty::Group(k, _) if k.mentions_fn() => Some(FN_FIELD),
-        Ty::Record(_) | Ty::Sum { .. } if ty.mentions_fn() => Some(FN_FIELD),
-        Ty::Data { args, .. } if args.iter().any(Ty::mentions_fn) => Some(FN_TYPE_ARGUMENT),
-        Ty::Tag(t) => fn_inside_value(t),
-        _ => None,
-    }
-}
-
 /// `a <: b`.
 pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
     if a == b {
@@ -166,43 +152,6 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
                 sum_selected(x, s1).iter().all(|c| want.contains(c))
             }
         }
-        _ => false,
-    }
-}
-
-/// Returns whether `a <: b` admits a key of `a` as a key of `b` whose selection resolves at the
-/// migration's end, without checking its constructors.
-pub(crate) fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
-    if a == b {
-        return false;
-    }
-    let admits = |x: &Ty, y: &Ty| admits_late_key(schema, x, y);
-    match (a, b) {
-        (Ty::Data { def, args: a1, .. }, Ty::Data { args: a2, .. }) => a1
-            .iter()
-            .zip(a2)
-            .enumerate()
-            .any(|(i, (x, y))| occurs_in_field(schema, *def, i as u32) && admits(x, y)),
-        (
-            Ty::Key { .. },
-            Ty::Key {
-                ctors: KeyCtors::Late(_),
-                ..
-            },
-        ) => true,
-        (Ty::Set(x) | Ty::NonEmpty(x), Ty::Set(y) | Ty::NonEmpty(y)) => admits(x, y),
-        (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => admits(p2, p1) || admits(r1, r2),
-        (Ty::Record(x), Ty::Record(y)) => x
-            .iter()
-            .any(|(n, t)| y.iter().any(|(m, u)| n == m && admits(t, u))),
-        (Ty::Sum { ctors: x, .. }, Ty::Sum { ctors: y, .. }) => x.iter().any(|(c, fs)| {
-            y.iter().any(|(d, gs)| {
-                c == d
-                    && fs
-                        .iter()
-                        .any(|(n, t)| gs.iter().any(|(m, u)| n == m && admits(t, u)))
-            })
-        }),
         _ => false,
     }
 }
@@ -569,19 +518,6 @@ pub(crate) fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
             sel: (set.len() != ctors.len()).then_some(set),
         },
         _ => ty.clone(),
-    }
-}
-
-/// The fields of one constructor of a sum type at its arguments, header first.
-pub(crate) fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
-    match ty {
-        Ty::Data { def, args, .. } => ctor_fields(schema, *def, args, c),
-        Ty::Sum { ctors, .. } => ctors[c as usize]
-            .1
-            .iter()
-            .map(|(n, t)| (n.clone(), t.clone(), false))
-            .collect(),
-        _ => Vec::new(),
     }
 }
 

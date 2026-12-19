@@ -10,7 +10,7 @@ use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use adtb_lang::kernel::FileFormat;
-use adtb_lang::schema::{Committed, TypeDefKind, prelude};
+use adtb_lang::schema::{self, Committed, TypeDefKind};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
 use adtb_lang::types::{Base, CtorSet, RelId, Ty};
 pub use adtb_sys::confined::Unresolved;
@@ -486,7 +486,7 @@ fn shape(schema: &Committed, ty: &Ty) -> Shape {
                     ctors: all,
                     record,
                 } => {
-                    let fields = |fs: &[adtb_lang::schema::FieldDef]| -> Vec<(String, Ty)> {
+                    let fields = |fs: &[schema::FieldDef]| -> Vec<(String, Ty)> {
                         fs.iter()
                             .map(|f| (f.name.clone(), f.ty.subst(args)))
                             .collect()
@@ -567,11 +567,11 @@ fn text<V: Textual>(t: &str) -> V {
 }
 
 fn none<V: Textual>() -> V {
-    V::of_ctor(prelude::ctor::NONE, Vec::new())
+    V::of_ctor(schema::ctor::NONE, Vec::new())
 }
 
 fn some<V: Textual>(v: V) -> V {
-    V::of_ctor(prelude::ctor::SOME, vec![("value", v)])
+    V::of_ctor(schema::ctor::SOME, vec![("value", v)])
 }
 
 /// Returns `text` read in the textual syntax at `ty`.

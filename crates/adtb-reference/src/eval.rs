@@ -8,8 +8,7 @@ use std::rc::Rc;
 use adtb_file::{Disk, Files, Record};
 use adtb_lang::check::Program;
 use adtb_lang::kernel::{Agg, Const, FileFormat, Kind, Terms, Tm, Transition, Var};
-use adtb_lang::schema::prelude::ctor;
-use adtb_lang::schema::{Committed, TypeDefKind};
+use adtb_lang::schema::{Committed, TypeDefKind, ctor};
 use adtb_lang::textual::PrintError;
 use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty};
 

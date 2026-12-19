@@ -5,8 +5,7 @@ use std::sync::Arc;
 use super::prim_ty::{Bounds, prim_ty};
 use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, Var};
 use crate::ast::FnBody;
-use crate::schema::Schema;
-use crate::schema::ty::{ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype};
+use crate::schema::{Schema, ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype};
 use crate::types::{Base, CtorSet, FnId, KeyCtors, RelId, RelRef, Ty, TypeId};
 
 /// A node that breaks the kernel's typing invariants, with the invariant it breaks.

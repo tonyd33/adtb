@@ -66,8 +66,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use adtb_lang::kernel::{Tm, Valid, Var};
-use adtb_lang::schema::Schema;
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::textual::PrintError;
 
 use crate::batch::{self, Batch, BatchBuilder, Datum};

@@ -5,8 +5,7 @@ use crate::ids::CatRelId;
 use std::sync::Arc;
 
 use crate::kernel::{Agg, Apart, Build, Conflict, Kind, Prim, StatedVersion, Terms, Tm, Var};
-use crate::schema::ty::{key_field_ty, subtype};
-use crate::schema::{Committed, Schema};
+use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};

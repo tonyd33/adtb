@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::ctor;
 use adtb_lang::types::Base;
 
 use crate::runtime::Runtime;

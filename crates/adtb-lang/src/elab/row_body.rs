@@ -156,7 +156,7 @@ fn rows_element_refs(
 ) -> (Vec<(Span, Ref)>, Vec<Span>) {
     let (mut out, mut checked) = (Vec::new(), Vec::new());
     for e in elems {
-        crate::schema::same::each_expr(e, &mut |x| {
+        schema::each_expr(e, &mut |x| {
             let mut c = Checker::with_rows(
                 schema,
                 Visible::module(module),

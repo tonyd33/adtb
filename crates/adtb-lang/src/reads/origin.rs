@@ -448,8 +448,8 @@ impl<'t> Flows<'t> {
             }
             Kind::If(c, a, b) => {
                 let live: Vec<Tm> = [
-                    (*a, crate::schema::prelude::ctor::TRUE),
-                    (*b, crate::schema::prelude::ctor::FALSE),
+                    (*a, crate::schema::ctor::TRUE),
+                    (*b, crate::schema::ctor::FALSE),
                 ]
                 .into_iter()
                 .filter(|&(_, k)| !dead(terms, *c, k))

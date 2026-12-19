@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Decl, RelationClause};
-use crate::schema::Ref;
-use crate::schema::prelude::PRINCIPAL;
-use crate::schema::same::{self, Atom, Tree};
-use crate::schema::{CtorRef, FieldRef, IndexDef, Schema, ScopePart, TypeDefKind, ValueDef};
+use crate::ids::PRINCIPAL;
+use crate::schema::{
+    Atom, CtorRef, FieldRef, IndexDef, Ref, Schema, ScopePart, Tree, TypeDefKind, ValueDef, tree,
+};
 use crate::span::{FileId, Span};
 use crate::types::*;
 
@@ -567,7 +567,7 @@ impl Objects<'_> {
         let mut out: Vec<Named> = def
             .fields
             .iter()
-            .map(|e| Named::Element(same::tree(e, &mut |q| self.names_at(&refs, q.name.span))))
+            .map(|e| Named::Element(tree(e, &mut |q| self.names_at(&refs, q.name.span))))
             .collect();
         if let (Some(written), Row::Data(row)) = (def.written(), self.row(of)) {
             let td = schema.ty(row);

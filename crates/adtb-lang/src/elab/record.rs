@@ -279,7 +279,7 @@ impl Checker<'_> {
     ) -> R<Out> {
         let (def, args) = match target {
             Target::Known(ty) => {
-                let fields: Vec<(String, Ty)> = ty::fields_of_ctor(self.schema, &ty, c)
+                let fields: Vec<(String, Ty)> = fields_of_ctor(self.schema, &ty, c)
                     .into_iter()
                     .map(|(n, t, _)| (n, t))
                     .collect();
@@ -305,7 +305,7 @@ impl Checker<'_> {
 
     fn shape<'s>(&self, def: TypeId, c: u32, span: Span, site: Option<&'s Site>) -> CtorShape<'s> {
         let t = self.schema.ty(def).clone();
-        let raw: Vec<(String, Ty, bool)> = ty::ctor_fields(
+        let raw: Vec<(String, Ty, bool)> = ctor_fields(
             self.schema,
             def,
             &(0..t.params.len() as u32)
@@ -543,7 +543,7 @@ impl Checker<'_> {
         ty: &Ty,
         c: u32,
     ) -> R<Vec<(String, Placed)>> {
-        let name = ty::ctor_names(self.schema, ty)
+        let name = ctor_names(self.schema, ty)
             .and_then(|ns| ns.into_iter().find(|(i, _)| *i == c).map(|(_, n)| n))
             .unwrap_or_default();
         let fs = match record {

@@ -5,8 +5,7 @@ use std::marker::PhantomData;
 
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Privilege, RowTarget};
 use adtb_lang::ids::{CatalogId, Stored, engine_ctor as k, engine_rel};
-use adtb_lang::schema::Schema;
-use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::{self, Val};
