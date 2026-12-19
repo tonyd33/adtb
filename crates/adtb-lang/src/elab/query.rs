@@ -1,7 +1,7 @@
 use super::expr::{empty_union, wants_expected};
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind};
-use crate::kernel::{Agg, Kind, StatedVersion};
+use crate::kernel::{Agg, Kind, StatedVersion, Tm};
 
 /// A clause of a comprehension, elaborated: a generator, a binding or a filter.
 enum Frame {
@@ -431,7 +431,51 @@ impl Checker<'_> {
                 return self.b().deref(key, reference);
             }
             Kind::Tag(inner) => Kind::Tag(self.over_selected(inner, select, x)),
-            _ => return t,
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Record(_)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::KeyOf(..)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => return t,
         };
         self.b().rebuilt(kind, &node.ty)
     }
@@ -444,19 +488,65 @@ impl Checker<'_> {
         if !na.ty.alike(&nb.ty) {
             return false;
         }
-        match (&na.kind, &nb.kind) {
-            (Kind::Var(x), Kind::Var(y)) => x == y,
-            (Kind::Field(x, f), Kind::Field(y, g)) => f == g && self.same_term(*x, *y),
-            (Kind::Key(x), Kind::Key(y))
-            | (Kind::Tag(x), Kind::Tag(y))
-            | (Kind::Deref { key: x, .. }, Kind::Deref { key: y, .. }) => self.same_term(*x, *y),
-            (Kind::Const(x), Kind::Const(y)) => x == y,
-            (Kind::Prim(p, xs), Kind::Prim(q, ys)) => {
+        let b = &nb.kind;
+        let same = |y: Option<Tm>, x: Tm| y.is_some_and(|y| self.same_term(x, y));
+        match &na.kind {
+            Kind::Var(x) => b.as_var() == Some(*x),
+            Kind::Field(x, f) => b
+                .as_field()
+                .is_some_and(|(y, g)| g == f && self.same_term(*x, y)),
+            Kind::Key(x) => same(b.as_key(), *x),
+            Kind::Tag(x) => same(b.as_tag(), *x),
+            Kind::Deref { key, .. } => same(b.deref_key(), *key),
+            Kind::Const(x) => b.as_const() == Some(x),
+            Kind::Prim(p, xs) => b.as_prim().is_some_and(|(q, ys)| {
                 p == q
                     && xs.len() == ys.len()
                     && xs.iter().zip(ys).all(|(x, y)| self.same_term(*x, *y))
-            }
-            _ => false,
+            }),
+            Kind::Record(_)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::KeyOf(..)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => false,
         }
     }
 

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::capability::{self, RootKind};
 use crate::elab::{Adhoc, AsSchema, Compiled, Judge};
-use crate::kernel::{Kind, Terms, Tm};
+use crate::kernel::{Terms, Tm};
 use crate::norm::{self, Root};
 use crate::schema::{DefaultValue, Schema};
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
@@ -31,10 +31,11 @@ pub fn accept(terms: &Terms, roots: &[Tm]) -> Result<(), String> {
         if !seen.insert(t) {
             continue;
         }
-        match terms.kind(t) {
-            Kind::Fix(..) => stratified(terms, t)?,
-            Kind::Agg { .. } => ranges_over_bindings(terms, t)?,
-            _ => {}
+        let kind = terms.kind(t);
+        if kind.is_fix() {
+            stratified(terms, t)?;
+        } else if kind.is_agg() {
+            ranges_over_bindings(terms, t)?;
         }
         stack.extend(terms.children(t));
     }

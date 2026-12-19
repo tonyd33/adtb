@@ -6,7 +6,7 @@ use std::rc::Rc;
 pub use crate::capability::Root;
 use crate::capability::{self, RootKind};
 use crate::elab::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
-use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
+use crate::kernel::{Agg, Build, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -549,78 +549,9 @@ impl<'a> Normaliser<'a> {
                 }
             }
         };
-        match &node.kind {
-            Kind::Var(v) => out.push((*v, 1)),
-            Kind::Lam(v, b) => add(self, *b, &[*v], &mut out),
-            Kind::Let(v, a, b) | Kind::LetBang(v, a, b) | Kind::For(v, a, b) => {
-                add(self, *a, &[], &mut out);
-                add(self, *b, &[*v], &mut out);
-            }
-            Kind::Upsert {
-                rows,
-                old,
-                new,
-                otherwise,
-                ..
-            } => {
-                add(self, *rows, &[], &mut out);
-                add(self, *otherwise, &[*old, *new], &mut out);
-            }
-            Kind::Case { scrutinee, arms } => {
-                add(self, *scrutinee, &[], &mut out);
-                for (_, v, e) in arms {
-                    add(self, *e, &[*v], &mut out);
-                }
-            }
-            Kind::Agg {
-                var, source, body, ..
-            } => {
-                add(self, *source, &[], &mut out);
-                add(self, *body, &[*var], &mut out);
-            }
-            Kind::Group { var, source, by } => {
-                add(self, *source, &[], &mut out);
-                add(self, *by, &[*var], &mut out);
-            }
-            Kind::Top {
-                count,
-                keys,
-                var,
-                source,
-            } => {
-                add(self, *count, &[], &mut out);
-                add(self, *source, &[], &mut out);
-                for (k, _) in keys {
-                    add(self, *k, &[*var], &mut out);
-                }
-            }
-            Kind::Present {
-                var,
-                source,
-                keys,
-                take,
-                after,
-            } => {
-                add(self, *source, &[], &mut out);
-                for (k, _) in keys {
-                    add(self, *k, &[*var], &mut out);
-                }
-                for t in take.iter().chain(after.iter()) {
-                    add(self, *t, &[], &mut out);
-                }
-            }
-            Kind::Fix(binds, body) => {
-                let xs: Vec<Var> = binds.iter().map(|(x, _)| *x).collect();
-                for (_, e) in binds {
-                    add(self, *e, &xs, &mut out);
-                }
-                add(self, *body, &xs, &mut out);
-            }
-            _ => {
-                for c in self.src[arena].children(t) {
-                    add(self, c, &[], &mut out);
-                }
-            }
+        out.extend(node.kind.as_var().map(|v| (v, 1)));
+        for (c, bound) in node.kind.children().into_iter().zip(node.kind.bound()) {
+            add(self, c, &bound, &mut out);
         }
         Rc::new(out)
     }
@@ -786,10 +717,15 @@ impl<'a> Normaliser<'a> {
         let inner = loop {
             let node = self.node(cx.arena, t);
             let is_if = node.kind.as_if().is_some();
-            let links = matches!(
-                node.kind,
-                Kind::If(..) | Kind::Let(..) | Kind::LetBang(..) | Kind::Block(..)
-            );
+            let links = match node.kind.form() {
+                Form::If(..) | Form::Let(..) | Form::LetBang(..) | Form::Block(..) => true,
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::Case(..)
+                | Form::Whole => false,
+            };
             if links && is_if != in_if {
                 in_if = is_if;
                 let key = self.key(t, &cx);
@@ -803,57 +739,62 @@ impl<'a> Normaliser<'a> {
                 }
             }
             let ty = node.ty.subst(&cx.within.targs);
-            match &node.kind {
-                Kind::If(c, a, b) => {
-                    let c = self.tm(*c, &cx)?;
+            match node.kind.form() {
+                Form::If(c, a, b) => {
+                    let c = self.tm(c, &cx)?;
                     if let Some((k, _)) = self.ctor_value(c)
                         && self.is_bool(c)
                     {
-                        t = if k == 1 { *a } else { *b };
+                        t = if k == 1 { a } else { b };
                         continue;
                     }
-                    let a = self.norm(*a, &cx)?;
+                    let a = self.norm(a, &cx)?;
                     wraps.push(Wrap::If(c, a, ty));
-                    t = *b;
+                    t = b;
                 }
-                Kind::Block(a, b) => {
-                    let a = self.tm(*a, &cx)?;
+                Form::Block(a, b) => {
+                    let a = self.tm(a, &cx)?;
                     wraps.push(Wrap::Block(a, ty));
-                    t = *b;
+                    t = b;
                 }
-                Kind::LetBang(v, a, b) => {
-                    let a = self.tm(*a, &cx)?;
-                    let x = self.fresh(*v, &cx);
+                Form::LetBang(v, a, b) => {
+                    let a = self.tm(a, &cx)?;
+                    let x = self.fresh(v, &cx);
                     let xt = self.var_tm(x);
-                    cx = cx.with(*v, Val::Tm(xt));
+                    cx = cx.with(v, Val::Tm(xt));
                     wraps.push(Wrap::LetBang(x, a, ty));
-                    t = *b;
+                    t = b;
                 }
-                Kind::Let(v, a, b) => {
-                    match self.norm(*a, &cx)? {
-                        Val::Tm(bound) if self.substitutes(bound, *v, *b, &cx) => {
-                            cx = cx.with(*v, Val::Tm(bound));
+                Form::Let(v, a, b) => {
+                    match self.norm(a, &cx)? {
+                        Val::Tm(bound) if self.substitutes(bound, v, b, &cx) => {
+                            cx = cx.with(v, Val::Tm(bound));
                         }
                         Val::Tm(bound) => {
-                            let x = self.fresh(*v, &cx);
+                            let x = self.fresh(v, &cx);
                             let xt = self.var_tm(x);
-                            cx = cx.with(*v, Val::Tm(xt));
+                            cx = cx.with(v, Val::Tm(xt));
                             wraps.push(Wrap::Let(x, bound, ty));
                         }
-                        f if self.spine_copyable(&f) => cx = cx.with(*v, f),
+                        f if self.spine_copyable(&f) => cx = cx.with(v, f),
                         f => {
                             let k = Then::Bind {
-                                var: *v,
-                                body: *b,
+                                var: v,
+                                body: b,
                                 cx: cx.clone(),
                                 ty,
                             };
                             break self.then(f, k)?;
                         }
                     }
-                    t = *b;
+                    t = b;
                 }
-                _ => break self.norm(t, &cx)?,
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::Case(..)
+                | Form::Whole => break self.norm(t, &cx)?,
             }
         };
         wraps
@@ -1332,28 +1273,34 @@ impl<'a> Normaliser<'a> {
 
     /// Normalise `for var in s do body` for an already normalised source `s`.
     fn for_over(&mut self, var: Var, s: Tm, body: Tm, cx: &Cx, ty: &Ty) -> Result<Tm, Cause> {
-        match self.out.kind(s).clone() {
-            Kind::EmptySet => Ok(self.b().empty_set(ty.clone())),
-            Kind::Singleton(e) if self.copyable(e) => {
+        let kind = self.out.kind(s).clone();
+        match kind.form() {
+            Form::Empty => Ok(self.b().empty_set(ty.clone())),
+            Form::One(e) if self.copyable(e) => {
                 let cx = cx.with(var, Val::Tm(e));
                 self.tm(body, &cx)
             }
-            Kind::Union(a, b) => {
+            Form::Union(a, b) => {
                 let a = self.for_over(var, a, body, cx, ty)?;
                 let b = self.for_over(var, b, body, cx, ty)?;
                 Ok(self.b().union(a, b, ty.clone()))
             }
-            Kind::For(y, a, b) => {
+            Form::For(y, a, b) => {
                 let inner = self.for_over(var, b, body, cx, ty)?;
                 let t = self.b().for_(y, a, inner, ty.clone());
                 Ok(self.bound_afresh(t))
             }
-            Kind::If(c, a, b) => {
+            Form::If(c, a, b) => {
                 let a = self.for_over(var, a, body, cx, ty)?;
                 let b = self.for_over(var, b, body, cx, ty)?;
                 Ok(self.b().if_(c, a, b, ty.clone()))
             }
-            _ => {
+            Form::One(_)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {
                 let (x, b) = self.under(var, body, cx)?;
                 Ok(self.b().for_(x, s, b, ty.clone()))
             }

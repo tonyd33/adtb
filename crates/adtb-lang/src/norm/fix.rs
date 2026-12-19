@@ -57,7 +57,7 @@ impl Strata<'_> {
         let why = match (reason(terms, kind), pos) {
             (Some(why), _) | (None, Pos::Not(why)) => why,
             (None, Pos::Positive | Pos::Condition) => {
-                if matches!(kind, Kind::Exists(_)) {
+                if kind.is_exists() {
                     "an `exists` that is not a positive condition"
                 } else if kind.is_branch() {
                     "a condition that is not positive"

@@ -1,4 +1,4 @@
-use crate::kernel::{Build, Kind, Prim, Terms, Tm};
+use crate::kernel::{Build, Prim, Terms, Tm};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -67,10 +67,8 @@ pub(super) fn relaid(
 ) -> Tm {
     let mut parts = Vec::with_capacity(fields.len());
     for (f, n, _) in fields {
-        let given = match out.kind(x) {
-            Kind::Record(vs) => vs.iter().find(|(m, _)| m == f).map(|&(_, v)| v),
-            _ => None,
-        };
+        let given = (out.kind(x).as_record())
+            .and_then(|vs| vs.iter().find(|(m, _)| m == f).map(|&(_, v)| v));
         let v = given.unwrap_or_else(|| Build::new(schema, out).field(x, f.clone()));
         parts.push((n.clone(), v));
     }

@@ -1,4 +1,4 @@
-use crate::kernel::{Kind, Terms, Tm};
+use crate::kernel::{Form, Kind, Terms, Tm};
 use crate::limit::{self, Limit, Pass};
 
 use super::{Cause, Error, Root};
@@ -78,15 +78,14 @@ impl Written {
 /// Returns the height of a term given each child's `height`. A block's body stands at the block's
 /// height, so every walk of a block must take its statements in a loop.
 fn stack_height(kind: &Kind, height: impl Fn(Tm) -> u32) -> u32 {
-    match kind {
-        Kind::Block(write, body) => (height(*write) + 1).max(height(*body)),
-        _ => kind
-            .children()
-            .iter()
-            .map(|c| height(*c) + 1)
-            .max()
-            .unwrap_or(0),
+    if let Form::Block(write, body) = kind.form() {
+        return (height(write) + 1).max(height(body));
     }
+    kind.children()
+        .iter()
+        .map(|c| height(*c) + 1)
+        .max()
+        .unwrap_or(0)
 }
 
 /// What normalising one root has spent.
@@ -114,14 +113,8 @@ impl Budget {
                 .max()
                 .unwrap_or(0);
             let height = stack_height(out.kind(at), |c| self.shapes[c.0 as usize].1);
-            let own = matches!(
-                out.kind(at),
-                Kind::For(..)
-                    | Kind::Agg { .. }
-                    | Kind::Group { .. }
-                    | Kind::Top { .. }
-                    | Kind::Fix(..)
-            );
+            let k = out.kind(at);
+            let own = k.is_for() || k.is_reduction() || k.is_fix();
             let nested = inner + u32::from(own);
             if nested > MAX_LOOPS || height > MAX_HEIGHT {
                 return Err(Cause::TooLarge(None));

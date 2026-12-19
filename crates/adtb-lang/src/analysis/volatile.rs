@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::capability::Reach;
 use crate::elab::Judge;
-use crate::kernel::{Kind, Search, Terms, Tm, Var};
+use crate::kernel::{Form, Search, Terms, Tm, Var};
 use crate::schema::Schema;
 
 fn mentions(terms: &Terms, t: Tm, vars: &BTreeSet<Var>) -> bool {
@@ -42,24 +42,24 @@ fn visit(
             Search::Into(Vec::new())
         };
     }
-    match kind {
-        Kind::Let(x, e, body) | Kind::For(x, e, body) => {
-            if dirty(*e, tainted) {
-                if terms.writes(*body) && kind.is_for() {
+    match kind.form() {
+        Form::Let(x, e, body) | Form::For(x, e, body) => {
+            if dirty(e, tainted) {
+                if terms.writes(body) && kind.is_for() {
                     return Search::Found;
                 }
-                tainted.insert(*x);
+                tainted.insert(x);
             }
-            Search::Into(vec![*e, *body])
+            Search::Into(vec![e, body])
         }
-        Kind::If(c, a, b) => {
-            if dirty(*c, tainted) && (terms.writes(*a) || terms.writes(*b)) {
+        Form::If(c, a, b) => {
+            if dirty(c, tainted) && (terms.writes(a) || terms.writes(b)) {
                 return Search::Found;
             }
-            Search::Into(vec![*a, *b])
+            Search::Into(vec![a, b])
         }
-        Kind::Case { scrutinee, arms } => {
-            if dirty(*scrutinee, tainted) {
+        Form::Case(scrutinee, arms) => {
+            if dirty(scrutinee, tainted) {
                 if arms.iter().any(|(_, _, b)| terms.writes(*b)) {
                     return Search::Found;
                 }
@@ -67,6 +67,11 @@ fn visit(
             }
             Search::Into(arms.iter().map(|(_, _, b)| *b).collect())
         }
-        _ => Search::Into(terms.children(t)),
+        Form::Empty
+        | Form::One(_)
+        | Form::Union(..)
+        | Form::LetBang(..)
+        | Form::Block(..)
+        | Form::Whole => Search::Into(terms.children(t)),
     }
 }

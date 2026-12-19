@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::ids::CatRelId;
 use std::sync::Arc;
 
-use crate::kernel::{Agg, Apart, Build, Conflict, Kind, Prim, StatedVersion, Terms, Tm, Var};
+use crate::kernel::{Agg, Apart, Build, Conflict, Form, Kind, Prim, StatedVersion, Terms, Tm, Var};
 use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
 
@@ -1335,8 +1335,8 @@ impl<'p, 'a> Walk<'p, 'a> {
         self.same_key(rel)?;
         let to = self.relation(rel)?;
         let rows2 = self.tm(out, rows, None)?;
-        let f2 = match self.src.kind(f).clone() {
-            Kind::Lam(x, body) => {
+        let f2 = match self.src.lambda(f) {
+            Some((x, body)) => {
                 self.written(rel, self.src.ty(body), kept.as_deref())?;
                 if let Some(row) = forms::probed_rows(self.src, &self.probed, rows) {
                     let ty = out.var_info(self.vars[&row]).ty.clone();
@@ -1360,7 +1360,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 );
                 self.b(out).lam(x2, body2, fty)
             }
-            _ => self.tm(out, f, None)?,
+            None => self.tm(out, f, None)?,
         };
         Ok(self.b(out).replace(to, rows2, f2))
     }
@@ -1399,13 +1399,18 @@ fn children_ty(schema: &Schema, out: &Terms, kind: &Kind, mapped: &Ty) -> Option
             None
         }
     };
-    match kind {
-        Kind::Singleton(e) => Some(match mapped {
-            Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(out.ty(*e).clone())),
-            _ => Ty::Set(Box::new(out.ty(*e).clone())),
+    match kind.form() {
+        Form::One(e) => Some(match mapped {
+            Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(out.ty(e).clone())),
+            _ => Ty::Set(Box::new(out.ty(e).clone())),
         }),
-        Kind::If(_, a, b) | Kind::Union(a, b) => join(*a, *b),
-        Kind::Let(_, _, b) => Some(out.ty(*b).clone()),
-        _ => None,
+        Form::If(_, a, b) | Form::Union(a, b) => join(a, b),
+        Form::Let(_, _, b) => Some(out.ty(b).clone()),
+        Form::Empty
+        | Form::For(..)
+        | Form::Case(..)
+        | Form::LetBang(..)
+        | Form::Block(..)
+        | Form::Whole => None,
     }
 }

@@ -304,7 +304,7 @@ impl<'t> Flows<'t> {
                 | Kind::Block(..)
                 | Kind::Transact(..) => {}
             }
-            let inside = at || matches!(terms.kind(t), Kind::At { .. });
+            let inside = at || terms.kind(t).is_at();
             stack.extend(terms.children(t).into_iter().map(|c| (c, inside)));
         }
     }

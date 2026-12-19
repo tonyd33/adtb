@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::kernel::{Agg, Kind, Search, Terms, Tm, Var};
+use crate::kernel::{Agg, Form, Kind, Search, Terms, Tm, Var};
 
 /// Returns an error when the `sum` or `avg` at `t` ranges over a comprehension whose `select` may merge equal values of distinct bindings.
 pub fn ranges_over_bindings(terms: &Terms, t: Tm) -> Result<(), String> {
@@ -84,23 +84,19 @@ impl Keyed<'_> {
     }
 
     fn select(&mut self, t: Tm, bindings: bool) -> bool {
-        match self.terms.kind(t) {
-            Kind::For(y, s, b) => {
-                let keyed = self.distinct(*s);
-                self.chain.push((*y, keyed));
-                let r = self.selects(*b, bindings);
+        match self.terms.kind(t).form() {
+            Form::For(y, s, b) => {
+                let keyed = self.distinct(s);
+                self.chain.push((y, keyed));
+                let r = self.selects(b, bindings);
                 self.chain.pop();
                 r
             }
-            Kind::If(_, a, b) | Kind::Union(a, b) => {
-                self.selects(*a, bindings) && self.selects(*b, bindings)
+            Form::If(_, a, b) | Form::Union(a, b) => {
+                self.selects(a, bindings) && self.selects(b, bindings)
             }
-            Kind::Case { scrutinee, arms } => {
-                let s = self
-                    .terms
-                    .kind(*scrutinee)
-                    .as_var()
-                    .map(|v| self.resolve(v));
+            Form::Case(scrutinee, arms) => {
+                let s = self.terms.kind(scrutinee).as_var().map(|v| self.resolve(v));
                 arms.iter().all(|(_, v, e)| {
                     if let Some(s) = s {
                         self.alias.insert(*v, s);
@@ -108,23 +104,24 @@ impl Keyed<'_> {
                     self.selects(*e, bindings)
                 })
             }
-            Kind::Let(_, _, b) => self.selects(*b, bindings),
-            Kind::EmptySet => true,
-            Kind::Singleton(e) => match self.terms.kind(*e) {
-                Kind::Var(v) => {
-                    let v = self.resolve(*v);
+            Form::Let(_, _, b) => self.selects(b, bindings),
+            Form::Empty => true,
+            Form::One(e) => {
+                let k = self.terms.kind(e);
+                if let Some(v) = k.as_var() {
+                    let v = self.resolve(v);
                     self.chain.iter().any(|(x, keyed)| *x == v && *keyed)
-                }
-                Kind::Record(fs) if bindings => {
+                } else if let Some(fs) = k.as_record().filter(|_| bindings) {
                     let vars: Vec<Var> = fs
                         .iter()
                         .filter_map(|(_, f)| self.terms.kind(*f).as_var().map(|v| self.resolve(v)))
                         .collect();
                     !self.chain.is_empty() && self.chain.iter().all(|(x, _)| vars.contains(x))
+                } else {
+                    false
                 }
-                _ => false,
-            },
-            _ => false,
+            }
+            Form::LetBang(..) | Form::Block(..) | Form::Whole => false,
         }
     }
 

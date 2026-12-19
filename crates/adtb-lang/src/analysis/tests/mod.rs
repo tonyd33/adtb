@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::check::{Checker, check_adhoc, check_schema};
-use crate::kernel::{Agg, Var};
+use crate::kernel::{Agg, Kind, Var};
 use crate::norm::{self, NormalAdhoc};
 use crate::parse::{Options, parse_adhoc, parse_schema, parse_type};
 use crate::resolve::Visible;
@@ -102,7 +102,7 @@ fn fix_bounded(params: &[(&str, &str)], text: &str) -> bool {
     let (_, n) = adhoc_normal("", params, text);
     let fix = reachable(n.terms(), n.items()[0])
         .into_iter()
-        .find(|t| matches!(n.terms().kind(*t), Kind::Fix(..)))
+        .find(|t| n.terms().kind(*t).is_fix())
         .expect("a fix");
     bounded(n.terms(), fix)
 }
@@ -278,7 +278,10 @@ fn pure (t: Text) -> Text = host "pure" version "1" deterministic"#;
     let call = |name: &str| {
         reachable(n.terms(), n.items()[0])
             .into_iter()
-            .find(|t| matches!(n.terms().kind(*t), Kind::Call { func, .. } if s.function(*func).name == name))
+            .find(|t| {
+                (n.terms().kind(*t).as_call())
+                    .is_some_and(|(func, _)| s.function(func).name == name)
+            })
             .expect("a call")
     };
     assert!(tot.draws(n.terms(), call("stamp")));
