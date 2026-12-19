@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::kernel::{Conflict, Kind, Tm, Var};
+use adtb_lang::kernel::{Conflict, Kind, Tm, Var, Write};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::ctors;
@@ -35,11 +35,9 @@ impl<R: Runtime> Stmt<'_, R> {
         env: &Env,
         out: &mut Effects,
     ) -> Result<Held<Val>, Error> {
-        let rows = match self.terms().kind(insert) {
-            Kind::Insert(_, rows) | Kind::Upsert { rows, .. } => *rows,
-            k => {
-                return Err(Broken::RejectsWraps(TermKind(k.clone())).into());
-            }
+        let k = self.terms().kind(insert);
+        let Some(Write::Insert { rows, .. }) = k.write() else {
+            return Err(Broken::RejectsWraps(TermKind(k.clone())).into());
         };
         let mut rejected: Held<Vec<Rejected>> = self.rows_in().held();
         let rows = self.records(rows, env, Some(&mut rejected))?;

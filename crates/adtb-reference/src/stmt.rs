@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_file::Record;
-use adtb_lang::kernel::{Conflict, Kind, PathStep, Prim, Terms, Tm, Var};
+use adtb_lang::kernel::{Conflict, Kind, PathStep, Prim, Terms, Tm, Var, Write};
 use adtb_lang::schema::Generator;
 use adtb_lang::types::{RelId, Ty};
 
@@ -401,13 +401,11 @@ impl Run<'_, '_> {
                 self.upsert(h, t, rows, env, out)
             }
             Kind::Rejects { into, insert } => {
-                let rows = match terms.kind(*insert) {
-                    Kind::Insert(_, rows) | Kind::Upsert { rows, .. } => *rows,
-                    k => {
-                        return internal(format!(
-                            "`rejects into` wraps an insert or upsert, not {k:?}"
-                        ));
-                    }
+                let k = terms.kind(*insert);
+                let Some(Write::Insert { rows, .. }) = k.write() else {
+                    return internal(format!(
+                        "`rejects into` wraps an insert or upsert, not {k:?}"
+                    ));
                 };
                 let mut rejected = Vec::new();
                 let rows = self.records(h, rows, env, Some(&mut rejected))?;
