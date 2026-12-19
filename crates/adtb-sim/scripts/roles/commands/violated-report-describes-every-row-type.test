@@ -1,0 +1,38 @@
+# A call refused as `Violated` carries the report of the violated constraint's query whatever the
+# type of its rows: a key `uuidv7` generates is described by the byte 0x12 and encoded as its
+# sixteen bytes with no length prefix, `()` is described as the record with an empty name and no
+# fields and takes no bytes, and an anonymous sum is described with an empty name, each
+# constructor tagged by its place counting from 1. Each expected report is written by hand from
+# the wire value encoding and the ResultType descriptors, the key's constructor id read from
+# `catalog::constructors`.
+seed 5
+migrate
+  module w
+  add module w
+  add type Token = { id: Key tokens, name: Text }
+  add relation tokens : Token key id generate uuidv7
+  define fn kind (n: Text) -> (A {} | B { n: Text }) = match n | "z" -> A {} | _ -> B { n: n }
+  add constraint no_x = from t in tokens where t.name == "x" select t.id
+  add constraint no_y = from t in tokens where t.name == "y" select ()
+  add constraint no_z = from t in tokens where t.name == "z" or t.name == "v" select kind(t.name)
+
+as owner failed Violated { constraint: "w::no_x", report: 1 rows, redacted: 0 }
+  insert w::tokens { id: w::tokens.key(uuid("01900000-0000-7000-8000-0000000000ab")), name: "x" }
+
+as owner failed Violated { constraint: "w::no_y", report: 1 rows, redacted: 0 }
+  insert w::tokens { name: "y" }
+
+as owner failed Violated { constraint: "w::no_z", report: 2 rows, redacted: 0 }
+  insert w::tokens from [w::Token { id: w::tokens.key(uuid("01900000-0000-7000-8000-000000000001")), name: "z" }, w::Token { id: w::tokens.key(uuid("01900000-0000-7000-8000-000000000002")), name: "v" }]
+
+query
+  from c in catalog::constructors where c.name == "Token" select c.id
+----
+constructors.key(1025)
+
+query
+  from a in catalog::audit.Call where a.role == "owner" select a.outcome
+----
+Failed { error: Rejected { reason: Violated { constraint: "w::no_x", report: Report(0x2309773a3a746f6b656e730181081201019000000000700080000000000000ab), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_y", report: Report(0x20000001), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_z", report: Report(0x2100020101410002014201016e080201020176), redacted: 0 } } }
