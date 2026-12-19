@@ -559,17 +559,19 @@ b.rs:9: rise
 }
 
 #[test]
-fn every_write_lend_form_is_a_site_and_a_read_lend_a_private_method_or_a_checked_setter_is_not() {
+fn every_write_lend_form_is_a_site_and_a_read_lend_or_a_private_or_checked_one_is_not() {
     let lends = rule("lends.tql", &[("write_lends", Kind::Zero)]);
     let files = fixture_paths(&["lends.rs.txt"]);
     let output = query(repository(), "lends.tql", &files, 1).expect("tql exits 0");
     let mut tally = Tally::default();
     apply(&lends, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let file = "xtask/src/lint/fixtures/lends.rs.txt";
-    let mut expected: Vec<String> = [3, 4, 5, 6, 7, 8, 21, 24, 25, 26, 27, 30]
-        .iter()
-        .map(|line| format!("{file}:{line}: write_lends"))
-        .collect();
+    let mut expected: Vec<String> = [
+        3, 4, 5, 6, 7, 8, 21, 24, 25, 26, 27, 30, 34, 35, 37, 38, 39, 44,
+    ]
+    .iter()
+    .map(|line| format!("{file}:{line}: write_lends"))
+    .collect();
     expected.sort();
     assert_eq!(sorted_lines(&tally.findings), expected);
 }

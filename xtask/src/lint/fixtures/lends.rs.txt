@@ -30,3 +30,15 @@ impl S {
     pub fn based(mut self, b: u32) -> Self { self.b = Some(join(self.a, b)); self }
     pub fn mixed(&mut self, a: u32) { self.a = join(a, 2); }
 }
+impl S {
+    pub fn some(a: u32, b: Option<u32>) -> Option<Self> { Some(Self { a, b }) }
+    pub fn then(a: u32, b: Option<u32>) -> Option<S> { true.then_some(S { a, b }) }
+    pub fn checked_some(a: u32, b: Option<u32>) -> Option<S> { (a > 0).then_some(S { a, b }) }
+    pub fn ok(a: u32, b: Option<u32>) -> Result<Self, ()> { Ok(Self { a, b }) }
+    pub fn lazy(a: u32, b: Option<u32>) -> Option<Self> { true.then(|| Self { a, b }) }
+    pub fn boxed(a: u32, b: Option<u32>) -> Box<Self> { Box::new(Self { a, b }) }
+    pub fn tried(a: u32, b: Option<u32>) -> Option<Self> { if a > 0 { Some(Self { a, b }) } else { None } }
+    pub fn refused(a: u32, b: Option<u32>) -> Result<Self, ()> { if a == 0 { return Err(()); } Ok(Self { a, b }) }
+    pub fn wrapped_converted(a: u16, b: Option<u32>) -> Option<Self> { Some(Self { a: a.into(), b }) }
+}
+impl T { pub fn some(n: u32) -> Option<Self> { Some(Self(n)) } }

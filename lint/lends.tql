@@ -1,15 +1,18 @@
 -- write_lends: a lend of write access to a type's fields past its module. A visible method that
 -- takes `&mut self` and returns a `&mut` other than `&mut Self`; a visible setter, a method whose
 -- body only assigns fields of `self`, one of them a parameter or a parameter wrapped in calls that
--- are not calls on `self`, each of whose other arguments is a parameter or reads a field of
--- `self`, then returns `self` or nothing; an impl of `DerefMut`, `AsMut`, `BorrowMut` or
--- `IndexMut`; and a visible constructor whose body only builds `Self`, or the type its impl names,
--- from each of its parameters as one field. Not seen: a lend or setter a macro generates, a setter
--- of a trait impl, a setter through a lock on `&self`, a setter assigning an element of a list
--- field, a setter that computes or checks before it assigns, a setter passing a parameter to a
--- call beside a constant or a local, a constructor returning `Ok(S {..})`, a free function
--- building the struct, a constructor of a generic type that names it with its parameters, and a
--- constructor that converts an argument, a cast included.
+-- are not calls on `self`, each of whose other arguments is a parameter or reads a field of `self`,
+-- then returns `self` or nothing; an impl of `DerefMut`, `AsMut`, `BorrowMut` or `IndexMut`; and a
+-- visible constructor whose body only builds `Self`, or the type its impl names, from each of its
+-- parameters as one field, bare or wrapped in calls of a path, methods on the literal `true` and
+-- closures, such as `Some(S {..})`, `Ok(S {..})`, `Box::new(S {..})` or `true.then(|| S {..})`. A
+-- method on any other receiver, such as `(a > 0).then_some(S {..})`, is taken to check and is not
+-- seen, a constant condition such as `(1 > 0)` included; a function called on the built value
+-- counts, whatever it checks. Not seen: a lend or setter a macro generates, a setter of a trait
+-- impl, a setter through a lock on `&self`, a setter assigning an element of a list field, a setter
+-- that computes or checks before it assigns, a setter passing a parameter to a call beside a
+-- constant or a local, a free function building the struct, a constructor of a generic type that
+-- names it with its parameters, and a constructor that converts an argument, a cast included.
 
 import Data.List (Sized(..));
 
@@ -80,6 +83,25 @@ setters = do {
   return f;
 };
 
+-- Returns whether `e` builds `owner` from each of `names` as one field.
+whole owner names e = has (#name `or_else` #function | keep (\n -> (text n == "Self") `or` (text n == owner))) e
+  `and` (let { args = run (#body `or_else` #arguments | named_children) e; } in
+    (length args == length names) `and` from_params args names);
+
+-- Returns whether `e` is such a build, or wraps one as an argument of a call that checks nothing or
+-- as a closure's body.
+builds owner names e = whole owner names e
+  `or` ((is_kind :call_expression e) `and` unchecked e `and` any_builds owner names (run (#arguments | named_children) e))
+  `or` ((is_kind :closure_expression e) `and` any_builds owner names (run #body e));
+
+-- Returns whether call `c` checks nothing: it calls a path, or a method on the literal `true`.
+unchecked c = has (#function | keep (\f -> not (is_kind :field_expression f) `or` has (#value | keep (\v -> text v == "true")) f)) c;
+
+any_builds owner names es = case es of {
+  [] -> False;
+  e : rest -> builds owner names e `or` any_builds owner names rest;
+};
+
 whole_constructors = do {
   f <- descendants_of_kind :function_item;
   guard $ visible f;
@@ -89,11 +111,7 @@ whole_constructors = do {
   e <- pure b | named_children;
   guard $ length (run named_children b) == 1;
   owner <- pure f | parent | parent | of_kind :impl_item | #type;
-  n <- pure e | (#name `or_else` #function);
-  guard $ (text n == "Self") `or` (text n == text owner);
-  args <- pure e | (#body `or_else` #arguments) | collect named_children;
-  guard $ length args == length ps;
-  guard $ from_params args (texts ps);
+  guard $ builds (text owner) (texts ps) e;
   return f;
 };
 
