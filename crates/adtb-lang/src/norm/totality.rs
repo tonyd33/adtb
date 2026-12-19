@@ -106,7 +106,7 @@ impl<'s> Totality<'s> {
                 let reached = kind
                     .children()
                     .into_iter()
-                    .filter(|c| !matches!(terms.kind(*c), Kind::Unreachable));
+                    .filter(|c| !terms.kind(*c).is_unreachable());
                 self.within(terms, reached)
             }
             _ => self

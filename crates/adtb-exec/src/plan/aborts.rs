@@ -1,5 +1,5 @@
 use adtb_lang::analysis::{Totality, literal_count};
-use adtb_lang::kernel::{Agg, Kind, Terms, Tm};
+use adtb_lang::kernel::{Agg, Terms, Tm};
 use adtb_lang::types::{Base, Ty};
 
 use super::{Build, Chain, End, Eval, Pipeline, Query, Sink, Spine, Step};
@@ -239,7 +239,7 @@ impl<'a, 's> Aborts<'a, 's> {
     }
 
     fn unreachable(&self, t: Tm) -> bool {
-        matches!(self.terms.kind(t), Kind::Unreachable)
+        self.terms.kind(t).is_unreachable()
     }
 
     /// Returns whether `e` is the plan of an arm that is `Unreachable`.

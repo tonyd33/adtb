@@ -516,7 +516,7 @@ fn a_field_of_a_sum_that_gained_a_constructor_keeps_its_declared_type_and_matche
     let arms = nodes(&q, |k| match k {
         Kind::Case { arms, .. } => Some(
             arms.iter()
-                .map(|(c, _, b)| (*c, matches!(&q.terms().kind(*b), Kind::Unreachable)))
+                .map(|(c, _, b)| (*c, q.terms().kind(*b).is_unreachable()))
                 .collect::<Vec<_>>(),
         ),
         _ => None,
@@ -572,7 +572,7 @@ fn an_arm_over_a_conflicting_row_binds_its_constructor_only() {
             _ => None,
         })
         .flatten()
-        .filter(|(_, _, b)| !matches!(q.terms().kind(*b), Kind::Unreachable))
+        .filter(|(_, _, b)| !q.terms().kind(*b).is_unreachable())
         .map(|(_, y, _)| q.terms().var_info(y).ty.clone())
         .collect();
     let plain = Ty::Data {

@@ -950,7 +950,7 @@ impl<'a> Compiler<'a> {
             Kind::Case { scrutinee, arms }
                 if let [(ctor, v, body)] = arms
                     .iter()
-                    .filter(|(_, _, a)| !matches!(self.terms.kind(*a), Kind::Unreachable))
+                    .filter(|(_, _, a)| !self.terms.kind(*a).is_unreachable())
                     .collect::<Vec<_>>()[..] =>
             {
                 let src = self.expr(e, ins, *scrutinee)?;

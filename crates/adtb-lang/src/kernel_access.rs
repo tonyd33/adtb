@@ -12,4 +12,8 @@ impl Kind {
     pub fn is_empty_set(&self) -> bool {
         matches!(self, Kind::EmptySet)
     }
+
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, Kind::Unreachable)
+    }
 }

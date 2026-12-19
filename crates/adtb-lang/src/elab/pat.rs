@@ -1365,7 +1365,7 @@ impl Checker<'_> {
     /// Match `y` against `p`, continuing with `k`, under the binders of `p`, on a match and with `f` otherwise.
     fn compile(&mut self, y: Tm, y_ty: &Ty, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
         let Cont { k, f } = cont;
-        let settled = matches!(self.terms.kind(f), Kind::Unreachable);
+        let settled = self.terms.kind(f).is_unreachable();
         match p {
             Pat::Wild { binder: None, .. } => k,
             Pat::Wild {
