@@ -584,6 +584,7 @@ The result type maps to Arrow as follows.
 | Result type | Arrow type |
 | --- | --- |
 | A record result | One column per field, in declared order |
+| A `()` result | One column `value` of Arrow type `Null` |
 | A sum result of two or more constructors | One column `row` of a dense union |
 | Any other result element (a base type, a newtype, a key, an `Option`, a `Set`) | One column `value` of the element's Arrow type |
 | A field of a base type | The Arrow type of the same width: `Int8` to `Int64`, `Float32`, `Float64`, `Decimal128(38, s)`, `Utf8`, `Binary`, `Timestamp(us, UTC)` for `Instant`, `Date32`, `Time64(us)`, `Timestamp(us)` for `DateTime`, `Duration(us)` |
@@ -592,14 +593,21 @@ The result type maps to Arrow as follows.
 | A field of type `Key r.S` | `Int64` for a `sequence` key, `FixedSizeBinary(16)` for a `uuidv7` key, otherwise the Arrow type of the key's fields as a record |
 | A field of a record type | `Struct` |
 | A field of type `Bool` | `Boolean` |
-| A field of any other sum all of whose constructors are nullary | `UInt32` holding the tag (§4.3), with metadata `adt.enum` listing `tag=name` pairs |
+| A field of any other sum all of whose constructors are nullary | `UInt32` holding the tag (§4.3), with metadata `adt.enum` listing `tag=name` pairs separated by `,` |
 | A field of a sum of two or more constructors, some with fields | Dense union, one child per constructor: a `Struct` for a constructor with fields, `Null` for a nullary one |
-| A field of type `Option T`, `T` neither a sum nor an `Option` | The Arrow type of `T`, nullable; `None` is null |
-| A field of type `Option T`, `T` a sum or an `Option` | Dense union of a `Null` child for `None` and the children of `T`'s mapping for `Some` |
+| A field of type `Option T`, `T` neither an `Option` nor a sum of two or more constructors some with fields | The Arrow type of `T`, nullable; `None` is null. `Option Bool` is a nullable `Boolean` and the `Option` of a sum all of whose constructors are nullary a nullable `UInt32` |
+| A field of type `Option T`, `T` a sum of two or more constructors some with fields | Dense union of a `Null` child for `None` and the children of `T`'s mapping for `Some` |
+| A field of type `Option T`, `T` an `Option` | The mapping of `T` as any other sum of two or more constructors some with fields, nullable; `None` of the outer `Option` is null |
 | A field of type `Set T` | `List` of the Arrow type of `T` |
 
 `ZonedDateTime` and `Period` map to a `Struct` of their components in
 the order of §4.2.
+
+Only the outermost `Option` of a field is nullability: an `Option`
+inside it maps as any other sum, a dense union of a `Null` child for
+`None` and a `Struct` child for `Some`. Each child of a union is named
+by its constructor's name, and each child of a `Struct` of a record or
+constructor by its field's name.
 
 Arrow union type ids are 8-bit and local to the stream. Each union
 child field carries the metadata key `adt.ctor` whose value is the
