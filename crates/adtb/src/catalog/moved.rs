@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::evolve::{Merged, RowFn, RowMap};
-use adtb_lang::kernel::{Kind, Terms, Tm, Var};
+use adtb_lang::kernel::{Form, Terms, Tm, Var};
 use adtb_lang::norm::NormalQuery;
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::key_names;
@@ -261,21 +261,27 @@ fn sole_product(query: &NormalQuery, c: u32) -> Option<u32> {
 /// Add to `out` the constructor each end of `t` gives for a row `row` of constructor `c`;
 /// returns whether every end gives one.
 fn ends(terms: &Terms, t: Tm, row: Var, c: u32, out: &mut BTreeSet<u32>) -> bool {
-    match terms.kind(t) {
-        Kind::Unreachable => true,
-        Kind::Let(_, _, w) => ends(terms, *w, row, c, out),
-        Kind::If(_, x, y) => ends(terms, *x, row, c, out) && ends(terms, *y, row, c, out),
-        Kind::Case { scrutinee, arms } => {
-            let on_row = terms.kind(*scrutinee).as_var() == Some(row);
+    let kind = terms.kind(t);
+    if let Some((ctor, _)) = kind.as_ctor() {
+        out.insert(ctor);
+        return true;
+    }
+    match kind.form() {
+        Form::Let(_, _, w) => ends(terms, w, row, c, out),
+        Form::If(_, x, y) => ends(terms, x, row, c, out) && ends(terms, y, row, c, out),
+        Form::Case(scrutinee, arms) => {
+            let on_row = terms.kind(scrutinee).as_var() == Some(row);
             arms.iter()
                 .filter(|(k, _, _)| !on_row || *k == c)
                 .all(|(_, _, b)| ends(terms, *b, row, c, out))
         }
-        Kind::Ctor { ctor, .. } => {
-            out.insert(*ctor);
-            true
-        }
-        _ => false,
+        Form::Empty
+        | Form::One(_)
+        | Form::Union(..)
+        | Form::For(..)
+        | Form::LetBang(..)
+        | Form::Block(..)
+        | Form::Whole => kind.is_unreachable(),
     }
 }
 

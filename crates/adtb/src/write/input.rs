@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use adtb_file::{Disk, Files, Record, Refused};
 use adtb_lang::evolve::Source;
-use adtb_lang::kernel::{Build, FileFormat, Kind, Prim, StatedVersion, Terms, Tm, Var};
+use adtb_lang::kernel::{Build, FileFormat, Prim, StatedVersion, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -59,27 +59,28 @@ pub(super) fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input
         if !seen.insert(t) {
             continue;
         }
-        let input = match terms.kind(t) {
-            Kind::Rel(r, s) if is_temp(schema, *r) => Some(Input::Temp {
-                rel: *r,
-                ctors: s.clone(),
-            }),
-            Kind::Rel(r, s) if schema.relation(*r).volatile => Some(Input::Volatile {
-                rel: *r,
-                ctors: s.clone(),
-            }),
-            Kind::Prim(Prim::ReadFile { format, pins }, args) => {
-                let Ty::Set(row) = terms.ty(t) else {
-                    panic!("a file scan is a set, by the typing of `ReadFile`")
-                };
-                Some(Input::File {
-                    format: *format,
-                    path: args[0],
-                    row: row.as_ref().clone(),
-                    pins: pins.as_ref().map(StatedVersion::number),
-                })
+        let kind = terms.kind(t);
+        let input = if let Some((rel, s)) = kind.as_rel() {
+            let ctors = s.clone();
+            if is_temp(schema, rel) {
+                Some(Input::Temp { rel, ctors })
+            } else if schema.relation(rel).volatile {
+                Some(Input::Volatile { rel, ctors })
+            } else {
+                None
             }
-            _ => None,
+        } else if let Some((Prim::ReadFile { format, pins }, args)) = kind.as_prim() {
+            let Ty::Set(row) = terms.ty(t) else {
+                panic!("a file scan is a set, by the typing of `ReadFile`")
+            };
+            Some(Input::File {
+                format: *format,
+                path: args[0],
+                row: row.as_ref().clone(),
+                pins: pins.as_ref().map(StatedVersion::number),
+            })
+        } else {
+            None
         };
         todo.extend(terms.children(t));
         if let Some(input) = input {

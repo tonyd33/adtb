@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use adtb_lang::kernel::{Kind, Tm, Var};
+use adtb_lang::kernel::{Form, Kind, Tm, Var};
 use adtb_lang::types::Ty;
 
 use super::{
@@ -33,8 +33,8 @@ impl Compiler<'_> {
             let order = binders.len();
             binders.insert(x, Binder { node, order });
         };
-        match self.kind(t) {
-            Kind::For(x, src, body) => {
+        match self.kind(t).form() {
+            Form::For(x, src, body) => {
                 match self.source(src) {
                     Some(Source {
                         rel,
@@ -61,12 +61,12 @@ impl Compiler<'_> {
                 bind(binders, x, BinderTm::For { node: t, src, body });
                 self.top(body, binders, choices, out);
             }
-            Kind::If(c, a, b) => {
+            Form::If(c, a, b) => {
                 self.nested(c, &mut Within::in_top(choices), out);
                 self.top_choice(t, 1, a, binders, choices, out);
                 self.top_choice(t, 2, b, binders, choices, out);
             }
-            Kind::Let(x, e, b) => {
+            Form::Let(x, e, b) => {
                 self.nested(e, &mut Within::in_top(choices), out);
                 bind(
                     binders,
@@ -79,17 +79,19 @@ impl Compiler<'_> {
                 );
                 self.top(b, binders, choices, out);
             }
-            Kind::Union(a, b) => {
+            Form::Union(a, b) => {
                 self.top_choice(t, 0, a, binders, choices, out);
                 self.top_choice(t, 1, b, binders, choices, out);
             }
-            Kind::Case { scrutinee, arms } => {
+            Form::Case(scrutinee, arms) => {
                 self.nested(scrutinee, &mut Within::in_top(choices), out);
                 for (i, (_, _, a)) in arms.iter().enumerate() {
                     self.top_choice(t, i + 1, *a, binders, choices, out);
                 }
             }
-            _ => self.nested(t, &mut Within::in_top(choices), out),
+            Form::Empty | Form::One(_) | Form::LetBang(..) | Form::Block(..) | Form::Whole => {
+                self.nested(t, &mut Within::in_top(choices), out);
+            }
         }
     }
 
@@ -111,15 +113,9 @@ impl Compiler<'_> {
 
     /// Collect the reads inside expression `t`, under what of the expression encloses it.
     fn nested(&mut self, t: Tm, within: &mut Within, out: &mut Vec<Occurrence>) {
-        let here = |row: Row, within: &Within, guards: Vec<Tm>| At::Nested {
-            row,
-            within: Within {
-                guards,
-                ..within.clone()
-            },
-        };
-        match self.kind(t) {
-            Kind::For(y, src, body) => {
+        let kind = self.kind(t);
+        match kind.form() {
+            Form::For(y, src, body) => {
                 let closed = match self.source(src) {
                     Some(Source {
                         rel,
@@ -135,7 +131,7 @@ impl Compiler<'_> {
                             origin,
                             node: src,
                             elem,
-                            at: here(Row::Gen(y), within, own),
+                            at: nested_at(Row::Gen(y), within, own),
                         });
                         Some(src)
                     }
@@ -148,7 +144,7 @@ impl Compiler<'_> {
                 self.nested(body, within, out);
                 within.path.pop();
             }
-            Kind::If(c, a, b) => {
+            Form::If(c, a, b) => {
                 self.nested(c, within, out);
                 if self.terms.kind(b).is_empty_set() || self.is_false(b) {
                     let n = within.guards.len();
@@ -160,7 +156,7 @@ impl Compiler<'_> {
                     self.nested(b, within, out);
                 }
             }
-            Kind::Case { scrutinee, arms } => {
+            Form::Case(scrutinee, arms) => {
                 self.nested(scrutinee, within, out);
                 for (i, (_, _, a)) in arms.iter().enumerate() {
                     within.arms.push((t, i));
@@ -168,43 +164,64 @@ impl Compiler<'_> {
                     within.arms.pop();
                 }
             }
-            Kind::Deref { key, .. } => {
-                if let Ty::Key { rel, ctors } = self.ty(key) {
-                    let rel = self.schema.declared(rel);
-                    let ctors = ctors.committed().cloned();
-                    out.push(Occurrence {
-                        rel,
-                        ctors: self.ctors_or_all(rel, &ctors),
-                        origin: Origin::State,
-                        node: t,
-                        elem: self.ty(t),
-                        at: here(Row::Deref(key), within, within.guards.clone()),
-                    });
-                }
-                self.nested(key, within, out);
-            }
-            Kind::Rel(..) | Kind::Restrict(..) | Kind::Var(_)
-                if let Some(Source {
-                    rel,
-                    ctors,
-                    origin,
-                    elem,
-                }) = self.source(t) =>
-            {
-                out.push(Occurrence {
-                    rel,
-                    ctors,
-                    origin,
-                    node: t,
-                    elem,
-                    at: here(Row::Bare, within, within.guards.clone()),
-                });
-            }
-            _ => {
-                for c in self.terms.children(t) {
-                    self.nested(c, within, out);
-                }
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {
+                self.nested_whole(t, &kind, within, out);
             }
         }
+    }
+
+    /// Collect the reads of `t`, of kind `kind` and of none of the forms [`Self::nested`]
+    /// follows: a dereference's row, a source's rows, or else those inside its children.
+    fn nested_whole(&mut self, t: Tm, kind: &Kind, within: &mut Within, out: &mut Vec<Occurrence>) {
+        if let Some(key) = kind.deref_key() {
+            if let Ty::Key { rel, ctors } = self.ty(key) {
+                let rel = self.schema.declared(rel);
+                let ctors = ctors.committed().cloned();
+                out.push(Occurrence {
+                    rel,
+                    ctors: self.ctors_or_all(rel, &ctors),
+                    origin: Origin::State,
+                    node: t,
+                    elem: self.ty(t),
+                    at: nested_at(Row::Deref(key), within, within.guards.clone()),
+                });
+            }
+            self.nested(key, within, out);
+        } else if let Some(Source {
+            rel,
+            ctors,
+            origin,
+            elem,
+        }) = self.source(t)
+        {
+            out.push(Occurrence {
+                rel,
+                ctors,
+                origin,
+                node: t,
+                elem,
+                at: nested_at(Row::Bare, within, within.guards.clone()),
+            });
+        } else {
+            for c in self.terms.children(t) {
+                self.nested(c, within, out);
+            }
+        }
+    }
+}
+
+fn nested_at(row: Row, within: &Within, guards: Vec<Tm>) -> At {
+    At::Nested {
+        row,
+        within: Within {
+            guards,
+            ..within.clone()
+        },
     }
 }

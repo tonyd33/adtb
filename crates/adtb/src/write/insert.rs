@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::kernel::{Conflict, Kind, Tm, Var, Write};
+use adtb_lang::kernel::{Conflict, Form, Kind, Tm, Var, Write};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::ctors;
@@ -36,19 +36,18 @@ impl<R: Runtime> Stmt<'_, R> {
         out: &mut Effects,
     ) -> Result<Held<Val>, Error> {
         let k = self.terms().kind(insert);
-        let Some(Write::Insert { rows, .. }) = k.write() else {
+        let Some(Write::Insert { rel, rows }) = k.write() else {
             return Err(Broken::RejectsWraps(TermKind(k.clone())).into());
         };
         let mut rejected: Held<Vec<Rejected>> = self.rows_in().held();
         let rows = self.records(rows, env, Some(&mut rejected))?;
-        let bound = match self.terms().kind(insert) {
-            Kind::Insert(r, _) => {
-                for v in rows.iter() {
-                    out.insert(Eff::Ins(*r, v.clone()))?;
-                }
-                rows.into_value()?
+        let bound = if k.is_upsert() {
+            self.upsert(insert, rows, env, out)?
+        } else {
+            for v in rows.iter() {
+                out.insert(Eff::Ins(rel, v.clone()))?;
             }
-            _ => self.upsert(insert, rows, env, out)?,
+            rows.into_value()?
         };
         if !rejected.is_empty() {
             let load = self.load(into)?;
@@ -71,21 +70,32 @@ impl<R: Runtime> Stmt<'_, R> {
         env: &Env,
         mut rejected: Option<&mut Held<Vec<Rejected>>>,
     ) -> Result<Held<BTreeSet<Val>>, Error> {
-        let source = match self.terms().kind(rows) {
-            Kind::For(x, src, body) => match self.terms().kind(*src) {
-                Kind::Rel(r, _) => Some((*x, *r, *src, *body)),
-                Kind::Var(v) => match self.input(v) {
-                    Some(Input::Temp { rel, .. } | Input::Volatile { rel, .. }) => {
-                        Some((*x, *rel, *src, *body))
-                    }
-                    Some(Input::File { .. }) => {
-                        return self.file_records(*v, (*x, *body), env, rejected);
-                    }
-                    None => None,
-                },
-                _ => None,
-            },
-            _ => None,
+        let source = match self.terms().kind(rows).form() {
+            Form::For(x, src, body) => {
+                let s = self.terms().kind(src);
+                match (s.as_rel(), s.as_var()) {
+                    (Some((r, _)), _) => Some((x, r, src, body)),
+                    (None, Some(v)) => match self.input(&v) {
+                        Some(Input::Temp { rel, .. } | Input::Volatile { rel, .. }) => {
+                            Some((x, *rel, src, body))
+                        }
+                        Some(Input::File { .. }) => {
+                            return self.file_records(v, (x, body), env, rejected);
+                        }
+                        None => None,
+                    },
+                    (None, None) => None,
+                }
+            }
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => None,
         };
         let Some((x, r0, src, body)) = source else {
             return self.set(rows, env);

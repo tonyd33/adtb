@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use adtb_file::Record;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Kind, Terms, Tm, Valid, ValidTerms, Var};
+use adtb_lang::kernel::{Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
@@ -663,26 +663,34 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let (mut t, mut env) = (t, env.clone());
         let mut bound = Vec::new();
         loop {
-            t = match self.terms.kind(t) {
-                Kind::Block(w, k) => {
-                    self.write(*w, &env, out)?;
-                    *k
+            t = match self.terms.kind(t).form() {
+                Form::Block(w, k) => {
+                    self.write(w, &env, out)?;
+                    k
                 }
-                Kind::LetBang(x, w, k) => {
+                Form::LetBang(x, w, k) => {
                     let (since, before) = (self.db.rt.now(), out.len());
-                    let v = self.bind_write(*w, &env, out)?;
-                    self.meter(*w, since, out.len() - before);
-                    env = bind(&env, *x, (*v).clone());
+                    let v = self.bind_write(w, &env, out)?;
+                    self.meter(w, since, out.len() - before);
+                    env = bind(&env, x, (*v).clone());
                     bound.push(v);
-                    *k
+                    k
                 }
-                Kind::Let(x, e, k) => {
-                    let v = self.eval(Arena::Statement, *e, &env)?;
-                    env = bind(&env, *x, (*v).clone());
+                Form::Let(x, e, k) => {
+                    let v = self.eval(Arena::Statement, e, &env)?;
+                    env = bind(&env, x, (*v).clone());
                     bound.push(v);
-                    *k
+                    k
                 }
-                _ => return self.eval(Arena::Statement, t, &env),
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::If(..)
+                | Form::Case(..)
+                | Form::Whole => {
+                    return self.eval(Arena::Statement, t, &env);
+                }
             };
         }
     }
@@ -746,7 +754,44 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 self.write(w, &bind(env, x, (*v).clone()), out)
             }
             Kind::Unreachable => Err(Broken::Unreachable.into()),
-            k => Err(Broken::NotAWrite(TermKind(k)).into()),
+            k @ (Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => Err(Broken::NotAWrite(TermKind(k)).into()),
         }
     }
 
@@ -776,7 +821,53 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 self.upsert(t, rows, env, out)
             }
             Kind::Rejects { into, insert } => self.rejects(into, insert, env, out),
-            k => Err(Broken::NotABoundWrite(TermKind(k)).into()),
+            k @ (Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => Err(Broken::NotABoundWrite(TermKind(k)).into()),
         }
     }
 

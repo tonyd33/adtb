@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::ids::Rule;
-use adtb_lang::kernel::{self, Build, Kind, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{self, Build, Terms, Tm, Valid, Var};
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
@@ -422,20 +422,15 @@ fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) {
         if !seen.insert(t) {
             continue;
         }
-        match terms.kind(t) {
-            Kind::Rel(r, _) => {
-                reads.insert(*r);
-            }
-            Kind::Deref { key, .. } => {
-                if let Ty::Key {
-                    rel: RelRef::Declared(rel),
-                    ..
-                } = terms.ty(*key)
-                {
-                    reads.insert(*rel);
-                }
-            }
-            _ => {}
+        let kind = terms.kind(t);
+        reads.extend(kind.as_rel().map(|(r, _)| r));
+        if let Some(key) = kind.deref_key()
+            && let Ty::Key {
+                rel: RelRef::Declared(rel),
+                ..
+            } = terms.ty(key)
+        {
+            reads.insert(*rel);
         }
         stack.extend(terms.children(t));
     }

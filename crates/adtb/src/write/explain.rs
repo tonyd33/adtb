@@ -1,7 +1,7 @@
 //! The operators of a statement for `explain`: one per write form, over the plan of each query
 //! the statement evaluates.
 
-use adtb_lang::kernel::{Kind, Tm};
+use adtb_lang::kernel::{Form, Kind, Tm};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::Describe;
@@ -68,8 +68,8 @@ impl<R: Runtime> Stmt<'_, R> {
     }
 
     fn block_node(&self, d: &Describe<'_>, t: Tm) -> Result<Node, Error> {
-        match self.terms().kind(t).clone() {
-            Kind::Block(w, mut k) => {
+        match self.terms().kind(t).form() {
+            Form::Block(w, mut k) => {
                 let mut steps = vec![self.write_node(d, w)?];
                 while let Kind::Block(w, next) = self.terms().kind(k).clone() {
                     steps.push(self.write_node(d, w)?);
@@ -78,17 +78,23 @@ impl<R: Runtime> Stmt<'_, R> {
                 steps.push(self.block_node(d, k)?);
                 Ok(self.summed(Node::new("Then", "", steps), 0))
             }
-            Kind::LetBang(_, w, k) => {
+            Form::LetBang(_, w, k) => {
                 let bound = self.write_node(d, w)?;
                 let rest = self.block_node(d, k);
                 Ok(self.summed(Node::new("Let", "", vec![bound, rest?]), 0))
             }
-            Kind::Let(_, e, k) => {
+            Form::Let(_, e, k) => {
                 let bound = self.query_node(d, e)?;
                 let rest = self.block_node(d, k);
                 Ok(self.summed(Node::new("Let", "", vec![bound, rest?]), 1))
             }
-            _ => self.write_node(d, t),
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::Whole => self.write_node(d, t),
         }
     }
 
@@ -172,7 +178,48 @@ impl<R: Runtime> Stmt<'_, R> {
                 let rest = self.write_node(d, w);
                 Node::new("Let", "", vec![bound, rest?])
             }
-            _ => return Ok(None),
+            Kind::If(..)
+            | Kind::Case { .. }
+            | Kind::Let(..)
+            | Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => return Ok(None),
         };
         Ok(Some(n))
     }

@@ -48,7 +48,7 @@ fn holds_fresh(terms: &Terms, t: Tm, memo: &mut HashMap<Tm, bool>) -> bool {
         }
         return h;
     }
-    let h = matches!(terms.kind(t), Kind::Fresh(..))
+    let h = terms.kind(t).is_fresh()
         || terms
             .children(t)
             .into_iter()

@@ -1,6 +1,6 @@
 //! A generator over a sum read through `match` as the union of its arm queries.
 
-use adtb_lang::kernel::{Build, Kind, Tm, Var};
+use adtb_lang::kernel::{Build, Form, Kind, Tm, Var};
 use adtb_lang::types::Ty;
 
 use super::Compiler;
@@ -77,11 +77,7 @@ fn read_by_arms(
     cases: &mut usize,
 ) -> bool {
     let kind = terms.kind(t);
-    let ranged = ranged
-        || matches!(
-            kind,
-            Kind::Agg { .. } | Kind::Group { .. } | Kind::Top { .. } | Kind::Fix(..)
-        );
+    let ranged = ranged || kind.is_reduction() || kind.is_fix();
     if let Kind::Case { scrutinee, arms } = kind
         && terms.kind(*scrutinee).as_var() == Some(x)
     {
@@ -111,13 +107,20 @@ fn arm_of(
 ) -> Tm {
     let mut arm_vars = vec![x];
     collect_arm_vars(terms, body, x, k, &mut arm_vars);
-    terms.substitute(schema, body, |terms, t, new| match terms.kind(t).clone() {
-        Kind::Var(v) if arm_vars.contains(&v) => Some(Build::new(schema, terms).var(xk)),
-        Kind::Case { scrutinee, arms } if terms.kind(scrutinee).as_var() == Some(x) => {
-            let i = arms.iter().position(|(c, _, _)| *c == k)?;
-            Some(new[1 + i])
+    terms.substitute(schema, body, |terms, t, new| {
+        if let Some(v) = terms.kind(t).as_var() {
+            return arm_vars
+                .contains(&v)
+                .then(|| Build::new(schema, terms).var(xk));
         }
-        _ => None,
+        let Form::Case(scrutinee, arms) = terms.kind(t).form() else {
+            return None;
+        };
+        if terms.kind(scrutinee).as_var() != Some(x) {
+            return None;
+        }
+        let i = arms.iter().position(|(c, _, _)| *c == k)?;
+        Some(new[1 + i])
     })
 }
 

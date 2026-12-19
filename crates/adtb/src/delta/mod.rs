@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use adtb_lang::analysis::Totality;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Agg, Build, Kind, Prim, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{Agg, Build, Form, Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::limit::{Pass, Spent};
 use adtb_lang::norm::{NormalProgram, Written};
 use adtb_lang::schema::{Committed, IndexDef, Schema};
@@ -331,29 +331,22 @@ fn scan(
     if !seen.insert(t) {
         return;
     }
-    match terms.kind(t).clone() {
-        Kind::Transition(x, r, s) => {
-            out.push((t, x, r, s));
-            reads.insert(r);
-        }
-        Kind::Rel(r, _) => {
-            reads.insert(r);
-        }
-        Kind::Deref { key, .. } => {
-            if let Ty::Key {
-                rel: RelRef::Declared(rel),
-                ..
-            } = terms.ty(key)
-            {
-                reads.insert(*rel);
-            }
-            scan(terms, key, seen, out, reads);
-        }
-        _ => {
-            for c in terms.children(t) {
-                scan(terms, c, seen, out, reads);
-            }
-        }
+    let kind = terms.kind(t);
+    if let Some((x, r, s)) = kind.as_transition() {
+        out.push((t, x, r, s.clone()));
+        reads.insert(r);
+    }
+    reads.extend(kind.as_rel().map(|(r, _)| r));
+    if let Some(key) = kind.deref_key()
+        && let Ty::Key {
+            rel: RelRef::Declared(rel),
+            ..
+        } = terms.ty(key)
+    {
+        reads.insert(*rel);
+    }
+    for c in kind.children() {
+        scan(terms, c, seen, out, reads);
     }
 }
 
@@ -521,19 +514,28 @@ impl Compiler<'_> {
 
     /// Add the conjuncts of `c` to `out`, a `let` of a copyable value at the root moved onto each.
     fn conjuncts(&mut self, c: Tm, out: &mut Vec<Tm>) {
-        match *self.terms.kind(c) {
-            Kind::If(a, b, f) if self.is_false(f) => {
+        match self.terms.kind(c).form() {
+            Form::If(a, b, f) if self.is_false(f) => {
                 self.conjuncts(a, out);
                 self.conjuncts(b, out);
             }
-            Kind::Let(x, e, b) if self.total.copyable(self.terms, e) => {
+            Form::Let(x, e, b) if self.total.copyable(self.terms, e) => {
                 let from = out.len();
                 self.conjuncts(b, out);
                 for k in &mut out[from..] {
                     *k = self.facts.sink_let(self.schema, self.terms, x, e, *k);
                 }
             }
-            _ => out.push(c),
+            Form::If(..)
+            | Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => out.push(c),
         }
     }
 
@@ -543,37 +545,35 @@ impl Compiler<'_> {
             return None;
         };
         let elem = elem.as_ref().clone();
-        match self.terms.kind(src) {
-            Kind::Rel(r, s) => Some(Source {
-                rel: *r,
-                ctors: self.ctors_or_all(*r, s),
+        let kind = self.terms.kind(src);
+        if let Some((r, s)) = kind.as_rel() {
+            return Some(Source {
+                rel: r,
+                ctors: self.ctors_or_all(r, s),
                 origin: Origin::State,
                 elem,
-            }),
-            Kind::Restrict(inner, s) => {
-                let inner = self.source(*inner)?;
-                Some(Source {
-                    ctors: inner.ctors.into_iter().filter(|c| s.contains(c)).collect(),
-                    elem,
-                    ..inner
-                })
-            }
-            Kind::Var(v) => {
-                let (x, r, s) = self.transitions.get(v)?;
-                let origin = match x {
-                    Transition::Inserted => Origin::Inserted,
-                    Transition::Deleted => Origin::Deleted,
-                    Transition::Prior => Origin::Prior,
-                };
-                Some(Source {
-                    rel: *r,
-                    ctors: self.ctors_or_all(*r, s),
-                    origin,
-                    elem,
-                })
-            }
-            _ => None,
+            });
         }
+        if let Some((inner, s)) = kind.as_restrict() {
+            let inner = self.source(inner)?;
+            return Some(Source {
+                ctors: inner.ctors.into_iter().filter(|c| s.contains(c)).collect(),
+                elem,
+                ..inner
+            });
+        }
+        let (x, r, s) = self.transitions.get(&kind.as_var()?)?;
+        let origin = match x {
+            Transition::Inserted => Origin::Inserted,
+            Transition::Deleted => Origin::Deleted,
+            Transition::Prior => Origin::Prior,
+        };
+        Some(Source {
+            rel: *r,
+            ctors: self.ctors_or_all(*r, s),
+            origin,
+            elem,
+        })
     }
 
     /// Returns the variable of the set parameter of `part` of `ctors` of `rel`.
@@ -765,12 +765,19 @@ impl Compiler<'_> {
             return self.chosen(chosen, &choices[1..], f, new);
         }
         let mut children = self.terms.children(t);
-        match self.kind(t) {
-            Kind::For(..) | Kind::Let(..) => {
+        match self.terms.kind(t).form() {
+            Form::For(..) | Form::Let(..) => {
                 let body = children.len() - 1;
                 children[body] = self.chosen(children[body], choices, f, new);
             }
-            _ => {
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {
                 let (at, rest) = (choices[0].1, &choices[1..]);
                 let ty = self.ty(t);
                 for (i, c) in children.iter_mut().enumerate().skip(1) {
@@ -791,16 +798,24 @@ impl Compiler<'_> {
             return t;
         };
         let mut children = self.terms.children(t);
-        match self.kind(t) {
-            Kind::For(..) | Kind::Let(..) if t != at_node => {
+        match self.terms.kind(t).form() {
+            Form::For(..) | Form::Let(..) if t != at_node => {
                 let body = children.len() - 1;
                 children[body] = self.pruned(children[body], choices);
             }
-            Kind::Union(a, b) => {
+            Form::Union(a, b) => {
                 let chosen = if at == 0 { a } else { b };
                 return self.pruned(chosen, &choices[1..]);
             }
-            _ => {
+            Form::For(..)
+            | Form::Let(..)
+            | Form::Empty
+            | Form::One(_)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {
                 let ty = self.ty(t);
                 for (i, c) in children.iter_mut().enumerate().skip(1) {
                     *c = if i == at {
@@ -1019,18 +1034,26 @@ impl Compiler<'_> {
         let mut links = Vec::new();
         let mut t = q;
         loop {
-            match *self.terms.kind(t) {
-                Kind::For(x, src, body) => {
+            match self.terms.kind(t).form() {
+                Form::For(x, src, body) => {
                     links.push(Link::Gen(x, src));
                     t = body;
                 }
-                Kind::If(c, a, b) if self.terms.kind(b).is_empty_set() => {
+                Form::If(c, a, b) if self.terms.kind(b).is_empty_set() => {
                     let mut cs = Vec::new();
                     self.conjuncts(c, &mut cs);
                     links.extend(cs.into_iter().map(Link::Cond));
                     t = a;
                 }
-                _ => return (links, t),
+                Form::If(..)
+                | Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::Case(..)
+                | Form::Let(..)
+                | Form::LetBang(..)
+                | Form::Block(..)
+                | Form::Whole => return (links, t),
             }
         }
     }
@@ -1269,25 +1292,17 @@ impl Compiler<'_> {
         if !seen.insert(t) {
             return;
         }
-        match self.kind(t) {
-            Kind::Agg {
-                op: op @ (Agg::Min | Agg::Max),
-                var,
-                source,
-                body,
-            } => {
-                if let Some(why) = self.extreme(op, var, source, body) {
-                    out.push(why);
-                }
-            }
-            Kind::For(y, src, body) => {
-                if let Kind::Rel(rel, s) = self.kind(src)
-                    && let Some(why) = self.overlap(y, rel, &self.ctors_or_all(rel, &s), body)
-                {
-                    out.push(why);
-                }
-            }
-            _ => {}
+        let kind = self.kind(t);
+        if let Some((op @ (Agg::Min | Agg::Max), var, source, body)) = kind.as_agg()
+            && let Some(why) = self.extreme(op, var, source, body)
+        {
+            out.push(why);
+        }
+        if let Form::For(y, src, body) = kind.form()
+            && let Kind::Rel(rel, s) = self.kind(src)
+            && let Some(why) = self.overlap(y, rel, &self.ctors_or_all(rel, &s), body)
+        {
+            out.push(why);
         }
         for c in self.terms.children(t) {
             self.find_shapes(c, seen, out);

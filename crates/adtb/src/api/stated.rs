@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use adtb_lang::ast::BundleHeader;
-use adtb_lang::kernel::{Kind, Prim, Terms};
+use adtb_lang::kernel::Terms;
 use adtb_lang::span::{Diag, Span};
 
 use crate::catalog::{self, Hash, VersionHash};
@@ -72,12 +72,13 @@ pub(super) enum Placing<'a> {
 /// database is at, at the line and column `placing` gives.
 pub(super) fn held(terms: &Terms, hash: &Hashes, placing: Placing<'_>) -> Result<(), Error> {
     for node in terms.iter() {
-        let (what, v) = match &node.kind {
-            Kind::At { pins: Some(v), .. } | Kind::AtApart { pins: Some(v), .. } => {
-                ("an `at` block", v)
-            }
-            Kind::Prim(Prim::ReadFile { pins: Some(v), .. }, _) => ("a file scan", v),
-            _ => continue,
+        let Some(v) = node.kind.stated_version() else {
+            continue;
+        };
+        let what = if node.kind.as_prim().is_some() {
+            "a file scan"
+        } else {
+            "an `at` block"
         };
         let (src, at) = match placing {
             Placing::Stated(src) => (src, v.site().span()),
