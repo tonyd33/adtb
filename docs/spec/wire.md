@@ -1237,7 +1237,11 @@ registered call's bound version, and for ad hoc text the version its
 results are encoded at (§7.1). A violating row that has no value at
 that version, because that version lacks its constructor or a field's
 value has no representation in that version's type of the field, is
-not sent and is counted among the rows redacted.
+not sent and is counted among the rows redacted. Violating rows that
+carry back to one value at that version are sent as that value once,
+and count nothing in redacted. When that version has no type for the
+report's row type, the report carries the `()` descriptor and no rows,
+and every violating row is counted among the rows redacted.
 
 A call that the server refuses as it shuts down, or that is running
 or waiting when it shuts down, is answered with `Retry { reason:

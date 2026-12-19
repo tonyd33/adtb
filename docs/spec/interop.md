@@ -31,7 +31,7 @@ type `T` and value `v` of `T`:
 
 - reading the printed form of `v` at type `T` gives a value equal to
   `v`;
-- equal values print identically.
+- equal values of one type as written print identically.
 
 Printing follows these rules; spellings of individual literals are
 those of [syntax.md](syntax.md#25-literals):
