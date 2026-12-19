@@ -62,10 +62,11 @@ impl DynRows {
         self.ordered
     }
 
-    /// Returns the body of the wire's ResultType message describing the rows; `None` when their
-    /// type has no wire encoding.
-    pub fn result_type(&self) -> Option<Vec<u8>> {
-        super::wire::described(self.wire.clone()?, self.ordered).ok()
+    /// Returns the body of the wire's ResultType message describing the rows.
+    ///
+    /// Fail with an internal error naming why when their type has no wire encoding.
+    pub fn result_type(&self) -> Result<Vec<u8>, Error> {
+        super::wire::result_type_body(&self.ty, self.wire.clone(), self.ordered)
     }
 
     /// Returns the columns of the rows, read at `schema`, as the wire's Arrow format maps their

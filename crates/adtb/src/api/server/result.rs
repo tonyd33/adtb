@@ -39,8 +39,8 @@ impl Layout {
         let (described, arrow) = match format {
             Format::Rows => {
                 let wire = super::super::wire::result_type(schema, &ty);
-                let described = wire.and_then(|w| super::super::wire::described(w, ordered).ok());
-                (described, None)
+                let described = super::super::wire::result_type_body(&ty, wire, ordered)?;
+                (Some(described), None)
             }
             Format::Arrow => (None, Some(arrow::layout(schema, &ty)?)),
         };
@@ -70,7 +70,7 @@ impl Layout {
     }
 
     /// Returns the body of the ResultType message of a task submitted for rows; `None` for one
-    /// submitted for Arrow, or when the elements' type has no wire encoding.
+    /// submitted for Arrow.
     pub fn result_type(&self) -> Option<&[u8]> {
         self.described.as_deref()
     }

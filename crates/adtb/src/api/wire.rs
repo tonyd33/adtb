@@ -9,6 +9,9 @@ pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
 use crate::exec::{Val, zoned_offset};
 
+use super::error::Error;
+use super::error_value::unwired;
+
 /// Append `v`, a value of `ty` at `schema`, in the wire value encoding. Returns `None` for a value
 /// not of `ty`, a type with no wire type or a zone the rules do not define.
 pub(in crate::api) fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Option<()> {
@@ -22,11 +25,29 @@ pub(in crate::api) fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8
 /// Returns the body of the ResultType message of a result whose elements are of wire type `ty`,
 /// in the order of an `order by` when `ordered`.
 ///
-/// Errors: `NonNfcText` for a name not in NFC.
+/// Errors: `NonNfcText` for a name not in NFC, and `Limit` for a type nesting deeper than the
+/// codec's limit.
 pub(in crate::api) fn described(ty: Type, ordered: bool) -> Result<Vec<u8>, wire::Error> {
     let mut w = Writer::new();
     ResultType { ty, ordered }.write(&mut w)?;
     Ok(w.into_bytes())
+}
+
+/// Returns the body of the ResultType message of a result whose elements are of type `ty`, `w`
+/// its wire type if it has one, in the order of an `order by` when `ordered`.
+///
+/// Fail with an internal error naming why when `ty` has no wire encoding.
+pub(in crate::api) fn result_type_body(
+    ty: &Ty,
+    w: Option<Type>,
+    ordered: bool,
+) -> Result<Vec<u8>, Error> {
+    let why = match w.map(|w| described(w, ordered)) {
+        Some(Ok(body)) => return Ok(body),
+        Some(Err(e)) => Unencoded::Wire(e),
+        None => Unencoded::NoType,
+    };
+    Err(Error::rejected(unwired(Unwired::Result(ty.clone()), why)))
 }
 
 /// Returns `v`, a value of `ty` at `schema`, as a value of `w`, the wire type of `ty`. Returns
@@ -35,21 +56,55 @@ pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Op
     value(schema, (ty, &[]), w, v)
 }
 
+/// Values that have no wire encoding.
+#[derive(Debug)]
+pub(in crate::api) enum Unwired {
+    /// The report of the violated constraint this names.
+    Report(String),
+    /// A result of this type.
+    Result(Ty),
+}
+
+/// Why values of a type have no wire encoding.
+#[derive(Debug)]
+pub(in crate::api) enum Unencoded {
+    /// The type has no wire type.
+    NoType,
+    /// A value is not of the type.
+    NotOfType,
+    /// The codec refused the type's descriptor or a value.
+    Wire(wire::Error),
+}
+
+impl std::fmt::Display for Unencoded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unencoded::NoType => f.write_str("the type has no wire type"),
+            Unencoded::NotOfType => f.write_str("a value is not of the type"),
+            Unencoded::Wire(e) => write!(f, "the codec refuses it: {e}"),
+        }
+    }
+}
+
 /// Returns the report of `rows`, rows of type `row` at `schema`: the ResultType of `row`, which
-/// no `order by` orders, and the rows as a Rows body. Returns `None` when `row` has no wire type
-/// or a row is not of it.
+/// no `order by` orders, and the rows as a Rows body.
+///
+/// Errors: `NoType` when `row` has no wire type, `NotOfType` when a row is not of it, and `Wire`
+/// when the codec refuses the type or a row.
 pub(in crate::api) fn report(
     schema: &Schema,
     row: &Ty,
     rows: &[Val],
-) -> Option<(Vec<u8>, Vec<u8>)> {
-    let wty = result_type(schema, row)?;
+) -> Result<(Vec<u8>, Vec<u8>), Unencoded> {
+    let wty = result_type(schema, row).ok_or(Unencoded::NoType)?;
     let mut body = Writer::new();
     body.uvarint(rows.len() as u64);
     for v in rows {
-        wire::encode(&wty, &to_wire(schema, row, &wty, v)?, &mut body).ok()?;
+        let v = to_wire(schema, row, &wty, v).ok_or(Unencoded::NotOfType)?;
+        wire::encode(&wty, &v, &mut body).map_err(Unencoded::Wire)?;
     }
-    Some((described(wty, false).ok()?, body.into_bytes()))
+    let described = described(wty, false).map_err(Unencoded::Wire)?;
+    Ok((described, body.into_bytes()))
 }
 
 /// Returns `v`, a value of `ty` with type arguments `env`, as a value of `w`, the wire type of

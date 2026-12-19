@@ -15,6 +15,7 @@ use super::cause::{Broken, internal};
 use super::server::CallOrigin;
 
 use super::error::{Error, FatalReason, Fault, Limit, RejectReason, Report, RetryReason};
+use super::wire::{Unencoded, Unwired};
 use super::{Position, TxnId};
 
 /// The fields of each constructor of the prelude sums of errors, call origins and call outcomes,
@@ -222,8 +223,8 @@ impl Sums {
 }
 
 /// Returns the refusal of a statement that violates `constraint`, whose query returns `rows` of
-/// type `row` at `schema`: `Violated` with their report, or `Internal` when they have no wire
-/// encoding.
+/// type `row` at `schema`: `Violated` with their report, or `Internal` naming why they have no
+/// wire encoding.
 pub(super) fn violated(
     schema: &Schema,
     constraint: String,
@@ -231,13 +232,18 @@ pub(super) fn violated(
     rows: Vec<Val>,
 ) -> RejectReason {
     match super::wire::report(schema, row, &rows) {
-        Some(wire) => RejectReason::Violated {
+        Ok(wire) => RejectReason::Violated {
             constraint,
             report: Report::new(row.clone(), rows, wire),
             redacted: 0,
         },
-        None => internal(Broken::NoValue(constraint)),
+        Err(why) => unwired(Unwired::Report(constraint), why),
     }
+}
+
+/// Returns the refusal of values `of` that have no wire encoding, for `why`: an internal error.
+pub(super) fn unwired(of: Unwired, why: Unencoded) -> RejectReason {
+    internal(Broken::NoWire(of, why))
 }
 
 /// A field of an error's value, or the value itself.

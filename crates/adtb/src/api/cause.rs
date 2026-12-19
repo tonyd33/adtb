@@ -15,6 +15,7 @@ use adtb_store::storage;
 
 use super::bundle::BadRow;
 use super::error::{Error, FatalReason, OpenError, RejectReason};
+use super::wire::{Unencoded, Unwired};
 
 /// A guarantee of the engine that did not hold, made into the text of `RejectReason::Internal`.
 #[derive(Debug)]
@@ -46,8 +47,8 @@ pub(super) enum Broken {
     /// A result of this type with a column of no batch type or no wire type, or whose batch
     /// columns are not its Arrow columns, in order.
     NoColumns(Ty),
-    /// The report of the violated constraint this names, whose rows have no wire encoding.
-    NoValue(String),
+    /// Values with no wire encoding, and why.
+    NoWire(Unwired, Unencoded),
     /// A serialization failure on a heap or kept rows that no relation of the schema holds.
     Unnamed(mvcc::On),
     /// A conflict met by a registration's catalog reads.
@@ -100,7 +101,12 @@ impl fmt::Display for Broken {
                     "a result of type {ty:?} has no batch columns that are its Arrow columns"
                 )
             }
-            Broken::NoValue(c) => write!(f, "the report of `{c}` has no wire encoding"),
+            Broken::NoWire(Unwired::Report(c), why) => {
+                write!(f, "the report of `{c}` has no wire encoding: {why}")
+            }
+            Broken::NoWire(Unwired::Result(ty), why) => {
+                write!(f, "a result of type {ty:?} has no wire encoding: {why}")
+            }
             Broken::Unnamed(on) => {
                 write!(
                     f,

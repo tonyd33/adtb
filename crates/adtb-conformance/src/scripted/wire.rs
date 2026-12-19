@@ -18,7 +18,8 @@ const LIMITS: Limits = Limits {
 pub(super) fn result_type(db: &Database<SimRuntime>, step: &Step) -> Result<(), Differs> {
     let at = |m: String| Differs::at(step, m);
     let rows = one_result(db, step)?;
-    let bytes = (rows.result_type()).ok_or_else(|| at("the result has no wire type".into()))?;
+    let bytes = (rows.result_type())
+        .map_err(|e| at(format!("the result has no wire type: {}", e.value())))?;
     let mut r = Reader::new(&bytes, LIMITS);
     let read = ResultType::read(&mut r).and_then(|t| r.finish().map(|()| t));
     let t = read.map_err(|e| at(format!("the ResultType does not read back: {e}")))?;
