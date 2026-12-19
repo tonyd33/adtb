@@ -18,12 +18,36 @@ use super::tree::{BTree, Error, Rot, node_fault, node_of, separator, visit};
 /// One entry of a run.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RunEntry {
-    pub entry: Vec<u8>,
+    entry: Vec<u8>,
     /// The length of the entry's key, which no other key has as a proper prefix.
-    pub key_len: usize,
+    key_len: usize,
     /// Whether the entry counts against a unique index: two entries of one key that both count
     /// are a violation.
-    pub counted: bool,
+    counted: bool,
+}
+
+impl RunEntry {
+    /// Returns the run entry `entry` whose key is its first `key_len` bytes, or `None` when it is
+    /// shorter than that.
+    pub fn new(entry: Vec<u8>, key_len: usize, counted: bool) -> Option<RunEntry> {
+        (key_len <= entry.len()).then_some(RunEntry {
+            entry,
+            key_len,
+            counted,
+        })
+    }
+
+    pub fn entry(&self) -> &[u8] {
+        &self.entry
+    }
+
+    pub fn key_len(&self) -> usize {
+        self.key_len
+    }
+
+    pub fn counted(&self) -> bool {
+        self.counted
+    }
 }
 
 /// Why a build ended before its tree was whole.

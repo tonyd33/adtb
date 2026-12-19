@@ -282,11 +282,10 @@ impl<'d, R: Runtime> Scan<'d, R> {
                         tid: root,
                     })?;
                     out.insert(
-                        held(RunEntry {
-                            entry,
-                            key_len,
-                            counted,
-                        }),
+                        held(
+                            &RunEntry::new(entry, key_len, counted)
+                                .expect("an index entry begins with its encoded key"),
+                        ),
                         &self.spill,
                     )?;
                 }
@@ -348,11 +347,11 @@ impl<'d, R: Runtime> Scan<'d, R> {
 }
 
 /// Returns `e` as a value a spilling set holds, ordered as entries are.
-fn held(e: RunEntry) -> exec::Val {
+fn held(e: &RunEntry) -> exec::Val {
     exec::Val::record(vec![
-        exec::Val::Bytes(Arc::from(e.entry)),
-        exec::Val::Int(i64::try_from(e.key_len).expect("a key is shorter than 2^63 bytes")),
-        exec::Val::bool(e.counted),
+        exec::Val::Bytes(Arc::from(e.entry())),
+        exec::Val::Int(i64::try_from(e.key_len()).expect("a key is shorter than 2^63 bytes")),
+        exec::Val::bool(e.counted()),
     ])
 }
 
@@ -363,11 +362,12 @@ fn unheld(v: exec::Val) -> Result<RunEntry, Error> {
         return Err(rot());
     };
     match &fs[..] {
-        [exec::Val::Bytes(entry), exec::Val::Int(key_len), counted] => Ok(RunEntry {
-            entry: entry.to_vec(),
-            key_len: usize::try_from(*key_len).map_err(|_| rot())?,
-            counted: counted.truth().map_err(|_| rot())?,
-        }),
+        [exec::Val::Bytes(entry), exec::Val::Int(key_len), counted] => RunEntry::new(
+            entry.to_vec(),
+            usize::try_from(*key_len).map_err(|_| rot())?,
+            counted.truth().map_err(|_| rot())?,
+        )
+        .ok_or_else(rot),
         _ => Err(rot()),
     }
 }

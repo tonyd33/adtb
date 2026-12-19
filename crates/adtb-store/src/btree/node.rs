@@ -498,7 +498,7 @@ fn build_flagged(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds, fl
 /// The fence keys and right sibling of a node, copied.
 #[derive(Clone, Debug)]
 pub(super) struct Fences {
-    pub low: Option<Vec<u8>>,
+    low: Option<Vec<u8>>,
     pub high: Option<Vec<u8>>,
     pub right: Option<Pid>,
 }

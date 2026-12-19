@@ -138,10 +138,10 @@ enum Reached {
 #[derive(Debug)]
 pub(super) struct Descent {
     pub(super) pid: Pid,
-    pub(super) stack: Vec<Pid>,
+    stack: Vec<Pid>,
     /// The first page passed by a right link whose downlink was not in its
     /// parent.
-    pub(super) incomplete: Option<Split>,
+    incomplete: Option<Split>,
 }
 
 /// A page whose downlink is not in its parent, its level and low key, and the

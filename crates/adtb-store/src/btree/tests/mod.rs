@@ -12,11 +12,7 @@ mod threads;
 const PAGE: usize = 4096;
 
 fn run_entry(entry: &[u8], key_len: usize, counted: bool) -> RunEntry {
-    RunEntry {
-        entry: entry.to_vec(),
-        key_len,
-        counted,
-    }
+    RunEntry::new(entry.to_vec(), key_len, counted).expect("a key within its entry")
 }
 
 #[test]
