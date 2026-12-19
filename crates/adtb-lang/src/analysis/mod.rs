@@ -16,8 +16,7 @@ mod volatile;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use crate::norm::fix::{bounded, stratified};
-pub use crate::norm::totality::{Totality, literal_count};
+pub use crate::norm::{Totality, bounded, literal_count, stratified};
 pub use aggregate::ranges_over_bindings;
 pub use system::writable_relation;
 

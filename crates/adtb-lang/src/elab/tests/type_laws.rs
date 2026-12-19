@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::prim_ty::comparable;
+use crate::kernel::comparable;
 use crate::schema::{join, meet, subtype};
 use crate::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelRef, SumClass};
 

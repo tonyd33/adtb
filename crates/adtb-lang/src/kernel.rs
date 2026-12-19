@@ -14,7 +14,7 @@ mod build;
 #[path = "kernel_ends.rs"]
 mod ends;
 #[path = "kernel_prim.rs"]
-pub(crate) mod prim_ty;
+mod prim_ty;
 #[cfg(test)]
 #[path = "tests/kernel.rs"]
 mod tests;
@@ -23,6 +23,9 @@ mod valid;
 
 pub use build::Build;
 pub use ends::{Kept, Write};
+#[cfg(test)]
+pub(crate) use prim_ty::comparable;
+pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
 
 pub use valid::{
     Body, Invalid, Valid, ValidTerms, assert_valid, validate, validate_node, validate_normal,

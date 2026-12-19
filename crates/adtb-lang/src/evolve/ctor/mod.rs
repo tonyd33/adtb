@@ -1,7 +1,5 @@
 use super::*;
 
-pub(in crate::evolve) mod remove;
-
 impl Cx<'_> {
     /// Returns the key fields of the relations over type `def`.
     pub(in crate::evolve) fn key_fields(schema: &Schema, def: TypeId) -> BTreeSet<String> {

@@ -30,7 +30,7 @@ mod pat;
 mod placed;
 use placed::SlotBuild;
 mod prelude;
-use crate::kernel::prim_ty;
+use crate::kernel::{Bounds, fixed_operands, prim_ty};
 mod query;
 mod record;
 mod rel;
@@ -492,8 +492,8 @@ impl<'a> Checker<'a> {
         target: Option<Ty>,
         span: Span,
     ) -> R<Out> {
-        let bounds = prim_ty::Bounds::Declared(&self.tparams);
-        let ty = prim_ty::prim_ty(self.schema, &self.terms, bounds, &p, &args, target.as_ref())
+        let bounds = Bounds::Declared(&self.tparams);
+        let ty = prim_ty(self.schema, &self.terms, bounds, &p, &args, target.as_ref())
             .map_err(|m| diag(span, m))?;
         let tm = self.b().prim(p, args, ty);
         Ok(self.out(tm))

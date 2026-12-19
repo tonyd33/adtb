@@ -10,17 +10,18 @@ use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var
 use crate::schema::Schema;
 use crate::types::*;
 
-pub(crate) mod fix;
+mod fix;
 mod limit;
 mod normal;
-pub(crate) mod totality;
+mod totality;
 
+pub use fix::{bounded, stratified};
 #[cfg(feature = "testing")]
 pub use limit::MAX_RUN_HEIGHT;
 pub use limit::Written;
 use limit::{Budget, within_run_bound};
 pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
-use totality::Totality;
+pub use totality::{Totality, literal_count};
 
 /// Why a body has no normal form.
 #[derive(Clone, Debug, PartialEq, Eq)]

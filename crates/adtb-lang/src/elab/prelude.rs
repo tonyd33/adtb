@@ -100,7 +100,7 @@ impl Checker<'_> {
 
     /// Check the call of builtin `name` whose primitive `p` takes operands of fixed types.
     fn fixed_call(&mut self, name: &str, p: Prim, es: &[Expr], span: Span) -> R<Out> {
-        let want = prim_ty::fixed_operands(&p)
+        let want = fixed_operands(&p)
             .expect("a fixed-signature builtin's primitive states its operand types");
         let es = self.arity(name, es, want.len(), span)?;
         let args = es

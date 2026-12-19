@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
-use crate::kernel::prim_ty::Bounds;
+use crate::kernel::Bounds;
 use crate::kernel::{Agg, Kind, Prim, Terms, Tm};
 use crate::schema::Schema;
 use crate::types::*;
