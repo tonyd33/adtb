@@ -60,4 +60,12 @@ impl Kind {
     pub fn is_for(&self) -> bool {
         matches!(self, Kind::For(..))
     }
+
+    /// Returns the fields of a record or constructor value, `None` for any other term.
+    pub fn built_fields(&self) -> Option<&[(String, Tm)]> {
+        match self {
+            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => Some(fs),
+            _ => None,
+        }
+    }
 }

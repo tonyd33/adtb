@@ -218,13 +218,9 @@ impl Planner<'_> {
             return false;
         };
         let is_row = |p: &Self, t: Tm| p.t.kind(t).as_var() == Some(row);
-        match self.kind(e) {
-            Kind::Var(v) => v == row,
-            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => {
-                fs.iter().any(|(_, f)| is_row(self, *f))
-            }
-            _ => false,
-        }
+        let k = self.t.kind(e);
+        k.as_var() == Some(row)
+            || (k.built_fields()).is_some_and(|fs| fs.iter().any(|(_, f)| is_row(self, *f)))
     }
 
     /// Returns the subterms of `t` evaluated whenever `t` is.

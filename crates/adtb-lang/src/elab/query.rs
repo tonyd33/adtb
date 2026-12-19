@@ -404,10 +404,12 @@ impl Checker<'_> {
         if self.same_term(t, select) {
             return self.var_tm(x);
         }
-        let fields: Vec<(String, Tm)> = match self.terms.kind(select) {
-            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => fs.clone(),
-            _ => Vec::new(),
-        };
+        let fields = self
+            .terms
+            .kind(select)
+            .built_fields()
+            .unwrap_or_default()
+            .to_vec();
         for (label, ft) in &fields {
             if self.same_term(t, *ft) {
                 let xt = self.var_tm(x);

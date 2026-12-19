@@ -306,7 +306,7 @@ impl Observe for Seen<'_> {
             _ => None,
         };
         at.stack.push(Frame {
-            builds: matches!(kind, Kind::Ctor { .. } | Kind::Record(..)),
+            builds: kind.built_fields().is_some(),
             binds,
             bodied: matches!(kind, Kind::Call { func, .. } if self.bodied.contains(func)),
             ignores: matches!(kind, Kind::Call { func, .. } if *func == self.ignored),
@@ -334,7 +334,7 @@ impl Observe for Seen<'_> {
             panic!("a field read is a field access");
         };
         // A field `with` carries unchanged, or of a value built in place, reads no stored row.
-        if terms.is_transport(t) || matches!(terms.kind(*x), Kind::Ctor { .. } | Kind::Record(..)) {
+        if terms.is_transport(t) || terms.kind(*x).built_fields().is_some() {
             return;
         }
         let Ty::Data { def, .. } = base else {

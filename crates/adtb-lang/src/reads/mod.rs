@@ -978,8 +978,7 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
     } = o;
     let terms = arena.terms;
     let kind = terms.kind(t);
-    let built = !matches!(used, Use::Decides { .. })
-        && (built || matches!(kind, Kind::Ctor { .. } | Kind::Record(..)));
+    let built = !matches!(used, Use::Decides { .. }) && (built || kind.built_fields().is_some());
     let decides = |distinguishes| {
         if built {
             Use::Value

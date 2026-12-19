@@ -935,10 +935,7 @@ impl<'a> Normaliser<'a> {
     fn field_step(&mut self, source: Tm, x: Tm, l: &str, ty: &Ty, cx: &Cx) -> Result<Val, Cause> {
         let carry = self.src[cx.arena].is_transport(source);
         let x = self.tm(x, cx)?;
-        let fs = match self.out.kind(x) {
-            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => Some(fs.clone()),
-            _ => None,
-        };
+        let fs = self.out.kind(x).built_fields().map(<[_]>::to_vec);
         if let Some(fs) = fs
             && let Some((_, e)) = fs.iter().find(|(n, _)| n == l)
         {
