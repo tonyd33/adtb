@@ -296,13 +296,16 @@ pub struct ArrowField {
 const UNION_CHILDREN: usize = 127;
 
 /// Returns the columns of a result whose elements are of type `elem`, `w` its wire type, as the
-/// wire's Arrow format maps them: one per field of a record, one `row` of a sum of two or more
-/// constructors other than `Bool` and `Option`, and one `value` of any other element. Returns
-/// `None` when `w` is not the wire type of `elem`.
+/// wire's Arrow format maps them: one per field of a record, one `value` of type `Null` of `()`,
+/// one `row` of a sum of two or more constructors other than `Bool` and `Option`, and one
+/// `value` of any other element. Returns `None` when `w` is not the wire type of `elem`.
 pub(super) fn mapped(schema: &Schema, elem: &Ty, w: &Type) -> Option<Vec<ArrowField>> {
     let t = crate::plan::repr(schema, elem);
+    if matches!(t, Ty::Unit) {
+        return Some(vec![plain("value", ArrowType::Null)]);
+    }
     let w = unwrapped(w);
-    let whole = matches!(t, Ty::Unit | Ty::Key { .. });
+    let whole = matches!(t, Ty::Key { .. });
     if let (false, Some(fs)) = (whole, record_fields(schema, &t, w)) {
         return fs;
     }
@@ -406,8 +409,8 @@ fn column(schema: &Schema, name: &str, ty: &Ty, w: &Type) -> Option<ArrowField> 
 }
 
 /// Returns the column `name` of `Option T`, `t`, whose wire constructors are `ctors`: `T`'s
-/// column made nullable, or for `T` a sum or an `Option`, a dense union of `None` and `T`'s
-/// constructors.
+/// column made nullable, or for `T` a sum of two or more constructors some with fields, or an
+/// `Option`, a dense union of `None` and `T`'s constructors.
 fn option(schema: &Schema, name: &str, t: &Ty, ctors: &[Ctor]) -> Option<ArrowField> {
     let Ty::Data { args, .. } = t else {
         return None;
@@ -421,8 +424,8 @@ fn option(schema: &Schema, name: &str, t: &Ty, ctors: &[Ctor]) -> Option<ArrowFi
     };
     let some_w = unwrapped(&some.ty);
     let some_t = crate::plan::repr(schema, inner);
-    let summed = matches!(some_w, Type::Sum { ctors, .. } if ctors.len() > 1)
-        && !matches!(&some_t, Ty::Data { def, .. } if *def == schema.prelude().bool());
+    let summed = matches!(some_w, Type::Sum { ctors, .. }
+        if ctors.len() > 1 && ctors.iter().any(|c| !c.fields.is_empty()));
     if !summed {
         return Some(ArrowField {
             nullable: true,

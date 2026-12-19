@@ -1,7 +1,8 @@
 # The Arrow columns of a result follow the wire protocol's Arrow format: a record result's fields
 # in declared or written order, a sum result one dense union column `row`, any other one column
-# `value`; Bool as Boolean, an enum as UInt32 listing tag=name pairs in adt.enum, Option T as a
-# nullable T unless T is a sum, then a union of None and T's constructors; each union child tagged
+# `value`, of type Null for `()`; Bool as Boolean, an enum as UInt32 listing tag=name pairs in
+# adt.enum separated by `,`, Option T as a nullable T, an enum or Bool among them, unless T is a sum
+# with fields, then a union of None and T's constructors; each union child tagged
 # in adt.ctor, children in increasing tag order over the static constructor set, nested past 127.
 # A sequence key is Int64, a uuidv7 key FixedSizeBinary(16), a composite key a struct in key clause
 # order, a newtype its wrapped type. Ids from 1024 in log order, a type before its constructors, a
@@ -17,7 +18,7 @@ migrate
   add type Color = Red | Green | Blue
   add type Shape = Circle { r: F64 } | Square { side: F64 } | Dot
   add type Cents = new I64
-  add type Thing = { id: Key things, price: Cents, color: Color, shape: Shape, note: Option Text, maybe: Option Shape, ok: Option Bool, flag: Bool, at: Instant, day: Date, tm: Time, dt: DateTime, span: Duration, zoned: ZonedDateTime, per: Period, cost: Decimal 2, raw: Bytes, small: I8, f: F32, n: I64 }
+  add type Thing = { id: Key things, price: Cents, color: Color, shape: Shape, note: Option Text, maybe: Option Shape, ok: Option Bool, flag: Bool, at: Instant, day: Date, tm: Time, dt: DateTime, span: Duration, zoned: ZonedDateTime, per: Period, cost: Decimal 2, raw: Bytes, small: I8, f: F32, n: I64, tint: Option Color }
   add relation things : Thing key id generate sequence
   add type Via { id: Key vias } = Email { addr: Text } | Phone { num: Text } | Post
   add relation vias : Via key id generate uuidv7
@@ -50,6 +51,7 @@ raw: Binary
 small: Int8
 f: Float32
 n: Int64
+tint: UInt32 nullable {adt.enum: "1025=Red,1026=Green,1027=Blue"}
 
 probe arrow
   from t in w::things select { shape: t.shape, inner: { z: t.flag, a: t.id } }
@@ -66,6 +68,11 @@ probe arrow
   from t in w::things select t.note
 ----
 value: Utf8 nullable
+
+probe arrow
+  from t in w::things select ()
+----
+value: Null
 
 probe arrow
   from t in w::things select match t.color | Red -> Zed { n: t.n } | Green -> Ann {} | Blue -> Ann {}
