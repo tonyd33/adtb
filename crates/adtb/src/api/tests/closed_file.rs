@@ -41,7 +41,7 @@ fn verified(rt: SimRuntime) -> (crate::verify::Report, bool) {
     };
     let (pager, _) = adtb_store::storage::Pager::open(rt.clone(), &options).expect("the pager");
     let (catalog, txns) = crate::catalog::Catalog::open(rt, &pager).expect("the catalog");
-    let report = crate::verify::verify(&pager, &catalog.structures().inventory(Some(&txns)));
+    let report = adtb_heap::verify::verify(&pager, &catalog.structures().inventory(Some(&txns)));
     (report, catalog.sequences().is_some())
 }
 

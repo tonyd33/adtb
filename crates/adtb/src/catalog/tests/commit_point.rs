@@ -28,8 +28,8 @@ use crate::test_world::grants;
 use crate::test_world::open::{self, FILE, opened, options};
 use crate::test_world::rows::{EMAIL, key_of, row_type};
 use crate::testing::Plant;
-use crate::verify::{self, Depth, Finding, Inventory, Problem, Sum};
 use crate::{CallOptions, Database, Error, FatalReason, Log};
+use adtb_heap::verify::{self, Depth, Finding, Inventory, Problem, Sum};
 use adtb_store::storage::{self, Pager};
 use adtb_store::storage::{Quarantine, Walk};
 

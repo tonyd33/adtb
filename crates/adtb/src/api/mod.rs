@@ -91,7 +91,9 @@ pub use backup::{
 };
 #[cfg(target_os = "linux")]
 pub use backup::{prove, restore, restore_decrypted};
-pub use compact::*;
+#[cfg(target_os = "linux")]
+pub use compact::compact;
+pub use compact::{CompactError, compact_in};
 pub use error::{
     ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, Report, RetryReason,
 };
