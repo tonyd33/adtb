@@ -262,7 +262,9 @@ parts).
   under the deterministic simulator first.
 - `adtb-server`: transports, framing, handshake and binding, calls,
   transactions, ad hoc text, appends, admission, idempotency, protocol
-  versions. Feeds, pushes and compression move to milestone 10b.
+  versions. Feeds, pushes and compression move to milestone 10b. The
+  server grants no `arrow` feature, so every result goes in rows
+  format; Arrow results move to milestone 10b.
 - Roles, authentication sources, grants, peer mappings, audit with
   the ledger. `sys::sessions` and `sys::calls` stay here.
 - Real-process isolation checks under kills and pauses.
@@ -279,23 +281,29 @@ parts).
   first authenticated server path passes parity and lifecycle checks.
 
 Exit: the parity tests between the in-process API and the wire pass
-(wire.md §14, embedding.md §11, without Subscribe, FeedAck and Push),
-from the Rust client and from the TypeScript and Python SDKs.
+(wire.md §14, embedding.md §11, without Subscribe, FeedAck, Push and
+Arrow format results), from the Rust client and from the TypeScript and
+Python SDKs.
 
-### 10b. Server: feeds, pushes and further SDKs
+### 10b. Server: feeds, pushes, Arrow results and further SDKs
 
-Covers wire.md §9, §10 and §12, catalog.md §13.
+Covers wire.md §5.4, §9, §10, §12 and the feature `arrow` of §13.2,
+embedding.md §4.2, catalog.md §13.
 
 - Feeds and pushes on both sides: `Bundle::subscribe`, `Feed::ack` and
   `Bundle::notices` in process, Subscribe, FeedAck and Push on the
   wire, and feeds in every SDK's client.
+- Arrow results on both sides: on the wire the server grants the
+  feature `arrow` and sends Arrow format results (wire.md §5.4, §13.2);
+  in process a result's batches convert to the Arrow record batches
+  `call_arrow` returns (embedding.md §4.2).
 - Compression of frames.
 - OpenTelemetry export of metrics and request traces.
 - Client SDKs for Go, Java and Haskell, as milestone 10 states for its
   SDKs.
 
-Exit: the parity tests pass with Subscribe, FeedAck and Push, from the
-Rust client and from every SDK.
+Exit: the parity tests pass with Subscribe, FeedAck, Push and Arrow
+format results, from the Rust client and from every SDK.
 
 ### 11. Replication
 
