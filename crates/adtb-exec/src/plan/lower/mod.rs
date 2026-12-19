@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adtb_lang::analysis::Totality;
 use adtb_lang::ast::FnBody;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{self, Agg, Kind, PathStep, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{self, Agg, Form, Kind, PathStep, Terms, Tm, Valid, Var};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, Fields, KeyCtors, RelId, Ty};
@@ -15,6 +15,7 @@ use super::terms::Facts;
 use super::validate::{Judges, validate};
 use super::*;
 
+mod fix;
 mod group;
 mod movable;
 mod past;
@@ -499,14 +500,13 @@ impl Planner<'_> {
 
     /// Returns the relation and constructor set of a source that reads one constructor relation.
     fn rel_source(&self, src: Tm) -> Option<(RelId, CtorSet)> {
-        match self.t.kind(src) {
-            Kind::Rel(r, s) => Some((*r, self.ctors_of(*r, s))),
-            Kind::Restrict(inner, s) => {
-                let (r, cs) = self.rel_source(*inner)?;
-                Some((r, cs.into_iter().filter(|c| s.contains(c)).collect()))
-            }
-            _ => None,
+        let kind = self.t.kind(src);
+        if let Some((r, s)) = kind.as_rel() {
+            return Some((r, self.ctors_of(r, s)));
         }
+        let (inner, s) = kind.as_restrict()?;
+        let (r, cs) = self.rel_source(inner)?;
+        Some((r, cs.into_iter().filter(|c| s.contains(c)).collect()))
     }
 
     /// Split a set term into the conditions guarding it, in evaluation order, and the term they guard.
@@ -523,19 +523,28 @@ impl Planner<'_> {
 
     /// Add the conjuncts of `c` to `out`, a `let` of a copyable value at the root moved onto each.
     fn conjuncts(&mut self, c: Tm, out: &mut Vec<Tm>) {
-        match *self.t.kind(c) {
-            Kind::If(a, b, f) if self.literal(f) == Some(false) => {
+        match self.t.kind(c).form() {
+            Form::If(a, b, f) if self.literal(f) == Some(false) => {
                 self.conjuncts(a, out);
                 self.conjuncts(b, out);
             }
-            Kind::Let(x, e, b) if self.total.copyable(&self.t, e) => {
+            Form::Let(x, e, b) if self.total.copyable(&self.t, e) => {
                 let from = out.len();
                 self.conjuncts(b, out);
                 for k in &mut out[from..] {
                     *k = self.facts.sink_let(self.schema, &mut self.t, x, e, *k);
                 }
             }
-            _ => out.push(c),
+            Form::If(..)
+            | Form::Let(..)
+            | Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::Case(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => out.push(c),
         }
     }
 
@@ -600,9 +609,9 @@ impl Planner<'_> {
         if let Some(n) = memo.get(&t) {
             return Ok(*n);
         }
-        let out = match self.kind(t) {
-            Kind::Case { scrutinee, arms }
-                if let Kind::Var(v) = self.kind(scrutinee)
+        let out = match self.kind(t).form() {
+            Form::Case(scrutinee, arms)
+                if let Some(v) = self.t.kind(scrutinee).as_var()
                     && let Some(c) = known.get(&v) =>
             {
                 let ty = self.ty(t);
@@ -616,12 +625,21 @@ impl Planner<'_> {
                 let live = self.specialise(arm, &inner, &mut HashMap::new())?;
                 let dead = self.b().unreachable(ty.clone());
                 let arms = arms
-                    .into_iter()
-                    .map(|(d, v, _)| (d, v, if d == *c { live } else { dead }))
+                    .iter()
+                    .map(|&(d, v, _)| (d, v, if d == *c { live } else { dead }))
                     .collect();
                 self.b().case(scrutinee, arms, ty)
             }
-            _ => {
+            Form::Case(..)
+            | Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::If(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {
                 let cs = self.t.children(t);
                 let new: Vec<Tm> = cs
                     .iter()
@@ -785,45 +803,85 @@ impl Planner<'_> {
                     Some(&parts),
                 )
             }
-            _ if matches!(ty, Ty::Set(_) | Ty::NonEmpty(_)) && self.streams(t) => {
-                self.query(t, Sink::Set, Some(&[]))
-            }
-            _ => {
-                let cs = self.t.children(t);
-                let mut last = None;
-                for (i, c) in cs.iter().enumerate() {
-                    if !self.scalar(*c) {
-                        last = Some(i);
-                    }
-                }
-                let last = last.ok_or(Broken::Unplanned(t))?;
-                let mut lets = Vec::new();
-                let mut new = cs.clone();
-                for (i, c) in cs.iter().enumerate().take(last + 1) {
-                    let v = self.fresh("%t", self.ty(*c));
-                    lets.push((v, self.eval(*c)?));
-                    new[i] = self.var_tm(v);
-                }
-                let e = self.b().rebuild_kept(t, &new);
-                Ok(wrap_eval(lets, Eval::Expr(e)))
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Tag(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => self.expression(t, &ty),
+        }
+    }
+
+    /// Plan `t` as a query of its elements when it is a set a chain streams, or else as an
+    /// expression over its operands, each operand that is no scalar evaluated first.
+    fn expression(&mut self, t: Tm, ty: &Ty) -> Result<Eval, Error> {
+        if matches!(ty, Ty::Set(_) | Ty::NonEmpty(_)) && self.streams(t) {
+            return self.query(t, Sink::Set, Some(&[]));
+        }
+        let cs = self.t.children(t);
+        let mut last = None;
+        for (i, c) in cs.iter().enumerate() {
+            if !self.scalar(*c) {
+                last = Some(i);
             }
         }
+        let last = last.ok_or(Broken::Unplanned(t))?;
+        let mut lets = Vec::new();
+        let mut new = cs.clone();
+        for (i, c) in cs.iter().enumerate().take(last + 1) {
+            let v = self.fresh("%t", self.ty(*c));
+            lets.push((v, self.eval(*c)?));
+            new[i] = self.var_tm(v);
+        }
+        let e = self.b().rebuild_kept(t, &new);
+        Ok(wrap_eval(lets, Eval::Expr(e)))
     }
 
     /// Returns whether a chain reads the set term `t` by its root form, without evaluating it first.
     fn streams(&self, t: Tm) -> bool {
+        let kind = self.t.kind(t);
         self.rel_source(t).is_some()
-            || matches!(
-                self.t.kind(t),
-                Kind::EmptySet
-                    | Kind::Singleton(_)
-                    | Kind::Union(..)
-                    | Kind::If(..)
-                    | Kind::Case { .. }
-                    | Kind::Let(..)
-                    | Kind::For(..)
-                    | Kind::Restrict(..)
-            )
+            || kind.as_restrict().is_some()
+            || match kind.form() {
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::If(..)
+                | Form::Case(..)
+                | Form::Let(..)
+                | Form::For(..) => true,
+                Form::LetBang(..) | Form::Block(..) | Form::Whole => false,
+            }
     }
 
     /// Refuse a term whose root form a plan does not compute.
@@ -844,7 +902,40 @@ impl Planner<'_> {
             | Kind::LetBang(..)
             | Kind::Block(..)
             | Kind::Transact(..) => Err(Error::NotAQuery("a write")),
-            _ => Ok(()),
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Placeholder { .. }
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable => Ok(()),
         }
     }
 
@@ -1052,8 +1143,8 @@ impl Planner<'_> {
 
     fn spine(&mut self, t: Tm, q: &mut QueryCx, sc: &Scope) -> Result<Spine, Error> {
         self.refuse(t)?;
-        match self.kind(t) {
-            Kind::Union(a, b) => {
+        match self.kind(t).form() {
+            Form::Union(a, b) => {
                 let mut parts = Vec::new();
                 for x in [a, b] {
                     match self.spine(x, q, sc)? {
@@ -1063,8 +1154,8 @@ impl Planner<'_> {
                 }
                 Ok(Spine::Union(parts))
             }
-            Kind::EmptySet => Ok(Spine::Union(Vec::new())),
-            Kind::If(c, a, b) => {
+            Form::Empty => Ok(Spine::Union(Vec::new())),
+            Form::If(c, a, b) => {
                 let (lets, c) = self.lift_eval(c)?;
                 let s = match self.literal(c) {
                     Some(true) => self.spine(a, q, sc)?,
@@ -1077,20 +1168,20 @@ impl Planner<'_> {
                 };
                 Ok(wrap_spine(lets, s))
             }
-            Kind::Case { scrutinee, arms } => {
+            Form::Case(scrutinee, arms) => {
                 let (lets, s) = self.lift_eval(scrutinee)?;
                 let mut out = Vec::new();
-                for (c, v, a) in arms {
+                for &(c, v, a) in arms {
                     let inner = sc.bind_known(v, Some(c));
                     out.push((c, v, self.spine(a, q, &inner)?));
                 }
                 Ok(wrap_spine(lets, Spine::Case(s, out)))
             }
-            Kind::Let(x, e, b) => {
+            Form::Let(x, e, b) => {
                 let e = self.eval(e)?;
                 Ok(Spine::Let(x, e, Box::new(self.spine(b, q, &sc.bind(x))?)))
             }
-            Kind::For(x, src, body) => {
+            Form::For(x, src, body) => {
                 if let Some((r, ctors)) = self.rel_source(src) {
                     if self.rw.unswitch
                         && let Some(u) = self.unswitch(t, x, src, body)?
@@ -1104,10 +1195,12 @@ impl Planner<'_> {
                     chain: self.chain(t, q, sc)?,
                 }))
             }
-            _ => Ok(Spine::Pipeline(Pipeline {
-                source: Source::Unit,
-                chain: self.chain(t, q, sc)?,
-            })),
+            Form::One(_) | Form::LetBang(..) | Form::Block(..) | Form::Whole => {
+                Ok(Spine::Pipeline(Pipeline {
+                    source: Source::Unit,
+                    chain: self.chain(t, q, sc)?,
+                }))
+            }
         }
     }
 
@@ -1157,13 +1250,13 @@ impl Planner<'_> {
 
     fn chain(&mut self, t: Tm, q: &mut QueryCx, sc: &Scope) -> Result<Chain, Error> {
         self.refuse(t)?;
-        match self.kind(t) {
-            Kind::EmptySet => Ok(nothing()),
-            Kind::Singleton(e) => {
+        match self.kind(t).form() {
+            Form::Empty => Ok(nothing()),
+            Form::One(e) => {
                 let (lets, e) = self.lift_here(e, q, sc)?;
                 Ok(chain(binds(lets), End::Emit(e)))
             }
-            Kind::Union(a, b) => {
+            Form::Union(a, b) => {
                 let mut parts = Vec::new();
                 for x in [a, b] {
                     let c = self.chain(x, q, sc)?;
@@ -1182,11 +1275,11 @@ impl Planner<'_> {
                     _ => chain(Vec::new(), End::Fork(parts)),
                 })
             }
-            Kind::If(_, _, b) if self.is_empty_set(b) => {
+            Form::If(_, _, b) if self.is_empty_set(b) => {
                 let (conds, rest) = self.peel(t);
                 self.filtered(&conds, rest, q, sc)
             }
-            Kind::If(c, a, b) => {
+            Form::If(c, a, b) => {
                 let (lets, c) = self.lift_here(c, q, sc)?;
                 let end = match self.literal(c) {
                     Some(true) => return Ok(prepend(binds(lets), self.chain(a, q, sc)?)),
@@ -1199,7 +1292,7 @@ impl Planner<'_> {
                 };
                 Ok(chain(binds(lets), end))
             }
-            Kind::Case { scrutinee, arms } => {
+            Form::Case(scrutinee, arms) => {
                 if self.rw.static_route
                     && let Kind::Var(v) = self.kind(scrutinee)
                     && let Some(&c) = sc.known.get(&v)
@@ -1214,18 +1307,18 @@ impl Planner<'_> {
                 }
                 let (lets, s) = self.lift_here(scrutinee, q, sc)?;
                 let mut out = Vec::new();
-                for (c, x, body) in arms {
+                for &(c, x, body) in arms {
                     out.push((c, x, self.chain(body, q, &sc.bind_known(x, Some(c)))?));
                 }
                 Ok(chain(binds(lets), End::Case(s, out)))
             }
-            Kind::Let(x, e, b) => {
+            Form::Let(x, e, b) => {
                 let e = self.in_chain(q, sc, |p| p.eval(e))?;
                 let rest = self.chain(b, q, &sc.bind(x))?;
                 Ok(prepend(vec![Step::Bind(x, e)], rest))
             }
-            Kind::For(y, src, body) => self.for_chain(y, src, body, q, sc),
-            _ => {
+            Form::For(y, src, body) => self.for_chain(y, src, body, q, sc),
+            Form::LetBang(..) | Form::Block(..) | Form::Whole => {
                 let y = self.fresh("%e", self.elem_ty(t)?);
                 let body = self.var_tm(y);
                 let ty = self.ty(t);
@@ -1309,10 +1402,17 @@ impl Planner<'_> {
                 return Ok(Some(self.b().case(scrutinee.place(), out, ty)));
             }
         }
-        let head = match self.kind(rest) {
-            Kind::Case { scrutinee, .. } => scrutinee,
-            Kind::If(c, ..) => c,
-            _ => return Ok(None),
+        let head = match self.kind(rest).form() {
+            Form::Case(scrutinee, _) => scrutinee,
+            Form::If(c, ..) => c,
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => return Ok(None),
         };
         let Some(head) = self.after_prefix(&prefix, head) else {
             return Ok(None);
@@ -1321,128 +1421,30 @@ impl Planner<'_> {
             return Ok(None);
         }
         let head = head.place();
-        Ok(match self.kind(rest) {
-            Kind::Case { arms, .. } => {
+        Ok(match self.kind(rest).form() {
+            Form::Case(_, arms) => {
                 let mut out = Vec::new();
-                for (k, v, arm) in arms {
+                for &(k, v, arm) in arms {
                     let inner = self.guarded(&conds, arm, &ty);
                     out.push((k, v, self.b().for_(x, src, inner, ty.clone())));
                 }
                 Some(self.b().case(head, out, ty))
             }
-            Kind::If(_, a, b) => {
+            Form::If(_, a, b) => {
                 let a = self.guarded(&conds, a, &ty);
                 let b = self.guarded(&conds, b, &ty);
                 let a = self.b().for_(x, src, a, ty.clone());
                 let b = self.b().for_(x, src, b, ty.clone());
                 Some(self.b().if_(head, a, b, ty))
             }
-            _ => None,
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => None,
         })
-    }
-
-    fn fix(&mut self, t: Tm, binds: &[(Var, Tm)], body: Tm) -> Result<Eval, Error> {
-        let xs: Vec<Var> = binds.iter().map(|(x, _)| *x).collect();
-        let deltas: Vec<(Var, Var)> = binds
-            .iter()
-            .map(|(x, _)| {
-                let ty = self.t.var_info(*x).ty.clone();
-                (*x, self.fresh("%delta", ty))
-            })
-            .collect();
-        let mut steps = Vec::new();
-        if self.rw.semi_naive {
-            for (_, e) in binds {
-                steps.push(self.delta(*e, &xs, &deltas));
-            }
-        }
-        let semi = self.rw.semi_naive && steps.iter().all(Option::is_some);
-        let mut out = Vec::new();
-        for (i, (x, e)) in binds.iter().enumerate() {
-            let step = if semi {
-                Some(self.eval(steps[i].expect("every step exists"))?)
-            } else {
-                None
-            };
-            out.push(FixBind {
-                var: *x,
-                body: self.eval(*e)?,
-                delta: deltas[i].1,
-                step,
-            });
-        }
-        Ok(Eval::Fix(Box::new(Fix {
-            binds: out,
-            body: self.eval(body)?,
-            term: t,
-        })))
-    }
-
-    /// Returns a set term holding every element `e` gains when the variables `xs` gain their deltas, over the grown variables, or `None` when an occurrence of them is not a generator or a branch.
-    fn delta(&mut self, e: Tm, xs: &[Var], deltas: &[(Var, Var)]) -> Option<Tm> {
-        let ty = self.ty(e);
-        if !self.mentions(e, xs) {
-            return Some(self.empty(ty));
-        }
-        let union = |p: &mut Self, a: Tm, b: Tm| {
-            if p.is_empty_set(a) {
-                b
-            } else if p.is_empty_set(b) {
-                a
-            } else {
-                p.b().union(a, b, ty.clone())
-            }
-        };
-        match self.kind(e) {
-            Kind::Var(v) => {
-                let d = deltas.iter().find(|(x, _)| *x == v)?.1;
-                Some(self.var_tm(d))
-            }
-            Kind::Union(a, b) => {
-                let a = self.delta(a, xs, deltas)?;
-                let b = self.delta(b, xs, deltas)?;
-                Some(union(self, a, b))
-            }
-            Kind::Restrict(a, s) => {
-                let a = self.delta(a, xs, deltas)?;
-                Some(self.b().restrict(a, s))
-            }
-            Kind::For(y, s, b) => {
-                let ds = self.delta(s, xs, deltas)?;
-                let db = self.delta(b, xs, deltas)?;
-                let left = if self.is_empty_set(ds) {
-                    ds
-                } else {
-                    self.b().for_(y, ds, b, ty.clone())
-                };
-                let right = if self.is_empty_set(db) {
-                    db
-                } else {
-                    self.b().for_(y, s, db, ty.clone())
-                };
-                Some(union(self, left, right))
-            }
-            Kind::If(c, a, b) if !self.mentions(c, xs) => {
-                let a = self.delta(a, xs, deltas)?;
-                let b = self.delta(b, xs, deltas)?;
-                Some(self.b().if_(c, a, b, ty))
-            }
-            Kind::Case { scrutinee, arms } if !self.mentions(scrutinee, xs) => {
-                let mut out = Vec::new();
-                for (c, v, a) in arms {
-                    out.push((c, v, self.delta(a, xs, deltas)?));
-                }
-                Some(self.b().case(scrutinee, out, ty))
-            }
-            Kind::Let(y, a, b) if !self.mentions(a, xs) => {
-                let b = self.delta(b, xs, deltas)?;
-                Some(self.b().let_(y, a, b, ty))
-            }
-            Kind::Fix(inner, b) if inner.iter().all(|(_, x)| !self.mentions(*x, xs)) => {
-                let b = self.delta(b, xs, deltas)?;
-                Some(self.b().fix(inner, b, ty))
-            }
-            _ => None,
-        }
     }
 }

@@ -52,15 +52,19 @@ impl Facts {
             return s;
         }
         let ty = terms.ty(c).clone();
-        let s = match terms.kind(c).clone() {
-            Kind::Prim(p, args) => {
+        let s = match terms
+            .kind(c)
+            .as_prim()
+            .map(|(p, args)| (p.clone(), args.to_vec()))
+        {
+            Some((p, args)) => {
                 let args = args
                     .into_iter()
                     .map(|a| self.sink_let(schema, terms, x, e, a))
                     .collect();
                 Build::new(schema, terms).prim(p, args, ty)
             }
-            _ => Build::new(schema, terms).let_(x, e, c, ty),
+            None => Build::new(schema, terms).let_(x, e, c, ty),
         };
         self.sunk.insert((x, e, c), s);
         s
@@ -71,31 +75,58 @@ impl Facts {
         if let Some(&s) = self.scalar.get(&t) {
             return s;
         }
-        let here = matches!(
-            terms.kind(t),
+        let here = match terms.kind(t) {
             Kind::Var(_)
-                | Kind::Const(_)
-                | Kind::Prim(..)
-                | Kind::Record(_)
-                | Kind::Field(..)
-                | Kind::Ctor { .. }
-                | Kind::Case { .. }
-                | Kind::If(..)
-                | Kind::Let(..)
-                | Kind::Caller
-                | Kind::Key(_)
-                | Kind::KeyOf(..)
-                | Kind::Tag(_)
-                | Kind::Try(_)
-                | Kind::Singleton(_)
-                | Kind::EmptySet
-                | Kind::Union(..)
-                | Kind::Restrict(..)
-                | Kind::Reject(_)
-                | Kind::Unreachable
-                | Kind::Call { .. }
-                | Kind::Placeholder { .. }
-        );
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Singleton(_)
+            | Kind::EmptySet
+            | Kind::Union(..)
+            | Kind::Restrict(..)
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Call { .. }
+            | Kind::Placeholder { .. } => true,
+            Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Deref { .. }
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => false,
+        };
         let s = here && terms.children(t).into_iter().all(|c| self.scalar(terms, c));
         self.scalar.insert(t, s);
         s

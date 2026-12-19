@@ -1011,7 +1011,34 @@ impl<'a> Compiler<'a> {
                 ins.push(Ins::Unreachable);
                 e.lit(Val::Int(0))
             }
-            other => {
+            other @ (Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Deref { .. }
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => {
                 return Err(Error::Unsupported(format!(
                     "{} in a scalar expression",
                     form(other)

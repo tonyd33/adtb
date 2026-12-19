@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use adtb_lang::kernel::{Kind, PathStep, Prim, Tm, Var};
+use adtb_lang::kernel::{Form, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
 
@@ -157,15 +157,12 @@ impl Planner<'_> {
         arms: &mut HashMap<Var, Vec<PathStep>>,
         out: &mut Fixes,
     ) {
-        match self.kind(t) {
-            Kind::For(_, src, _) if self.rel_source(src).is_none() => {
+        match self.kind(t).form() {
+            Form::For(_, src, _) if self.rel_source(src).is_none() => {
                 self.arm_equalities(rel, src, x, arms, out);
             }
-            Kind::Case {
-                scrutinee,
-                arms: cases,
-            } => {
-                let Some(body) = self.live_arm(scrutinee, &cases, x, arms, Planner::is_empty_set)
+            Form::Case(scrutinee, cases) => {
+                let Some(body) = self.live_arm(scrutinee, cases, x, arms, Planner::is_empty_set)
                 else {
                     return;
                 };
@@ -176,7 +173,15 @@ impl Planner<'_> {
                 }
                 self.arm_equalities(rel, rest, x, arms, out);
             }
-            _ => {}
+            Form::For(..)
+            | Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::If(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => {}
         }
     }
 

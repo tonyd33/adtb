@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use adtb_lang::kernel::{Agg, Kind, Tm, Var};
+use adtb_lang::kernel::{Kind, Tm, Var};
 use adtb_lang::types::{Fields, Ty};
 
 use super::{Planner, QueryCx, SET_ROWS, Scope, prepend};
@@ -173,33 +173,33 @@ impl Planner<'_> {
             return true;
         }
         let is_g = |p: &Self, x: Tm| p.t.kind(x).as_var() == Some(g);
-        match self.kind(t) {
-            Kind::Var(v) => v != g,
-            Kind::Field(x, l) if is_g(self, x) => {
-                match l.as_str() {
-                    "key" => found.keys.push(t),
-                    _ => found.rows.push(t),
-                }
-                true
-            }
-            Kind::Agg {
-                op, source, body, ..
-            } if !matches!(op, Agg::User(_))
-                && self.rows_agg(source, g)
-                && !self.mentions(body, &[g]) =>
-            {
-                found.aggs.push(t);
-                if let Kind::For(_, rows, _) = self.kind(source) {
-                    found.rows.push(rows);
-                }
-                true
-            }
-            _ => self
-                .t
-                .children(t)
-                .into_iter()
-                .all(|c| self.uses(c, g, found, seen)),
+        let kind = self.kind(t);
+        if let Some(v) = kind.as_var() {
+            return v != g;
         }
+        if let Some((x, l)) = kind.as_field()
+            && is_g(self, x)
+        {
+            match l {
+                "key" => found.keys.push(t),
+                _ => found.rows.push(t),
+            }
+            return true;
+        }
+        if let Some((source, Some(body))) = kind.fold()
+            && self.rows_agg(source, g)
+            && !self.mentions(body, &[g])
+        {
+            found.aggs.push(t);
+            if let Kind::For(_, rows, _) = self.kind(source) {
+                found.rows.push(rows);
+            }
+            return true;
+        }
+        self.t
+            .children(t)
+            .into_iter()
+            .all(|c| self.uses(c, g, found, seen))
     }
 
     /// Returns whether `source` selects one distinct element per row of group `g` that passes its conditions.
@@ -238,7 +238,47 @@ impl Planner<'_> {
                 | Kind::Agg { source: s, .. }
                 | Kind::Group { source: s, .. } => stack.push(*s),
                 Kind::Fix(..) | Kind::Top { .. } | Kind::Present { .. } | Kind::Try(_) => {}
-                _ => stack.extend(self.t.children(t)),
+                Kind::Var(_)
+                | Kind::Const(_)
+                | Kind::Prim(..)
+                | Kind::Record(_)
+                | Kind::Field(..)
+                | Kind::Ctor { .. }
+                | Kind::Let(..)
+                | Kind::Lam(..)
+                | Kind::App(..)
+                | Kind::Call { .. }
+                | Kind::Caller
+                | Kind::Key(_)
+                | Kind::KeyOf(..)
+                | Kind::Deref { .. }
+                | Kind::Tag(_)
+                | Kind::Rel(..)
+                | Kind::Transition(..)
+                | Kind::Restrict(..)
+                | Kind::EmptySet
+                | Kind::Singleton(_)
+                | Kind::Union(..)
+                | Kind::IsEmpty(_)
+                | Kind::Exists(_)
+                | Kind::Fresh(..)
+                | Kind::Placeholder { .. }
+                | Kind::Only(_)
+                | Kind::At { .. }
+                | Kind::AtApart { .. }
+                | Kind::Reject(_)
+                | Kind::Unreachable
+                | Kind::Skip
+                | Kind::Insert(..)
+                | Kind::Delete(..)
+                | Kind::Replace(..)
+                | Kind::Upsert { .. }
+                | Kind::Rejects { .. }
+                | Kind::Par(_)
+                | Kind::Fail(_)
+                | Kind::LetBang(..)
+                | Kind::Block(..)
+                | Kind::Transact(..) => stack.extend(self.t.children(t)),
             }
         }
         out
