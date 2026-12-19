@@ -1,0 +1,30 @@
+#[cfg(feature = "testing")]
+fn plain() {}
+#[cfg_attr(feature = "testing", derive(Debug))]
+struct Attr;
+#![cfg(any(test, feature = "testing"))]
+fn called() -> bool { cfg!(feature = "testing") }
+#[cfg(feature = r"testing")]
+fn raw() {}
+#[cfg(feature = r#"testing"#)]
+fn raw_hash() {}
+#[cfg(r#feature = "testing")]
+fn raw_name() {}
+#[cfg(feature = "test\x69ng")]
+fn escaped() {}
+#[cfg(feature = "\u{74}esti\u{6E}g")]
+fn unicode() {}
+#[cfg(feature = "test\
+       ing")]
+fn continued() {}
+#[cfg(test)]
+fn unit() {}
+#[cfg(feature = "testing2")]
+fn longer() {}
+#[cfg(feature = r"testing2")]
+fn raw_longer() {}
+#[cfg(feature = "test")]
+fn shorter() {}
+#[doc = "cfg(feature = \"testing\")"]
+fn documented() {}
+fn uncalled() -> bool { cfg!(feature = "tests") }

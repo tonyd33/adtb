@@ -623,6 +623,14 @@ fn each_collection_constructor_called_or_passed_collect_to_vec_vec_and_a_kept_or
 }
 
 #[test]
+fn a_testing_feature_gate_is_a_site_however_its_name_is_spelled_and_another_feature_is_not() {
+    assert_eq!(
+        sites_of("testing-gates.tql", "testing_gates", "testing_gates.rs.txt"),
+        lines_of("testing_gates.rs.txt", &[1, 3, 5, 6, 7, 9, 11, 13, 15, 17])
+    );
+}
+
+#[test]
 fn an_ungated_engine_handle_written_as_a_type_rename_alias_or_self_receiver_is_a_site() {
     assert_eq!(
         sites_of(
