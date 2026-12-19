@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::btree::Index;
-use crate::heap::{FieldType, Flags, Heap, HeapNo, walk};
+use crate::heap::{FieldType, Flags, Heap, HeapNo, Successor, walk};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Hold, Scope, Status, Transactions, Xid};
 use crate::runtime::{Entropy, Threads};
@@ -270,7 +270,7 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
             let h = &db.heaps[heap];
             let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().get()));
             let (u, _) = h
-                .update_pruning(&db.pager, tid, xid, row, &[0], &mut judge)
+                .update_pruning(&db.pager, Successor::of(tid, xid, row), &[0], &mut judge)
                 .kept(&crate::heap::Tested)
                 .expect("update");
             if !u.heap_only {

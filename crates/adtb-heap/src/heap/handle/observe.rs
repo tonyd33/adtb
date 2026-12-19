@@ -1,7 +1,7 @@
 //! The calls of a heap only tests and the test surface make.
 
 use super::*;
-use crate::heap::Tested;
+use crate::heap::{Successor, Tested};
 use crate::storage;
 
 /// One position of a heap's directory, as a test prints it.
@@ -95,7 +95,7 @@ impl Heap {
         row: &[Value],
         indexed: &[usize],
     ) -> Result<Updated, Error> {
-        let put = self.put_successor(pager, at.into(), xid, row, indexed, None)?;
+        let put = self.put_successor(pager, Successor::of(at, xid, row), indexed, None)?;
         Ok(put.kept(&Tested)?.0)
     }
 
@@ -129,7 +129,7 @@ impl Heap {
         to: &Heap,
         row: &[Value],
     ) -> Result<Tid, Error> {
-        let put = self.put_moved(pager, at.into(), xid, to, row, None)?;
+        let put = self.put_moved(pager, Successor::of(at, xid, row), to, None)?;
         Ok(put.kept(&Tested)?.0)
     }
 

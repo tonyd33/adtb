@@ -18,7 +18,7 @@ use super::super::root::{Changing, Root};
 use super::super::{Catalog, Read, Reader, Rewrite, Transactions};
 use crate::faults::Step;
 use crate::faults::armed::{self, Run, Site};
-use crate::heap::{self, Heap, Tested, Undo};
+use crate::heap::{self, Heap, Successor, Tested, Undo};
 use crate::key::{CtorId, Tid, Value};
 use crate::mvcc::{Begun, Fate, StatusError, Writers};
 use crate::test_world;
@@ -1326,9 +1326,10 @@ fn update_at(
     what: &str,
 ) -> (Vec<Run>, bool) {
     statement(w, fail, what, |list| {
-        let put =
-            w.heap
-                .update_pruning(&w.pager, tid, w.writer.xid(), &row, &[0], &mut w.removed());
+        let succ = Successor::of(tid, w.writer.xid(), &row);
+        let put = w
+            .heap
+            .update_pruning(&w.pager, succ, &[0], &mut w.removed());
         let (updated, old) = put.record(list, false, false)?;
         old.unchecked(&Tested);
         assert_eq!(hot, updated.heap_only, "{what}");
@@ -1378,10 +1379,8 @@ fn retag(w: &Wide, fail: Option<(Site, usize)>, what: &str) -> (Vec<Run>, bool) 
     statement(w, fail, what, |list| {
         let put = w.other.retag_pruning(
             &w.pager,
-            tid,
-            w.writer.xid(),
+            Successor::of(tid, w.writer.xid(), &row),
             (&w.heap, &[&w.heap, &w.other]),
-            &row,
             &mut w.removed(),
         );
         let (_, old) = put.record(list, true, false)?;

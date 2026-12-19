@@ -52,8 +52,8 @@ pub use undo::{Abandons, UncheckedWriter, Undo, Undoable};
 pub(crate) use version::HEADER_LEN;
 pub use version::{Flags, Header};
 
-use crate::key::Tid;
-use crate::mvcc::{Conflict, SerialId, Serializer};
+use crate::key::{Tid, Value};
+use crate::mvcc::{Conflict, SerialId, Serializer, Xid};
 use crate::steps::Change;
 use crate::storage::PageError;
 
@@ -196,6 +196,24 @@ impl WriteTarget {
                     deleters.into_iter().collect(),
                 )))
             }
+        }
+    }
+}
+
+/// The successor version `xid` writes of the version at `at`, holding `row`.
+#[derive(Clone, Copy, Debug)]
+pub struct Successor<'r> {
+    at: WriteTarget,
+    xid: Xid,
+    row: &'r [Value],
+}
+
+impl<'r> Successor<'r> {
+    pub fn of(at: impl Into<WriteTarget>, xid: Xid, row: &'r [Value]) -> Self {
+        Successor {
+            at: at.into(),
+            xid,
+            row,
         }
     }
 }

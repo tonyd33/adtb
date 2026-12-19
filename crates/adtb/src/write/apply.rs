@@ -5,7 +5,9 @@ use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
 
 use crate::exec::{Arena, Footprint, Grant, Held, Val, to_stored};
-use crate::heap::{self, Flags, Heap, Refused, Slots, Superseded, Unencodable, WriteTarget};
+use crate::heap::{
+    self, Flags, Heap, Refused, Slots, Successor, Superseded, Unencodable, WriteTarget,
+};
 use crate::key::{Entry, Tid, Value};
 use crate::mvcc::{Logged, Probe, Reader, Write, Xid};
 use crate::plan::{HeapId, IndexId};
@@ -299,7 +301,12 @@ impl<R: Runtime> Stmt<'_, R> {
                 let mut undo = self.undo.borrow_mut();
                 let room = undo.room(2)?;
                 let (up, old) = h
-                    .update_pruning(pager, tid, xid, &row, r.heap_only_fields(c), &mut judge)
+                    .update_pruning(
+                        pager,
+                        Successor::of(tid, xid, &row),
+                        r.heap_only_fields(c),
+                        &mut judge,
+                    )
                     .record(room, heap, heap)?;
                 drop(undo);
                 self.superseded(old)?;
@@ -324,7 +331,12 @@ impl<R: Runtime> Stmt<'_, R> {
                 let mut undo = self.undo.borrow_mut();
                 let room = undo.room(2)?;
                 let (at, old) = (source.heap)
-                    .retag_pruning(pager, tid, xid, (into, &source.sum), &row, &mut judge)
+                    .retag_pruning(
+                        pager,
+                        Successor::of(tid, xid, &row),
+                        (into, &source.sum),
+                        &mut judge,
+                    )
                     .record(room, from, to)?;
                 drop(undo);
                 self.superseded(old)?;

@@ -1,47 +1,44 @@
 use std::borrow::Borrow;
 
-use crate::key::{Tid, Value};
-use crate::mvcc::Xid;
+use crate::key::Tid;
 use crate::runtime::Runtime;
 use crate::steps::Change;
 use crate::storage::{Pager, Pid};
 
 use super::super::version::{Flags, Header};
 use super::super::write::{HeapWrite, Took};
-use super::super::{Error, Superseded, Undo, Undoable, WriteTarget};
+use super::super::{Error, Successor, Superseded, Undo, Undoable};
 use super::{Heap, Judge, Updated, version_bytes};
 
 impl Heap {
-    /// Write `row` as the successor `xid` makes of the version at `at`, and point that version at
-    /// it, pruning by `judge` a page found without room before looking further. Returns the
-    /// successor and the old version, with the changes that take the update back.
+    /// Write `succ`, and point the version it succeeds at it, pruning by `judge` a page found
+    /// without room before looking further. Returns the successor and the old version, with the
+    /// changes that take the update back.
     ///
     /// The successor is heap-only when it fits on the old version's page and no field listed in
     /// `indexed`, the key fields of every index over this heap's constructor, changes.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn update_pruning<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        at: impl Into<WriteTarget>,
-        xid: Xid,
-        row: &[Value],
+        succ: Successor<'_>,
         indexed: &[usize],
         judge: &mut Judge<'_>,
     ) -> Undoable<(Updated, Superseded)> {
-        (self.put_successor(pager, at.into(), xid, row, indexed, Some(judge)))
-            .unwrap_or_else(Undoable::failed)
+        (self.put_successor(pager, succ, indexed, Some(judge))).unwrap_or_else(Undoable::failed)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn put_successor<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        target: WriteTarget,
-        xid: Xid,
-        row: &[Value],
+        succ: Successor<'_>,
         indexed: &[usize],
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<(Updated, Superseded)>, Error> {
+        let Successor {
+            at: target,
+            xid,
+            row,
+        } = succ;
         let at = target.tid;
         let (old_row, pointers) = loop {
             let raw = self.raw(pager, at)?;
@@ -128,10 +125,11 @@ impl Heap {
         }
     }
 
-    /// Move the row whose version is at `at` into heap `to` of `sum`, the heaps of every
-    /// constructor of this heap's relation, as `row`, written by `xid`, pruning a page of `to`
-    /// found without room by `judge`, a judge of `to`'s versions, before looking further. Returns
-    /// the new version's TID and the old version, with the changes that take the retag back.
+    /// Move the row whose version `succ` succeeds into heap `to` of `sum`, the heaps of every
+    /// constructor of this heap's relation, as `succ`'s row, written by its xid, pruning a page
+    /// of `to` found without room by `judge`, a judge of `to`'s versions, before looking further.
+    /// Returns the new version's TID and the old version, with the changes that take the retag
+    /// back.
     ///
     /// The new version has the retagged-in flag; the old one gets `xid` as its deleter, the moved
     /// flag and `next` naming the new one. Each out-of-line value of `row` is written to `to`'s
@@ -141,14 +139,11 @@ impl Heap {
     ///
     /// Panics:
     /// - `to` is this heap.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn retag_pruning<R: Runtime, H: Borrow<Heap>>(
         &self,
         pager: &Pager<R>,
-        at: impl Into<WriteTarget>,
-        xid: Xid,
+        succ: Successor<'_>,
         (to, sum): (&Heap, &[H]),
-        row: &[Value],
         judge: &mut Judge<'_>,
     ) -> Undoable<(Tid, Superseded)> {
         let holds = |h: &Heap| sum.iter().any(|s| s.borrow().id == h.id);
@@ -156,21 +151,22 @@ impl Heap {
             let (from, to) = (self.id, to.id);
             return Undoable::failed(Error::OtherSum { from, to });
         }
-        (self.put_moved(pager, at.into(), xid, to, row, Some(judge)))
-            .unwrap_or_else(Undoable::failed)
+        (self.put_moved(pager, succ, to, Some(judge))).unwrap_or_else(Undoable::failed)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn put_moved<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        target: WriteTarget,
-        xid: Xid,
+        succ: Successor<'_>,
         to: &Heap,
-        row: &[Value],
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<(Tid, Superseded)>, Error> {
         assert_ne!(self.id, to.id, "a retag moves a row to another heap");
+        let Successor {
+            at: target,
+            xid,
+            row,
+        } = succ;
         let at = target.tid;
         target.check(self.id(), self.raw(pager, at)?, |v| Header::read(v))?;
         let (body, held) = to.body(pager, xid, row, &[])?;

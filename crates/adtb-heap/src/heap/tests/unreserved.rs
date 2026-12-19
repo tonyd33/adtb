@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::process;
 
-use super::super::{Error as HeapError, FieldType, Heap};
+use super::super::{Error as HeapError, FieldType, Heap, Successor};
 use crate::key::{Scalar, Value};
 use crate::mvcc::{StatusError, Transactions, Xid};
 use adtb_store::storage::{Damage, Options, PageError, Pager, Pid, Shape};
@@ -49,7 +49,8 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
         let begun = txns.begin(&pager).unwrap();
         let y = begun.xid();
         let mut judge = txns.judge_now(&pager, heap.id().get());
-        let got = heap.update_pruning(&pager, target, y, &[Value::I64(3)], &[], &mut judge);
+        let succ = Successor::of(target, y, &[Value::I64(3)]);
+        let got = heap.update_pruning(&pager, succ, &[], &mut judge);
         let got = got.kept(&crate::heap::Tested);
         assert_eq!(Err(HeapError::Page(refused_page(page))), got);
         assert_eq!(BTreeMap::from([(page, FRAME)]), pager.damaged());
