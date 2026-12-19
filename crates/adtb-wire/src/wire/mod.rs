@@ -1,11 +1,17 @@
 //! Encode and decode the wire protocol: frames, primitives, message reassembly and values.
 
 mod frame;
+mod message;
 mod primitives;
 mod reassembly;
 mod value;
 
 pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
+pub use message::{
+    Bind, Call, CallOptions, CallText, Durability, End, Format, HANDSHAKE_FRAME, Hello, LEAST_CREDIT,
+    PREFACE, Param, Proto, Ready, Refusal, Refused, read_credit_increment, read_empty, read_nonce,
+    rows_body,
+};
 pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
 pub use value::{Ctor, DEPTH, Field, ResultType, Type, Value, decode, encode, levels};
@@ -58,6 +64,8 @@ pub enum Error {
     NonCanonicalFloat,
     SetOrder,
     NotOfType,
+    /// A field of a message holds a value its message does not allow.
+    InvalidField(&'static str),
 }
 
 impl std::fmt::Display for Error {
