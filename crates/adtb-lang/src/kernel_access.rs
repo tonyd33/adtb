@@ -1,92 +1,56 @@
 use super::{Const, Kind, Tm, TxnOptions, Var};
 
+/// Define, for each variant given, a method returning its parts, `None` for any other term, or
+/// returning whether the term is of the variants named.
+macro_rules! accessors {
+    ($($(#[$doc:meta])* $name:ident -> $out:ty { $pat:pat => $parts:expr })*) => {
+        $(
+            $(#[$doc])*
+            pub fn $name(&self) -> Option<$out> {
+                match self {
+                    $pat => Some($parts),
+                    _ => None,
+                }
+            }
+        )*
+    };
+    ($($(#[$doc:meta])* $name:ident is $pat:pat,)*) => {
+        $(
+            $(#[$doc])*
+            pub fn $name(&self) -> bool {
+                matches!(self, $pat)
+            }
+        )*
+    };
+}
+
 impl Kind {
-    /// Returns the variable this term reads, `None` for any other term.
-    pub fn as_var(&self) -> Option<Var> {
-        match self {
-            Kind::Var(v) => Some(*v),
-            _ => None,
-        }
+    accessors! {
+        /// Returns the variable this term reads.
+        as_var -> Var { Kind::Var(v) => *v }
+        /// Returns the constructor and fields of a constructor value.
+        as_ctor -> (u32, &[(String, Tm)]) { Kind::Ctor { ctor, fields } => (*ctor, fields) }
+        /// Returns the record and the name of a field read.
+        as_field -> (Tm, &str) { Kind::Field(x, f) => (*x, f) }
+        /// Returns the row whose key this reads.
+        as_key -> Tm { Kind::Key(x) => *x }
+        /// Returns the block and options of a `transact`.
+        as_transact -> (Tm, &TxnOptions) { Kind::Transact(b, o) => (*b, o) }
+        as_const -> &Const { Kind::Const(c) => c }
+        /// Returns the fields of a record or constructor value.
+        built_fields -> &[(String, Tm)] { Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => fs }
+        /// Returns the condition and the two branches of an `if`.
+        as_if -> (Tm, Tm, Tm) { Kind::If(c, a, b) => (*c, *a, *b) }
+        /// Returns the variable, bound value and body of a `let`.
+        as_let -> (Var, Tm, Tm) { Kind::Let(x, e, body) => (*x, *e, *body) }
     }
 
-    pub fn is_empty_set(&self) -> bool {
-        matches!(self, Kind::EmptySet)
-    }
-
-    pub fn is_unreachable(&self) -> bool {
-        matches!(self, Kind::Unreachable)
-    }
-
-    /// Returns the constructor and fields of a constructor value, `None` for any other term.
-    pub fn as_ctor(&self) -> Option<(u32, &[(String, Tm)])> {
-        match self {
-            Kind::Ctor { ctor, fields } => Some((*ctor, fields)),
-            _ => None,
-        }
-    }
-
-    /// Returns the record and the name of a field read, `None` for any other term.
-    pub fn as_field(&self) -> Option<(Tm, &str)> {
-        match self {
-            Kind::Field(x, f) => Some((*x, f)),
-            _ => None,
-        }
-    }
-
-    /// Returns the row whose key this reads, `None` for any other term.
-    pub fn as_key(&self) -> Option<Tm> {
-        match self {
-            Kind::Key(x) => Some(*x),
-            _ => None,
-        }
-    }
-
-    /// Returns the block and options of a `transact`, `None` for any other term.
-    pub fn as_transact(&self) -> Option<(Tm, &TxnOptions)> {
-        match self {
-            Kind::Transact(b, o) => Some((*b, o)),
-            _ => None,
-        }
-    }
-
-    pub fn as_const(&self) -> Option<&Const> {
-        match self {
-            Kind::Const(c) => Some(c),
-            _ => None,
-        }
-    }
-
-    /// Returns whether this is a comprehension.
-    pub fn is_for(&self) -> bool {
-        matches!(self, Kind::For(..))
-    }
-
-    /// Returns the fields of a record or constructor value, `None` for any other term.
-    pub fn built_fields(&self) -> Option<&[(String, Tm)]> {
-        match self {
-            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => Some(fs),
-            _ => None,
-        }
-    }
-
-    /// Returns whether this chooses one of its subterms by a value: an `if` or a `case`.
-    pub fn is_branch(&self) -> bool {
-        matches!(self, Kind::If(..) | Kind::Case { .. })
-    }
-
-    /// Returns the condition and the two branches of an `if`, `None` for any other term.
-    pub fn as_if(&self) -> Option<(Tm, Tm, Tm)> {
-        match self {
-            Kind::If(c, a, b) => Some((*c, *a, *b)),
-            _ => None,
-        }
-    }
-
-    /// Returns the variable, bound value and body of a `let`, `None` for any other term.
-    pub fn as_let(&self) -> Option<(Var, Tm, Tm)> {
-        match self {
-            Kind::Let(x, e, body) => Some((*x, *e, *body)),
-            _ => None,
-        }
+    accessors! {
+        is_empty_set is Kind::EmptySet,
+        is_unreachable is Kind::Unreachable,
+        /// Returns whether this is a comprehension.
+        is_for is Kind::For(..),
+        /// Returns whether this chooses one of its subterms by a value: an `if` or a `case`.
+        is_branch is Kind::If(..) | Kind::Case { .. },
     }
 }
