@@ -22,14 +22,14 @@
 [prod]
 "crates/adtb" = 288564
 "crates/adtb-codegen" = 4764
-"crates/adtb-exec" = 109849
-"crates/adtb-file" = 6558
+"crates/adtb-exec" = 109939
+"crates/adtb-file" = 6562
 "crates/adtb-heap" = 48740
-"crates/adtb-lang" = 368287
-"crates/adtb-server" = 3216
+"crates/adtb-lang" = 368298
+"crates/adtb-server" = 3246
 "crates/adtb-shell" = 3858
 "crates/adtb-store" = 116266
-"crates/adtb-sys" = 23608
+"crates/adtb-sys" = 23620
 "crates/adtb-tree-sitter" = 107
 "xtask" = 29350
 
@@ -42,14 +42,14 @@
 "crates/adtb-file" = 1168
 "crates/adtb-heap" = 64529
 "crates/adtb-heap-cap" = 4988
-"crates/adtb-lang" = 88691
+"crates/adtb-lang" = 88697
 "crates/adtb-reference" = 29651
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 8159
 "crates/adtb-sim" = 326181
 "crates/adtb-simkit" = 5365
-"crates/adtb-store" = 99499
+"crates/adtb-store" = 99635
 "crates/adtb-sys" = 11667
 "crates/adtb-testkit" = 155616
 "crates/adtb-tree-sitter" = 1237
