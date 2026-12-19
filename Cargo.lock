@@ -140,7 +140,9 @@ version = "0.1.0"
 name = "adtb-server"
 version = "0.1.0"
 dependencies = [
+ "adtb",
  "adtb-lang",
+ "adtb-sys",
 ]
 
 [[package]]
@@ -166,6 +168,7 @@ dependencies = [
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-reference",
+ "adtb-server",
  "adtb-simkit",
  "adtb-store",
  "adtb-sys",

@@ -20,6 +20,7 @@ adtb-heap = { path = "crates/adtb-heap" }
 adtb-lang = { path = "crates/adtb-lang" }
 adtb-reference = { path = "crates/adtb-reference" }
 adtb-script = { path = "crates/adtb-script" }
+adtb-server = { path = "crates/adtb-server" }
 adtb-sim = { path = "crates/adtb-sim" }
 adtb-simkit = { path = "crates/adtb-simkit" }
 adtb-store = { path = "crates/adtb-store" }

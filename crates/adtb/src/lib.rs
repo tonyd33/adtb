@@ -17,8 +17,8 @@ mod write;
 pub use adtb_exec::batch;
 use adtb_exec::{exec, plan};
 use adtb_heap::{heap, history, vacuum};
-pub use adtb_store::key;
 use adtb_store::{btree, faults, mvcc, ranks, steps};
+pub use adtb_store::{daemon, key};
 pub use adtb_sys::runtime;
 
 pub use adtb_store::storage::Passphrase;
@@ -45,3 +45,4 @@ pub use catalog::{Dormant, version_hash};
 pub use delta::{CheckPlan, Part as DeltaPart};
 pub use exec::HostError;
 pub use exec::Val as Value;
+pub use exec::{Connection, Cx, Linked, Scheduler};

@@ -8,7 +8,7 @@ use std::time::Duration;
 use adtb_sys::fatal::serving;
 use adtb_sys::lock::Lock;
 
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId, Ticket};
+use crate::runtime::{Completion, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 macro_rules! roles {
     ($($(#[$doc:meta])* $role:ident = $name:literal, daemon: $daemon:literal, latches: $latches:literal;)*) => {
@@ -70,6 +70,10 @@ roles! {
     Reindex = "reindex", daemon: false, latches: true;
     /// A compaction job.
     Compact = "compact", daemon: false, latches: true;
+    /// A listener of the server, accepting connections on one socket.
+    Listener = "listener", daemon: true, latches: false;
+    /// The waker of the server's connections at their deadlines, touching no socket.
+    ConnReaper = "connection reaper", daemon: true, latches: false;
 }
 
 /// Returns the threads beside the workers that may latch pages at once.
@@ -328,6 +332,16 @@ impl<R: Runtime> Running<R> {
     /// Submit a timer that wakes the thread at `at`.
     pub fn timer(&mut self, at: Instant) -> Ticket {
         self.io.submit(Op::Timer { at })
+    }
+
+    /// Submit `op` on the thread's queue.
+    pub fn submit(&mut self, op: Op) -> Ticket {
+        self.io.submit(op)
+    }
+
+    /// Returns an op that has completed, taking it.
+    pub fn completed(&mut self) -> Option<Completion> {
+        self.io.poll()
     }
 
     /// Returns a timer that has completed, taking it.

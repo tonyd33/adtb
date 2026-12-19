@@ -134,7 +134,11 @@ socket ops and worker loop of
 [runtime.md §2.1 and §2.2](runtime.md#21-sockets). An open connection
 with no running call holds its socket, its buffers and one `Recv` in
 flight, as [../spec/wire.md §1.4](../spec/wire.md#14-server-scheduling)
-requires. None of this subsection is built yet
+requires. Built so far, over a service of bytes in place of the wire
+protocol's frames: a connection's buffers, bounds, `Recv`, `Send` and
+end, the listener, the reaper's handshake limit and the shutdown order.
+Not built: frames, wire credit, `Retry { Shutdown }`, the stream idle
+limit and the listener's bound on its connections
 ([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
 
 Postconditions of a connection:
