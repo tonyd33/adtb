@@ -1298,7 +1298,19 @@ impl Compiler<'_> {
         {
             out.push(why);
         }
-        if let Form::For(y, src, body) = kind.form()
+        let each = match kind.form() {
+            Form::For(y, src, body) => Some((y, src, body)),
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => None,
+        };
+        if let Some((y, src, body)) = each
             && let Kind::Rel(rel, s) = self.kind(src)
             && let Some(why) = self.overlap(y, rel, &self.ctors_or_all(rel, &s), body)
         {

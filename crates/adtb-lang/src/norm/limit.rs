@@ -78,14 +78,23 @@ impl Written {
 /// Returns the height of a term given each child's `height`. A block's body stands at the block's
 /// height, so every walk of a block must take its statements in a loop.
 fn stack_height(kind: &Kind, height: impl Fn(Tm) -> u32) -> u32 {
-    if let Form::Block(write, body) = kind.form() {
-        return (height(write) + 1).max(height(body));
+    match kind.form() {
+        Form::Block(write, body) => (height(write) + 1).max(height(body)),
+        Form::Empty
+        | Form::One(_)
+        | Form::Union(..)
+        | Form::For(..)
+        | Form::If(..)
+        | Form::Case(..)
+        | Form::Let(..)
+        | Form::LetBang(..)
+        | Form::Whole => kind
+            .children()
+            .iter()
+            .map(|c| height(*c) + 1)
+            .max()
+            .unwrap_or(0),
     }
-    kind.children()
-        .iter()
-        .map(|c| height(*c) + 1)
-        .max()
-        .unwrap_or(0)
 }
 
 /// What normalising one root has spent.

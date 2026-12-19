@@ -963,6 +963,15 @@ fn each_match_naming_the_kernel_kind_by_path_import_or_rename_is_a_site_and_anot
 }
 
 #[test]
+fn each_partial_dispatch_on_the_kernel_form_by_path_import_or_rename_is_a_site_and_a_full_match_is_not()
+ {
+    assert_eq!(
+        sites_of("kind-matches.tql", "kind_matches", "kind_forms.rs.txt"),
+        lines_of("kind_forms.rs.txt", &[5, 6, 8, 9, 10, 11, 12, 13, 17])
+    );
+}
+
+#[test]
 fn each_broken_variant_named_as_a_value_imported_or_renamed_outside_a_pattern_is_a_site() {
     assert_eq!(
         sites_of("api-broken.tql", "api_broken", "api_broken.rs.txt"),

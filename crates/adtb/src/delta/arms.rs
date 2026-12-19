@@ -113,8 +113,17 @@ fn arm_of(
                 .contains(&v)
                 .then(|| Build::new(schema, terms).var(xk));
         }
-        let Form::Case(scrutinee, arms) = terms.kind(t).form() else {
-            return None;
+        let (scrutinee, arms) = match terms.kind(t).form() {
+            Form::Case(scrutinee, arms) => (scrutinee, arms),
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::If(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => return None,
         };
         if terms.kind(scrutinee).as_var() != Some(x) {
             return None;

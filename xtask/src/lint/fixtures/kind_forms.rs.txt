@@ -1,0 +1,18 @@
+use adtb_lang::kernel::{Form, Kind};
+use crate::kernel::Form as F;
+use crate::textual::form::Form as Shown;
+fn f(k: &Kind, s: Shown) {
+    match k.form() { Form::Block(w, b) => 1, _ => 0 };
+    match k.form() { F::For(..) => 1, other => 0 };
+    match k.form() { kernel::Form::Empty => 1, Form::One(_) | Form::Union(..) | Form::For(..) | Form::If(..) | Form::Case(..) | Form::Let(..) | Form::LetBang(..) | Form::Block(..) | Form::Whole => 0 };
+    if let Form::Block(w, b) = k.form() {}
+    let Form::Case(s, arms) = k.form() else { return };
+    while let F::Let(..) = k.form() {}
+    if let Some(Form::Whole) = Some(k.form()) {}
+    matches!(k.form(), Form::Empty);
+    matches!(k.form(), kernel::Form::Whole);
+    match s { Shown::Unit => 1, _ => 0 };
+    if let Shown::Unit = s {}
+    let (a, b) = (1, 2);
+    if let Form::Whole = k.form() {}
+}

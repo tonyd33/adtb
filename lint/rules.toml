@@ -730,8 +730,8 @@ exclude = [
 
 [rule.rows.kind_matches]
 kind = "ratchet"
-why = "A `match` on the kernel's term `Kind` outside the kernel module repeats the kernel's variant list, so a new variant must be found at every copy and a wildcard arm takes it silently; the row also counts a one-variant shape test such as `matches!(k, Kind::Var(_))`, which repeats no list."
-fix = "Ask the kernel through a method that names the question, such as a walk over a term's children or an accessor for one variant, and keep the variant lists in the kernel module; an `if let`, a `let .. else`, a nested match of one variant per arm or a helper in another module that hides the match does not count."
+why = "A `match` on the kernel's term `Kind` outside the kernel module repeats the kernel's variant list, so a new variant must be found at every copy and a wildcard arm takes it silently, as a partial dispatch on `Form` takes a new form; the row also counts a one-variant shape test such as `matches!(k, Kind::Var(_))`, which repeats no list."
+fix = "Ask the kernel through a method that names the question, such as a walk over a term's children or an accessor for one variant, and keep the variant lists in the kernel module; an `if let`, a `let .. else`, a nested match of one variant per arm or a helper in another module that hides the match does not count. A dispatch on the kernel's `Form` names every form: an `if let`, a `let .. else`, a `matches!` or a `match` with a `_` or lone binding arm on `Form` counts."
 
 [[rule]]
 query = "new-text.tql"
