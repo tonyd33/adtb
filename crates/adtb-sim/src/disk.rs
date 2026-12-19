@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use adtb_sys::runtime::{
-    AllocateFate, Faults, ForceFate, IoError, Landing, ReadFate, WriteFate, decide_allocate,
-    decide_force, decide_read, decide_unforced, decide_write,
+    AlignedBuf, AllocateFate, Done, Faults, ForceFate, IoError, Landing, ReadFate, WriteFate,
+    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
 };
 
 use crate::Trace;
@@ -1009,5 +1009,29 @@ mod sparse {
             }
             out
         }
+    }
+}
+
+pub(crate) fn check_geometry(faults: &Faults) {
+    assert!(
+        faults.geometry.sector() > 0
+            && (AlignedBuf::ALIGN as u64).is_multiple_of(faults.geometry.sector()),
+        "sector size must divide the I/O buffer alignment"
+    );
+}
+
+/// Returns `done` with each path it lists taken from the root at `base`.
+pub(crate) fn from_root(base: &str, done: Done) -> Done {
+    match done {
+        Done::Listed(paths) if !base.is_empty() => Done::Listed(
+            paths
+                .into_iter()
+                .map(|p| {
+                    p.strip_prefix(base)
+                        .map_or(p.clone(), |r| r.trim_start_matches('/').to_owned())
+                })
+                .collect(),
+        ),
+        other => other,
     }
 }

@@ -12,6 +12,7 @@ mod host_fns;
 mod limits_search;
 mod metrics;
 mod name_oracle;
+mod network;
 mod principal;
 mod registered;
 mod registry;

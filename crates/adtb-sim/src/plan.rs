@@ -256,6 +256,8 @@ pub enum Action {
     /// Preconditions:
     /// - The index is inside the write; submission panics otherwise.
     Flip(usize),
+    /// Complete a `Recv` or `Send` with at most this many bytes, at least one.
+    Short(usize),
 }
 
 impl Action {
@@ -267,6 +269,7 @@ impl Action {
             Action::Hold => Planned::Hold,
             Action::Tear(..) => Planned::Tear,
             Action::Flip(_) => Planned::Flip,
+            Action::Short(_) => Planned::Short,
         }
     }
 
@@ -276,6 +279,7 @@ impl Action {
             Action::Lose => Action::Lose,
             Action::Hold => Action::Hold,
             Action::Flip(at) => Action::Flip(*at),
+            Action::Short(most) => Action::Short(*most),
             Action::Run(_) | Action::Tear(..) => unreachable!("a run or a tear acts once"),
         }
     }
@@ -296,6 +300,7 @@ pub enum Planned {
     Hold,
     Tear,
     Flip,
+    Short,
 }
 
 #[derive(Debug)]
@@ -513,7 +518,7 @@ impl Submitted {
         self.len
     }
 
-    /// Returns the bytes of a write.
+    /// Returns the bytes of a write, and the bytes a `Send` or `Recv` moved once it completed.
     pub fn bytes(&self) -> Option<&[u8]> {
         self.bytes.as_deref()
     }
@@ -557,8 +562,13 @@ impl OpLog {
         entries.len() - 1
     }
 
-    pub(crate) fn complete(&self, at: usize, now: Instant) {
-        self.lock()[at].completed = Some(now);
+    /// Mark entry `at` completed at `now`, having moved `moved` if it is a `Send` or `Recv`.
+    pub(crate) fn complete(&self, at: usize, now: Instant, moved: Option<&[u8]>) {
+        let mut entries = self.lock();
+        entries[at].completed = Some(now);
+        if let Some(moved) = moved {
+            entries[at].bytes = Some(moved.to_vec());
+        }
     }
 }
 
@@ -746,5 +756,80 @@ impl Planner {
             path: path.map(str::to_owned),
         });
         Some(action)
+    }
+}
+
+/// The outcome a plan gives an op in place of running it on the disk.
+#[derive(Debug)]
+pub(crate) enum Injected {
+    Fail(IoError),
+    Lose,
+    Tear(Vec<bool>),
+    Flip(usize),
+    Short(usize),
+}
+
+impl Injected {
+    /// Panic unless a tear's mask has no flag past the units of a write of `len` bytes in atomic
+    /// units of `unit` bytes, and a flip's index is inside the write.
+    pub(crate) fn fits(&self, len: usize, unit: u64) {
+        match self {
+            Injected::Tear(mask) => {
+                let units = (len as u64).div_ceil(unit);
+                assert!(
+                    mask.len() as u64 <= units,
+                    "a tear's mask has a flag per atomic unit of its write: {} flags for a write \
+                     of {len} bytes in {units} units of {unit}",
+                    mask.len()
+                );
+            }
+            Injected::Flip(at) => assert!(
+                *at < len,
+                "a flip inverts a byte of its write: byte {at} of a write of {len} bytes"
+            ),
+            Injected::Fail(_) | Injected::Lose | Injected::Short(_) => {}
+        }
+    }
+}
+
+/// Returns what `action`, planned for an op of `kind`, injects, and whether it holds the op.
+pub(crate) fn injection(action: Option<Action>, kind: OpKind) -> (Option<Injected>, bool) {
+    match action {
+        None => (None, false),
+        Some(Action::Run(body)) => {
+            body();
+            (None, false)
+        }
+        Some(Action::Fail(error)) => (Some(Injected::Fail(error)), false),
+        Some(Action::Lose) => {
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be lost, not a {kind:?}"
+            );
+            (Some(Injected::Lose), false)
+        }
+        Some(Action::Hold) => (None, true),
+        Some(Action::Tear(mask, body)) => {
+            body();
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be torn, not a {kind:?}"
+            );
+            (Some(Injected::Tear(mask)), false)
+        }
+        Some(Action::Flip(at)) => {
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be flipped, not a {kind:?}"
+            );
+            (Some(Injected::Flip(at)), false)
+        }
+        Some(Action::Short(most)) => {
+            assert!(
+                matches!(kind, OpKind::Recv | OpKind::Send) && most > 0,
+                "only a Recv or a Send is shortened, to a byte or more, not a {kind:?} to {most}"
+            );
+            (Some(Injected::Short(most)), false)
+        }
     }
 }

@@ -12,21 +12,14 @@ use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
     AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, HostSize, HostUnread, Instant,
-    Io, IoError, Op, OpKind, Runtime, ThreadId, Threads, Ticket,
+    Io, IoError, Op, Runtime, ThreadId, Threads, Ticket,
 };
 
 use crate::Trace;
-use crate::disk::{Ctx, Disk, InFlight, Ino, Recording};
-use crate::plan::{Action, Count, Match, Numbered, OpLog, Plan, Planner};
+use crate::disk::{Ctx, Disk, InFlight, Ino, Recording, check_geometry, from_root};
+use crate::net::{Net, Queues, Ran};
+use crate::plan::{Count, Injected, Match, Numbered, OpLog, Plan, Planner, injection};
 use crate::rng::Rng;
-
-fn check_geometry(faults: &Faults) {
-    assert!(
-        faults.geometry.sector() > 0
-            && (AlignedBuf::ALIGN as u64).is_multiple_of(faults.geometry.sector()),
-        "sector size must divide the I/O buffer alignment"
-    );
-}
 
 const WALL_ORIGIN: Duration = Duration::from_secs(1_767_225_600);
 
@@ -74,6 +67,7 @@ enum Phase {
     Panicked(Box<dyn Any + Send>),
     Deadlocked(String),
     Held(String),
+    InFlight(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,13 +88,13 @@ struct SimThread {
     turn: Arc<Condvar>,
 }
 
-struct Event {
+pub(crate) struct Event {
     ring: usize,
-    ticket: u64,
-    submitter: usize,
-    op: Op,
+    pub(crate) ticket: u64,
+    pub(crate) submitter: usize,
+    pub(crate) op: Op,
     upto: u64,
-    injected: Option<Injected>,
+    pub(crate) injected: Option<Injected>,
     logged: Vec<(OpLog, usize)>,
 }
 
@@ -108,40 +102,8 @@ struct Event {
     clippy::disallowed_methods,
     reason = "permanent: the simulator makes the tickets of the ops submitted to it"
 )]
-fn ticket(n: u64) -> Ticket {
+pub(crate) fn ticket(n: u64) -> Ticket {
     Ticket::new(n)
-}
-
-/// The outcome a plan gives an op in place of running it on the disk.
-#[derive(Debug)]
-enum Injected {
-    Fail(IoError),
-    Lose,
-    Tear(Vec<bool>),
-    Flip(usize),
-}
-
-impl Injected {
-    /// Panic unless a tear's mask has no flag past the units of a write of `len` bytes in atomic
-    /// units of `unit` bytes, and a flip's index is inside the write.
-    fn fits(&self, len: usize, unit: u64) {
-        match self {
-            Injected::Tear(mask) => {
-                let units = (len as u64).div_ceil(unit);
-                assert!(
-                    mask.len() as u64 <= units,
-                    "a tear's mask has a flag per atomic unit of its write: {} flags for a write \
-                     of {len} bytes in {units} units of {unit}",
-                    mask.len()
-                );
-            }
-            Injected::Flip(at) => assert!(
-                *at < len,
-                "a flip inverts a byte of its write: byte {at} of a write of {len} bytes"
-            ),
-            Injected::Fail(_) | Injected::Lose => {}
-        }
-    }
 }
 
 struct State {
@@ -169,6 +131,7 @@ struct State {
     /// and no event but a daemon's was pending.
     daemons_alone: u64,
     host: Result<HostSize, HostUnread>,
+    net: Net,
 }
 
 /// The host a simulation reports until a run states another.
@@ -274,6 +237,7 @@ impl Sim {
             next_ticket: 0,
             daemons_alone: 0,
             host: Ok(HOST),
+            net: Net::new(root.split()),
         };
         Sim {
             shared: Arc::new(Shared {
@@ -390,6 +354,8 @@ impl Sim {
             st.rings.clear();
             st.handles.clear();
             st.roots.clear();
+            let process = st.process;
+            st.net.end_process(process);
             *lock(&self.shared.panic) = None;
             let (now, process) = (st.now, st.process);
             trace!(st.trace, "t={now} process {process} starts");
@@ -438,6 +404,10 @@ impl Sim {
             Phase::Held(ops) => {
                 drop(st);
                 panic!("the run ends with an op held: {ops}")
+            }
+            Phase::InFlight(ops) => {
+                drop(st);
+                panic!("the run ends with a socket op in flight: {ops}")
             }
             Phase::Idle | Phase::Running => unreachable!(),
         }
@@ -545,37 +515,7 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
             wake_all(shared, &st);
             return Err(Halt);
         }
-        st.events.clear();
-        if !st.held.is_empty() {
-            let held = std::mem::take(&mut st.held);
-            let ops: Vec<String> = held
-                .iter()
-                .map(|e| {
-                    format!(
-                        "{:?} {:?}",
-                        e.op.kind(),
-                        st.path_of(&e.op).unwrap_or_default()
-                    )
-                })
-                .collect();
-            st.phase = Phase::Held(ops.join(", "));
-        } else if ended {
-            st.phase = Phase::Finished;
-        } else {
-            let blocked: Vec<String> = st
-                .threads
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.status != Status::Done)
-                .map(|(i, t)| format!("thread {i} {:?} {:?}", t.name, t.status))
-                .collect();
-            let alone = if alone_too_long {
-                format!("only daemons ran for {DAEMONS_ALONE} switches; ")
-            } else {
-                String::new()
-            };
-            st.phase = Phase::Deadlocked(format!("{alone}{}", blocked.join(", ")));
-        }
+        st.end_run(ended, alone_too_long);
         wake_all(shared, &st);
         return Err(Halt);
     };
@@ -604,6 +544,54 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
 }
 
 impl State {
+    /// End the run with no thread able to run and no event due: held when an op is held, in
+    /// flight when a socket op of a thread that is no daemon waits after every such thread
+    /// returned, finished when no other did not, else deadlocked.
+    fn end_run(&mut self, ended: bool, alone_too_long: bool) {
+        self.events.clear();
+        if !self.held.is_empty() {
+            let held = std::mem::take(&mut self.held);
+            let ops: Vec<String> = held
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{:?} {:?}",
+                        e.op.kind(),
+                        self.path_of(&e.op).unwrap_or_default()
+                    )
+                })
+                .collect();
+            self.phase = Phase::Held(ops.join(", "));
+        } else if ended {
+            let live = self.net.describe(|e| !self.threads[e.submitter].daemon);
+            self.phase = if live.is_empty() {
+                Phase::Finished
+            } else {
+                Phase::InFlight(live)
+            };
+        } else {
+            let blocked: Vec<String> = self
+                .threads
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.status != Status::Done)
+                .map(|(i, t)| format!("thread {i} {:?} {:?}", t.name, t.status))
+                .collect();
+            let alone = if alone_too_long {
+                format!("only daemons ran for {DAEMONS_ALONE} switches; ")
+            } else {
+                String::new()
+            };
+            let waiting = self.net.describe(|_| true);
+            let waiting = if waiting.is_empty() {
+                waiting
+            } else {
+                format!("; socket ops waiting on their peers: {waiting}")
+            };
+            self.phase = Phase::Deadlocked(format!("{alone}{}{waiting}", blocked.join(", ")));
+        }
+    }
+
     fn is_daemon_timer(&self, event: &Event) -> bool {
         matches!(event.op, Op::Timer { .. }) && self.threads[event.submitter].daemon
     }
@@ -694,7 +682,7 @@ impl State {
                 .and_then(|h| h.as_ref())
                 .map(|(_, path)| path.clone()),
             Op::Timer { .. } => None,
-            op => unreachable!("{:?} is refused at submission", op.kind()),
+            op => self.net.path_of(op),
         }
     }
 
@@ -707,6 +695,9 @@ impl State {
     }
 
     fn deliver(&mut self, event: Event) {
+        if event.op.kind().is_net() {
+            return self.deliver_net(event);
+        }
         let Event {
             ring,
             ticket: id,
@@ -719,7 +710,7 @@ impl State {
         let now = self.now;
         trace!(self.trace, "t={now} complete {id}");
         for (log, at) in logged {
-            log.complete(at, Instant::from_nanos(now));
+            log.complete(at, Instant::from_nanos(now), None);
         }
         let (buf, result) = match injected {
             None => self.perform(op, upto),
@@ -760,6 +751,7 @@ impl State {
                     Injected::Tear(_) | Injected::Flip(_) => {
                         unreachable!("a tear or a flip runs on the disk")
                     }
+                    Injected::Short(_) => unreachable!("only the network shortens an op"),
                 };
                 (buf, result)
             }
@@ -771,6 +763,52 @@ impl State {
             result,
         });
         self.unpark(submitter);
+    }
+
+    /// Run the network op of `event`, due now, completing it unless it waits.
+    fn deliver_net(&mut self, event: Event) {
+        let now = self.now;
+        trace!(
+            self.trace,
+            "t={now} run {} {:?}",
+            event.ticket,
+            event.op.kind()
+        );
+        let mut q = Queues {
+            events: &mut self.events,
+            held: &mut self.held,
+            trace: &mut self.trace,
+            now,
+        };
+        let ran = match event.op {
+            Op::Cancel { target } => {
+                if let Some(taken) = self.net.withdraw(target, &mut q) {
+                    self.finish(taken, Err(IoError::Canceled));
+                }
+                Ran::Done(event, Ok(Done::Settled))
+            }
+            _ => self.net.run(event, &mut q),
+        };
+        if let Ran::Done(event, result) = ran {
+            self.finish(event, result);
+        }
+    }
+
+    /// Complete the network op of `event` with `result`, logging the bytes a `Send` or `Recv`
+    /// moved.
+    fn finish(&mut self, event: Event, result: Result<Done, IoError>) {
+        let (buf, moved) = crate::net::returned(event.op, &result);
+        let now = self.now;
+        trace!(self.trace, "t={now} complete {} {result:?}", event.ticket);
+        for (log, at) in event.logged {
+            log.complete(at, Instant::from_nanos(now), moved.as_deref());
+        }
+        self.rings[event.ring].push_back(Completion {
+            ticket: ticket(event.ticket),
+            buf,
+            result,
+        });
+        self.unpark(event.submitter);
     }
 
     /// Run `op` on the disk. Returns its buffer and result.
@@ -1032,6 +1070,20 @@ impl SimRuntime {
 }
 
 impl SimRuntime {
+    /// Returns what `act` returns, run on the network of this process with the queues an op it
+    /// wakes goes back to and the calling thread.
+    pub(crate) fn on_net<T>(&self, act: impl FnOnce(&mut Net, &mut Queues<'_>, usize) -> T) -> T {
+        let mut st = lock(&self.shared.state);
+        let st = &mut *st;
+        let mut q = Queues {
+            events: &mut st.events,
+            held: &mut st.held,
+            trace: &mut st.trace,
+            now: st.now,
+        };
+        act(&mut st.net, &mut q, st.current)
+    }
+
     /// Crash this run once the clock has moved `after` past now, in place of any crash scheduled
     /// before.
     pub fn crash_after(&self, after: Duration) {
@@ -1331,7 +1383,10 @@ impl SimIo {
         };
         let ticket = ticket(n);
         let buf = match op {
-            Op::Read { buf, .. } | Op::Write { buf, .. } => Some(buf),
+            Op::Read { buf, .. }
+            | Op::Write { buf, .. }
+            | Op::Recv { buf, .. }
+            | Op::Send { buf, .. } => Some(buf),
             _ => None,
         };
         self.unrun.push_back(Completion {
@@ -1345,11 +1400,6 @@ impl SimIo {
 
 impl Io for SimIo {
     fn submit(&mut self, op: Op) -> Ticket {
-        assert!(
-            !op.kind().is_net(),
-            "the simulator has no network for {:?}",
-            op.kind()
-        );
         let Some(st) = self.rt.enter() else {
             return self.unrun(op);
         };
@@ -1424,56 +1474,5 @@ impl Io for SimIo {
         let st = self.rt.enter()?;
         let mut st = self.rt.reschedule(st);
         st.rings[self.ring].pop_front()
-    }
-}
-
-/// Returns what `action`, planned for an op of `kind`, injects, and whether it holds the op.
-fn injection(action: Option<Action>, kind: OpKind) -> (Option<Injected>, bool) {
-    match action {
-        None => (None, false),
-        Some(Action::Run(body)) => {
-            body();
-            (None, false)
-        }
-        Some(Action::Fail(error)) => (Some(Injected::Fail(error)), false),
-        Some(Action::Lose) => {
-            assert!(
-                kind == OpKind::Write,
-                "only a write can be lost, not a {kind:?}"
-            );
-            (Some(Injected::Lose), false)
-        }
-        Some(Action::Hold) => (None, true),
-        Some(Action::Tear(mask, body)) => {
-            body();
-            assert!(
-                kind == OpKind::Write,
-                "only a write can be torn, not a {kind:?}"
-            );
-            (Some(Injected::Tear(mask)), false)
-        }
-        Some(Action::Flip(at)) => {
-            assert!(
-                kind == OpKind::Write,
-                "only a write can be flipped, not a {kind:?}"
-            );
-            (Some(Injected::Flip(at)), false)
-        }
-    }
-}
-
-/// Returns `done` with each path it lists taken from the root at `base`.
-fn from_root(base: &str, done: Done) -> Done {
-    match done {
-        Done::Listed(paths) if !base.is_empty() => Done::Listed(
-            paths
-                .into_iter()
-                .map(|p| {
-                    p.strip_prefix(base)
-                        .map_or(p.clone(), |r| r.trim_start_matches('/').to_owned())
-                })
-                .collect(),
-        ),
-        other => other,
     }
 }

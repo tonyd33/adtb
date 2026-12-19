@@ -22,11 +22,13 @@ impl std::fmt::Write for Trace {
 
 mod check;
 mod disk;
+mod net;
 mod plan;
 mod rng;
 mod sim;
 
 pub use check::{Fate, Finding, FindingKind, Ledger, Recovered, Violation, check};
 pub use disk::Recording;
+pub use net::{NetFaults, Node};
 pub use plan::{Action, Count, Match, Numbered, OpLog, Plan, Planned, Struck, Submitted};
 pub use sim::{Config, Outcome, Sim, SimIo, SimRuntime};

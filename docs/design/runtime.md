@@ -333,9 +333,7 @@ Rulings: project/arch/runtime/own-loop, buffer/io-path/direct, buffer/async/urin
 The server's transports and the clients that tests drive reach sockets
 through ops of this interface, submitted on a queue as file ops are,
 and the simulator runs them over the network of §5.1. No thread of the
-engine or the server blocks in a socket system call. Both backends
-run them as this subsection states; the simulator refuses them until
-its network is built (§7.8).
+engine or the server blocks in a socket system call.
 
 A socket is named by an id of its own kind: no file op takes it, and
 no socket op takes a `FileId`. An address is a Unix stream socket path,
@@ -783,7 +781,7 @@ Rulings: buffer/test/dst, buffer/test/dst-threads/sim-scheduler
 ### 5.1 Simulated network
 
 The simulator runs the socket ops of §2.1 over a network held in
-memory. It is specified here and not built yet (§7.8).
+memory, in `adtb-sim`'s `net` module.
 
 A simulated client and server are threads of one simulated process:
 the server's listeners and workers, and the client threads a test
@@ -823,8 +821,8 @@ Postconditions of the network:
   thread's run states, a fixed user, group and process until it states
   others.
 
-The network's faults are a policy beside `Faults`, set in the
-configuration or from inside a run, from then on. Each chance and
+The network's faults are a policy beside `Faults`, set from inside a
+run, from then on, in that run and later ones. Each chance and
 range is drawn from a generator of the network's own, seeded from the
 simulation's seed, so a seed replays the network byte for byte, and a
 run that submits no socket op draws nothing from it and replays as it
@@ -836,7 +834,7 @@ did before the network.
 | Short count | A `Recv` or `Send` moves a count drawn from one to all it could |
 | Reset | The connection fails: bytes in flight are lost, and each op in flight or later on either end completes with `Reset` |
 | Drop | The connection stops delivering: later bytes go nowhere while `Send` still completes, and after a stall drawn from a range the connection resets |
-| Partition | For a drawn time nothing crosses between two sets of nodes: bytes and connects wait and cross in order at the heal; a connection held past the policy's stall limit resets |
+| Partition | From the partition a test makes until it heals, nothing crosses between two sets of nodes: bytes and connects wait and cross in order at the heal; a connection held past the policy's stall limit resets at the heal or at its next op past the limit |
 
 A test steers the network three ways. Plans match socket ops by kind
 and by address, the address being the path the op names: a `Listen`'s
