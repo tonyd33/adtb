@@ -1,6 +1,6 @@
 extern crate adtb_lang as _;
 
-use adtb_server::wire::{Error, Limits, Position, Reader, Version, Writer};
+use adtb_wire::wire::{Error, Limits, Position, Reader, Version, Writer};
 
 const LIMITS: Limits = Limits {
     bytes: 1024,

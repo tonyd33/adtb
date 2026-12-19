@@ -6,9 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
-unicode-normalization = { version = "0.1.26", default-features = false }
-
 [dev-dependencies]
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 

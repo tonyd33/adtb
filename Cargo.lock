@@ -139,7 +139,6 @@ name = "adtb-server"
 version = "0.1.0"
 dependencies = [
  "adtb-lang",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -243,6 +242,15 @@ dependencies = [
  "serde_json",
  "tree-sitter",
  "tree-sitter-language",
+]
+
+[[package]]
+name = "adtb-wire"
+version = "0.1.0"
+dependencies = [
+ "adtb-lang",
+ "adtb-testkit",
+ "unicode-normalization",
 ]
 
 [[package]]

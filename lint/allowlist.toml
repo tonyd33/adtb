@@ -314,7 +314,6 @@
 "crates/adtb-reference/src/boundary.rs" = 3
 "crates/adtb-reference/src/eval.rs" = 2
 "crates/adtb-reference/src/prim.rs" = 1
-"crates/adtb-server/tests/wire_primitives.rs" = 1
 "crates/adtb-sim/tests/export/quarantine.rs" = 1
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 2
 "crates/adtb-sim/tests/maintenance/reindex_interleavings.rs" = 1
@@ -351,6 +350,7 @@
 "crates/adtb-testkit/tests/differential/migrations.rs" = 2
 "crates/adtb-testkit/tests/soundness.rs" = 2
 "crates/adtb-testkit/tests/soundness/reads.rs" = 4
+"crates/adtb-wire/tests/wire_primitives.rs" = 1
 "crates/adtb/src/api/bundle.rs" = 1
 "crates/adtb/src/api/cause.rs" = 1
 "crates/adtb/src/api/dump.rs" = 1
@@ -589,7 +589,6 @@
 "crates/adtb-lang/src/types.rs" = 1
 "crates/adtb-reference/src/eval.rs" = 4
 "crates/adtb-script/src/lib.rs" = 2
-"crates/adtb-server/src/wire/primitives.rs" = 1
 "crates/adtb-shell/src/session.rs" = 1
 "crates/adtb-sim/src/plan.rs" = 1
 "crates/adtb-sim/src/rng.rs" = 1
@@ -614,6 +613,7 @@
 "crates/adtb-sys/src/runtime/mod.rs" = 2
 "crates/adtb-testkit/src/crash.rs" = 3
 "crates/adtb-testkit/src/rng.rs" = 1
+"crates/adtb-wire/src/wire/primitives.rs" = 1
 "crates/adtb/src/api/admitted.rs" = 1
 "crates/adtb/src/api/server/task.rs" = 1
 "crates/adtb/src/api/txn_id.rs" = 1

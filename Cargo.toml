@@ -25,6 +25,7 @@ adtb-simkit = { path = "crates/adtb-simkit" }
 adtb-store = { path = "crates/adtb-store" }
 adtb-sys = { path = "crates/adtb-sys" }
 adtb-testkit = { path = "crates/adtb-testkit" }
+adtb-wire = { path = "crates/adtb-wire" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
 [profile.dev.package.syn]

@@ -227,6 +227,11 @@ impl Writer {
         }
     }
 
+    /// Append `value` with no length prefix.
+    pub fn fixed(&mut self, value: &[u8]) {
+        self.0.extend(value);
+    }
+
     pub fn bytes(&mut self, value: &[u8]) {
         self.uvarint(value.len() as u64);
         self.0.extend(value);

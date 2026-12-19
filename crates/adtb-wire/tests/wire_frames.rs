@@ -1,6 +1,6 @@
 extern crate adtb_lang as _;
 
-use adtb_server::wire::{
+use adtb_wire::wire::{
     Chunks, Decoder, Direction, Error, FAIR_CHUNK, Frame, Header, Kind, Message, MessageLimits,
     Reassembler, StreamId,
 };
