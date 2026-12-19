@@ -433,11 +433,7 @@ impl Io for OsIo {
     fn submit(&mut self, op: Op) -> Ticket {
         let ticket = ticket(self.next);
         self.next += 1;
-        let waiter = Waiter {
-            ring: Arc::clone(&self.ring),
-            ticket,
-            thread: thread::current(),
-        };
+        let waiter = Waiter::new(Arc::clone(&self.ring), ticket);
         match op {
             Op::Timer { at } => self.backend.timers.add(at, waiter),
             op => match &self.backend.engine {

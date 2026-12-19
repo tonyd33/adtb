@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::Thread;
+use std::thread::{self, Thread};
 
 use crate::runtime::{AlignedBuf, Completion, Done, IoError, Ticket};
 
@@ -20,12 +20,22 @@ impl Ring {
 /// Where one submitted op completes: its queue, its ticket and the thread to unpark.
 #[derive(Debug)]
 pub(crate) struct Waiter {
-    pub(crate) ring: Arc<Ring>,
-    pub(crate) ticket: Ticket,
-    pub(crate) thread: Thread,
+    ring: Arc<Ring>,
+    ticket: Ticket,
+    thread: Thread,
 }
 
 impl Waiter {
+    /// Returns where an op submitted on the calling thread under `ticket` completes, waking that
+    /// thread.
+    pub(crate) fn new(ring: Arc<Ring>, ticket: Ticket) -> Waiter {
+        Waiter {
+            ring,
+            ticket,
+            thread: thread::current(),
+        }
+    }
+
     pub(crate) fn complete(self, buf: Option<AlignedBuf>, result: Result<Done, IoError>) {
         let completion = Completion {
             ticket: self.ticket,
