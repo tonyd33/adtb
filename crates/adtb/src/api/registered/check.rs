@@ -19,7 +19,7 @@ use super::super::bundle::CallRow;
 use super::super::cause::Broken;
 use super::super::error::{Error, FatalReason};
 use super::super::reads::Reads;
-use super::super::text::messages;
+use super::super::text::{deep_result, messages};
 use super::past::Past;
 use super::{Callable, Checked, Entry, EntryText, Over, Registration};
 
@@ -106,6 +106,10 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         };
         e.row.ordinal = i64::from(c.signature.ordinal);
         entries.push(e);
+    }
+    let mut depths = catalog::Depths::default();
+    if let Some(why) = (entries.iter()).find_map(|e| deep_result(schema, &e.result, &mut depths)) {
+        return Err(Error::invalid(why));
     }
     Ok(Checked {
         name: r.name.clone(),

@@ -278,7 +278,7 @@ pub(super) fn compile(
 /// in declaration order.
 ///
 /// Fail with [`Broken::NoDenial`] naming one that `normal` holds no normal form of.
-pub(super) fn denials(
+pub(crate) fn denials(
     schema: &Schema,
     normal: &NormalProgram,
 ) -> Result<Vec<(DenialIdx, String, Tm)>, Broken> {

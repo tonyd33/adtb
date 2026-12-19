@@ -16,6 +16,7 @@ use adtb_lang::span::Diag;
 use adtb_lang::textual::Form;
 use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 
+use crate::catalog::{Depths, too_deep};
 use crate::exec::Val;
 use crate::write::{self, Items, Outcome};
 
@@ -312,6 +313,12 @@ impl Prepared {
         let (terms, items, commands, _) = normal.into_parts();
         let text = compiled.of_text(&adhoc);
         let schema: &Schema = text.shared_schema();
+        let mut depths = Depths::default();
+        if let Some(why) =
+            (items.iter()).find_map(|t| deep_result(schema, terms.ty(*t), &mut depths))
+        {
+            return Err(TextError::Checker(Error::invalid(why)));
+        }
         let mut reads: Vec<_> = adhoc
             .sources()
             .into_iter()
@@ -528,17 +535,14 @@ impl Prepared {
                 out.push(rows);
             }
             let ty = self.terms.ty(*t);
-            match ty {
-                Ty::Change | Ty::Unit => {}
-                Ty::Record(fs) if fs.is_empty() => {}
-                Ty::Set(elem) | Ty::NonEmpty(elem) => {
+            match (ty, described(ty)) {
+                (_, None) => {}
+                (Ty::Set(_) | Ty::NonEmpty(_), Some(elem)) => {
                     let elements =
                         write::elements(o.result).map_err(|b| Error::internal(Broken::Write(b)))?;
-                    out.push(
-                        rows(schema, elem.as_ref().clone(), elements).delivered(self.ordered(*t)),
-                    );
+                    out.push(rows(schema, elem.clone(), elements).delivered(self.ordered(*t)));
                 }
-                _ => out.push(rows(schema, ty.clone(), vec![o.result])),
+                (_, Some(ty)) => out.push(rows(schema, ty.clone(), vec![o.result])),
             }
         }
         out.extend(commands.map(|(_, rows)| rows));
@@ -547,6 +551,25 @@ impl Prepared {
         }
         Ok(out)
     }
+}
+
+/// Returns the type the wire describes of a result of type `ty`: a set's element type, none for
+/// a change or `()`, else `ty`.
+fn described(ty: &Ty) -> Option<&Ty> {
+    match ty {
+        Ty::Change | Ty::Unit => None,
+        Ty::Record(fs) if fs.is_empty() => None,
+        Ty::Set(elem) | Ty::NonEmpty(elem) => Some(elem),
+        t => Some(t),
+    }
+}
+
+/// Returns the refusal of a result of type `ty` at `schema` whose wire descriptor nests deeper
+/// than the wire codec's limit.
+pub(super) fn deep_result(schema: &Schema, ty: &Ty, depths: &mut Depths) -> Option<String> {
+    let ty = described(ty)?;
+    let what = format!("a result of type `{}`", schema.show_ty_qualified(ty));
+    too_deep(schema, &what, ty, depths)
 }
 
 /// Returns `rows`, each a value of `ty`, in no stated order.

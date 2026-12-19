@@ -1,0 +1,293 @@
+# A query whose result, or a constraint whose report, would be described more than 256 levels deep
+# is refused when checked, the refusal naming the type, how deep it nests and the limit: ad hoc
+# text with Invalid, a bundle's query at registration with Invalid, and a migration adding the
+# constraint with SchemaRefused. The type that counts is a set result's element type and a report's
+# row type. T1 nests 2 levels and each T{n} one more, so R nests 256 and a record holding R 257.
+# The same queries and constraint over R itself, at 256 levels, are admitted.
+
+schema
+  module w
+  type T1 = { a: I64 }
+  type T2 = { a: T1 }
+  type T3 = { a: T2 }
+  type T4 = { a: T3 }
+  type T5 = { a: T4 }
+  type T6 = { a: T5 }
+  type T7 = { a: T6 }
+  type T8 = { a: T7 }
+  type T9 = { a: T8 }
+  type T10 = { a: T9 }
+  type T11 = { a: T10 }
+  type T12 = { a: T11 }
+  type T13 = { a: T12 }
+  type T14 = { a: T13 }
+  type T15 = { a: T14 }
+  type T16 = { a: T15 }
+  type T17 = { a: T16 }
+  type T18 = { a: T17 }
+  type T19 = { a: T18 }
+  type T20 = { a: T19 }
+  type T21 = { a: T20 }
+  type T22 = { a: T21 }
+  type T23 = { a: T22 }
+  type T24 = { a: T23 }
+  type T25 = { a: T24 }
+  type T26 = { a: T25 }
+  type T27 = { a: T26 }
+  type T28 = { a: T27 }
+  type T29 = { a: T28 }
+  type T30 = { a: T29 }
+  type T31 = { a: T30 }
+  type T32 = { a: T31 }
+  type T33 = { a: T32 }
+  type T34 = { a: T33 }
+  type T35 = { a: T34 }
+  type T36 = { a: T35 }
+  type T37 = { a: T36 }
+  type T38 = { a: T37 }
+  type T39 = { a: T38 }
+  type T40 = { a: T39 }
+  type T41 = { a: T40 }
+  type T42 = { a: T41 }
+  type T43 = { a: T42 }
+  type T44 = { a: T43 }
+  type T45 = { a: T44 }
+  type T46 = { a: T45 }
+  type T47 = { a: T46 }
+  type T48 = { a: T47 }
+  type T49 = { a: T48 }
+  type T50 = { a: T49 }
+  type T51 = { a: T50 }
+  type T52 = { a: T51 }
+  type T53 = { a: T52 }
+  type T54 = { a: T53 }
+  type T55 = { a: T54 }
+  type T56 = { a: T55 }
+  type T57 = { a: T56 }
+  type T58 = { a: T57 }
+  type T59 = { a: T58 }
+  type T60 = { a: T59 }
+  type T61 = { a: T60 }
+  type T62 = { a: T61 }
+  type T63 = { a: T62 }
+  type T64 = { a: T63 }
+  type T65 = { a: T64 }
+  type T66 = { a: T65 }
+  type T67 = { a: T66 }
+  type T68 = { a: T67 }
+  type T69 = { a: T68 }
+  type T70 = { a: T69 }
+  type T71 = { a: T70 }
+  type T72 = { a: T71 }
+  type T73 = { a: T72 }
+  type T74 = { a: T73 }
+  type T75 = { a: T74 }
+  type T76 = { a: T75 }
+  type T77 = { a: T76 }
+  type T78 = { a: T77 }
+  type T79 = { a: T78 }
+  type T80 = { a: T79 }
+  type T81 = { a: T80 }
+  type T82 = { a: T81 }
+  type T83 = { a: T82 }
+  type T84 = { a: T83 }
+  type T85 = { a: T84 }
+  type T86 = { a: T85 }
+  type T87 = { a: T86 }
+  type T88 = { a: T87 }
+  type T89 = { a: T88 }
+  type T90 = { a: T89 }
+  type T91 = { a: T90 }
+  type T92 = { a: T91 }
+  type T93 = { a: T92 }
+  type T94 = { a: T93 }
+  type T95 = { a: T94 }
+  type T96 = { a: T95 }
+  type T97 = { a: T96 }
+  type T98 = { a: T97 }
+  type T99 = { a: T98 }
+  type T100 = { a: T99 }
+  type T101 = { a: T100 }
+  type T102 = { a: T101 }
+  type T103 = { a: T102 }
+  type T104 = { a: T103 }
+  type T105 = { a: T104 }
+  type T106 = { a: T105 }
+  type T107 = { a: T106 }
+  type T108 = { a: T107 }
+  type T109 = { a: T108 }
+  type T110 = { a: T109 }
+  type T111 = { a: T110 }
+  type T112 = { a: T111 }
+  type T113 = { a: T112 }
+  type T114 = { a: T113 }
+  type T115 = { a: T114 }
+  type T116 = { a: T115 }
+  type T117 = { a: T116 }
+  type T118 = { a: T117 }
+  type T119 = { a: T118 }
+  type T120 = { a: T119 }
+  type T121 = { a: T120 }
+  type T122 = { a: T121 }
+  type T123 = { a: T122 }
+  type T124 = { a: T123 }
+  type T125 = { a: T124 }
+  type T126 = { a: T125 }
+  type T127 = { a: T126 }
+  type T128 = { a: T127 }
+  type T129 = { a: T128 }
+  type T130 = { a: T129 }
+  type T131 = { a: T130 }
+  type T132 = { a: T131 }
+  type T133 = { a: T132 }
+  type T134 = { a: T133 }
+  type T135 = { a: T134 }
+  type T136 = { a: T135 }
+  type T137 = { a: T136 }
+  type T138 = { a: T137 }
+  type T139 = { a: T138 }
+  type T140 = { a: T139 }
+  type T141 = { a: T140 }
+  type T142 = { a: T141 }
+  type T143 = { a: T142 }
+  type T144 = { a: T143 }
+  type T145 = { a: T144 }
+  type T146 = { a: T145 }
+  type T147 = { a: T146 }
+  type T148 = { a: T147 }
+  type T149 = { a: T148 }
+  type T150 = { a: T149 }
+  type T151 = { a: T150 }
+  type T152 = { a: T151 }
+  type T153 = { a: T152 }
+  type T154 = { a: T153 }
+  type T155 = { a: T154 }
+  type T156 = { a: T155 }
+  type T157 = { a: T156 }
+  type T158 = { a: T157 }
+  type T159 = { a: T158 }
+  type T160 = { a: T159 }
+  type T161 = { a: T160 }
+  type T162 = { a: T161 }
+  type T163 = { a: T162 }
+  type T164 = { a: T163 }
+  type T165 = { a: T164 }
+  type T166 = { a: T165 }
+  type T167 = { a: T166 }
+  type T168 = { a: T167 }
+  type T169 = { a: T168 }
+  type T170 = { a: T169 }
+  type T171 = { a: T170 }
+  type T172 = { a: T171 }
+  type T173 = { a: T172 }
+  type T174 = { a: T173 }
+  type T175 = { a: T174 }
+  type T176 = { a: T175 }
+  type T177 = { a: T176 }
+  type T178 = { a: T177 }
+  type T179 = { a: T178 }
+  type T180 = { a: T179 }
+  type T181 = { a: T180 }
+  type T182 = { a: T181 }
+  type T183 = { a: T182 }
+  type T184 = { a: T183 }
+  type T185 = { a: T184 }
+  type T186 = { a: T185 }
+  type T187 = { a: T186 }
+  type T188 = { a: T187 }
+  type T189 = { a: T188 }
+  type T190 = { a: T189 }
+  type T191 = { a: T190 }
+  type T192 = { a: T191 }
+  type T193 = { a: T192 }
+  type T194 = { a: T193 }
+  type T195 = { a: T194 }
+  type T196 = { a: T195 }
+  type T197 = { a: T196 }
+  type T198 = { a: T197 }
+  type T199 = { a: T198 }
+  type T200 = { a: T199 }
+  type T201 = { a: T200 }
+  type T202 = { a: T201 }
+  type T203 = { a: T202 }
+  type T204 = { a: T203 }
+  type T205 = { a: T204 }
+  type T206 = { a: T205 }
+  type T207 = { a: T206 }
+  type T208 = { a: T207 }
+  type T209 = { a: T208 }
+  type T210 = { a: T209 }
+  type T211 = { a: T210 }
+  type T212 = { a: T211 }
+  type T213 = { a: T212 }
+  type T214 = { a: T213 }
+  type T215 = { a: T214 }
+  type T216 = { a: T215 }
+  type T217 = { a: T216 }
+  type T218 = { a: T217 }
+  type T219 = { a: T218 }
+  type T220 = { a: T219 }
+  type T221 = { a: T220 }
+  type T222 = { a: T221 }
+  type T223 = { a: T222 }
+  type T224 = { a: T223 }
+  type T225 = { a: T224 }
+  type T226 = { a: T225 }
+  type T227 = { a: T226 }
+  type T228 = { a: T227 }
+  type T229 = { a: T228 }
+  type T230 = { a: T229 }
+  type T231 = { a: T230 }
+  type T232 = { a: T231 }
+  type T233 = { a: T232 }
+  type T234 = { a: T233 }
+  type T235 = { a: T234 }
+  type T236 = { a: T235 }
+  type T237 = { a: T236 }
+  type T238 = { a: T237 }
+  type T239 = { a: T238 }
+  type T240 = { a: T239 }
+  type T241 = { a: T240 }
+  type T242 = { a: T241 }
+  type T243 = { a: T242 }
+  type T244 = { a: T243 }
+  type T245 = { a: T244 }
+  type T246 = { a: T245 }
+  type T247 = { a: T246 }
+  type T248 = { a: T247 }
+  type T249 = { a: T248 }
+  type T250 = { a: T249 }
+  type T251 = { a: T250 }
+  type T252 = { a: T251 }
+  type T253 = { a: T252 }
+  type T254 = { a: T253 }
+  type R = { id: I64, v: T254 }
+  relation rs : R key id
+
+error Invalid { detail: "a result of type `{ x: I64, y: w::R }` nests 257 levels deep, past the wire limit of 256" }
+  from t in w::rs select { x: t.id, y: t }
+
+query
+  from t in w::rs select t
+----
+
+bundle deep-1.0 pins 1 edition "2026-10"
+  import w
+  query deep () -> Set { x: I64, y: R } = from t in rs select { x: t.id, y: t }
+reopen refused RegistrationRefused { bundle: "deep-1.0", reason: Rejected { reason: Invalid { detail: "a result of type `{ x: I64, y: w::R }` nests 257 levels deep, past the wire limit of 256" } } }
+
+bundle flat-1.0 pins 1 edition "2026-10"
+  import w
+  query flat () -> Set R = from t in rs select t
+reopen
+
+call flat-1.0 1
+----
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "the report row type `{ x: I64, y: w::R }` of constraint w::deep nests 257 levels deep, past the wire limit of 256" } } }
+  module w
+  add constraint deep = from t in rs where t.id == 2 select { x: t.id, y: t }
+
+migrate
+  module w
+  add constraint flat = from t in rs where t.id == 2 select t

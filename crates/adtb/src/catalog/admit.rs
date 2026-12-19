@@ -17,9 +17,9 @@ use adtb_store::storage::Pager;
 use super::change::Data;
 use super::roots::RootsRow;
 use super::{
-    CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
-    ctor_relations, index_keys, index_program, key_schema, pending, rel_id, row_key, row_type,
-    stored, too_deep,
+    Broken, CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers,
+    ctor_id, ctor_relations, index_keys, index_program, key_schema, pending, rel_id, row_key,
+    row_type, stored, too_deep,
 };
 use crate::exec;
 
@@ -264,6 +264,30 @@ fn nesting(schema: &Schema) -> Result<(), Error> {
     let why: Vec<String> = types
         .chain(rows)
         .filter_map(|(name, ty)| too_deep(schema, &name, &ty, &mut depths))
+        .collect();
+    why.is_empty().then_some(()).ok_or(Error::Refused(why))
+}
+
+/// Refuse each constraint and check of `schema` whose report's row type, the element type of its
+/// normal form in `normal`, has a wire descriptor nesting deeper than the wire codec's limit.
+///
+/// Fail with [`Error::Refused`] naming each such constraint, its row type, how deep it nests and
+/// the limit.
+pub(super) fn reports(schema: &Schema, normal: &NormalProgram) -> Result<(), Error> {
+    let denials =
+        crate::delta::denials(schema, normal).map_err(|b| Error::from(Broken::Admission(b)))?;
+    let mut depths = Depths::default();
+    let why: Vec<String> = (denials.into_iter())
+        .filter_map(|(_, name, t)| {
+            let (Ty::Set(row) | Ty::NonEmpty(row)) = normal.terms().ty(t) else {
+                return None;
+            };
+            let what = format!(
+                "the report row type `{}` of constraint {name}",
+                schema.show_ty_qualified(row)
+            );
+            too_deep(schema, &what, row, &mut depths)
+        })
         .collect();
     why.is_empty().then_some(()).ok_or(Error::Refused(why))
 }

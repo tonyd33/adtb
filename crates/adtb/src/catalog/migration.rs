@@ -228,6 +228,7 @@ impl Catalog {
             .and_then(|()| kernel::validate(schema, normal.terms(), &normal.roots()))
             .and_then(|()| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
             .map_err(|e| Error::from(Broken::IllTyped(e)))?;
+        admit::reports(schema, &normal)?;
         let ids = self.heap_ids(schema, rewritten)?;
         let heaps: BTreeMap<(RelId, u32), HeapId> = ids
             .into_iter()
