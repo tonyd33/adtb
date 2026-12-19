@@ -322,7 +322,7 @@ impl<R: Runtime> Transactions<R> {
             unresolved: Lock::new(Unresolved::default()),
             history: OnceLock::new(),
             lost: OnceLock::new(),
-            marked: Lock::new(Lsn(0)),
+            marked: Lock::new(Lsn::MIN),
             unrecorded: AtomicUsize::new(0),
             vacuum: VacuumLock::new(),
         }))
@@ -403,7 +403,7 @@ impl<R: Runtime> Transactions<R> {
             }
         }
         let x = st.next;
-        st.next = Xid(x.0 + 1);
+        st.next = x.next();
         st.running.insert(x);
         self.begun_below.store(st.next.0, Ordering::Release);
         drop(st);

@@ -595,7 +595,7 @@ fn generated_entries_order_and_round_trip() {
         let schema = gen_schema(&mut rng, true);
         let mut entry = || Entry {
             key: gen_key(&mut rng, &schema),
-            ctor: CtorId(rng.pick(&ctors)),
+            ctor: CtorId::from_raw(rng.pick(&ctors)),
             tid: Tid::new(
                 rng.pick(&[0, 1, Tid::PAGE_LIMIT - 1]),
                 rng.pick(&[0, 1, u16::MAX]),
@@ -614,7 +614,7 @@ fn generated_entries_order_and_round_trip() {
         assert_eq!(ea.cmp(&eb), expected, "{a:?} {b:?}");
 
         let mut seek = schema.encode(&a.key).unwrap();
-        ovarint::encode(a.ctor.0, &mut seek);
+        ovarint::encode(a.ctor.get(), &mut seek);
         assert!(ea.starts_with(&seek));
         let same_range = a.key == b.key && a.ctor == b.ctor;
         assert_eq!(eb.starts_with(&seek), same_range, "{a:?} {b:?}");
@@ -1106,7 +1106,7 @@ fn decoding_refuses_each_form_the_encoding_does_not_produce() {
     let schema = asc(vec![scalar(Scalar::I8)]);
     let entry = Entry {
         key: vec![Value::I8(7)],
-        ctor: CtorId(300),
+        ctor: CtorId::from_raw(300),
         tid: Tid::new(12, 3).unwrap(),
     };
     let bytes = schema.encode_entry(&entry).unwrap();

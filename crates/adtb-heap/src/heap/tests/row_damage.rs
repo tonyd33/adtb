@@ -84,7 +84,7 @@ fn scalar(s: Scalar) -> FieldType {
 
 fn ctor(id: u32, fields: Vec<FieldType>) -> CtorType {
     CtorType {
-        id: CtorId(id),
+        id: CtorId::from_raw(id),
         fields,
     }
 }
@@ -610,8 +610,8 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
         let tid = heap.insert(&pager, begun.xid(), &case.value).unwrap();
         txns.commit(&pager, begun).unwrap().done();
         assert_eq!(
-            Pid(tid.page()),
-            Pid(beside.page()),
+            Pid::of(tid),
+            Pid::of(beside),
             "{}: both rows share a page",
             case.kind
         );
@@ -622,11 +622,11 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
             On::Last => *tids.last().unwrap(),
         };
         let at = place(case.marked);
-        let blamed = Pid(place(case.blamed).page());
-        let marked = Pid(at.page());
+        let blamed = Pid::from_raw(place(case.blamed).page());
+        let marked = Pid::of(at);
         let apart = pages_of(&pager, &heap, beside)
             .iter()
-            .all(|t| Pid(t.page()) != blamed);
+            .all(|t| Pid::of(*t) != blamed);
         let slot = {
             let guard = pager.read(marked).unwrap();
             HeapPage::any(&guard).unwrap().get(usize::from(at.slot()))
@@ -648,7 +648,7 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
         let inventory = Inventory {
             transactions: Some(&txns),
             sums: vec![Sum {
-                heaps: vec![(CtorId(0), &heap)],
+                heaps: vec![(CtorId::from_raw(0), &heap)],
                 indexes: Vec::new(),
             }],
             trees: Vec::new(),
@@ -742,7 +742,7 @@ fn reached(case: &Case, via: Via) -> Shape {
             namer.page()
         );
         findings.push(Finding {
-            pid: Pid(named.page()),
+            pid: Pid::of(named),
             problem: Problem::Structure(Owner::Heap(HeapNo(10)), what),
         });
         findings.sort_by_key(|f| f.pid);
@@ -824,7 +824,7 @@ fn a_sweep_meeting_a_next_chunk_on_a_page_of_no_store_refuses_the_chunk_naming_i
         let txns = Transactions::create(rt, &pager).unwrap();
         let large = LargeStore::create(&pager, 9).unwrap();
         let pointer = large
-            .write(&pager, (Xid(1), HeapNo(10)), &[7; 9001])
+            .write(&pager, (Xid::from_raw(1), HeapNo(10)), &[7; 9001])
             .unwrap();
         let head = pointer.first;
         assert_eq!(
@@ -832,7 +832,7 @@ fn a_sweep_meeting_a_next_chunk_on_a_page_of_no_store_refuses_the_chunk_naming_i
             large.chunks(&pager, pointer).unwrap().len(),
             "three chunks"
         );
-        let pid = Pid(head.page());
+        let pid = Pid::of(head);
         let start = {
             let guard = pager.read(pid).unwrap();
             let Slot::Normal { at, .. } =
@@ -867,7 +867,7 @@ fn a_chain_walk_whose_refusal_finds_the_page_mended_reads_the_chain_again_whole(
         let first = heap
             .insert(
                 &pager,
-                Xid(1),
+                Xid::from_raw(1),
                 &[sum(0, vec![Value::Text("firstmark".into())])],
             )
             .unwrap();
@@ -875,13 +875,13 @@ fn a_chain_walk_whose_refusal_finds_the_page_mended_reads_the_chain_again_whole(
             .update(
                 &pager,
                 first,
-                Xid(2),
+                Xid::from_raw(2),
                 &[sum(0, vec![Value::Text("hotmark".into())])],
                 &[],
             )
             .unwrap();
         assert!(second.heap_only, "the update stays on the page");
-        let pid = Pid(first.page());
+        let pid = Pid::of(first);
         let tag = {
             let guard = pager.read(pid).unwrap();
             let page = HeapPage::any(&guard).unwrap();
@@ -921,9 +921,9 @@ fn a_sweep_refuses_a_touched_page_out_of_frame() {
             let txns = Transactions::create(rt, &pager).unwrap();
             let large = LargeStore::create(&pager, 9).unwrap();
             let pointer = large
-                .write(&pager, (Xid(1), HeapNo(10)), b"sweepmark")
+                .write(&pager, (Xid::from_raw(1), HeapNo(10)), b"sweepmark")
                 .unwrap();
-            let pid = Pid(pointer.first.page());
+            let pid = Pid::of(pointer.first);
             pager.update(&[pid], |p| edit(p[0])).unwrap();
             let blamed = if shape == Shape::Kind {
                 large.root()
@@ -965,8 +965,8 @@ fn a_chunk_insert_refuses_the_page_of_a_tail_it_cannot_find() {
             page[40 + 8 * usize::from(t.slot()) + 4] = 9;
             seen.set(Some(t));
         });
-        let got = large.write(&pager, (Xid(1), HeapNo(10)), &[7; 5000]);
-        let pid = Pid(tail.get().expect("the hook ran").page());
+        let got = large.write(&pager, (Xid::from_raw(1), HeapNo(10)), &[7; 5000]);
+        let pid = Pid::from_raw(tail.get().expect("the hook ran").page());
         let damage = Damage::Shape(Shape::Frame);
         assert_eq!(Err(Error::Page(PageError { pid, damage })), got.map(|_| ()));
         assert_eq!(BTreeMap::from([(pid, damage)]), pager.damaged());

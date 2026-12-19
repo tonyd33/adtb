@@ -439,7 +439,7 @@ impl<R: Runtime> Stmt<'_, R> {
                         let probe = match probed {
                             Ok(probe) => probe,
                             Err(e) => {
-                                let at = Pid(link.tid.page());
+                                let at = Pid::of(link.tid);
                                 let slots =
                                     Slots::Versions(self.db.bindings.heaps()[&heap].heap.id().0);
                                 match Heap::refuse_unreserved(pager, (at, slots), latch, e) {

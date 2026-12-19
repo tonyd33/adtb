@@ -124,7 +124,7 @@ impl Sequences {
     /// Returns no counters, for a database that runs no write.
     pub(crate) fn none() -> Sequences {
         Sequences {
-            pid: Pid(0),
+            pid: Pid::NONE,
             counters: BTreeMap::new(),
         }
     }

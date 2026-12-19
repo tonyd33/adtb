@@ -30,7 +30,7 @@ impl Heap {
         xid: Xid,
     ) -> Result<Undoable<Superseded>, Error> {
         let mut write = HeapWrite::new(pager);
-        write.latch(&[(self, Pid(target.tid.page()))])?;
+        write.latch(&[(self, Pid::of(target.tid))])?;
         self.supersede(
             write.stage(),
             pager,
@@ -56,7 +56,7 @@ impl Heap {
     /// inserter or deleter as `undo` says.
     pub fn take_back<R: Runtime>(&self, pager: &Pager<R>, undo: Undo) -> Result<(), Error> {
         let tid = undo.tid();
-        let pid = Pid(tid.page());
+        let pid = Pid::of(tid);
         let mut write = HeapWrite::new(pager);
         write.latch(&[(self, pid)])?;
         let copy = write.stage().read(pager, Rank::Heap(pid))?;
@@ -91,7 +91,7 @@ impl Heap {
             let absent = self.header_at(p, tid).is_none();
             absent.then(|| self.fault(p).unwrap_or(Shape::Frame))
         };
-        pager.refuse_if(Pid(tid.page()), judge)
+        pager.refuse_if(Pid::of(tid), judge)
     }
 
     /// Returns the header of the version at `tid` on `page`, if it is a page of this heap holding

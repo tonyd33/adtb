@@ -123,7 +123,7 @@ fn reshaped(files: &Files, pages: &CommitLogPages, reshape: Reshape) -> (Files, 
             bytes[role.clone()].copy_from_slice(&directory[role]);
         }
         Reshape::LoopedChain => {
-            bytes[DIRECTORY_NEXT..DIRECTORY_NEXT + 8].copy_from_slice(&first.0.to_le_bytes());
+            bytes[DIRECTORY_NEXT..DIRECTORY_NEXT + 8].copy_from_slice(&first.get().to_le_bytes());
         }
         Reshape::EntryAgain => {
             let again = bytes[entry(count - 1)..entry(count)].to_vec();

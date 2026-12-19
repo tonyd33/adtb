@@ -53,7 +53,7 @@ fn plant_orphan(db: &Database<SimRuntime>, relation: &str, ctor: &str) -> Entry 
     let orphan = Entry {
         key: vec![Value::I64(1000)],
         ctor,
-        tid: Tid::new(page.0, 400).unwrap(),
+        tid: Tid::new(page.get(), 400).unwrap(),
     };
     t.plant(Plant::AddEntry {
         index: key_index,
@@ -170,10 +170,10 @@ fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
         let db = app_db(rt);
         let problem = format!(
             "page {} holds LSN {}, which no record the log retains past LSN",
-            page.0,
+            page.get(),
             1u64 << 40
         );
-        let stale = format!("page {} is stale: it holds LSN", page.0);
+        let stale = format!("page {} is stale: it holds LSN", page.get());
         let got = verified(&db, Some("users"));
         assert_eq!(2, got.len(), "{got:?}");
         assert!(got[0].starts_with("StalePage"), "{got:?}");
@@ -225,7 +225,7 @@ fn an_entry_of_a_constructor_outside_its_set_is_an_orphan_finding() {
         seed_app(&db);
         let ix = index(&db, "app::identities", "index (user) in Google");
         let mut stray = entry(&db, ix, Value::I64(5));
-        stray.ctor = CtorId(u32::MAX >> 4);
+        stray.ctor = CtorId::from_raw(u32::MAX >> 4);
         db.testing()
             .plant(Plant::AddRawEntry {
                 index: ix,

@@ -252,7 +252,7 @@ fn refused(e: &Arc<Elems>) -> ((Pid, Damage), Quarantine) {
         .heap("elle::counters", "Counter")
         .expect("the counters' heap");
     let versions = db.testing().versions(heap, None).expect("its versions");
-    let (page, damage) = (Pid(versions[0].tid.page()), Damage::Checksum);
+    let (page, damage) = (Pid::from_raw(versions[0].tid.page()), Damage::Checksum);
     db.testing()
         .plant(Plant::Refuse { page, damage })
         .expect("the page is refused");
@@ -488,7 +488,7 @@ fn judged(case: Case, pair: (usize, usize), stopped: bool, r: &Ran) -> Vec<Strin
     expect("the refusals", r.refusals == refusals, &r.refusals);
     let found = vec![format!(
         "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {} fails its checksum\" }}",
-        pid.0
+        pid.get()
     )];
     if let Some(verified) = &r.verified {
         let verified: Vec<String> = verified.iter().map(|v| untimed(v)).collect();
@@ -632,7 +632,7 @@ fn an_incomplete_walk_marks_nothing_and_leaves_its_record_to_a_later_mapping() {
         assert_eq!(committed, c.steps(), "the commit's mapping");
         let failed = Err(Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!("page {} is unreadable", directory.0),
+                detail: format!("page {} is unreadable", directory.get()),
             },
         });
         assert_eq!(vec![failed], mapper.replies(), "the read");

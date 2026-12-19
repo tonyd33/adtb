@@ -220,7 +220,7 @@ fn a_backup_under_a_writer_restores_exactly_the_commits_acked_below_its_end() {
         let acked = acked.lock().unwrap().clone();
         let below: BTreeSet<i64> = acked
             .iter()
-            .filter(|(_, at)| at.lsn < end.lsn.0)
+            .filter(|(_, at)| at.lsn < end.lsn.get())
             .map(|(id, _)| *id)
             .collect();
         assert_eq!(below, rows, "seed {seed}: end {end:?}");
@@ -283,7 +283,7 @@ fn header_names_backup_checkpoint_not_later_one() {
         let last = {
             let mut copied = 0;
             db_backup(&db, "probe", &mut |pid, _| {
-                copied = copied.max(pid.0);
+                copied = copied.max(pid.get());
                 true
             })
             .unwrap();
@@ -291,7 +291,7 @@ fn header_names_backup_checkpoint_not_later_one() {
         };
         let mut id = 100;
         let manifest = db_backup(&db, TARGET, &mut |pid, _| {
-            if pid.0 == last {
+            if pid.get() == last {
                 commit(&db, id);
                 id += 1;
                 t.flush_pages(usize::MAX);
@@ -321,14 +321,14 @@ fn page_allocated_after_copy_rebuilt_from_log() {
         let last = {
             let mut copied = 0;
             db_backup(&db, "probe", &mut |pid, _| {
-                copied = copied.max(pid.0);
+                copied = copied.max(pid.get());
                 true
             })
             .unwrap();
             copied
         };
         let manifest = db_backup(&db, TARGET, &mut |pid, _| {
-            if pid.0 == last {
+            if pid.get() == last {
                 for id in 2..60 {
                     let text = format!(r#"insert users {{ id: users.key({id}), name: "{big}" }}"#);
                     api::results(&db, &text);
@@ -701,7 +701,7 @@ fn restore_returns_the_listed_damage() {
         backup_text(&db).unwrap();
         db.close().unwrap();
         let got = restore_in(rt, &archive(), COPY, RestorePoint::Latest, &no_create());
-        assert_eq!(vec![pid.0], got.unwrap());
+        assert_eq!(vec![pid.get()], got.unwrap());
     });
 }
 
@@ -783,7 +783,7 @@ fn history_truncates_at_capacity() {
         let on = |epoch, lsn| {
             t.probe().on_history(storage::Position {
                 epoch,
-                lsn: Lsn(lsn),
+                lsn: Lsn::from_raw(lsn),
             })
         };
         assert!(on(2, 2000), "the oldest kept epoch");

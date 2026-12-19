@@ -136,8 +136,8 @@ impl<'a> Node<'a> {
     pub(super) fn right(&self) -> Option<Pid> {
         let mut p = [0; CHILD];
         p.copy_from_slice(&self.page[RIGHT..RIGHT + CHILD]);
-        let p = u64::from_le_bytes(p);
-        (p != 0).then_some(Pid(p))
+        let p = Pid::from_le_bytes(p);
+        (p != Pid::NONE).then_some(p)
     }
 
     fn cells_start(&self) -> usize {
@@ -275,7 +275,7 @@ impl<'a> Node<'a> {
         let end = at + LEN + key.len();
         let mut child = [0; CHILD];
         child.copy_from_slice(self.page.get(end..end + CHILD).ok_or(Malformed)?);
-        Ok(Pid(u64::from_le_bytes(child)))
+        Ok(Pid::from_le_bytes(child))
     }
 
     /// Returns the first slot whose key is not below `x`, or after it when
@@ -550,7 +550,7 @@ fn push_cell(page: &mut [u8], item: &Item) -> usize {
     page[p..p + key.len()].copy_from_slice(key);
     p += key.len();
     if let Some(c) = item.child {
-        page[p..p + CHILD].copy_from_slice(&c.0.to_le_bytes());
+        page[p..p + CHILD].copy_from_slice(&c.get().to_le_bytes());
         p += CHILD;
     }
     if !item.rest.is_empty() {
@@ -605,7 +605,7 @@ fn build_flagged(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds, fl
     let header = header_edit(FORMAT, kind_of(level), owner(page), flags);
     page[FIRST_EDITABLE..HEADER_LEN].copy_from_slice(&header);
     page[HEADER_LEN..].fill(0);
-    page[RIGHT..RIGHT + 8].copy_from_slice(&right.map_or(0, |p| p.0).to_le_bytes());
+    page[RIGHT..RIGHT + 8].copy_from_slice(&right.unwrap_or(Pid::NONE).get().to_le_bytes());
     put_u16(page, LEVEL, usize::from(level));
     if let Some(h) = high {
         let at = fence_cell(page, h);

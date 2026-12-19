@@ -160,7 +160,7 @@ fn assert_nothing_silently_lost(got: &Result<Opened, OpenError>, what: &str) -> 
 #[test]
 fn a_file_cut_before_the_first_roles_page_opens_for_verify() {
     let s = seeded();
-    let files = changed(&s.files, |f| DATA.truncate(f, s.roles.0 as usize));
+    let files = changed(&s.files, |f| DATA.truncate(f, s.roles.get() as usize));
     for (round, got) in outcomes(files, 2).iter().enumerate() {
         assert_for_verify_only(got, "Checksum", &format!("round {round}"));
     }
@@ -183,7 +183,7 @@ fn a_file_cut_before_its_first_bitmap_page_opens_for_verify() {
 #[test]
 fn a_file_cut_before_a_relations_first_page_quarantines_that_relation() {
     let s = seeded();
-    let files = changed(&s.files, |f| DATA.truncate(f, s.users.0 as usize));
+    let files = changed(&s.files, |f| DATA.truncate(f, s.users.get() as usize));
     for (round, got) in outcomes(files, 2).iter().enumerate() {
         let what = format!("round {round}");
         let opened = got
@@ -247,7 +247,7 @@ fn open_returns_on_a_file_cut_at_pages_across_it() {
     let mut opens = 0;
     for i in lengths {
         let kept = (i as usize * stride + 1).min(pages);
-        let len = DATA.range(Pid(kept as u64)).start;
+        let len = DATA.range(Pid::from_raw(kept as u64)).start;
         let what = format!("cut at {len} bytes");
         let got = outcomes(changed(&s.files, |f| DATA.cut(f, len)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
@@ -260,7 +260,7 @@ fn open_returns_on_a_file_cut_at_each_of_its_last_pages() {
     let s = seeded();
     let pages = s.files[FILE].len() / PAGE;
     let mut opens = 0;
-    for page in s.roles.0 as usize..pages {
+    for page in s.roles.get() as usize..pages {
         let what = format!("cut at page {page}");
         let got = outcomes(changed(&s.files, |f| DATA.truncate(f, page)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
@@ -356,7 +356,7 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
     let mut sim = Sim::with_files(
         1,
         Config::default(),
-        changed(&sim.files(), |f| DATA.truncate(f, last.0 as usize)),
+        changed(&sim.files(), |f| DATA.truncate(f, last.get() as usize)),
     );
     finished(&mut sim, |rt| {
         let db = two_db(rt);
@@ -414,7 +414,10 @@ fn a_cut_that_loses_a_later_bitmap_group_refuses_the_select() {
             .copied();
         db.close().unwrap();
     });
-    assert!(high.unwrap().0 > span as u64, "a page in the second group");
+    assert!(
+        high.unwrap().get() > span as u64,
+        "a page in the second group"
+    );
     let files = changed(&sim.files(), |f| DATA.truncate(f, span - 100));
     let got = selected_twice(files, SELECT);
     for (round, (answer, marks, users)) in got.iter().enumerate() {
@@ -700,7 +703,7 @@ fn a_read_of_a_version_on_a_zeroed_page_is_refused() {
         let db = open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).unwrap();
         let t = db.testing();
         let heap = t.heap("app::users", "User").unwrap();
-        match t.read(heap, Tid::new(s.users.0, 0).unwrap()) {
+        match t.read(heap, Tid::new(s.users.get(), 0).unwrap()) {
             Err(Failed::Page(e)) => assert_eq!(s.users, e.pid),
             other => panic!("not refused: {other:?}"),
         }

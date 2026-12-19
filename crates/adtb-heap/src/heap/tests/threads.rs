@@ -51,18 +51,20 @@ fn build(rt: SimRuntime, pool_frames: usize) -> (Db, Vec<(i64, Tid)>) {
     let heap = Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
     let mut kept = Vec::new();
     for key in 0..ROWS {
-        let tid = heap.insert(&pager, Xid(1), &row(key, 0)).expect("insert");
+        let tid = heap
+            .insert(&pager, Xid::from_raw(1), &row(key, 0))
+            .expect("insert");
         if key % 2 == 0 {
             kept.push((key, tid));
         } else {
-            heap.delete(&pager, tid, Xid(DELETER))
+            heap.delete(&pager, tid, Xid::from_raw(DELETER))
                 .kept(&crate::heap::Tested)
                 .expect("delete")
                 .unchecked(&crate::heap::Tested);
         }
     }
     let judge = |w: &Writers| {
-        Ok(if w.deleted_by(Xid(DELETER)) {
+        Ok(if w.deleted_by(Xid::from_raw(DELETER)) {
             Fate::Remove
         } else {
             Fate::Keep
@@ -108,7 +110,9 @@ fn update_all(rt: &SimRuntime, db: &Arc<Db>, kept: &[(i64, Tid)], seed: u64) -> 
                     if in_flight.fetch_add(1, Ordering::Relaxed) > 0 {
                         overlapped.fetch_add(1, Ordering::Relaxed);
                     }
-                    let u = db.heap.update(&db.pager, tid, Xid(xid), &row(key, 1), &[]);
+                    let u = db
+                        .heap
+                        .update(&db.pager, tid, Xid::from_raw(xid), &row(key, 1), &[]);
                     in_flight.fetch_sub(1, Ordering::Relaxed);
                     let u = u.unwrap_or_else(|e| panic!("seed {seed}: update of row {key}: {e:?}"));
                     assert!(u.heap_only, "seed {seed}: row {key} moved off its page");
@@ -187,7 +191,7 @@ fn all_visible(_: &Writers) -> Result<Fate, StatusError> {
 /// each update. Returns them.
 fn fill_low_ids(pager: &Pager<SimRuntime>) -> Vec<Pid> {
     let mut filler = Vec::new();
-    while filler.last().is_none_or(|p: &Pid| p.0 < VM_SPAN + 64) {
+    while filler.last().is_none_or(|p: &Pid| p.get() < VM_SPAN + 64) {
         let mut new = pager.reserve();
         let pids: Vec<Pid> = (0..3)
             .map(|_| new.page(1, PageKind::HeapSlotted, 999).unwrap())
@@ -213,10 +217,10 @@ fn heap_across_the_span(
     let mut low = Vec::new();
     let high = loop {
         let t = heap
-            .insert(pager, Xid(1), &row(low.len() as i64, 0))
+            .insert(pager, Xid::from_raw(1), &row(low.len() as i64, 0))
             .unwrap();
         if t.page() >= VM_SPAN {
-            break Pid(t.page());
+            break Pid::of(t);
         }
         low.push(t);
     };
@@ -266,7 +270,7 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
             let clearer = rt.spawn("clearer", move || {
                 for t in low {
                     let before = g.load(Ordering::Relaxed);
-                    h.delete(&p, t, Xid(3))
+                    h.delete(&p, t, Xid::from_raw(3))
                         .kept(&crate::heap::Tested)
                         .expect("delete")
                         .unchecked(&crate::heap::Tested);
@@ -323,7 +327,9 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
             let pager = Pager::create(rt.clone(), &options(64)).expect("create");
             let heap =
                 Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
-            let head = heap.insert(&pager, Xid(2), &row(0, 0)).expect("insert");
+            let head = heap
+                .insert(&pager, Xid::from_raw(2), &row(0, 0))
+                .expect("insert");
             let db = Arc::new(Db { pager, heap });
             let stop = Arc::new(AtomicBool::new(false));
             let walks = Arc::new(AtomicUsize::new(0));
@@ -333,7 +339,7 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
                     while !stop.load(Ordering::Relaxed) {
                         let newest = walk(&db.pager, HeapNo(HEAP_ID), &[&db.heap], head, |l, _| {
                             assert!(
-                                l.header.writers.inserter().0.is_multiple_of(2),
+                                l.header.writers.inserter().get().is_multiple_of(2),
                                 "seed {seed}: the walk from {head:?} reached {:?}, written by filler {:?}",
                                 l.tid,
                                 l.header.writers.inserter()
@@ -349,12 +355,18 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
                     }
                 })
             };
-            let page = Pid(head.page());
+            let page = Pid::of(head);
             let mut at = head;
             for r in 1..=HOT_ROUNDS {
                 let u = db
                     .heap
-                    .update(&db.pager, at, Xid(2 * r + 2), &row(0, r as u8), &[0])
+                    .update(
+                        &db.pager,
+                        at,
+                        Xid::from_raw(2 * r + 2),
+                        &row(0, r as u8),
+                        &[0],
+                    )
                     .unwrap();
                 assert!(
                     u.heap_only,
@@ -366,10 +378,10 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
                     .unwrap();
                 let filler = db
                     .heap
-                    .insert(&db.pager, Xid(2 * r + 3), &row(1, 0))
+                    .insert(&db.pager, Xid::from_raw(2 * r + 3), &row(1, 0))
                     .unwrap();
                 db.heap
-                    .delete(&db.pager, filler, Xid(2 * r + 3))
+                    .delete(&db.pager, filler, Xid::from_raw(2 * r + 3))
                     .kept(&crate::heap::Tested)
                     .unwrap()
                     .unchecked(&crate::heap::Tested);
@@ -418,19 +430,22 @@ fn large_values_written_beside_a_sweep_freeing_store_pages_stay_whole() {
                 rt.spawn("churner", move || {
                     let mut xid = 1;
                     while !stop.load(Ordering::Relaxed) {
-                        let tid = db.heap.insert(&db.pager, Xid(xid), &large_row(-1)).unwrap();
+                        let tid = db
+                            .heap
+                            .insert(&db.pager, Xid::from_raw(xid), &large_row(-1))
+                            .unwrap();
                         db.heap
-                            .delete(&db.pager, tid, Xid(xid))
+                            .delete(&db.pager, tid, Xid::from_raw(xid))
                             .kept(&crate::heap::Tested)
                             .unwrap()
                             .unchecked(&crate::heap::Tested);
                         db.heap
-                            .prune(&db.pager, Pid(tid.page()), dead_once_deleted, &[], false)
+                            .prune(&db.pager, Pid::of(tid), dead_once_deleted, &[], false)
                             .unwrap();
                         let n = large
                             .sweep(
                                 &crate::vacuum::Vacuuming::unheld(&db.pager, &txns),
-                                |x| Ok(!x.0.is_multiple_of(2)),
+                                |x| Ok(!x.get().is_multiple_of(2)),
                                 &mut || true,
                             )
                             .unwrap()
@@ -443,7 +458,10 @@ fn large_values_written_beside_a_sweep_freeing_store_pages_stay_whole() {
             let kept: Vec<(i64, Tid)> = (0..KEPT_LARGE as i64)
                 .map(|key| {
                     let swept = freed.load(Ordering::Relaxed);
-                    let tid = db.heap.insert(&db.pager, Xid(2), &large_row(key)).unwrap();
+                    let tid = db
+                        .heap
+                        .insert(&db.pager, Xid::from_raw(2), &large_row(key))
+                        .unwrap();
                     let waited = (0..WAIT_YIELDS)
                         .take_while(|_| freed.load(Ordering::Relaxed) == swept)
                         .inspect(|_| rt.yield_now())
@@ -515,8 +533,10 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
                 if on.len() > 2 * VACATE_PAIRS {
                     break;
                 }
-                let tid = heap.insert(&pager, Xid(1), &wide_row(key)).unwrap();
-                let pid = Pid(tid.page());
+                let tid = heap
+                    .insert(&pager, Xid::from_raw(1), &wide_row(key))
+                    .unwrap();
+                let pid = Pid::of(tid);
                 match on.last_mut() {
                     Some((p, tids)) if *p == pid => tids.push(tid),
                     _ => on.push((pid, vec![tid])),
@@ -545,7 +565,7 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
                 );
                 for &t in gone.iter().chain(&thinned[..1]) {
                     db.heap
-                        .delete(&db.pager, t, Xid(DELETER))
+                        .delete(&db.pager, t, Xid::from_raw(DELETER))
                         .kept(&crate::heap::Tested)
                         .unwrap()
                         .unchecked(&crate::heap::Tested);

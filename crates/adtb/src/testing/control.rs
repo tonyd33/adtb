@@ -77,7 +77,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn unwalked(self) -> Vec<(Pid, Holder)> {
         let pager = self.db.tested_pager();
         (0..pager.pages_within())
-            .map(Pid)
+            .map(Pid::from_raw)
             .filter_map(|p| Some((p, pager.held_unwalked(p)?)))
             .collect()
     }

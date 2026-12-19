@@ -1196,7 +1196,7 @@ fn rot_fixture() -> (Files, Owners, Vec<RotObject>) {
     reason = "reads owners from file images, which have no guard"
 )]
 fn page_class(at: usize, page: &[u8], owners: &Owners) -> String {
-    if at < Pid::FIRST_DATA.0 as usize {
+    if at < Pid::FIRST_DATA.get() as usize {
         return "file header".into();
     }
     if page.iter().all(|&b| b == 0) {
@@ -1486,14 +1486,14 @@ fn page_rot_gives_the_written_rows_or_a_refusal_naming_damage() {
     let mut reached = BTreeSet::new();
     for (kind, rot) in ROTS.into_iter().enumerate() {
         for at in rot_sample(&classes, kind) {
-            let page = &file[DATA.range(Pid(at as u64))];
+            let page = &file[DATA.range(Pid::from_raw(at as u64))];
             let class = page_class(at, page, &owners);
             let image = rotted_image(&pristine, at, rot);
             reached.insert(at);
             let tally = table.entry((class.clone(), rot)).or_default();
             tally.cases += 1;
             let answer = run(image).and_then(|seen| {
-                let data = at >= Pid::FIRST_DATA.0 as usize;
+                let data = at >= Pid::FIRST_DATA.get() as usize;
                 match unnamed_damage(at, rot, &seen).filter(|_| data) {
                     Some(defect) => Err(defect),
                     None => Ok(seen),
@@ -1672,7 +1672,7 @@ fn pages_of(file: &[u8], object: &RotObject) -> Vec<usize> {
     let pages = file
         .chunks(PAGE)
         .enumerate()
-        .skip(Pid::FIRST_DATA.0 as usize);
+        .skip(Pid::FIRST_DATA.get() as usize);
     pages.filter(owned).map(|(at, _)| at).collect()
 }
 
@@ -1692,7 +1692,7 @@ fn a_read_crossing_a_rotted_page_gives_the_written_rows_or_refuses_naming_it() {
                 vec![own[kind * own.len() / ROTS.len()]]
             };
             for at in sample {
-                let page = &file[DATA.range(Pid(at as u64))];
+                let page = &file[DATA.range(Pid::from_raw(at as u64))];
                 let image = rotted_image(&pristine, at, rot);
                 let reads = reads_crossing(object, at, page);
                 let take = if deep { reads.len() } else { 1 };
@@ -1834,7 +1834,7 @@ const FOREIGN: [Foreign; 3] = [Foreign::Heap, Foreign::Leaf, Foreign::Emptied];
 /// another owner and an index leaf.
 fn foreign_image(pristine: &Files, at: usize, foreign: Foreign, donors: (usize, usize)) -> Files {
     let file = &pristine[FILE];
-    let page = |p: usize| file[DATA.range(Pid(p as u64))].to_vec();
+    let page = |p: usize| file[DATA.range(Pid::from_raw(p as u64))].to_vec();
     let mut bytes = match foreign {
         Foreign::Heap => page(donors.0),
         Foreign::Leaf => page(donors.1),
@@ -1848,7 +1848,7 @@ fn foreign_image(pristine: &Files, at: usize, foreign: Foreign, donors: (usize, 
     };
     sealed_as(at, &mut bytes);
     let mut image = pristine.clone();
-    DATA.replace(&mut image, Pid(at as u64), &bytes);
+    DATA.replace(&mut image, Pid::from_raw(at as u64), &bytes);
     image
 }
 
@@ -1921,7 +1921,7 @@ fn a_valid_page_of_another_owner_or_lacking_the_slot_refuses_naming_its_holder()
         let directory = file.chunks(PAGE).position(|p| {
             page::kind(p) == PageKind::FreeSpaceMap as u16 && page::owner(p) == object.owner
         });
-        let blamed = Pid(directory.expect("the heap's directory root") as u64);
+        let blamed = Pid::from_raw(directory.expect("the heap's directory root") as u64);
         let other = |o: &&RotObject| {
             o.is_heap && o.owner != object.owner && o.name.starts_with("app::rows")
         };
@@ -1944,9 +1944,13 @@ fn a_valid_page_of_another_owner_or_lacking_the_slot_refuses_naming_its_holder()
                     (Foreign::Emptied, "lookup") => objects.iter().find(probed).expect("its index"),
                     _ => object,
                 };
-                let lsn = |f: &Files| page::lsn(DATA.page(f, Pid(at as u64)));
+                let lsn = |f: &Files| page::lsn(DATA.page(f, Pid::from_raw(at as u64)));
                 let stale = lsn(&image) < lsn(&pristine);
-                let blamed = if stale { Pid(at as u64) } else { blamed };
+                let blamed = if stale {
+                    Pid::from_raw(at as u64)
+                } else {
+                    blamed
+                };
                 let page = (foreign != Foreign::Emptied).then_some(blamed);
                 let (image, owned) = (image.clone(), holder.clone());
                 let answer = rot_bounded(ROT_CASE_LIMIT, move || {
@@ -2053,7 +2057,7 @@ fn a_write_by_key_through_a_valid_page_of_another_owner_or_lacking_the_slot_refu
 /// Returns `pristine` with page `at` of the data file under `rot`.
 fn rotted_image(pristine: &Files, at: usize, rot: Rot) -> Files {
     let mut image = pristine.clone();
-    let pid = Pid(at as u64);
+    let pid = Pid::from_raw(at as u64);
     match rot {
         Rot::Flip => DATA.flip(&mut image, pid, (at * 2_654_435_761) % (PAGE - HEADER_LEN)),
         Rot::Zeroed => DATA.zero(&mut image, pid),
@@ -2133,7 +2137,7 @@ impl ScrubSeen {
         if pages.contains(&page) {
             self.touched.push((now, failed));
         }
-        let past = self.past || pages.contains(&page) || page < Pid::FIRST_DATA.0;
+        let past = self.past || pages.contains(&page) || page < Pid::FIRST_DATA.get();
         self.ended |= pages.contains(&last) && past;
         self.past |= pages.end > page;
         self.read.extend(pages);
@@ -2178,7 +2182,7 @@ fn watch(rt: &SimRuntime, page: u64, last: u64, plan: &[bool]) -> Watch {
     rt.arm(
         Match::kind(OpKind::Read)
             .path(FILE)
-            .offset(DATA.range(Pid(page)).start as u64),
+            .offset(DATA.range(Pid::from_raw(page)).start as u64),
     );
     let failures = (0..plan.len() as u64).filter(|&i| plan[i as usize]);
     rt.plan(failures.fold(Plan::new(), |p, i| p.at(i, Action::Fail(IoError::Failed))));
@@ -2226,7 +2230,7 @@ fn scrubbed<T>(
         };
         let early = marks(&db);
         let records = db.testing().probe().records();
-        let recorded = records.pages().contains_key(&Pid(at as u64));
+        let recorded = records.pages().contains_key(&Pid::from_raw(at as u64));
         drop(rot_read(&db, FINDINGS)?);
         let mapped = marks(&db);
         let watch = watch(&rt, at as u64, pages - 1, plan);
@@ -2234,8 +2238,8 @@ fn scrubbed<T>(
         let unread = || {
             let known = db.testing().probe().refusals();
             let w = watch.seen();
-            let seen = |p: &u64| w.read.contains(p) || known.contains_key(&Pid(*p));
-            (Pid::FIRST_DATA.0..pages).find(|p| !whole && !seen(p))
+            let seen = |p: &u64| w.read.contains(p) || known.contains_key(&Pid::from_raw(*p));
+            (Pid::FIRST_DATA.get()..pages).find(|p| !whole && !seen(p))
         };
         let ended = || watch.seen().ended;
         let mut done = whole;
@@ -2326,7 +2330,7 @@ fn the_scrub_files_rot_on_a_page_no_call_reads_as_a_read_would() {
             sample.insert(own[kind * own.len() / ROTS.len()]);
         }
         for at in sample {
-            let class = page_class(at, &file[DATA.range(Pid(at as u64))], &owners);
+            let class = page_class(at, &file[DATA.range(Pid::from_raw(at as u64))], &owners);
             let (image, object) = (rotted_image(&pristine, at, rot), holder.get(&at).cloned());
             let all = objects.clone();
             let label = format!("page {at} {class} {rot:?}");

@@ -203,7 +203,7 @@ fn plant(db: &Database<SimRuntime>, case: Case, committed: Xid) -> Planted {
         .iter()
         .find(|v| case.written.is(&v.row))
         .expect("the version the statement wrote");
-    let pid = Pid(v.tid.page());
+    let pid = Pid::of(v.tid);
     let slot = usize::from(v.tid.slot());
     let edit = match (case.shape, case.written) {
         (Shape::Absent, _) => Edit::Vacate(slot),

@@ -138,7 +138,7 @@ impl<R: Runtime> Hold<R> {
     }
 }
 
-const X: Xid = Xid(7);
+const X: Xid = Xid::from_raw(7);
 const SEEDS: Range<u64> = 0..4;
 
 fn admission_bounds_entries_and_bytes<R: Runtime>(rt: &R) {
@@ -370,7 +370,7 @@ fn a_wake_during_a_step_runs_the_call_again<R: Runtime>(rt: &R, rounds: usize) {
     pool.admit(plain(0), g).unwrap();
     log.until(|es| es.contains(&Event::Done("self")));
     for round in 0..rounds {
-        let on = Xid(100 + round as u64);
+        let on = Xid::from_raw(100 + round as u64);
         waits.started_tested(on);
         pool.admit(plain(0), gate("gate", on, &waits, &log))
             .unwrap();

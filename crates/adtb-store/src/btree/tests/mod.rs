@@ -201,13 +201,13 @@ fn removed_cells_are_reclaimed_by_compaction() {
 fn build_writes_high_key_right_link_and_children() {
     let mut p = blank(PageKind::IndexLeaf);
     let items = [
-        Item::link(vec![], Pid(10)),
-        Item::link(b"k".to_vec(), Pid(11)),
+        Item::link(vec![], Pid::from_raw(10)),
+        Item::link(b"k".to_vec(), Pid::from_raw(11)),
     ];
     let bounds = node::Bounds {
         low: Some(b"a"),
         high: Some(b"q"),
-        right: Some(Pid(12)),
+        right: Some(Pid::from_raw(12)),
     };
     node::build(&mut p, 1, &items, bounds);
     assert_eq!(crate::storage::kind(&p), PageKind::IndexInner as u16);
@@ -218,10 +218,10 @@ fn build_writes_high_key_right_link_and_children() {
     assert_eq!(n.low(), Ok(Some(&b"a"[..])));
     assert_eq!(n.above_low(b"a"), Ok(true));
     assert_eq!(n.above_low(b""), Ok(false));
-    assert_eq!(n.right(), Some(Pid(12)));
-    assert_eq!(n.child_for(b"a"), Ok(Pid(10)));
-    assert_eq!(n.child_for(b"k"), Ok(Pid(11)));
-    assert_eq!(n.child_for(b"p"), Ok(Pid(11)));
+    assert_eq!(n.right(), Some(Pid::from_raw(12)));
+    assert_eq!(n.child_for(b"a"), Ok(Pid::from_raw(10)));
+    assert_eq!(n.child_for(b"k"), Ok(Pid::from_raw(11)));
+    assert_eq!(n.child_for(b"p"), Ok(Pid::from_raw(11)));
     assert_eq!(n.beyond(b"q"), Ok(true));
     assert_eq!(n.beyond(b"p"), Ok(false));
     assert_eq!(n.items(), Ok(items.to_vec()));
@@ -249,7 +249,7 @@ fn out_of_bounds_offsets_are_refused() {
 #[test]
 fn three_largest_entries_and_two_fences_fit_a_page() {
     let max = BTree::max_entry_len(PAGE);
-    let item = Item::link(vec![0; max], Pid(1));
+    let item = Item::link(vec![0; max], Pid::from_raw(1));
     let fence = 2 + max;
     assert!(node::capacity(PAGE) >= 3 * item.cost() + 2 * fence);
     assert!(BTree::max_entry_len(65536) > 10_000);
@@ -273,7 +273,7 @@ fn the_incomplete_mark_survives_rebuilds_and_keeps_other_flags() {
     let bounds = node::Bounds {
         low: None,
         high: Some(b"b"),
-        right: Some(Pid(4)),
+        right: Some(Pid::from_raw(4)),
     };
     node::build(&mut p, 0, &[leaf(b"a")], bounds);
     assert!(Node::new(&p).unwrap().incomplete());
@@ -439,7 +439,12 @@ fn a_posting_with_no_remainders_or_in_an_inner_page_is_malformed() {
         high: None,
         right: None,
     };
-    node::build(&mut inner, 1, &[Item::link(b"k".to_vec(), Pid(5))], bounds);
+    node::build(
+        &mut inner,
+        1,
+        &[Item::link(b"k".to_vec(), Pid::from_raw(5))],
+        bounds,
+    );
     let at = usize::from(u16::from_le_bytes([inner[42], inner[43]]));
     inner[at + 1] |= 0x80;
     assert_eq!(Node::new(&inner).unwrap().child(0), Err(Malformed));
@@ -476,9 +481,9 @@ fn index_key_limits_include_encoding_constructor_width_and_tid() {
 
     for page_size in [4096, 8192, 16384, 32768] {
         for id in [239, 240, 255, 256, 65535, 65536, u32::MAX] {
-            let ctor = CtorId(id);
+            let ctor = CtorId::from_raw(id);
             let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::Bytes), Dir::Asc)]);
-            let index = super::Index::open(BTree::open(Pid(1), 1), schema, [ctor].into());
+            let index = super::Index::open(BTree::open(Pid::from_raw(1), 1), schema, [ctor].into());
             let mut entry = Entry {
                 key: vec![Value::Bytes(Vec::new())],
                 ctor,

@@ -59,7 +59,7 @@ impl Recovered for Report {
         self.statuses
             .iter()
             .filter(|(_, s)| **s == Status::Committed)
-            .map(|(x, _)| x.0)
+            .map(|(x, _)| x.get())
             .collect()
     }
 
@@ -113,7 +113,7 @@ fn workload(rt: SimRuntime, root: Pid, pages: &[Pid], ledger: &Ledger, world: &M
                         pid,
                         vec![Edit {
                             offset: at as u32,
-                            bytes: x.0.to_le_bytes().to_vec(),
+                            bytes: x.get().to_le_bytes().to_vec(),
                         }],
                     )])
                     .expect("write");
@@ -121,11 +121,11 @@ fn workload(rt: SimRuntime, root: Pid, pages: &[Pid], ledger: &Ledger, world: &M
             6 | 7 if !txns.running().is_empty() => {
                 let running: Vec<Xid> = txns.running().iter().copied().collect();
                 let x = running[below(&rt, running.len())];
-                ledger.submit(x.0);
+                ledger.submit(x.get());
                 let begun = guards.remove(&x).expect("a running id has its guard");
                 if below(&rt, 4) == 0 {
                     txns.abort(&pager, begun).expect("abort");
-                    ledger.abort(x.0);
+                    ledger.abort(x.get());
                 } else {
                     txns.commit(&pager, begun).expect("commit").done();
                     unacked.push(x);
@@ -134,7 +134,7 @@ fn workload(rt: SimRuntime, root: Pid, pages: &[Pid], ledger: &Ledger, world: &M
             8 => {
                 pager.flush_log();
                 for x in unacked.drain(..) {
-                    ledger.acknowledge(x.0);
+                    ledger.acknowledge(x.get());
                 }
             }
             9 => {
@@ -166,7 +166,7 @@ fn inspect(rt: SimRuntime, root: Pid, pages: &[Pid], assigned: &[Xid]) -> Report
         if s == Status::InProgress {
             problems.push(format!("{x:?} is still in progress"));
         }
-        if (s == Status::Committed) != logged.contains(&x.0) {
+        if (s == Status::Committed) != logged.contains(&x.get()) {
             problems.push(format!(
                 "{x:?} reads {s:?} against the log's commit records"
             ));
@@ -213,7 +213,7 @@ fn crash_rounds(seed: u64, faults: Faults, rounds: usize) -> (usize, usize) {
         .unwrap()
         .assigned
         .iter()
-        .filter(|x| out.ledger().fate(x.0) == Some(Fate::Acknowledged))
+        .filter(|x| out.ledger().fate(x.get()) == Some(Fate::Acknowledged))
         .count();
     (out.crashed(), committed)
 }

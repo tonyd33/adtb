@@ -177,7 +177,7 @@ fn check_recovered(rt: SimRuntime) -> (bool, u64) {
 /// Open as [`check_recovered`] does, checking as [`check_whole_but`] does with `listed`.
 fn check_recovered_but(rt: SimRuntime, listed: Option<Pid>) -> (bool, u64) {
     let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
-    let found = pager.catalog_root() != Pid(0);
+    let found = pager.catalog_root() != Pid::from_raw(0);
     let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
     check_whole_but(&pager, &catalog, &txns, listed);
     (found, catalog.source().version())
@@ -484,16 +484,16 @@ enum Side {
 /// the catalog opens, and the transaction of every commit record its log holds once it opens.
 fn recovered_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64, Vec<u64>) {
     let mut sim = Sim::with_files(seed, crash_config(), files);
-    let mut out = (Side::Unnamed, Xid::FIRST.0, Vec::new());
+    let mut out = (Side::Unnamed, Xid::FIRST.get(), Vec::new());
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
         let pid = pager.catalog_root();
-        let (side, reserved) = if pid == Pid(0) {
+        let (side, reserved) = if pid == Pid::from_raw(0) {
             (Side::Unnamed, Xid::FIRST)
         } else {
             let root = Root::read(&pager.read(pid).expect("the root page"));
             let clog = CommitLog::load(&pager, root.commit_log).expect("the commit log");
-            let side = if root.roots.1 == Pid(0) {
+            let side = if root.roots.1 == Pid::from_raw(0) {
                 Side::Uncommitted
             } else {
                 Side::Committed
@@ -504,7 +504,7 @@ fn recovered_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64,
         check_whole(&pager, &catalog, &txns);
         out = (
             side,
-            reserved.0,
+            reserved.get(),
             verify_catalog(&pager, &catalog, &txns).commits,
         );
     });
@@ -610,7 +610,7 @@ fn refused_catalog(
         let before = pager.allocated().expect("the bitmaps");
         let opened = Catalog::open(rt, &pager).map(drop);
         let root = pager.catalog_root();
-        let changing = (root != Pid(0))
+        let changing = (root != Pid::from_raw(0))
             .then(|| Root::read(&pager.read(root).expect("the root page")).changing());
         out = Some((
             opened,
@@ -645,7 +645,8 @@ fn an_open_refused_whole_by_a_mark_or_its_commit_log_leaves_a_change_in_progress
 #[test]
 fn an_open_refused_whole_of_a_catalog_whose_create_did_not_commit_fails_and_frees_nothing() {
     let (files, status) = with_root(32, |pager, root| {
-        super::super::update_root(pager, root, |r| r.roots.1 = Pid(0)).expect("the root changes");
+        super::super::update_root(pager, root, |r| r.roots.1 = Pid::from_raw(0))
+            .expect("the root changes");
     });
     let got = REFUSALS.map(|refused| {
         let (opened, _, marks, before, after) = refused_catalog(32, files.clone(), status, refused);
@@ -674,7 +675,7 @@ fn a_marked_header_naming_no_catalog_fails_and_frees_nothing() {
         pager.flush_log();
     });
     let (opened, changing, _, before, after) =
-        refused_catalog(33, sim.files(), Pid(0), Refused::Marked);
+        refused_catalog(33, sim.files(), Pid::from_raw(0), Refused::Marked);
     let refused = Err(Error::Corrupt(super::super::rot::Rot::MarkedNoCatalog));
     assert_eq!((refused, None, before), (opened, changing, after));
 }
@@ -796,7 +797,7 @@ fn a_rebuild_joins_only_a_change_no_running_transaction_holds() {
             .expect("the change is marked");
         let reason = format!(
             "the schema change of transaction {} is in progress",
-            change.writes().x.0
+            change.writes().x.get()
         );
         adtb_testkit::refused_as(
             rebuild(&pager),

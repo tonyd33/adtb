@@ -339,7 +339,7 @@ impl Findings {
                     })
                 })?;
                 out.cursor = Some(Cursor {
-                    next: (next != 0).then_some(Pid(next)),
+                    next: (next != 0).then_some(Pid::from_raw(next)),
                     started,
                 });
                 continue;
@@ -641,7 +641,9 @@ impl<R: Runtime> Verifier<R> {
 
     /// Save `cursor` in the file. Returns whether it is there.
     pub(super) fn save_cursor(&self, schema: &Schema, table: RelId, cursor: Cursor) -> bool {
-        let next = cursor.next.map_or(0, |p| i64::try_from(p.0).unwrap_or(0));
+        let next = cursor
+            .next
+            .map_or(0, |p| i64::try_from(p.get()).unwrap_or(0));
         let row = KeptRow {
             relation: held_id(schema.ids().relation_id(table)).raw(),
             group: CURSOR.into(),

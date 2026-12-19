@@ -28,8 +28,18 @@ pub(super) fn u32_at(page: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(page[at..at + 4].try_into().unwrap())
 }
 
+fn bytes_at(page: &[u8], at: usize) -> [u8; 8] {
+    page[at..at + 8].try_into().unwrap()
+}
+
 pub(super) fn u64_at(page: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(page[at..at + 8].try_into().unwrap())
+    u64::from_le_bytes(bytes_at(page, at))
+}
+
+/// Returns the page the link stored at `at` names, `None` for [`Pid::NONE`].
+pub(super) fn link_at(page: &[u8], at: usize) -> Option<Pid> {
+    let pid = Pid::from_le_bytes(bytes_at(page, at));
+    (pid != Pid::NONE).then_some(pid)
 }
 
 /// What a slot of a heap page holds.

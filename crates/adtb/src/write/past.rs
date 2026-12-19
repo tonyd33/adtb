@@ -65,7 +65,7 @@ pub(crate) fn position(v: &Val) -> Result<Option<Position>, exec::Error> {
         .zip(u64::try_from(*lsn).ok())
         .map(|(epoch, lsn)| Position {
             epoch,
-            lsn: Lsn(lsn),
+            lsn: Lsn::from_raw(lsn),
         }))
 }
 
@@ -113,7 +113,7 @@ impl<R: Runtime> Pasts<R> {
             Ok(counted) => Ok(counted),
             Err(e) => match Heap::refuse_unreserved(&self.pager, at, (), e) {
                 Refused::Page(e) => Err(e.into()),
-                Refused::Gone => Err(exec::Rot::MigrationWriter(x.0).into()),
+                Refused::Gone => Err(exec::Rot::MigrationWriter(x.get()).into()),
             },
         }
     }
@@ -255,7 +255,7 @@ impl<R: Runtime> Database<R> {
         let position = |at: Position| -> Result<Val, Error> {
             Ok(position.row([
                 Val::Int(ranged(at.epoch, "position.epoch")?),
-                Val::Int(ranged(at.lsn.0, "position.lsn")?),
+                Val::Int(ranged(at.lsn.get(), "position.lsn")?),
             ]))
         };
         if id == COMMIT_TIMES {
@@ -311,13 +311,13 @@ impl<R: Runtime> Database<R> {
                 let at = self.pager.position(at);
                 let at = [
                     int(at.epoch, "archived.epoch")?,
-                    int(at.lsn.0, "archived.lsn")?,
+                    int(at.lsn.get(), "archived.lsn")?,
                 ];
                 Val::some(position.row(at))
             }
             None => Val::none(),
         };
-        let lag = durable.0 - status.through.map_or(0, |at| at.0.min(durable.0));
+        let lag = durable.get() - status.through.map_or(0, |at| at.get().min(durable.get()));
         let row = EngineRow::new(
             &self.schema,
             k::ARCHIVE_STATE,

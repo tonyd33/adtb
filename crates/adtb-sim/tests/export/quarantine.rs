@@ -82,7 +82,7 @@ fn an_io_failure_sets_no_mark_and_stays_a_storage_failure() {
         assert!(marks(&db).is_empty());
         let unread = Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!("page {} is unreadable", apple(&db).0),
+                detail: format!("page {} is unreadable", apple(&db).get()),
             },
         };
         assert_eq!(Some(unread), db.verify(Some("identities")).err());
@@ -159,7 +159,7 @@ fn verify_findings_mark_the_index_they_name() {
         let orphan = Entry {
             key: vec![Value::I64(1000)],
             ctor,
-            tid: Tid::new(page.0, 400).unwrap(),
+            tid: Tid::new(page.get(), 400).unwrap(),
         };
         t.plant(Plant::AddEntry {
             index: ix,
@@ -359,7 +359,7 @@ fn an_io_failure_in_the_walk_marks_nothing() {
             .unwrap();
         let unread = Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!("page {} is unreadable", root.0),
+                detail: format!("page {} is unreadable", root.get()),
             },
         };
         assert_eq!(Some(unread), db.verify(None).err());
@@ -593,7 +593,7 @@ fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_
             let e = api::failure(&db, ROWS);
             let failed = Error::Fatal {
                 reason: FatalReason::Storage {
-                    detail: format!("page {} fails its checksum", page.0),
+                    detail: format!("page {} fails its checksum", page.get()),
                 },
             };
             assert_eq!(failed, e, "attempt {attempt}");
@@ -834,7 +834,7 @@ fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after
             let kept = kept.lock().unwrap();
             for &at in kept.iter() {
                 assert!(
-                    at < marked.0,
+                    at < marked.get(),
                     "seed {seed_no}: commit at {at}, mark at {marked:?}"
                 );
             }
@@ -969,7 +969,7 @@ fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_th
         for p in 0..4096 {
             db.testing()
                 .probe()
-                .page(Pid(1 << 16 | p))
+                .page(Pid::from_raw(1 << 16 | p))
                 .expect("a page never written");
         }
         let mut t = db.begin(&TxnOptions::default()).unwrap();
@@ -1009,7 +1009,7 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
             for p in 0..4096 {
                 db.testing()
                     .probe()
-                    .page(Pid(1 << 16 | p))
+                    .page(Pid::from_raw(1 << 16 | p))
                     .expect("a page never written");
             }
             db.testing()
@@ -1095,7 +1095,7 @@ fn a_record_whose_last_mapping_was_incomplete_is_walked_at_each_call_end_and_by_
             walked,
             "the first commit walks it, each call's end walks it again, and no later commit does"
         );
-        let detail = format!("page {} is unreadable", root.0);
+        let detail = format!("page {} is unreadable", root.get());
         let failed = Error::Fatal {
             reason: FatalReason::Storage { detail },
         };

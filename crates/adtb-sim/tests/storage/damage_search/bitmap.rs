@@ -43,7 +43,7 @@ fn created(seed: u64) -> (Sim, Pid, Pid) {
     let files = sim.files();
     let list = ledger::list_page(&files).expect("the created file names its list page");
     let bitmap = (0..SPAN)
-        .map(Pid)
+        .map(Pid::from_raw)
         .find(|&p| page::kind(&world::page(&files, p)) == PageKind::AllocationBitmap as u16)
         .expect("the created file holds a bitmap page");
     (sim, list, bitmap)
@@ -67,7 +67,7 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
             .0
             .expect("open");
         let t = db.testing();
-        let at = t.probe().appended().0;
+        let at = t.probe().appended().get();
         let heap = t.heap(&Rel::Scraps.qualified(), Rel::Scraps.ctor());
         let scraps = t.pages(heap.expect("the heap of scraps"));
         let scrap = scraps.expect("the pages of scraps")[0];
@@ -79,7 +79,7 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
             t.plant(Plant::Refuse { page, damage }).expect("planted");
         }
         let mut v = 0;
-        while t.probe().appended().0 < at + 3 * SEGMENT {
+        while t.probe().appended().get() < at + 3 * SEGMENT {
             v += 1;
             let id = 1 + i64::from(v % 4);
             let update = statement(&Op::Update(Rel::Users, vec![id]), id, v);
@@ -117,7 +117,11 @@ fn a_checkpoint_moves_an_unreadable_list_past_an_unreadable_bitmap_page_and_recy
             pid: bitmap,
             damage: Damage::Unreadable,
         });
-        let got = (m.list.0 >= SPAN, m.first > m.at, m.unread.contains(&unread));
+        let got = (
+            m.list.get() >= SPAN,
+            m.first > m.at,
+            m.unread.contains(&unread),
+        );
         if got == (true, true, true) {
             reached += 1;
         } else {

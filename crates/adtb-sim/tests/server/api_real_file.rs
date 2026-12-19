@@ -645,7 +645,7 @@ fn open_returns_on_a_real_file_cut_before_the_first_roles_page() {
         let db = adtb::open(&path, &log, &options()).expect("create");
         let t = db.testing();
         let page = t.pages(t.heap("catalog::roles", "Role").unwrap()).unwrap()[0];
-        let at = page.0 * t.probe().page_size() as u64;
+        let at = page.get() * t.probe().page_size() as u64;
         db.close().expect("a close");
         at
     };

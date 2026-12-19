@@ -407,7 +407,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
             };
             let rel = written.unwrap_or(placed).1;
             let copy = world::page(&case.observed.files, w.pid);
-            let found = page::lsn(&copy).0;
+            let found = page::lsn(&copy).get();
             let stale = match hit.fault {
                 Fault::Flipped => !case::sealed(w.pid, &copy),
                 fault => is_lost(fault) && found < w.lsn,
@@ -672,7 +672,7 @@ fn unlogged_unnamed(case: &Case<'_>, rows: &[Finding]) -> Vec<Pid> {
         return Vec::new();
     };
     past_lost(case, lost)
-        .filter(|w| page::lsn(&world::page(&case.observed.files, w.pid)).0 == w.lsn)
+        .filter(|w| page::lsn(&world::page(&case.observed.files, w.pid)).get() == w.lsn)
         .map(|w| w.pid)
         .filter(|pid| !rows.iter().any(|row| unlogged(row, *pid)))
         .collect::<BTreeSet<_>>()
@@ -683,7 +683,7 @@ fn unlogged_unnamed(case: &Case<'_>, rows: &[Finding]) -> Vec<Pid> {
 /// Returns whether verify's `row` reports page `pid` as unlogged or stale.
 fn unlogged((kind, at): &Finding, pid: Pid) -> bool {
     (kind == "StalePage" && names(at, pid))
-        || at.contains(&format!("Unlogged {{ pid: Pid({}),", pid.0))
+        || at.contains(&format!("Unlogged {{ pid: Pid({}),", pid.get()))
 }
 
 /// Returns whether `all` holds an allowed mark on the database, which quarantines every heap and
@@ -719,7 +719,7 @@ fn unarmed_open_given_a_migration(f: &Facts<'_>, e: &str) -> bool {
             && h.kind == Kind::DamageList
             && e.contains(&format!(
                 "Unarmed(Page(PageError {{ pid: Pid({}), damage: Unreadable }}))",
-                h.written.pid.0
+                h.written.pid.get()
             ))
     });
     let end = case.ran.cut.map_or(case.plan.ops.len(), |c| c + 1);
@@ -988,7 +988,7 @@ fn judge_read(
 
 /// Returns the failure a call returns on an open a read of `pid` left unarmed.
 fn unreadable(pid: Pid) -> String {
-    let detail = format!("page {} is unreadable", pid.0);
+    let detail = format!("page {} is unreadable", pid.get());
     format!(
         "{:?}",
         adtb::Error::Fatal {
@@ -999,7 +999,7 @@ fn unreadable(pid: Pid) -> String {
 
 /// Returns whether `at`, the place of a finding, names page `pid`.
 fn names(at: &str, pid: Pid) -> bool {
-    let page = format!("\"page {}", pid.0);
+    let page = format!("\"page {}", pid.get());
     at.strip_prefix(&page)
         .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(' '))
 }
@@ -1021,13 +1021,13 @@ fn judge_findings(f: &Facts<'_>, found: &Result<Vec<Finding>, String>) -> Vec<(S
         if p.must_report && !named {
             out.push((
                 "verify misses a stale page".into(),
-                format!("page {}: {rows:?}", p.pid.0),
+                format!("page {}: {rows:?}", p.pid.get()),
             ));
         }
         if p.must_not_name && named {
             out.push((
                 "verify names an intact page".into(),
-                format!("page {}: {rows:?}", p.pid.0),
+                format!("page {}: {rows:?}", p.pid.get()),
             ));
         }
     }
@@ -1143,7 +1143,7 @@ fn judge_marks(f: &Facts<'_>) -> Vec<(String, String)> {
         } else {
             "a mark the faults do not map to"
         };
-        let pages: Vec<_> = f.pages.iter().map(|p| (p.pid.0, p.stale)).collect();
+        let pages: Vec<_> = f.pages.iter().map(|p| (p.pid.get(), p.stale)).collect();
         out.push((
             shape.into(),
             format!(
@@ -1209,7 +1209,7 @@ fn judge_mapped(f: &Facts<'_>) -> (Vec<(String, String)>, BTreeSet<Row>) {
         if !holds {
             out.push((
                 "the run maps a damaged page to other than its row".into(),
-                format!("page {} held {held:?}, {m:?}", pid.0),
+                format!("page {} held {held:?}, {m:?}", pid.get()),
             ));
         }
     }
@@ -1383,7 +1383,7 @@ fn names_pid(text: &str, pid: Pid) -> bool {
         text.match_indices(&needle)
             .any(|(at, _)| !text[at + needle.len()..].starts_with(|c: char| c.is_ascii_digit()))
     };
-    bounded(format!("Pid({})", pid.0)) || bounded(format!("page {}", pid.0))
+    bounded(format!("Pid({})", pid.get())) || bounded(format!("page {}", pid.get()))
 }
 
 /// Returns the rows of the stated table the case asked: for each page a consumer met, the row
@@ -1438,7 +1438,10 @@ fn judge_placing(f: &Facts<'_>) -> (Vec<(String, String)>, bool, bool) {
             if !held.contains(&at_end) {
                 out.push((
                     "the mapping's walk holds a page elsewhere than the plan placed it".into(),
-                    format!("page {}: placed {at_end:?}, walked {holders:?}", p.pid.0),
+                    format!(
+                        "page {}: placed {at_end:?}, walked {holders:?}",
+                        p.pid.get()
+                    ),
                 ));
             }
         }
@@ -1453,7 +1456,7 @@ fn judge_placing(f: &Facts<'_>) -> (Vec<(String, String)>, bool, bool) {
                 } else {
                     "the commit log settles a status page the plan and its log do not settle"
                 };
-                out.push((what.into(), format!("page {}", p.pid.0)));
+                out.push((what.into(), format!("page {}", p.pid.get())));
             }
         }
     }
@@ -1523,7 +1526,10 @@ fn record_lost(snapshots: &[Evidence], ended: &BTreeSet<Ended>) -> Option<String
                 return Some(format!(
                     "observation {at}: page {} recorded at {lsn} as kind {kind}; list {:?}, redo \
                      {:?}, marks {:?}",
-                    pid.0, s.list, s.redo, s.marks
+                    pid.get(),
+                    s.list,
+                    s.redo,
+                    s.marks
                 ));
             }
         }
@@ -1587,7 +1593,7 @@ fn durable_marks_unmet(f: &Facts<'_>, snapshots: &[Evidence]) -> Vec<(String, St
 
 #[test]
 fn a_record_recycled_with_its_log_before_any_fold_is_reported_lost() {
-    let record = (Pid(9), 500, 1);
+    let record = (Pid::from_raw(9), 500, 1);
     let held = Evidence {
         records: BTreeSet::from([record]),
         redo: Some(400),

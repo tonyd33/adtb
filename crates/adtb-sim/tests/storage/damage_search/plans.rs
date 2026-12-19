@@ -213,10 +213,10 @@ impl Code for String {
 
 impl Code for Pid {
     fn put(&self, out: &mut Vec<u8>) {
-        self.0.put(out);
+        self.get().put(out);
     }
     fn take(input: &mut &[u8]) -> Self {
-        Pid(u64::take(input))
+        Pid::from_raw(u64::take(input))
     }
 }
 

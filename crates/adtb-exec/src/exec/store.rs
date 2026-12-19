@@ -569,7 +569,7 @@ impl<R: Runtime> Store<R> {
     ) -> Result<Option<(Link, Vec<Value>)>, Error> {
         let saw = |l: &Link, _: &[Value]| match self
             .reads
-            .saw((Pid(l.tid.page()), l.heap), &l.header.writers)
+            .saw((Pid::of(l.tid), l.heap), &l.header.writers)
         {
             Ok(Some(visible)) => Ok(visible),
             Ok(None) => Err(Unseen::Gone),
@@ -710,7 +710,7 @@ impl<R: Runtime> Store<R> {
                     })?;
                     break None;
                 };
-                let at = (Pid(v.tid.page()), stored.heap.id());
+                let at = (Pid::of(v.tid), stored.heap.id());
                 if let Some(visible) = self.reads.saw(at, &v.header.writers)? {
                     break visible.then_some(v);
                 }

@@ -139,11 +139,11 @@ pub(crate) struct Chunk {
 }
 
 fn chunk(tuple: &[u8]) -> Chunk {
-    let u64_at = |at: usize| u64::from_le_bytes(tuple[at..at + 8].try_into().unwrap());
+    let bytes_at = |at: usize| -> [u8; 8] { tuple[at..at + 8].try_into().unwrap() };
     let u32_at = |at: usize| u32::from_le_bytes(tuple[at..at + 4].try_into().unwrap());
     Chunk {
-        next: tid_from_bits(u64_at(NEXT)),
-        writer: Xid(u64_at(WRITER)),
+        next: tid_from_bits(u64::from_le_bytes(bytes_at(NEXT))),
+        writer: Xid::from_le_bytes(bytes_at(WRITER)),
         head: u32_at(ROLE) == HEAD,
         count: u32_at(COUNT),
     }
@@ -156,7 +156,7 @@ pub(super) fn chunk_writer(tuple: &[u8]) -> Option<Xid> {
 
 fn set_chunk(tuple: &mut [u8], c: Chunk) {
     tuple[NEXT..NEXT + 8].copy_from_slice(&c.next.map_or(0, tid_bits).to_le_bytes());
-    tuple[WRITER..WRITER + 8].copy_from_slice(&c.writer.0.to_le_bytes());
+    tuple[WRITER..WRITER + 8].copy_from_slice(&c.writer.get().to_le_bytes());
     tuple[COUNT..COUNT + 4].copy_from_slice(&c.count.to_le_bytes());
     let role = if c.head { HEAD } else { TAIL };
     tuple[ROLE..ROLE + 4].copy_from_slice(&role.to_le_bytes());
@@ -284,7 +284,7 @@ fn update_chunk(
 }
 
 fn tid(pid: Pid, slot: usize) -> Tid {
-    Tid::new(pid.0, slot as u16).expect("48-bit page id")
+    Tid::new(pid.get(), slot as u16).expect("48-bit page id")
 }
 
 /// The large-value store of one heap, which [`Heap::create`] makes with it.
@@ -391,7 +391,7 @@ impl LargeStore {
             let mut write = HeapWrite::new(pager);
             let stage = write.stage();
             let mut pids = vec![pid];
-            pids.extend(tail.map(|t| Pid(t.page())));
+            pids.extend(tail.map(Pid::of));
             pids.sort();
             pids.dedup();
             for &p in &pids {
@@ -415,7 +415,7 @@ impl LargeStore {
             if let Some(t) = tail {
                 #[cfg(test)]
                 if let Some(hook) = BEFORE_TAIL.with(|b| b.borrow_mut().take()) {
-                    hook(t, stage.page(pager, Rank::Store(Pid(t.page())))?);
+                    hook(t, stage.page(pager, Rank::Store(Pid::of(t)))?);
                 }
                 self.update(stage, pager, t, |c| {
                     c.head = false;
@@ -476,7 +476,7 @@ impl LargeStore {
             let mut namer: Option<(Tid, Vec<u8>)> = None;
             let mut at = pointer.first;
             loop {
-                let (pid, slot) = (Pid(at.page()), usize::from(at.slot()));
+                let (pid, slot) = (Pid::of(at), usize::from(at.slot()));
                 let page = pager.read(pid)?;
                 let head = Some(namer.is_none());
                 let liar = liar(&page, self.id(), slot, head, vouched);
@@ -529,7 +529,7 @@ impl LargeStore {
     ) -> Result<Option<(Tid, Option<Tid>)>, PageError> {
         let (mut at, mut namer, mut seen) = (pointer.first, None, BTreeSet::new());
         while seen.insert(at) {
-            let page = pager.read(Pid(at.page()))?;
+            let page = pager.read(Pid::of(at))?;
             match self.liar(pager, &page, at, Some(namer.is_none())) {
                 Some(Liar::Namer { claimed: true }) => return Ok(Some((at, namer))),
                 Some(_) => return Ok(None),
@@ -557,7 +557,7 @@ impl LargeStore {
     ) -> Result<Option<(Tid, Vec<u8>)>, PageError> {
         let (mut tid, mut end) = (pointer.first, 0);
         loop {
-            let page = pager.read_formatted(Pid(tid.page()))?;
+            let page = pager.read_formatted(Pid::of(tid))?;
             let Some(tuple) = tuple_at(&page, self.id(), usize::from(tid.slot())) else {
                 return Ok(None);
             };
@@ -585,7 +585,7 @@ impl LargeStore {
         let judge = |p: &PageExclusive<'_, R>| {
             (tuple_at(p, self.id(), slot) == Some(tuple)).then_some(Shape::Row(cause))
         };
-        pager.refuse_if(Pid(at.page()), judge).map_or(Ok(()), Err)
+        pager.refuse_if(Pid::of(at), judge).map_or(Ok(()), Err)
     }
 
     /// Returns the TID and header of every chunk of the value `pointer` names, first to last.
@@ -598,7 +598,7 @@ impl LargeStore {
         let mut out = Vec::new();
         let mut at = Some(pointer.first);
         while let Some(t) = at {
-            let (pid, slot) = (Pid(t.page()), usize::from(t.slot()));
+            let (pid, slot) = (Pid::of(t), usize::from(t.slot()));
             let page = pager.read_formatted(pid)?;
             let Some(c) = chunk_at(&page, self.id(), slot) else {
                 drop(page);
@@ -634,7 +634,7 @@ impl LargeStore {
         tid: Tid,
         f: impl FnOnce(&mut Chunk) -> bool,
     ) -> Result<(), PageError> {
-        let pid = Pid(tid.page());
+        let pid = Pid::of(tid);
         let copy = stage.page(pager, Rank::Store(pid))?;
         let liar = liar(
             copy,
@@ -668,7 +668,7 @@ impl LargeStore {
             Some(Liar::Named(shape)) => Some(shape),
             _ => None,
         };
-        pager.refuse_if(Pid(at.page()), judge).map_or(Ok(()), Err)
+        pager.refuse_if(Pid::of(at), judge).map_or(Ok(()), Err)
     }
 
     /// Returns who is wrong when the page of `at`, as `page` holds it, holds no chunk in the role
@@ -693,7 +693,7 @@ impl LargeStore {
         pager: &Pager<R>,
         pointer: Pointer,
     ) -> Result<(), Refused> {
-        let pid = Pid(pointer.first.page());
+        let pid = Pid::of(pointer.first);
         let mut write = HeapWrite::new(pager);
         let stage = write.stage();
         let mut left = 0;
@@ -801,7 +801,7 @@ impl LargeStore {
     ) -> Result<Walk, Refused> {
         let mut freed = 0;
         loop {
-            let here = Pid(at.page());
+            let here = Pid::of(at);
             let (next, tuple) = {
                 let page = pager.read_formatted(here)?;
                 match tuple_at(&page, self.id(), usize::from(at.slot())) {
@@ -810,7 +810,7 @@ impl LargeStore {
                 }
             };
             if let Some(n) = next {
-                let liar = self.liar(pager, &pager.read(Pid(n.page()))?, n, Some(false));
+                let liar = self.liar(pager, &pager.read(Pid::of(n))?, n, Some(false));
                 let vouched = Vouched::No {
                     checked: pager.checks_reads(),
                 };
@@ -824,12 +824,12 @@ impl LargeStore {
                 if liar.is_some() {
                     continue;
                 }
-                self.touch_page(pager, Pid(n.page()))?;
+                self.touch_page(pager, Pid::of(n))?;
             }
             let mut write = HeapWrite::new(pager);
             let stage = write.stage();
             let mut pids = vec![here];
-            pids.extend(next.map(|n| Pid(n.page())));
+            pids.extend(next.map(Pid::of));
             pids.sort();
             pids.dedup();
             for &p in &pids {
@@ -919,7 +919,7 @@ impl LargeStore {
         head: Tid,
         count: u32,
     ) -> Result<(), Refused> {
-        let pid = Pid(head.page());
+        let pid = Pid::of(head);
         self.set_counts(HeapWrite::new(pager), pager, pid, &[(head.slot(), count)])
     }
 
@@ -1047,12 +1047,12 @@ impl LargeStore {
                 if chunks.get(&n).is_none_or(|nc| nc.head) {
                     found
                         .problems
-                        .push((Pid(t.page()), format!("chunk {} names no tail", t.slot())));
+                        .push((Pid::of(t), format!("chunk {} names no tail", t.slot())));
                 }
             }
         }
         for (&t, c) in &chunks {
-            let pid = Pid(t.page());
+            let pid = Pid::of(t);
             let refs = versions.get(&t).copied().unwrap_or(0);
             if c.head {
                 if c.count < refs {
@@ -1087,7 +1087,7 @@ impl LargeStore {
         for t in versions.keys() {
             if chunks.get(t).is_none_or(|c| !c.head) {
                 found.problems.push((
-                    Pid(t.page()),
+                    Pid::of(*t),
                     format!("slot {} is pointed at and holds no head", t.slot()),
                 ));
             }

@@ -153,7 +153,7 @@ fn reshaped(files: &Files, leaf: Pid, reshape: Reshape) -> Files {
             put_u16(bytes, COUNT, count + 200);
         }
         Reshape::LoopedLink => {
-            bytes[RIGHT..RIGHT + 8].copy_from_slice(&leaf.0.to_le_bytes());
+            bytes[RIGHT..RIGHT + 8].copy_from_slice(&leaf.get().to_le_bytes());
             put_u16(bytes, HIGH, first);
         }
         Reshape::Owner => bytes[OWNER] ^= 1,

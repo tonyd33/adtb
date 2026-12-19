@@ -95,7 +95,7 @@ fn scan_beside_a_move(grant: usize) {
                     }
                     heap.prune(
                         db.pager(),
-                        Pid(last.page()),
+                        Pid::of(last),
                         |w: &Writers| {
                             Ok(if w.deleted() {
                                 crate::mvcc::Fate::Remove

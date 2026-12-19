@@ -97,7 +97,7 @@ pub fn stored_ctors(schema: &Schema, ty: &Ty) -> Vec<(CtorId, Vec<(String, Ty)>)
         _ => fields
             .into_iter()
             .zip(0..)
-            .map(|(fs, i)| (CtorId(i), fs))
+            .map(|(fs, i)| (CtorId::from_raw(i), fs))
             .collect(),
     }
 }
@@ -344,8 +344,8 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
                     .into_iter()
                     .map(|(id, fs)| key::CtorType {
                         order_key: keys
-                            .get(&u64::from(id.0))
-                            .unwrap_or_else(|| panic!("constructor {} has an order key", id.0))
+                            .get(&u64::from(id.get()))
+                            .unwrap_or_else(|| panic!("constructor {} has an order key", id.get()))
                             .clone(),
                         fields: fs.iter().map(|(_, f)| key_type(schema, keys, f)).collect(),
                     })

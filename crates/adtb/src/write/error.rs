@@ -192,7 +192,7 @@ impl From<vacuum::Error> for Error {
             }
             vacuum::Error::Heap(e) => e.into(),
             vacuum::Error::Stopped => Error::Exec(exec::Error::Cancelled),
-            vacuum::Error::Unkeyed(c) => Error::Exec(exec::Broken::UnkeyedRow(c.0).into()),
+            vacuum::Error::Unkeyed(c) => Error::Exec(exec::Broken::UnkeyedRow(c.get()).into()),
         }
     }
 }

@@ -116,20 +116,20 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: u64) -> Result<Option<Upd
     let pager = &mut db.pager;
     match op {
         Op::Insert { key, heap, row } => {
-            let tid = db.heaps[*heap].insert(pager, Xid(xid), row)?;
+            let tid = db.heaps[*heap].insert(pager, Xid::from_raw(xid), row)?;
             live.insert(*key, (*heap, tid, row.clone()));
             Ok(None)
         }
         Op::Update { key, row } => {
             let (heap, tid, _) = live[key].clone();
-            let u = db.heaps[heap].update(pager, tid, Xid(xid), row, &[0])?;
+            let u = db.heaps[heap].update(pager, tid, Xid::from_raw(xid), row, &[0])?;
             live.insert(*key, (heap, u.tid, row.clone()));
             Ok(Some(u))
         }
         Op::Delete { key } => {
             let (heap, tid, _) = live.remove(key).unwrap();
             db.heaps[heap]
-                .delete(pager, tid, Xid(xid))
+                .delete(pager, tid, Xid::from_raw(xid))
                 .kept(&crate::heap::Tested)?
                 .unchecked(&crate::heap::Tested);
             Ok(None)
@@ -137,7 +137,7 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: u64) -> Result<Option<Upd
         Op::Retag { key, to, row } => {
             let (heap, tid, _) = live[key].clone();
             let (from, into) = pair(&mut db.heaps, heap, *to);
-            let t = from.retag(pager, tid, Xid(xid), into, row)?;
+            let t = from.retag(pager, tid, Xid::from_raw(xid), into, row)?;
             live.insert(*key, (*to, t, row.clone()));
             Ok(None)
         }
@@ -151,8 +151,12 @@ fn current(db: &mut Db, committed: impl Fn(u64) -> bool) -> (Live, Vec<String>) 
     let mut problems = Vec::new();
     for (h, heap) in db.heaps.iter().enumerate() {
         heap.scan(&db.pager, |v| {
-            let deleted = v.header.writers.deleter().is_some_and(|x| committed(x.0));
-            if committed(v.header.writers.inserter().0) && !deleted {
+            let deleted = v
+                .header
+                .writers
+                .deleter()
+                .is_some_and(|x| committed(x.get()));
+            if committed(v.header.writers.inserter().get()) && !deleted {
                 let key = key_of(&v.row);
                 if let Some(other) = out.insert(key, (h, v.tid, v.row)) {
                     problems.push(format!(
@@ -277,15 +281,21 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
         let pager = &mut db.pager;
         let heap = &mut db.heaps[APPLE];
         let row = vec![Value::I64(1), Value::I32(0)];
-        let t = heap.insert(pager, Xid(1), &row).unwrap();
+        let t = heap.insert(pager, Xid::from_raw(1), &row).unwrap();
         let d = heap
-            .insert(pager, Xid(1), &[Value::I64(2), Value::I32(0)])
+            .insert(pager, Xid::from_raw(1), &[Value::I64(2), Value::I32(0)])
             .unwrap();
         let e = heap
-            .update(pager, d, Xid(2), &[Value::I64(2), Value::I32(1)], &[0])
+            .update(
+                pager,
+                d,
+                Xid::from_raw(2),
+                &[Value::I64(2), Value::I32(1)],
+                &[0],
+            )
             .unwrap();
         assert!(e.heap_only && e.tid.page() == t.page(), "{e:?}");
-        heap.delete(pager, t, Xid(3))
+        heap.delete(pager, t, Xid::from_raw(3))
             .kept(&crate::heap::Tested)
             .unwrap()
             .unchecked(&crate::heap::Tested);
@@ -307,7 +317,7 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
             .collect();
         assert_eq!(vec![t], hot);
         let mut roots = BTreeMap::new();
-        heap.scan_rooted(pager, Pid(t.page()), |v, r| {
+        heap.scan_rooted(pager, Pid::of(t), |v, r| {
             roots.insert(v.tid, r);
         })
         .unwrap();
@@ -320,7 +330,7 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
                 "slot {} is hot-updated but names no heap-only successor",
                 t.slot()
             )],
-            heap.broken_links(pager, Pid(t.page())).unwrap()
+            heap.broken_links(pager, Pid::of(t)).unwrap()
         );
     });
 }
@@ -339,7 +349,9 @@ fn the_directory_splits_and_its_root_stays() {
                 Value::Bytes(vec![key as u8; 900]),
             ];
             tids.push((
-                db.heaps[EMAIL].insert(&db.pager, Xid(1), &row).unwrap(),
+                db.heaps[EMAIL]
+                    .insert(&db.pager, Xid::from_raw(1), &row)
+                    .unwrap(),
                 row,
             ));
             assert_eq!(Vec::<Finding>::new(), verify(&db), "after key {key}");
@@ -372,7 +384,7 @@ fn long_row(key: i64) -> Vec<Value> {
 /// all-visible.
 fn settle_all_visible(db: &Db, heap: usize, gone: u64) {
     let judge = |w: &Writers| {
-        Ok(if w.deleted_by(Xid(gone)) {
+        Ok(if w.deleted_by(Xid::from_raw(gone)) {
             Fate::Remove
         } else {
             Fate::AllVisible
@@ -393,13 +405,13 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         for key in 0..80 {
             let h = if key % 2 == 0 { EMAIL } else { GOOGLE };
             let t = db.heaps[h]
-                .insert(&db.pager, Xid(1), &long_row(key))
+                .insert(&db.pager, Xid::from_raw(1), &long_row(key))
                 .unwrap();
             rows.insert(key, (h, t));
         }
         for key in [1, 3, 5] {
             db.heaps[GOOGLE]
-                .delete(&db.pager, rows[&key].1, Xid(2))
+                .delete(&db.pager, rows[&key].1, Xid::from_raw(2))
                 .kept(&crate::heap::Tested)
                 .unwrap()
                 .unchecked(&crate::heap::Tested);
@@ -410,19 +422,25 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         assert!(db.heaps[EMAIL].pages(&db.pager).unwrap().len() > 4);
         let (_, at) = rows[&0];
         let moved = db.heaps[EMAIL]
-            .retag(&db.pager, at, Xid(3), &db.heaps[GOOGLE], &long_row(0))
+            .retag(
+                &db.pager,
+                at,
+                Xid::from_raw(3),
+                &db.heaps[GOOGLE],
+                &long_row(0),
+            )
             .unwrap();
         rows.insert(0, (GOOGLE, moved));
         let (_, at) = rows[&2];
         let mut changed = long_row(2);
         changed[0] = Value::I64(102);
         let u = db.heaps[EMAIL]
-            .update(&db.pager, at, Xid(3), &changed, &[0])
+            .update(&db.pager, at, Xid::from_raw(3), &changed, &[0])
             .unwrap();
         assert!(!u.heap_only);
         rows.insert(2, (EMAIL, u.tid));
         db.heaps[EMAIL]
-            .delete(&db.pager, rows[&4].1, Xid(3))
+            .delete(&db.pager, rows[&4].1, Xid::from_raw(3))
             .kept(&crate::heap::Tested)
             .unwrap()
             .unchecked(&crate::heap::Tested);
@@ -433,7 +451,9 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         }
         let inventory = Inventory {
             sums: vec![Sum {
-                heaps: (0..3).map(|h| (CtorId(h as u32), &db.heaps[h])).collect(),
+                heaps: (0..3)
+                    .map(|h| (CtorId::from_raw(h as u32), &db.heaps[h]))
+                    .collect(),
                 indexes: Vec::new(),
             }],
             ..Inventory::default()
@@ -481,11 +501,11 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
             };
             for key in 0..400 {
                 let t = db.heaps[EMAIL]
-                    .insert(&db.pager, Xid(1), &wide(key))
+                    .insert(&db.pager, Xid::from_raw(1), &wide(key))
                     .unwrap();
                 if key % 4 != 0 {
                     db.heaps[EMAIL]
-                        .delete(&db.pager, t, Xid(2))
+                        .delete(&db.pager, t, Xid::from_raw(2))
                         .kept(&crate::heap::Tested)
                         .unwrap()
                         .unchecked(&crate::heap::Tested);
@@ -507,7 +527,7 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
                 }
             });
             let judge = |w: &Writers| {
-                Ok(if w.deleted_by(Xid(2)) {
+                Ok(if w.deleted_by(Xid::from_raw(2)) {
                     Fate::Remove
                 } else {
                     Fate::Keep
@@ -533,7 +553,9 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
                 let db = Db::of(Storage::reopen(&rt, &roots).unwrap());
                 let inventory = Inventory {
                     sums: vec![Sum {
-                        heaps: (0..3).map(|h| (CtorId(h as u32), &db.heaps[h])).collect(),
+                        heaps: (0..3)
+                            .map(|h| (CtorId::from_raw(h as u32), &db.heaps[h]))
+                            .collect(),
                         indexes: Vec::new(),
                     }],
                     ..Inventory::default()
@@ -746,7 +768,8 @@ fn readers_with_a_stale_page_list_meet_a_freed_page_another_allocation_reserved_
         let mut rows = BTreeMap::new();
         for key in 0.. {
             rows.insert(
-                heap.insert(&db.pager, Xid(1), &wide(key)).unwrap(),
+                heap.insert(&db.pager, Xid::from_raw(1), &wide(key))
+                    .unwrap(),
                 wide(key),
             );
             if heap.pages(&db.pager).unwrap().len() == 2 * FRAMES {
@@ -757,18 +780,18 @@ fn readers_with_a_stale_page_list_meet_a_freed_page_another_allocation_reserved_
         let victim = pages[1];
         let gone: Vec<Tid> = rows
             .keys()
-            .filter(|t| t.page() == victim.0)
+            .filter(|t| t.page() == victim.get())
             .copied()
             .collect();
         for &t in &gone {
-            heap.delete(&db.pager, t, Xid(2))
+            heap.delete(&db.pager, t, Xid::from_raw(2))
                 .kept(&crate::heap::Tested)
                 .unwrap()
                 .unchecked(&crate::heap::Tested);
             rows.remove(&t);
         }
         let judge = |w: &Writers| {
-            Ok(if w.deleted_by(Xid(2)) {
+            Ok(if w.deleted_by(Xid::from_raw(2)) {
                 Fate::Remove
             } else {
                 Fate::Keep

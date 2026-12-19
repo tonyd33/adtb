@@ -104,8 +104,8 @@ fn round(db: &Database<SimRuntime>, r: i64) -> Xid {
     api::in_txn_results(&mut tx, &insert(from..=from + ABORTED_ROWS - 1));
     drop(tx);
     let after = db.testing().next_xid();
-    let aborted: Vec<Xid> = (before.0..after.0)
-        .map(Xid)
+    let aborted: Vec<Xid> = (before.get()..after.get())
+        .map(Xid::from_raw)
         .filter(|&x| db.testing().status(x) == Ok(Status::Aborted))
         .collect();
     api::results(db, "verify items");
@@ -145,7 +145,7 @@ fn measured(rt: &SimRuntime, db: &Database<SimRuntime>) -> Measured {
             pages.expect("a structure's pages").len() as u64
         }),
         segments: segments(rt).len() as u64,
-        unswept: t.next_xid().0 - t.commit_log().bound().0,
+        unswept: t.next_xid().get() - t.commit_log().bound().get(),
     }
 }
 
@@ -189,8 +189,8 @@ fn run() -> Run {
             if r == ROUNDS {
                 aborted = Some(x);
             }
-            most.0 = most.0.max(db.testing().probe().durable().0 - log.0);
-            most.1 = most.1.max(db.testing().next_xid().0 - ids.0);
+            most.0 = most.0.max(db.testing().probe().durable().get() - log.get());
+            most.1 = most.1.max(db.testing().next_xid().get() - ids.get());
             common::sleep(&rt, &mut rt.io(), Duration::from_millis(200));
             if r % ROUNDS == 0 {
                 at.push(measured(&rt, &db));

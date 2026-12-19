@@ -62,7 +62,7 @@ fn ctors(fields: Vec<Vec<Type>>) -> Vec<Ctor> {
         .into_iter()
         .enumerate()
         .map(|(i, fields)| Ctor {
-            id: CtorId(1024 + i as u32),
+            id: CtorId::from_raw(1024 + i as u32),
             fields,
         })
         .collect()

@@ -539,7 +539,7 @@ impl<R: Runtime> Database<R> {
         let key_index = self.rels[&of.rel].key_index;
         let ctor = (self.bindings.indexes()[&key_index].ctors.iter())
             .find(|(_, c)| **c == of.ctor)
-            .map(|(id, _)| id.0)
+            .map(|(id, _)| id.get())
             .ok_or(super::Broken::StatsUnkeyed(of.rel))?;
         Ok((Val::Int(saturated(rel.raw())), Val::Int(i64::from(ctor))))
     }

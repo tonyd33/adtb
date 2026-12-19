@@ -255,7 +255,7 @@ fn every_call_over_a_foreign_page_in_a_directory_answers_in_bounded_time() {
 /// Make the one entry of directory page `dir` naming `from` name `to`.
 pub(super) fn point(db: &Database<SimRuntime>, dir: Pid, from: Pid, to: Pid) {
     let page = db.testing().probe().page(dir).unwrap();
-    let id = |pid: Pid| pid.0.to_le_bytes()[..6].to_vec();
+    let id = |pid: Pid| pid.get().to_le_bytes()[..6].to_vec();
     let found: Vec<usize> = (FIRST_EDITABLE..page.len() - 6)
         .filter(|&at| page[at..at + 6] == id(from))
         .collect();
@@ -343,7 +343,7 @@ fn an_index_entry_outliving_its_page_refuses_the_index() {
         let users = t.heap("app::users", "User").unwrap();
         Replacement::Others.apply(db, Target::UsersPage);
         let pid = Target::UsersPage.pages(db).0;
-        point(db, t.root(users).unwrap(), pid, Pid(0));
+        point(db, t.root(users).unwrap(), pid, Pid::from_raw(0));
         assert_eq!(
             "app::users key id",
             quarantined(text(db, &Op::Read.text()), &what)

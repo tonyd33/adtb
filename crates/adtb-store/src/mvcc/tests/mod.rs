@@ -373,9 +373,9 @@ fn a_read_depends_on_concurrent_writers_only() {
 }
 
 const HEAP: u32 = 10;
-const INDEX: Pid = Pid(100);
-const G: CtorId = CtorId(1);
-const E: CtorId = CtorId(3);
+const INDEX: Pid = Pid::from_raw(100);
+const G: CtorId = CtorId::from_raw(1);
+const E: CtorId = CtorId::from_raw(3);
 
 fn key(k: u8) -> Vec<u8> {
     vec![k]

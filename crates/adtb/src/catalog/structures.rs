@@ -314,7 +314,7 @@ impl Structures {
         transactions: Option<&'a Transactions<R>>,
     ) -> Inventory<'a, R> {
         let rows = self.rows.iter().map(|heap| Sum {
-            heaps: vec![(CtorId(0), heap.as_ref())],
+            heaps: vec![(CtorId::from_raw(0), heap.as_ref())],
             indexes: Vec::new(),
         });
         let sums = self.sums.iter().map(|s| Sum {

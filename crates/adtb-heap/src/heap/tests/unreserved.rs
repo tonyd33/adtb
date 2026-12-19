@@ -10,7 +10,7 @@ use crate::key::{Scalar, Value};
 use crate::mvcc::{StatusError, Transactions, Xid};
 use crate::storage::{Damage, Options, PageError, Pager, Pid, Shape};
 
-const PAST: Xid = Xid(1 << 40);
+const PAST: Xid = Xid::from_raw(1 << 40);
 
 const FRAME: Damage = Damage::Shape(Shape::Frame);
 
@@ -40,8 +40,8 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
             heap.insert(&pager, x, &[Value::I64(2)]).unwrap();
         }
         txns.commit(&pager, begun).unwrap().done();
-        let page = Pid(dead.page());
-        assert_eq!(page, Pid(target.page()), "both versions on the full page");
+        let page = Pid::of(dead);
+        assert_eq!(page, Pid::of(target), "both versions on the full page");
         heap.delete(&pager, dead, PAST)
             .kept(&crate::heap::Tested)
             .unwrap()
@@ -63,8 +63,11 @@ fn a_status_lookup_of_a_version_whose_header_changed_before_the_latch_reads_agai
     process::once(7, |rt| {
         let pager = Pager::create(rt, &options()).unwrap();
         let heap = Heap::create(&pager, 41, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
-        let tid = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
-        heap.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
+        let tid = heap
+            .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+            .unwrap();
+        heap.insert(&pager, Xid::from_raw(1), &[Value::I64(2)])
+            .unwrap();
         let mut versions = Vec::new();
         heap.scan(&pager, |v| versions.push(v)).unwrap();
         let [changed, kept] = versions.as_slice() else {
@@ -77,7 +80,7 @@ fn a_status_lookup_of_a_version_whose_header_changed_before_the_latch_reads_agai
         let unreserved = || Err::<(), _>(StatusError::Unreserved(PAST));
         assert_eq!(Ok(None), changed.looked_up(&pager, unreserved()));
         assert_eq!(BTreeMap::new(), pager.damaged());
-        let page = Pid(tid.page());
+        let page = Pid::of(tid);
         assert_eq!(
             Err(refused_page(page)),
             kept.looked_up(&pager, unreserved())

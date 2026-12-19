@@ -1110,7 +1110,7 @@ fn counted(rt: &SimRuntime, workers: usize) -> Database<SimRuntime> {
 
 /// Returns the transaction ids taken so far, one of them by this call.
 fn xids_taken(db: &Database<SimRuntime>) -> u64 {
-    db.testing().take_xid().unwrap().0
+    db.testing().take_xid().unwrap().get()
 }
 
 fn value(db: &Database<SimRuntime>) -> Vec<String> {

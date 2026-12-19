@@ -548,7 +548,7 @@ fn every_walk_script_maps_its_page_as_the_walks_state() {
             }
         }
         assert_reached("a walk script", checked, 5 + 25 + 125 + 625);
-        let other = Pid(pid.0 + 1);
+        let other = Pid::from_raw(pid.get() + 1);
         let held = p.holders_of(pid, Phase::Running, |h| {
             h.walk(Holder::Retired, || Err(Stopped::Damage(other)));
         });
@@ -671,7 +671,7 @@ fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_inco
         assert_eq!(None, t.probe().mapped_to(orphan), "the page no walk holds");
         let damaged = format!(
             "the record of the retention window is damaged: page {} is unreadable",
-            times.0
+            times.get()
         );
         assert_eq!(
             Err(api::windows_unwritten(&damaged)),
@@ -780,7 +780,7 @@ fn damaged_tags_leaf(
     adtb_testkit::common::sync(rt, &mut io, file).unwrap();
     for p in 0..4096 {
         t.probe()
-            .page(Pid(1 << 16 | p))
+            .page(Pid::from_raw(1 << 16 | p))
             .expect("a page never written");
     }
     (leaf, stale)
@@ -894,7 +894,7 @@ fn the_page_of_marks_is_held_as_the_marks_page_in_either_phase() {
             adtb_store::storage::kind(file.page(&files, i))
                 == adtb_store::storage::PageKind::Quarantine as u16
         })
-        .map(Pid)
+        .map(Pid::from_raw)
         .collect();
     assert_eq!(1, marks.len(), "the file holds one page of marks");
     with_pager(&mut sim, |p| {

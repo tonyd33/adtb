@@ -42,7 +42,7 @@ impl<R: Runtime> Database<R> {
                 let changed = held.changed.take();
                 drop(held);
                 self.stats.committed(&self.rt, &changed);
-                self.note_commit(c.lsn().0, copied);
+                self.note_commit(c.lsn().get(), copied);
                 drop(gate);
                 self.session.count_dead(&changed, true, by);
                 Ok(self.pager.position(c.lsn()))

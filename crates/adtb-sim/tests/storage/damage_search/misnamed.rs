@@ -32,7 +32,7 @@ fn misname_pointer(db: &Database<SimRuntime>) -> Pid {
         "one pointer holds the large value: {found:?}"
     );
     let (page, at) = found[0];
-    let bitmap = (Pid::FIRST_DATA.0 << 16 | 1).to_le_bytes();
+    let bitmap = (Pid::FIRST_DATA.get() << 16 | 1).to_le_bytes();
     t.plant(Plant::Write {
         page,
         at,

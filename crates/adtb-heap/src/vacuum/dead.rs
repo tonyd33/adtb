@@ -44,7 +44,7 @@ impl DeadSet {
         let Some(bits) = self
             .heaps
             .get(&heap)
-            .and_then(|pages| pages.get(&Pid(tid.page())))
+            .and_then(|pages| pages.get(&Pid::of(tid)))
         else {
             return false;
         };

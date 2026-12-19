@@ -262,7 +262,17 @@ impl From<storage::Position> for Position {
     fn from(p: storage::Position) -> Position {
         Position {
             epoch: p.epoch,
-            lsn: p.lsn.0,
+            lsn: p.lsn.get(),
+        }
+    }
+}
+
+impl Position {
+    /// Returns the place in the log this position names, whether or not the log reaches it.
+    pub(crate) fn stored(self) -> storage::Position {
+        storage::Position {
+            epoch: self.epoch,
+            lsn: storage::Lsn::from_raw(self.lsn),
         }
     }
 }
@@ -1263,13 +1273,7 @@ impl<R: Runtime> Engine<R> {
     fn reads_after(&self, after: Option<Position>) -> Result<(), Error> {
         let end = Position::from(self.pager.position(self.pager.durable()));
         match after {
-            Some(position)
-                if position > end
-                    || !self.pager.on_history(storage::Position {
-                        epoch: position.epoch,
-                        lsn: storage::Lsn(position.lsn),
-                    }) =>
-            {
+            Some(position) if position > end || !self.pager.on_history(position.stored()) => {
                 Err(Error::rejected(RejectReason::PositionNotOnHistory {
                     position,
                 }))

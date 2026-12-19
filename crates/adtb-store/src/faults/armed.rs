@@ -93,7 +93,7 @@ pub fn struck(step: Step) -> bool {
 #[track_caller]
 pub fn injected(step: Step) -> Option<PageError> {
     struck(step).then_some(PageError {
-        pid: Pid(0),
+        pid: Pid::NONE,
         damage: Damage::Unreadable,
     })
 }

@@ -620,7 +620,7 @@ fn manifest_of(files: &Files) -> (Envelope, storage::Position) {
         envelope,
         storage::Position {
             epoch,
-            lsn: Lsn(lsn),
+            lsn: Lsn::from_raw(lsn),
         },
     )
 }

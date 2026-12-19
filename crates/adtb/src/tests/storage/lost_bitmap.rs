@@ -142,7 +142,7 @@ impl Kept {
         let (a, b) = (&before[FILE], &after[FILE]);
         assert!(b.len() >= a.len(), "{what}: the file shrank");
         for (i, (x, y)) in a.chunks(PAGE).zip(b.chunks(PAGE)).enumerate() {
-            let page = Pid(i as u64);
+            let page = Pid::from_raw(i as u64);
             if page < Pid::FIRST_DATA || page == self.marks || page == self.list {
                 continue;
             }
@@ -256,13 +256,13 @@ fn commits_on_a_status_page_in_group_one() -> (Files, Pid) {
         fill_first_group(&db);
         let t = db.testing();
         let per_page = ((PAGE - HEADER_LEN) * 4) as u64;
-        while t.take_xid().unwrap().0 < per_page {}
+        while t.take_xid().unwrap().get() < per_page {}
         insert_users(&db, 1..5, "a");
         status = t.commit_log().status().get(&1).copied();
         db.close().unwrap();
     });
     let status = status.unwrap();
-    assert!(status.0 >= SPAN as u64, "{status:?} lies in group 1");
+    assert!(status.get() >= SPAN as u64, "{status:?} lies in group 1");
     (sim.files(), status)
 }
 
@@ -367,7 +367,7 @@ fn zeroed_resolved_status() -> (Files, Vec<Zeroed>) {
     one_group("a", |db| {
         let t = db.testing();
         let per_page = ((PAGE - HEADER_LEN) * 4) as u64;
-        while t.take_xid().unwrap().0 <= per_page {}
+        while t.take_xid().unwrap().get() <= per_page {}
         insert_users(db, 10..11, "a");
         let (page, database) = (vec![t.commit_log().status()[&0]], Quarantine::Database);
         vec![("resolved status", page, Writes::Open, OPEN_CALLS, database)]
@@ -400,10 +400,13 @@ fn a_zeroed_page_refuses_each_call_that_meets_it_and_marks_only_its_holder() {
                 reason: FatalReason::Quarantined { what: what.into() },
             });
             let verify = whole.then(|| {
-                let (expected, found) = (storage::lsn(DATA.page(&files, pages[0])), Lsn(0));
+                let (expected, found) =
+                    (storage::lsn(DATA.page(&files, pages[0])), Lsn::from_raw(0));
                 let stale = format!(
                     "page {} is stale: it holds LSN {}, not the {} the log expects",
-                    pages[0].0, found.0, expected.0
+                    pages[0].get(),
+                    found.get(),
+                    expected.get()
                 );
                 let rows = [
                     ("StalePage", stale.as_str()),

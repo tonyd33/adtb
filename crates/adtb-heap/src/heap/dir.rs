@@ -6,7 +6,7 @@ use crate::storage::{self, PageError, PageKind, Pager, Pid, Shape, Stopped};
 use super::Refused;
 use super::blame::{Blame, Holds, unchanged};
 use super::page::{
-    Arrangement, CONTENTS, FORMAT, HeapPage, Kinded, Owned, PageCopy, u16_at, u64_at,
+    Arrangement, CONTENTS, FORMAT, HeapPage, Kinded, Owned, PageCopy, link_at, u16_at, u64_at,
 };
 use super::stage::Stage;
 use super::vm;
@@ -24,7 +24,7 @@ const POSITIONS: u64 = 1 << 32;
 const TOUCHED: u64 = 1 << 56;
 
 /// A level-0 entry naming no page: its page was removed and its position awaits a new one.
-const HOLE: Pid = Pid(0);
+const HOLE: Pid = Pid::NONE;
 /// A hole's category: every search for room finds it.
 const HOLE_CATEGORY: u8 = 255;
 
@@ -47,7 +47,7 @@ fn capacity(node: &[u8]) -> u64 {
 
 fn entry(node: &[u8], i: usize) -> (Pid, u8) {
     let word = u64_at(node, ENTRIES + ENTRY * i);
-    (Pid(word & PID_MASK), (word >> 48) as u8)
+    (Pid::from_raw(word & PID_MASK), (word >> 48) as u8)
 }
 
 fn touched(node: &[u8], i: usize) -> bool {
@@ -59,7 +59,7 @@ fn any_touched(node: &[u8]) -> bool {
 }
 
 fn set_word(node: &mut [u8], i: usize, pid: Pid, category: u8, touched: bool) {
-    let word = pid.0 | u64::from(category) << 48 | if touched { TOUCHED } else { 0 };
+    let word = pid.get() | u64::from(category) << 48 | if touched { TOUCHED } else { 0 };
     let at = ENTRIES + ENTRY * i;
     node[at..at + ENTRY].copy_from_slice(&word.to_le_bytes());
 }
@@ -114,8 +114,7 @@ pub(super) fn plant_no_map(node: &mut [u8]) {
 }
 
 pub(super) fn vm_root(node: &[u8]) -> Option<Pid> {
-    let pid = u64_at(node, VM);
-    (pid != 0).then_some(Pid(pid))
+    link_at(node, VM)
 }
 
 fn max_category(node: &[u8]) -> u8 {
@@ -318,7 +317,7 @@ impl Space {
         let mut new = pager.reserve();
         let root = new.page(1, PageKind::FreeSpaceMap, owner)?;
         pager.update_with(new, &[root], |p| {
-            p[0][VM..VM + 8].copy_from_slice(&vm.map_or(0, |v| v.0).to_le_bytes());
+            p[0][VM..VM + 8].copy_from_slice(&vm.unwrap_or(Pid::NONE).get().to_le_bytes());
             init(p[0], 0, u64::from(fanout));
         })?;
         Ok(Space {

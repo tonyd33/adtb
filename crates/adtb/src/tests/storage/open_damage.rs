@@ -142,7 +142,7 @@ fn changed(before: &[u8], file: &[u8]) -> BTreeSet<u64> {
         .enumerate()
         .filter(|(_, (a, b))| a != b)
         .map(|(n, _)| n as u64)
-        .filter(|&n| n >= Pid::FIRST_DATA.0)
+        .filter(|&n| n >= Pid::FIRST_DATA.get())
         .collect()
 }
 
@@ -184,9 +184,9 @@ fn an_open_of_a_damaged_file_writes_only_the_mark() {
         });
         let marked = sim.files()[FILE].clone();
         let marks = with_pager(&mut sim, Pager::quarantine_page);
-        let mut expected = BTreeSet::from([marks.0]);
+        let mut expected = BTreeSet::from([marks.get()]);
         if n == 0 || n == 4 {
-            expected.insert(seeded(seed, status_page).1.0);
+            expected.insert(seeded(seed, status_page).1.get());
         }
         assert_eq!(expected, changed(&before, &marked), "pick {n}");
         let list = with_pager(&mut sim, Pager::damage_list_page);
@@ -198,7 +198,7 @@ fn an_open_of_a_damaged_file_writes_only_the_mark() {
                 .unwrap();
         });
         let mut second = changed(&marked, &sim.files()[FILE]);
-        second.remove(&list.0);
+        second.remove(&list.get());
         assert_eq!(BTreeSet::new(), second, "pick {n}, the second open");
     }
 }
@@ -242,7 +242,7 @@ fn a_marked_open_resolves_no_id() {
             .unwrap();
     });
     let mut other = changed(&before, &sim.files()[FILE]);
-    other.remove(&marks.0);
+    other.remove(&marks.get());
     assert_eq!(BTreeSet::new(), other);
 }
 
@@ -376,8 +376,8 @@ fn reads_after_damage(seed: u64, status: Pid, mut files: Files) -> Vec<(bool, bo
     let marks = with_pager(&mut sim, Pager::quarantine_page);
     let list = with_pager(&mut sim, Pager::damage_list_page);
     let mut other = changed(&before, &sim.files()[FILE]);
-    other.remove(&marks.0);
-    other.remove(&list.0);
+    other.remove(&marks.get());
+    other.remove(&list.get());
     assert_eq!(BTreeSet::new(), other);
     read
 }
@@ -444,7 +444,7 @@ fn catalog_read(db: &Database<SimRuntime>) -> bool {
 #[test]
 fn a_file_whose_header_is_damaged_still_fails_open() {
     let (mut files, _) = seeded(32, status_page);
-    for copy in (0..Pid::FIRST_DATA.0).map(Pid) {
+    for copy in (0..Pid::FIRST_DATA.get()).map(Pid::from_raw) {
         DATA.page_mut(&mut files, copy).fill(0x5a);
     }
     let mut sim = Sim::with_files(32, Config::default(), files);
@@ -569,7 +569,7 @@ fn real_damaged(db: Database, path: &std::path::Path, pick: fn(&Database) -> Pid
 fn assert_findings(found: &[String], checksum: Option<Pid>) {
     match checksum {
         Some(page) => {
-            let place = format!("where: \"page {} fails its checksum\" }}", page.0);
+            let place = format!("where: \"page {} fails its checksum\" }}", page.get());
             let named = |r: &&String| r.starts_with("Checksum {") && r.ends_with(&place);
             assert!(found.iter().any(|r| named(&r)), "{page:?}: {found:?}");
         }
@@ -585,12 +585,13 @@ fn assert_blank_named(found: &[String], page: Pid, expected: Option<Lsn>) {
             "StalePage".to_owned(),
             format!(
                 "page {} is stale: it holds LSN 0, not the {} the log expects",
-                page.0, lsn.0
+                page.get(),
+                lsn.get()
             ),
         ),
         None => (
             "Checksum".to_owned(),
-            format!("page {} is out of shape: it is blank", page.0),
+            format!("page {} is out of shape: it is blank", page.get()),
         ),
     };
     assert!(places(found).contains(&named), "{page:?}: {found:?}");
@@ -699,7 +700,7 @@ fn verify_of_a_marked_database_keeps_no_findings_and_writes_no_page() {
         db.close().unwrap();
     });
     let mut other = changed(&before, &sim.files()[FILE]);
-    other.remove(&marks.0);
+    other.remove(&marks.get());
     assert_eq!(BTreeSet::new(), other);
 
     let (_dir, path) = scratch("marked");
@@ -737,7 +738,7 @@ fn a_call_refused_on_a_marked_database_writes_no_audit_row() {
         db.close().unwrap();
     });
     let mut other = changed(&before, &sim.files()[FILE]);
-    other.remove(&marks.0);
+    other.remove(&marks.get());
     assert_eq!(BTreeSet::new(), other);
 }
 
@@ -766,7 +767,7 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
     });
     let mut files = sim.files();
     let (_, segment, at, redo) = checkpoint_of(&files);
-    let start = at.0.min(redo.0);
+    let start = at.get().min(redo.get());
     let gone: Vec<String> = (0..start / segment)
         .map(|n| format!("{FILE}-log/{:016x}", n * segment))
         .collect();
@@ -785,13 +786,13 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
 fn page_kinds(file: &[u8]) -> BTreeMap<Pid, (u16, u32)> {
     file.chunks(PAGE)
         .enumerate()
-        .skip(Pid::FIRST_DATA.0 as usize)
+        .skip(Pid::FIRST_DATA.get() as usize)
         .map(|(n, page)| {
             let found = (
                 adtb_store::storage::kind(page),
                 adtb_store::storage::owner(page),
             );
-            (Pid(n as u64), found)
+            (Pid::from_raw(n as u64), found)
         })
         .collect()
 }
@@ -955,10 +956,10 @@ fn checkpoint_of(files: &Files) -> (u64, u64, Lsn, Lsn) {
         .expect("a header copy verifies");
     let block = u64::from(u32::from_le_bytes(h[44..48].try_into().unwrap()));
     let segment = u64_at(&h, 48);
-    let at = Lsn(u64_at(&h, 64));
-    let log = &files[&format!("{FILE}-log/{:016x}", at.0 - at.0 % segment)];
+    let at = Lsn::from_raw(u64_at(&h, 64));
+    let log = &files[&format!("{FILE}-log/{:016x}", at.get() - at.get() % segment)];
     let mut record = Vec::new();
-    let mut from = (at.0 % segment) as usize;
+    let mut from = (at.get() % segment) as usize;
     loop {
         let end = from - from % block as usize + block as usize;
         record.extend_from_slice(&log[from..end]);
@@ -996,7 +997,7 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
     let ours = with_users(7, 8);
     let (block, _, at, redo) = checkpoint_of(&ours);
     assert_eq!(at, redo, "a closed file checkpoints at its redo LSN");
-    let block_of = |lsn: Lsn| Lsn(lsn.0 - lsn.0 % block);
+    let block_of = |lsn: Lsn| Lsn::from_raw(lsn.get() - lsn.get() % block);
     let crashed = checkpointed_then_crashed(ours.clone());
     let (_, _, live_at, live_redo) = checkpoint_of(&crashed);
     assert!(
@@ -1006,13 +1007,13 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
     let big = past_a_segment();
     let (_, segment, past_at, _) = checkpoint_of(&big);
     assert!(
-        past_at.0 >= segment,
+        past_at.get() >= segment,
         "the big file checkpoints past its first segment"
     );
     let theirs_long = with_users(8, 40);
     let theirs_empty = with_users(8, 0);
     let written = |files: &Files| {
-        let from = block_of(at).0 as usize;
+        let from = block_of(at).get() as usize;
         segment_zero(files)[from..from + block as usize]
             .iter()
             .any(|&b| b != 0)
@@ -1030,11 +1031,11 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         problem: LogProblem::Damaged,
     };
     let torn = |mut files: Files, lsn: Lsn| {
-        first_segment(&mut files)[lsn.0 as usize + 100] ^= 0xff;
+        first_segment(&mut files)[lsn.get() as usize + 100] ^= 0xff;
         files
     };
     let spliced = |mut files: Files, start: Lsn| {
-        let from = start.0 as usize..(start.0 + block) as usize;
+        let from = start.get() as usize..(start.get() + block) as usize;
         let theirs = segment_zero(&theirs_long)[from.clone()].to_vec();
         first_segment(&mut files)[from].copy_from_slice(&theirs);
         files
@@ -1053,12 +1054,12 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         (
             "their shorter log",
             with_log_of(&ours, theirs_empty.clone()),
-            foreign(Lsn(0)),
+            foreign(Lsn::from_raw(0)),
         ),
         (
             "their log a segment short of our checkpoint",
             with_log_of(&big, theirs_empty),
-            foreign(Lsn(0)),
+            foreign(Lsn::from_raw(0)),
         ),
         (
             "a torn block at the checkpoint",
@@ -1103,7 +1104,7 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
 
 /// Returns the detail of the open's refusal of a log for `finding`, foreign, damaged or a gap.
 fn expected(finding: adtb_store::storage::LogFinding) -> String {
-    let at = finding.lsn.0;
+    let at = finding.lsn.get();
     match finding.problem {
         adtb_store::storage::LogProblem::Foreign => {
             format!("the log block at LSN {at} was written by another file's log")
@@ -1215,7 +1216,7 @@ fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_nam
             rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
             let db = open::open(&rt, FILE, &app(), &open::options(2))
                 .unwrap_or_else(|e| panic!("{unread:?} unread, {page:?} blanked {blanked}: {e:?}"));
-            let detail = format!("page {} is unreadable", unread.0);
+            let detail = format!("page {} is unreadable", unread.get());
             let storage = Error::Fatal {
                 reason: FatalReason::Storage { detail },
             };

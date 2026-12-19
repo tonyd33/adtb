@@ -776,7 +776,7 @@ fn encode(t: &FieldType, v: &Value, out: &mut Vec<u8>) {
                 .get(*ctor as usize)
                 .unwrap_or_else(|| panic!("constructor {ctor} of a sum of {}", cs.len()));
             if cs.len() > 1 {
-                put_uvarint(u64::from(c.id.0), out);
+                put_uvarint(u64::from(c.id.get()), out);
             }
             assert_eq!(
                 c.fields.len(),

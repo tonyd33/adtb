@@ -258,7 +258,7 @@ impl<'a, R: Runtime> Parts<'a, R> {
         let inventory = Inventory {
             transactions: self.txns,
             sums: vec![Sum {
-                heaps: (0..).map(CtorId).zip(self.heaps).collect(),
+                heaps: (0..).map(CtorId::from_raw).zip(self.heaps).collect(),
                 indexes: self.indexes.iter().collect(),
             }],
             trees: self.trees.to_vec(),
@@ -284,7 +284,7 @@ mod tests {
             s.heaps.iter().map(|h| h.id().0).collect(),
             s.indexes.iter().map(|i| i.tree().owner()).collect(),
             s.trees.iter().map(BTree::owner).collect(),
-            s.heaps.iter().map(|h| h.root().0 as u32).collect(),
+            s.heaps.iter().map(|h| h.root().get() as u32).collect(),
         ]
     }
 
@@ -298,7 +298,10 @@ mod tests {
             s.heap(row_type(0), 4);
             s.heap(row_type(2), 4);
             let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)]);
-            s.index(schema, BTreeSet::from([CtorId(0), CtorId(1)]));
+            s.index(
+                schema,
+                BTreeSet::from([CtorId::from_raw(0), CtorId::from_raw(1)]),
+            );
             s.tree();
             s.pager.flush_log();
             made = Some((s.layout(), owners(&s)));

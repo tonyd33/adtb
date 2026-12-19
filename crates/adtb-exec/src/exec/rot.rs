@@ -92,7 +92,8 @@ pub fn detail(e: &Error) -> String {
         Error::Internal(b) => b.to_string(),
         Error::HistoryUnavailable { oldest } => format!(
             "the engine keeps no history before epoch {} LSN {}",
-            oldest.epoch, oldest.lsn.0
+            oldest.epoch,
+            oldest.lsn.get()
         ),
         Error::WrongVersion { version } => {
             format!("the state read is typed at another version than its version {version}")

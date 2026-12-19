@@ -56,7 +56,7 @@ fn heap_over_two_leaves(pager: &Pager<OsRuntime>, id: u32) -> (Heap, Vec<Pid>) {
     let map = Space::open(id, heap.root()).vm(&mut Stage::new(), pager);
     let reach = vm::reach(pager.page_size(), 0);
     Vm::open(map.unwrap().unwrap(), id, heap.root())
-        .extend(pager, Pid(reach))
+        .extend(pager, Pid::from_raw(reach))
         .unwrap();
     let owned = heap.owned_pages(pager).unwrap();
     assert_eq!(
@@ -70,7 +70,7 @@ fn heap_over_two_leaves(pager: &Pager<OsRuntime>, id: u32) -> (Heap, Vec<Pid>) {
 fn set_map(pager: &Pager<OsRuntime>, root: Pid, map: Pid) {
     pager
         .update(&[root], |p| {
-            p[0][VM..VM + 8].copy_from_slice(&map.0.to_le_bytes());
+            p[0][VM..VM + 8].copy_from_slice(&map.get().to_le_bytes());
         })
         .unwrap();
 }
@@ -85,12 +85,12 @@ fn redirect(pager: &Pager<OsRuntime>, parent: Pid, child: Pid, unwritten: Pid) {
                 .step_by(8)
                 .filter(|&at| {
                     let word = u64::from_le_bytes(p[0][at..at + 8].try_into().unwrap());
-                    word & LOW == child.0
+                    word & LOW == child.get()
                 })
                 .collect();
             assert_eq!(1, at.len(), "{parent:?} names {child:?} once");
             let word = u64::from_le_bytes(p[0][at[0]..at[0] + 8].try_into().unwrap());
-            let word = word & !LOW | unwritten.0;
+            let word = word & !LOW | unwritten.get();
             p[0][at[0]..at[0] + 8].copy_from_slice(&word.to_le_bytes());
         })
         .unwrap();
@@ -397,19 +397,19 @@ fn a_directory_page_named_twice_refuses_the_page_naming_it_again_and_keeps_the_n
 fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     let scratch = Scratch::new("heap-dir", "placeholder");
     let pager = pager(&scratch);
-    let large = LargeStore::open(0, Pid(0));
+    let large = LargeStore::open(0, Pid::from_raw(0));
     let row = vec![FieldType::Scalar(Scalar::I64)];
-    let heap = Heap::open(&pager, 9, Pid(0), row, large).unwrap();
+    let heap = Heap::open(&pager, 9, Pid::from_raw(0), row, large).unwrap();
     assert!(matches!(large.held_pages(&pager).as_deref(), Ok([])));
     assert!(matches!(heap.held_pages(&pager).as_deref(), Ok([])));
     assert_eq!(Ok(Vec::new()), heap.owned_pages(&pager));
     assert_eq!(Ok(Vec::new()), large.owned_pages(&pager));
     assert_eq!(Vec::<Finding>::new(), verify_store(&pager, &heap).findings);
-    let insert = heap.insert(&pager, Xid(1), &[Value::I64(1)]);
+    let insert = heap.insert(&pager, Xid::from_raw(1), &[Value::I64(1)]);
     assert_eq!(Err(Error::NoDirectory), insert.map(drop));
-    let s = Space::open(9, Pid(0));
+    let s = Space::open(9, Pid::from_raw(0));
     assert_eq!(Ok(None), s.find(&pager, 1, Arrangement::Slotted));
-    assert_eq!(Ok(false), s.names(&pager, 0, Pid(5), None));
+    assert_eq!(Ok(false), s.names(&pager, 0, Pid::from_raw(5), None));
     assert_eq!(Ok(Vec::new()), s.touched(&pager));
     assert_eq!(Ok(()), s.settle(&pager));
     assert!(pager.damaged().is_empty(), "{:?}", pager.damaged());
@@ -469,7 +469,7 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
     let mut heaps = Vec::new();
     for id in [7, 8, 9, 10] {
         let (heap, map) = heap_over_two_leaves(&pager, id);
-        let named = map[1].0.to_le_bytes();
+        let named = map[1].get().to_le_bytes();
         pager
             .update(&[map[1]], |p| {
                 p[0][slot_0..slot_0 + 8].copy_from_slice(&named);
@@ -491,11 +491,13 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
         on_thread(&rt, move || verify_store(&p, &h).findings)
     );
     let (p, h) = (pager.clone(), heaps[2].0.clone());
-    let visible = on_thread(&rt, move || h.all_visible(&p, Pid(5)));
+    let visible = on_thread(&rt, move || h.all_visible(&p, Pid::from_raw(5)));
     assert_eq!(refused(heaps[2].1, Shape::Frame), visible);
     let (p, (id, root)) = (pager, (heaps[3].0.id().0, heaps[3].1));
     let named_by = heaps[3].0.root();
-    let extended = on_thread(&rt, move || Vm::open(root, id, named_by).extend(&p, Pid(5)));
+    let extended = on_thread(&rt, move || {
+        Vm::open(root, id, named_by).extend(&p, Pid::from_raw(5))
+    });
     assert_eq!(refused(root, Shape::Frame).map_err(Refused::Page), extended);
 }
 
@@ -510,7 +512,7 @@ fn an_all_zero_page_an_entry_names_stops_a_holder_walk_and_refuses_the_page_nami
         owned.len(),
         "a root at level 1, two leaves and three pages"
     );
-    redirect(&pager, s.root(), owned[2], Pid(1 << 20));
+    redirect(&pager, s.root(), owned[2], Pid::from_raw(1 << 20));
     let damaged = pager.damaged();
     assert!(
         matches!(s.held(&pager), Err(Stopped::Shape)),
@@ -521,7 +523,7 @@ fn an_all_zero_page_an_entry_names_stops_a_holder_walk_and_refuses_the_page_nami
 
     let s = space(&pager, 1);
     let page = s.pages(&pager).unwrap()[0];
-    redirect(&pager, s.root(), page, Pid((1 << 20) + 1));
+    redirect(&pager, s.root(), page, Pid::from_raw((1 << 20) + 1));
     assert_eq!(
         refused(s.root(), Shape::Blank),
         s.find(&pager, 1, Arrangement::Slotted)
@@ -529,7 +531,12 @@ fn an_all_zero_page_an_entry_names_stops_a_holder_walk_and_refuses_the_page_nami
 
     for (what, at, blamed) in [("a map leaf", 3, 1), ("a map root", 1, 0)] {
         let (heap, map) = heap_over_two_leaves(&pager, 20 + at as u32);
-        redirect(&pager, map[blamed], map[at], Pid((1 << 20) + 2 + at as u64));
+        redirect(
+            &pager,
+            map[blamed],
+            map[at],
+            Pid::from_raw((1 << 20) + 2 + at as u64),
+        );
         let damaged = pager.damaged();
         let held = heap.held_pages(&pager);
         assert!(matches!(held, Err(Stopped::Shape)), "{what}: {held:?}");
@@ -584,10 +591,11 @@ fn a_map_pointer_naming_the_page_prune_holds_refuses_the_directory_root_within_a
     let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
     let pager = Arc::new(Pager::create(rt.clone(), &Options::new("dir.adt")).unwrap());
     let (heap, _) = heap_over_two_leaves(&pager, 7);
-    let page = Pid(heap
-        .insert(&pager, Xid(1), &[Value::I64(1)])
-        .unwrap()
-        .page());
+    let page = Pid::from_raw(
+        heap.insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+            .unwrap()
+            .page(),
+    );
     let root = heap.root();
     set_map(&pager, root, page);
     let p = pager;
@@ -754,10 +762,12 @@ fn damage_is_recorded_outside_storage_only_by_these_functions() {
 type MapRead = fn(&Vm, &Pager<OsRuntime>) -> Result<(), Refused>;
 
 const MAP_READS: [(&str, MapRead); 3] = [
-    ("get", |m, p| m.get(&mut Stage::new(), p, Pid(5)).map(drop)),
+    ("get", |m, p| {
+        m.get(&mut Stage::new(), p, Pid::from_raw(5)).map(drop)
+    }),
     ("marked", |m, p| m.marked(p).map(drop)),
     ("extend", |m, p| {
-        m.extend(p, Pid(vm::reach(p.page_size(), 1)))
+        m.extend(p, Pid::from_raw(vm::reach(p.page_size(), 1)))
     }),
 ];
 

@@ -195,10 +195,10 @@ impl<'a, R: Runtime> TxnProbe<'a, R> {
 
 /// Returns the writers of a version `xmin` inserted and `xmax` deleted, none when `xmax` is 0.
 pub fn writers(xmin: u64, xmax: u64) -> Writers {
-    let inserted = Writers::inserted(Xid(xmin));
+    let inserted = Writers::inserted(Xid::from_raw(xmin));
     match xmax {
         0 => inserted,
-        x => inserted.superseded_by(Xid(x)),
+        x => inserted.superseded_by(Xid::from_raw(x)),
     }
 }
 

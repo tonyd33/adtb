@@ -1145,7 +1145,10 @@ impl Wide {
     /// Returns the overcounted heads and unsettled directory entries verify finds, failing on any
     /// other finding.
     fn findings(&self, what: &str) -> Findings {
-        let heaps = vec![(CtorId(1), &self.other), (CtorId(0), &self.heap)];
+        let heaps = vec![
+            (CtorId::from_raw(1), &self.other),
+            (CtorId::from_raw(0), &self.heap),
+        ];
         let inventory = Inventory {
             transactions: Some(&self.txns),
             sums: vec![Sum {

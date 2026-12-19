@@ -89,7 +89,7 @@ fn versions(
     let stored = &later.stored(heap).heap;
     stored
         .scan(later.pager(), |v| {
-            let at = (Pid(v.tid.page()), stored.id());
+            let at = (Pid::of(v.tid), stored.id());
             let seen = match (
                 later
                     .reads()

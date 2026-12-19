@@ -389,7 +389,7 @@ impl Judge<'_> {
         let damaged: BTreeSet<Pid> = refused
             .keys()
             .copied()
-            .chain(self.blame.pages.iter().map(|&p| Pid(p)))
+            .chain(self.blame.pages.iter().map(|&p| Pid::from_raw(p)))
             .collect();
         let mut owned = BTreeSet::new();
         let mut indexed = BTreeSet::new();
@@ -607,7 +607,9 @@ fn workload(
             db.query_text(&insert, &[], &CallOptions::default())
         }) {
             Some(Ok(_)) => {
-                commits.acked.insert(name, db.tested_pager().durable().0);
+                commits
+                    .acked
+                    .insert(name, db.tested_pager().durable().get());
             }
             Some(Err(e)) => {
                 failed(&what, &e);
@@ -739,12 +741,12 @@ fn judge_pages(
     for finding in &verified.findings {
         match finding {
             Finding::Page { pid, damage } => {
-                blame.page(seed, what, pid.0, log_explains(damage));
-                named.insert(pid.0);
+                blame.page(seed, what, pid.get(), log_explains(damage));
+                named.insert(pid.get());
             }
             Finding::Orphan(pid) => {
-                blame.page(seed, what, pid.0, true);
-                named.insert(pid.0);
+                blame.page(seed, what, pid.get(), true);
+                named.insert(pid.get());
             }
             Finding::Log(_) => assert!(
                 blame.log.is_some(),
@@ -756,8 +758,8 @@ fn judge_pages(
     for unread in verified.unread() {
         match unread {
             Unread::Page(e) => {
-                blame.page(seed, what, e.pid.0, false);
-                named.insert(e.pid.0);
+                blame.page(seed, what, e.pid.get(), false);
+                named.insert(e.pid.get());
             }
             Unread::Log(_) => assert!(
                 blame.log.is_some(),
@@ -767,7 +769,7 @@ fn judge_pages(
     }
     for (pid, damage) in db.tested_pager().damaged() {
         let refusal = format!("{what}'s refusal");
-        blame.page(seed, &refusal, pid.0, log_explains(&damage));
+        blame.page(seed, &refusal, pid.get(), log_explains(&damage));
     }
     let judge = Judge {
         seed,
@@ -782,10 +784,10 @@ fn judge_pages(
             .bytes()
             .iter()
             .flat_map(|b| b.start / PAGE..b.end.div_ceil(PAGE))
-            .filter(|&p| p >= Pid::FIRST_DATA.0)
+            .filter(|&p| p >= Pid::FIRST_DATA.get())
             .collect();
         for page in pages {
-            if db.testing().is_free(Pid(page)) == Ok(true) {
+            if db.testing().is_free(Pid::from_raw(page)) == Ok(true) {
                 continue;
             }
             assert!(

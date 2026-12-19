@@ -17,7 +17,7 @@ use adtb_store::testing::Probe;
 use super::options;
 
 pub const FRAMES: usize = 20;
-pub const CTOR: CtorId = CtorId(0);
+pub const CTOR: CtorId = CtorId::from_raw(0);
 pub const HEAP: u32 = 10;
 pub const PAST_HEAP: u32 = 11;
 pub const LARGE: u32 = 9;

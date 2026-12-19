@@ -368,7 +368,7 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
         let read = reads_of(&files, entry);
         let every: Vec<usize> = (0..read.len()).collect();
         let of_pages = |keep: &dyn Fn(Pid) -> bool| -> Vec<usize> {
-            let pid = |i: usize| Pid(read[i].1 / PAGE as u64);
+            let pid = |i: usize| Pid::from_raw(read[i].1 / PAGE as u64);
             (every.iter().copied())
                 .filter(|&i| read[i].0 == FILE && keep(pid(i)))
                 .collect()
@@ -392,7 +392,7 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
         let mut named = 0;
         draw_until(kept, more, &mut |i| {
             let (path, at) = &read[i];
-            let pid = Pid(at / PAGE as u64);
+            let pid = Pid::from_raw(at / PAGE as u64);
             let what = format!("{entry:?} failing the read of {path} at {at}");
             let page = (path == FILE).then(|| kind_of(&files, pid)).flatten();
             match failed_at(&files, entry, path, *at) {

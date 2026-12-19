@@ -880,7 +880,7 @@ fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
             rt.plan(Plan::new());
             let first = struck.expect("armed").entries().first().map(|op| {
                 let at = op.offset().expect("a read has an offset");
-                Pid(at / PAGE as u64)
+                Pid::from_raw(at / PAGE as u64)
             });
             let unread = PageError {
                 pid: first.unwrap_or_else(|| panic!("{kind:?} reads the commit log")),
@@ -1112,7 +1112,7 @@ fn lost_past_the_first_segment(commits: usize) -> (Files, Pid, Pid, Vec<(Xid, St
         let scratch = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         let begun = txns.begin(&pager).unwrap();
         txns.commit(&pager, begun).unwrap().done();
-        while Probe::of(&pager).appended().0 <= options.segment_size {
+        while Probe::of(&pager).appended().get() <= options.segment_size {
             pager.update(&[scratch], |p| p[0][HEADER_LEN] ^= 1).unwrap();
             pager.flush_log();
         }
@@ -1167,7 +1167,9 @@ fn a_status_page_settles_from_the_log_it_keeps_and_is_unproven_past_a_missing_se
     let files = without_segment(files, segment);
     let damage = PageError {
         pid: page,
-        damage: Damage::LogUnproven { at: Lsn(segment) },
+        damage: Damage::LogUnproven {
+            at: Lsn::from_raw(segment),
+        },
     };
     let mut sim = Sim::with_files(5, Config::default(), files);
     finished(&mut sim, |rt| {

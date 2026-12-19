@@ -72,7 +72,7 @@ impl Heap {
             };
             match self.pointers(&bytes) {
                 Ok(pointers) => return Ok(Some(pointers)),
-                Err(_) => self.refuse_row(pager, Pid(tid.page()), ())?,
+                Err(_) => self.refuse_row(pager, Pid::of(tid), ())?,
             }
         }
     }

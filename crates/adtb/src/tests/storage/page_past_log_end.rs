@@ -198,7 +198,7 @@ fn unclocked(rows: &[String]) -> Vec<String> {
 /// Returns what verify and scrub find of `page` at `PAST` in a file whose log recovery ends at
 /// `end`.
 fn stale_reported(page: Pid, end: Lsn) -> Vec<String> {
-    let (p, end) = (page.0, end.0);
+    let (p, end) = (page.get(), end.get());
     vec![
         format!(
             "StalePage {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p} is stale: \
@@ -213,7 +213,7 @@ fn stale_reported(page: Pid, end: Lsn) -> Vec<String> {
 
 /// Returns what verify and scrub find of `page` failing its checksum.
 fn checksum_reported(page: Pid) -> Vec<String> {
-    let p = page.0;
+    let p = page.get();
     vec![format!(
         "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p} fails its checksum\" }}"
     )]
@@ -228,7 +228,7 @@ fn wrong(entry: &str, page: Pid, met: &Met, reported: &[String]) -> Option<Strin
         Met::Found(rows) => {
             matches!(entry, "verify" | "verify identities" | "scrub") && unclocked(rows) == reported
         }
-        Met::Copied(damaged) => entry == "backup" && *damaged == [page.0],
+        Met::Copied(damaged) => entry == "backup" && *damaged == [page.get()],
         Met::Finished => entry == "reindex",
         Met::Other(_) => false,
     };
@@ -316,14 +316,14 @@ fn restored(damage: fn(&mut Files, Pid, Lsn)) -> (Files, Pid) {
             ..open::options(2)
         };
         let got = restore_in(rt, &archive, RESTORED, RestorePoint::Latest, &options);
-        assert_eq!(vec![page.0], got.unwrap());
+        assert_eq!(vec![page.get()], got.unwrap());
     });
     (sim.files(), page)
 }
 
 #[test]
 fn a_page_a_backup_copied_past_the_log_end_stays_refused_in_the_restored_file() {
-    let (files, page) = restored(|files, page, end| stamp(files, page, end.0));
+    let (files, page) = restored(|files, page, end| stamp(files, page, end.get()));
     let reported = checksum_reported(page);
     assert_eq!(
         Vec::<String>::new(),

@@ -305,7 +305,7 @@ pub(super) fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
             .map_or(During::Creating, |(_, i)| During::Op(*i));
         let offset = write.offset().unwrap();
         for (i, page) in write.bytes().unwrap().chunks(PAGE).enumerate() {
-            let pid = Pid(offset / PAGE as u64 + i as u64);
+            let pid = Pid::from_raw(offset / PAGE as u64 + i as u64);
             let before = last.insert(pid, page).unwrap_or(&zeros);
             let changed = page
                 .chunks(UNIT)
@@ -321,7 +321,7 @@ pub(super) fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
                 pid,
                 kind: page::kind(page),
                 owner: page::owner(page),
-                lsn: page::lsn(page).0,
+                lsn: page::lsn(page).get(),
                 changed,
                 during,
             });
@@ -962,7 +962,7 @@ impl Runner<'_> {
             if self.observe {
                 self.held.push(holdings(&db, self.acked.version));
                 let log = db.testing().commit_log();
-                self.clog.push((log.reserved().0, log.bound().0));
+                self.clog.push((log.reserved().get(), log.bound().get()));
                 ids(&db, self.acked.version, &mut self.ids);
             }
             if *op == Op::Crash {
@@ -1038,8 +1038,8 @@ impl Runner<'_> {
     /// Change rows of `users` until the log has grown by three segments, then recycle it.
     fn recycle<R: Runtime>(&mut self, db: &Database<R>, i: usize) {
         let t = db.testing();
-        let start = t.probe().appended().0;
-        while t.probe().appended().0 < start + 3 * SEGMENT {
+        let start = t.probe().appended().get();
+        while t.probe().appended().get() < start + 3 * SEGMENT {
             let users = self.acked.last().get(&Rel::Users);
             let ids: Vec<i64> = users
                 .map(|r| r.keys().copied().take(4).collect())
@@ -1226,7 +1226,7 @@ fn data_reads(entries: &[Submitted], began: &[(usize, usize)]) -> Vec<(u64, usiz
             (OpKind::Read, Some(at), Some(len)) => {
                 let op = began.iter().rev().find(|b| b.0 <= n).map_or(0, |b| b.1);
                 let pages = at / PAGE as u64..(at + len).div_ceil(PAGE as u64);
-                out.push((outs, op, pages.map(Pid).collect()));
+                out.push((outs, op, pages.map(Pid::from_raw).collect()));
             }
             _ => {}
         }

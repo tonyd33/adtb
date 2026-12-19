@@ -84,7 +84,7 @@ impl Shown {
         layout.row([
             Val::Int(self.id),
             key(relation),
-            key(u64::from(self.ctor.0)),
+            key(u64::from(self.ctor.get())),
             Val::text(phase),
             Val::F64(F64::new(done)),
             Val::Int(saturated(dead)),
@@ -259,7 +259,7 @@ impl Dead {
             *self.heaps.entry(*heap).or_default() += dead + c.undone;
             if let (true, Some(x)) = (committed && c.deleted > 0, by) {
                 let below = self.below.entry(*heap).or_insert(Xid::NONE);
-                *below = (*below).max(Xid(x.0 + 1));
+                *below = (*below).max(x.next());
             }
         }
     }
@@ -452,7 +452,7 @@ impl<R: Runtime> Database<R> {
                 .unwrap_or(Xid::FIRST)
         };
         let truncation = txns.truncate_swept(&self.pager, swept)?;
-        let lagging = txns.next().0.saturating_sub(truncation.bound().0) > lag;
+        let lagging = txns.next().get().saturating_sub(truncation.bound().get()) > lag;
         self.session.dead.lock(&self.rt).sweeping = truncation.aborted().filter(|_| lagging);
         Ok(truncation)
     }
@@ -503,7 +503,7 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         let written = db.structures.rows_written();
         let horizon = db.session.txns.watermark(id);
         let sum = vacuum::Sum {
-            heaps: vec![(CtorId(0), &*rows)],
+            heaps: vec![(CtorId::from_raw(0), &*rows)],
             indexes: Vec::new(),
         };
         let mut began = db.rt.now();

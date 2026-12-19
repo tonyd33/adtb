@@ -50,7 +50,7 @@ fn commit_key(x: Xid) -> Vec<u8> {
 fn marker_key(at: Position) -> Vec<u8> {
     let mut k = vec![MARKER];
     k.extend((!at.epoch).to_be_bytes());
-    k.extend((!at.lsn.0).to_be_bytes());
+    k.extend((!at.lsn.get()).to_be_bytes());
     k
 }
 
@@ -66,7 +66,7 @@ fn decode_marker(entry: &[u8]) -> Option<Marker> {
     Some(Marker {
         at: Position {
             epoch,
-            lsn: Lsn(lsn),
+            lsn: Lsn::from_raw(lsn),
         },
         time,
         snapshot,
@@ -131,7 +131,7 @@ impl Past {
         e.extend(commit.xid.0.to_be_bytes());
         e.extend(commit.time.to_be_bytes());
         e.extend(commit.at.epoch.to_be_bytes());
-        e.extend(commit.at.lsn.0.to_be_bytes());
+        e.extend(commit.at.lsn.get().to_be_bytes());
         self.tree.insert(pager, &e)?;
         Ok(())
     }
@@ -144,7 +144,7 @@ impl Past {
             let xid = Xid(word(&e, 1).ok_or(malformed)?);
             let time = word(&e, 9).ok_or(malformed)?;
             let epoch = word(&e, 17).ok_or(malformed)?;
-            let lsn = Lsn(word(&e, 25).ok_or(malformed)?);
+            let lsn = Lsn::from_raw(word(&e, 25).ok_or(malformed)?);
             commits.push(Commit {
                 xid,
                 at: Position { epoch, lsn },

@@ -45,14 +45,14 @@ fn edit(p: &mut PageCopy) -> HeapPageMut<'_> {
 
 fn version(xmin: u64, body: &[u8]) -> Vec<u8> {
     let mut v = vec![0; 24];
-    Header::new(Xid(xmin)).write(&mut v);
+    Header::new(Xid::from_raw(xmin)).write(&mut v);
     v.extend_from_slice(body);
     v
 }
 
 /// Returns the header of a version `xmin` inserted, `xmax` deleted, none when 0, naming `next`.
 pub(super) fn header(xmin: u64, xmax: u64, next: Option<Tid>) -> Header {
-    let mut h = Header::new(Xid(xmin));
+    let mut h = Header::new(Xid::from_raw(xmin));
     h.writers = writers(xmin, xmax);
     h.next = next;
     h
@@ -183,11 +183,11 @@ fn categories_never_promise_more_than_the_page_has() {
 fn bool_type() -> FieldType {
     FieldType::Sum(vec![
         CtorType {
-            id: CtorId(1),
+            id: CtorId::from_raw(1),
             fields: vec![],
         },
         CtorType {
-            id: CtorId(2),
+            id: CtorId::from_raw(2),
             fields: vec![],
         },
     ])
@@ -228,15 +228,15 @@ fn fixed_fields_are_placed_by_decreasing_alignment() {
 fn status_type() -> FieldType {
     FieldType::Sum(vec![
         CtorType {
-            id: CtorId(1100),
+            id: CtorId::from_raw(1100),
             fields: vec![],
         },
         CtorType {
-            id: CtorId(1101),
+            id: CtorId::from_raw(1101),
             fields: vec![scalar(Scalar::Instant)],
         },
         CtorType {
-            id: CtorId(1102),
+            id: CtorId::from_raw(1102),
             fields: vec![scalar(Scalar::Instant)],
         },
     ])
@@ -271,7 +271,7 @@ fn tag_width_follows_the_largest_constructor_id() {
         FieldType::Sum(
             ids.iter()
                 .map(|&i| CtorType {
-                    id: CtorId(i),
+                    id: CtorId::from_raw(i),
                     fields: vec![],
                 })
                 .collect(),
@@ -288,11 +288,11 @@ fn tag_width_follows_the_largest_constructor_id() {
 fn a_sum_too_large_for_the_fixed_part_keeps_only_its_tag_there() {
     let big = FieldType::Sum(vec![
         CtorType {
-            id: CtorId(1024),
+            id: CtorId::from_raw(1024),
             fields: vec![scalar(Scalar::Decimal(0)); 5],
         },
         CtorType {
-            id: CtorId(1025),
+            id: CtorId::from_raw(1025),
             fields: vec![],
         },
     ]);
@@ -312,11 +312,11 @@ fn a_sum_too_large_for_the_fixed_part_keeps_only_its_tag_there() {
 fn a_sum_with_a_variable_payload_keeps_its_tag_fixed() {
     let shape = FieldType::Sum(vec![
         CtorType {
-            id: CtorId(1024),
+            id: CtorId::from_raw(1024),
             fields: vec![scalar(Scalar::Text), scalar(Scalar::I32)],
         },
         CtorType {
-            id: CtorId(1025),
+            id: CtorId::from_raw(1025),
             fields: vec![],
         },
     ]);
@@ -346,11 +346,11 @@ fn every_type() -> Vec<FieldType> {
     use Scalar::*;
     let tree = FieldType::Sum(vec![
         CtorType {
-            id: CtorId(5000),
+            id: CtorId::from_raw(5000),
             fields: vec![scalar(Text)],
         },
         CtorType {
-            id: CtorId(300),
+            id: CtorId::from_raw(300),
             fields: vec![
                 FieldType::Record(vec![scalar(Bytes), scalar(I16)]),
                 status_type(),
@@ -600,7 +600,7 @@ fn plan_with(page: &PageCopy, fate: impl Fn(&Writers) -> Fate, cleaned: &[usize]
 fn dead_below(w: u64) -> impl Fn(&Writers) -> Fate {
     move |h| match h.deleter() {
         None => Fate::AllVisible,
-        Some(x) if x < Xid(w) => Fate::Remove,
+        Some(x) if x < Xid::from_raw(w) => Fate::Remove,
         Some(_) => Fate::Keep,
     }
 }
@@ -767,9 +767,9 @@ fn an_aborted_successor_is_freed_and_its_predecessor_cleared() {
         .insert(&linked(2, 0, None), Flags::HEAP_ONLY)
         .unwrap();
     let judge = |h: &Writers| {
-        if h.inserted_by(Xid(2)) {
+        if h.inserted_by(Xid::from_raw(2)) {
             Fate::Remove
-        } else if h.deleted_by(Xid(2)) {
+        } else if h.deleted_by(Xid::from_raw(2)) {
             Fate::Clear
         } else {
             Fate::AllVisible
@@ -784,7 +784,7 @@ fn an_aborted_successor_is_freed_and_its_predecessor_cleared() {
         panic!("slot 0 lost its version");
     };
     assert_eq!(Flags::NONE, flags);
-    assert_eq!(Header::new(Xid(1)), Header::read(&p[at]));
+    assert_eq!(Header::new(Xid::from_raw(1)), Header::read(&p[at]));
     assert_eq!(1, view(&p).slot_count());
 }
 
@@ -810,9 +810,9 @@ fn every_page_id_has_its_own_path_and_bit_in_the_visibility_map() {
     for pid in pids {
         assert!(pid < vm::reach(PAGE, 2));
         let path = (
-            vm::child_index(PAGE, 2, Pid(pid)),
-            vm::child_index(PAGE, 1, Pid(pid)),
-            vm::bit_index(PAGE, Pid(pid)),
+            vm::child_index(PAGE, 2, Pid::from_raw(pid)),
+            vm::child_index(PAGE, 1, Pid::from_raw(pid)),
+            vm::bit_index(PAGE, Pid::from_raw(pid)),
         );
         assert_eq!(
             pid,

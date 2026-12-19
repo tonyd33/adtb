@@ -593,7 +593,7 @@ impl State {
                 let t = db.testing();
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
                 self.opened.names.name_page(pid, page.to_string());
-                let offset = pid.0 * t.probe().page_size() as u64;
+                let offset = pid.get() * t.probe().page_size() as u64;
                 let reads = Match::kind(OpKind::Read).path(&self.opened.file);
                 (reads.covers(offset), IoError::Failed)
             }
@@ -724,7 +724,7 @@ impl State {
         pid: Pid,
     ) -> Result<(), adtb::testing::Failed> {
         let size = t.probe().page_size();
-        let offset = pid.0 * size as u64;
+        let offset = pid.get() * size as u64;
         let writes = || {
             Match::kind(OpKind::Write)
                 .path(&self.opened.file)
@@ -919,7 +919,7 @@ impl State {
             return Err("the open answers no file".into());
         };
         for (step, pid, size) in flips {
-            let offset = pid.0 * size as u64;
+            let offset = pid.get() * size as u64;
             let reads = Match::kind(OpKind::Read)
                 .path(&self.opened.file)
                 .covers(offset);

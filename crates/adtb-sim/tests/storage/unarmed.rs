@@ -84,7 +84,7 @@ fn storage(detail: &str) -> Error {
 fn pages_of(files: &Files, kind: PageKind) -> Vec<Pid> {
     let pages = DATA.bytes(files).len() / 8192;
     (0..pages as u64)
-        .map(Pid)
+        .map(Pid::from_raw)
         .filter(|&p| page::kind(DATA.page(files, p)) == kind as u16)
         .collect()
 }
@@ -228,8 +228,10 @@ fn session_baseline(files: &Files, target: &Target) -> Files {
 fn changed(before: &Files, after: &Files) -> Vec<Pid> {
     let pages = |files: &Files| DATA.bytes(files).len() / 8192;
     (2..pages(after) as u64)
-        .map(Pid)
-        .filter(|&p| p.0 as usize >= pages(before) || DATA.page(before, p) != DATA.page(after, p))
+        .map(Pid::from_raw)
+        .filter(|&p| {
+            p.get() as usize >= pages(before) || DATA.page(before, p) != DATA.page(after, p)
+        })
         .collect()
 }
 
@@ -251,7 +253,7 @@ fn plans(rt: &SimRuntime, target: &Target) -> (Plan, Plan, String) {
         Target::Page(pid) => (
             Plan::new().rule(reads_of(*pid), fail()),
             Plan::new().rule(reads_of(*pid), fail()),
-            format!("page {} is unreadable", pid.0),
+            format!("page {} is unreadable", pid.get()),
         ),
         Target::Log { ops, n, op } => {
             rt.arm(ops.matched());
@@ -265,7 +267,7 @@ fn plans(rt: &SimRuntime, target: &Target) -> (Plan, Plan, String) {
 /// LSN past the read's offset.
 fn unread(target: &Target) -> String {
     match target {
-        Target::Page(pid) => format!("page {} is unreadable", pid.0),
+        Target::Page(pid) => format!("page {} is unreadable", pid.get()),
         Target::Log {
             ops: LogOps::Listings,
             ..
@@ -462,7 +464,7 @@ fn every_entry_retries_the_failed_read_and_an_open_given_migrations_fails_naming
     assert_eq!(
         Err((
             std::io::ErrorKind::Other,
-            format!("page {} is unreadable", list.0)
+            format!("page {} is unreadable", list.get())
         )),
         got,
         "an open given migrations fails naming the read"
@@ -497,7 +499,7 @@ fn an_open_a_failed_log_read_refuses_names_a_block_the_read_covers() {
     let (reads, end) = process::run(&mut sim, |rt| {
         let log = rt.logged(LogOps::SegmentReads.matched());
         let db = open::opened(&rt, FILE, &Log::new([APP]), &opts());
-        let end = db.testing().probe().durable().0;
+        let end = db.testing().probe().durable().get();
         db.close().expect("the database closes");
         (log.entries(), end)
     });

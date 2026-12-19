@@ -141,7 +141,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             };
             db.testing().plant(refused).expect("planted");
         };
-        let unreadable = format!("page {} is unreadable", page.0);
+        let unreadable = format!("page {} is unreadable", page.get());
         let failed = Error::Fatal {
             reason: FatalReason::Storage {
                 detail: unreadable.clone(),
@@ -243,7 +243,7 @@ fn stopped_while_committing() -> (Left, Error) {
                 pager.plant_damage(page, Damage::Unreadable);
             }
         });
-        let unreadable = format!("page {} is unreadable", page.0);
+        let unreadable = format!("page {} is unreadable", page.get());
         let failed = Error::Fatal {
             reason: FatalReason::Storage {
                 detail: unreadable.clone(),

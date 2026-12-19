@@ -26,32 +26,35 @@ fn rejected_changes(cross_page: bool) {
             let pager = Pager::create(rt, &options()).unwrap();
             let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
             let other = Heap::create(&pager, 42, 43, fields()).unwrap();
-            let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
+            let old = heap
+                .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+                .unwrap();
             if cross_page {
                 while heap.pages(&pager).unwrap().len() == 1 {
-                    heap.insert(&pager, Xid(1), &[Value::I64(9)]).unwrap();
+                    heap.insert(&pager, Xid::from_raw(1), &[Value::I64(9)])
+                        .unwrap();
                 }
             }
             let stale = WriteTarget::checked(old, heap.read(&pager, old).unwrap().unwrap().header);
             let next = heap
-                .update(&pager, stale, Xid(2), &[Value::I64(2)], &[0])
+                .update(&pager, stale, Xid::from_raw(2), &[Value::I64(2)], &[0])
                 .unwrap();
             assert_eq!(next.tid.page() != old.page(), cross_page);
             let header = heap.read(&pager, old).unwrap().unwrap().header;
             assert_eq!(header, super::header(1, 2, Some(next.tid)));
             let unchanged = heap.headers(&pager).unwrap();
-            let expected = Error::Changed(Conflict::changed(41, vec![Xid(2)]));
+            let expected = Error::Changed(Conflict::changed(41, vec![Xid::from_raw(2)]));
             assert_eq!(
-                heap.update(&pager, stale, Xid(3), &[Value::I64(3)], &[]),
+                heap.update(&pager, stale, Xid::from_raw(3), &[Value::I64(3)], &[]),
                 Err(expected.clone())
             );
             assert_eq!(
-                heap.delete(&pager, stale, Xid(3))
+                heap.delete(&pager, stale, Xid::from_raw(3))
                     .kept(&super::super::Tested),
                 Err(expected.clone())
             );
             assert_eq!(
-                heap.retag(&pager, stale, Xid(3), &other, &[Value::I64(3)]),
+                heap.retag(&pager, stale, Xid::from_raw(3), &other, &[Value::I64(3)]),
                 Err(expected)
             );
             assert_eq!(heap.headers(&pager).unwrap(), unchanged);
@@ -132,8 +135,12 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
         let pager = Pager::create(rt, &options()).unwrap();
         let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
         let other = Heap::create(&pager, 42, 43, fields()).unwrap();
-        let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
-        let theirs = other.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
+        let old = heap
+            .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+            .unwrap();
+        let theirs = other
+            .insert(&pager, Xid::from_raw(1), &[Value::I64(2)])
+            .unwrap();
         assert_eq!(
             old.slot(),
             theirs.slot(),
@@ -141,8 +148,8 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
         );
         let header = heap.read(&pager, old).unwrap().unwrap().header;
         assert_eq!(header, other.read(&pager, theirs).unwrap().unwrap().header);
-        let pid = Pid(old.page());
-        plant(&pager, pid, Pid(theirs.page()));
+        let pid = Pid::of(old);
+        plant(&pager, pid, Pid::of(theirs));
         let planted = pager.read(pid).unwrap().to_vec();
         let answer = write(&heap, &pager, WriteTarget::checked(old, header), &other);
         let kept = pager.read(pid).ok().map(|p| p.to_vec() == planted);
@@ -155,16 +162,20 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
 fn each_write_meeting_a_page_another_heap_now_owns_is_changed_and_a_take_back_refused() {
     let writes: [(&str, Write); 4] = [
         ("delete", |h, p, t, _| {
-            h.delete(p, t, Xid(3)).kept(&super::super::Tested).map(drop)
+            h.delete(p, t, Xid::from_raw(3))
+                .kept(&super::super::Tested)
+                .map(drop)
         }),
         ("update", |h, p, t, _| {
-            h.update(p, t, Xid(3), &[Value::I64(3)], &[0]).map(drop)
+            h.update(p, t, Xid::from_raw(3), &[Value::I64(3)], &[0])
+                .map(drop)
         }),
         ("retag", |h, p, t, to| {
-            h.retag(p, t, Xid(3), to, &[Value::I64(3)]).map(drop)
+            h.retag(p, t, Xid::from_raw(3), to, &[Value::I64(3)])
+                .map(drop)
         }),
         ("take back", |h, p, t, _| {
-            h.take_back(p, Undo::Restore(t.tid, Xid(1)))
+            h.take_back(p, Undo::Restore(t.tid, Xid::from_raw(1)))
         }),
     ];
     for (what, write) in writes {
@@ -188,10 +199,14 @@ fn headers_and_out_of_line_values_skip_a_page_another_heap_owns_that_the_directo
         let pager = Pager::create(rt, &options()).unwrap();
         let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
         let other = Heap::create(&pager, 42, 43, fields()).unwrap();
-        let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
-        let theirs = other.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
-        let pid = Pid(old.page());
-        plant(&pager, pid, Pid(theirs.page()));
+        let old = heap
+            .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+            .unwrap();
+        let theirs = other
+            .insert(&pager, Xid::from_raw(1), &[Value::I64(2)])
+            .unwrap();
+        let pid = Pid::of(old);
+        plant(&pager, pid, Pid::of(theirs));
         assert_eq!(vec![pid], heap.pages(&pager).unwrap());
         assert_eq!(Ok(Vec::new()), heap.headers(&pager));
         assert_eq!(Ok(None), heap.out_of_line(&pager));
@@ -208,7 +223,9 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
         ("out_of_line", |h, p, _| {
             h.out_of_line(p).map(drop).map_err(Error::from)
         }),
-        ("take_back", |h, p, t| h.take_back(p, Undo::Kill(t, Xid(1)))),
+        ("take_back", |h, p, t| {
+            h.take_back(p, Undo::Kill(t, Xid::from_raw(1)))
+        }),
         ("refuse_absent", |h, p, t| {
             h.refuse_absent(p, t).map_or(Ok(()), |e| Err(e.into()))
         }),
@@ -218,8 +235,10 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
             in_sim(|rt| {
                 let pager = Pager::create(rt, &options()).unwrap();
                 let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
-                let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
-                let pid = Pid(old.page());
+                let old = heap
+                    .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
+                    .unwrap();
+                let pid = Pid::of(old);
                 pager
                     .update(&[pid], |p| {
                         p[0][FORMAT_AT..FORMAT_AT + 2].copy_from_slice(&byte.to_le_bytes());
@@ -249,7 +268,7 @@ fn a_store_page_found_refused_leaves_a_page_no_longer_of_the_store_alone() {
         let other = Heap::create(&pager, 42, 40, fields()).unwrap();
         let large = other.large();
         large
-            .write(&pager, (Xid(1), HeapNo(42)), &[1; 100])
+            .write(&pager, (Xid::from_raw(1), HeapNo(42)), &[1; 100])
             .unwrap();
         let pages = large.pages(&pager).unwrap();
         assert_eq!(1, pages.len(), "one store page");

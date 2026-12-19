@@ -681,7 +681,7 @@ fn a_registered_call_meeting_an_unreadable_commit_log_page_fails_as_storage() {
         let storage = |detail: String| Error::Fatal {
             reason: FatalReason::Storage { detail },
         };
-        let detail = format!("page {} is unreadable", page.0);
+        let detail = format!("page {} is unreadable", page.get());
         let unreadable = storage(detail.clone());
         assert_eq!(Some(unreadable.clone()), db.verify(None).err());
         let calls = db.registered("web-1.0").expect("the bundle is served");

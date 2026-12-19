@@ -306,7 +306,7 @@ fn plant(db: &Database<SimRuntime>, model: &Model, fault: Fault, rng: &mut Rng) 
             let entry = Entry {
                 key: vec![key],
                 ctor: ix.ctor_id(db),
-                tid: Tid::new(page.0, 400).expect("a slot"),
+                tid: Tid::new(page.get(), 400).expect("a slot"),
             };
             t.plant(Plant::AddEntry {
                 index: ix.object(db),

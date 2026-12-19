@@ -15,7 +15,7 @@ const NAMES: &str = "the objects";
 
 fn page() -> PageError {
     PageError {
-        pid: Pid(3),
+        pid: Pid::from_raw(3),
         damage: Damage::Checksum,
     }
 }
@@ -140,7 +140,7 @@ fn write_rows() -> Vec<Row> {
         ),
         row(
             write::Error::Transactions(mvcc::Error::Unread(PageError {
-                pid: Pid(3),
+                pid: Pid::from_raw(3),
                 damage: Damage::Unreadable,
             })),
             Class::Transactions,
@@ -155,7 +155,7 @@ fn write_rows() -> Vec<Row> {
         ),
         row(
             write::Error::Transactions(mvcc::Error::History(btree::Error::Rot(
-                btree::Rot::Malformed(Pid(3)),
+                btree::Rot::Malformed(Pid::from_raw(3)),
             ))),
             Class::Transactions,
             true,
@@ -170,14 +170,14 @@ fn write_rows() -> Vec<Row> {
             closed(),
         ),
         row(
-            write::Error::Unarmed(storage::Unarmed::LogBlock(Lsn(3))),
+            write::Error::Unarmed(storage::Unarmed::LogBlock(Lsn::from_raw(3))),
             Class::Refused,
             false,
             storage_failure("the log block holding LSN 3 cannot be read"),
         ),
         row(
             write::Error::Unread(storage::Unread::Page(PageError {
-                pid: Pid(3),
+                pid: Pid::from_raw(3),
                 damage: Damage::Unreadable,
             })),
             Class::Refused,
@@ -185,7 +185,9 @@ fn write_rows() -> Vec<Row> {
             storage_failure("page 3 is unreadable"),
         ),
         row(
-            write::Error::Unread(storage::Unread::Log(storage::LogUnread::Block(Lsn(3)))),
+            write::Error::Unread(storage::Unread::Log(storage::LogUnread::Block(
+                Lsn::from_raw(3),
+            ))),
             Class::Refused,
             false,
             storage_failure("the log block at LSN 3 is unreadable"),
@@ -243,7 +245,7 @@ fn write_rows() -> Vec<Row> {
         Row {
             error: write::Error::Blocked {
                 on: write::Awaited::Writer {
-                    xid: Xid(5),
+                    xid: Xid::from_raw(5),
                     heap: 0,
                 },
                 rerun: Rerun::at_start(),
@@ -390,7 +392,7 @@ fn exec_rows() -> Vec<Row> {
             exec::Error::HistoryUnavailable {
                 oldest: storage::Position {
                     epoch: 1,
-                    lsn: Lsn(2),
+                    lsn: Lsn::from_raw(2),
                 },
             },
             Class::Reject,

@@ -109,7 +109,7 @@ fn edited(copy: &mut PageCopy, edit: Edit) -> bool {
                 return false;
             };
             let tuple = page.version_mut(at);
-            tuple[large::WRITER..large::WRITER + 8].copy_from_slice(&by.0.to_le_bytes());
+            tuple[large::WRITER..large::WRITER + 8].copy_from_slice(&by.get().to_le_bytes());
         }
     }
     true

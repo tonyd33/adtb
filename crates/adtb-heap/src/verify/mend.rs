@@ -68,7 +68,7 @@ pub fn finish_splits<R: Runtime, H>(
         Err(e) => mended.stop(format!(
             "tree {} at page {}: {e}",
             tree.owner(),
-            tree.root().0
+            tree.root().get()
         )),
     }
     true
@@ -133,7 +133,9 @@ pub fn mend_store<R: Runtime>(
             Ok(Some(n)) => mended.heads += n,
             Ok(None) => mended.skipped += heads.len(),
             Err(Refused::Page(e)) => mended.stop(e.to_string()),
-            Err(Refused::Gone) => mended.stop(format!("page {} was freed during the pass", pid.0)),
+            Err(Refused::Gone) => {
+                mended.stop(format!("page {} was freed during the pass", pid.get()));
+            }
         }
     }
     unsettled.sort_unstable();
@@ -180,7 +182,7 @@ pub fn lower_overcounted<R: Runtime>(
                 return Err(e);
             }
         };
-        let head = Tid::new(f.pid.0, slot).expect("a page id fits 48 bits");
+        let head = Tid::new(f.pid.get(), slot).expect("a page id fits 48 bits");
         match store.recount(pager, head, versions) {
             Ok(()) | Err(Refused::Gone) => {}
             Err(Refused::Page(e)) => return Err(e),

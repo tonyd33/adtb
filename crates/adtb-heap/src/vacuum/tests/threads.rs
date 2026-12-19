@@ -62,7 +62,11 @@ fn schema() -> KeySchema {
 }
 
 fn ctors() -> BTreeSet<CtorId> {
-    BTreeSet::from([CtorId(0), CtorId(1), CtorId(2)])
+    BTreeSet::from([
+        CtorId::from_raw(0),
+        CtorId::from_raw(1),
+        CtorId::from_raw(2),
+    ])
 }
 
 /// One database shared by every thread of a process.
@@ -101,7 +105,9 @@ impl Db {
 
     fn sum(&self) -> Sum<'_> {
         Sum {
-            heaps: (0..3).map(|h| (CtorId(h as u32), &self.heaps[h])).collect(),
+            heaps: (0..3)
+                .map(|h| (CtorId::from_raw(h as u32), &self.heaps[h]))
+                .collect(),
             indexes: vec![&self.index],
         }
     }
@@ -120,7 +126,7 @@ impl Db {
     fn index(&self, heap: usize, key: i64, tid: Tid) {
         let entry = Entry {
             key: vec![Value::I64(key)],
-            ctor: CtorId(heap as u32),
+            ctor: CtorId::from_raw(heap as u32),
             tid,
         };
         assert!(self.index.insert(&self.pager, &entry).expect("index"));
@@ -160,7 +166,7 @@ impl Db {
             .expect("index scan");
         let mut out = Rows::new();
         for e in entries {
-            let h = e.ctor.0 as usize;
+            let h = e.ctor.get() as usize;
             let mut first = true;
             let mut seen = Vec::new();
             walk(&self.pager, self.ids[h], &self.heaps, e.tid, |l, _| {
@@ -199,7 +205,7 @@ impl Db {
             let mut versions = Vec::new();
             heap.scan(&self.pager, |v| versions.push(v)).expect("scan");
             for v in versions {
-                let pid = Pid(v.tid.page());
+                let pid = Pid::of(v.tid);
                 let marked = heap.all_visible(&self.pager, pid).unwrap();
                 let sees = self
                     .txns
@@ -381,7 +387,7 @@ fn writer(rt: &SimRuntime, db: &Db, world: &Mutex<World>, w: u64, mut live: Live
         if rt.next_u64().is_multiple_of(6) {
             db.txns.abort(&db.pager, begun).expect("abort");
         } else {
-            world.lock().unwrap().ledger.submit(xid.0);
+            world.lock().unwrap().ledger.submit(xid.get());
             db.txns.commit(&db.pager, begun).expect("commit").done();
             live = mine;
             unacked.push(xid);
@@ -390,14 +396,14 @@ fn writer(rt: &SimRuntime, db: &Db, world: &Mutex<World>, w: u64, mut live: Live
             db.pager.flush_log();
             let ledger = world.lock().unwrap().ledger.clone();
             for x in unacked.drain(..) {
-                ledger.acknowledge(x.0);
+                ledger.acknowledge(x.get());
             }
         }
     }
     db.pager.flush_log();
     let ledger = world.lock().unwrap().ledger.clone();
     for x in unacked {
-        ledger.acknowledge(x.0);
+        ledger.acknowledge(x.get());
     }
 }
 
@@ -567,7 +573,7 @@ fn inspect(db: &Db, world: &World) -> Reopen {
         problems.extend(db.check_visibility_map());
         db.vacuum(usize::MAX, &Progress::new());
     }
-    Reopen::new(committed.iter().map(|x| x.0).collect(), problems)
+    Reopen::new(committed.iter().map(|x| x.get()).collect(), problems)
 }
 
 #[test]

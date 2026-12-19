@@ -262,7 +262,7 @@ fn i64_schema() -> KeySchema {
 #[test]
 fn entries_order_by_key_then_constructor_then_tid() {
     with_pager(20, |rt, pager| {
-        let ctors: BTreeSet<CtorId> = [0, 1, 239, 240, 70_000].map(CtorId).into();
+        let ctors: BTreeSet<CtorId> = [0, 1, 239, 240, 70_000].map(CtorId::from_raw).into();
         let index = Index::create(pager, OWNER, i64_schema(), ctors.clone()).unwrap();
         let ctor_list: Vec<CtorId> = ctors.iter().copied().collect();
         let mut model: BTreeSet<(i64, CtorId, Tid)> = BTreeSet::new();
@@ -328,13 +328,14 @@ fn entries_order_by_key_then_constructor_then_tid() {
 #[should_panic(expected = "is not in the index's constructor set")]
 fn an_entry_of_a_constructor_outside_the_set_is_refused() {
     with_pager(22, |_, pager| {
-        let index = Index::create(pager, OWNER, i64_schema(), [CtorId(1)].into()).unwrap();
+        let index =
+            Index::create(pager, OWNER, i64_schema(), [CtorId::from_raw(1)].into()).unwrap();
         index
             .insert(
                 pager,
                 &Entry {
                     key: vec![Value::I64(1)],
-                    ctor: CtorId(2),
+                    ctor: CtorId::from_raw(2),
                     tid: tid(1, 1),
                 },
             )
@@ -671,7 +672,7 @@ fn record_splits() -> (Sim, Pid) {
             ..Config::default()
         },
     );
-    let mut root = Pid(0);
+    let mut root = Pid::from_raw(0);
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &split_options()).expect("create");
         root = BTree::create(&pager, OWNER).expect("create tree").root();
@@ -726,7 +727,12 @@ fn a_repair_pass_or_an_insert_finishes_every_split_a_crash_leaves_incomplete() {
 #[test]
 fn an_index_keeps_the_entries_of_one_key_as_postings() {
     with_pager(24, |rt, pager| {
-        let ctors: BTreeSet<CtorId> = [CtorId(0), CtorId(1), CtorId(300)].into();
+        let ctors: BTreeSet<CtorId> = [
+            CtorId::from_raw(0),
+            CtorId::from_raw(1),
+            CtorId::from_raw(300),
+        ]
+        .into();
         let index = Index::create(pager, OWNER, i64_schema(), ctors.clone()).unwrap();
         let ctor_list: Vec<CtorId> = ctors.iter().copied().collect();
         let mut model: BTreeSet<(i64, CtorId, Tid)> = BTreeSet::new();

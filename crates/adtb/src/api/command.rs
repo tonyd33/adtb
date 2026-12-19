@@ -740,7 +740,7 @@ impl<R: Runtime> Engine<R> {
         let out = (done.ctors.into_iter())
             .map(|(id, heap)| {
                 Val::record(vec![
-                    Val::Int(i64::from(id.0)),
+                    Val::Int(i64::from(id.get())),
                     Val::text(&format!(
                         "{} pages, {chunks} out-of-line chunks of the relation",
                         heap.removed

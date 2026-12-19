@@ -126,7 +126,7 @@ fn tag_width(ctors: &[CtorType]) -> usize {
     if ctors.len() < 2 {
         return 0;
     }
-    match ctors.iter().map(|c| c.id.0).max().unwrap() {
+    match ctors.iter().map(|c| c.id.get()).max().unwrap() {
         0..=0xff => 1,
         0x100..=0xffff => 2,
         _ => 4,
@@ -314,7 +314,7 @@ fn record_parts<'v>(t: &FieldType, n: usize, v: &'v Value) -> Result<&'v [Value]
 fn ctor_index(ctors: &[CtorType], id: u64) -> Result<u32, Undecoded> {
     let i = ctors
         .iter()
-        .position(|c| u64::from(c.id.0) == id)
+        .position(|c| u64::from(c.id.get()) == id)
         .ok_or(Undecoded::Tag)?;
     Ok(i as u32)
 }
@@ -357,7 +357,7 @@ fn put_fixed(t: &FieldType, v: &Value, out: &mut [u8]) -> Result<(), Unencodable
         FieldType::Sum(cs) => {
             let (ctor, fields) = sum_parts(t, cs, v)?;
             let (_, at) = sum_fixed(cs).expect("a fixed sum");
-            put_tag(tag_width(cs), cs[ctor].id.0, out);
+            put_tag(tag_width(cs), cs[ctor].id.get(), out);
             put_record_fixed(&cs[ctor].fields, fields, &mut out[at..])
         }
     }
@@ -525,7 +525,7 @@ fn put_packed(t: &FieldType, v: &Value, out: &mut Vec<u8>) -> Result<(), Unencod
         FieldType::Sum(cs) => {
             let (ctor, fields) = sum_parts(t, cs, v)?;
             if cs.len() > 1 {
-                put_uvarint(u64::from(cs[ctor].id.0), out);
+                put_uvarint(u64::from(cs[ctor].id.get()), out);
             }
             put_payload(&cs[ctor].fields, fields, out)
         }
@@ -748,7 +748,7 @@ impl Layout {
                         unreachable!()
                     };
                     let (ctor, fields) = sum_parts(t, cs, v)?;
-                    put_tag(tag_width(cs), cs[ctor].id.0, &mut fixed[at..]);
+                    put_tag(tag_width(cs), cs[ctor].id.get(), &mut fixed[at..]);
                     put_payload(&cs[ctor].fields, fields, &mut vars[var])?;
                 }
                 Place::Var { var } => match t {

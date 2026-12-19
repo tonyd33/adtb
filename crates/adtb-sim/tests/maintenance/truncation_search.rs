@@ -150,8 +150,8 @@ fn write(
         End::Commit | End::Drop => drop(tx),
     }
     let after = db.testing().next_xid();
-    let aborted: Vec<Xid> = (before.0..after.0)
-        .map(Xid)
+    let aborted: Vec<Xid> = (before.get()..after.get())
+        .map(Xid::from_raw)
         .filter(|&x| db.testing().status(x) == Ok(Status::Aborted))
         .collect();
     match aborted[..] {

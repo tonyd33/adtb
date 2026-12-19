@@ -41,8 +41,13 @@ impl Db {
             Heap::create_with_fanout(&pager, (11, 12), fixed, 3).unwrap(),
         ];
         let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)]);
-        let index =
-            Index::create(&pager, 20, schema, BTreeSet::from([CtorId(0), CtorId(1)])).unwrap();
+        let index = Index::create(
+            &pager,
+            20,
+            schema,
+            BTreeSet::from([CtorId::from_raw(0), CtorId::from_raw(1)]),
+        )
+        .unwrap();
         let tree = BTree::create(&pager, 30).unwrap();
         let db = Db {
             pager,
@@ -64,7 +69,7 @@ impl Db {
             let tid = db.heaps[h].insert(&db.pager, x, &row).unwrap();
             let entry = Entry {
                 key: vec![Value::I64(key)],
-                ctor: CtorId(h as u32),
+                ctor: CtorId::from_raw(h as u32),
                 tid,
             };
             assert!(db.index.insert(&db.pager, &entry).unwrap());
@@ -84,7 +89,10 @@ impl Db {
         let inventory = Inventory {
             transactions: Some(&self.txns),
             sums: vec![Sum {
-                heaps: vec![(CtorId(0), &self.heaps[0]), (CtorId(1), &self.heaps[1])],
+                heaps: vec![
+                    (CtorId::from_raw(0), &self.heaps[0]),
+                    (CtorId::from_raw(1), &self.heaps[1]),
+                ],
                 indexes: vec![&self.index],
             }],
             trees: vec![self.tree],
@@ -181,7 +189,7 @@ fn orphan_a_successor(db: &Db) -> (crate::mvcc::Begun, Tid) {
         })
     };
     let done = db.heaps[0]
-        .prune(&db.pager, Pid(u.tid.page()), gone, &[u.tid.slot()], false)
+        .prune(&db.pager, Pid::of(u.tid), gone, &[u.tid.slot()], false)
         .unwrap();
     assert!(done.freed >= 1);
     (begun, at)
@@ -195,7 +203,7 @@ fn a_version_superseded_by_a_running_transaction_names_a_version_it_wrote() {
         let found = problems(&report);
         assert_eq!(1, found.len(), "{report:#?}");
         assert!(matches!(&found[0], (pid, Problem::Structure(_, s))
-            if *pid == Pid(at.page()) && s.contains("names no version of it")));
+            if *pid == Pid::of(at) && s.contains("names no version of it")));
     });
 }
 
@@ -223,7 +231,7 @@ fn a_head_counting_too_many_versions_is_overcounted() {
         let report = db.verify();
         assert_eq!(
             vec![(
-                Pid(p.first.page()),
+                Pid::of(p.first),
                 Problem::Overcounted {
                     slot: p.first.slot(),
                     count: 3,

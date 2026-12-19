@@ -76,10 +76,14 @@ impl std::fmt::Display for Error {
 impl std::fmt::Display for Rot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Rot::Malformed(pid) => write!(f, "page {} is not a node of its tree", pid.0),
-            Rot::Entry(pid, e) => write!(f, "an entry on page {} does not decode: {e}", pid.0),
+            Rot::Malformed(pid) => write!(f, "page {} is not a node of its tree", pid.get()),
+            Rot::Entry(pid, e) => write!(f, "an entry on page {} does not decode: {e}", pid.get()),
             Rot::NotEmpty(pid) => {
-                write!(f, "the root page {} of a tree to fill is not empty", pid.0)
+                write!(
+                    f,
+                    "the root page {} of a tree to fill is not empty",
+                    pid.get()
+                )
             }
         }
     }

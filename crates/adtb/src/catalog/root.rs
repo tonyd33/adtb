@@ -7,11 +7,11 @@ pub(super) const FORMAT: u16 = FILE_FORMAT;
 
 /// The stored `changing` of a root page whose catalog is naming its page of generated counters;
 /// no transaction has this id.
-const NAMING_SEQUENCES: u64 = Xid::SENTINELS[1].0;
+const NAMING_SEQUENCES: u64 = Xid::SENTINELS[1].get();
 
 /// The stored `changing` of a root page whose catalog has rebuilds of indexes under way; no
 /// transaction has this id.
-const REINDEXING: u64 = Xid::SENTINELS[0].0;
+const REINDEXING: u64 = Xid::SENTINELS[0].get();
 
 /// What a catalog is in the middle of changing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Changing {
     fn encoded(self) -> u64 {
         match self {
             Changing::None => 0,
-            Changing::Schema(x) => x.0,
+            Changing::Schema(x) => x.get(),
             Changing::NamingSequences => NAMING_SEQUENCES,
             Changing::Reindexing => REINDEXING,
         }
@@ -47,7 +47,7 @@ impl Changing {
             0 => Changing::None,
             NAMING_SEQUENCES => Changing::NamingSequences,
             REINDEXING => Changing::Reindexing,
-            x => Changing::Schema(Xid(x)),
+            x => Changing::Schema(Xid::from_raw(x)),
         }
     }
 }
@@ -59,12 +59,12 @@ pub(super) struct Root {
     /// The large-value store of the roots heap, by heap id and root.
     pub large: (u32, Pid),
     /// The heap whose rows name the root of every other heap and index, by heap id and root.
-    /// `Pid(0)` until the catalog's create commits.
+    /// `Pid::NONE` until the catalog's create commits.
     pub roots: (u32, Pid),
     /// No heap has this id or a higher one.
     pub next_heap: u32,
     changing: Changing,
-    /// The write path's page of generated counters, `Pid(0)` until it has one.
+    /// The write path's page of generated counters, `Pid::NONE` until it has one.
     pub sequences: Pid,
     /// The record of the retention window, by the owner of its pages and its root.
     pub record: (u32, Pid),
@@ -89,17 +89,21 @@ fn u64_at(page: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(page[at..at + 8].try_into().unwrap())
 }
 
+fn pid_at(page: &[u8], at: usize) -> Pid {
+    Pid::from_le_bytes(page[at..at + 8].try_into().unwrap())
+}
+
 impl Root {
     /// Returns the root page of a catalog whose create has not committed.
     pub(super) fn created(commit_log: Pid, next_heap: u32) -> Root {
         Root {
             commit_log,
-            large: (0, Pid(0)),
-            roots: (0, Pid(0)),
+            large: (0, Pid::NONE),
+            roots: (0, Pid::NONE),
             next_heap,
             changing: Changing::None,
-            sequences: Pid(0),
-            record: (0, Pid(0)),
+            sequences: Pid::NONE,
+            record: (0, Pid::NONE),
         }
     }
 
@@ -108,27 +112,27 @@ impl Root {
     }
 
     pub(super) fn write(&self, page: &mut [u8]) {
-        page[COMMIT_LOG..LARGE_ID].copy_from_slice(&self.commit_log.0.to_le_bytes());
+        page[COMMIT_LOG..LARGE_ID].copy_from_slice(&self.commit_log.get().to_le_bytes());
         page[LARGE_ID..ROOTS_ID].copy_from_slice(&self.large.0.to_le_bytes());
         page[ROOTS_ID..LARGE_ROOT].copy_from_slice(&self.roots.0.to_le_bytes());
-        page[LARGE_ROOT..ROOTS_ROOT].copy_from_slice(&self.large.1.0.to_le_bytes());
-        page[ROOTS_ROOT..NEXT_HEAP].copy_from_slice(&self.roots.1.0.to_le_bytes());
+        page[LARGE_ROOT..ROOTS_ROOT].copy_from_slice(&self.large.1.get().to_le_bytes());
+        page[ROOTS_ROOT..NEXT_HEAP].copy_from_slice(&self.roots.1.get().to_le_bytes());
         page[NEXT_HEAP..NEXT_HEAP + 4].copy_from_slice(&self.next_heap.to_le_bytes());
         page[CHANGING..SEQUENCES].copy_from_slice(&self.changing.encoded().to_le_bytes());
-        page[SEQUENCES..RECORD_OWNER].copy_from_slice(&self.sequences.0.to_le_bytes());
+        page[SEQUENCES..RECORD_OWNER].copy_from_slice(&self.sequences.get().to_le_bytes());
         page[RECORD_OWNER..RECORD_ROOT].copy_from_slice(&self.record.0.to_le_bytes());
-        page[RECORD_ROOT..RECORD_ROOT + 8].copy_from_slice(&self.record.1.0.to_le_bytes());
+        page[RECORD_ROOT..RECORD_ROOT + 8].copy_from_slice(&self.record.1.get().to_le_bytes());
     }
 
     pub(super) fn read(page: &[u8]) -> Root {
         Root {
-            commit_log: Pid(u64_at(page, COMMIT_LOG)),
-            large: (u32_at(page, LARGE_ID), Pid(u64_at(page, LARGE_ROOT))),
-            roots: (u32_at(page, ROOTS_ID), Pid(u64_at(page, ROOTS_ROOT))),
+            commit_log: pid_at(page, COMMIT_LOG),
+            large: (u32_at(page, LARGE_ID), pid_at(page, LARGE_ROOT)),
+            roots: (u32_at(page, ROOTS_ID), pid_at(page, ROOTS_ROOT)),
             next_heap: u32_at(page, NEXT_HEAP),
             changing: Changing::decoded(u64_at(page, CHANGING)),
-            sequences: Pid(u64_at(page, SEQUENCES)),
-            record: (u32_at(page, RECORD_OWNER), Pid(u64_at(page, RECORD_ROOT))),
+            sequences: pid_at(page, SEQUENCES),
+            record: (u32_at(page, RECORD_OWNER), pid_at(page, RECORD_ROOT)),
         }
     }
 }
@@ -272,18 +276,18 @@ mod tests {
     fn the_root_page_round_trips() {
         for (changing, stored) in [
             (Changing::None, 0),
-            (Changing::Schema(Xid(1025)), 1025),
+            (Changing::Schema(Xid::from_raw(1025)), 1025),
             (Changing::NamingSequences, u64::MAX),
             (Changing::Reindexing, u64::MAX - 1),
         ] {
             let root = Root {
-                commit_log: Pid(7),
-                large: (1, Pid(3)),
-                roots: (2, Pid(9)),
+                commit_log: Pid::from_raw(7),
+                large: (1, Pid::from_raw(3)),
+                roots: (2, Pid::from_raw(9)),
                 next_heap: 70,
                 changing,
-                sequences: Pid(77),
-                record: (72, Pid(79)),
+                sequences: Pid::from_raw(77),
+                record: (72, Pid::from_raw(79)),
             };
             let mut page = vec![0; 4096];
             root.write(&mut page);
@@ -322,7 +326,7 @@ mod tests {
                 .allocate(FORMAT, PageKind::Catalog, 0)
                 .expect("a root page");
             pager
-                .update(&[root], |p| Root::created(Pid(0), 0).write(p[0]))
+                .update(&[root], |p| Root::created(Pid::from_raw(0), 0).write(p[0]))
                 .expect("the root page");
             body(&pager, root);
         });
@@ -334,8 +338,8 @@ mod tests {
 
     #[test]
     fn a_change_begun_over_another_in_progress_is_refused_with_it() {
-        let kept = every_kind(Xid(1025));
-        let begun = every_kind(Xid(1026));
+        let kept = every_kind(Xid::from_raw(1025));
+        let begun = every_kind(Xid::from_raw(1026));
         let mut got = Vec::new();
         with_root(36, |pager, root| {
             for k in kept {
@@ -360,9 +364,9 @@ mod tests {
 
     #[test]
     fn an_end_over_another_change_in_progress_is_refused_with_it() {
-        let begun = every_kind(Xid(1025));
+        let begun = every_kind(Xid::from_raw(1025));
         let mut found = vec![Changing::None];
-        found.extend(every_kind(Xid(1026)));
+        found.extend(every_kind(Xid::from_raw(1026)));
         let mut got = Vec::new();
         with_root(37, |pager, root| {
             for b in begun {
@@ -371,7 +375,7 @@ mod tests {
                     end_found(pager, root).expect("the change is cleared");
                     let other = (f != Changing::None)
                         .then(|| begin(pager, root, f).expect("the other change begins"));
-                    let ended = end(pager, held, |r| r.sequences = Pid(9)).map(drop);
+                    let ended = end(pager, held, |r| r.sequences = Pid::from_raw(9)).map(drop);
                     let after = Root::read(&pager.read(root).expect("the root page"));
                     got.push((b, f, ended, after.changing, after.sequences));
                     if let Some(other) = other {
@@ -383,7 +387,7 @@ mod tests {
         let mut want = Vec::new();
         for b in begun {
             for &f in found.iter().filter(|&&f| f != b) {
-                want.push((b, f, Err(Unended::Moved(f)), f, Pid(0)));
+                want.push((b, f, Err(Unended::Moved(f)), f, Pid::from_raw(0)));
             }
         }
         assert_eq!(want, got);

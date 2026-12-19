@@ -209,12 +209,12 @@ fn samples() -> Vec<RootsRow> {
             rel: Stored::<CatRelId>::new(11).id(),
             ctor: Stored::<CatCtorId>::new(12).id(),
             heap: u32::MAX,
-            at: Pid(13),
-            large: (u32::MAX - 1, Pid(31)),
+            at: Pid::from_raw(13),
+            large: (u32::MAX - 1, Pid::from_raw(31)),
         },
         RootsRow::IndexRoot {
             index: Stored::new(1 << 40).id(),
-            at: Pid(14),
+            at: Pid::from_raw(14),
         },
         RootsRow::OrderKey {
             ctor: 15,
@@ -228,13 +228,13 @@ fn samples() -> Vec<RootsRow> {
             rel: Stored::<CatRelId>::new(17).id(),
             ctor: Stored::<CatCtorId>::new(18).id(),
             heap: 19,
-            at: Pid(20),
-            large: (32, Pid(33)),
+            at: Pid::from_raw(20),
+            large: (32, Pid::from_raw(33)),
         },
         RootsRow::HistoryIndex {
             rel: Stored::<CatRelId>::new(21).id(),
             owner: 22,
-            at: Pid(23),
+            at: Pid::from_raw(23),
         },
         held(Kind::Constraint(Stored::<CatConstraintId>::new(24).id())),
         held(Kind::Check(Stored::<CatConstraintId>::new(25).id())),
@@ -320,8 +320,8 @@ fn born_after(seed: u64) -> (BTreeSet<u64>, Option<Error>) {
             rel: Stored::<CatRelId>::new(1 << 20).id(),
             ctor: Stored::<CatCtorId>::new(1 << 20).id(),
             heap: 4242,
-            at: Pid(7),
-            large: (4243, Pid(8)),
+            at: Pid::from_raw(7),
+            large: (4243, Pid::from_raw(8)),
         };
         insert_row(
             &pager,

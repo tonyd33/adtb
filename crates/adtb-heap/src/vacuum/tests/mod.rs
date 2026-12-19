@@ -66,14 +66,18 @@ fn schemas() -> [KeySchema; 2] {
 
 fn index_ctors() -> [BTreeSet<CtorId>; 2] {
     [
-        BTreeSet::from([CtorId(0), CtorId(1), CtorId(2)]),
-        BTreeSet::from([CtorId(0), CtorId(1)]),
+        BTreeSet::from([
+            CtorId::from_raw(0),
+            CtorId::from_raw(1),
+            CtorId::from_raw(2),
+        ]),
+        BTreeSet::from([CtorId::from_raw(0), CtorId::from_raw(1)]),
     ]
 }
 
 /// Returns the index entries of the version at `tid` of heap `heap` holding `row`.
 fn entries(heap: usize, row: &[Value], tid: Tid) -> Vec<(usize, Entry)> {
-    let ctor = CtorId(heap as u32);
+    let ctor = CtorId::from_raw(heap as u32);
     let mut out = vec![(
         0,
         Entry {
@@ -159,7 +163,7 @@ impl Db {
             heaps: heaps
                 .iter()
                 .enumerate()
-                .map(|(i, h)| (CtorId(i as u32), h))
+                .map(|(i, h)| (CtorId::from_raw(i as u32), h))
                 .collect(),
             indexes: indexes.iter().collect(),
         };
@@ -175,7 +179,7 @@ impl Db {
     /// aside.
     fn verify(&mut self) -> Vec<String> {
         let sum = verify::Sum {
-            heaps: (0..).map(CtorId).zip(&self.heaps).collect(),
+            heaps: (0..).map(CtorId::from_raw).zip(&self.heaps).collect(),
             indexes: self.indexes.iter().collect(),
         };
         let inventory = Inventory {
@@ -240,7 +244,7 @@ impl Db {
             .expect("index scan");
         let mut out = Visible::default();
         for e in all {
-            let h = e.ctor.0 as usize;
+            let h = e.ctor.get() as usize;
             if !heaps.contains(&h) {
                 continue;
             }
@@ -299,7 +303,7 @@ impl Db {
                 .scan(&self.pager, |v| versions.push(v))
                 .expect("scan");
             for v in versions {
-                let pid = Pid(v.tid.page());
+                let pid = Pid::of(v.tid);
                 if !self.heaps[h].all_visible(&self.pager, pid).unwrap() {
                     continue;
                 }
@@ -410,11 +414,11 @@ fn generate(
 }
 
 fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: Xid) {
-    let x = xid.0;
+    let x = xid.get();
     match op {
         Op::Insert { key, heap, row } => {
             let tid = db.heaps[*heap]
-                .insert(&db.pager, Xid(x), row)
+                .insert(&db.pager, Xid::from_raw(x), row)
                 .expect("insert");
             db.index(*heap, row, tid);
             live.insert(*key, (*heap, tid, row.clone()));
@@ -422,7 +426,7 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: Xid) {
         Op::Update { key, row } => {
             let (heap, tid, _) = live[key].clone();
             let u = db.heaps[heap]
-                .update(&db.pager, tid, Xid(x), row, indexed(heap))
+                .update(&db.pager, tid, Xid::from_raw(x), row, indexed(heap))
                 .expect("update");
             if !u.heap_only {
                 db.index(heap, row, u.tid);
@@ -432,7 +436,7 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: Xid) {
         Op::Delete { key } => {
             let (heap, tid, _) = live.remove(key).unwrap();
             db.heaps[heap]
-                .delete(&db.pager, tid, Xid(x))
+                .delete(&db.pager, tid, Xid::from_raw(x))
                 .kept(&crate::heap::Tested)
                 .expect("delete")
                 .unchecked(&crate::heap::Tested);
@@ -441,7 +445,7 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: Xid) {
             let (heap, tid, _) = live[key].clone();
             let (from, into) = pair(&mut db.heaps, heap, *to);
             let t = from
-                .retag(&db.pager, tid, Xid(x), into, row)
+                .retag(&db.pager, tid, Xid::from_raw(x), into, row)
                 .expect("retag");
             db.index(*to, row, t);
             live.insert(*key, (*to, t, row.clone()));
@@ -520,7 +524,7 @@ impl Client {
     fn finish(&mut self, db: &mut Db, run: Running, commit: bool) {
         if commit {
             if let Some(ledger) = &self.ledger {
-                ledger.submit(run.xid.0);
+                ledger.submit(run.xid.get());
             }
             if let Some(world) = &self.world {
                 let mut w = world.lock().unwrap();
@@ -694,15 +698,16 @@ fn vacuum_keeps_what_live_snapshots_see_and_cleans_the_rest() {
             let mut writers = Vec::new();
             for heap in &db.heaps {
                 heap.scan(&db.pager, |v| {
-                    writers.push(v.header.writers.inserter().0);
-                    writers.extend(v.header.writers.deleter().map(|x| x.0));
+                    writers.push(v.header.writers.inserter().get());
+                    writers.extend(v.header.writers.deleter().map(Xid::get));
                 })
                 .unwrap();
             }
             for x in writers.into_iter().filter(|&x| x != 0) {
-                let aborted = db.txns.recorded(&db.pager, Xid(x)).unwrap() == Status::Aborted;
+                let aborted =
+                    db.txns.recorded(&db.pager, Xid::from_raw(x)).unwrap() == Status::Aborted;
                 assert!(
-                    !aborted || Xid(x) >= last.clean_below,
+                    !aborted || Xid::from_raw(x) >= last.clean_below,
                     "a version names aborted {x}"
                 );
             }
@@ -782,7 +787,7 @@ fn a_version_copy_clears_the_all_visible_flag_of_the_page_it_lands_on() {
                 .expect("the version is copied");
             let after = all_visible_marks(&db);
             assert_eq!(Vec::<String>::new(), db.verify(), "seed {seed}");
-            ((OTHER, Pid(copy.page())), before, after)
+            ((OTHER, Pid::of(copy)), before, after)
         });
         assert_eq!(Some(&(true, true)), before.get(&landed), "seed {seed}");
         assert_eq!(Some(&(false, false)), after.get(&landed), "seed {seed}");
@@ -878,7 +883,7 @@ fn a_walk_from_an_entry_read_before_vacuum_ends_on_a_page_the_large_store_took()
         db.heaps[EMAIL].insert(&db.pager, x, &large).unwrap();
         db.txns.commit(&db.pager, begun).unwrap().done();
         let store = db.heaps[EMAIL].large().pages(&db.pager).unwrap();
-        assert!(store.contains(&Pid(t.page())), "{t:?} is not in {store:?}");
+        assert!(store.contains(&Pid::of(t)), "{t:?} is not in {store:?}");
         assert_eq!(
             None,
             walk(&db.pager, db.ids[APPLE], &db.heaps, t, |_, _| {
@@ -956,7 +961,7 @@ fn forge_next(pager: &Pager<SimRuntime>, heap: &Heap, at: Tid, to: Tid) {
     forged.next = Some(to);
     forged.write(&mut new);
     pager
-        .update(&[Pid(at.page())], |p| {
+        .update(&[Pid::of(at)], |p| {
             let page = &mut p[0];
             let starts: Vec<usize> = (0..=page.len() - HEADER_LEN)
                 .filter(|&i| page[i..i + HEADER_LEN] == old)
@@ -1079,7 +1084,7 @@ fn workload(rt: SimRuntime, world: &Arc<Mutex<World>>, ledger: &Ledger, steps: u
             _ => {
                 db.pager.flush_log();
                 for x in unacked.drain(..) {
-                    ledger.acknowledge(x.0);
+                    ledger.acknowledge(x.get());
                     world.lock().unwrap().acknowledged = true;
                 }
             }
@@ -1087,7 +1092,7 @@ fn workload(rt: SimRuntime, world: &Arc<Mutex<World>>, ledger: &Ledger, steps: u
     }
     db.pager.flush_log();
     for x in unacked {
-        ledger.acknowledge(x.0);
+        ledger.acknowledge(x.get());
     }
 }
 
@@ -1130,7 +1135,7 @@ fn inspect(rt: SimRuntime, world: &Mutex<World>) -> Reopen {
         problems.extend(db.check_visibility_map(&[]));
         db.vacuum(usize::MAX);
     }
-    Reopen::new(committed.iter().map(|x| x.0).collect(), problems)
+    Reopen::new(committed.iter().map(|x| x.get()).collect(), problems)
 }
 
 /// Returns the number of crashes, and of those that fell during a vacuum. A vacuum runs under
@@ -1175,7 +1180,7 @@ fn crash_rounds(seed: u64, faults: Faults, vacuum_faults: Faults, rounds: usize)
     assert!(
         w.ops
             .keys()
-            .any(|x| out.ledger().fate(x.0) == Some(Fate::Acknowledged)),
+            .any(|x| out.ledger().fate(x.get()) == Some(Fate::Acknowledged)),
         "seed {seed} acknowledged nothing"
     );
     (out.crashed(), w.crashed_vacuuming)

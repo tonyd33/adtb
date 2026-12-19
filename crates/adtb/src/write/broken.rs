@@ -201,7 +201,9 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
             format!("transaction {txn} conflicts with a concurrent one")
         }
         Error::Closed => "the engine is closed".to_owned(),
-        Error::Blocked { on, .. } => format!("the statement waits for transaction {}", on.xid().0),
+        Error::Blocked { on, .. } => {
+            format!("the statement waits for transaction {}", on.xid().get())
+        }
     }
 }
 

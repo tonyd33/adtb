@@ -146,7 +146,7 @@ fn link_at(page: HeapPage<'_>, heap: HeapNo, at: Tid) -> Option<(Link, std::ops:
         unreachable!("a chain starts at a version")
     };
     let link = Link {
-        tid: tid(Pid(at.page()), slot),
+        tid: tid(Pid::of(at), slot),
         heap,
         header: Header::read(&page[range.clone()]),
         flags,
@@ -167,7 +167,7 @@ pub fn successor<R: Runtime>(
     let Some(next) = of.header.next else {
         return Ok(None);
     };
-    let guard = pager.read(Pid(next.page()))?;
+    let guard = pager.read(Pid::of(next))?;
     let Some((heap, Ok(Some(page)))) = holder(sum, &guard) else {
         return Ok(None);
     };
@@ -194,18 +194,18 @@ fn stretch<R: Runtime>(
     mut prior: Option<Link>,
     mut at: Tid,
 ) -> Result<Stretch, PageError> {
-    let pid = at.page();
+    let pid = Pid::of(at);
     let in_sum = |h| sum.iter().any(|s| s.borrow().id() == h);
     let (first, before) = (at, prior);
     'read: loop {
         (at, prior) = (first, before);
-        let guard = pager.read_formatted(Pid(pid))?;
+        let guard = pager.read_formatted(pid)?;
         let mut found: Vec<(Link, Vec<Value>)> = Vec::new();
         let Some((holder, page)) = holder(sum, &guard) else {
             return Ok((found, None));
         };
         let Ok(page) = page else {
-            holder.refuse_fault(pager, Pid(pid), guard)?;
+            holder.refuse_fault(pager, pid, guard)?;
             continue;
         };
         let Some(page) = page else {
@@ -225,13 +225,13 @@ fn stretch<R: Runtime>(
                     for (l, _) in &found {
                         seen.remove(&l.tid);
                     }
-                    holder.refuse_bad(pager, Pid(pid), guard, bad)?;
+                    holder.refuse_bad(pager, pid, guard, bad)?;
                     continue 'read;
                 }
             };
             found.push((link, row));
             match link.header.next {
-                Some(next) if next.page() == pid => at = next,
+                Some(next) if Pid::of(next) == pid => at = next,
                 next => return Ok((found, next)),
             }
             prior = Some(link);
@@ -282,12 +282,12 @@ impl Heap {
     /// `at` stands for, as one latched read of its page shows. Each version after the first is
     /// written by the deleter of the one before it. A page no longer of the heap has none.
     pub fn hot_run<R: Runtime>(&self, pager: &Pager<R>, at: Tid) -> Result<Vec<Link>, PageError> {
-        let pid = Pid(at.page());
+        let pid = Pid::of(at);
         self.viewed(pager, Pager::read_formatted, pid, |page| {
             let Some(page) = page else {
                 return Ok(Ok(Vec::new()));
             };
-            let members = from(page, usize::from(at.slot()), |s| link(page, pid.0, s));
+            let members = from(page, usize::from(at.slot()), |s| link(page, pid.get(), s));
             Ok(Ok(members
                 .into_iter()
                 .flatten()

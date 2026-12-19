@@ -5,7 +5,18 @@ use super::ovarint;
 use super::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CtorId(pub u32);
+pub struct CtorId(u32);
+
+impl CtorId {
+    /// Returns the stored constructor id `raw` names, whether or not a heap stores that constructor.
+    pub const fn from_raw(raw: u32) -> CtorId {
+        CtorId(raw)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 /// Returns the id heaps and keys store constructor `id` under.
 ///

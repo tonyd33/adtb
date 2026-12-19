@@ -158,7 +158,7 @@ pub struct Finding {
 impl Finding {
     /// Returns the finding as a person reads it, each structure written as `name` writes it.
     pub fn text(&self, name: impl Fn(Owner) -> String) -> String {
-        let page = self.pid.0;
+        let page = self.pid.get();
         match &self.problem {
             Problem::Damaged(damage) => format!("page {page} {damage}"),
             Problem::Leaked => format!("page {page} is allocated and nothing refers to it"),
@@ -281,9 +281,9 @@ impl<'p, R: Runtime> Walk<'p, R> {
             let what = format!(
                 "slot {} holds no chunk that page {} names",
                 t.slot(),
-                namer.0
+                namer.get()
             );
-            self.structure(Pid(t.page()), owner, what);
+            self.structure(Pid::of(t), owner, what);
         }
         true
     }
@@ -413,7 +413,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
             Err(e) => return self.damaged(e),
         };
         for (t, h, flags) in versions {
-            let pid = Pid(t.page());
+            let pid = Pid::of(t);
             let writers = [
                 ("inserter", Some(h.writers.inserter())),
                 ("deleter", h.writers.deleter()),
@@ -427,7 +427,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 self.structure(
                     pid,
                     owner,
-                    format!("slot {} names unreserved {role} {}", t.slot(), x.0),
+                    format!("slot {} names unreserved {role} {}", t.slot(), x.get()),
                 );
             }
             if unreserved || h.next.is_none() {
@@ -466,7 +466,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
                     format!(
                         "slot {} is superseded by running {} and names no version of it",
                         t.slot(),
-                        deleter.0
+                        deleter.get()
                     ),
                 );
             }
@@ -520,7 +520,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 }
                 for (t, count, refs) in found.overcounted {
                     self.found(
-                        Pid(t.page()),
+                        Pid::of(t),
                         Problem::Overcounted {
                             slot: t.slot(),
                             count,
@@ -542,9 +542,9 @@ impl<'p, R: Runtime> Walk<'p, R> {
         for (t, x) in chunks {
             if !txns.commit_log().reserves(x) {
                 self.structure(
-                    Pid(t.page()),
+                    Pid::of(t),
                     Owner::LargeStore(large.id()),
-                    format!("chunk {} names unreserved writer {}", t.slot(), x.0),
+                    format!("chunk {} names unreserved writer {}", t.slot(), x.get()),
                 );
             }
         }
@@ -607,7 +607,7 @@ pub(crate) fn entries<R: Runtime>(
 ) -> Result<Vec<(Pid, String)>, btree::Error> {
     let mut problems = Vec::new();
     for e in index.range(pager, Bound::Unbounded, Bound::Unbounded)? {
-        let pid = Pid(e.tid.page());
+        let pid = Pid::of(e.tid);
         if broken.contains(&pid) {
             continue;
         }
@@ -617,7 +617,7 @@ pub(crate) fn entries<R: Runtime>(
                 format!(
                     "entry {} names constructor {}, of no heap",
                     listed(&e.key),
-                    e.ctor.0
+                    e.ctor.get()
                 ),
             )),
             Some(h) if !h.holds(pager, e.tid)? => problems.push((

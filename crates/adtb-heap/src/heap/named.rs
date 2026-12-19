@@ -33,7 +33,7 @@ pub fn vacant<R: Runtime>(
     pager: &Pager<R>,
     (heap, tid): (&Heap, Tid),
 ) -> Result<Option<bool>, PageError> {
-    heap.viewed(pager, Pager::read_formatted, Pid(tid.page()), |page| {
+    heap.viewed(pager, Pager::read_formatted, Pid::of(tid), |page| {
         Ok(Ok(page.map_or(Some(true), |p| {
             (p.get(usize::from(tid.slot())) == Slot::Unused).then_some(false)
         })))
@@ -59,7 +59,7 @@ pub fn refuse_named<R: Runtime, E: From<PageError> + From<OrphanEntry>>(
     if let Some(hook) = BEFORE_LOOK.with(|b| b.borrow_mut().take()) {
         hook();
     }
-    let pid = Pid(tid.page());
+    let pid = Pid::of(tid);
     let gone = || vacant(pager, (heap, tid));
     let Some(foreign) = gone()? else {
         return Ok(());

@@ -87,7 +87,7 @@ pub(super) fn row_type() -> Vec<FieldType> {
     let ctors = SHAPES
         .iter()
         .map(|&(id, fields)| CtorType {
-            id: CtorId(id),
+            id: CtorId::from_raw(id),
             fields: fields.iter().map(|&s| FieldType::Scalar(s)).collect(),
         })
         .collect();
@@ -170,7 +170,7 @@ fn heap_id(v: &Value) -> Result<u32, Rot> {
 }
 
 fn pid(v: &Value) -> Result<Pid, Rot> {
-    Ok(Pid(id(v)?))
+    Ok(Pid::from_raw(id(v)?))
 }
 
 /// Returns the fields of a row naming heap `heap` of constructor `ctor` of relation `rel` and its
@@ -180,9 +180,9 @@ fn heap_fields(rel: CatRelId, ctor: CatCtorId, heap: (u32, Pid), large: (u32, Pi
         int(rel.raw()),
         int(ctor.raw()),
         int(u64::from(heap.0)),
-        int(heap.1.0),
+        int(heap.1.get()),
         int(u64::from(large.0)),
-        int(large.1.0),
+        int(large.1.get()),
     ]
 }
 
@@ -225,7 +225,9 @@ impl RootsRow {
                 at,
                 large,
             } => (HEAP_ROOT, heap_fields(*rel, *ctor, (*heap, *at), *large)),
-            RootsRow::IndexRoot { index, at } => (INDEX_ROOT, vec![int(index.raw()), int(at.0)]),
+            RootsRow::IndexRoot { index, at } => {
+                (INDEX_ROOT, vec![int(index.raw()), int(at.get())])
+            }
             RootsRow::OrderKey { ctor, key } => (
                 ORDER_KEY,
                 vec![int(*ctor), Value::Bytes(key.as_bytes().to_vec())],
@@ -242,7 +244,7 @@ impl RootsRow {
             } => (HISTORY_HEAP, heap_fields(*rel, *ctor, (*heap, *at), *large)),
             RootsRow::HistoryIndex { rel, owner, at } => (
                 HISTORY_INDEX,
-                vec![int(rel.raw()), int(u64::from(*owner)), int(at.0)],
+                vec![int(rel.raw()), int(u64::from(*owner)), int(at.get())],
             ),
             RootsRow::Held {
                 dropped,

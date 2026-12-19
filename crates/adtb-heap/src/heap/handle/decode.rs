@@ -242,8 +242,8 @@ impl Heap {
         let mut out = Vec::new();
         for p in pointers {
             if let Some((t, namer)) = self.large.named_unheld(pager, p)? {
-                let namer = namer.map_or(pid, |n| Pid(n.page()));
-                if namer.0 != t.page() {
+                let namer = namer.map_or(pid, Pid::of);
+                if namer.get() != t.page() {
                     out.push((t, namer));
                 }
             }

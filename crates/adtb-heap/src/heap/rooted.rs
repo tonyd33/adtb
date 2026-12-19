@@ -31,7 +31,7 @@ impl Heap {
                 return Ok(Ok(Vec::new()));
             };
             let mut roots: BTreeMap<usize, Vec<Tid>> = BTreeMap::new();
-            for (root, members) in chain::roots(page, |s| chain::link(page, pid.0, s)) {
+            for (root, members) in chain::roots(page, |s| chain::link(page, pid.get(), s)) {
                 for member in members {
                     roots.entry(member).or_default().push(tid(pid, root));
                 }
@@ -59,12 +59,12 @@ impl Heap {
         pager: &Pager<R>,
         at: Tid,
     ) -> Result<Option<Vec<Vec<Value>>>, PageError> {
-        let pid = Pid(at.page());
+        let pid = Pid::of(at);
         self.viewed(pager, Pager::read, pid, |page| {
             let Some(page) = page else {
                 return Ok(Ok(None));
             };
-            let link = |s| chain::link(page, pid.0, s);
+            let link = |s| chain::link(page, pid.get(), s);
             let Some(members) = chain::from(page, usize::from(at.slot()), link) else {
                 return Ok(Ok(None));
             };
@@ -91,7 +91,7 @@ impl Heap {
     ) -> Result<Vec<String>, PageError> {
         self.viewed(pager, Pager::read, pid, |page| {
             Ok(Ok(page.map_or_else(Vec::new, |page| {
-                chain::link_faults(page, pid.0)
+                chain::link_faults(page, pid.get())
             })))
         })
     }
@@ -107,7 +107,7 @@ impl Heap {
         next: Tid,
     ) -> Result<(), PageError> {
         let mut stage = Stage::new();
-        let copy = stage.page(pager, Rank::Heap(Pid(at.page())))?;
+        let copy = stage.page(pager, Rank::Heap(Pid::of(at)))?;
         let mut page = HeapPageMut::any(copy).expect("a planted link starts on a heap page");
         let slot = usize::from(at.slot());
         let Slot::Normal { flags, at: bytes } = page.view().get(slot) else {

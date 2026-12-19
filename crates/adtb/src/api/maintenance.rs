@@ -433,9 +433,9 @@ impl<R: Runtime> Background<R> {
                 pass = Some(self.begin(cursor));
             }
             let current = pass.as_mut().expect("a pass began above");
-            let page = cursor.next.expect("a running pass has a next page").0;
+            let page = cursor.next.expect("a running pass has a next page");
             let done = self.read_page(current, page);
-            cursor.next = (!done).then_some(Pid(page + 1));
+            cursor.next = (!done).then_some(page.next());
             if done {
                 pass = None;
                 self.save(cursor, &mut saved);
@@ -479,7 +479,7 @@ impl<R: Runtime> Background<R> {
         let log = self.verifier.db.scrub_log();
         let end = self.verifier.pager.pages_within();
         let (job, run, at) = self.verifier.scrub_row(&self.schema, self.jobs);
-        let first = cursor.next.map_or(Pid::FIRST_DATA.0, |p| p.0);
+        let first = cursor.next.unwrap_or(Pid::FIRST_DATA).get();
         job.phase("scrub", done(first, end));
         Pass {
             log,
@@ -487,20 +487,21 @@ impl<R: Runtime> Background<R> {
             job,
             stamp: (run, at),
             found: BTreeSet::new(),
-            resumed: first > Pid::FIRST_DATA.0,
+            resumed: first > Pid::FIRST_DATA.get(),
         }
     }
 
     /// Check page `page`, mark and keep what it newly finds and map the damage recorded, and, at
     /// the end of the file, map it again and end the pass. Returns whether the pass has ended.
-    fn read_page(&self, pass: &mut Pass<'_, R>, page: u64) -> bool {
+    fn read_page(&self, pass: &mut Pass<'_, R>, pid: Pid) -> bool {
         let v = &self.verifier;
+        let page = pid.get();
         if page < pass.end {
             let fail = self.control.lock(&self.rt).fail.take();
             if let Some(text) = fail {
                 panic!("{text}");
             }
-            let read = v.db.scrub_page(Pid(page), &pass.log);
+            let read = v.db.scrub_page(pid, &pass.log);
             // No finding, and the next pass reads the page again.
             let read = read.unwrap_or_else(|(Unread::Page(_) | Unread::Log(_))| Vec::new());
             let mut found: BTreeSet<Found> = read

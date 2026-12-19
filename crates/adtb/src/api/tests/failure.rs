@@ -66,7 +66,7 @@ fn damage_met_writing_a_lapsed_lease_fails_as_storage_and_marks_nothing() {
         let storage = |pid: Pid| {
             Err(Error::Fatal {
                 reason: FatalReason::Storage {
-                    detail: format!("page {} fails its checksum", pid.0),
+                    detail: format!("page {} fails its checksum", pid.get()),
                 },
             })
         };

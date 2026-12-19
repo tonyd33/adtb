@@ -129,7 +129,10 @@ fn again(
     entry.tid = Tid::new(held, slot).ok_or("no such slot")?;
     t.plant(Plant::AddEntry { index, entry })
         .map_err(|e| format!("the entry is not added: {e:?}"))?;
-    Ok((Pid(held), format!("the page entry {at} of {page} names")))
+    Ok((
+        Pid::from_raw(held),
+        format!("the page entry {at} of {page} names"),
+    ))
 }
 
 fn kind_named(name: &str) -> Option<PageKind> {
@@ -211,7 +214,7 @@ impl Names {
             let whole =
                 |n: &&(&str, Pid)| after.starts_with(n.0) && !after[n.0.len()..].starts_with(word);
             if let Some((name, pid)) = named.iter().find(whole) {
-                out.push_str(&pid.0.to_string());
+                out.push_str(&pid.get().to_string());
                 rest = &after[name.len()..];
             }
         }
@@ -284,8 +287,10 @@ impl Seen<'_> {
                 out.push_str(phrase);
             }
             match kind {
-                Kind::Page => out.push_str(&self.names.role(Pid(n))),
-                Kind::Xid => out.push_str(self.names.xids.get(&Xid(n)).ok_or_else(unnamed)?),
+                Kind::Page => out.push_str(&self.names.role(Pid::from_raw(n))),
+                Kind::Xid => {
+                    out.push_str(self.names.xids.get(&Xid::from_raw(n)).ok_or_else(unnamed)?);
+                }
                 Kind::Width => {}
                 Kind::Owner => return Err(unnamed()),
             }
@@ -402,7 +407,7 @@ pub(super) fn laid(
         }
         let tid = |page: u64, slot: u16| {
             positions
-                .get(&Pid(page))
+                .get(&Pid::from_raw(page))
                 .map_or_else(|| "elsewhere".to_owned(), |p| format!("{p}.{slot}"))
         };
         for (s, (slot, header)) in slots.iter().enumerate() {

@@ -236,7 +236,7 @@ impl Catalog {
             Err(root::Unbegun::Kept(Changing::Schema(x))) if txns.running().contains(&x) => {
                 Err(Error::Refused(vec![format!(
                     "the schema change of transaction {} is in progress",
-                    x.0
+                    x.get()
                 )]))
             }
             Err(root::Unbegun::Kept(_)) => Ok(None),

@@ -1726,7 +1726,7 @@ fn assert_rejected(reason: &str, r: Result<(), adtb::Error>, what: &str) {
 
 /// Returns the transaction ids taken so far, one of them by this call.
 fn xids_taken(db: &Database<SimRuntime>) -> u64 {
-    db.testing().take_xid().unwrap().0
+    db.testing().take_xid().unwrap().get()
 }
 
 const CHANGE_THEN_VACUUM: &str = "set setting RetentionWindow = { length: 2h }\nvacuum ts";

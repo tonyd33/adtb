@@ -102,8 +102,8 @@ fn header(data: &[u8]) -> Option<Header> {
                 block: u32_at(b, 44) as usize,
                 segment: u64_at(b, 48),
                 checkpoint: u64_at(b, 64),
-                marks: Pid(u64_at(b, 80)),
-                list: Pid(u64_at(b, 1024)),
+                marks: Pid::from_raw(u64_at(b, 80)),
+                list: Pid::from_raw(u64_at(b, 1024)),
             };
             (u64_at(b, 16), header)
         })
@@ -128,7 +128,7 @@ fn records(start: u64, data: &[u8], block: usize) -> Vec<(u64, Logged)> {
         let Some(body) = data.get(k + 5..k + 5 + len) else {
             break;
         };
-        let pid = || Pid(u64_at(body, 0));
+        let pid = || Pid::from_raw(u64_at(body, 0));
         let record = match tag {
             DAMAGED if len >= 9 => Logged::Damaged {
                 pid: pid(),
@@ -138,7 +138,7 @@ fn records(start: u64, data: &[u8], block: usize) -> Vec<(u64, Logged)> {
             IMAGE => match LogRecord::decode(&data[k..], PAGE) {
                 Ok((LogRecord::Image { pid, prev, page }, _)) => Logged::Image {
                     pid,
-                    prev: prev.0,
+                    prev: prev.get(),
                     page,
                 },
                 _ => break,
@@ -278,7 +278,7 @@ fn retained(files: &Files, h: &Header) -> Vec<(u64, Logged)> {
 /// redone, up to a change whose previous LSN is not the page's.
 fn redone(files: &Files, log: &[(u64, Logged)], pid: Pid) -> Vec<u8> {
     let mut bytes = world::page(files, pid);
-    let mut lsn = page::lsn(&bytes).0;
+    let mut lsn = page::lsn(&bytes).get();
     for (at, record) in log {
         match record {
             Logged::Image { pid: p, page, .. } if *p == pid && *at > lsn => {
@@ -321,7 +321,7 @@ fn list(bytes: &[u8]) -> Option<(BTreeSet<Pid>, bool)> {
             entries.checked_add(i * 24).filter(|a| a + 24 <= PAGE)?,
         );
         if (head >> 56) as u8 != LOG_STALE {
-            pages.insert(Pid(head & ((1 << 56) - 1)));
+            pages.insert(Pid::from_raw(head & ((1 << 56) - 1)));
         }
     }
     Some((pages, full))

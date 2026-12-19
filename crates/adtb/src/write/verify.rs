@@ -135,7 +135,7 @@ impl Found {
             }
             storage::Finding::Orphan(pid) => Found::structure(format!(
                 "page {} was written by no retained log record",
-                pid.0
+                pid.get()
             )),
             storage::Finding::Log(l) if l.problem == LogProblem::Unreadable => {
                 return Err(storage::Unread::Log(storage::LogUnread::Block(l.lsn)));
@@ -368,7 +368,7 @@ impl<R: Runtime> Database<R> {
                 Ok(faults) => out.extend(
                     faults
                         .into_iter()
-                        .map(|what| Found::structure(format!("page {}: {what}", pid.0))),
+                        .map(|what| Found::structure(format!("page {}: {what}", pid.get()))),
                 ),
                 Err(e) => out.push(Found::of_page(e).map_err(Error::Unread)?),
             }
@@ -392,7 +392,7 @@ impl<R: Runtime> Database<R> {
                 btree::Error::Page(e) => Found::of_page(e).map_err(Error::Unread)?,
                 e => Found::Order {
                     index,
-                    at: format!("root page {}: {e}", tree.root().0),
+                    at: format!("root page {}: {e}", tree.root().get()),
                 },
             });
             Ok::<(), Error>(())
@@ -401,7 +401,7 @@ impl<R: Runtime> Database<R> {
         match tree.check_live(&self.pager) {
             Ok(found) => out.extend(found.into_iter().map(|(pid, what)| Found::Order {
                 index,
-                at: format!("page {}: {what}", pid.0),
+                at: format!("page {}: {what}", pid.get()),
             })),
             Err(e) => tree_fault(e, out)?,
         }
@@ -424,7 +424,7 @@ impl<R: Runtime> Database<R> {
             let Some(&c) = stored.ctors.get(&e.ctor) else {
                 out.push(Found::Orphan {
                     index,
-                    ctor: u64::from(e.ctor.0),
+                    ctor: u64::from(e.ctor.get()),
                     at: format!("{at}: a constructor outside the index"),
                 });
                 continue;
@@ -502,7 +502,7 @@ impl<R: Runtime> Database<R> {
                     .filter(|e| !ctors.contains_key(&e.ctor))
                     .map(|e| Found::Orphan {
                         index,
-                        ctor: u64::from(e.ctor.0),
+                        ctor: u64::from(e.ctor.get()),
                         at: format!(
                             "page {} slot {}: a constructor outside the history key index",
                             e.tid.page(),
@@ -513,7 +513,7 @@ impl<R: Runtime> Database<R> {
             Err(btree::Error::Page(e)) => out.push(Found::of_page(e).map_err(Error::Unread)?),
             Err(e) => out.push(Found::Order {
                 index,
-                at: format!("history root page {}: {e}", past.tree().root().0),
+                at: format!("history root page {}: {e}", past.tree().root().get()),
             }),
         }
         Ok(())
@@ -862,7 +862,7 @@ mod tests {
     fn found(problem: Problem) -> Option<Found> {
         Found::of_problem(
             &Finding {
-                pid: Pid(9),
+                pid: Pid::from_raw(9),
                 problem,
             },
             |o| o.to_string(),

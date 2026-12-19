@@ -769,7 +769,7 @@ fn a_restore_that_fails_its_check_never_shows_a_file() {
             Match::kind(OpKind::Open).prefixed("copy.adt-log"),
         ));
         let manifest = backed_up_manifest(&rt);
-        let start = manifest.start.lsn.0;
+        let start = manifest.start.lsn.get();
         let first = start - start % u64::from(manifest.header.log_block);
         let detail = format!("`log block at {first}`: the device refused the operation");
         adtb_testkit::refused_as(

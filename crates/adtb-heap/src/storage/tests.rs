@@ -70,10 +70,10 @@ fn put(pager: &Pager<SimRuntime>, pid: Pid, value: u64) {
 /// Write the pages of `pages` in turn until the log has grown by `bytes`. Returns the last value
 /// written to each.
 fn fill(pager: &Pager<SimRuntime>, pages: &[Pid], bytes: u64) -> BTreeMap<Pid, u64> {
-    let start = Probe::of(pager).appended().0;
+    let start = Probe::of(pager).appended().get();
     let mut written = BTreeMap::new();
     for n in 0.. {
-        if Probe::of(pager).appended().0 >= start + bytes {
+        if Probe::of(pager).appended().get() >= start + bytes {
             break;
         }
         let pid = pages[n % pages.len()];
@@ -121,10 +121,10 @@ fn a_recycle_keeps_the_log_from_the_checkpoint_the_last_session_closed_with() {
     let mut want = Vec::new();
     for session_no in 0..8 {
         let (start, end) = session(&mut sim, |pager, _| {
-            let start = Probe::of(pager).appended().0;
+            let start = Probe::of(pager).appended().get();
             pager.recycle_log();
             fill(pager, &pages, 3 * SEGMENT);
-            (start, Probe::of(pager).appended().0)
+            (start, Probe::of(pager).appended().get())
         });
         let held: Vec<u64> = (start / SEGMENT..=end / SEGMENT)
             .map(|s| s * SEGMENT)
@@ -146,7 +146,7 @@ fn an_archive_holding_nothing_keeps_every_segment_and_one_bounds_the_recycle() {
     });
     assert_eq!((0, before.clone()), (kept, segments(&sim.files())));
     let removed = session(&mut sim, |pager, _| {
-        pager.set_archive(Arc::new(|| Some(Lsn(SEGMENT))));
+        pager.set_archive(Arc::new(|| Some(Lsn::from_raw(SEGMENT))));
         pager.recycle_log()
     });
     let kept: Vec<u64> = segments(&sim.files())
@@ -168,7 +168,7 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
         let mut held = Vec::new();
         let mut visit = |pid: Pid, _: &mut [u8]| {
             let at = match pid {
-                Pid(0) => "first page",
+                Pid::NONE => "first page",
                 p if p == pages[0] => "data page",
                 _ => return true,
             };
@@ -194,7 +194,10 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
     assert_eq!(vec![0, 0], removed("first page"));
     assert_eq!(vec![0, 0], removed("data page"));
     let (start, end) = backup.unwrap();
-    assert!(end.lsn.0 - start.lsn.0 > 4 * SEGMENT, "{start:?} {end:?}");
+    assert!(
+        end.lsn.get() - start.lsn.get() > 4 * SEGMENT,
+        "{start:?} {end:?}"
+    );
     assert!(
         after >= 2,
         "the backup's pin was not what held the log: {after}"
@@ -214,18 +217,18 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
 fn recycled_across_a_boundary(pages: &[Pid], sim: &mut Sim) -> (Files, Files) {
     session(sim, |pager, _| {
         for n in 0.. {
-            if SEGMENT - Probe::of(pager).appended().0 % SEGMENT <= 1024 {
+            if SEGMENT - Probe::of(pager).appended().get() % SEGMENT <= 1024 {
                 break;
             }
             put(pager, pages[1 + n % 8], n as u64 + 1);
         }
-        let at = Probe::of(pager).appended().0;
+        let at = Probe::of(pager).appended().get();
         pager
             .update(&[pages[1]], |p| p[0][HEADER_LEN..].fill(9))
             .unwrap();
         pager.update(&[pages[0]], |p| p[0][HEADER_LEN] = 8).unwrap();
         pager.flush_log();
-        let end = Probe::of(pager).appended().0 - 1;
+        let end = Probe::of(pager).appended().get() - 1;
         assert_ne!(at / SEGMENT, end / SEGMENT, "the batch spans a boundary");
     });
     let written = sim.files();
@@ -558,7 +561,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
 
     let (mut sim, _) = created(8);
     let before = sim.files();
-    let mut list = Pid(0);
+    let mut list = Pid::from_raw(0);
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
         let pager = &pager;
@@ -632,7 +635,7 @@ fn a_lost_write_past_the_maps_entry_of_its_page_is_refused_on_its_first_read() {
     assert!(session(&mut sim, |pager, _| pager.recycle_log()) >= 1);
     let before = sim.files();
     let first = segments(&before)[0];
-    assert!(lsn_of(&before, pid).0 < first, "{first}");
+    assert!(lsn_of(&before, pid).get() < first, "{first}");
     session(&mut sim, |pager, _| put(pager, pid, 2));
     let after = sim.files();
     let lost = reverted(after.clone(), &before, pid);
@@ -703,7 +706,7 @@ fn refused_then_freed(pid: Pid, pages: &[Pid], sim: &mut Sim) -> ([Lsn; 4], adtb
         [first, lost, ck, freed]
     });
     let kept = segments(&sim.files())[0];
-    assert!(lsns[1].0 < kept, "{lsns:?} {kept}");
+    assert!(lsns[1].get() < kept, "{lsns:?} {kept}");
     (lsns, sim.recording())
 }
 

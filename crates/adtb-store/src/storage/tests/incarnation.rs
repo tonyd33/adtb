@@ -372,7 +372,8 @@ fn lost_aborts() -> (Files, Pid, Pid, u64) {
         let pager = Pager::create(rt, &options).unwrap();
         let mut clog = CommitLog::create(&pager).unwrap();
         let per = clog.ids_per_page();
-        clog.reserve(&pager, Xid(per), Xid::FIRST).unwrap();
+        clog.reserve(&pager, Xid::from_raw(per), Xid::FIRST)
+            .unwrap();
         made = Some((clog.root(), clog.status_pages()[&0], per));
         pager.close();
     });
@@ -400,10 +401,11 @@ fn a_status_page_settled_freed_and_reused_is_reported_by_nothing() {
             matches!(settled, Some(Damage::Settled { .. })),
             "the open settles the status page: {settled:?}"
         );
-        txns.truncate(&pager, Xid(per)).unwrap();
+        txns.truncate(&pager, Xid::from_raw(per)).unwrap();
         drop(txns);
         let mut clog = CommitLog::open(&pager, root).unwrap();
-        clog.reserve(&pager, Xid(2 * per), Xid(per)).unwrap();
+        clog.reserve(&pager, Xid::from_raw(2 * per), Xid::from_raw(per))
+            .unwrap();
         assert_eq!(
             status,
             clog.status_pages()[&1],

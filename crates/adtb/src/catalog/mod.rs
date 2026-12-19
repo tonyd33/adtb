@@ -609,7 +609,7 @@ impl Catalog {
         pager: &Pager<R>,
     ) -> Result<(Catalog, Transactions<R>), Error> {
         assert_eq!(
-            Pid(0),
+            Pid::NONE,
             pager.catalog_root(),
             "a catalog exists in this file"
         );
@@ -648,7 +648,7 @@ impl Catalog {
             indexes: Indexes::default(),
             keys: OrderKeys::new(),
             next_heap: FIRST_HEAP + 1,
-            sequences: Pid(0),
+            sequences: Pid::NONE,
             query_memory: DEFAULT_QUERY_MEMORY,
             readers: Readers::default(),
             hosts: Arc::default(),
@@ -761,7 +761,7 @@ impl Catalog {
     ) -> Result<(Catalog, Transactions<R>), Error> {
         let pid = pager.catalog_root();
         let refused = || Error::from(Rot::MarkedNoCatalog);
-        if pid == Pid(0) {
+        if pid == Pid::NONE {
             if pager.opens_unwritten() {
                 return Err(refused());
             }
@@ -782,7 +782,7 @@ impl Catalog {
         }
         let txns = Transactions::open(rt, pager, root.commit_log)?;
         let marked = pager.opens_unwritten();
-        if root.roots.1 == Pid(0) {
+        if root.roots.1 == Pid::NONE {
             if marked {
                 return Err(refused());
             }
@@ -884,19 +884,19 @@ impl Catalog {
         let compiled = Source::default()
             .check()
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;
-        let large = LargeStore::open(0, Pid(0));
+        let large = LargeStore::open(0, Pid::NONE);
         Ok(Catalog {
             texts: ElementTexts::of(&Source::default(), compiled.schema())?,
             source: Source::default(),
             hash: VersionHash::empty(),
             compiled: committed(compiled)?,
             root: pager.catalog_root(),
-            roots: Roots::open(pager, (ROOTS, Pid(0)), large)?,
+            roots: Roots::open(pager, (ROOTS, Pid::NONE), large)?,
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
             keys: OrderKeys::default(),
             next_heap: FIRST_HEAP,
-            sequences: Pid(0),
+            sequences: Pid::NONE,
             query_memory: DEFAULT_QUERY_MEMORY,
             readers: Readers::default(),
             hosts: Arc::default(),
@@ -1094,7 +1094,7 @@ impl Catalog {
 
     /// Returns the write path's page of generated counters, once one is named.
     pub(crate) fn sequences(&self) -> Option<Pid> {
-        (self.sequences != Pid(0)).then_some(self.sequences)
+        (self.sequences != Pid::NONE).then_some(self.sequences)
     }
 
     /// Returns the heap of every constructor relation and every index, as the executor and the

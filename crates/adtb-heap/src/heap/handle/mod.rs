@@ -71,7 +71,7 @@ impl Version {
             };
             (Header::read(&page[at]) == self.header).then_some(Shape::Frame)
         };
-        unreserved(pager.refuse_if(Pid(self.tid.page()), judge))
+        unreserved(pager.refuse_if(Pid::of(self.tid), judge))
     }
 
     /// Returns the outcome of a status lookup for a writer of this version, refusing its page as
@@ -208,7 +208,7 @@ fn version_bytes(header: Header, body: &[u8]) -> Vec<u8> {
 }
 
 pub(super) fn tid(pid: Pid, slot: usize) -> Tid {
-    Tid::new(pid.0, slot as u16).expect("48-bit page id")
+    Tid::new(pid.get(), slot as u16).expect("48-bit page id")
 }
 
 impl Heap {
@@ -335,7 +335,7 @@ impl Heap {
     /// Returns the bytes of the version at `tid`, if a version of this heap is there. Refuse its
     /// page when its format byte names another row format.
     fn raw<R: Runtime>(&self, pager: &Pager<R>, tid: Tid) -> Result<Option<Vec<u8>>, PageError> {
-        let pid = Pid(tid.page());
+        let pid = Pid::of(tid);
         loop {
             let guard = pager.read(pid)?;
             let page = match self.page(&guard) {
@@ -360,7 +360,7 @@ impl Heap {
         pager: &Pager<R>,
         tid: Tid,
     ) -> Result<Option<Version>, PageError> {
-        let pid = Pid(tid.page());
+        let pid = Pid::of(tid);
         loop {
             let guard = pager.read_formatted(pid)?;
             let page = match self.page(&guard) {
@@ -593,13 +593,13 @@ impl Heap {
 
     /// Make `pid` the page the heap's next insert tries first.
     pub(super) fn hint_at(&self, pid: Pid) {
-        self.hint.store(pid.0, Ordering::Relaxed);
+        self.hint.store(pid.get(), Ordering::Relaxed);
     }
 
     /// Stop the heap's next insert trying `pid` first.
     pub(super) fn forget_hint(&self, pid: Pid) {
         self.hint
-            .compare_exchange(pid.0, 0, Ordering::Relaxed, Ordering::Relaxed)
+            .compare_exchange(pid.get(), 0, Ordering::Relaxed, Ordering::Relaxed)
             .ok();
     }
 
@@ -622,7 +622,7 @@ impl Heap {
     fn candidate<R: Runtime>(&self, pager: &Pager<R>, need: usize) -> Result<Pid, Error> {
         let hint = self.hint.load(Ordering::Relaxed);
         if hint != 0 {
-            return Ok(Pid(hint));
+            return Ok(Pid::from_raw(hint));
         }
         let need = need_category(self.arrangement.need(need), self.page_size);
         let room = self.space.room(pager, need, self.arrangement)?;
@@ -643,10 +643,10 @@ impl Heap {
     ) -> Result<(), Error> {
         let target = at.into();
         let at = target.tid;
-        let copy = stage.page(pager, Rank::Heap(Pid(at.page())))?;
+        let copy = stage.page(pager, Rank::Heap(Pid::of(at)))?;
         let slot = usize::from(at.slot());
         let Ok(page) = self.page_mut(copy) else {
-            return Err(stage.refuse(Pid(at.page()), Shape::Format).into());
+            return Err(stage.refuse(Pid::of(at), Shape::Format).into());
         };
         let held = page.and_then(|page| {
             let content = page.view().get(slot);
@@ -748,7 +748,7 @@ impl Heap {
     /// Returns whether `tid` names a slot of this heap holding a version, a dead mark or a
     /// redirect.
     pub fn holds<R: Runtime>(&self, pager: &Pager<R>, tid: Tid) -> Result<bool, PageError> {
-        self.viewed(pager, Pager::read, Pid(tid.page()), |page| {
+        self.viewed(pager, Pager::read, Pid::of(tid), |page| {
             Ok(Ok(page.is_some_and(|p| {
                 p.get(usize::from(tid.slot())) != Slot::Unused
             })))
@@ -784,7 +784,7 @@ impl Heap {
                     }
                 }
             };
-            let plan = prune::plan(page, pid.0, &fates, &|_| false);
+            let plan = prune::plan(page, pid.get(), &fates, &|_| false);
             return Ok(plan.dead.into_iter().map(|s| s as u16).collect());
         }
     }
@@ -828,7 +828,7 @@ impl Heap {
                 return Err(write.stage().refuse(pid, Shape::Frame).into());
             }
         };
-        let plan = prune::plan(page, pid.0, &fates, &|s| cleaned.contains(&(s as u16)));
+        let plan = prune::plan(page, pid.get(), &fates, &|s| cleaned.contains(&(s as u16)));
         let mut out = page.to_copy();
         prune::apply(
             &mut HeapPageMut::any(&mut out).expect("a copy of a heap page is a heap page"),
@@ -846,7 +846,7 @@ impl Heap {
         for p in &released {
             let head = write
                 .stage()
-                .read_any(pager, Rank::Store(Pid(p.first.page())))?;
+                .read_any(pager, Rank::Store(Pid::of(p.first)))?;
             if let Some(Liar::Namer { .. }) = self.large.liar(pager, &head, p.first, Some(true)) {
                 let shape = Shape::Row(Undecoded::Pointer);
                 return Err(write.stage().refuse(pid, shape).into());
@@ -915,7 +915,7 @@ impl Heap {
         let writer = header.writers.copy_writer();
         let (body, held) = self.body(pager, writer, &v.row, &[])?;
         let version = version_bytes(header, &body);
-        let o = Pid(v.tid.page());
+        let o = Pid::of(v.tid);
         loop {
             let n = self.candidate(pager, version.len())?;
             let mut write = HeapWrite::new(pager);
@@ -948,9 +948,9 @@ impl Heap {
         pager: &'p Pager<R>,
         v: &Version,
     ) -> Result<bool, PageError> {
-        let copy = stage.page(pager, Rank::Heap(Pid(v.tid.page())))?;
+        let copy = stage.page(pager, Rank::Heap(Pid::of(v.tid)))?;
         let Ok(page) = self.page_mut(copy) else {
-            return Err(stage.refuse(Pid(v.tid.page()), Shape::Format));
+            return Err(stage.refuse(Pid::of(v.tid), Shape::Format));
         };
         let Some(mut page) = page else {
             return Ok(false);
@@ -1081,7 +1081,7 @@ impl Heap {
                     _ => {}
                 }
             }
-            let links = chain::link_faults(page, pid.0);
+            let links = chain::link_faults(page, pid.get());
             problems.extend(links.into_iter().map(|what| (pid, what)));
         }
         for pid in marked {

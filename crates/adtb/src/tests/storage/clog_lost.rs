@@ -82,7 +82,9 @@ fn insert(sim: &mut Sim, name: &str) -> (Pid, Vec<Xid>) {
         let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
         let first = db.testing().next_xid();
         api::results(&db, &format!("insert users {{ name: \"{name}\" }}"));
-        let ids: Vec<Xid> = (first.0..db.testing().next_xid().0).map(Xid).collect();
+        let ids: Vec<Xid> = (first.get()..db.testing().next_xid().get())
+            .map(Xid::from_raw)
+            .collect();
         let done = statuses(&db, &ids);
         let committed = ids.into_iter().zip(done);
         let committed = committed.filter_map(|(x, s)| (s == Status::Committed).then_some(x));
@@ -157,7 +159,9 @@ fn lost_write_in(mut sim: Sim) -> (Sim, Vec<Xid>, Vec<(String, String)>) {
     });
     let settled = format!(
         "\"page {} lost its write at LSN {} and was settled from the log at LSN {}\"",
-        page.0, expected.0, found.0
+        page.get(),
+        expected.get(),
+        found.get()
     );
     let want = [("StalePage", settled.as_str())];
     let want = want.map(|(c, a)| (c.to_owned(), a.to_owned())).into();
@@ -185,7 +189,7 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
             .find(|(_, d)| matches!(d, Damage::Settled { .. }));
         let name = "x".repeat(2000);
         let (start, mut n) = (probe.appended(), 0);
-        while probe.appended().0 - start.0 <= 3 * segment {
+        while probe.appended().get() - start.get() <= 3 * segment {
             api::results(&db, &format!("insert users {{ name: \"{name}{n}\" }}"));
             n += 1;
         }
@@ -207,7 +211,7 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
         let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
         assert_eq!(vec![Status::Committed; bo.len()], statuses(&db, &bo));
         let rows = findings(api::sorted(db.verify(None).unwrap()));
-        let of_page = format!("\"page {} ", page.0);
+        let of_page = format!("\"page {} ", page.get());
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|(_, a)| a.starts_with(&of_page))
@@ -217,7 +221,8 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
         };
         let text = format!(
             "lost its write at LSN {} and was settled from the log at LSN {}",
-            expected.0, found.0
+            expected.get(),
+            found.get()
         );
         let want = ("StalePage".to_owned(), format!("{of_page}{text}\""));
         assert_eq!(vec![want], rows);
@@ -275,7 +280,7 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
         common::sync(&rt, &mut io, file).unwrap();
         for p in 0..4096 {
             t.probe()
-                .page(Pid(1 << 16 | p))
+                .page(Pid::from_raw(1 << 16 | p))
                 .expect("a page never written");
         }
         let stale = Damage::Stale { expected, found };
@@ -289,14 +294,15 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
         };
         assert_eq!(Ok(vec![finding]), t.check_page(page));
         drop(vacuum);
-        let of_page = format!("\"page {} ", page.0);
+        let of_page = format!("\"page {} ", page.get());
         let rows: Vec<_> = findings(api::sorted(db.verify(None).unwrap()))
             .into_iter()
             .filter(|(_, a)| a.starts_with(&of_page))
             .collect();
         let text = format!(
             "is stale: it holds LSN {}, not the {} the log expects",
-            found.0, expected.0
+            found.get(),
+            expected.get()
         );
         let row = ("StalePage".to_owned(), format!("{of_page}{text}\""));
         assert_eq!(vec![row], rows);
@@ -363,7 +369,7 @@ fn a_settled_status_page_is_reported_once_by_verify_and_marks_only_what_verify_m
                     let orphan = Entry {
                         key: vec![Value::I64(1000)],
                         ctor: *t.ctors(ix).unwrap().iter().next().unwrap(),
-                        tid: Tid::new(page.0, 400).unwrap(),
+                        tid: Tid::new(page.get(), 400).unwrap(),
                     };
                     t.plant(Plant::AddEntry {
                         index: ix,
@@ -372,7 +378,7 @@ fn a_settled_status_page_is_reported_once_by_verify_and_marks_only_what_verify_m
                     .unwrap();
                     let at = format!(
                         "\"page {} slot 400: holds no version of the entry's key\"",
-                        page.0
+                        page.get()
                     );
                     (
                         findings(api::sorted(db.verify(Some("app::users")).unwrap())),
@@ -421,7 +427,7 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
             .page()
             .unwrap();
         let pad = |to: u64| {
-            while t.probe().appended().0 < to {
+            while t.probe().appended().get() < to {
                 bump(&db, scratch);
                 t.flush_log();
             }
@@ -440,7 +446,7 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
         "the segment's first block is written for its own LSN"
     );
     let index = u32::from_le_bytes(first[20..24].try_into().unwrap());
-    let straddling = Lsn(segment - u64::from(index * block));
+    let straddling = Lsn::from_raw(segment - u64::from(index * block));
     let mut sim = Sim::with_files(3, Config::default(), without_segment(lost, segment));
     process::run(&mut sim, |rt| {
         let db = app_db(&rt);
@@ -510,7 +516,7 @@ fn each_lost_write_refused(
     let bytes = |f: &Files, p: Pid| DB.page(f, p).to_vec();
     let lsn = |f: &Files, p: Pid| storage::lsn(&bytes(f, p));
     let pages = (before[harness::NAME].len() / DB_PAGE) as u64;
-    let changed = (Pid::FIRST_DATA.0..pages).map(Pid);
+    let changed = (Pid::FIRST_DATA.get()..pages).map(Pid::from_raw);
     let changed = changed.filter(|&p| lsn(&before, p) != lsn(&after, p));
     let mut reached = BTreeMap::new();
     for page in changed {
@@ -523,16 +529,16 @@ fn each_lost_write_refused(
         *reached.entry(kind).or_insert(0) += 1;
         let lost = reverted(after.clone(), &before, page, DB);
         let settled = kind == "status";
-        let (expected, found) = (lsn(&after, page).0, lsn(&before, page).0);
+        let (expected, found) = (lsn(&after, page).get(), lsn(&before, page).get());
         let stale = if settled {
             format!(
                 "\"page {} lost its write at LSN {expected} and was settled from the log at LSN {found}\"",
-                page.0
+                page.get()
             )
         } else {
             format!(
                 "\"page {} is stale: it holds LSN {found}, not the {expected} the log expects\"",
-                page.0
+                page.get()
             )
         };
         let damage = Damage::Stale {
@@ -639,7 +645,7 @@ fn unprovable() -> Unprovable {
         .collect();
     let (gap, base) = segments[..segments.len() - 1]
         .iter()
-        .find(|(_, base)| *base > old.0)
+        .find(|(_, base)| *base > old.get())
         .copied()
         .expect("a segment after the status page's old write and before the last");
     let gap = gap.clone();
@@ -682,7 +688,7 @@ fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
             panic!("{found:?}");
         };
         assert!(
-            old < at && at.0 <= base,
+            old < at && at.get() <= base,
             "{at:?} between {old:?} and {base}"
         );
         assert_eq!(
@@ -761,7 +767,9 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
             Resolve::Commit => {
                 let first = t.next_xid();
                 api::results(&db, r#"insert users { name: "bo" }"#);
-                let ids: Vec<Xid> = (first.0..t.next_xid().0).map(Xid).collect();
+                let ids: Vec<Xid> = (first.get()..t.next_xid().get())
+                    .map(Xid::from_raw)
+                    .collect();
                 let done = statuses(&db, &ids).into_iter().zip(ids);
                 done.filter_map(|(s, x)| (s == Status::Committed).then_some(x))
                     .collect()
@@ -778,7 +786,7 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
             .unwrap()
             .page()
             .unwrap();
-        while t.probe().appended().0 < resolved.0 + 3 * segment {
+        while t.probe().appended().get() < resolved.get() + 3 * segment {
             bump(&db, scratch);
             t.flush_log();
         }
@@ -793,7 +801,7 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
         process::run(&mut sim, |rt| app_db(rt).close().unwrap());
         let first = segment_bases(&sim.files())[0];
         assert!(
-            first >= resolved.0,
+            first >= resolved.get(),
             "{resolve:?}, archived {archived}: the recycle removes the resolution, first segment {first}"
         );
     }

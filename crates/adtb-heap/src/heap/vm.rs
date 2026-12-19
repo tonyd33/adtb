@@ -3,7 +3,7 @@ use crate::storage::{self, PageError, PageKind, Pager, Pid, Shape};
 
 use super::Refused;
 use super::blame::{Blame, Holds};
-use super::page::{CONTENTS, Owned, PageCopy, u16_at, u64_at};
+use super::page::{CONTENTS, Owned, PageCopy, link_at, u16_at};
 use super::stage::Stage;
 use super::write::{Level, Rank};
 
@@ -74,21 +74,20 @@ pub(super) fn reach(page_size: usize, level: u32) -> u64 {
 
 /// Returns the child of a node at `level`, above the leaves, on the path to `pid`.
 pub(super) fn child_index(page_size: usize, level: u32, pid: Pid) -> usize {
-    (pid.0 / reach(page_size, level - 1) % fanout(page_size)) as usize
+    (pid.get() / reach(page_size, level - 1) % fanout(page_size)) as usize
 }
 
 /// Returns the bit of `pid` in its leaf.
 pub(super) fn bit_index(page_size: usize, pid: Pid) -> u64 {
-    pid.0 % span(page_size)
+    pid.get() % span(page_size)
 }
 
 fn child(node: &[u8], i: usize) -> Option<Pid> {
-    let pid = u64_at(node, BODY + 8 * i);
-    (pid != 0).then_some(Pid(pid))
+    link_at(node, BODY + 8 * i)
 }
 
 fn set_child(node: &mut [u8], i: usize, pid: Pid) {
-    node[BODY + 8 * i..BODY + 8 * i + 8].copy_from_slice(&pid.0.to_le_bytes());
+    node[BODY + 8 * i..BODY + 8 * i + 8].copy_from_slice(&pid.get().to_le_bytes());
 }
 
 pub(super) fn bit(leaf: &[u8], i: u64) -> bool {
@@ -272,7 +271,7 @@ impl Vm {
         let size = pager.page_size();
         'leaf: loop {
             let mut node = self.top(stage, pager)?;
-            if pid.0 >= reach(size, level(&node)) {
+            if pid.get() >= reach(size, level(&node)) {
                 return Ok(None);
             }
             let mut at = self.root;
@@ -344,7 +343,7 @@ impl Vm {
             let mut stage = Stage::new();
             let root = self.root_latched(&mut stage, pager)?;
             let l = level(root);
-            if pid.0 < reach(size, l) {
+            if pid.get() < reach(size, l) {
                 break;
             }
             let mut new = pager.reserve();
@@ -418,7 +417,7 @@ impl Vm {
             if l == 0 {
                 let set: u32 = words(&node).map(u64::count_ones).sum();
                 out.reserve(set as usize);
-                out.extend(set_bits(&node).map(|i| Pid(base + i)));
+                out.extend(set_bits(&node).map(|i| Pid::from_raw(base + i)));
                 continue;
             }
             let below = reach(size, l - 1);

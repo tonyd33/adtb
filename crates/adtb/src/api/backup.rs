@@ -159,10 +159,7 @@ fn restored<R: Runtime>(
     let archive = options.archive_dir();
     let point = match to {
         RestorePoint::Latest => Point::Latest,
-        RestorePoint::Position(p) => Point::Position(storage::Position {
-            epoch: p.epoch,
-            lsn: storage::Lsn(p.lsn),
-        }),
+        RestorePoint::Position(p) => Point::Position(p.stored()),
         RestorePoint::Instant(micros) => match u64::try_from(micros) {
             Ok(micros) => Point::Time(micros.saturating_mul(1000).saturating_add(999)),
             Err(_) => Point::Time(0),
@@ -174,7 +171,7 @@ fn restored<R: Runtime>(
             .map_err(refused)?;
     Ok(Restored {
         manifest: manifest.text(),
-        damaged: manifest.damaged.iter().map(|pid| pid.0).collect(),
+        damaged: manifest.damaged.iter().map(|pid| pid.get()).collect(),
         dormant: Vec::new(),
     })
 }
@@ -353,7 +350,7 @@ fn damage_lines(manifest: &Manifest) -> Vec<String> {
     manifest
         .damaged
         .iter()
-        .map(|pid| format!("page {} was copied damaged", pid.0))
+        .map(|pid| format!("page {} was copied damaged", pid.get()))
         .collect()
 }
 

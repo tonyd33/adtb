@@ -969,7 +969,7 @@ mod tests {
     fn a_damaged_page_met_writing_catalog_rows_is_a_storage_failure() {
         let schema = catalog::engine_schema();
         let damaged = adtb_store::storage::PageError {
-            pid: adtb_store::storage::Pid(3),
+            pid: adtb_store::storage::Pid::from_raw(3),
             damage: adtb_store::storage::Damage::Unreadable,
         };
         let client = |e: catalog::Error| {
@@ -1013,7 +1013,8 @@ mod tests {
                 (|_: &BTreeMap<_, _>| String::new(), |_| None),
             )
         };
-        let malformed = btree::Error::Rot(btree::Rot::Malformed(adtb_store::storage::Pid(3)));
+        let malformed =
+            btree::Error::Rot(btree::Rot::Malformed(adtb_store::storage::Pid::from_raw(3)));
         assert_eq!(
             storage("page 3 is not a node of its tree"),
             client(catalog::Error::Index(malformed))

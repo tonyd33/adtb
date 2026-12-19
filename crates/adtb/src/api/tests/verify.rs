@@ -47,7 +47,7 @@ fn samples() -> Vec<(Found, CatCtorId, Named)> {
         (
             Found::Checksum {
                 at: "c".into(),
-                page: Pid(9),
+                page: Pid::from_raw(9),
             },
             FINDING_CHECKSUM,
             vec![("where", text("c"))],
@@ -55,7 +55,7 @@ fn samples() -> Vec<(Found, CatCtorId, Named)> {
         (
             Found::StalePage {
                 at: "s".into(),
-                page: Pid(9),
+                page: Pid::from_raw(9),
             },
             FINDING_STALE_PAGE,
             vec![("where", text("s"))],
@@ -63,7 +63,7 @@ fn samples() -> Vec<(Found, CatCtorId, Named)> {
         (
             Found::Settled {
                 at: "t".into(),
-                page: Pid(9),
+                page: Pid::from_raw(9),
             },
             FINDING_STALE_PAGE,
             vec![("where", text("t"))],

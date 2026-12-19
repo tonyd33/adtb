@@ -52,13 +52,13 @@ impl Heap {
             target.check(self.id(), Some(Header::read(&old)))?;
             match self.decode(pager, &old)? {
                 Ok(decoded) => break decoded,
-                Err(bad) => self.refuse_bad(pager, Pid(at.page()), (), bad)?,
+                Err(bad) => self.refuse_bad(pager, Pid::of(at), (), bad)?,
             }
         };
         let keys_kept = indexed.iter().all(|&i| old_row[i] == row[i]);
         let (body, held) = self.body(pager, xid, row, &pointers)?;
         let version = version_bytes(Header::new(xid), &body);
-        let o = Pid(at.page());
+        let o = Pid::of(at);
         let mut tries = 0;
         while keys_kept && tries < 2 {
             let mut write = HeapWrite::new(pager);
@@ -183,7 +183,7 @@ impl Heap {
         target.check(self.id(), Some(Header::read(&old)))?;
         let (body, held) = to.body(pager, xid, row, &[])?;
         let version = version_bytes(Header::new(xid), &body);
-        let o = Pid(at.page());
+        let o = Pid::of(at);
         loop {
             let n = to.candidate(pager, version.len())?;
             let mut write = HeapWrite::new(pager);

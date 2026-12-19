@@ -134,7 +134,8 @@ impl<R: Runtime> Reads for AtSnapshot<R> {
 
     fn scanned(&self, heap: HeapNo, scan: ScanId, read: Option<(StopsEarly, &[Pid])>) {
         if let Some((s, id)) = &self.serial {
-            let read = read.map(|(early, r)| (early, r.iter().map(|p| p.0).collect::<Vec<_>>()));
+            let read =
+                read.map(|(early, r)| (early, r.iter().map(|p| p.get()).collect::<Vec<_>>()));
             let read = read.as_ref().map(|(early, r)| (early, r.as_slice()));
             s.lock(&self.rt).end_scan(*id, heap.0, scan, read);
         }

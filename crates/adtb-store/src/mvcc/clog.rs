@@ -42,6 +42,12 @@ fn u64_at(page: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
+fn pid_at(page: &[u8], at: usize) -> Pid {
+    let mut bytes = [0; 8];
+    bytes.copy_from_slice(&page[at..at + 8]);
+    Pid::from_le_bytes(bytes)
+}
+
 fn put_u64(page: &mut [u8], at: usize, v: u64) {
     page[at..at + 8].copy_from_slice(&v.to_le_bytes());
 }
@@ -172,13 +178,13 @@ impl Root {
             reserved: Xid(u64_at(page, ROOT_RESERVED)),
             resolved: Xid(u64_at(page, ROOT_RESOLVED)),
             bound: Xid(u64_at(page, ROOT_BOUND)),
-            first_directory: Pid(u64_at(page, ROOT_FIRST_DIRECTORY)),
+            first_directory: pid_at(page, ROOT_FIRST_DIRECTORY),
         };
         let ordered = Xid::FIRST <= root.bound
             && root.bound <= root.reserved
             && Xid::FIRST <= root.resolved
             && root.resolved <= root.reserved;
-        if ordered && root.first_directory != Pid(0) {
+        if ordered && root.first_directory != Pid::NONE {
             Ok(root)
         } else {
             Err(Shape::Frame)
@@ -190,7 +196,7 @@ impl Root {
         put_u64(page, ROOT_RESERVED, self.reserved.0);
         put_u64(page, ROOT_RESOLVED, self.resolved.0);
         put_u64(page, ROOT_BOUND, self.bound.0);
-        put_u64(page, ROOT_FIRST_DIRECTORY, self.first_directory.0);
+        put_u64(page, ROOT_FIRST_DIRECTORY, self.first_directory.get());
     }
 }
 
@@ -206,7 +212,7 @@ impl Directory {
     /// Returns directory page `pid` as `page` holds it, or [`Shape::Frame`] when its count passes
     /// its capacity.
     pub(crate) fn read(pid: Pid, page: &[u8]) -> Result<Directory, Shape> {
-        let next = u64_at(page, DIRECTORY_NEXT);
+        let next = pid_at(page, DIRECTORY_NEXT);
         let count = u64_at(page, DIRECTORY_COUNT);
         let count = match usize::try_from(count) {
             Ok(c) if c <= directory_capacity(page.len()) => c,
@@ -215,12 +221,12 @@ impl Directory {
         let entries = (0..count)
             .map(|i| {
                 let at = DIRECTORY_ENTRIES + i * ENTRY;
-                (u64_at(page, at), Pid(u64_at(page, at + 8)))
+                (u64_at(page, at), pid_at(page, at + 8))
             })
             .collect();
         Ok(Directory {
             pid,
-            next: (next != 0).then_some(Pid(next)),
+            next: (next != Pid::NONE).then_some(next),
             entries,
         })
     }
@@ -228,13 +234,13 @@ impl Directory {
     pub(crate) fn write(&self, page: &mut [u8]) {
         assert!(self.entries.len() <= directory_capacity(page.len()));
         set_role(page, DIRECTORY_PAGE);
-        put_u64(page, DIRECTORY_NEXT, self.next.map_or(0, |p| p.0));
+        put_u64(page, DIRECTORY_NEXT, self.next.unwrap_or(Pid::NONE).get());
         put_u64(page, DIRECTORY_COUNT, self.entries.len() as u64);
         page[DIRECTORY_ENTRIES..].fill(0);
         for (i, (n, pid)) in self.entries.iter().enumerate() {
             let at = DIRECTORY_ENTRIES + i * ENTRY;
             put_u64(page, at, *n);
-            put_u64(page, at + 8, pid.0);
+            put_u64(page, at + 8, pid.get());
         }
     }
 }
@@ -331,12 +337,12 @@ impl CommitLog {
     /// Returns a commit log of no pages and no ids, for a file whose own cannot be read.
     pub fn unread<R: Runtime>(pager: &Pager<R>) -> CommitLog {
         CommitLog {
-            root_pid: Pid(0),
+            root_pid: Pid::NONE,
             root: Root {
                 reserved: Xid::FIRST,
                 resolved: Xid::FIRST,
                 bound: Xid::FIRST,
-                first_directory: Pid(0),
+                first_directory: Pid::NONE,
             },
             per_page: per_page(pager.page_size()),
             directory_capacity: directory_capacity(pager.page_size()),

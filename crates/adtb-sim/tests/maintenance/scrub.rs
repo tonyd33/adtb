@@ -89,7 +89,7 @@ fn users_page<R: Runtime>(db: &Database<R>) -> Pid {
 fn last_page(rt: &SimRuntime) -> Pid {
     let mut io = rt.io();
     let (_, len) = common::open(rt, &mut io, FILE, false).expect("the file");
-    Pid(len / PAGE as u64 - 1)
+    Pid::from_raw(len / PAGE as u64 - 1)
 }
 
 /// Flip a byte of the file's copy of `page`, as the device might, with no call of the engine.
@@ -126,7 +126,7 @@ fn users_rot(rows: Vec<String>, page: Pid) {
     assert_eq!(vec![USERS_MARKED], marks, "{rest:?}");
     let [row] = &rest[..] else { panic!("{rest:?}") };
     assert!(
-        row.starts_with("Checksum {") && row.contains(&format!("page {}", page.0)),
+        row.starts_with("Checksum {") && row.contains(&format!("page {}", page.get())),
         "{row}"
     );
 }
@@ -555,7 +555,7 @@ fn a_database_marked_whole_writes_nothing_past_the_mark() {
         );
     });
     let later = sim.files();
-    let rotted = [status.0, users.expect("the page").0];
+    let rotted = [status.get(), users.expect("the page").get()];
     let marks = marks_page.expect("the page");
     for (n, (a, b)) in marked[FILE]
         .chunks(PAGE)
@@ -615,7 +615,7 @@ fn a_restart_in_the_middle_of_a_pass_resumes_at_or_before_and_finds_rot_behind_i
     let (files, _) = seeded(7, 5, &[("Some { value: 1h }", "0.0001")]);
     let (files, page, last) = grown(7, files, 5, 4000);
     assert!(
-        last.0 - page.0 >= 30,
+        last.get() - page.get() >= 30,
         "{page:?} lies well inside a file ending at {last:?}"
     );
     let crash = time_cursor_passes(7, &files, page) + Duration::from_secs(1);
@@ -656,7 +656,8 @@ fn a_restart_in_the_middle_of_a_pass_resumes_at_or_before_and_finds_rot_behind_i
         nap(&rt, Duration::from_secs(3700));
         let rows = found(&db);
         assert!(
-            rows.iter().any(|r| r.contains(&format!("page {}", page.0))),
+            rows.iter()
+                .any(|r| r.contains(&format!("page {}", page.get()))),
             "the next pass finds it: {rows:?}"
         );
     });
@@ -829,7 +830,7 @@ fn pass_time(io: &str) -> (Duration, u64) {
         let ended = rt.wall().duration_since(std::time::UNIX_EPOCH).unwrap();
         out = Some((
             ended - Duration::from_micros(started as u64),
-            last_page(&rt).0 + 1 - Pid::FIRST_DATA.0,
+            last_page(&rt).get() + 1 - Pid::FIRST_DATA.get(),
         ));
     });
     out.expect("the pass ended")
@@ -1275,7 +1276,7 @@ fn a_budget_too_small_to_compute_reads_little() {
         nap(&rt, Duration::from_secs(3 * 3600 + 600));
         let saved = db.testing().scrub().flatten();
         assert!(
-            saved.is_none_or(|p| p.0 <= Pid::FIRST_DATA.0 + 3),
+            saved.is_none_or(|p| p.get() <= Pid::FIRST_DATA.get() + 3),
             "one page each hour: {saved:?}"
         );
     });

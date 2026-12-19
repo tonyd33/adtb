@@ -93,7 +93,7 @@ impl Kept {
     /// Returns the history structures of a catalog that cannot be read: none, over no page.
     pub(super) fn unread() -> Kept {
         Kept {
-            record: BTree::open(Pid(0), 0),
+            record: BTree::open(Pid::NONE, 0),
             heaps: BTreeMap::new(),
             indexes: BTreeMap::new(),
         }
@@ -374,7 +374,7 @@ impl Catalog {
         for (x, tid, row) in rows {
             match row {
                 RootsRow::Migration { version, .. } => {
-                    migrations.insert(version, (x, (Pid(tid.page()), Slots::Versions(ROOTS))));
+                    migrations.insert(version, (x, (Pid::of(tid), Slots::Versions(ROOTS))));
                 }
                 RootsRow::HeapRoot { heap, .. } => named.push((heap, x)),
                 RootsRow::IndexRoot { .. }

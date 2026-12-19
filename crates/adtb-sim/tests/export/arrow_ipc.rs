@@ -582,7 +582,7 @@ impl Gen {
     fn ctor(&mut self, name: impl Into<String>, fields: Vec<FileField>) -> FileCtor {
         self.id += 1;
         FileCtor {
-            id: CtorId(self.id),
+            id: CtorId::from_raw(self.id),
             name: name.into(),
             fields,
         }

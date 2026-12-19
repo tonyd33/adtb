@@ -168,7 +168,7 @@ pub(crate) fn close_meeting_one_of(db: Database<SimRuntime>, pages: &[adtb_store
         closed
             == Err(windows_unwritten(&format!(
                 "page {} fails its checksum",
-                page.0
+                page.get()
             )))
     };
     assert!(

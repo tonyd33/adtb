@@ -28,7 +28,7 @@ add constraint no_apple_tags =
 const USER_INDEX: &str = "index (user) in (Google | Apple)";
 
 /// A constructor id no index of the schema maps; it sorts before every mapped one.
-const STRAY: CtorId = CtorId(1);
+const STRAY: CtorId = CtorId::from_raw(1);
 
 const PAST: &str = "from n in [identities.key(12)] select n.user";
 
@@ -340,7 +340,7 @@ fn verify_finds_an_entry_naming_an_unmapped_constructor_as_an_orphan() {
         assert_eq!(
             vec![
                 format!("indexes.key({})", planted.named),
-                format!("constructors.key({})", STRAY.0),
+                format!("constructors.key({})", STRAY.get()),
                 format!("{place:?}"),
             ],
             found,
