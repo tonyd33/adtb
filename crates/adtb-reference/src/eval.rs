@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use adtb_file::{Disk, Files, Record};
 use adtb_lang::check::Program;
-use adtb_lang::kernel::{Agg, Const, FileFormat, Kind, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{Agg, Const, FileFormat, Form, Kind, Terms, Tm, Transition, Var};
 use adtb_lang::schema::{Committed, TypeDefKind, ctor};
 use adtb_lang::textual::PrintError;
 use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty};
@@ -632,9 +632,9 @@ impl Run<'_, '_> {
         self.note(|o| o.enter(terms, root));
         let (mut t, mut env) = (t, env.clone());
         let v = loop {
-            t = match terms.kind(t) {
-                Kind::Case { scrutinee, arms } => {
-                    let v = match self.eval(h, *scrutinee, &env) {
+            t = match terms.kind(t).form() {
+                Form::Case(scrutinee, arms) => {
+                    let v = match self.eval(h, scrutinee, &env) {
                         Ok(v) => v,
                         Err(e) => break Err(e),
                     };
@@ -647,29 +647,37 @@ impl Run<'_, '_> {
                     env = env.bind(x, v);
                     body
                 }
-                Kind::If(c, a, b) => {
-                    let v = match self.eval(h, *c, &env) {
+                Form::If(c, a, b) => {
+                    let v = match self.eval(h, c, &env) {
                         Ok(v) => v,
                         Err(e) => break Err(e),
                     };
                     self.note(|o| o.chose(terms, t));
                     match bool_of(&v) {
-                        Ok(true) => *a,
-                        Ok(false) => *b,
+                        Ok(true) => a,
+                        Ok(false) => b,
                         Err(e) => break Err(e),
                     }
                 }
-                Kind::Let(x, e, b) => {
-                    let v = match self.eval(h, *e, &env) {
+                Form::Let(x, e, b) => {
+                    let v = match self.eval(h, e, &env) {
                         Ok(v) => v,
                         Err(e) => break Err(e),
                     };
-                    self.note(|o| o.bound(terms, *x));
-                    env = env.bind(*x, v);
-                    *b
+                    self.note(|o| o.bound(terms, x));
+                    env = env.bind(x, v);
+                    b
                 }
-                _ if t == root => break self.step(h, t, &env),
-                _ => {
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::LetBang(..)
+                | Form::Block(..)
+                | Form::Whole => {
+                    if t == root {
+                        break self.step(h, t, &env);
+                    }
                     self.note(|o| o.enter(terms, t));
                     let v = self.step(h, t, &env);
                     self.note(|o| o.leave(terms, t));

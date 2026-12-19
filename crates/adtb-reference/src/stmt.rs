@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_file::Record;
-use adtb_lang::kernel::{Conflict, Kind, PathStep, Prim, Terms, Tm, Var, Write};
+use adtb_lang::kernel::{Conflict, Form, Kind, PathStep, Prim, Terms, Tm, Var, Write};
 use adtb_lang::schema::Generator;
 use adtb_lang::types::{RelId, Ty};
 
@@ -289,22 +289,30 @@ impl Run<'_, '_> {
     fn block(&self, h: &Here, t: Tm, env: &Env, out: &mut Effects) -> R<Value> {
         let (mut t, mut env) = (t, env.clone());
         loop {
-            t = match self.terms(h.arena).kind(t) {
-                Kind::Block(w, k) => {
-                    self.write(h, *w, &env, out)?;
-                    *k
+            t = match self.terms(h.arena).kind(t).form() {
+                Form::Block(w, k) => {
+                    self.write(h, w, &env, out)?;
+                    k
                 }
-                Kind::LetBang(x, w, k) => {
-                    let v = self.bind_write(h, *w, &env, out)?;
-                    env = env.bind(*x, v);
-                    *k
+                Form::LetBang(x, w, k) => {
+                    let v = self.bind_write(h, w, &env, out)?;
+                    env = env.bind(x, v);
+                    k
                 }
-                Kind::Let(x, e, k) => {
-                    let v = self.eval(h, *e, &env)?;
-                    env = env.bind(*x, v);
-                    *k
+                Form::Let(x, e, k) => {
+                    let v = self.eval(h, e, &env)?;
+                    env = env.bind(x, v);
+                    k
                 }
-                _ => return self.eval(h, t, &env),
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::If(..)
+                | Form::Case(..)
+                | Form::Whole => {
+                    return self.eval(h, t, &env);
+                }
             };
         }
     }
@@ -314,26 +322,34 @@ impl Run<'_, '_> {
     pub(crate) fn write(&self, h: &Here, t: Tm, env: &Env, out: &mut Effects) -> R<()> {
         let (mut t, mut env) = (t, env.clone());
         loop {
-            t = match self.terms(h.arena).kind(t) {
-                Kind::If(c, a, b) => {
-                    if bool_of(&self.eval(h, *c, &env)?)? {
-                        *a
+            t = match self.terms(h.arena).kind(t).form() {
+                Form::If(c, a, b) => {
+                    if bool_of(&self.eval(h, c, &env)?)? {
+                        a
                     } else {
-                        *b
+                        b
                     }
                 }
-                Kind::Case { scrutinee, arms } => {
-                    let v = self.eval(h, *scrutinee, &env)?;
+                Form::Case(scrutinee, arms) => {
+                    let v = self.eval(h, scrutinee, &env)?;
                     let (x, w) = case_arm(arms, &v)?;
                     env = env.bind(x, v);
                     w
                 }
-                Kind::Let(x, e, w) => {
-                    let v = self.eval(h, *e, &env)?;
-                    env = env.bind(*x, v);
-                    *w
+                Form::Let(x, e, w) => {
+                    let v = self.eval(h, e, &env)?;
+                    env = env.bind(x, v);
+                    w
                 }
-                _ => return self.write_step(h, t, &env, out),
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::LetBang(..)
+                | Form::Block(..)
+                | Form::Whole => {
+                    return self.write_step(h, t, &env, out);
+                }
             };
         }
     }
@@ -370,7 +386,44 @@ impl Run<'_, '_> {
             Kind::Unreachable => internal(
                 "evaluation reached a position that exhaustiveness or a dominating test excludes",
             ),
-            k => internal(format!("{k:?} is not a write")),
+            k @ (Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => internal(format!("{k:?} is not a write")),
         }
     }
 
@@ -402,19 +455,18 @@ impl Run<'_, '_> {
             }
             Kind::Rejects { into, insert } => {
                 let k = terms.kind(*insert);
-                let Some(Write::Insert { rows, .. }) = k.write() else {
+                let Some(Write::Insert { rel, rows }) = k.write() else {
                     return internal(format!(
                         "`rejects into` wraps an insert or upsert, not {k:?}"
                     ));
                 };
                 let mut rejected = Vec::new();
                 let rows = self.records(h, rows, env, Some(&mut rejected))?;
-                let bound = match terms.kind(*insert) {
-                    Kind::Insert(r, _) => {
-                        out.extend(rows.iter().map(|v| Eff::Ins(*r, v.clone())));
-                        Value::Set(rows)
-                    }
-                    _ => self.upsert(h, *insert, rows, env, out)?,
+                let bound = if k.is_upsert() {
+                    self.upsert(h, *insert, rows, env, out)?
+                } else {
+                    out.extend(rows.iter().map(|v| Eff::Ins(rel, v.clone())));
+                    Value::Set(rows)
                 };
                 for j in rejected {
                     let load = self.stmt.expect("a statement").load(self.it, *into);
@@ -422,7 +474,53 @@ impl Run<'_, '_> {
                 }
                 Ok(bound)
             }
-            k => internal(format!("{k:?} binds no rows")),
+            k @ (Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => internal(format!("{k:?} binds no rows")),
         }
     }
 
@@ -464,22 +562,33 @@ impl Run<'_, '_> {
         mut rejected: Option<&mut Vec<Rejected>>,
     ) -> R<BTreeSet<Value>> {
         let terms = self.terms(h.arena);
-        let source = match terms.kind(rows) {
-            Kind::For(x, src, body) => match terms.kind(*src) {
-                Kind::Rel(r, s) => Some((*x, *r, s.clone(), *body)),
-                Kind::Prim(Prim::ReadFile { format, .. }, args) => {
+        let source = match terms.kind(rows).form() {
+            Form::For(x, src, body) => {
+                let s = terms.kind(src);
+                if let Some((r, ctors)) = s.as_rel() {
+                    Some((x, r, ctors.clone(), body))
+                } else if let Some((Prim::ReadFile { format, .. }, args)) = s.as_prim() {
                     let Value::Text(path) = self.eval(h, args[0], env)? else {
                         return internal("a file scan's path is a Text");
                     };
-                    let Ty::Set(row) = terms.ty(*src).subst(&h.targs) else {
+                    let Ty::Set(row) = terms.ty(src).subst(&h.targs) else {
                         return internal("a file scan is a set");
                     };
                     let records = self.it.file_records(*format, &path, &row)?;
-                    return self.file_records(h, (*x, *body), records, env, rejected);
+                    return self.file_records(h, (x, body), records, env, rejected);
+                } else {
+                    None
                 }
-                _ => None,
-            },
-            _ => None,
+            }
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::If(..)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => None,
         };
         let Some((x, r0, s, body)) = source else {
             assert!(

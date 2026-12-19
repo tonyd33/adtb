@@ -237,29 +237,8 @@ impl Seen<'_> {
     }
 
     /// Record that the stored rows of `at` were read whole.
-    fn read_whole(&self, at: &mut Recorded, stored: &BTreeSet<(RelId, u32)>) {
-        for &(r, c) in stored {
-            at.read_rels.insert(r);
-            let def = self.schema.relation(r).elem_def;
-            for (f, _) in self.schema.ty(def).field_refs() {
-                if f.ctor().is_none_or(|k| k == c) {
-                    at.charged.insert((r, c, f));
-                }
-            }
-        }
-    }
-}
-
-impl Observe for Seen<'_> {
-    fn enter(&self, terms: &Terms, t: Tm) {
-        let mut at = self.at.borrow_mut();
-        let mut taint = Taint::default();
-        if let Kind::Var(v) = terms.kind(t)
-            && let Some(held) = at.vars.get(&(arena(terms), *v))
-        {
-            taint.extend(held);
-        }
-        let kind = terms.kind(t);
+    /// Record in `at` the read features that `kind`, a node of `terms`, shows.
+    fn note_kind(&self, at: &mut Recorded, terms: &Terms, kind: &Kind) {
         match kind {
             Kind::Deref { .. } => at.derefs = true,
             Kind::Rel(r, Some(cs)) => {
@@ -285,8 +264,78 @@ impl Observe for Seen<'_> {
             Kind::Lam(v, _) if arena(terms) == self.query => {
                 at.lambdas.insert(*v);
             }
-            _ => {}
+            Kind::If(..)
+            | Kind::Lam(..)
+            | Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::Let(..)
+            | Kind::App(..)
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Transition(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Insert(..)
+            | Kind::Delete(..)
+            | Kind::Replace(..)
+            | Kind::Upsert { .. }
+            | Kind::Rejects { .. }
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => {}
         }
+    }
+
+    fn read_whole(&self, at: &mut Recorded, stored: &BTreeSet<(RelId, u32)>) {
+        for &(r, c) in stored {
+            at.read_rels.insert(r);
+            let def = self.schema.relation(r).elem_def;
+            for (f, _) in self.schema.ty(def).field_refs() {
+                if f.ctor().is_none_or(|k| k == c) {
+                    at.charged.insert((r, c, f));
+                }
+            }
+        }
+    }
+}
+
+impl Observe for Seen<'_> {
+    fn enter(&self, terms: &Terms, t: Tm) {
+        let mut at = self.at.borrow_mut();
+        let mut taint = Taint::default();
+        if let Kind::Var(v) = terms.kind(t)
+            && let Some(held) = at.vars.get(&(arena(terms), *v))
+        {
+            taint.extend(held);
+        }
+        let kind = terms.kind(t);
+        self.note_kind(&mut at, terms, kind);
         let binds = self
             .lets
             .borrow_mut()
@@ -298,15 +347,13 @@ impl Observe for Seen<'_> {
                     .collect()
             })
             .contains(&t);
-        let arity = match kind {
-            Kind::Call { args, .. } => Some(args.len()),
-            _ => None,
-        };
+        let call = kind.as_call();
+        let arity = call.map(|(_, args)| args.len());
         at.stack.push(Frame {
             builds: kind.built_fields().is_some(),
             binds,
-            bodied: matches!(kind, Kind::Call { func, .. } if self.bodied.contains(func)),
-            ignores: matches!(kind, Kind::Call { func, .. } if *func == self.ignored),
+            bodied: call.is_some_and(|(func, _)| self.bodied.contains(&func)),
+            ignores: call.is_some_and(|(func, _)| func == self.ignored),
             arity,
             in_body: arity == Some(0),
             taint,

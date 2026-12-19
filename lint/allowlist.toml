@@ -149,9 +149,9 @@
 "crates/adtb-lang/src/translate/forms.rs" = 5
 "crates/adtb-lang/src/translate/mod.rs" = 1
 "crates/adtb-lang/src/translate/walk.rs" = 6
-"crates/adtb-reference/src/eval.rs" = 2
-"crates/adtb-reference/src/stmt.rs" = 7
-"crates/adtb-testkit/tests/soundness/reads.rs" = 4
+"crates/adtb-reference/src/eval.rs" = 1
+"crates/adtb-reference/src/stmt.rs" = 2
+"crates/adtb-testkit/tests/soundness/reads.rs" = 1
 "crates/adtb/src/api/reads.rs" = 1
 "crates/adtb/src/delta/polarity.rs" = 1
 "crates/adtb/src/write/eval.rs" = 2
