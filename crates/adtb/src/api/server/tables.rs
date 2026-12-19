@@ -7,11 +7,10 @@ use adtb_lang::schema::Schema;
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::catalog::codec::{
-    Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, ctor_fields,
-    field, relation,
+use crate::catalog::{
+    Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, Rot, ctor_fields,
+    engine_relation, field, relation,
 };
-use crate::catalog::{Rot, engine_relation};
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};

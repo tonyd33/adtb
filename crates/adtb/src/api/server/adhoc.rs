@@ -12,8 +12,7 @@ use adtb_lang::reads;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
-use crate::catalog::codec::GrantKind;
-use crate::catalog::{engine_relation, saturated};
+use crate::catalog::{GrantKind, engine_relation, saturated};
 use crate::runtime::Runtime;
 use crate::write;
 

@@ -13,7 +13,7 @@ use adtb_lang::ids::held_id;
 use adtb_lang::signature;
 
 use crate::catalog;
-use crate::catalog::codec::GrantKind;
+use crate::catalog::GrantKind;
 use crate::runtime::Runtime;
 use crate::write::Txn;
 

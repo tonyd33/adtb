@@ -12,8 +12,7 @@ use adtb_testkit::refused_as;
 
 use crate::api::bundle::Stored;
 use crate::api::{Database, Log, OpenError, Registration, RejectReason};
-use crate::catalog::codec::{Codec, RoleRow};
-use crate::catalog::{Catalog, layout};
+use crate::catalog::{Catalog, Codec, RoleRow, layout};
 use crate::runtime::{Runtime as _, Threads as _};
 use crate::test_world::api::query as rows;
 use crate::test_world::open;
@@ -926,7 +925,7 @@ mod codecs {
     use adtb_lang::ids::engine_ctor as k;
     use adtb_lang::schema::Schema;
 
-    use crate::catalog::codec::testing::{Sample, Sampled};
+    use crate::catalog::testing::{Sample, Sampled};
     use crate::key::Value;
 
     use super::super::{AuditRow, CredentialRow, PeerRow};

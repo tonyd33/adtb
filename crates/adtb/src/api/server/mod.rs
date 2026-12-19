@@ -34,7 +34,7 @@ use adtb_lang::lex::{Tok, lex};
 use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 
-use crate::catalog::codec::GrantKind;
+use crate::catalog::GrantKind;
 use crate::runtime::Runtime;
 
 use super::{Database, Entered, Error, OWNER_ID, OWNER_ROLE, RejectReason, TxnId};

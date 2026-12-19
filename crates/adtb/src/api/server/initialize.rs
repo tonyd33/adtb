@@ -1,5 +1,4 @@
-use crate::catalog::codec::{Codec, RoleRow};
-use crate::catalog::{Catalog, Rewrite};
+use crate::catalog::{Catalog, Codec, Rewrite, RoleRow};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;

@@ -74,8 +74,20 @@ use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine
 
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
+pub(crate) use codec::{
+    Codec, Ctor, Decode, Field, Fields, GrantKind, IdField, Kind, Listed, MigrationRow,
+    NonNegative, Relation, RoleGrant, RoleRow, Row, SettingRow, Sum, ctor_fields, field, listed,
+    nullary, payload, relation, sum,
+};
+#[cfg(test)]
+pub(crate) use codec::{Coded, coded, testing};
 pub(crate) use deploy::Rewrite;
 pub(crate) use deployment::{Deployed, Deployment, Fact, Mark, Origin};
+#[cfg(test)]
+pub(crate) use described::{
+    ComputedRow, ConstraintRow, ConstructorRow, CtorStateRow, DefaultRow, FieldRow, FunctionRow,
+    IndexCtorRow, IndexRow, NamedSetRow, RelationRow, SetMemberRow, TypeRow, ValueStateRow,
+};
 pub use grants::Dormant;
 pub(crate) use hosts::ExecFailure;
 use hosts::classify;
@@ -89,6 +101,8 @@ pub(crate) use layout::OrderKeys;
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
+#[cfg(test)]
+pub(crate) use operators::{MigrationOpRow, OpClauseRow};
 #[cfg(any(test, feature = "testing"))]
 pub use oplog::chained;
 pub use oplog::version_hash;
