@@ -25,7 +25,7 @@ impl Planner<'_> {
             let Kind::Case { scrutinee, arms } = self.moved_kind(&c) else {
                 continue;
             };
-            if matches!(self.kind(scrutinee), Kind::Var(v) if v == y) {
+            if self.kind(scrutinee).as_var() == Some(y) {
                 let live: Vec<&(u32, Var, Tm)> = arms
                     .iter()
                     .filter(|(_, _, a)| self.literal(*a) != Some(false))
@@ -36,8 +36,7 @@ impl Planner<'_> {
                 let inner = self.guarded(&cs, rest, &ty);
                 let schema = self.schema;
                 let inner = self.t.substitute(schema, inner, |terms, s, _| {
-                    matches!(terms.kind(s), Kind::Var(x) if *x == y)
-                        .then(|| Build::new(schema, terms).var(v))
+                    (terms.kind(s).as_var() == Some(y)).then(|| Build::new(schema, terms).var(v))
                 });
                 let narrowed = self.b().restrict(src, CtorSet::from([k]));
                 return Ok(Some(self.b().for_(v, narrowed, inner, ty)));

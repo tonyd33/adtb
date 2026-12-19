@@ -905,7 +905,7 @@ fn keeping_upsert(terms: &Terms, t: Tm) -> Option<RelId> {
 /// Returns whether `t` names `row` anywhere.
 fn names_row(terms: &Terms, t: Tm, row: Var) -> bool {
     terms.search(t, |s| {
-        if matches!(terms.kind(s), Kind::Var(v) if *v == row) {
+        if terms.kind(s).as_var() == Some(row) {
             Search::Found
         } else {
             Search::Into(terms.children(s))
@@ -939,7 +939,7 @@ fn binds_alias(terms: &Terms, e: Tm) -> bool {
     if let Kind::Field(x, _) = terms.kind(e) {
         return !terms.is_transport(e) && binds_alias(terms, *x);
     }
-    matches!(terms.kind(e), Kind::Var(..))
+    terms.kind(e).as_var().is_some()
 }
 
 /// Returns whether `set` holds every constructor of `r`.
@@ -1207,7 +1207,7 @@ fn parameters(terms: &Terms, mut t: Tm) -> Vec<Var> {
 /// Returns whether every element the set `t` yields is the value of one of `xs`.
 fn yields_only(terms: &Terms, t: Tm, xs: &[Var]) -> bool {
     match terms.kind(t) {
-        Kind::Singleton(e) => matches!(terms.kind(*e), Kind::Var(v) if xs.contains(v)),
+        Kind::Singleton(e) => terms.kind(*e).as_var().is_some_and(|v| xs.contains(&v)),
         Kind::EmptySet => true,
         Kind::Union(a, b) | Kind::If(_, a, b) => {
             yields_only(terms, *a, xs) && yields_only(terms, *b, xs)

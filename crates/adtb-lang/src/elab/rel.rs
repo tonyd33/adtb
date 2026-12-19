@@ -56,7 +56,7 @@ impl Checker<'_> {
 
     /// Returns whether ordering by `keys`, each over `x`, gives distinct values to distinct elements.
     pub(super) fn determinate(&self, x: Var, elem: &Ty, rows: Option<RelId>, keys: &[Tm]) -> bool {
-        let is_x = |t: Tm| matches!(self.terms.kind(t), Kind::Var(v) if *v == x);
+        let is_x = |t: Tm| self.terms.kind(t).as_var() == Some(x);
         if matches!(elem, Ty::Key { .. }) {
             return keys.iter().any(|&k| is_x(k));
         }

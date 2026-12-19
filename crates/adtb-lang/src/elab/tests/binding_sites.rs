@@ -52,7 +52,7 @@ fn a_presented_query_binds_its_element_apart_from_its_generator() {
         assert_ne!(*var, generator_var(&a.terms, *source), "{text}");
         for (k, _) in keys {
             assert!(
-                a.terms.any(*k, |x| matches!(x, Kind::Var(v) if v == var)),
+                a.terms.any(*k, |x| x.as_var() == Some(*var)),
                 "{text}\na key reads the presented element"
             );
         }

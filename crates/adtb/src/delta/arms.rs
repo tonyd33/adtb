@@ -83,14 +83,14 @@ fn read_by_arms(
             Kind::Agg { .. } | Kind::Group { .. } | Kind::Top { .. } | Kind::Fix(..)
         );
     if let Kind::Case { scrutinee, arms } = kind
-        && matches!(terms.kind(*scrutinee), Kind::Var(v) if *v == x)
+        && terms.kind(*scrutinee).as_var() == Some(x)
     {
         if ranged || !ctors.iter().all(|k| arms.iter().any(|(c, _, _)| c == k)) {
             return false;
         }
         *cases += 1;
     }
-    if ranged && matches!(kind, Kind::Var(v) if *v == x) {
+    if ranged && kind.as_var() == Some(x) {
         return false;
     }
     terms
@@ -113,9 +113,7 @@ fn arm_of(
     collect_arm_vars(terms, body, x, k, &mut arm_vars);
     terms.substitute(schema, body, |terms, t, new| match terms.kind(t).clone() {
         Kind::Var(v) if arm_vars.contains(&v) => Some(Build::new(schema, terms).var(xk)),
-        Kind::Case { scrutinee, arms }
-            if matches!(terms.kind(scrutinee), Kind::Var(v) if *v == x) =>
-        {
+        Kind::Case { scrutinee, arms } if terms.kind(scrutinee).as_var() == Some(x) => {
             let i = arms.iter().position(|(c, _, _)| *c == k)?;
             Some(new[1 + i])
         }
@@ -125,7 +123,7 @@ fn arm_of(
 
 fn collect_arm_vars(terms: &adtb_lang::kernel::Terms, t: Tm, x: Var, k: u32, out: &mut Vec<Var>) {
     if let Kind::Case { scrutinee, arms } = terms.kind(t)
-        && matches!(terms.kind(*scrutinee), Kind::Var(v) if *v == x)
+        && terms.kind(*scrutinee).as_var() == Some(x)
     {
         out.extend(arms.iter().filter(|(c, _, _)| *c == k).map(|(_, v, _)| *v));
     }

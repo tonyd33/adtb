@@ -981,10 +981,7 @@ impl<'a> Normaliser<'a> {
             let cx = cx.with(*v, Val::Tm(s));
             return self.norm(*e, &cx);
         }
-        let named = match self.node(cx.arena, scrutinee).kind {
-            Kind::Var(y) => Some(y),
-            _ => None,
-        };
+        let named = self.node(cx.arena, scrutinee).kind.as_var();
         let mut out = Vec::with_capacity(arms.len());
         for (c, v, e) in arms {
             let x = self.fresh(*v, cx);

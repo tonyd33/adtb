@@ -728,13 +728,13 @@ impl<'a> Source<'a> {
             return None;
         };
         let (row, body) = match self.terms.kind(*body) {
-            Kind::Let(x, e, k) if matches!(self.terms.kind(*e), Kind::Var(v) if v == row) => (x, k),
+            Kind::Let(x, e, k) if self.terms.kind(*e).as_var() == Some(*row) => (x, k),
             _ => (row, body),
         };
         let Kind::Case { scrutinee, arms } = self.terms.kind(*body) else {
             return None;
         };
-        if !matches!(self.terms.kind(*scrutinee), Kind::Var(v) if v == row) {
+        if self.terms.kind(*scrutinee).as_var() != Some(*row) {
             return None;
         }
         arms.iter()

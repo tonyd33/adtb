@@ -123,7 +123,7 @@ impl Planner<'_> {
         }
         if let Kind::Field(x, l) = self.kind(t)
             && l == "rows"
-            && matches!(self.t.kind(x), Kind::Var(v) if *v == g)
+            && self.t.kind(x).as_var() == Some(g)
         {
             return true;
         }
@@ -172,7 +172,7 @@ impl Planner<'_> {
         if !seen.insert(t) {
             return true;
         }
-        let is_g = |p: &Self, x: Tm| matches!(p.t.kind(x), Kind::Var(v) if *v == g);
+        let is_g = |p: &Self, x: Tm| p.t.kind(x).as_var() == Some(g);
         match self.kind(t) {
             Kind::Var(v) => v != g,
             Kind::Field(x, l) if is_g(self, x) => {
@@ -210,17 +210,14 @@ impl Planner<'_> {
         let Kind::Field(x, l) = self.kind(rows) else {
             return false;
         };
-        if l != "rows"
-            || !matches!(self.t.kind(x), Kind::Var(v) if *v == g)
-            || self.mentions(inner, &[g])
-        {
+        if l != "rows" || self.t.kind(x).as_var() != Some(g) || self.mentions(inner, &[g]) {
             return false;
         }
         let (_, elem) = self.peel(inner);
         let Kind::Singleton(e) = self.kind(elem) else {
             return false;
         };
-        let is_row = |p: &Self, t: Tm| matches!(p.t.kind(t), Kind::Var(v) if *v == row);
+        let is_row = |p: &Self, t: Tm| p.t.kind(t).as_var() == Some(row);
         match self.kind(e) {
             Kind::Var(v) => v == row,
             Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => {

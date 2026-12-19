@@ -266,7 +266,7 @@ fn ends(terms: &Terms, t: Tm, row: Var, c: u32, out: &mut BTreeSet<u32>) -> bool
         Kind::Let(_, _, w) => ends(terms, *w, row, c, out),
         Kind::If(_, x, y) => ends(terms, *x, row, c, out) && ends(terms, *y, row, c, out),
         Kind::Case { scrutinee, arms } => {
-            let on_row = matches!(terms.kind(*scrutinee), Kind::Var(v) if *v == row);
+            let on_row = terms.kind(*scrutinee).as_var() == Some(row);
             arms.iter()
                 .filter(|(k, _, _)| !on_row || *k == c)
                 .all(|(_, _, b)| ends(terms, *b, row, c, out))

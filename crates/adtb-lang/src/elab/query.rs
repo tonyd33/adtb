@@ -292,10 +292,8 @@ impl Checker<'_> {
         let ty = elem.cloned().unwrap_or_else(|| body.select.ty.clone());
         let set_ty = Ty::Set(Box::new(ty));
         let one = self.singleton_checked(body.select.tm, set_ty.clone());
-        let key_preserving = match self.terms.kind(body.select.tm) {
-            Kind::Var(v) => body.binders.contains(v),
-            _ => false,
-        };
+        let key_preserving =
+            (self.terms.kind(body.select.tm).as_var()).is_some_and(|v| body.binders.contains(&v));
         let empty = body
             .frames
             .iter()
@@ -377,10 +375,7 @@ impl Checker<'_> {
             }
             out.push((o.tm, k.desc, k.expr.span));
         }
-        let selected = match self.terms.kind(body.select.tm) {
-            Kind::Var(v) => Some(*v),
-            _ => None,
-        };
+        let selected = self.terms.kind(body.select.tm).as_var();
         let x = match selected {
             Some(v) => self.terms.var_like(v),
             None => self.fresh(body.select.ty.clone()),

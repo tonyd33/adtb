@@ -9,6 +9,8 @@ use crate::schema::{Committed, Generator, Schema};
 use crate::span::Span;
 use crate::types::*;
 
+#[path = "kernel_access.rs"]
+mod access;
 #[path = "kernel_build.rs"]
 mod build;
 #[path = "kernel_ends.rs"]

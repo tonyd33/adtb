@@ -236,9 +236,7 @@ pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
 pub(super) fn yields(terms: &Terms, set: Tm, v: Var) -> bool {
     !terms.search(set, |t| match terms.kind(t) {
         Kind::EmptySet => Search::Into(Vec::new()),
-        Kind::Singleton(x) if matches!(terms.kind(*x), Kind::Var(y) if *y == v) => {
-            Search::Into(Vec::new())
-        }
+        Kind::Singleton(x) if terms.kind(*x).as_var() == Some(v) => Search::Into(Vec::new()),
         Kind::If(_, a, b) => Search::Into(vec![*a, *b]),
         Kind::Let(_, _, body) | Kind::For(_, _, body) => Search::Into(vec![*body]),
         Kind::Case { arms, .. } => Search::Into(arms.iter().map(|&(_, _, body)| body).collect()),

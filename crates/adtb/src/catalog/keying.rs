@@ -210,7 +210,7 @@ fn fields_read(terms: &Terms, t: Tm, x: Var) -> Option<BTreeSet<String>> {
     let mut todo = vec![t];
     while let Some(t) = todo.pop() {
         match terms.kind(t) {
-            Kind::Field(row, f) if matches!(terms.kind(*row), Kind::Var(v) if *v == x) => {
+            Kind::Field(row, f) if terms.kind(*row).as_var() == Some(x) => {
                 out.insert(f.clone());
             }
             Kind::Var(v) if *v == x => return None,

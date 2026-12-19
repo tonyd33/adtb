@@ -91,10 +91,11 @@ impl Keyed<'_> {
                 self.selects(*a, bindings) && self.selects(*b, bindings)
             }
             Kind::Case { scrutinee, arms } => {
-                let s = match self.terms.kind(*scrutinee) {
-                    Kind::Var(v) => Some(self.resolve(*v)),
-                    _ => None,
-                };
+                let s = self
+                    .terms
+                    .kind(*scrutinee)
+                    .as_var()
+                    .map(|v| self.resolve(v));
                 arms.iter().all(|(_, v, e)| {
                     if let Some(s) = s {
                         self.alias.insert(*v, s);
@@ -112,10 +113,7 @@ impl Keyed<'_> {
                 Kind::Record(fs) if bindings => {
                     let vars: Vec<Var> = fs
                         .iter()
-                        .filter_map(|(_, f)| match self.terms.kind(*f) {
-                            Kind::Var(v) => Some(self.resolve(*v)),
-                            _ => None,
-                        })
+                        .filter_map(|(_, f)| self.terms.kind(*f).as_var().map(|v| self.resolve(v)))
                         .collect();
                     !self.chain.is_empty() && self.chain.iter().all(|(x, _)| vars.contains(x))
                 }

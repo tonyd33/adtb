@@ -802,8 +802,7 @@ fn unused_lets(terms: &Terms, root: Tm) -> BTreeSet<Var> {
 
 /// Returns whether variable `v` occurs in `t`.
 fn occurs(terms: &Terms, t: Tm, v: Var) -> bool {
-    matches!(terms.kind(t), Kind::Var(x) if *x == v)
-        || terms.children(t).into_iter().any(|c| occurs(terms, c, v))
+    terms.kind(t).as_var() == Some(v) || terms.children(t).into_iter().any(|c| occurs(terms, c, v))
 }
 
 /// Returns the function `ignored` of the fuzz schema.

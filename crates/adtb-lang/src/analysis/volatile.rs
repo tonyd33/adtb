@@ -6,7 +6,7 @@ use crate::kernel::{Kind, Search, Terms, Tm, Var};
 use crate::schema::Schema;
 
 fn mentions(terms: &Terms, t: Tm, vars: &BTreeSet<Var>) -> bool {
-    terms.any(t, |k| matches!(k, Kind::Var(v) if vars.contains(v)))
+    terms.any(t, |k| k.as_var().is_some_and(|v| vars.contains(&v)))
 }
 
 /// Returns whether a write in `t` depends on a volatile read: its target is a volatile relation, its

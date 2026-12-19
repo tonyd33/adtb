@@ -1064,10 +1064,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             let fty = self.ty(src_ty)?;
             return Ok(self.b(out).case(x2, Vec::new(), fty));
         }
-        let given = match self.src.kind(x) {
-            Kind::Var(v) => self.rows.get(v).cloned(),
-            _ => None,
-        };
+        let given = (self.src.kind(x).as_var()).and_then(|v| self.rows.get(&v).cloned());
         let mut images = BTreeMap::new();
         for c in set {
             let Some(k) = self.map.ctor(*def, c) else {

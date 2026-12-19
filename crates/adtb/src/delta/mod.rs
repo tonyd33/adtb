@@ -832,8 +832,9 @@ impl Compiler<'_> {
             Row::Gen(y) => self.terms.var_info(*y).ty.clone(),
             Row::Deref(_) | Row::Bare => o.elem.clone(),
         };
-        let (input, elem) = match (o.origin, self.kind(o.node)) {
-            (Origin::Inserted | Origin::Deleted, Kind::Var(v)) => (v, o.elem.clone()),
+        let given = self.kind(o.node).as_var();
+        let (input, elem) = match (o.origin, given) {
+            (Origin::Inserted | Origin::Deleted, Some(v)) => (v, o.elem.clone()),
             _ => (self.input(o.rel, &o.ctors, Part::Changed, &elem), elem),
         };
         let d = self.terms.var("%changed", elem);
@@ -1116,8 +1117,9 @@ impl Compiler<'_> {
 
     /// Returns whether `src` is a set parameter of the change set.
     fn is_input(&self, src: Tm) -> bool {
-        matches!(self.terms.kind(src), Kind::Var(v)
-            if self.inputs.values().any(|i| i == v) || self.transitions.contains_key(v))
+        self.terms.kind(src).as_var().is_some_and(|v| {
+            self.inputs.values().any(|i| *i == v) || self.transitions.contains_key(&v)
+        })
     }
 
     /// Returns whether `c` is an equality fixing a field or the key of row `y` to a value over
@@ -1129,9 +1131,7 @@ impl Compiler<'_> {
         let [a, b] = args[..] else { return false };
         [(a, b), (b, a)].into_iter().any(|(this, other)| {
             let on_y = match self.terms.kind(this) {
-                Kind::Field(row, _) | Kind::Key(row) => {
-                    matches!(self.terms.kind(*row), Kind::Var(v) if *v == y)
-                }
+                Kind::Field(row, _) | Kind::Key(row) => self.terms.kind(*row).as_var() == Some(y),
                 _ => false,
             };
             on_y && self
@@ -1160,11 +1160,10 @@ impl Compiler<'_> {
     /// Returns `t` with each free variable of `sub` renamed.
     fn subst(&mut self, t: Tm, sub: &HashMap<Var, Var>) -> Tm {
         let schema = self.schema;
-        self.terms
-            .substitute(schema, t, |terms, s, _| match terms.kind(s) {
-                Kind::Var(v) => sub.get(v).map(|&w| Build::new(schema, terms).var(w)),
-                _ => None,
-            })
+        self.terms.substitute(schema, t, |terms, s, _| {
+            let w = *sub.get(&terms.kind(s).as_var()?)?;
+            Some(Build::new(schema, terms).var(w))
+        })
     }
 
     /// Returns `t` with each read of a `prior` relation replaced by the rows of the state after
@@ -1324,11 +1323,10 @@ impl Compiler<'_> {
                     continue;
                 }
                 match self.kind(this) {
-                    Kind::Field(row, f) if matches!(self.terms.kind(row), Kind::Var(v) if *v == y) =>
-                    {
+                    Kind::Field(row, f) if self.terms.kind(row).as_var() == Some(y) => {
                         out.push(f);
                     }
-                    Kind::Key(row) if matches!(self.terms.kind(row), Kind::Var(v) if *v == y) => {
+                    Kind::Key(row) if self.terms.kind(row).as_var() == Some(y) => {
                         out.extend(self.schema.relation(rel).key.iter().cloned());
                     }
                     _ => {}
@@ -1361,7 +1359,7 @@ impl Compiler<'_> {
         let Kind::Field(of, field) = self.kind(body) else {
             return None;
         };
-        if !matches!(self.terms.kind(of), Kind::Var(v) if *v == var) {
+        if self.terms.kind(of).as_var() != Some(var) {
             return None;
         }
         let Kind::For(y, src, inner) = self.kind(source) else {
@@ -1401,7 +1399,7 @@ impl Compiler<'_> {
             let [a, b] = args[..] else { continue };
             for (this, other) in [(a, b), (b, a)] {
                 if let Kind::Field(row, f) = self.kind(this)
-                    && matches!(self.terms.kind(row), Kind::Var(v) if *v == y)
+                    && self.terms.kind(row).as_var() == Some(y)
                     && !self.facts.mentions(self.terms, other, &[y])
                 {
                     ranges.push(f);

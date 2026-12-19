@@ -114,7 +114,7 @@ impl Planner<'_> {
                 continue;
             }
             if let Kind::Key(row) = self.kind(this)
-                && matches!(self.t.kind(row), Kind::Var(v) if *v == x)
+                && self.t.kind(row).as_var() == Some(x)
             {
                 let mut fixes = Vec::new();
                 for (f, v) in self.key_values(rel, other) {
@@ -412,7 +412,7 @@ impl Planner<'_> {
         }
         for (this, other, below) in [(a, b, below), (b, a, !below)] {
             if let Kind::Field(row, f) = self.kind(this)
-                && matches!(self.t.kind(row), Kind::Var(v) if *v == x)
+                && self.t.kind(row).as_var() == Some(x)
                 && !self.mentions(other, &[x])
             {
                 let bound = RangeBound {
