@@ -79,7 +79,7 @@ fn a_spawned_thread_is_unparked_by_its_id_before_it_parks() {
 #[test]
 #[should_panic(expected = "was never handed out")]
 fn unpark_of_an_id_never_handed_out_panics() {
-    runtime().unpark(ThreadId(u64::MAX));
+    runtime().unpark(ThreadId::from_raw(u64::MAX));
 }
 
 /// Make every later `io_uring_setup` on the calling thread fail with `EPERM`, as a sandbox does.

@@ -330,7 +330,7 @@ thread_local! {
 }
 
 fn fresh_id() -> ThreadId {
-    ThreadId(NEXT_THREAD.fetch_add(1, Ordering::Relaxed))
+    ThreadId::from_raw(NEXT_THREAD.fetch_add(1, Ordering::Relaxed))
 }
 
 fn current_id() -> ThreadId {
@@ -386,7 +386,7 @@ impl Threads for OsRuntime {
 
     fn unpark(&self, thread: ThreadId) {
         assert!(
-            thread.0 < NEXT_THREAD.load(Ordering::Relaxed),
+            thread.get() < NEXT_THREAD.load(Ordering::Relaxed),
             "{thread:?} was never handed out"
         );
         // An exited thread has no entry.

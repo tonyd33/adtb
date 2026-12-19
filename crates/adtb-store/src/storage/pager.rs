@@ -1033,7 +1033,7 @@ impl<R: Runtime> Pager<R> {
         let me = self.rt.current();
         assert_ne!(
             self.log_holder.load(Ordering::Relaxed),
-            me.0,
+            me.get(),
             "the meta lock is taken under the log lock only by an append"
         );
         self.take_meta(me)
@@ -1042,7 +1042,7 @@ impl<R: Runtime> Pager<R> {
     fn take_meta(&self, me: ThreadId) -> Holding<'_, Meta> {
         assert_ne!(
             self.meta_holder.load(Ordering::Relaxed),
-            me.0,
+            me.get(),
             "a thread holding the meta lock does not take it again"
         );
         Holding::take(&self.meta, &self.meta_holder, &self.rt, me)
@@ -1054,12 +1054,12 @@ impl<R: Runtime> Pager<R> {
     fn take_log(&self, me: ThreadId) -> Holding<'_, Appended> {
         assert_ne!(
             self.log_holder.load(Ordering::Relaxed),
-            me.0,
+            me.get(),
             "a thread holding the log lock does not take it again"
         );
         assert_ne!(
             self.meta_holder.load(Ordering::Relaxed),
-            me.0,
+            me.get(),
             "the log lock is never taken under the meta lock"
         );
         Holding::take(&self.log, &self.log_holder, &self.rt, me)

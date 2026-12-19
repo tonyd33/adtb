@@ -666,7 +666,7 @@ impl State {
 
     fn ino(&self, file: FileId) -> Ino {
         self.handles
-            .get(file.0 as usize)
+            .get(file.get() as usize)
             .and_then(|h| h.as_ref())
             .map(|(ino, _)| *ino)
             .unwrap_or_else(|| panic!("{file:?} is not open in this process"))
@@ -690,7 +690,7 @@ impl State {
             | Op::Sync { file }
             | Op::Close { file } => self
                 .handles
-                .get(file.0 as usize)
+                .get(file.get() as usize)
                 .and_then(|h| h.as_ref())
                 .map(|(_, path)| path.clone()),
             Op::Timer { .. } => None,
@@ -700,7 +700,7 @@ impl State {
     fn opened(&mut self, ino: Ino, path: String, len: u64) -> Done {
         self.handles.push(Some((ino, path)));
         Done::Opened {
-            file: FileId((self.handles.len() - 1) as u32),
+            file: FileId::from_raw((self.handles.len() - 1) as u32),
             len,
         }
     }
@@ -862,7 +862,7 @@ impl State {
             return Err(IoError::NotFound);
         }
         self.handles.push(None);
-        let file = FileId((self.handles.len() - 1) as u32);
+        let file = FileId::from_raw((self.handles.len() - 1) as u32);
         self.roots.insert(file, path);
         Ok(Done::Opened { file, len: 0 })
     }
@@ -926,7 +926,7 @@ impl State {
             _ => false,
         });
         assert!(!busy, "{file:?} is closed with an op on it in flight");
-        self.handles[file.0 as usize] = None;
+        self.handles[file.get() as usize] = None;
         self.release(ino);
     }
 
@@ -1166,7 +1166,7 @@ impl Entropy for SimRuntime {
 impl SimRuntime {
     fn start_thread(&self, name: &str, daemon: bool, body: Box<dyn FnOnce() + Send>) -> ThreadId {
         let Some(mut st) = self.enter() else {
-            return ThreadId(u64::MAX);
+            return ThreadId::from_raw(u64::MAX);
         };
         let id = st.threads.len();
         st.threads.push(SimThread {
@@ -1196,7 +1196,7 @@ impl SimRuntime {
             .expect("the host refused a thread");
         lock(&self.shared.os).push(handle);
         drop(self.reschedule(st));
-        ThreadId(id as u64)
+        ThreadId::from_raw(id as u64)
     }
 }
 
@@ -1218,7 +1218,7 @@ impl Threads for SimRuntime {
     }
 
     fn current(&self) -> ThreadId {
-        ThreadId(lock(&self.shared.state).current as u64)
+        ThreadId::from_raw(lock(&self.shared.state).current as u64)
     }
 
     fn park(&self) {
@@ -1235,7 +1235,7 @@ impl Threads for SimRuntime {
 
     fn unpark(&self, thread: ThreadId) {
         let Some(mut st) = self.enter() else { return };
-        st.unpark(thread.0 as usize);
+        st.unpark(thread.get() as usize);
         drop(self.reschedule(st));
     }
 
@@ -1254,7 +1254,7 @@ impl Threads for SimRuntime {
     fn join(&self, thread: ThreadId) {
         let Some(mut st) = self.enter() else { return };
         let me = st.current;
-        let target = thread.0 as usize;
+        let target = thread.get() as usize;
         assert!(target != me, "a thread cannot join itself");
         if st.threads[target].status != Status::Done {
             st.threads[me].status = Status::Joining(target);

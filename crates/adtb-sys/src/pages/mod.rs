@@ -676,7 +676,7 @@ mod tests {
             unreachable!()
         }
         fn current(&self) -> ThreadId {
-            ThreadId(0)
+            ThreadId::from_raw(0)
         }
         fn park(&self) {}
         fn unpark(&self, _: ThreadId) {}

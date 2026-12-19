@@ -24,7 +24,7 @@ impl<'a, T> Holding<'a, T> {
         me: ThreadId,
     ) -> Self {
         let guard = lock.lock(rt);
-        holder.store(me.0, Ordering::Relaxed);
+        holder.store(me.get(), Ordering::Relaxed);
         Holding { guard, holder }
     }
 }

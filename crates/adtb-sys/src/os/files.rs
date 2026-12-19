@@ -54,7 +54,7 @@ impl Files {
 
     pub(crate) fn file(&self, id: FileId) -> Arc<File> {
         let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-        open.get(id.0 as usize)
+        open.get(id.get() as usize)
             .and_then(Option::clone)
             .unwrap_or_else(|| panic!("{id:?} is not open in this process"))
     }
@@ -170,7 +170,7 @@ impl Files {
             Op::CreateDir { dir } => (None, create_dir(&self.path(&dir)).map_err(|e| error(&e))),
             Op::Close { file } => {
                 let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
-                let slot = open.get_mut(file.0 as usize).and_then(Option::take);
+                let slot = open.get_mut(file.get() as usize).and_then(Option::take);
                 assert!(slot.is_some(), "{file:?} is not open in this process");
                 (None, Ok(Done::Closed))
             }
@@ -214,7 +214,9 @@ impl Files {
     /// Returns the id `file` is open under from now on.
     pub(crate) fn insert(&self, file: File) -> FileId {
         let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
-        let id = FileId(u32::try_from(open.len()).expect("a process opens fewer than 2^32 files"));
+        let id = FileId::from_raw(
+            u32::try_from(open.len()).expect("a process opens fewer than 2^32 files"),
+        );
         open.push(Some(Arc::new(file)));
         id
     }
