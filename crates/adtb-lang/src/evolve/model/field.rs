@@ -17,6 +17,16 @@ pub(super) type Applied = (Resolved, Vec<Clause>, Maps);
 /// The row maps of an operator's one step, or why they cannot be stated.
 pub(super) type Maps = Result<Vec<RowMap>, String>;
 
+/// Fill `fill` of a field of type `ty` over the rows of constructors `ctors` of type `t`, the
+/// whole sum when `None`.
+#[derive(Clone)]
+pub(super) struct Filling<'a> {
+    pub(super) t: u64,
+    pub(super) ctors: Option<Vec<u32>>,
+    pub(super) ty: &'a Ty,
+    pub(super) fill: &'a Fill,
+}
+
 /// What a fill reads as checked of the rows of each constructor it fills, by position.
 pub(super) type FillReads = BTreeMap<u32, crate::reads::ReadSet>;
 
@@ -124,18 +134,21 @@ impl Model {
         Ok(canonical_term(built.text(file), span, &built.names(file)).ok())
     }
 
-    /// Check fill `fill` of field `field_ty` over the rows of constructors `ctors` of `t` in the
-    /// declarations now, the whole sum when `None`. Returns its row function, its canonical form
-    /// and what it reads as checked of the rows of each of those constructors: the arm of a
+    /// Check `filling` in the declarations now. Returns its row function, its canonical form
+    /// and what it reads as checked of the rows of each of its constructors: the arm of a
     /// `match` for that constructor alone when the fill begins with one on the row.
     pub(super) fn fill(
         &self,
         run: &mut Run,
-        t: u64,
-        ctors: Option<Vec<u32>>,
-        field_ty: &Ty,
-        fill: &Fill,
+        filling: &Filling<'_>,
     ) -> Res<(RowFn, String, FillReads)> {
+        let Filling {
+            t,
+            ref ctors,
+            ty: field_ty,
+            fill,
+        } = *filling;
+        let ctors = ctors.clone();
         let compiled = self.checked(run)?;
         let schema = compiled.schema();
         let def = self.def_in(schema, t).expect("a type the model holds");
@@ -271,10 +284,16 @@ impl Model {
                     .expect("a held constructor"),
             ]
         });
-        let (_, fill_text, _) = self.fill(run, t, at.clone(), &fty, fill)?;
+        let filling = Filling {
+            t,
+            ctors: at,
+            ty: &fty,
+            fill,
+        };
+        let (_, fill_text, _) = self.fill(run, &filling)?;
         let mut before = self.clone();
         before.remove_field(id);
-        let maps = match before.fill_map(run, t, at, &fty, fill, id) {
+        let maps = match before.fill_map(run, filling, id) {
             Ok(map) => Ok(vec![map]),
             Err(Fail::Refused(r)) => Err(r.into_why()),
             Err(e) => return Err(e),
@@ -291,26 +310,19 @@ impl Model {
         ))
     }
 
-    /// Returns the map that gives field `field` of the rows of constructors `at` of `t`, the
-    /// whole sum when `None`, their fill, over the declarations now.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    pub(super) fn fill_map(
-        &self,
-        run: &mut Run,
-        t: u64,
-        at: Option<Vec<u32>>,
-        fty: &Ty,
-        fill: &Fill,
-        field: u64,
-    ) -> Res<RowMap> {
+    /// Returns the map that gives field `field` of the rows `filling` covers their fill, over
+    /// the declarations now.
+    pub(super) fn fill_map(&self, run: &mut Run, filling: Filling<'_>, field: u64) -> Res<RowMap> {
         let checked = self.checked(run)?;
         let before = checked.schema();
-        let def = self.def_in(before, t).expect("a type the model holds");
+        let def = self
+            .def_in(before, filling.t)
+            .expect("a type the model holds");
         let all: Vec<u32> = (0..before.ty(def).ctors().len() as u32).collect();
-        let (row_fn, ..) = self.fill(run, t, at.clone(), fty, fill)?;
+        let (row_fn, ..) = self.fill(run, &filling)?;
         Ok(RowMap::Fill {
             def,
-            ctors: at.unwrap_or(all),
+            ctors: filling.ctors.unwrap_or(all),
             field: cat_field(field),
             fill: row_fn,
         })

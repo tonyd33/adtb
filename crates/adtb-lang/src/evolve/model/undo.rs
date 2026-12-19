@@ -1,4 +1,4 @@
-use super::field::Applied;
+use super::field::{Applied, Filling};
 use super::op::{Fail, Res, Resolving, broken, refuse, refuse_at};
 use super::revert::{How, Undone};
 use super::run::Run;
@@ -450,22 +450,14 @@ impl Model {
                 );
             }
             let built = self.built_for(run)?;
-            let def = self.def_in(built.schema(), t).expect("the type");
-            let ks: Vec<u32> = others
-                .iter()
-                .filter_map(|&o| self.ctor_index(built.schema(), o))
-                .collect();
-            let Some(fty) = built
-                .schema()
-                .ty(def)
-                .header()
-                .iter()
-                .find(|x| x.name == name)
-                .map(|x| x.ty.clone())
-            else {
-                return refuse("the moved field does not resolve");
+            let (ks, fty) = self.header_target(built.schema(), t, &others, &name)?;
+            let filling = Filling {
+                t,
+                ctors: Some(ks),
+                ty: &fty,
+                fill,
             };
-            Some(self.fill(run, t, Some(ks), &fty, fill)?.1)
+            Some(self.fill(run, &filling)?.1)
         };
         self.built_for(run)?;
         let maps = before.up_maps(run, t, &moved, holder, &others, fill);

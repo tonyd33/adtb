@@ -1,4 +1,4 @@
-use super::field::{Applied, FillReads, Maps};
+use super::field::{Applied, FillReads, Filling, Maps};
 use super::op::{Fail, Res, Resolving, broken, refuse, refuse_at};
 use super::run::Run;
 use super::*;
@@ -9,6 +9,7 @@ use crate::evolve::field::{carried_fields, path_text};
 use crate::evolve::{Clause, Granted, Resolved, RowMap};
 use crate::ids::CatFieldId;
 use crate::schema::Schema;
+use crate::types::Ty;
 
 impl Model {
     pub(super) fn move_field(
@@ -192,22 +193,14 @@ impl Model {
             );
         }
         let built = self.built_for(run)?;
-        let def = self.def_in(built.schema(), t).expect("the type");
-        let ks: Vec<u32> = others
-            .iter()
-            .filter_map(|&o| self.ctor_index(built.schema(), o))
-            .collect();
-        let Some(fty) = built
-            .schema()
-            .ty(def)
-            .header()
-            .iter()
-            .find(|x| x.name == name)
-            .map(|x| x.ty.clone())
-        else {
-            return refuse("the moved field does not resolve");
+        let (ks, fty) = self.header_target(built.schema(), t, &others, &name)?;
+        let filling = Filling {
+            t,
+            ctors: Some(ks),
+            ty: &fty,
+            fill,
         };
-        let (filled, text, reads) = self.fill(run, t, Some(ks), &fty, fill)?;
+        let (filled, text, reads) = self.fill(run, &filling)?;
         self.lift_grants((built.schema(), &filled.schema), t, (c, f), (fill, &reads));
         let maps = before.up_maps(run, t, &[(c, f)], f, &others, Some(fill));
         Ok((
@@ -219,6 +212,27 @@ impl Model {
             Vec::new(),
             maps,
         ))
+    }
+
+    /// Returns the positions in `schema` of the constructors `others` of `t` and the type of its
+    /// header field `name`. Refuse when the field does not resolve.
+    pub(super) fn header_target(
+        &self,
+        schema: &Schema,
+        t: u64,
+        others: &[u64],
+        name: &str,
+    ) -> Res<(Vec<u32>, Ty)> {
+        let def = self.def_in(schema, t).expect("the type");
+        let ks: Vec<u32> = others
+            .iter()
+            .filter_map(|&o| self.ctor_index(schema, o))
+            .collect();
+        let fty = schema.ty(def).header().iter().find(|x| x.name == name);
+        match fty {
+            Some(x) => Ok((ks, x.ty.clone())),
+            None => refuse("the moved field does not resolve"),
+        }
     }
 
     /// Returns the maps of a move of field `f` of each `(c, f)` of `moved`, a constructor of `t`
@@ -260,10 +274,13 @@ impl Model {
                 .iter()
                 .filter_map(|&o| self.ctor_index(schema, o))
                 .collect();
-            maps.push(
-                self.fill_map(run, t, Some(at), &fty, fill, holder)
-                    .map_err(refused)?,
-            );
+            let filling = Filling {
+                t,
+                ctors: Some(at),
+                ty: &fty,
+                fill,
+            };
+            maps.push(self.fill_map(run, filling, holder).map_err(refused)?);
         }
         Ok(maps)
     }
