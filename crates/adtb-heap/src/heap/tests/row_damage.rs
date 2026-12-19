@@ -17,7 +17,7 @@ use crate::verify::{self, Finding, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
-use crate::test_world::{PAGE, options};
+use adtb_store::test_world::{PAGE, options};
 
 const FRAMES: usize = 32;
 

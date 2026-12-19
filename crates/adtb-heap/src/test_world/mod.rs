@@ -5,7 +5,6 @@ pub mod history;
 pub mod recovery;
 pub mod rows;
 
-pub use adtb_store::test_world::*;
 #[cfg(test)]
 pub use adtb_testkit::process::finished;
 

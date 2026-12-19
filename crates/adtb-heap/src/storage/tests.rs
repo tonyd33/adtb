@@ -4,7 +4,7 @@ use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::test_world::{self as harness, backup_with};
+use crate::test_world::finished;
 use crate::verify::{self, Inventory, Problem};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::{
@@ -13,6 +13,7 @@ use adtb_store::storage::{
 };
 use adtb_store::storage::{Holder, Phase};
 use adtb_store::storage::{Judged, MapPoint, each_page, ordered_for_test};
+use adtb_store::test_world::{self as harness, backup_with};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::every_case;
 
@@ -36,7 +37,7 @@ fn segments(files: &Files) -> Vec<u64> {
 fn created(n: usize) -> (Sim, Vec<Pid>) {
     let mut sim = Sim::new(3, Config::default());
     let mut pages = Vec::new();
-    harness::finished(&mut sim, |rt| {
+    finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &options()).unwrap();
         pages = (0..n)
             .map(|_| pager.allocate(1, PageKind::HeapSlotted, 7).unwrap())
@@ -49,7 +50,7 @@ fn created(n: usize) -> (Sim, Vec<Pid>) {
 /// Open the file of `sim`, run `body` on it and close it. Returns what `body` returns.
 fn session<T>(sim: &mut Sim, body: impl FnOnce(&Pager<SimRuntime>, &SimRuntime) -> T) -> T {
     let mut out = None;
-    harness::finished(sim, |rt| {
+    finished(sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options()).unwrap();
         out = Some(body(&pager, &rt));
         pager.close();
@@ -92,7 +93,7 @@ fn value_of(pager: &Pager<SimRuntime>, pid: Pid) -> u64 {
 fn restored_values(sim: &Sim, pages: &[Pid]) -> BTreeMap<Pid, u64> {
     let mut copy = Sim::with_files(4, Config::default(), sim.files());
     let mut out = BTreeMap::new();
-    harness::finished(&mut copy, |rt| {
+    finished(&mut copy, |rt| {
         storage::restore_file(&rt, "backup", "copy.adt", "copy.adt-log").unwrap();
         let options = Options {
             name: "copy.adt".into(),
@@ -562,7 +563,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     let (mut sim, _) = created(8);
     let before = sim.files();
     let mut list = Pid::from_raw(0);
-    harness::finished(&mut sim, |rt| {
+    finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
         let pager = &pager;
         pager.damage_tested(pages[0], Damage::Checksum);
@@ -766,7 +767,7 @@ fn a_change_dropped_unwritten_with_its_page_is_replayed_until_the_page_is_durabl
         let mut crashed =
             Sim::with_files(4, Config::default(), recording.images(at, 1, 0).remove(0));
         let mut seen = None;
-        harness::finished(&mut crashed, |rt| {
+        finished(&mut crashed, |rt| {
             let (pager, opening) = Pager::open(rt, &options()).unwrap();
             let recovery = opening.recovery().cloned().expect("the open recovered");
             let read = (!Probe::of(&pager).is_free(pid).unwrap()).then(|| {

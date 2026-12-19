@@ -12,6 +12,8 @@ pub mod verify;
 pub(crate) mod write_path;
 
 #[cfg(test)]
-pub(crate) use adtb_heap::test_world::*;
+pub(crate) use adtb_heap::test_world::{fixture, rows};
+#[cfg(test)]
+pub(crate) use adtb_store::test_world::{NAME, PAGE, options};
 #[cfg(test)]
 pub(crate) use adtb_testkit::process::finished;

@@ -19,9 +19,10 @@ use adtb_testkit::crash;
 use adtb_testkit::entropy;
 use adtb_testkit::{profile, seeds};
 
+use adtb_store::test_world::{PAGE, options};
 use crash::{Reopen, Rounds, crash_loop};
 use entropy::below;
-use harness::{PAGE, finished, options};
+use harness::finished;
 use recovery::verify_after_crash;
 use seeds::{assert_reached, share, sweep};
 

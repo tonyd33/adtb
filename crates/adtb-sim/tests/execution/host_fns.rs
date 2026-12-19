@@ -74,7 +74,7 @@ fn a_host_callback_preserves_a_genuine_storage_failure() {
                     name: "callback.adt".into(),
                     segment_size: 64 * 1024,
                     max_pages: 1024,
-                    ..adtb_heap::test_world::options(16)
+                    ..adtb_store::test_world::options(16)
                 };
                 Pager::create(pager_rt.clone(), &opts)
                     .expect("the injected storage failure must stop creation");

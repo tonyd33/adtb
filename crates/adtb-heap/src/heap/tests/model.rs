@@ -21,8 +21,9 @@ use adtb_testkit::crash;
 use adtb_testkit::{profile, seeds};
 
 use crate::test_world::fixture::{Layout, Parts, Storage};
+use adtb_store::test_world::options;
 use crash::{Reopen, Rounds, crash_loop};
-use harness::{finished, options};
+use harness::finished;
 use recovery::verify_after_crash;
 use rows::{APPLE, EMAIL, Live, Op, Rows, key_of, pair, replay, row_type};
 use seeds::{assert_reached, share, sweep};

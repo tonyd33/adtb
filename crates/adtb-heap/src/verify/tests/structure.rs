@@ -9,9 +9,9 @@ use crate::heap::{FieldType, Heap};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Transactions, Writers};
 use crate::storage::{PageKind, Pager, Pid};
-use crate::test_world::options;
 use crate::verify::{self, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::test_world::options;
 use adtb_testkit::process::finished;
 
 const FRAMES: usize = 32;

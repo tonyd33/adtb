@@ -14,7 +14,7 @@ use crate::runtime::Runtime;
 use adtb_store::storage::{Options, Pager, Pid, Position};
 use adtb_store::testing::Probe;
 
-use super::options;
+use adtb_store::test_world::options;
 
 pub const FRAMES: usize = 20;
 pub const CTOR: CtorId = CtorId::from_raw(0);

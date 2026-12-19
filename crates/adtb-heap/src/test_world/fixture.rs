@@ -91,7 +91,7 @@ impl<R: Runtime> Storage<R> {
 
     /// Reopen the world `layout` describes, recovering its file from the log.
     pub fn reopen(rt: &R, layout: &Layout) -> Result<Storage<R>, Refused> {
-        let pager = super::reopen(rt, &layout.options).map_err(Refused::Open)?;
+        let pager = adtb_store::test_world::reopen(rt, &layout.options).map_err(Refused::Open)?;
         let txns = layout
             .commit_log
             .map(|root| Transactions::open(rt.clone(), &pager, root))
@@ -272,9 +272,10 @@ impl<'a, R: Runtime> Parts<'a, R> {
 mod tests {
     use super::*;
     use crate::key::{Dir, KeyType, Scalar};
+    use crate::test_world::finished;
     use crate::test_world::rows::row_type;
-    use crate::test_world::{finished, options};
     use adtb_sim::{Config, Sim};
+    use adtb_store::test_world::options;
 
     /// Returns the owner ids of the large stores, heaps, indexes and trees of `s`, and the roots
     /// of its heaps.

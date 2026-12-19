@@ -12,7 +12,8 @@ use adtb_testkit::profile;
 
 use crate::test_world as harness;
 
-use harness::{PAGE, finished};
+use adtb_store::test_world::PAGE;
+use harness::finished;
 
 const WRITERS: usize = 4;
 const ROWS: i64 = 480;
@@ -24,7 +25,7 @@ const DELETER: u64 = 2;
 fn options(pool_frames: usize) -> Options {
     Options {
         threads: WRITERS + 1,
-        ..harness::options(pool_frames)
+        ..adtb_store::test_world::options(pool_frames)
     }
 }
 

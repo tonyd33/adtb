@@ -3,12 +3,12 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use crate::mvcc::{Begun, Status, Transactions, Xid};
-use crate::test_world::options;
 use crate::test_world::recovery::verify_after_crash;
 use crate::testing::TxnProbe;
 use crate::verify::Inventory;
 use adtb_sim::{Config, Fate, Finding, Ledger, Recovered, Sim, SimRuntime};
 use adtb_store::storage::{Edit, HEADER_LEN, PageKind, Pager, Pid};
+use adtb_store::test_world::options;
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash::{Reopened, Rounds, crash_loop};
 use adtb_testkit::entropy::below;

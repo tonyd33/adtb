@@ -431,7 +431,7 @@
 "crates/adtb-heap/src/lib.rs" = 1
 "crates/adtb-heap/src/test_world/fixture.rs" = 16
 "crates/adtb-heap/src/test_world/history/mod.rs" = 34
-"crates/adtb-heap/src/test_world/mod.rs" = 7
+"crates/adtb-heap/src/test_world/mod.rs" = 6
 "crates/adtb-heap/src/test_world/recovery.rs" = 1
 "crates/adtb-heap/src/test_world/rows.rs" = 10
 "crates/adtb-heap/src/vacuum/mod.rs" = 1
