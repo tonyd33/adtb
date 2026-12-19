@@ -1,0 +1,70 @@
+# A registered call refused as `Violated` reports at the version its bundle pins: of the notes
+# sharing the tag it marks, the one the pinned version can type is sent, while one of a
+# constructor added since and one whose field holds a value constructor added since have no
+# value there and are counted in `redacted`. Called alone and in a transaction in process, and
+# through a session; the report the session's call records is written by hand: the pinned
+# `Note`, of one constructor, is described as a record, its key listing only `Plain` (id 1028)
+# and `Via` only `Post` (1025) and `Hand` (1026), then the ordered flag 0 and the one row.
+seed 71
+log
+  module w
+  add module w
+  add type Via = Post | Hand
+  add type Note { id: Key notes, tag: Text }
+    = Plain { via: Via }
+  add relation notes : Note key id generate sequence
+  add type Mark = { tag: Text }
+  add relation marks : Mark key tag
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn mark (t: Text) -> Text =
+    transact
+      insert marks { tag: t }
+      return t
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn mark (t: Text) -> Text =
+    transact
+      insert marks { tag: t }
+      return t
+migrate
+  module w
+  add constructor Note.Loud { level: I64 }
+  module w
+  enable notes.Loud
+  module w
+  add constructor Via.Drone
+  module w
+  enable Via.Drone
+  module w
+  add index (tag) in notes
+  module w
+  add constraint unmarked = from m in marks, n in notes where n.tag == m.tag select n
+
+run
+  insert w::notes.Plain { tag: "x", via: Post }
+  insert w::notes.Loud { tag: "x", level: 1 }
+  insert w::notes.Plain { tag: "x", via: Drone }
+
+call web-1.0 1 error Violated { constraint: "w::unmarked", report: 1 rows, redacted: 2 }
+  "x"
+
+begin u
+
+in u call web-1.0 1 error Violated { constraint: "w::unmarked", report: 1 rows, redacted: 2 }
+  "x"
+
+rollback u
+
+submit t call web-1.0 1
+  "x"
+
+observe t error Violated { constraint: "w::unmarked", report: 1 rows, redacted: 2 }
+----
+
+query
+  from a in catalog::audit.Call where a.role == "owner" select a.outcome
+----
+Failed { error: Rejected { reason: Violated { constraint: "w::unmarked", report: Report(0x2007773a3a4e6f7465030269642308773a3a6e6f746573018408040374616708037669612106773a3a56696102810804506f73740082080448616e64000001010000000000000001788108), redacted: 2 } } }

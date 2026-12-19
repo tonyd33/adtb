@@ -233,7 +233,7 @@ pub(super) fn violated(
     match super::wire::report(schema, row, &rows) {
         Some(wire) => RejectReason::Violated {
             constraint,
-            report: Report::new(rows, wire),
+            report: Report::new(row.clone(), rows, wire),
             redacted: 0,
         },
         None => internal(Broken::NoValue(constraint)),

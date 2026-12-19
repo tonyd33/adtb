@@ -7,10 +7,12 @@ use std::sync::Arc;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::translate::Map;
-use adtb_lang::types::Ty;
+use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::exec::Val;
 use crate::plan::repr;
+
+use super::error::{Error, RejectReason};
 
 /// A pinned version and the current one, with the map between them.
 pub(super) struct Versions<'a> {
@@ -27,13 +29,55 @@ impl<'a> Versions<'a> {
     }
 }
 
+/// Returns `err` with the report of a violation encoded at the pinned version: each row carried
+/// back to it, and a row with no value there left out and counted in `redacted`. When the pinned
+/// version has no type for the rows, the report describes `()` and every row is counted.
+pub(super) fn reported(versions: &Versions<'_>, err: Error) -> Error {
+    let Error::Rejected {
+        reason:
+            RejectReason::Violated {
+                constraint,
+                report,
+                redacted,
+            },
+    } = err
+    else {
+        return err;
+    };
+    let (pinned, current) = (versions.from, versions.map.to);
+    let row = Map::new(current, pinned).ty(report.row()).ok();
+    let mut rows = BTreeSet::new();
+    let mut lost: i64 = 0;
+    for v in report.rows() {
+        match row.as_ref().and_then(|t| carried_back(versions, t, v)) {
+            Some(v) => {
+                rows.insert(v);
+            }
+            None => lost = lost.saturating_add(1),
+        }
+    }
+    let row = row.unwrap_or(Ty::Unit);
+    let rows = rows.into_iter().collect();
+    let reason = match super::error_value::violated(pinned, constraint, &row, rows) {
+        RejectReason::Violated {
+            constraint, report, ..
+        } => RejectReason::Violated {
+            constraint,
+            report,
+            redacted: redacted.saturating_add(lost),
+        },
+        other => other,
+    };
+    Error::Rejected { reason }
+}
+
 /// Returns `v`, a value of `ty` at the pinned version, as the current version holds it.
 ///
 /// Preconditions:
 /// - `ty` carries whole and exactly to the current version: every constructor and field it
 ///   reaches has a counterpart, and it reaches no field the current version adds.
 pub(super) fn forward(versions: &Versions<'_>, ty: &Ty, v: &Val) -> Val {
-    recode(versions, ty, v, true)
+    recode(versions, ty, v, true).expect("a carried value has a counterpart at both versions")
 }
 
 /// Returns `v`, a value of the current version's image of `ty`, as the pinned version holds it.
@@ -42,126 +86,129 @@ pub(super) fn forward(versions: &Versions<'_>, ty: &Ty, v: &Val) -> Val {
 /// - Every field of the pinned version that `ty` reaches has a counterpart.
 /// - `v` holds no constructor added since the pinned version.
 pub(super) fn back(versions: &Versions<'_>, ty: &Ty, v: &Val) -> Val {
+    carried_back(versions, ty, v).expect("a returned value has a counterpart at both versions")
+}
+
+/// Returns `v`, a value of the current version's image of `ty`, as the pinned version holds it;
+/// `None` when it has no value there: it holds a constructor the pinned version lacks, or a field
+/// of the pinned version `ty` reaches has no counterpart.
+pub(super) fn carried_back(versions: &Versions<'_>, ty: &Ty, v: &Val) -> Option<Val> {
     recode(versions, ty, v, false)
 }
 
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Val {
+fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Val> {
     let (map, from) = (&versions.map, versions.from);
     let ty = repr(from, ty);
-    match (&ty, v) {
+    Some(match (&ty, v) {
         (Ty::Data { def, args, .. }, Val::Ctor(c, fs)) => {
-            let (pin, now) = if forward {
-                (Some(*c), map.ctor(*def, *c))
-            } else {
-                (map.ctor_back(*def, *c), Some(*c))
-            };
-            let (Some(pin), Some(now), Some(to)) = (pin, now, map.def(*def)) else {
-                panic!("a carried value's constructor has a counterpart at both versions");
-            };
-            let to_args = args
-                .iter()
-                .map(|a| map.ty(a))
-                .collect::<Result<Vec<_>, _>>()
-                .expect("a carried value's type has a counterpart at both versions");
-            let pinned = Map::fields(from, *def, args, pin);
-            let current = Map::fields(map.to, to, &to_args, now);
-            let image = |f: &str| map.field(*def, Some(pin), f);
-            let fields: Vec<Val> = if forward {
-                current
-                    .iter()
-                    .map(|(n, _)| {
-                        let at = pinned
-                            .iter()
-                            .position(|(f, _)| image(f).as_deref() == Some(n))
-                            .expect("a whole value's every current field has a pinned one");
-                        recode(versions, &pinned[at].1, &fs[at], true)
-                    })
-                    .collect()
-            } else {
-                pinned
-                    .iter()
-                    .map(|(f, t)| {
-                        let n =
-                            image(f).expect("a returned value's every pinned field has an image");
-                        let at = current
-                            .iter()
-                            .position(|(c, _)| *c == n)
-                            .expect("an image field is a field of the current constructor");
-                        recode(versions, t, &fs[at], false)
-                    })
-                    .collect()
-            };
-            Val::ctor(if forward { now } else { pin }, fields)
+            data(versions, (*def, args), (*c, fs), forward)?
         }
         (Ty::Tag(t), Val::Ctor(c, fs)) if fs.is_empty() => {
             let Ty::Data { def, .. } = repr(from, t) else {
-                return v.clone();
+                return Some(v.clone());
             };
             let c = if forward {
                 map.ctor(def, *c)
             } else {
                 map.ctor_back(def, *c)
             };
-            Val::tag(c.expect("a carried tag's constructor has a counterpart at both versions"))
+            Val::tag(c?)
         }
-        (Ty::Key { rel, .. }, _) => {
-            let rel = &from.declared(*rel);
-            let tys: Vec<Ty> = key_names(from, *rel)
-                .iter()
-                .map(|f| key_field_ty(from, *rel, f))
-                .collect();
-            let (Val::Record(fs), [_, _, ..]) = (v, tys.as_slice()) else {
-                return recode(versions, &tys[0], v, forward);
-            };
-            let order = map
-                .key_order(*rel)
-                .expect("a carried key's every field has a counterpart at both versions");
-            let at: Vec<usize> = match order {
-                Some(order) => order.into_iter().map(|(p, _)| p).collect(),
-                None => (0..fs.len()).collect(),
-            };
-            let mut out = fs.to_vec();
-            for (i, &p) in at.iter().enumerate() {
-                if forward {
-                    out[i] = recode(versions, &tys[p], &fs[p], true);
-                } else {
-                    out[p] = recode(versions, &tys[p], &fs[i], false);
-                }
-            }
-            Val::record(out)
-        }
+        (Ty::Key { rel, .. }, _) => key(versions, from.declared(*rel), v, forward)?,
         (Ty::Record(ts), Val::Record(fs)) => Val::record(
-            ts.iter()
-                .zip(fs.iter())
+            (ts.iter().zip(fs.iter()))
                 .map(|((_, t), f)| recode(versions, t, f, forward))
-                .collect(),
+                .collect::<Option<_>>()?,
         ),
         (Ty::Sum { ctors, .. }, Val::Ctor(c, fs)) => {
             let Some((_, ts)) = ctors.get(*c as usize) else {
-                return v.clone();
+                return Some(v.clone());
             };
-            let fields = ts
-                .iter()
-                .zip(fs.iter())
+            let fields = (ts.iter().zip(fs.iter()))
                 .map(|((_, t), f)| recode(versions, t, f, forward))
-                .collect();
+                .collect::<Option<_>>()?;
             Val::ctor(*c, fields)
         }
         (Ty::Set(t) | Ty::NonEmpty(t), Val::Set(s)) => Val::set(
-            s.iter()
+            (s.iter())
                 .map(|e| recode(versions, t, e, forward))
-                .collect::<BTreeSet<_>>(),
+                .collect::<Option<BTreeSet<_>>>()?,
         ),
         (Ty::Set(t) | Ty::NonEmpty(t), Val::List(l)) => {
             let mut seen = BTreeSet::new();
-            let elems: Vec<Val> = l
-                .iter()
-                .map(|e| recode(versions, t, e, forward))
-                .filter(|e| seen.insert(e.clone()))
-                .collect();
+            let mut elems = Vec::new();
+            for e in l.iter() {
+                let e = recode(versions, t, e, forward)?;
+                if seen.insert(e.clone()) {
+                    elems.push(e);
+                }
+            }
             Val::List(Arc::from(elems))
         }
         _ => v.clone(),
+    })
+}
+
+/// Returns `fs`, the fields of constructor `c` of declared sum `def` at arguments `args`, as the
+/// other version holds the value.
+fn data(
+    versions: &Versions<'_>,
+    (def, args): (TypeId, &[Ty]),
+    (c, fs): (u32, &[Val]),
+    forward: bool,
+) -> Option<Val> {
+    let (map, from) = (&versions.map, versions.from);
+    let (pin, now) = if forward {
+        (Some(c), map.ctor(def, c))
+    } else {
+        (map.ctor_back(def, c), Some(c))
+    };
+    let (pin, now, to) = (pin?, now?, map.def(def)?);
+    let to_args = (args.iter())
+        .map(|a| map.ty(a).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let pinned = Map::fields(from, def, args, pin);
+    let current = Map::fields(map.to, to, &to_args, now);
+    let image = |f: &str| map.field(def, Some(pin), f);
+    let fields: Vec<Val> = if forward {
+        (current.iter())
+            .map(|(n, _)| {
+                let at = (pinned.iter()).position(|(f, _)| image(f).as_deref() == Some(n))?;
+                recode(versions, &pinned[at].1, fs.get(at)?, true)
+            })
+            .collect::<Option<_>>()?
+    } else {
+        (pinned.iter())
+            .map(|(f, t)| {
+                let n = image(f)?;
+                let at = current.iter().position(|(c, _)| *c == n)?;
+                recode(versions, t, fs.get(at)?, false)
+            })
+            .collect::<Option<_>>()?
+    };
+    Some(Val::ctor(if forward { now } else { pin }, fields))
+}
+
+/// Returns `v`, a key of `rel` at the pinned version, as the other version holds it.
+fn key(versions: &Versions<'_>, rel: RelId, v: &Val, forward: bool) -> Option<Val> {
+    let from = versions.from;
+    let tys: Vec<Ty> = (key_names(from, rel).iter())
+        .map(|f| key_field_ty(from, rel, f))
+        .collect();
+    let (Val::Record(fs), [_, _, ..]) = (v, tys.as_slice()) else {
+        return recode(versions, tys.first()?, v, forward);
+    };
+    let at: Vec<usize> = match versions.map.key_order(rel).ok()? {
+        Some(order) => order.into_iter().map(|(p, _)| p).collect(),
+        None => (0..fs.len()).collect(),
+    };
+    let mut out = fs.to_vec();
+    for (i, &p) in at.iter().enumerate() {
+        if forward {
+            *out.get_mut(i)? = recode(versions, tys.get(p)?, fs.get(p)?, true)?;
+        } else {
+            *out.get_mut(p)? = recode(versions, tys.get(p)?, fs.get(i)?, false)?;
+        }
     }
+    Some(Val::record(out))
 }

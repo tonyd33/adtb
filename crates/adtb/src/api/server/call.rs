@@ -264,7 +264,10 @@ impl<R: Runtime> Call<R> {
     fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
         let shown = match self.shared.state.lock(&self.shared.rt).request {
             Some(r) if !self.unrecorded.get() => r.error(),
-            _ => err,
+            _ => match &self.work {
+                Work::Registered(bound) => bound.reported(err),
+                Work::Text => err,
+            },
         };
         let shown = match self
             .admitted

@@ -357,7 +357,6 @@
 "crates/adtb/src/api/error.rs" = 1
 "crates/adtb/src/api/error_value.rs" = 1
 "crates/adtb/src/api/mod.rs" = 1
-"crates/adtb/src/api/pinned.rs" = 1
 "crates/adtb/src/api/registered/mod.rs" = 1
 "crates/adtb/src/api/server/gate.rs" = 1
 "crates/adtb/src/api/server/mod.rs" = 1

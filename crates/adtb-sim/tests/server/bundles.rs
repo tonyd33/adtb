@@ -1013,16 +1013,10 @@ txn put () -> I64 =
                     0,
                     vec![Value::Int(1), Value::text("same"), Value::text("x")],
                 );
-                let link = Value::ctor(
-                    1,
-                    vec![Value::Int(9), Value::text("same"), Value::text("u")],
-                );
-                let mut rows = vec![plain, link];
-                rows.sort();
                 Err(RejectReason::Violated {
                     constraint: "auth::notes.unique(slug)".into(),
-                    report: adtb::Report::of_rows(rows),
-                    redacted: 0,
+                    report: adtb::Report::of_rows(vec![plain]),
+                    redacted: 1,
                 })
             } else {
                 Ok(())

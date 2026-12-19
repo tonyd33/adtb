@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use adtb_lang::types::{Base, Ty};
+
 use crate::exec::Val;
 
 use super::super::error::{ConflictOn, Error, Limit, RejectReason, Report, RetryReason};
@@ -16,6 +18,7 @@ fn i64le(n: i64) -> Vec<u8> {
 #[test]
 fn an_error_encodes_as_its_prelude_value() {
     let report = Report::new(
+        Ty::Base(Base::I64),
         vec![Val::Int(1)],
         (vec![0x04], vec![1, 1, 0, 0, 0, 0, 0, 0, 0]),
     );

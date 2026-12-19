@@ -76,24 +76,33 @@ pub enum RetryReason {
     Shutdown,
 }
 
-/// The report of a `Violated` error: the rows the violated constraint's query returns, and its
-/// bytes, the result descriptor of their type then the rows as a Rows body. Two reports of one
-/// constraint are equal, and debug alike, when their rows are: the bytes follow from the rows and
-/// the constraint.
+/// The report of a `Violated` error: the rows the violated constraint's query returns, of type
+/// `row`, and its bytes, the ResultType of their type then the rows as a Rows body. Two reports
+/// of one constraint are equal, and debug alike, when their rows are: the bytes follow from the
+/// rows and the constraint.
 #[derive(Clone)]
 pub struct Report {
     rows: Vec<Val>,
+    wire: Arc<Wire>,
+}
+
+/// The type of a report's rows and its bytes, the first `descriptor` of them its ResultType.
+struct Wire {
+    row: Ty,
     descriptor: usize,
-    wire: Arc<[u8]>,
+    bytes: Vec<u8>,
 }
 
 impl Report {
-    /// Returns the report of `rows` whose bytes are `descriptor` and then `body`.
-    pub(super) fn new(rows: Vec<Val>, (descriptor, body): (Vec<u8>, Vec<u8>)) -> Report {
+    /// Returns the report of `rows`, of type `row`, whose bytes are `descriptor` and then `body`.
+    pub(super) fn new(row: Ty, rows: Vec<Val>, (descriptor, body): (Vec<u8>, Vec<u8>)) -> Report {
         Report {
             rows,
-            descriptor: descriptor.len(),
-            wire: [descriptor, body].concat().into(),
+            wire: Arc::new(Wire {
+                row,
+                descriptor: descriptor.len(),
+                bytes: [descriptor, body].concat(),
+            }),
         }
     }
 
@@ -101,19 +110,26 @@ impl Report {
         &self.rows
     }
 
+    /// Returns the type of the rows.
+    pub(super) fn row(&self) -> &Ty {
+        &self.wire.row
+    }
+
     pub fn bytes(&self) -> &[u8] {
-        &self.wire
+        &self.wire.bytes
     }
 
     /// Returns the report with every row withheld.
     pub(super) fn withheld(&self) -> Report {
-        Report::new(Vec::new(), (self.wire[..self.descriptor].to_vec(), vec![0]))
+        let w = &self.wire;
+        let descriptor = w.bytes[..w.descriptor].to_vec();
+        Report::new(w.row.clone(), Vec::new(), (descriptor, vec![0]))
     }
 
     /// Returns a report of `rows` with no bytes, equal to every report of those rows.
     #[cfg(any(test, feature = "testing"))]
     pub fn of_rows(rows: Vec<Val>) -> Report {
-        Report::new(rows, (Vec::new(), Vec::new()))
+        Report::new(Ty::Unit, rows, (Vec::new(), Vec::new()))
     }
 }
 
@@ -1059,7 +1075,7 @@ mod tests {
         );
         let violated = Error::rejected(RejectReason::Violated {
             constraint: "app::users.unique(email)".into(),
-            report: Report::new(vec![Val::Int(1)], (Vec::new(), Vec::new())),
+            report: Report::of_rows(vec![Val::Int(1)]),
             redacted: 0,
         });
         assert_eq!(

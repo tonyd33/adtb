@@ -330,6 +330,17 @@ impl Checked {
         Ok(super::text::rows(self.schema(), ty, out).delivered(ordered))
     }
 
+    /// Returns `err`, the failure of a call of `entry`, with a violation's report encoded at the
+    /// version the registration is checked at.
+    fn reported(&self, entry: &Entry, err: Error) -> Error {
+        match &entry.served {
+            Some(served) => {
+                pinned::reported(&pinned::Versions::new(self.schema(), served.schema()), err)
+            }
+            None => err,
+        }
+    }
+
     /// Record the queries and transactions of a bundle whose calls run in `bundles`.
     pub(super) fn explained(&self, bundles: &mut Bundles) {
         let Some(h) = self.header.as_ref() else {
@@ -1110,11 +1121,13 @@ impl<R: Runtime> Registered<R> {
             self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
         let queued = self.queued(args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
-        let done = e.call(&admitted, opts, || {
-            if due {
-                e.renew(&self.checked.name);
-            }
-        })?;
+        let done = e
+            .call(&admitted, opts, || {
+                if due {
+                    e.renew(&self.checked.name);
+                }
+            })
+            .map_err(|err| self.checked.reported(entry, err))?;
         let value = self.checked.encoded(entry, one(e, entry, done.value))?;
         Ok(match entry.kind {
             Callable::Txn => Called::Committed(Committed {
@@ -1243,11 +1256,13 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             Authority::Owner,
         )?;
         let at = RunsAt::Pinned(reg.checked.version);
-        let rows = self.run(e, &admitted, at, opts, || {
-            if due {
-                e.renew(&reg.checked.name);
-            }
-        })?;
+        let rows = self
+            .run(e, &admitted, at, opts, || {
+                if due {
+                    e.renew(&reg.checked.name);
+                }
+            })
+            .map_err(|err| reg.checked.reported(entry, err))?;
         let value = reg.checked.encoded(entry, one(e, entry, rows.value))?;
         Ok(match entry.kind {
             Callable::Txn => InTxn::Pending(value),
@@ -1434,6 +1449,13 @@ impl<R: Runtime> Registered<R> {
 impl Bound {
     pub(super) fn name(&self) -> &str {
         &self.checked.name
+    }
+
+    /// Returns `err`, the failure of the call, with a violation's report encoded at the version
+    /// the registration is checked at.
+    pub(super) fn reported(&self, err: Error) -> Error {
+        self.checked
+            .reported(&self.checked.entries[self.entry], err)
     }
 
     /// Returns the schema the registration is checked against.

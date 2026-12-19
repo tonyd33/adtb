@@ -4,7 +4,7 @@ use std::time::Duration;
 use adtb_lang::ids::{CatCtorId, TYPES};
 use adtb_lang::schema::{self, PRELUDE_SRC, Schema};
 use adtb_lang::textual::parse;
-use adtb_lang::types::{Ty, TypeId};
+use adtb_lang::types::{Base, Ty, TypeId};
 
 use crate::api::error_value::Sums;
 
@@ -738,7 +738,7 @@ fn each_error_has_its_value_under_the_shipped_and_the_reversed_prelude() {
         }
         let violated = reject(RejectReason::Violated {
             constraint: text("shop::paid"),
-            report: Report::new(Vec::new(), (vec![0x04], vec![0])),
+            report: Report::new(Ty::Base(Base::I64), Vec::new(), (vec![0x04], vec![0])),
             redacted: 2,
         });
         let want = r#"Rejected { reason: Violated { constraint: "shop::paid", report: Report(0x0400), redacted: 2 } }"#;
