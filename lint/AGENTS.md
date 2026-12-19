@@ -2,7 +2,10 @@
 
 The rules `cargo xtask lint` runs with `tql`. `rules.toml` gives each query its include and
 exclude globs, `*` within a path component and `**` across, and its rows, zero or ratchet;
-`allowlist.toml` holds each ratchet row's count per file. The runner is `xtask/src/lint/mod.rs`.
+`allowlist.toml` holds each ratchet row's count per file. A rule whose `within` key is `testing` runs
+only over the files of its set that a module gated on the feature `testing` holds, which the runner
+finds from the module declarations. A query imports a module from a file beside it named for the
+module and headed with its name and the grammar, as `lint/Gates.tql` is. The runner is `xtask/src/lint/mod.rs`.
 
 - A query sees syntax, not types: it matches node kinds and their text. A name imported under an
   alias, a method on an inferred type or a call inside a macro escapes it;

@@ -1,0 +1,51 @@
+-- The feature gate `testing_gates` counts and what the modules it gates expose. `gated` matches a
+-- predicate naming the feature `testing` by value: a raw string, a `\x` or `\u{..}` escape of any
+-- letter and a line continuation between letters. `gated_modules` are the inline modules an outer
+-- `cfg` naming the feature gates. `exposed` is each item, field or method declared plain `pub` and
+-- each name a plain `pub use` binds, a glob or `self` counting once.
+
+module Gates (gated, gated_modules, exposed, within) for rust;
+
+import Data.List (filter);
+import Data.Foldable (concat_map);
+
+gated t = text t ~ r"\bfeature\s*=\s*(r#*\x22testing\x22|\x22(\\\r?\n\s*)*(t|\\x74|\\u\{[0_]*7_*4_*\})(\\\r?\n\s*)*(e|\\x65|\\u\{[0_]*6_*5_*\})(\\\r?\n\s*)*(s|\\x73|\\u\{[0_]*7_*3_*\})(\\\r?\n\s*)*(t|\\x74|\\u\{[0_]*7_*4_*\})(\\\r?\n\s*)*(i|\\x69|\\u\{[0_]*6_*9_*\})(\\\r?\n\s*)*(n|\\x6[eE]|\\u\{[0_]*6_*[eE]_*\})(\\\r?\n\s*)*(g|\\x67|\\u\{[0_]*6_*7_*\})(\\\r?\n\s*)*\x22)";
+
+cfg_gate n = has (children_of_kind :attribute | keep (\a -> has (children_of_kind :identifier | keep (\i -> text i == "cfg")) a `and` has (#arguments | keep gated) a)) n;
+
+-- Returns the inline modules among the siblings `ns` that a `cfg` naming the feature gates.
+inline g ns = case ns of {
+  [] -> [];
+  n : rest -> if is_kind :attribute_item n then inline (g `or` cfg_gate n) rest
+    else if is_extra n then inline g rest
+    else if g `and` is_kind :mod_item n `and` has #body n then n : inline False rest
+    else inline False rest;
+};
+
+among m ns = case ns of {
+  [] -> False;
+  n : rest -> (range n == range m) `or` among m rest;
+};
+
+gated_modules = do {
+  m <- descendants_of_kind :mod_item;
+  guard $ has (parent | keep (\p -> among m (inline False (run children p)))) m;
+  return m;
+};
+
+leaves a = if is_kind :use_list a then concat_map leaves (filter (\c -> is_named c `and` not (is_extra c)) (run children a))
+  else if is_kind :scoped_use_list a then concat_map leaves (run #list a)
+  else [a];
+
+exposed = do {
+  v <- descendants_of_kind :visibility_modifier;
+  guard $ text v == "pub";
+  p <- pure v | parent;
+  if is_kind :use_declaration p then pure p | #argument | Filter leaves else pure v;
+};
+
+-- Returns whether `n` lies inside one of the nodes `ms`.
+within ms n = case ms of {
+  [] -> False;
+  m : rest -> has (ancestors | keep (\a -> range a == range m)) n `or` within rest n;
+};

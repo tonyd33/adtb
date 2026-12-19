@@ -1,0 +1,13 @@
+-- testing_gates, over the sources the modules gated on the feature `testing` hold, which the
+-- runner finds: each item, field or method declared plain `pub` and each name a plain `pub use`
+-- binds, a glob or `self` counting once, outside an inline gated module, which testing-gates.tql
+-- counts. Not seen: an item a macro declares or emits and a `#[macro_export]` macro.
+
+import Gates (gated_modules, exposed, within);
+
+main = do {
+  bodies <- collect (gated_modules | #body);
+  s <- exposed;
+  guard $ not (within bodies s);
+  return ("testing_gates", range s);
+};

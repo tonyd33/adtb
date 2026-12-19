@@ -28,3 +28,13 @@ fn shorter() {}
 #[doc = "cfg(feature = \"testing\")"]
 fn documented() {}
 fn uncalled() -> bool { cfg!(feature = "tests") }
+#[cfg(any(test, feature = "testing"))]
+// kept
+pub(super) mod inline {
+    pub use a::{b, c::{d as e, *}, self};
+    pub fn f() {}
+    pub(crate) fn g() {}
+    pub struct S { pub x: u8, y: u8 }
+}
+#[cfg(test)]
+pub mod unit_only { pub fn h() {} }

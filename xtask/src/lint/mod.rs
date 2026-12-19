@@ -1,6 +1,7 @@
 //! `cargo xtask lint`: the TQL rules under `lint/`, as `lint/rules.toml` declares them.
 
 mod allowlist;
+mod gated;
 mod glob;
 #[cfg(test)]
 mod tests;
@@ -44,7 +45,17 @@ struct Declared {
     include: Vec<String>,
     #[serde(default)]
     exclude: Vec<String>,
+    #[serde(default)]
+    within: Option<Within>,
     rows: BTreeMap<String, toml::Value>,
+}
+
+/// A narrowing of a rule's files to those that modules of one kind hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Within {
+    /// The sources modules gated on the feature `testing` hold.
+    Testing,
 }
 
 /// One run of a query over one file set, and the rows it feeds.
@@ -53,6 +64,7 @@ struct Rule {
     query: String,
     include: Vec<String>,
     exclude: Vec<String>,
+    within: Option<Within>,
     rows: BTreeMap<String, Row>,
 }
 
@@ -168,6 +180,7 @@ fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
             query: declared.query,
             include: declared.include,
             exclude: declared.exclude,
+            within: declared.within,
             rows,
         });
     }
@@ -251,8 +264,13 @@ fn tally(root: &Path, rules: &[Rule]) -> Result<Tally, String> {
                 tally.counts.entry(row.clone()).or_default();
             }
         }
-        let files = glob::files(root, &rule.include, &rule.exclude)
+        let mut files = glob::files(root, &rule.include, &rule.exclude)
             .map_err(|e| format!("{STEP}: {name}: {e}"))?;
+        if rule.within == Some(Within::Testing) {
+            let gated =
+                gated::testing_files(root, &files).map_err(|e| format!("{STEP}: {name}: {e}"))?;
+            files.retain(|file| gated.contains(file));
+        }
         if files.is_empty() {
             return Err(format!(
                 "{STEP}: {name}: its include and exclude patterns leave no file"

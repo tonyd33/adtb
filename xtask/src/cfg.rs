@@ -1,6 +1,7 @@
 //! Which code compiles only for tests: code under a `cfg` that implies `test` or the feature
 //! `testing`.
 
+use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ImplItem, Item, Meta, Token, TraitItem};
 
@@ -12,6 +13,33 @@ pub(crate) fn gated(attrs: &[Attribute]) -> bool {
         .filter(|attr| attr.path().is_ident("cfg"))
         .filter_map(|attr| attr.parse_args::<Meta>().ok())
         .any(|meta| for_tests(&meta))
+}
+
+/// Returns whether a `cfg` among `attrs` names the feature `testing` anywhere in its predicate, or
+/// does not parse.
+pub(crate) fn names_testing(attrs: &[Attribute]) -> bool {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg"))
+        .any(|attr| {
+            attr.parse_args::<Meta>()
+                .map_or(true, |meta| testing_in(&meta))
+        })
+}
+
+fn testing_in(meta: &Meta) -> bool {
+    match meta {
+        Meta::Path(_) => false,
+        Meta::NameValue(pair) => {
+            pair.path
+                .get_ident()
+                .is_some_and(|i| i.unraw() == "feature")
+                && matches!(&pair.value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value() == "testing")
+        }
+        Meta::List(list) => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .map_or(true, |arms| arms.iter().any(testing_in)),
+    }
 }
 
 fn for_tests(meta: &Meta) -> bool {

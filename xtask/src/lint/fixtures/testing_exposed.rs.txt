@@ -1,0 +1,15 @@
+pub fn top() {}
+pub(crate) fn inner() {}
+pub use x::{y, z as w};
+pub(crate) use q::r;
+impl T {
+    pub fn method(&self) {}
+}
+pub struct S { pub a: u8, b: u8 }
+#[cfg(feature = "testing")]
+pub mod gated {
+    pub fn counted_by_the_gate_rule() {}
+}
+#[cfg(test)]
+mod unit { pub fn h() {} }
+pub use m::*;

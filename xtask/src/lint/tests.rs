@@ -12,6 +12,7 @@ fn rule(query: &str, rows: &[(&str, Kind)]) -> Rule {
         query: query.to_owned(),
         include: Vec::new(),
         exclude: Vec::new(),
+        within: None,
         rows: rows
             .iter()
             .map(|&(row, kind)| {
@@ -628,7 +629,87 @@ fn each_collection_constructor_called_or_passed_collect_to_vec_vec_and_a_kept_or
 fn a_testing_feature_gate_is_a_site_however_its_name_is_spelled_and_another_feature_is_not() {
     assert_eq!(
         sites_of("testing-gates.tql", "testing_gates", "testing_gates.rs.txt"),
-        lines_of("testing_gates.rs.txt", &[1, 3, 5, 6, 7, 9, 11, 13, 15, 17])
+        lines_of(
+            "testing_gates.rs.txt",
+            &[
+                1, 3, 5, 6, 7, 9, 11, 13, 15, 17, 31, 34, 34, 34, 34, 35, 37, 37
+            ]
+        )
+    );
+}
+
+#[test]
+fn each_plain_pub_item_field_method_and_re_exported_name_is_exposed_outside_an_inline_gated_module()
+{
+    assert_eq!(
+        sites_of(
+            "testing-exposed.tql",
+            "testing_gates",
+            "testing_exposed.rs.txt"
+        ),
+        lines_of("testing_exposed.rs.txt", &[1, 3, 3, 6, 8, 8, 10, 14, 15])
+    );
+}
+
+#[test]
+fn a_module_a_cfg_naming_the_feature_testing_gates_holds_its_file_and_every_file_below_it() {
+    let root = std::env::temp_dir().join(format!("xtask-lint-gated-{}", std::process::id()));
+    let gated_mod = "#[cfg(feature = \"testing\")]\n";
+    for (file, text) in [
+        (
+            "crates/a/src/lib.rs",
+            format!(
+                "{gated_mod}pub mod testing;\n#[cfg(test)]\nmod tests;\nmod plain;\n\
+                 #[cfg(any(test, feature = \"testing\"))]\nmod inline_gate {{ mod held; }}\n\
+                 {gated_mod}#[path = \"elsewhere/aside.rs\"]\nmod aside;\nmod whole;\n"
+            ),
+        ),
+        ("crates/a/src/testing/mod.rs", "mod child;\n".to_owned()),
+        ("crates/a/src/testing/child.rs", "mod grand;\n".to_owned()),
+        ("crates/a/src/testing/child/grand.rs", String::new()),
+        ("crates/a/src/tests.rs", String::new()),
+        ("crates/a/src/plain.rs", format!("{gated_mod}mod nested;\n")),
+        ("crates/a/src/plain/nested.rs", String::new()),
+        ("crates/a/src/inline_gate/held.rs", String::new()),
+        ("crates/a/src/elsewhere/aside.rs", "mod sub;\n".to_owned()),
+        ("crates/a/src/elsewhere/sub.rs", String::new()),
+        (
+            "crates/a/src/whole.rs",
+            "#![cfg(feature = \"testing\")]\n".to_owned(),
+        ),
+        ("crates/b/src/lib.rs", format!("{gated_mod}mod gone;\n")),
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("a file under a directory"))
+            .expect("the scratch tree is written");
+        std::fs::write(&path, text).expect("the scratch tree is written");
+    }
+    let of = |pattern: &str| {
+        let files = glob::files(&root, &[pattern.to_owned()], &[]).expect("the pattern matches");
+        gated::testing_files(&root, &files)
+    };
+    let a = of("crates/a/**/*.rs");
+    let b = of("crates/b/**/*.rs");
+    std::fs::remove_dir_all(&root).expect("the scratch tree is removed");
+    assert_eq!(
+        a,
+        Ok(BTreeSet::from(
+            [
+                "crates/a/src/elsewhere/aside.rs",
+                "crates/a/src/elsewhere/sub.rs",
+                "crates/a/src/inline_gate/held.rs",
+                "crates/a/src/plain/nested.rs",
+                "crates/a/src/testing/child.rs",
+                "crates/a/src/testing/child/grand.rs",
+                "crates/a/src/testing/mod.rs",
+                "crates/a/src/whole.rs",
+            ]
+            .map(String::from)
+        ))
+    );
+    assert_eq!(
+        b,
+        Err("crates/b/src/lib.rs: no file holds the module gone".to_owned())
     );
 }
 

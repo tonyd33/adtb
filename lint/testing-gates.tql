@@ -1,10 +1,12 @@
 -- testing_gates: each `cfg` or `cfg_attr` attribute, outer or inner, and each `cfg!` call whose
--- arguments name the feature `testing`, once per attribute or call. The name matches by value: a
--- raw string, a `\x` or `\u{..}` escape of any letter and a line continuation between letters.
--- Not seen: a comment inside the predicate, an attribute or call inside a macro's token tree, one a
--- macro emits, and a feature that enables `testing` under another name.
+-- arguments name the feature `testing`, once per attribute or call, and each item an inline module
+-- such a `cfg` gates exposes. The name matches by value: a raw string, a `\x` or `\u{..}` escape of
+-- any letter and a line continuation between letters. testing-exposed.tql counts what the modules
+-- in files of their own expose. Not seen: a comment inside the predicate, an attribute, call or
+-- item inside a macro's token tree, one a macro emits, an inline module a `cfg_attr` gates and a
+-- feature that enables `testing` under another name.
 
-gated t = text t ~ r"\bfeature\s*=\s*(r#*\x22testing\x22|\x22(\\\r?\n\s*)*(t|\\x74|\\u\{[0_]*7_*4_*\})(\\\r?\n\s*)*(e|\\x65|\\u\{[0_]*6_*5_*\})(\\\r?\n\s*)*(s|\\x73|\\u\{[0_]*7_*3_*\})(\\\r?\n\s*)*(t|\\x74|\\u\{[0_]*7_*4_*\})(\\\r?\n\s*)*(i|\\x69|\\u\{[0_]*6_*9_*\})(\\\r?\n\s*)*(n|\\x6[eE]|\\u\{[0_]*6_*[eE]_*\})(\\\r?\n\s*)*(g|\\x67|\\u\{[0_]*6_*7_*\})(\\\r?\n\s*)*\x22)";
+import Gates (gated, gated_modules, exposed, within);
 
 attributes = do {
   a <- descendants_of_kind :attribute;
@@ -23,4 +25,11 @@ calls = do {
   return m;
 };
 
-main = attributes `alt` calls | arr (\n -> ("testing_gates", range n));
+inside = do {
+  bodies <- collect (gated_modules | #body);
+  s <- exposed;
+  guard $ within bodies s;
+  return s;
+};
+
+main = attributes `alt` calls `alt` inside | arr (\n -> ("testing_gates", range n));
