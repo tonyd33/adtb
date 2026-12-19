@@ -224,17 +224,20 @@ fn damaged(rt: &SimRuntime, e: &Arc<Elems>) -> (iso::Txn, (Pid, Damage), Quarant
     (setup, page, mark)
 }
 
-/// Commit a counter, a cell and an append of [`FIRST`] to [`KEY`]. Returns the history's
-/// transaction of the setup.
+/// Commit a counter and a cell, then an append of [`FIRST`] to [`KEY`]. Returns the history's
+/// transaction of the append.
 fn seeded(rt: &SimRuntime, e: &Arc<Elems>) -> iso::Txn {
     let setup = Worker::start(rt, e, Kind::ReadWrite);
     let insert = Req::Text("insert counters { id: 1, n: 0 }".to_owned());
     setup.call(rt, insert).expect("a counter inserts");
     let cell = Req::Text("insert cells.Even { id: 1, n: 0, m: 0, pad: \"\" }".to_owned());
     setup.call(rt, cell).expect("a cell inserts");
-    setup.call(rt, Req::Append(KEY, FIRST)).expect("an append");
     setup.call(rt, Req::Commit).expect("the setup commits");
     rt.join(setup.thread());
+    let append = Worker::start(rt, e, Kind::ReadWrite);
+    append.call(rt, Req::Append(KEY, FIRST)).expect("an append");
+    append.call(rt, Req::Commit).expect("the append commits");
+    rt.join(append.thread());
     let append = iso::Op::Append {
         key: KEY,
         elem: FIRST,

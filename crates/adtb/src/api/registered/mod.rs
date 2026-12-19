@@ -42,15 +42,17 @@ use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::text::{New, messages, parse_new};
-use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
+use super::txn::{AdHocTransaction, Committed, RunsAt, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
 mod past;
 pub(super) use past::Past;
 mod plans;
+mod readers;
 pub(super) use check::catalog_error;
 pub(super) use plans::Owed;
+pub(super) use readers::readers;
 
 use check::{checked, stale};
 
@@ -222,6 +224,8 @@ pub(super) struct Checked {
     source_reads: Reads,
     /// The header of a bundle file's registration.
     header: Option<Header>,
+    /// The schema version its callables run at, the one a bundle pins.
+    version: u64,
     /// What the calls of each callable run.
     held: crate::write::HeldSlots,
     /// The normal program of each earlier version a read of the past was typed at.
@@ -831,48 +835,6 @@ pub(super) struct Live {
     definer: Option<String>,
 }
 
-/// Register as a reader of `catalog` each bundle of `regs` that `live` names, at the version it
-/// pins, its owner as `stored` records it. Returns those bundles.
-pub(super) fn readers(
-    catalog: &mut Catalog,
-    hash: &Hashes,
-    regs: &[Registration],
-    live: &BTreeSet<String>,
-    stored: &Stored,
-    roles: &BTreeMap<i64, String>,
-) -> Result<Vec<Live>, OpenError> {
-    let mut out = Vec::new();
-    let mut pins = Pins::default();
-    let compiled = catalog.compiled().clone();
-    for r in regs {
-        let Some((h, at)) = r.header.as_ref().filter(|(h, _)| live.contains(&h.name)) else {
-            continue;
-        };
-        let refused = |reason: Error| OpenError::RegistrationRefused {
-            bundle: r.name.clone(),
-            reason,
-        };
-        let held = catalog.held_keys();
-        let now = Over::new((catalog.source(), &compiled), hash, &held);
-        let (c, source) = match pinned(&now, (h, *at), &r.text, &mut pins).map_err(refused)? {
-            Some(pin) => (checked(&pin.over(), r), pin.source.clone()),
-            None => (checked(&now, r), catalog.source().clone()),
-        };
-        let c = c.map_err(refused)?;
-        let reader = c.reader().expect("a bundle's registration has a header");
-        catalog
-            .register(reader)
-            .map_err(|e| refused(catalog_error(catalog.schema(), e)))?;
-        let definer = definer(stored, &h.name, roles).map_err(refused)?;
-        out.push(Live {
-            checked: c,
-            source,
-            definer,
-        });
-    }
-    Ok(out)
-}
-
 /// Refuse migration `text`, applied to the version `catalog` is at, when it changes a host
 /// function's code from what a bundle of `live` pins, when a query or transaction of a bundle of
 /// `live` has no translation to the version it gives, or when the owner of a
@@ -1278,7 +1240,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             &reg.queued(args, opts.priority, opts.deadline),
             Authority::Owner,
         )?;
-        let rows = self.run(e, &admitted, opts, || {
+        let at = RunsAt::Pinned(reg.checked.version);
+        let rows = self.run(e, &admitted, at, opts, || {
             if due {
                 e.renew(&reg.checked.name);
             }

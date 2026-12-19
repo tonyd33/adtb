@@ -230,10 +230,6 @@ fn admission_checks_unused_parameters_before_running_a_write() {
             bad,
             "argument 1 of `unused` is not a value of its declared parameter type",
         );
-        assert_eq!(
-            vec!["1"],
-            api::in_txn(&mut t, "count(c for c in shop::customers)")
-        );
         t.commit(None)
             .expect("a refused call preserves the pending write");
         assert_eq!(

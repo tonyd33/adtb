@@ -8,8 +8,12 @@ in t query
 ----
 EndUser { name: "ann" }
 
-in t call app 6
+rollback t
+
+assert EndUser { name: "ann" } begin u
+
+in u call app 6
 ----
 EndUser { name: "ann" }
 
-rollback t
+rollback u

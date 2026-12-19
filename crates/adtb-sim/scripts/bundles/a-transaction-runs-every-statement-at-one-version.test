@@ -1,0 +1,65 @@
+seed 7
+use auth
+log
+  module auth
+  rename field User.name to display
+bundle web-1.0 pins 1 edition "2026-10" use names
+bundle web-2.0 pins 2 edition "2026-10"
+  import auth
+  query names () -> Set Text = from u in users select u.display
+bundle admin-2.0 pins 2 edition "2026-10"
+  import auth
+  query names () -> Set Text = from u in users select u.display
+reopen
+
+call web-1.0 2 committed
+  "ann"
+----
+users.key(1)
+
+begin registered
+
+in registered call web-1.0 1
+----
+"ann"
+
+in registered error MixedVersions
+  from u in users select u.display
+
+in registered call web-2.0 1 error MixedVersions
+
+in registered call web-1.0 1
+----
+"ann"
+
+commit registered
+
+begin adhoc
+
+in adhoc query
+  from u in users select u.display
+----
+"ann"
+
+in adhoc call web-2.0 1 error MixedVersions
+
+in adhoc call web-1.0 1 error MixedVersions
+
+in adhoc query
+  from u in users select u.display
+----
+"ann"
+
+commit adhoc
+
+begin pinned
+
+in pinned call web-2.0 1
+----
+"ann"
+
+in pinned call admin-2.0 1
+----
+"ann"
+
+commit pinned

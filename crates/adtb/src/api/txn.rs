@@ -71,6 +71,17 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     /// The deadline and statement limit of every call of the transaction.
     deadline: Option<SystemTime>,
     limit: Option<Duration>,
+    /// The version the transaction's first statement runs at, once one has been admitted.
+    runs_at: Option<RunsAt>,
+}
+
+/// The schema version a statement of an interactive transaction runs at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunsAt {
+    /// Ad hoc text, at the versions of the transaction's snapshot.
+    Snapshot,
+    /// A registered call, at the schema version its registration pins.
+    Pinned(u64),
 }
 
 /// A call's failure, and whether it ends the transaction.
@@ -153,6 +164,7 @@ impl<R: Runtime> Database<R> {
             local: Local::default(),
             deadline: opts.deadline,
             limit: opts.limit,
+            runs_at: None,
         })
     }
 
@@ -274,24 +286,31 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         );
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let admitted = if load { admitted.loading() } else { admitted };
-        let rows = self.run(e, &admitted, opts, || {})?;
+        let rows = self.run(e, &admitted, RunsAt::Snapshot, opts, || {})?;
         self.temps = Some(compiled);
         Ok(rows)
     }
 
-    /// Run the items of `admitted` as one call of the transaction under `opts` and the
-    /// transaction's own deadline and limit, once its grant is admitted. Returns the rows of each
-    /// item that yields a result, in item order. Invoke `on_ready` once after checking the open
-    /// engine, transaction and call options and taking the grant, while holding the engine open
-    /// and before beginning execution.
+    /// Run the items of `admitted`, a statement running at `at`, as one call of the transaction
+    /// under `opts` and the transaction's own deadline and limit, once its grant is admitted.
+    /// Returns the rows of each item that yields a result, in item order. Invoke `on_ready` once
+    /// after checking the open engine, transaction and call options and taking the grant, while
+    /// holding the engine open and before beginning execution.
+    ///
+    /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
+    /// from the first statement's.
     pub(super) fn run(
         &mut self,
         e: &Entered<'_, R>,
         admitted: &Admitted,
+        at: RunsAt,
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
     ) -> Result<Vec<DynRows>, Error> {
         let lent = self.take(e)?;
+        if *self.runs_at.get_or_insert(at) != at {
+            return Err(Error::rejected(RejectReason::MixedVersions));
+        }
         match self.run_taken(e, lent.txn(), admitted, opts, on_ready) {
             Ok(rows) => Ok(rows),
             Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
