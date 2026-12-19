@@ -21,4 +21,5 @@ mod server_authority;
 mod server_binding;
 mod server_commands;
 mod server_files;
+mod wire_conn;
 mod worker_loop;

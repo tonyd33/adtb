@@ -19,6 +19,7 @@ adtb-exec = { workspace = true, features = ["testing"] }
 adtb-heap.workspace = true
 adtb-reference.workspace = true
 adtb-server.workspace = true
+adtb-wire.workspace = true
 adtb-store = { workspace = true, features = ["testing"] }
 adtb-simkit.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"] }
