@@ -15,30 +15,34 @@ pub(crate) fn gated(attrs: &[Attribute]) -> bool {
         .any(|meta| for_tests(&meta))
 }
 
-/// Returns whether a `cfg` among `attrs` names the feature `testing` anywhere in its predicate, or
-/// does not parse.
+/// Returns whether a `cfg` among `attrs` names the feature `testing` anywhere in its predicate
+/// under an even number of `not`, or does not parse.
 pub(crate) fn names_testing(attrs: &[Attribute]) -> bool {
     attrs
         .iter()
         .filter(|attr| attr.path().is_ident("cfg"))
         .any(|attr| {
             attr.parse_args::<Meta>()
-                .map_or(true, |meta| testing_in(&meta))
+                .map_or(true, |meta| testing_in(&meta, false))
         })
 }
 
-fn testing_in(meta: &Meta) -> bool {
+fn testing_in(meta: &Meta, negated: bool) -> bool {
     match meta {
         Meta::Path(_) => false,
         Meta::NameValue(pair) => {
-            pair.path
-                .get_ident()
-                .is_some_and(|i| i.unraw() == "feature")
+            !negated
+                && pair
+                    .path
+                    .get_ident()
+                    .is_some_and(|i| i.unraw() == "feature")
                 && matches!(&pair.value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value() == "testing")
         }
-        Meta::List(list) => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .map_or(true, |arms| arms.iter().any(testing_in)),
+        Meta::List(list) => {
+            let negated = negated != list.path.get_ident().is_some_and(|i| i.unraw() == "not");
+            list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .map_or(true, |arms| arms.iter().any(|arm| testing_in(arm, negated)))
+        }
     }
 }
 

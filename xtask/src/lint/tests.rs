@@ -661,9 +661,11 @@ fn a_module_a_gate_holds_its_file_and_every_file_below_it() {
             format!(
                 "{gated_mod}pub mod testing;\n#[cfg(test)]\nmod tests;\nmod plain;\n\
                  #[cfg(any(test, feature = \"testing\"))]\nmod inline_gate {{ mod held; }}\n\
-                 {gated_mod}#[path = \"elsewhere/aside.rs\"]\nmod aside;\nmod whole;\n"
+                 {gated_mod}#[path = \"elsewhere/aside.rs\"]\nmod aside;\nmod whole;\n\
+                 #[cfg(not(any(test, feature = \"testing\")))]\nmod shipped;\n"
             ),
         ),
+        ("crates/a/src/shipped.rs", String::new()),
         ("crates/a/src/testing/mod.rs", "mod child;\n".to_owned()),
         ("crates/a/src/testing/child.rs", "mod grand;\n".to_owned()),
         ("crates/a/src/testing/child/grand.rs", String::new()),
