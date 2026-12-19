@@ -239,7 +239,11 @@ fault, a user `fail` or an internal error (`Internal`,
 [catalog.md](catalog.md#42-reasons)) in any of its statements, applies
 none of its statements' effects, and the transaction stays open with
 the effects of its earlier calls. A serialization failure aborts the whole
-transaction.
+transaction. A call cancelled before its statements end applies none of
+their effects either; one whose statements have all ended has finished,
+and a cancel or a lost connection while its results are still being
+sent leaves its effects in the transaction
+([wire.md §5.7](wire.md#57-cancel)).
 
 Every statement of a transaction runs at one schema version and one
 catalog version: ad hoc text at the schema and catalog versions

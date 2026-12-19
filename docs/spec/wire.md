@@ -654,7 +654,7 @@ AppendData bodies, by the same rules in the other direction (§7.3).
 | `attempts` | `uvarint` | Times the server ran the call (§6.4); 1 when not retried |
 | `commit` | `opt position` | The commit position, for a call that committed |
 | `snapshot` | `opt position` | The position of the snapshot a call that only read was evaluated at |
-| options | `list option` | Key 1 `incomplete` (empty): the call committed but its result rows were not all sent (§5.8) |
+| options | `list option` | Key 1 `incomplete` (empty): the call committed, or its statements in an interactive transaction ended, but its result rows were not all sent (§5.7, §5.8) |
 
 Positions are shown in examples as `epoch/lsn`, as `3/7741`.
 
@@ -673,6 +673,11 @@ the cancel arrives is answered with End. A cancelled call inside an
 interactive transaction ends that call only: the transaction stays open
 without the call's effects, and the client may continue it or roll it
 back ([transactions.md](transactions.md#5-interactive-transactions)).
+A call inside an interactive transaction whose statements have all
+ended when the Cancel arrives has finished: its effects stay in the
+transaction, the server drops the result rows not yet sent and ends
+the stream with End carrying the option `incomplete`. Closing the
+connection after its statements end leaves its effects alike.
 
 ### 5.8 Stream idle limit
 
