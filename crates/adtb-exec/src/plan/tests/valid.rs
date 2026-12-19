@@ -197,7 +197,7 @@ fn a_route_outside_its_index_repeated_or_to_another_heap_is_refused() {
         Err(Broken::RouteHeap { ctor: 0, heap: h1 }),
         broken(&p, &|e| routes(e)[0].heap = h1)
     );
-    let unknown = IndexId(u64::MAX);
+    let unknown = IndexId::from_raw(u64::MAX);
     assert_eq!(
         Err(Broken::UnknownIndex(unknown)),
         broken(&p, &|e| {
@@ -355,8 +355,11 @@ fn a_probe_of_no_build_of_its_query_is_refused() {
         Step::Probe { build, .. } => Some(build),
         _ => None,
     });
-    *probe.expect("a probe") = BuildId(1);
-    assert_eq!(Err(Broken::UnknownBuild(BuildId(1))), check(&f, &p));
+    *probe.expect("a probe") = BuildId::from_raw(1);
+    assert_eq!(
+        Err(Broken::UnknownBuild(BuildId::from_raw(1))),
+        check(&f, &p)
+    );
 }
 
 #[test]
@@ -364,7 +367,7 @@ fn a_build_that_is_not_filtered_scans_is_refused() {
     let f = running();
     let mut p = hash_join(&f);
     query_mut(&mut p).builds[0].pipelines[0].chain.end = End::Fork(Vec::new());
-    assert_eq!(Err(Broken::BuildShape(BuildId(0))), check(&f, &p));
+    assert_eq!(Err(Broken::BuildShape(BuildId::from_raw(0))), check(&f, &p));
 }
 
 #[test]
@@ -372,7 +375,7 @@ fn a_bounded_plan_holding_a_scan_or_a_build_is_refused() {
     let f = running();
     let p = hash_join(&f);
     assert_eq!(
-        Err(Broken::BoundedBuild(BuildId(0))),
+        Err(Broken::BoundedBuild(BuildId::from_raw(0))),
         check_in(&f, &f.catalog, &p, true)
     );
     let (p, _) = valid(&f, MATCH, &[]);

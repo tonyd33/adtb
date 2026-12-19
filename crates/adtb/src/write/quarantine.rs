@@ -728,7 +728,7 @@ impl<R: Runtime> Mapping<'_, R> {
             if let Found::Order { index, .. }
             | Found::Orphan { index, .. }
             | Found::Missing { index, .. } = f
-                && let Some(holder) = self.db.index_holder(IndexId(*index))
+                && let Some(holder) = self.db.index_holder(IndexId::from_raw(*index))
             {
                 self.db
                     .mark_pageless(Pageless::Finding, holder, &mut failed);

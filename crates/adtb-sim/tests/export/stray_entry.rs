@@ -190,7 +190,7 @@ fn plant(db: &Database<SimRuntime>, target: Target) -> (Planted, Option<adtb::Po
         leaf,
         mark,
         what,
-        named: id.0,
+        named: id.get(),
         stray,
     };
     (planted, at)

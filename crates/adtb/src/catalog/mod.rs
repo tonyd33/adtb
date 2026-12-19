@@ -376,7 +376,7 @@ fn planned<'s>(
             .clone()
             .filter(|s| s.relation == r)
             .map(|s| IndexDesc {
-                id: IndexId(s.id.raw()),
+                id: IndexId::of(s.id),
                 ctors: s.ctors.clone(),
                 elements: s.elements.clone(),
                 unique: s.unique,
@@ -388,7 +388,7 @@ fn planned<'s>(
                 .range((r, 0)..=(r, u32::MAX))
                 .map(|((_, c), h)| (*c, *h))
                 .collect(),
-            key_index: IndexId(held_id(schema.ids().key_id(r)).raw()),
+            key_index: IndexId::of(held_id(schema.ids().key_id(r))),
             indexes,
         };
         out.insert(r, desc);
@@ -1110,7 +1110,7 @@ impl Catalog {
                     heap: heap.clone(),
                     sum: sum_of(&self.heaps, r),
                 };
-                (HeapId(u64::from(stored.heap.id().get())), stored)
+                (HeapId::of(stored.heap.id()), stored)
             })
             .collect();
         let indexes = self
@@ -1127,11 +1127,11 @@ impl Catalog {
                     .iter()
                     .map(|&c| {
                         let heap = &self.heaps[&(spec.relation, c)];
-                        (c, HeapId(u64::from(heap.id().get())))
+                        (c, HeapId::of(heap.id()))
                     })
                     .collect();
                 (
-                    IndexId(spec.id.raw()),
+                    IndexId::of(spec.id),
                     StoredIndex {
                         index: index.clone(),
                         ctors,
@@ -1154,7 +1154,7 @@ impl Catalog {
         let heaps: BTreeMap<(RelId, u32), HeapId> = self
             .heaps
             .iter()
-            .map(|(rc, h)| (*rc, HeapId(u64::from(h.id().get()))))
+            .map(|(rc, h)| (*rc, HeapId::of(h.id())))
             .collect();
         planned(
             self.schema(),

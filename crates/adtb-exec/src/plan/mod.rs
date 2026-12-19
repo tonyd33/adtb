@@ -182,7 +182,18 @@ pub struct Build {
 
 /// An index into the builds of the query a step belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BuildId(pub u32);
+pub struct BuildId(u32);
+
+impl BuildId {
+    /// Returns the build id `raw` names, whether or not its query has that build.
+    pub const fn from_raw(raw: u32) -> BuildId {
+        BuildId(raw)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Pipeline {

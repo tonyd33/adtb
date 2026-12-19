@@ -314,7 +314,7 @@ impl Catalog {
             .heaps
             .iter()
             .map(|(&(r, _), (past, of))| {
-                let id = HeapId(u64::from(*of));
+                let id = HeapId::from_raw(u64::from(*of));
                 let stored = StoredHeap {
                     row: past.row_type(),
                     heap: past.clone(),
@@ -327,12 +327,7 @@ impl Catalog {
             .kept
             .indexes
             .iter()
-            .map(|(&r, (index, _))| {
-                (
-                    IndexId(held_id(schema.ids().key_id(r)).raw()),
-                    index.clone(),
-                )
-            })
+            .map(|(&r, (index, _))| (IndexId::of(held_id(schema.ids().key_id(r))), index.clone()))
             .collect();
         let (migrations, made) = self.migrations(pager, txns)?;
         let born = self
@@ -341,7 +336,7 @@ impl Catalog {
             .map(|h| {
                 let id = h.id().get();
                 let v = made.get(&id).ok_or(Rot::Nameless(id))?;
-                Ok((HeapId(u64::from(id)), *v))
+                Ok((HeapId::from_raw(u64::from(id)), *v))
             })
             .collect::<Result<_, Error>>()?;
         Ok(Retained {

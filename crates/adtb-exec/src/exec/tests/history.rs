@@ -50,7 +50,7 @@ fn scan_beside_a_move(grant: usize) {
             heap,
             row: row_type(),
         };
-        let id = crate::plan::HeapId(u64::from(HEAP));
+        let id = crate::plan::HeapId::from_raw(u64::from(HEAP));
         let bindings = crate::exec::Bindings::new(
             Arc::new(BTreeMap::from([(id, stored(heap.clone()))])),
             Arc::default(),
@@ -280,8 +280,8 @@ fn fetch_beside_vacuum(
         heap,
         row: fields.clone(),
     };
-    let id = crate::plan::HeapId(u64::from(HEAP));
-    let ix = crate::plan::IndexId(u64::from(INDEX));
+    let id = crate::plan::HeapId::from_raw(u64::from(HEAP));
+    let ix = crate::plan::IndexId::from_raw(u64::from(INDEX));
     let bindings = crate::exec::Bindings::new(
         Arc::new(BTreeMap::from([(id, stored(heap))])),
         Arc::new(BTreeMap::from([(

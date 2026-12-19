@@ -171,7 +171,7 @@ pub fn catalog(schema: &Schema) -> Catalog {
         let n = schema.ty(r.elem_def).ctors().len() as u32;
         let all: Vec<u32> = (0..n).collect();
         let ids = &schema.ids();
-        let key_index = IndexId(ids.key_id(rel).unwrap().raw());
+        let key_index = IndexId::of(ids.key_id(rel).unwrap());
         let mut indexes = vec![IndexDesc {
             id: key_index,
             ctors: all.clone(),
@@ -181,7 +181,7 @@ pub fn catalog(schema: &Schema) -> Catalog {
         }];
         for (j, def) in r.indexes.iter().enumerate() {
             indexes.push(IndexDesc {
-                id: IndexId(ids.index_id(rel, j).unwrap().raw()),
+                id: IndexId::of(ids.index_id(rel, j).unwrap()),
                 ctors: def.scope.clone().unwrap_or_else(|| all.clone()),
                 elements: declared_elements(j, def),
                 unique: def.unique,
@@ -197,7 +197,7 @@ pub fn catalog(schema: &Schema) -> Catalog {
                 continue;
             };
             indexes.push(IndexDesc {
-                id: IndexId(id.raw()),
+                id: IndexId::of(id),
                 ctors: implied.ctors,
                 elements: vec![Element::Field(implied.field)],
                 unique: false,
@@ -209,7 +209,7 @@ pub fn catalog(schema: &Schema) -> Catalog {
             RelationDesc {
                 heaps: all
                     .iter()
-                    .map(|c| (*c, HeapId(base + u64::from(*c))))
+                    .map(|c| (*c, HeapId::from_raw(base + u64::from(*c))))
                     .collect(),
                 key_index,
                 indexes,

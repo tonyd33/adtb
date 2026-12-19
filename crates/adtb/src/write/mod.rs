@@ -887,7 +887,7 @@ impl<R: Runtime> Database<R> {
                 .find(|(_, h)| h.heap.id().get() == heap)
                 .map(|(current, _)| *current)
         });
-        let id = history.unwrap_or(HeapId(u64::from(heap)));
+        let id = history.unwrap_or(HeapId::from_raw(u64::from(heap)));
         self.rels.iter().find_map(|(r, rel)| {
             let c = rel.ctors.iter().position(|c| c.heap == id)?;
             Some((*r, u32::try_from(c).ok()?))

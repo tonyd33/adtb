@@ -383,7 +383,7 @@ impl<R: Runtime> Database<R> {
         for &i in positions {
             let id = (self.schema.ids().index_id(rel, i))
                 .unwrap_or_else(|| panic!("index {i} of {} is stored", r.name));
-            ids.insert(IndexId(id.raw()));
+            ids.insert(IndexId::of(id));
         }
         Ok(ids.into_iter().collect())
     }

@@ -621,7 +621,7 @@ impl Lower<'_> {
                     plan::Step::Bind(v, e) => Step::Bind(v.0, self.eval(e)?),
                     plan::Step::Unnest(v, t) => Step::Unnest(v.0, self.expr(*t)?),
                     plan::Step::Probe { build, key, var } => Step::Probe {
-                        build: build.0 as usize,
+                        build: build.get() as usize,
                         key: self.exprs(key)?,
                         var: var.0,
                     },

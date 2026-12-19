@@ -11,7 +11,7 @@ use crate::exec::Store;
 use crate::heap::{self, Heap};
 use crate::key::Value;
 use crate::mvcc::{Hold, Scope, Transactions, Xid};
-use crate::plan::{self, HeapId};
+use crate::plan;
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Quarantine};
 
@@ -258,7 +258,7 @@ impl<R: Runtime> Judged<R> {
             return Ok(());
         }
         let marks = pager.quarantined();
-        for &HeapId(id) in &reads.heaps {
+        for id in reads.heaps.iter().map(|h| h.get()) {
             let id = u32::try_from(id).expect("a heap id is a structure id");
             if marks.contains(&Quarantine::Heap(id)) {
                 return Err(structures.refusal(Quarantine::Heap(id)));

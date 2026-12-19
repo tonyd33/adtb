@@ -231,7 +231,7 @@ impl Catalog {
         let ids = self.heap_ids(schema, rewritten)?;
         let heaps: BTreeMap<(RelId, u32), HeapId> = ids
             .into_iter()
-            .map(|(rc, id)| (rc, HeapId(u64::from(id))))
+            .map(|(rc, id)| (rc, HeapId::from_raw(u64::from(id))))
             .collect();
         let specs = indexes(schema, texts);
         for spec in specs.values() {

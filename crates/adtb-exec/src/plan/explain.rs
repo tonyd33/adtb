@@ -339,8 +339,8 @@ impl std::fmt::Display for Unnamed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unnamed::Ctor { ty, ctor } => write!(f, "type {ty} has no constructor {ctor}"),
-            Unnamed::Heap(h) => write!(f, "heap {} is no heap of a relation", h.0),
-            Unnamed::Index(i) => write!(f, "index {} is no index of a relation", i.0),
+            Unnamed::Heap(h) => write!(f, "heap {} is no heap of a relation", h.get()),
+            Unnamed::Index(i) => write!(f, "index {} is no index of a relation", i.get()),
         }
     }
 }

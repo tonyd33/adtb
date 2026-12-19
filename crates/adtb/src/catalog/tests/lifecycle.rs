@@ -430,7 +430,7 @@ fn frees_a_migration(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (bool, Pid)
         let frees = catalog.source().version() == 0 && after < before;
         out = Some((
             frees,
-            catalog.index_of(Stored::new(key.0).id()).tree().root(),
+            catalog.index_of(Stored::new(key.get()).id()).tree().root(),
         ));
     });
     out.expect("the run finished")
@@ -696,7 +696,7 @@ fn crashed_naming(seed: u64) -> (BTreeMap<String, Vec<u8>>, Pid, Pid) {
         let key = catalog.plan().relations()[&constructors].key_index;
         made = Some((
             orphan,
-            catalog.index_of(Stored::new(key.0).id()).tree().root(),
+            catalog.index_of(Stored::new(key.get()).id()).tree().root(),
         ));
         pager.flush_log();
     });

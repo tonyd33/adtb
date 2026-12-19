@@ -145,7 +145,7 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
                 optional: f.optional,
                 action: f.on_delete,
                 index: index
-                    .map(|id| IndexId(id.raw()))
+                    .map(IndexId::of)
                     .filter(|id| indexes.iter().any(|d| d.id == *id)),
                 name: f.field,
             }
@@ -204,7 +204,7 @@ pub(super) fn rels(
             let index = schema
                 .ids()
                 .index_id(*rel, i)
-                .map(|id| IndexId(id.raw()))
+                .map(IndexId::of)
                 .filter(|id| desc.indexes.iter().any(|d| d.unique && d.id == *id))
                 .ok_or_else(|| Broken::UniqueUnindexed {
                     position: i,
@@ -220,7 +220,7 @@ pub(super) fn rels(
         let mut indexes = Vec::new();
         for d in &desc.indexes {
             let keys = IndexKeys::new(schema, Some(normal), *rel, &d.ctors, &d.elements)?;
-            let id: CatIndexId = Stored::new(d.id.0).id();
+            let id: CatIndexId = Stored::new(d.id.get()).id();
             let (clause, old_key) = match (specs.get(&id), d.fields()) {
                 (Some(spec), _) => (spec.clause.clone(), false),
                 (None, Some(fields)) if d.unique => {
@@ -229,7 +229,8 @@ pub(super) fn rels(
                 }
                 (None, _) => panic!(
                     "index {} of relation {} is neither declared nor an old key",
-                    d.id.0, r.name
+                    d.id.get(),
+                    r.name
                 ),
             };
             let unique = if d.id == desc.key_index {
@@ -242,7 +243,7 @@ pub(super) fn rels(
                 Some(format!("{}.{clause}", qualified(schema, *rel)))
             } else {
                 return Err(Broken::UniqueUnnamed {
-                    index: d.id.0,
+                    index: d.id.get(),
                     relation: r.name.clone(),
                 }
                 .into());

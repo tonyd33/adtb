@@ -224,24 +224,24 @@ impl fmt::Display for Broken {
             Broken::UnlistedHeap(heap) => write!(
                 f,
                 "a store reads only the heaps its reads list, not heap {}",
-                heap.0
+                heap.get()
             ),
             Broken::UnlistedIndex(index) => write!(
                 f,
                 "a store reads only the indexes its reads list, not index {}",
-                index.0
+                index.get()
             ),
             Broken::UnboundHeap(heap) => {
                 write!(
                     f,
                     "every heap a store's reads list is bound, not heap {}",
-                    heap.0
+                    heap.get()
                 )
             }
             Broken::UnboundIndex(index) => write!(
                 f,
                 "every index a store's reads list is bound, not index {}",
-                index.0
+                index.get()
             ),
             Broken::UnboundParam(name) => {
                 write!(

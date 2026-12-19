@@ -776,7 +776,7 @@ fn a_store_narrowed_to_a_plan_s_reads_refuses_a_heap_or_index_they_do_not_list()
         indexes: [stock.key_index].into(),
     });
     let unbound = Arc::new(adtb_exec::plan::Reads {
-        heaps: [HeapId(u64::MAX)].into(),
+        heaps: [HeapId::from_raw(u64::MAX)].into(),
         indexes: BTreeSet::new(),
     });
     let (inside, heap, index, widened, missing) =
@@ -818,9 +818,9 @@ fn a_store_narrowed_to_a_plan_s_reads_refuses_a_heap_or_index_they_do_not_list()
     );
     assert_eq!(Err(unlisted_heap(notes.heaps[&0])), widened);
     assert_eq!(
-        Err(Error::Internal(Box::new(Broken::UnboundHeap(HeapId(
-            u64::MAX
-        ))))),
+        Err(Error::Internal(Box::new(Broken::UnboundHeap(
+            HeapId::from_raw(u64::MAX)
+        )))),
         missing
     );
 }

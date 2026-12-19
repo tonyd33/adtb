@@ -385,7 +385,7 @@ impl<R: Runtime> Database<R> {
         out: &mut Vec<Found>,
     ) -> Result<(), Error> {
         let stored = &self.bindings.indexes()[&id];
-        let index = id.0;
+        let index = id.get();
         let tree = stored.index.tree();
         let tree_fault = |e: btree::Error, out: &mut Vec<Found>| {
             out.push(match e {

@@ -97,44 +97,46 @@ impl fmt::Display for Broken {
                 write!(
                     f,
                     "a scan reads the heap of its constructor, not heap {}",
-                    h.0
+                    h.get()
                 )
             }
             Broken::UnknownIndex(i) => {
-                write!(f, "a plan names indexes of the catalog, not {}", i.0)
+                write!(f, "a plan names indexes of the catalog, not {}", i.get())
             }
             Broken::LookupNotKey(i) => {
                 write!(
                     f,
                     "a lookup probes its relation's key index, not index {}",
-                    i.0
+                    i.get()
                 )
             }
             Broken::RouteNotOfIndex { index, ctor } => write!(
                 f,
                 "a route names a constructor of index {}, not {ctor}",
-                index.0
+                index.get()
             ),
             Broken::RouteTwice { index, ctor } => write!(
                 f,
                 "a probe of index {} has one route for constructor {ctor}",
-                index.0
+                index.get()
             ),
             Broken::RouteHeap { ctor, heap } => write!(
                 f,
                 "a route of constructor {ctor} reads its constructor's heap, not heap {}",
-                heap.0
+                heap.get()
             ),
-            Broken::RangeNotOrdered(i) => write!(f, "a range probes an ordered index, not {}", i.0),
+            Broken::RangeNotOrdered(i) => {
+                write!(f, "a range probes an ordered index, not {}", i.get())
+            }
             Broken::RangeNotField(i) => write!(
                 f,
                 "a range of index {} bounds a field after its key prefix",
-                i.0
+                i.get()
             ),
             Broken::PastIndex(i) => write!(
                 f,
                 "a read of the past probes no index but by key lookups, not index {}",
-                i.0
+                i.get()
             ),
             Broken::NestedPast => f.write_str("a read of the past holds no other read of the past"),
             Broken::ApartOutsidePast => {
@@ -157,7 +159,8 @@ impl fmt::Display for Broken {
             Broken::RangeBoundType { index, bound } => write!(
                 f,
                 "a bound of a range of index {} is of its field's ordered type, not term {}",
-                index.0, bound.0
+                index.get(),
+                bound.0
             ),
             Broken::UnknownBuild(b) => {
                 write!(f, "a probe reads a build of its query, not build {}", b.0)
@@ -176,7 +179,7 @@ impl fmt::Display for Broken {
                 f.write_str("a query marked total evaluates nothing that aborts")
             }
             Broken::BoundedScan(h) => {
-                write!(f, "a bounded plan scans no heap, not heap {}", h.0)
+                write!(f, "a bounded plan scans no heap, not heap {}", h.get())
             }
             Broken::BoundedBuild(b) => {
                 write!(f, "a bounded plan holds no build, not build {}", b.0)

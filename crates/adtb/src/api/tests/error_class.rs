@@ -574,7 +574,7 @@ fn term_broken_rows() -> Vec<Row> {
             "printing a cell: PrintError { message: \"p\" }",
         ),
         broken_row(
-            B::Unexplained(Unnamed::Heap(HeapId(7))),
+            B::Unexplained(Unnamed::Heap(HeapId::from_raw(7))),
             c,
             "explaining a plan: heap 7 is no heap of a relation",
         ),
