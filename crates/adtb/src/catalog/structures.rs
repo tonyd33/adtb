@@ -13,8 +13,8 @@ use crate::key::CtorId;
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
 use crate::verify::{Inventory, Owner, Sum};
-use adtb_store::storage::policy::{Holder, Phase};
 use adtb_store::storage::{HeldBy, PageError, Pager, Pid, Quarantine, Stopped};
+use adtb_store::storage::{Holder, Phase};
 
 use super::ids::{ctor_id, stored};
 use super::root::Root;

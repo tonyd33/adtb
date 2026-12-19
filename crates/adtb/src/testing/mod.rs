@@ -33,11 +33,11 @@ pub use crate::steps::{Change, Checkpoint, Map, Reindex, Retire, Step, StepFn, V
 pub use crate::vacuum::Charged;
 pub use crate::write::idle_deltas_checked;
 pub use adtb_store::panic_text;
-pub use adtb_store::storage::policy::{Holder, Phase};
 pub use adtb_store::storage::{
     Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
     Position as LogPosition, Quarantine, Record as LogRecord, Shape, Unread, manifest_hash,
 };
+pub use adtb_store::storage::{Holder, Phase};
 
 pub const TEXT_BYTES: usize = crate::api::TEXT_BYTES;
 pub use adtb_store::testing::{Probe, Records, TxnProbe};

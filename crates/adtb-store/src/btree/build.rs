@@ -1,8 +1,7 @@
 //! A tree built whole from sorted runs of entries, and the retirement of the pages of a tree a
 //! rebuild replaced.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use adtb_sys::lock::{Ranked, RankedGuard};
@@ -66,32 +65,6 @@ impl From<PageError> for BuildError {
     fn from(e: PageError) -> BuildError {
         BuildError::Page(e)
     }
-}
-
-/// Returns the entries of `runs`, each sorted, in order and each once.
-///
-/// Fail with `Duplicate` when `unique` and two different entries of one key both count, and with
-/// `Stopped` once `stop` returns true.
-pub fn merge_runs(
-    runs: Vec<Vec<RunEntry>>,
-    unique: bool,
-    stop: &dyn Fn() -> bool,
-) -> Result<Vec<Vec<u8>>, BuildError> {
-    let mut runs: Vec<_> = runs.into_iter().map(Vec::into_iter).collect();
-    let mut heads = BinaryHeap::new();
-    for (i, run) in runs.iter_mut().enumerate() {
-        if let Some(e) = run.next() {
-            heads.push(Reverse((e, i)));
-        }
-    }
-    let sorted = std::iter::from_fn(|| {
-        let Reverse((e, i)) = heads.pop()?;
-        if let Some(next) = runs[i].next() {
-            heads.push(Reverse((next, i)));
-        }
-        Some(Ok(e))
-    });
-    Merged::new(sorted, unique, stop).collect()
 }
 
 /// The entries of runs merged in order, each once.

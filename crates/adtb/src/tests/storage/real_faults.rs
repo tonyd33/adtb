@@ -16,7 +16,7 @@ use crate::testing::{Failed, Object};
 use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
 };
-use adtb_store::storage::policy::Holder;
+use adtb_store::storage::Holder;
 use adtb_store::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
 
 const RUNS: u64 = 12;

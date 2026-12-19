@@ -3,7 +3,7 @@ use super::codec::{DecodeError, Reader};
 const ONE_BYTE_LIMIT: u32 = 240;
 
 /// Append `n` as an order-preserving, prefix-free varint.
-pub fn encode(n: u32, out: &mut Vec<u8>) {
+pub(super) fn encode(n: u32, out: &mut Vec<u8>) {
     match u8::try_from(n) {
         Ok(b) if u32::from(b) < ONE_BYTE_LIMIT => out.push(b),
         _ => {

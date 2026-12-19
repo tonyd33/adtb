@@ -3,7 +3,7 @@
 mod codec;
 mod entry;
 mod hash;
-pub mod ovarint;
+mod ovarint;
 mod value;
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ mod page;
 mod pager;
 mod pagetable;
 mod pitr;
-pub mod policy;
+mod policy;
 mod quarantine;
 mod record;
 mod recovery;
@@ -90,6 +90,7 @@ pub use pager::{
     LATCHES_PER_THREAD, Options, PageError, PageExclusive, PageOptimistic, PageShared, Pager,
 };
 pub use pitr::Point;
+pub use policy::{Fault, Holder, Mark, Pageless, Phase, mark, marks};
 pub use quarantine::StaleCopy;
 #[cfg(any(test, feature = "testing"))]
 pub use quarantine::each_page;

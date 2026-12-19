@@ -58,7 +58,7 @@ use adtb_lang::schema::Committed;
 use adtb_lang::types::RelId;
 use adtb_sys::lock::{Lock, Ranked};
 
-use crate::btree::build::{IndexLatch, IndexTrees};
+use crate::btree::{IndexLatch, IndexTrees};
 use crate::catalog::{IndexSpec, Retained, Structures};
 use crate::exec::{self, Budget, Scheduler, Val};
 use crate::key::CtorId;

@@ -3,7 +3,7 @@ use std::fmt;
 use crate::exec;
 use crate::key::{Value, hex, listed};
 use crate::verify::Finding;
-use adtb_store::storage::policy::Holder;
+use adtb_store::storage::Holder;
 
 use super::Error;
 use super::ids::CatIndexId;

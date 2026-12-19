@@ -13,9 +13,9 @@ use crate::runtime::{Clock, Runtime, Threads};
 use crate::{CallOptions, Database, TxnCallOptions, TxnOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::ordered_for_test;
-use adtb_store::storage::policy::{self, Fault, Holder, Mark, Phase};
 use adtb_store::storage::{
-    Damage, HEADER_LEN, MarkFailure, Options, PageError, Pager, Pid, Quarantine, Stopped,
+    Damage, Fault, HEADER_LEN, Holder, Mark, MarkFailure, Options, PageError, Pager, Phase, Pid,
+    Quarantine, Stopped,
 };
 use adtb_testkit::profile::assert_reached;
 
@@ -559,7 +559,7 @@ fn every_walk_script_maps_its_page_as_the_walks_state() {
 /// Returns the marks a page fault on `held` sets once the database runs.
 fn marked(held: Option<BTreeSet<Holder>>) -> Option<BTreeSet<Quarantine>> {
     held.map(|h| {
-        let marks = policy::marks(Fault::Page(Damage::Checksum), h, Phase::Running);
+        let marks = adtb_store::storage::marks(Fault::Page(Damage::Checksum), h, Phase::Running);
         marks.iter().filter_map(Mark::durable).collect()
     })
 }

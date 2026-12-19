@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
-use crate::btree::build::BuildError;
+use crate::btree::BuildError;
 use crate::btree::{BTree, Cursor, Error, Index, Rot};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::runtime::{Entropy, OpKind, Runtime, Threads};

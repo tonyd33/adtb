@@ -177,7 +177,7 @@ fn found(holder: Holder) -> Mark {
 }
 
 /// Returns what a page of `holder` failing its checksum marks during `phase`.
-pub fn checksum_mark(holder: Holder, phase: Phase) -> Mark {
+pub(super) fn checksum_mark(holder: Holder, phase: Phase) -> Mark {
     mark(Fault::Page(Damage::Checksum), holder, phase)
 }
 

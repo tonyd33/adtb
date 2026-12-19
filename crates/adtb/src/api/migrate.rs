@@ -13,7 +13,7 @@ use crate::faults::{self, Step};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::write;
-use adtb_store::storage::policy::Pageless;
+use adtb_store::storage::Pageless;
 use adtb_store::storage::{MarkFailure, Opening, Pager, Quarantine};
 
 use super::cause::{Broken, Failure, corrupt};

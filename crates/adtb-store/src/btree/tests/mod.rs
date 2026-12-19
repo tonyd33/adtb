@@ -1,15 +1,43 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::ops::Bound;
 
-use super::build::{BuildError, RunEntry, merge_runs};
 use super::leaf;
 use super::node::{self, Item, Malformed, Node, NodeMut};
 use super::tree::{prefix_end, separator};
 use super::{BTree, FORMAT};
+use super::{BuildError, Merged, RunEntry};
 use crate::storage::{FIRST_EDITABLE, HEADER_LEN, PageKind, Pid, header_edit};
 
 mod threads;
 
 const PAGE: usize = 4096;
+
+/// Returns the entries of `runs`, each sorted, in order and each once.
+///
+/// Fail with `Duplicate` when `unique` and two different entries of one key both count, and with
+/// `Stopped` once `stop` returns true.
+fn merge_runs(
+    runs: Vec<Vec<RunEntry>>,
+    unique: bool,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Vec<u8>>, BuildError> {
+    let mut runs: Vec<_> = runs.into_iter().map(Vec::into_iter).collect();
+    let mut heads = BinaryHeap::new();
+    for (i, run) in runs.iter_mut().enumerate() {
+        if let Some(e) = run.next() {
+            heads.push(Reverse((e, i)));
+        }
+    }
+    let sorted = std::iter::from_fn(|| {
+        let Reverse((e, i)) = heads.pop()?;
+        if let Some(next) = runs[i].next() {
+            heads.push(Reverse((next, i)));
+        }
+        Some(Ok(e))
+    });
+    Merged::new(sorted, unique, stop).collect()
+}
 
 fn run_entry(entry: &[u8], key_len: usize, counted: bool) -> RunEntry {
     RunEntry::new(entry.to_vec(), key_len, counted).expect("a key within its entry")

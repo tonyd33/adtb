@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::ops::Bound;
 
-use crate::key::{CtorId, DecodeError, Entry, KeySchema, Value, ovarint};
+use crate::key::{CtorId, DecodeError, Entry, KeySchema, Value};
 use crate::runtime::Runtime;
 use crate::storage::{PageError, Pager, Shape, Walk};
 
@@ -237,8 +237,7 @@ impl Index {
         key: &[Value],
         ctor: CtorId,
     ) -> Result<Vec<Entry>, Error> {
-        let mut prefix = self.schema.encode(key).map_err(Error::Key)?;
-        ovarint::encode(ctor.0, &mut prefix);
+        let prefix = self.schema.encode_prefix(key, ctor).map_err(Error::Key)?;
         self.scan_prefix(pager, &prefix)
     }
 
@@ -279,8 +278,7 @@ pub fn check_key(
     key: &[Value],
     ctor: CtorId,
 ) -> Result<(), Error> {
-    let mut encoded = schema.encode(key).map_err(Error::Key)?;
-    ovarint::encode(ctor.0, &mut encoded);
+    let encoded = schema.encode_prefix(key, ctor).map_err(Error::Key)?;
     let len = encoded.len() + 8;
     let max = BTree::max_entry_len(page_size);
     if len > max {

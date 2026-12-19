@@ -4,8 +4,9 @@ use std::io::ErrorKind;
 use crate::catalog::{Catalog, Structures};
 use crate::mvcc::Transactions;
 use crate::runtime::{IoError, Runtime};
-use adtb_store::storage::policy::{self, Phase};
-use adtb_store::storage::{self, MapPoint, MarkFailure, Opening, Pager, Quarantine, Unpublished};
+use adtb_store::storage::{
+    self, Fault, MapPoint, MarkFailure, Opening, Pager, Phase, Quarantine, Unpublished,
+};
 
 use super::{Engine, OpenError, corrupt, unsettled};
 
@@ -70,7 +71,7 @@ pub(super) fn open_damage<R: Runtime>(pager: &Pager<R>) -> Option<storage::PageE
     };
     let open_only = |pid: storage::Pid, damage: storage::Damage| {
         pager.held_unwalked(pid).is_some_and(|holder| {
-            policy::mark(policy::Fault::Page(damage), holder, Phase::Opening).open_only()
+            storage::mark(Fault::Page(damage), holder, Phase::Opening).open_only()
         })
     };
     let damaged: Vec<_> = pager

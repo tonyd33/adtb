@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::Quarantine;
+use crate::storage::Holder;
 use crate::storage::pager::Pager;
-use crate::storage::policy::Holder;
 use crate::storage::tests::created;
 
 #[test]

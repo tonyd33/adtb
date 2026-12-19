@@ -17,8 +17,8 @@ use std::time::Duration;
 use adtb_lang::types::RelId;
 use adtb_sys::lock::HeldRank;
 
-use crate::btree::build::{BuildError, LatchedTree, Merged, RunEntry, retire};
 use crate::btree::{self, BTree};
+use crate::btree::{BuildError, LatchedTree, Merged, RunEntry, retire};
 use crate::exec;
 use crate::heap::{Heap, Refused};
 use crate::key::{CtorId, Entry};

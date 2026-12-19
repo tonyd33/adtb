@@ -18,7 +18,7 @@ use crate::plan::IndexId;
 use crate::runtime::Runtime;
 use crate::verify::{Finding, Owner, Problem};
 #[cfg(any(test, feature = "testing"))]
-use adtb_store::storage::policy::Holder;
+use adtb_store::storage::Holder;
 use adtb_store::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 
 use super::restore::Keyed;

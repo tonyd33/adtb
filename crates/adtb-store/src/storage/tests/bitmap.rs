@@ -8,10 +8,10 @@ use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::process::finished;
 use adtb_testkit::profile::{assert_reached, sweep};
 
-use crate::storage::policy::{Holder, Phase};
 use crate::storage::{
     self, Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Shape,
 };
+use crate::storage::{Holder, Phase};
 use crate::testing::Probe;
 
 const FILE: &str = "lost_bitmap.adt";

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::mvcc::{Snapshot, Transactions, Writers, Xid};
 use crate::runtime::Runtime;
-use crate::storage::policy::Holder;
+use crate::storage::Holder;
 use crate::storage::{
     Bitmapped, Damage, LogFinding, Lsn, PageError, Pager, Pid, Position, Quarantine,
 };

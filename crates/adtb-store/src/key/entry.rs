@@ -51,9 +51,15 @@ pub struct Entry {
 }
 
 impl KeySchema {
+    /// Returns the encoding of `key` and constructor `ctor`, the prefix of each entry of both.
+    pub fn encode_prefix(&self, key: &[Value], ctor: CtorId) -> Result<Vec<u8>, EncodeError> {
+        let mut out = self.encode(key)?;
+        ovarint::encode(ctor.0, &mut out);
+        Ok(out)
+    }
+
     pub fn encode_entry(&self, entry: &Entry) -> Result<Vec<u8>, EncodeError> {
-        let mut out = self.encode(&entry.key)?;
-        ovarint::encode(entry.ctor.0, &mut out);
+        let mut out = self.encode_prefix(&entry.key, entry.ctor)?;
         out.extend_from_slice(&entry.tid.page.to_be_bytes()[2..]);
         out.extend_from_slice(&entry.tid.slot.to_be_bytes());
         Ok(out)

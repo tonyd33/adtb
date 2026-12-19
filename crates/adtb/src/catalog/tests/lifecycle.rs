@@ -875,10 +875,7 @@ fn an_unopened_catalog_maps_a_page_of_its_rows_store_to_the_catalogs_rows() {
             .holders(&pager, &BTreeSet::from([page]))
             .remove(&page)
             .flatten();
-        assert_eq!(
-            Some(BTreeSet::from([storage::policy::Holder::CatalogRows])),
-            held
-        );
+        assert_eq!(Some(BTreeSet::from([storage::Holder::CatalogRows])), held);
         pager.close();
     });
 }

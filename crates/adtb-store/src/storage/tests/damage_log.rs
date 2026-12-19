@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::mvcc::Transactions;
 use crate::runtime::{IoError, OpKind, Runtime};
+use crate::storage::Holder;
 use crate::storage::order::ordered_for_test;
-use crate::storage::policy::Holder;
 use crate::storage::{
     self, Damage, FIRST_EDITABLE, Finding, HEADER_LEN, LogFinding, LogProblem, Lsn, MarkFailure,
     Options, PageKind, Pager, Pid, Quarantine, Shape, Undecoded,

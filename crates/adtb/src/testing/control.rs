@@ -7,11 +7,11 @@ use crate::key::{Entry, Value};
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
 use crate::write::{self, Found, HoldWait, VerifyScope};
-use adtb_store::storage::policy::{Holder, Phase};
 use adtb_store::storage::{
     ArchiveStatus, BackupError, BackupRun, Envelope, Finding, Manifest, PageError, PageExclusive,
     Pid, Unread, Verification,
 };
+use adtb_store::storage::{Holder, Phase};
 
 use super::{Failed, Object, Probe, Testing};
 

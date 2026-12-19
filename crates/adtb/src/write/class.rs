@@ -1,6 +1,6 @@
 use crate::exec::{self, Class};
+use adtb_store::storage::Holder;
 use adtb_store::storage::PageError;
-use adtb_store::storage::policy::Holder;
 
 use super::{Broken, By, Error, Rot};
 
