@@ -60,7 +60,10 @@ fn live_at<R: Runtime>(pager: &Pager<R>, owner: u32, pid: Pid) -> Result<Result<
                 incomplete: n.incomplete(),
                 low: n.low()?.map(<[u8]>::to_vec),
                 items: if n.is_leaf() {
-                    leaf::entries(n)?.into_iter().map(Item::entry).collect()
+                    leaf::stored_entries(n)?
+                        .into_iter()
+                        .map(Item::entry)
+                        .collect()
                 } else {
                     n.items()?
                 },

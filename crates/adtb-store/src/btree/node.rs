@@ -180,6 +180,20 @@ impl<'a> Node<'a> {
     /// cell that is not a posting, `Malformed` when they are none or do not
     /// increase.
     fn rest_at(&self, at: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
+        let rest = self.stored_rest_at(at)?;
+        if rest
+            .as_ref()
+            .is_some_and(|r| r.windows(2).any(|w| w[0] >= w[1]))
+        {
+            return Err(Malformed);
+        }
+        Ok(rest)
+    }
+
+    /// Returns the remainders of the posting cell at `at` in their stored
+    /// order, or `None` for a cell that is not a posting, `Malformed` when
+    /// they are none.
+    fn stored_rest_at(&self, at: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
         let key = self.key_at(at)?;
         if u16_at(self.page, at) & POSTING == 0 {
             return Ok(None);
@@ -194,11 +208,7 @@ impl<'a> Node<'a> {
         let mut rest = Vec::with_capacity(n.min(self.page.len()));
         for _ in 0..n {
             let len = usize::from(*self.page.get(p).ok_or(Malformed)?);
-            let r = self.page.get(p + 1..p + 1 + len).ok_or(Malformed)?;
-            if rest.last().is_some_and(|&last| last >= r) {
-                return Err(Malformed);
-            }
-            rest.push(r);
+            rest.push(self.page.get(p + 1..p + 1 + len).ok_or(Malformed)?);
             p += 1 + len;
         }
         if rest.is_empty() {
@@ -245,6 +255,12 @@ impl<'a> Node<'a> {
     /// they are none or do not increase.
     pub(super) fn rest(&self, i: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
         self.rest_at(self.slot(i)?)
+    }
+
+    /// Returns the remainders of slot `i` in their stored order if it is a
+    /// posting, `Malformed` when they are none.
+    pub(super) fn stored_rest(&self, i: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
+        self.stored_rest_at(self.slot(i)?)
     }
 
     pub(super) fn child(&self, i: usize) -> Result<Pid, Malformed> {

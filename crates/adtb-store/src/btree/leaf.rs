@@ -95,6 +95,19 @@ pub(super) fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malfo
     Ok(out)
 }
 
+/// Returns the entries of leaf `n` in their stored order.
+pub(super) fn stored_entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
+    let mut out = Vec::new();
+    for i in 0..n.count() {
+        let key = n.key(i)?;
+        match n.stored_rest(i)? {
+            None => out.push(key.to_vec()),
+            Some(rest) => out.extend(rest.iter().map(|r| [key, r].concat())),
+        }
+    }
+    Ok(out)
+}
+
 /// Returns the entries of leaf `n`, in order.
 pub(super) fn entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
     entries_from(

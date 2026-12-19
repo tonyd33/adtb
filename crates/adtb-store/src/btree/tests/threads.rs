@@ -4,6 +4,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
+use crate::btree::node::{self, Item};
+use crate::btree::tree::node_of;
 use crate::btree::{BTree, Entries};
 use crate::runtime::{Entropy, Threads};
 use crate::storage::{PageKind, Pager, Pid, Walk, kind};
@@ -933,7 +935,7 @@ fn held(pager: &Pager<SimRuntime>, tree: &BTree) -> (usize, usize) {
         .map(|&p| pager.read(p).unwrap())
         .filter(|page| {
             let leaf = kind(page) == PageKind::IndexLeaf as u16;
-            leaf && super::super::node::Node::new(page).unwrap().count() > 0
+            leaf && node::Node::new(page).unwrap().count() > 0
         })
         .count();
     (pages.len(), full)
@@ -1109,4 +1111,43 @@ fn a_tree_check_out_of_retries_goes_on_past_the_changing_pair() {
             rt.join(writer);
         });
     }
+}
+
+#[test]
+fn a_live_check_reports_a_posting_out_of_order_as_entries_out_of_order_and_walks_on() {
+    stressed(0, |rt| {
+        let (pager, tree) = checked_tree(rt);
+        for b in 0..100 {
+            let k = format!("{b:06}-{:0200}", 0);
+            tree.insert(&pager, k.as_bytes()).unwrap();
+        }
+        let leaves: Vec<Pid> = tree
+            .pages(&pager)
+            .unwrap()
+            .into_iter()
+            .filter(|&p| kind(&pager.read(p).unwrap()) == PageKind::IndexLeaf as u16)
+            .collect();
+        let (first, last) = (leaves[0], leaves[leaves.len() - 1]);
+        assert_ne!(first, last, "the tree has two leaves");
+        let high = {
+            let page = pager.read(first).unwrap();
+            let n = node_of(&page, tree.owner()).unwrap();
+            node::fences(&n).unwrap()
+        };
+        let posting =
+            Item::posting(vec![0; 7], vec![vec![0], vec![1]]).expect("an increasing posting");
+        pager
+            .update(&[first], |p| {
+                node::build(p[0], 0, &[posting], high.bounds());
+                let at = usize::from(u16::from_le_bytes([p[0][42], p[0][43]]));
+                p[0].swap(at + 12, at + 14);
+            })
+            .unwrap();
+        tree.misorder_leaf(&pager, last).unwrap();
+        let out_of_order = "holds entries out of order".to_owned();
+        assert_eq!(
+            tree.check_live(&pager).unwrap(),
+            vec![(first, out_of_order.clone()), (last, out_of_order)]
+        );
+    });
 }
