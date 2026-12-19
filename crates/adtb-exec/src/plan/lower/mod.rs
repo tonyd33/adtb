@@ -804,31 +804,11 @@ impl Planner<'_> {
                     Some(&parts),
                 )
             }
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Lam(..)
+            Kind::Lam(..)
             | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Tag(_)
-            | Kind::Rel(..)
             | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
             | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
             | Kind::Only(_)
-            | Kind::Reject(_)
-            | Kind::Unreachable
             | Kind::Skip
             | Kind::Insert(..)
             | Kind::Delete(..)
@@ -839,15 +819,38 @@ impl Planner<'_> {
             | Kind::Fail(_)
             | Kind::LetBang(..)
             | Kind::Block(..)
-            | Kind::Transact(..) => self.expression(t, &ty),
+            | Kind::Transact(..) => Err(Broken::Unplanned(t).into()),
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Tag(_)
+            | Kind::Rel(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::Placeholder { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable => self
+                .expression(t, &ty)?
+                .ok_or_else(|| Broken::Unplanned(t).into()),
         }
     }
 
     /// Plan `t` as a query of its elements when it is a set a chain streams, or else as an
-    /// expression over its operands, each operand that is no scalar evaluated first.
-    fn expression(&mut self, t: Tm, ty: &Ty) -> Result<Eval, Error> {
+    /// expression over its operands, each operand that is no scalar evaluated first. Returns
+    /// `None` when `t` streams no set and has no operand to evaluate.
+    fn expression(&mut self, t: Tm, ty: &Ty) -> Result<Option<Eval>, Error> {
         if matches!(ty, Ty::Set(_) | Ty::NonEmpty(_)) && self.streams(t) {
-            return self.query(t, Sink::Set, Some(&[]));
+            return self.query(t, Sink::Set, Some(&[])).map(Some);
         }
         let cs = self.t.children(t);
         let mut last = None;
@@ -856,7 +859,9 @@ impl Planner<'_> {
                 last = Some(i);
             }
         }
-        let last = last.ok_or(Broken::Unplanned(t))?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
         let mut lets = Vec::new();
         let mut new = cs.clone();
         for (i, c) in cs.iter().enumerate().take(last + 1) {
@@ -865,7 +870,7 @@ impl Planner<'_> {
             new[i] = self.var_tm(v);
         }
         let e = self.b().rebuild_kept(t, &new);
-        Ok(wrap_eval(lets, Eval::Expr(e)))
+        Ok(Some(wrap_eval(lets, Eval::Expr(e))))
     }
 
     /// Returns whether a chain reads the set term `t` by its root form, without evaluating it first.
