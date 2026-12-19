@@ -253,6 +253,10 @@ impl Unpublished {
     /// the reserved directory to their own names, and remove the marker and the directory.
     /// Point the pager at the log's own name.
     ///
+    /// Preconditions:
+    /// - `pager` is the one [`create`] returned with this, so its log directory is this create's
+    ///   aside log.
+    ///
     /// Postconditions:
     /// - On failure the file is not at its own name, and the log directory is there only when
     ///   moving it back failed; `LogPresent` when another took the log directory's name.
