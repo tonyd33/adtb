@@ -1,6 +1,6 @@
 use super::{
-    AllocateFate, Draw, Faults, ForceFate, Landing, ReadFate, WriteFate, decide_allocate,
-    decide_force, decide_read, decide_unforced, decide_write,
+    AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
+    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
 };
 
 const CASES: u64 = if cfg!(miri) { 16 } else { 512 };
@@ -110,8 +110,8 @@ impl Gen {
             fail_p: self.p(),
             lose_unsynced: self.below(2) == 1,
             no_space: self.below(2) == 1,
-            sector,
-            atomic_unit: sector * (1 + self.below(2)),
+            geometry: Geometry::new(sector, sector * (1 + self.below(2)))
+                .expect("a whole number of sectors"),
         }
     }
 
@@ -134,11 +134,12 @@ fn expected_write(
         return WriteFate::Full;
     }
     if e.strikes(f.fail_p) {
-        let units = len.div_ceil(f.atomic_unit);
+        let units = len.div_ceil(f.geometry.atomic_unit());
         let landed = (0..units)
             .filter(|_| e.coin())
             .map(|i| {
-                offset + i * f.atomic_unit..(offset + (i + 1) * f.atomic_unit).min(offset + len)
+                offset + i * f.geometry.atomic_unit()
+                    ..(offset + (i + 1) * f.geometry.atomic_unit()).min(offset + len)
             })
             .collect();
         return WriteFate::Fail { landed };
@@ -151,7 +152,7 @@ fn expected_write(
     }
     let end = file_len.max(offset + len);
     let others: Vec<u64> = (0..)
-        .map(|i| i * f.sector)
+        .map(|i| i * f.geometry.sector())
         .take_while(|at| at + len <= end)
         .filter(|&at| at != offset)
         .collect();
@@ -169,7 +170,8 @@ fn expected_read(e: &mut Expect<'_>, f: &Faults, offset: u64, n: u64, bad: bool)
         return ReadFate::Clean;
     }
     if e.strikes(f.latent_p) {
-        let sectors: Vec<u64> = (offset / f.sector..=(offset + n - 1) / f.sector).collect();
+        let sectors: Vec<u64> =
+            (offset / f.geometry.sector()..=(offset + n - 1) / f.geometry.sector()).collect();
         return ReadFate::Latent {
             sector: sectors[e.below(sectors.len() as u64) as usize],
         };
@@ -229,9 +231,9 @@ fn every_write_meets_its_fate_from_draws_in_the_stated_order() {
     for seed in 0..CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
-        let offset = g.below(8) * faults.sector;
-        let len = (1 + g.below(3)) * faults.sector;
-        let file_len = g.below(10) * faults.sector;
+        let offset = g.below(8) * faults.geometry.sector();
+        let len = (1 + g.below(3)) * faults.geometry.sector();
+        let file_len = g.below(10) * faults.geometry.sector();
         let answers = g.answers();
         let mut e = Expect {
             answers: &answers,
@@ -263,8 +265,8 @@ fn every_read_meets_its_fate_from_draws_in_the_stated_order() {
     for seed in 0..CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
-        let offset = g.below(8) * faults.sector;
-        let n = g.below(3 * faults.sector);
+        let offset = g.below(8) * faults.geometry.sector();
+        let n = g.below(3 * faults.geometry.sector());
         let bad = g.below(4) == 0;
         let answers = g.answers();
         let mut e = Expect {
@@ -295,8 +297,8 @@ fn every_allocate_and_force_meets_its_fate_from_draws_in_the_stated_order() {
     for seed in 0..CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
-        let len = g.below(4) * faults.sector;
-        let file_len = g.below(4) * faults.sector;
+        let len = g.below(4) * faults.geometry.sector();
+        let file_len = g.below(4) * faults.geometry.sector();
         let answers = g.answers();
         let mut e = Expect {
             answers: &answers,
@@ -351,7 +353,7 @@ fn every_unforced_write_meets_its_crash_from_draws_in_the_stated_order() {
     for seed in 0..CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
-        let len = (1 + g.below(4)) * faults.sector;
+        let len = (1 + g.below(4)) * faults.geometry.sector();
         let completed = g.below(2) == 1;
         let answers = g.answers();
         let mut e = Expect {
@@ -360,8 +362,8 @@ fn every_unforced_write_meets_its_crash_from_draws_in_the_stated_order() {
         };
         let expected = if completed && !faults.lose_unsynced {
             Landing::Whole
-        } else if len > faults.atomic_unit && e.strikes(faults.torn_p) {
-            let units = len.div_ceil(faults.atomic_unit);
+        } else if len > faults.geometry.atomic_unit() && e.strikes(faults.torn_p) {
+            let units = len.div_ceil(faults.geometry.atomic_unit());
             Landing::Torn((0..units).map(|_| e.coin()).collect())
         } else if e.coin() {
             Landing::Whole
@@ -382,4 +384,31 @@ fn every_unforced_write_meets_its_crash_from_draws_in_the_stated_order() {
         seen.into_iter().collect::<Vec<_>>(),
         "every landing is reached"
     );
+}
+
+#[test]
+fn a_geometry_is_refused_unless_its_atomic_unit_is_whole_sectors() {
+    let cases = [
+        (512, 512, true),
+        (512, 4096, true),
+        (4096, 8192, true),
+        (512, 768, false),
+        (4096, 512, false),
+        (4096, 6144, false),
+    ];
+    for (sector, atomic_unit, whole) in cases {
+        let expected = if whole {
+            Ok((sector, atomic_unit))
+        } else {
+            Err(BadGeometry::UnitNotWholeSectors {
+                sector,
+                atomic_unit,
+            })
+        };
+        assert_eq!(
+            Geometry::new(sector, atomic_unit).map(|g| (g.sector(), g.atomic_unit())),
+            expected,
+            "sector {sector}, atomic unit {atomic_unit}"
+        );
+    }
 }

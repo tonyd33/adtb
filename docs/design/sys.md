@@ -49,14 +49,20 @@ both backends apply:
 
 ```text
 Faults { seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
-         lose_unsynced, no_space, sector, atomic_unit }
+         lose_unsynced, no_space, geometry }
 Faults::none(sector) -> Faults   // no faults; atomic_unit = sector
+Geometry::sectors(sector) -> Geometry   // atomic_unit = sector
+Geometry::new(sector, atomic_unit) -> Result<Geometry, BadGeometry>
+geometry.sector() -> u64; geometry.atomic_unit() -> u64
 trait Draw { chance(p) -> bool; below(n) -> u64; coin() -> bool }
 decide_write, decide_read, decide_allocate, decide_force, decide_unforced
 WriteFate, ReadFate, AllocateFate, ForceFate, Landing
 ```
 
 `Faults` has no default: every policy states its geometry.
+A `Geometry`'s atomic unit is a whole number of its sectors: `Geometry::new` refuses any
+other with `BadGeometry::UnitNotWholeSectors { sector, atomic_unit }`, and no other way makes
+one.
 `os::Faults` names the same type, beside `OsRuntime::with_faults`.
 
 Page memory is `pages::PageMemory`, with three guards in place of

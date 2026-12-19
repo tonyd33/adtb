@@ -22,12 +22,9 @@ use crate::rng::Rng;
 
 fn check_geometry(faults: &Faults) {
     assert!(
-        faults.sector > 0 && (AlignedBuf::ALIGN as u64).is_multiple_of(faults.sector),
+        faults.geometry.sector() > 0
+            && (AlignedBuf::ALIGN as u64).is_multiple_of(faults.geometry.sector()),
         "sector size must divide the I/O buffer alignment"
-    );
-    assert!(
-        faults.atomic_unit.is_multiple_of(faults.sector),
-        "atomic unit must be whole sectors"
     );
 }
 
@@ -35,8 +32,8 @@ const WALL_ORIGIN: Duration = Duration::from_secs(1_767_225_600);
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The device's faults and geometry. Its `sector` is the device's logical block size, to
-    /// which every read and write is aligned, and it stays fixed for the simulation.
+    /// The device's faults and geometry. Its geometry's `sector` is the device's logical block
+    /// size, to which every read and write is aligned, and it stays fixed for the simulation.
     pub faults: Faults,
     /// Complete ops after random delays, and so out of submission order.
     pub delay_completions: bool,
@@ -659,12 +656,10 @@ impl State {
     fn set_faults(&mut self, faults: Faults) {
         let now = &self.config.faults;
         assert!(
-            (faults.sector, faults.atomic_unit) == (now.sector, now.atomic_unit),
-            "the device's geometry is fixed for a simulation: sector {} and atomic unit {}, not {} and {}",
-            now.sector,
-            now.atomic_unit,
-            faults.sector,
-            faults.atomic_unit
+            faults.geometry == now.geometry,
+            "the device's geometry is fixed for a simulation: {:?}, not {:?}",
+            now.geometry,
+            faults.geometry
         );
         self.config.faults = faults;
     }
@@ -1352,7 +1347,7 @@ impl Io for SimIo {
             return self.unrun(op);
         };
         let path = st.path_of(&op);
-        let unit = st.config.faults.atomic_unit;
+        let unit = st.config.faults.geometry.atomic_unit();
         let thread = st.threads[st.current].name.clone();
         drop(st);
         let mut decision = lock(&self.rt.shared.plan).decide(&op, path.as_deref(), &thread);

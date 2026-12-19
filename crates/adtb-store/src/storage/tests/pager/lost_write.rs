@@ -75,8 +75,9 @@ const OVER: &str = "over the log recovery reads";
 /// Returns faults that inject nothing over 512-byte sectors, writing a page of `layout` whole
 /// when its pages are written atomically.
 fn quiet(layout: Layout) -> Faults {
+    let unit = if layout.atomic { PAGE as u64 } else { 512 };
     Faults {
-        atomic_unit: if layout.atomic { PAGE as u64 } else { 512 },
+        geometry: Geometry::new(512, unit).expect("a page is whole sectors"),
         ..Faults::none(512)
     }
 }

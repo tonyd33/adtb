@@ -468,7 +468,7 @@ impl Disk {
         buf: &mut [u8],
         cx: Ctx<'_>,
     ) -> Result<usize, IoError> {
-        let sector = cx.faults.sector;
+        let sector = cx.faults.geometry.sector();
         assert!(
             offset.is_multiple_of(sector) && (buf.len() as u64).is_multiple_of(sector),
             "read at {offset} of {} bytes is not sector aligned",
@@ -520,7 +520,7 @@ impl Disk {
         data: &[u8],
         cx: Ctx<'_>,
     ) -> Result<(), IoError> {
-        let sector = cx.faults.sector;
+        let sector = cx.faults.geometry.sector();
         assert!(
             offset.is_multiple_of(sector) && (data.len() as u64).is_multiple_of(sector),
             "write at {offset} of {} bytes is not sector aligned",
@@ -620,7 +620,7 @@ impl Disk {
             AllocateFate::Run => {
                 if len > have {
                     let zeros = Payload::Zeros((len - have) as usize);
-                    self.apply(ino, have, zeros, cx.faults.sector);
+                    self.apply(ino, have, zeros, cx.faults.geometry.sector());
                 }
                 Ok(())
             }
@@ -703,7 +703,7 @@ impl Disk {
                 }
                 Landing::Lost => trace!(trace, "crash lost ino {ino} @{offset}"),
                 Landing::Torn(mask) => {
-                    let unit = faults.atomic_unit as usize;
+                    let unit = faults.geometry.atomic_unit() as usize;
                     for (k, &lands) in mask.iter().enumerate() {
                         if lands {
                             let start = k * unit;

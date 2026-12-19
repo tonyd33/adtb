@@ -239,13 +239,13 @@ fn buffer(op: Op) -> Option<AlignedBuf> {
 
 fn check(faults: &Faults) {
     assert!(
-        faults.sector > 0 && faults.sector.is_multiple_of(AlignedBuf::ALIGN as u64),
+        faults.geometry.sector() > 0
+            && faults
+                .geometry
+                .sector()
+                .is_multiple_of(AlignedBuf::ALIGN as u64),
         "a sector is a whole number of I/O buffer alignments, so a sector-sized direct read or \
          write is block aligned"
-    );
-    assert!(
-        faults.atomic_unit.is_multiple_of(faults.sector),
-        "the atomic unit is a whole number of sectors"
     );
 }
 
@@ -350,7 +350,7 @@ impl Injector {
         mark: &Mark,
         rewritten: &BTreeSet<u64>,
     ) -> Vec<Range<u64>> {
-        let size = self.faults.sector;
+        let size = self.faults.geometry.sector();
         match mark {
             Mark::Unreadable(sector) => {
                 let start = sector * size;
@@ -406,7 +406,7 @@ impl Injector {
             let Mark::Holds(runs) = &c.mark else {
                 continue;
             };
-            let size = self.faults.sector;
+            let size = self.faults.geometry.sector();
             let theirs = runs
                 .iter()
                 .flat_map(|(at, b)| *at / size..(at + b.len() as u64).div_ceil(size));
@@ -427,7 +427,7 @@ impl Injector {
     /// Make unreadable again the sectors the write admitted as `id` made readable, but for those
     /// `kept` covers.
     fn unended(&mut self, id: u64, kept: &[(u64, Vec<u8>)]) {
-        let size = self.faults.sector;
+        let size = self.faults.geometry.sector();
         for (path, s) in self.ended.remove(&id).unwrap_or_default() {
             let span = s * size..(s + 1) * size;
             let covered = kept
@@ -454,8 +454,8 @@ impl Injector {
         self.crashed = true;
         let mut next = Injector::new(Faults {
             seed: self.faults.seed,
-            atomic_unit: self.faults.atomic_unit,
-            ..Faults::none(self.faults.sector)
+            geometry: self.faults.geometry,
+            ..Faults::none(self.faults.geometry.sector())
         });
         next.admitted = self.admitted;
         next.bad = self.bad.clone();
@@ -489,13 +489,10 @@ impl Injector {
     pub(crate) fn set(&mut self, faults: Faults) {
         let now = &self.faults;
         assert!(
-            (faults.sector, faults.atomic_unit) == (now.sector, now.atomic_unit),
-            "the device's geometry is fixed for the runtime's life: sector {} and atomic unit {}, \
-             not {} and {}",
-            now.sector,
-            now.atomic_unit,
-            faults.sector,
-            faults.atomic_unit
+            faults.geometry == now.geometry,
+            "the device's geometry is fixed for the runtime's life: {:?}, not {:?}",
+            now.geometry,
+            faults.geometry
         );
         self.faults = faults;
     }
@@ -765,7 +762,7 @@ impl Injector {
     }
 
     fn sectors(&self, offset: u64, len: u64) -> Range<u64> {
-        let s = self.faults.sector;
+        let s = self.faults.geometry.sector();
         offset / s..(offset + len).div_ceil(s)
     }
 
@@ -791,7 +788,9 @@ impl Injector {
                 return (Some(buf), Err(IoError::Failed));
             }
             ReadFate::Unreadable => return (Some(buf), Err(IoError::Failed)),
-            ReadFate::Corrupt { byte, bit } if !self.writing(&path, byte / self.faults.sector) => {
+            ReadFate::Corrupt { byte, bit }
+                if !self.writing(&path, byte / self.faults.geometry.sector()) =>
+            {
                 buf[(byte - offset) as usize] ^= bit;
                 let Ok(left) = self.rot(files, &path, byte, bit) else {
                     return (Some(buf), Err(IoError::Failed));
@@ -805,7 +804,7 @@ impl Injector {
 
     /// Returns whether a write in flight to the file at `path` covers sector number `sector`.
     fn writing(&self, path: &str, sector: u64) -> bool {
-        let size = self.faults.sector;
+        let size = self.faults.geometry.sector();
         self.inflight.values().any(|h| {
             matches!(h, Hook::Written { path: p, bytes }
                 if p == path && bytes.start < (sector + 1) * size && sector * size < bytes.end)
@@ -817,7 +816,7 @@ impl Injector {
     ///
     /// Precondition: no write in flight covers the byte's sector.
     fn rot(&mut self, files: &Files, path: &str, byte: u64, bit: u8) -> io::Result<Mark> {
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         let start = byte / sector * sector;
         let fd = OpenOptions::new()
             .read(true)
@@ -923,7 +922,7 @@ impl Injector {
     /// Returns the sectors' worth of `bytes`, from offset `at`, that differ from `other` at the
     /// same positions, each with its offset; past `other`'s end every byte differs.
     fn differing(&self, at: u64, bytes: &[u8], other: &[u8]) -> Vec<(u64, Vec<u8>)> {
-        let size = self.faults.sector;
+        let size = self.faults.geometry.sector();
         let mut out = Vec::new();
         let mut from = at;
         let end = at + bytes.len() as u64;
@@ -967,7 +966,7 @@ impl Injector {
         if !self.faults.lose_unsynced {
             return Ok(());
         }
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         let range = self.sectors(offset, bytes.len() as u64);
         let pending = self.pending.entry(path.to_owned()).or_default();
         for s in range {
@@ -1009,7 +1008,7 @@ impl Injector {
         let Some(pending) = self.pending.get(path) else {
             return BTreeSet::new();
         };
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         let span = |offset: u64, bytes: &[u8]| {
             offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
         };
@@ -1056,7 +1055,7 @@ impl Injector {
     ///
     /// Precondition: no other write to `path` no force has forced shares a sector with them.
     fn take(&mut self, path: &str, ids: &BTreeSet<u64>) -> Option<Pending> {
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         let pending = self.pending.get_mut(path)?;
         let mut taken = Pending::default();
         let (theirs, rest) = std::mem::take(&mut pending.writes)
@@ -1084,7 +1083,7 @@ impl Injector {
     /// Force the writes admitted as `ids` that no force has forced yet: the contents a crash puts
     /// back under the writes left take them in.
     fn forced(&mut self, ids: &BTreeSet<u64>) {
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         self.pending.retain(|_, pending| {
             let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.writes)
                 .into_iter()
@@ -1131,7 +1130,7 @@ impl Injector {
             }
             Err(e) => panic!("reopen {full:?} to lose its writes: {e}"),
         };
-        let unit = self.faults.atomic_unit;
+        let unit = self.faults.geometry.atomic_unit();
         let mut kept = Vec::new();
         let mut loss = Loss::default();
         let mut partial = Vec::new();
@@ -1165,7 +1164,7 @@ impl Injector {
         for id in partial {
             self.unended(id, &kept);
         }
-        let sector = self.faults.sector;
+        let sector = self.faults.geometry.sector();
         let end = fd.metadata().map_or(0, |m| m.len());
         for (s, mut contents) in pending.base {
             let start = s * sector;

@@ -15,7 +15,7 @@ use adtb_sim::{
     Violation, check,
 };
 use adtb_sys::os::{Backend, OsRuntime};
-use adtb_sys::runtime::Faults;
+use adtb_sys::runtime::{Faults, Geometry};
 use std::cell::RefCell;
 
 mod lost_write;
@@ -979,12 +979,13 @@ fn crash_row(
 /// acknowledged commit the reopen lacks fails the round unless the round accounts for its loss as
 /// [`Report::accounts_for`] states.
 fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
+    let unit = if layout.atomic { PAGE as u64 } else { 512 };
     let quiet = Faults {
-        atomic_unit: if layout.atomic { PAGE as u64 } else { 512 },
+        geometry: Geometry::new(512, unit).expect("a page is whole sectors"),
         ..Faults::none(512)
     };
     let faults = Faults {
-        atomic_unit: quiet.atomic_unit,
+        geometry: quiet.geometry,
         ..fault.faults()
     };
     let mut sim = Sim::new(
@@ -2023,8 +2024,7 @@ fn flush_first_under(
     rt.set_faults(faults);
     p.flush_pages(usize::MAX);
     rt.set_faults(Faults {
-        sector: faults.sector,
-        atomic_unit: faults.atomic_unit,
+        geometry: faults.geometry,
         ..Faults::none(512)
     });
     (changed, before)

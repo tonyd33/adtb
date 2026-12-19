@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use adtb::runtime::{AlignedBuf, Done, Io, IoError, Op, Runtime, Threads};
 use adtb_sim::{Config, Outcome, Sim, SimIo, SimRuntime};
-use adtb_sys::runtime::Faults;
+use adtb_sys::runtime::{Faults, Geometry};
 use common::{
     SECTOR, allocate, complete, open, read, run, run_then_crash, sector, sync, sync_dir, write,
 };
@@ -90,7 +90,7 @@ fn write_within_atomic_unit_never_tears() {
             Config {
                 faults: Faults {
                     torn_p: 1.0,
-                    atomic_unit: 4096,
+                    geometry: Geometry::new(512, 4096).expect("4096 is whole sectors of 512"),
                     ..Faults::none(512)
                 },
                 delay_completions: false,

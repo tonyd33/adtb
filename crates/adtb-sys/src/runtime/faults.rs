@@ -28,11 +28,62 @@ pub struct Faults {
     /// Model a device with no free space: a write past a file's end, or an allocate that grows a
     /// file, completes with `Full` and leaves the file as it was.
     pub no_space: bool,
+    pub geometry: Geometry,
+}
+
+/// The device geometry faults act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
     /// The bytes a latent error makes unreadable, a failed write lands in and a misdirected write
     /// is aligned to.
-    pub sector: u64,
+    sector: u64,
     /// The bytes the device writes atomically, a multiple of `sector`.
-    pub atomic_unit: u64,
+    atomic_unit: u64,
+}
+
+/// Why [`Geometry::new`] refused a geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadGeometry {
+    /// The atomic unit is not a whole number of sectors.
+    UnitNotWholeSectors { sector: u64, atomic_unit: u64 },
+}
+
+impl Geometry {
+    /// Returns sectors of `sector` bytes, each written atomically.
+    pub const fn sectors(sector: u64) -> Geometry {
+        Geometry {
+            sector,
+            atomic_unit: sector,
+        }
+    }
+
+    /// Returns sectors of `sector` bytes, written atomically `atomic_unit` bytes at a time.
+    ///
+    /// Fail with `UnitNotWholeSectors` unless `atomic_unit` is a multiple of `sector`.
+    pub const fn new(sector: u64, atomic_unit: u64) -> Result<Geometry, BadGeometry> {
+        if atomic_unit.is_multiple_of(sector) {
+            Ok(Geometry {
+                sector,
+                atomic_unit,
+            })
+        } else {
+            Err(BadGeometry::UnitNotWholeSectors {
+                sector,
+                atomic_unit,
+            })
+        }
+    }
+
+    /// Returns the bytes a latent error makes unreadable, a failed write lands in and a
+    /// misdirected write is aligned to.
+    pub const fn sector(self) -> u64 {
+        self.sector
+    }
+
+    /// Returns the bytes the device writes atomically, a multiple of [`Geometry::sector`].
+    pub const fn atomic_unit(self) -> u64 {
+        self.atomic_unit
+    }
 }
 
 impl Faults {
@@ -49,8 +100,7 @@ impl Faults {
             fail_p: 0.0,
             lose_unsynced: true,
             no_space: false,
-            sector,
-            atomic_unit: sector,
+            geometry: Geometry::sectors(sector),
         }
     }
 }
@@ -108,7 +158,7 @@ pub fn decide_write(
         let mut landed = Vec::new();
         let mut at = offset;
         while at < offset + len {
-            let end = (at + faults.atomic_unit).min(offset + len);
+            let end = (at + faults.geometry.atomic_unit()).min(offset + len);
             if draw.coin() {
                 landed.push(at..end);
             }
@@ -122,7 +172,7 @@ pub fn decide_write(
     if !strikes(draw, faults.misdirect_p) {
         return WriteFate::At(offset);
     }
-    let sector = faults.sector;
+    let sector = faults.geometry.sector();
     let slots = (file_len.max(offset + len) - len) / sector + 1;
     if slots <= 1 {
         return WriteFate::At(offset + len);
@@ -163,7 +213,7 @@ pub fn decide_read(
     if n == 0 {
         return ReadFate::Clean;
     }
-    let sector = faults.sector;
+    let sector = faults.geometry.sector();
     if strikes(draw, faults.latent_p) {
         let first = offset / sector;
         let last = (offset + n - 1) / sector;
@@ -261,8 +311,8 @@ pub fn decide_unforced(
     if completed && !faults.lose_unsynced {
         return Landing::Whole;
     }
-    if len > faults.atomic_unit && strikes(draw, faults.torn_p) {
-        let units = len.div_ceil(faults.atomic_unit);
+    if len > faults.geometry.atomic_unit() && strikes(draw, faults.torn_p) {
+        let units = len.div_ceil(faults.geometry.atomic_unit());
         return Landing::Torn((0..units).map(|_| draw.coin()).collect());
     }
     if draw.coin() {

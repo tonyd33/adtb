@@ -334,7 +334,7 @@
 "crates/adtb-store/src/storage/recovery.rs" = 4
 "crates/adtb-store/src/storage/verify.rs" = 3
 "crates/adtb-sys/src/os/faults.rs" = 2
-"crates/adtb-sys/src/runtime/faults.rs" = 11
+"crates/adtb-sys/src/runtime/faults.rs" = 10
 "crates/adtb-sys/src/runtime/mod.rs" = 5
 "crates/adtb-testkit/src/cases/mod.rs" = 12
 "crates/adtb-testkit/src/cases/walk.rs" = 8

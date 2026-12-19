@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use adtb::runtime::{AlignedBuf, FileId, Io, Op, Runtime};
 use adtb_sim::{Config, Outcome, Sim, SimIo, SimRuntime};
-use adtb_sys::runtime::Faults;
+use adtb_sys::runtime::{Faults, Geometry};
 use common::{FNV_OFFSET, SECTOR, allocate, fnv, open, read, run, sector, sync, sync_dir, write};
 
 const SEEDS: u64 = 4;
@@ -318,7 +318,8 @@ fn device(seed: u64, faults: Faults) -> Sim {
         seed,
         Config {
             faults: Faults {
-                atomic_unit: UNIT as u64,
+                geometry: Geometry::new(faults.geometry.sector(), UNIT as u64)
+                    .expect("the unit is whole sectors"),
                 ..faults
             },
             latency: (Duration::from_millis(1), Duration::from_millis(1)),

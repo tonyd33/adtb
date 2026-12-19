@@ -145,7 +145,7 @@ a fault policy, with the same meaning under either backend:
 ```text
 OsRuntime::with_faults(root, backend, Faults {
   seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
-  lose_unsynced: true, no_space, sector: 4096, atomic_unit: 4096,
+  lose_unsynced: true, no_space, geometry: Geometry::sectors(4096),
 }) -> OsRuntime
 rt.set_faults(faults)   // from now on; what earlier faults left stays; the sector and atomic unit stay
 rt.crash() -> Loss { lost, torn }
@@ -161,10 +161,10 @@ rt.restarted() -> OsRuntime
 decided as §3 states from a generator seeded by `seed`, in the order
 the host runs the backend's threads, so a seed does not replay a run.
 With `no_space`, a write past a file's end and an allocate that grows
-a file complete with `Full` and change nothing. Its `sector` is a
-multiple of `AlignedBuf::ALIGN`, or `with_faults` panics.
+a file complete with `Full` and change nothing. Its geometry's
+`sector` is a multiple of `AlignedBuf::ALIGN`, or `with_faults` panics.
 
-Under either backend the device's geometry, `sector` and
+Under either backend the device's geometry, its `sector` and
 `atomic_unit`, is fixed for the runtime's life: `set_faults` panics
 when the faults it is given change either.
 
@@ -498,7 +498,7 @@ The simulated storage is an in-memory disk that injects every fault of
 ```text
 Sim::new(seed, Config {
   faults: Faults { torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
-                   lose_unsynced: true, no_space, sector: 512, atomic_unit: 512 },
+                   lose_unsynced: true, no_space, geometry: Geometry::sectors(512) },
   delay_completions: true, latency, jitter,
 })
 sim.set_faults(faults)   // from now on; the sector and atomic unit stay
@@ -598,7 +598,7 @@ The real backend has no plans.
 The storage outlives a run, so the run after a crash is a restart of
 the process over what the crash left. `Faults` is the policy of §3,
 its fates decided as §3 states from the simulator's seed; its own
-`seed` is unused. Its `sector` is the device's logical block, dividing
+`seed` is unused. Its geometry's `sector` is the device's logical block, dividing
 `AlignedBuf::ALIGN`, and it and `atomic_unit` are fixed for the
 runtime's life, as under the real backend (§2). `lose_unsynced` off
 models a device whose cache survives power loss; `delay_completions`

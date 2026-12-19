@@ -273,8 +273,8 @@ pub fn crash_loop<T: Reopened>(
 ) -> Crashes<T> {
     silence_fatal_panics();
     let quiet = Faults {
-        atomic_unit: faults.atomic_unit,
-        ..Faults::none(faults.sector)
+        geometry: faults.geometry,
+        ..Faults::none(faults.geometry.sector())
     };
     let ledger = Ledger::new();
     let mut out = Vec::new();

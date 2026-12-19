@@ -863,7 +863,7 @@ fn a_crash_tearing_a_header_write_loses_nothing_and_passes_over_a_copy_failing_i
     use crate::storage::header::FileHeader;
     let (created, mut pages) = created(8, false);
     let damaged = pages.pop().expect("eight pages");
-    let units = harness::PAGE / Config::default().faults.sector as usize;
+    let units = harness::PAGE / Config::default().faults.geometry.sector() as usize;
     let lone = |first: bool| (0..units).map(|u| (u == 0) == first).collect::<Vec<bool>>();
     let (mut cases, mut torn) = (0, 0);
     for (copy, n, first) in

@@ -32,8 +32,7 @@ pub(super) fn os_rounds(
             backend,
             Faults {
                 seed: seed * ROUNDS + round,
-                sector: SECTOR,
-                atomic_unit: SECTOR,
+                geometry: Geometry::sectors(SECTOR),
                 ..faults
             },
         );

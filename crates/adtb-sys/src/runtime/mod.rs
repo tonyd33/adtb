@@ -8,8 +8,8 @@ mod faults;
 pub use crate::buf::AlignedBuf;
 pub use crate::fatal::{FATAL_IO, FatalIo, IoError};
 pub use faults::{
-    AllocateFate, Draw, Faults, ForceFate, Landing, ReadFate, WriteFate, decide_allocate,
-    decide_force, decide_read, decide_unforced, decide_write,
+    AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
+    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
 };
 
 #[cfg(test)]
