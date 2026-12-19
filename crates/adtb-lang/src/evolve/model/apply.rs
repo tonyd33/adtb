@@ -134,7 +134,7 @@ impl Migrated {
         let rechecked = recheck
             .iter()
             .map(|d| {
-                let Some(item) = self.model.decls.get(d.file.0 as usize).map(|x| x.item) else {
+                let Some(item) = self.model.decls.get(d.file.get() as usize).map(|x| x.item) else {
                     return Some(last);
                 };
                 let key = (item, d.diag.message.clone());
@@ -524,7 +524,7 @@ impl Model {
                     let i = self.decl_at(Item::Type(t)).expect("a declared type");
                     Self::field_canonical(
                         &built,
-                        FileId(i as u32),
+                        FileId::at(i),
                         ctor.as_deref(),
                         &self.fields[&field].name,
                         action_only,
@@ -538,7 +538,7 @@ impl Model {
                     let Some(i) = self.decl_at(Item::Type(t)) else {
                         continue;
                     };
-                    self.ctor_written(&built, FileId(i as u32), ctor, record)
+                    self.ctor_written(&built, FileId::at(i), ctor, record)
                         .map_err(broken)?
                 }
                 Late::Default { relation, default } => {
@@ -578,7 +578,7 @@ impl Model {
                     if !self.ctors.contains_key(&last) {
                         continue;
                     }
-                    self.ctors_written(&built, FileId(i as u32), (first, last), record)
+                    self.ctors_written(&built, FileId::at(i), (first, last), record)
                         .map_err(broken)?
                 }
                 Late::Arm { key, nth } => {
@@ -637,7 +637,7 @@ impl Model {
         let Some(i) = self.decl_at(item) else {
             return Ok(None);
         };
-        let file = FileId(i as u32);
+        let file = FileId::at(i);
         let d = built
             .decl(file)
             .ok_or("a declaration the model printed does not parse")?;
@@ -935,7 +935,7 @@ fn failures(model: &Model) -> BTreeSet<(Item, String)> {
     };
     ds.into_iter()
         .filter(|d| d.diag.kind != crate::span::DiagKind::Poisoned)
-        .filter_map(|d| Some((model.decls.get(d.file.0 as usize)?.item, d.diag.message)))
+        .filter_map(|d| Some((model.decls.get(d.file.get() as usize)?.item, d.diag.message)))
         .collect()
 }
 

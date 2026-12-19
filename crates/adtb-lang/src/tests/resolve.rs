@@ -13,7 +13,7 @@ fn root_principal_resolves_from_empty_imports_and_the_prelude() {
     .unwrap();
     for custom in [false, true] {
         let files = if custom {
-            vec![(FileId(0), file.clone())]
+            vec![(FileId::FIRST, file.clone())]
         } else {
             Vec::new()
         };

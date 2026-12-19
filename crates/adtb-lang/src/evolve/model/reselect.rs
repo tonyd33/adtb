@@ -235,7 +235,7 @@ impl Model {
                 idents.iter().map(|x| self.ctor_named(t, &x.text)).collect()
             };
             for j in 0..self.decls.len() {
-                let file = FileId(j as u32);
+                let file = FileId::at(j);
                 let Some(d) = built.decl(file) else {
                     continue;
                 };
@@ -344,7 +344,7 @@ impl Model {
         def: TypeId,
         replaced: &[u32],
     ) -> Vec<Edit> {
-        let file = FileId(j as u32);
+        let file = FileId::at(j);
         let Some(d) = built.decl(file) else {
             return Vec::new();
         };
@@ -438,7 +438,7 @@ impl Model {
                 })
         };
         let Some(AstDecl::Type(td)) =
-            built.decl(FileId(self.decl_at(Item::Type(t)).expect("the type") as u32))
+            built.decl(FileId::at(self.decl_at(Item::Type(t)).expect("the type")))
         else {
             return broken("a type the model printed does not parse");
         };
@@ -458,7 +458,7 @@ impl Model {
             if !inverse && !matches!(self.decls[j].item, Item::Constraint(_)) {
                 continue;
             }
-            let file = FileId(j as u32);
+            let file = FileId::at(j);
             for (_, at, _) in refs.iter().filter(|(f, _, r)| {
                 *f == file && matches!(r, Ref::Match(ty) if holds(schema, ty, def, ci))
             }) {

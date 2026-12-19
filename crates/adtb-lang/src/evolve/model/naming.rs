@@ -174,7 +174,7 @@ impl Model {
                 || (p.fine().iter()).any(|(_, o, _)| from.start <= o.start && o.end <= from.end)
         };
         let at = |from: &Range<usize>| printed.iter().position(|p| holds(p, from));
-        let placed = |from: &Range<usize>| Some((from.clone(), FileId(at(from)? as u32)));
+        let placed = |from: &Range<usize>| Some((from.clone(), FileId::at(at(from)?)));
         let placed = froms.filter_map(placed).collect();
         (placed, printed)
     }
@@ -260,11 +260,11 @@ impl Model {
                     .push(Diag::new(Span::new(from.start, from.end), why));
                 continue;
             };
-            let (names, fine) = (built.names(file), self.origins_at(file.0 as usize));
+            let (names, fine) = (built.names(file), self.origins_at(file.get() as usize));
             let mut held = Names::default();
             harvest(&mut held, &names, &fine, &from);
-            let h = format!("module {}\n", self.decls[file.0 as usize].module).len();
-            if new_text && unnamed(&names, &printed[file.0 as usize], h, &from) {
+            let h = format!("module {}\n", self.decls[file.get() as usize].module).len();
+            if new_text && unnamed(&names, &printed[file.get() as usize], h, &from) {
                 let why = "an operator rewrote a name of this operand's text in the declarations without the text it copies, so its names do not resolve";
                 naming
                     .missing

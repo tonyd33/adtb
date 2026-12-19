@@ -94,7 +94,7 @@ impl Front {
         let file = parse_schema(SCHEMA, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the fuzz schema does not parse: {ds:?}"));
-        let schema = build(&[(FileId(0), file)])
+        let schema = build(&[(FileId::FIRST, file)])
             .unwrap_or_else(|ds| panic!("the fuzz schema does not build: {ds:?}"));
         let compiled = check_schema(schema)
             .unwrap_or_else(|ds| panic!("the fuzz schema does not check: {ds:?}"));
@@ -213,7 +213,7 @@ fn schema(text: &str) -> Reached {
     let Ok(file) = parse_schema(text, Options::default()).ok() else {
         return Reached::Refused;
     };
-    let Ok(schema) = build(&[(FileId(0), file)]) else {
+    let Ok(schema) = build(&[(FileId::FIRST, file)]) else {
         return Reached::Parsed;
     };
     let compiled = match check_schema(&schema) {

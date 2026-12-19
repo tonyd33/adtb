@@ -220,7 +220,7 @@ fn constraint(text: &str) -> Option<String> {
     let file = parse_schema(text, Options::default())
         .ok()
         .expect("it parses");
-    let schema = build(&[(FileId(0), file)]).expect("it builds");
+    let schema = build(&[(FileId::FIRST, file)]).expect("it builds");
     let compiled = match check_schema(schema) {
         Ok(c) => c,
         Err(ds) => return Some(ds[0].diag.message.clone()),

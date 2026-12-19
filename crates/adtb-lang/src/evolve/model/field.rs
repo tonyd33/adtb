@@ -63,12 +63,12 @@ impl Model {
     /// as `built` resolves it. Returns the file of its type's declaration.
     fn lift_field(&mut self, built: &Built, f: u64) -> Res<FileId> {
         let t = self.field_type(f).expect("a held field");
-        let file = FileId(self.decl_at(Item::Type(t)).expect("a declared type") as u32);
+        let file = FileId::at(self.decl_at(Item::Type(t)).expect("a declared type"));
         let owner = self.fields[&f].owner;
         let ctor = self.ctors.get(&owner).map(|c| c.name.clone());
         let written = Self::field_written(built, file, ctor.as_deref(), &self.fields[&f].name)?;
         let (names, ahead) = (built.names(file), built.ahead_ranges(file));
-        let fine = self.origins_at(file.0 as usize);
+        let fine = self.origins_at(file.get() as usize);
         let lift = |span: Span| Term::lift(built.text(file), span.range(), (&names, &ahead), &fine);
         let held = self.fields.get_mut(&f).expect("the field");
         held.ty = lift(written.ty.span);

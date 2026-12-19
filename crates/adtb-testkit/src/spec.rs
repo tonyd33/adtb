@@ -234,7 +234,7 @@ fn source_of(entries: &[Entry]) -> Result<Source, Vec<String>> {
 /// Render a diagnostic in a file of `src`: at the spec line of its entry when the declaration is the entry's
 /// text unchanged, else at block `b` naming the declaration.
 fn render_in(src: &Source, entries: &[Entry], b: Option<&Block>, d: &FileDiag) -> String {
-    let i = d.file.0 as usize;
+    let i = d.file.get() as usize;
     let Some(decl) = src.decls().get(i) else {
         return d.diag.message.clone();
     };

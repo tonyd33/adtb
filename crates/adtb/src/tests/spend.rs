@@ -25,7 +25,7 @@ fn schema(text: &str) -> (usize, Option<String>) {
     let parsed = parse_schema(text, Options::default());
     let tokens = parsed.tokens();
     let file = parsed.ok().expect("the witness parses");
-    let schema = build(&[(FileId(0), file)]).expect("the witness builds");
+    let schema = build(&[(FileId::FIRST, file)]).expect("the witness builds");
     let _spend = Spend::of_tokens(tokens);
     let refused = match check_schema(schema) {
         Ok(c) => norm::program(&c).err().map(|e| e.to_string()),

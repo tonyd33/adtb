@@ -54,7 +54,7 @@ fn schema(extra: &str) -> Result<Committed, Vec<String>> {
         );
     }
     let file = parsed.ok().expect("parsed");
-    build(&[(FileId(0), file)]).map_err(|ds| ds.into_iter().map(|d| d.diag.message).collect())
+    build(&[(FileId::FIRST, file)]).map_err(|ds| ds.into_iter().map(|d| d.diag.message).collect())
 }
 
 fn program(extra: &str) -> Result<Compiled, Vec<String>> {

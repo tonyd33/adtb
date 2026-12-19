@@ -232,9 +232,9 @@ impl ParsedMemo {
         let mut errs = Vec::new();
         for (i, d) in decls.iter().enumerate() {
             match self.parsed(&format!("{}{}", header(&d.module), d.text)) {
-                Ok(f) => out.push((FileId(i as u32), f)),
+                Ok(f) => out.push((FileId::at(i), f)),
                 Err(ds) => errs.extend(ds.into_iter().map(|diag| FileDiag {
-                    file: FileId(i as u32),
+                    file: FileId::at(i),
                     diag,
                 })),
             }

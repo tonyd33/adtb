@@ -18,8 +18,8 @@ pub fn declaration_order(
     file: &ast::SchemaFile,
     others: &[ast::SchemaFile],
 ) -> Result<Vec<usize>, Vec<FileDiag>> {
-    let mut files = vec![(FileId(0), file.clone())];
-    files.extend((1..).zip(others).map(|(i, f)| (FileId(i), f.clone())));
+    let mut files = vec![(FileId::FIRST, file.clone())];
+    files.extend((1..).zip(others).map(|(i, f)| (FileId::at(i), f.clone())));
     let schema = crate::schema::build(&files)?;
     check_schema(&schema)?;
     let module = schema
@@ -51,7 +51,7 @@ pub fn declaration_order(
             let at = d.span();
             at.start <= span.start && span.end <= at.end
         });
-        if let (FileId(0), Some(i)) = (f, holder) {
+        if let (FileId::FIRST, Some(i)) = (f, holder) {
             need(i, &r, false);
         }
     }
@@ -71,7 +71,7 @@ pub fn declaration_order(
     for i in 0..decls.len() {
         place(i, &kept, &mut state, &mut out).map_err(|j| {
             vec![FileDiag {
-                file: FileId(0),
+                file: FileId::FIRST,
                 diag: Diag::new(
                     decls[j].span(),
                     "the declaration needs itself through the declarations it names",
@@ -172,7 +172,7 @@ fn declared_at(schema: &Schema, r: &Ref) -> Option<Span> {
         }
         Ref::BuiltinType | Ref::Anonymous | Ref::Match(_) | Ref::Unresolved => return None,
     };
-    (file == FileId(0)).then_some(span)
+    (file == FileId::FIRST).then_some(span)
 }
 
 fn reachable(from: usize, needs: &[Vec<(usize, bool)>]) -> Vec<bool> {

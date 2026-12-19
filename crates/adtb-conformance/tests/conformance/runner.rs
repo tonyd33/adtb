@@ -220,7 +220,7 @@ fn a_schema_after_another_directive_differs() {
 fn a_refused_schema_differs() {
     let script = parse("schema\n  module test\n  type T = { id: Key nowhere }\n").unwrap();
     let unknown = vec![FileDiag {
-        file: FileId(0),
+        file: FileId::FIRST,
         diag: Diag::new(Span::new(31, 38), "no `nowhere` in scope"),
     }];
     assert_eq!(

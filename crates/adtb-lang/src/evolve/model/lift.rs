@@ -53,7 +53,7 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
                 &schema,
                 *file,
                 &text,
-                &names[file.0 as usize],
+                &names[file.get() as usize],
                 &[],
                 &sf.module.text,
             );

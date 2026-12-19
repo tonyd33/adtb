@@ -70,7 +70,7 @@ pub(super) fn held(db: &Database<SimRuntime>) -> Result<Compiled, String> {
 
 /// Returns the compiled schema module `files` declare.
 pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
-    let files: Vec<(FileId, SchemaFile)> = (0..).map(FileId).zip(files).collect();
+    let files: Vec<(FileId, SchemaFile)> = (0..).map(FileId::at).zip(files).collect();
     let built = build(&files).map_err(|_| "the schema does not build")?;
     check_schema(built).map_err(|_| "the schema does not check".into())
 }

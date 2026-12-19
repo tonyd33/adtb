@@ -159,7 +159,7 @@ impl Source {
 
     /// Returns declaration `file`, which file `file` of [`Source::files`] holds.
     pub fn decl(&self, file: FileId) -> &SourceDecl {
-        &self.decls[file.0 as usize]
+        &self.decls[file.get() as usize]
     }
 
     /// Returns the log, each migration with the source before it.

@@ -346,7 +346,7 @@ impl Decls for Parsed {
     }
 
     fn text(&self, file: FileId) -> &str {
-        &self.texts[file.0 as usize]
+        &self.texts[file.get() as usize]
     }
 }
 
@@ -363,7 +363,7 @@ impl Model {
                 let f = crate::parse::parse_schema(t, crate::parse::Options { elisions: true })
                     .ok()
                     .ok()?;
-                Some((FileId(i as u32), f))
+                Some((FileId::at(i), f))
             })
             .collect();
         Parsed { files, texts }
@@ -412,7 +412,7 @@ impl Built {
 
     /// Returns the text of file `file`, its module header included.
     pub(super) fn text(&self, file: FileId) -> &str {
-        &self.texts[file.0 as usize]
+        &self.texts[file.get() as usize]
     }
 
     /// Returns the span of the relation variable name of each `Key` type of file `file` that
@@ -537,12 +537,14 @@ impl Built {
     fn names_nothing(&self, d: &FileDiag) -> Res<bool> {
         let written = self
             .texts
-            .get(d.file.0 as usize)
+            .get(d.file.get() as usize)
             .and_then(|text| Some((text, text.get(d.diag.span.range())?)));
         let Some((text, written)) = written else {
             return broken(format!(
                 "a checker error at {:?} lies outside file {}: {}",
-                d.diag.span, d.file.0, d.diag.message
+                d.diag.span,
+                d.file.get(),
+                d.diag.message
             ));
         };
         let module = text
@@ -781,7 +783,7 @@ impl Model {
             let Item::Held(kind, key) = self.decls[i].item else {
                 continue;
             };
-            let file = FileId(i as u32);
+            let file = FileId::at(i);
             let d = built
                 .decl(file)
                 .expect("a held declaration the declarations built parses");
@@ -831,7 +833,7 @@ impl Model {
             let Item::Relation(r) = self.decls[i].item else {
                 continue;
             };
-            let Some(rel) = Found::new(schema, FileId(i as u32)).relation() else {
+            let Some(rel) = Found::new(schema, FileId::at(i)).relation() else {
                 continue;
             };
             let field_id = |f| ids.field_id(f).map(u64::from);

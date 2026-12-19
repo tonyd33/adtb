@@ -379,7 +379,7 @@ impl Model {
     /// Returns the canonical form of the value of default `default` of relation variable `r` as
     /// `built` writes it, `None` when it does not resolve there.
     pub(super) fn default_canonical(&self, built: &Built, r: u64, default: u64) -> Option<String> {
-        let file = FileId(self.decl_at(Item::Relation(r))? as u32);
+        let file = FileId::at(self.decl_at(Item::Relation(r))?);
         self.default_written(built, file, self.default_place(r, default)?)
     }
 

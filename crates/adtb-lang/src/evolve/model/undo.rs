@@ -214,7 +214,7 @@ impl Model {
                 None => None,
             };
             let k = self.decl_at(item).expect("a held constraint");
-            let file = FileId(k as u32);
+            let file = FileId::at(k);
             let at = refs
                 .iter()
                 .filter(|(f, _, r)| {

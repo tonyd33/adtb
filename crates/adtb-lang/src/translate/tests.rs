@@ -335,8 +335,8 @@ fn a_key_of_a_later_relation_whose_selection_resolves_at_its_migration_end_is_lo
         crate::schema::AheadState::Pending,
         Adder::Operator(0),
     );
-    let from =
-        crate::schema::build_ahead(&[(crate::span::FileId(0), file)], &[ahead]).expect("builds");
+    let from = crate::schema::build_ahead(&[(crate::span::FileId::FIRST, file)], &[ahead])
+        .expect("builds");
     let os = from.relation(RelId(
         from.relations
             .iter()

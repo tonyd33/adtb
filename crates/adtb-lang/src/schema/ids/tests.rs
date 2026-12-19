@@ -11,7 +11,7 @@ fn index_key(clause: &str) -> ObjectKey {
          fn f (x: I64) -> I64 = x * 2\nrelation items : Item key id {clause}\n"
     );
     let parsed = crate::parse::parse_schema(&text, crate::parse::Options::default());
-    let files = [(FileId(0), parsed.ok().expect("the schema parses"))];
+    let files = [(FileId::FIRST, parsed.ok().expect("the schema parses"))];
     let s = build(&files).unwrap_or_else(|ds| panic!("`{clause}` builds: {ds:?}"));
     let objs = objects(&s, &files, Some(crate::evolve::ELEMENT_REFS));
     let keys = keyed(&objs, &|slot| s.ids().slot_id(slot)).expect("every object has an id");

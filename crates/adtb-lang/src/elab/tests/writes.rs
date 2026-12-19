@@ -91,7 +91,7 @@ fn a_feed_resolves_over_the_modules_its_bundle_sees() {
     )
     .ok()
     .expect("module billing parses");
-    let s = build(&[(FileId(0), auth), (FileId(1), billing)])
+    let s = build(&[(FileId::FIRST, auth), (FileId::from_raw(1), billing)])
         .unwrap_or_else(|ds| panic!("the schema builds: {ds:?}"));
     let text = "feed payout_changes of payouts";
     let items = parse_example(text, Options::default())

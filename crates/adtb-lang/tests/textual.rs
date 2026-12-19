@@ -209,7 +209,7 @@ fn schema() -> Committed {
     let file = parse_schema(SCHEMA, Options::default())
         .ok()
         .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"));
-    let schema = build(&[(FileId(0), file)])
+    let schema = build(&[(FileId::FIRST, file)])
         .unwrap_or_else(|ds| panic!("the schema does not build: {ds:?}"));
     check_schema(&schema).unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}"));
     schema
@@ -584,9 +584,9 @@ fn a_document_names_its_relation_as_ad_hoc_text_does() {
             .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"))
     };
     let s = build(&[
-        (FileId(0), file(SCHEMA)),
+        (FileId::FIRST, file(SCHEMA)),
         (
-            FileId(1),
+            FileId::from_raw(1),
             file(
                 "module ops\ntype Member = { id: Key members }\nrelation members : Member key id\n",
             ),

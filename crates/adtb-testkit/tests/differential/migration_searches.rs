@@ -630,7 +630,7 @@ fn tokens(text: &str) -> Vec<(Tok, Range<usize>)> {
 
 /// Returns declaration `i` of `s` as the file its names point into.
 fn file_text(s: &Source, i: usize) -> String {
-    s.file_text(FileId(i as u32))
+    s.file_text(FileId::at(i))
 }
 
 /// Returns the reference holding `rows` of `case` after its statements' writes.

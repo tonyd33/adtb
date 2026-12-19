@@ -29,7 +29,7 @@ impl Fixture {
         let file = parse_schema(&text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"));
-        let schema = build(&[(FileId(0), file)])
+        let schema = build(&[(FileId::FIRST, file)])
             .unwrap_or_else(|ds| panic!("the schema does not build: {ds:?}"));
         Fixture {
             decls: Some(src.to_owned()),
@@ -119,7 +119,7 @@ impl Fixture {
         let mut states = self.schema().states();
         change(&mut states);
         let ids = self.schema().ids().clone();
-        let schema = build_with(&[(FileId(0), file)], &[], &|_| ids.clone(), &states)
+        let schema = build_with(&[(FileId::FIRST, file)], &[], &|_| ids.clone(), &states)
             .unwrap_or_else(|ds| panic!("the fixture's schema does not build: {ds:?}"));
         self.compiled = checked(schema);
     }

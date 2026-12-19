@@ -13,7 +13,7 @@ fn schema(text: &str) -> Committed {
     let file = parse_schema(text, Options::default())
         .ok()
         .expect("the fixture parses");
-    let schema = build(&[(FileId(0), file)]).expect("the fixture builds");
+    let schema = build(&[(FileId::FIRST, file)]).expect("the fixture builds");
     check_schema(&schema).expect("the fixture typechecks");
     schema
 }

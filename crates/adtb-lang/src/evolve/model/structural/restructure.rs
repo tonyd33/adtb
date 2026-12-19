@@ -157,7 +157,7 @@ impl Model {
         if after.is_none() && !replaced_at.is_empty() {
             run.late(Late::Unresolved);
         }
-        let file = FileId(self.decl_at(Item::Type(t)).expect("the type") as u32);
+        let file = FileId::at(self.decl_at(Item::Type(t)).expect("the type"));
         let text = routing.as_ref().map(|x| x.text.clone());
         let resolved = match (op, ends, text) {
             (Structural::Unnest, ..) => Resolved::Unnest { ctor: source },

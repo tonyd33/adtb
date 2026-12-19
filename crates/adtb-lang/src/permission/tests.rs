@@ -28,7 +28,7 @@ fn schema(extra: &str) -> Committed {
     let file = parse_schema(&text, Options::default())
         .ok()
         .expect("schema parses");
-    crate::schema::build(&[(FileId(0), file)]).expect("schema builds")
+    crate::schema::build(&[(FileId::FIRST, file)]).expect("schema builds")
 }
 
 /// Returns the requirements of the first statement of checked ad hoc text `adhoc` as the engine
@@ -173,7 +173,7 @@ fn key_reads_are_implicit_in_even_an_empty_read_field_grant() {
 fn keyless_relations_require_no_physical_identity_field() {
     let text = "module app\ntype Plain = { public: Text }\nrelation plain : Plain";
     let parsed = parse_schema(text, Options::default()).ok().expect("parses");
-    let errors = crate::schema::build(&[(FileId(0), parsed)])
+    let errors = crate::schema::build(&[(FileId::FIRST, parsed)])
         .expect_err("keyless relations are not checked input");
     assert!(
         errors

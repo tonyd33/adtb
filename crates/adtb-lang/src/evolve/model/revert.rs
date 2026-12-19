@@ -825,7 +825,7 @@ impl Model {
             module: module.to_string(),
             text,
         };
-        let at = crate::span::FileId(self.decls.len() as u32);
+        let at = crate::span::FileId::at(self.decls.len());
         match self.build_adopting(std::slice::from_ref(&decl), &run.ahead(self)) {
             Ok(built) => {
                 let Some(d) = built.decl(at) else {

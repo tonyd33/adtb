@@ -269,7 +269,7 @@ fn declared(s: &Source) -> Result<Declared, String> {
     }
     let mut out = Declared::new();
     for (file, span, name, id) in sites {
-        let i = file.0 as usize;
+        let i = file.get() as usize;
         if i >= s.decls().len() {
             continue;
         }

@@ -98,7 +98,7 @@ impl Schema {
                 computed: Vec::new(),
                 sets: Vec::new(),
                 volatile: false,
-                file: FileId(0),
+                file: FileId::FIRST,
                 span: t.span,
             });
             defs.modules[module.0 as usize]

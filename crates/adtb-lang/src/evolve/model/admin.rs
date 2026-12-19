@@ -174,23 +174,30 @@ impl Model {
             })
             .collect();
         let first = self.decls.len();
-        let own = |f: FileId| f.0 as usize >= first && f != FileId::EMPTY_MODULE;
+        let own = |f: FileId| f.get() as usize >= first && f != FileId::EMPTY_MODULE;
         let built = match self.build_adopting(&more, &run.ahead(self)) {
             Ok(b) => b,
             Err(ds) => {
-                return match ds.iter().filter(|d| own(d.file)).min_by_key(|d| d.file.0) {
+                return match ds
+                    .iter()
+                    .filter(|d| own(d.file))
+                    .min_by_key(|d| d.file.get())
+                {
                     Some(d) => refuse_diag(&d.diag),
                     None => unbuilt(&ds),
                 };
             }
         };
         if let Err(ds) = checked_in_migration(built.schema())
-            && let Some(d) = ds.iter().filter(|d| own(d.file)).min_by_key(|d| d.file.0)
+            && let Some(d) = ds
+                .iter()
+                .filter(|d| own(d.file))
+                .min_by_key(|d| d.file.get())
         {
             return refuse_diag(&d.diag);
         }
         for k in 0..more.len() {
-            let file = FileId((first + k) as u32);
+            let file = FileId::at(first + k);
             let Some(d) = built.decl(file) else {
                 return broken("an installed declaration that does not parse alone");
             };

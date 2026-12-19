@@ -505,7 +505,7 @@ fn conformance_schema(body: &str) -> Option<Fixture> {
     let mut files = Vec::new();
     for (i, text) in texts.iter().enumerate() {
         files.push((
-            FileId(i as u32),
+            FileId::at(i),
             parse_schema(text, Options::default()).ok().ok()?,
         ));
     }

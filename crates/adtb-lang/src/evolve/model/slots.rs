@@ -82,7 +82,7 @@ impl Model {
         let mut rels: BTreeMap<u64, RelId> = BTreeMap::new();
         let mut fns: BTreeMap<u64, FnId> = BTreeMap::new();
         for (i, d) in self.decls.iter().enumerate() {
-            let found = Found::new(schema, FileId(i as u32));
+            let found = Found::new(schema, FileId::at(i));
             match d.item {
                 Item::Type(t) => {
                     let Some(def) = found.ty() else { continue };

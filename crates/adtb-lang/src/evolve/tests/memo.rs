@@ -151,10 +151,10 @@ fn a_change_of_any_build_input_alone_is_rebuilt() {
 fn a_declaration_that_only_ahead_lets_resolve_refuses_without_it() {
     let mut src = base();
     src.decls[1].text = "type Note = { later: Key later }".to_string();
-    let text = src.file_text(FileId(1));
+    let text = src.file_text(FileId::from_raw(1));
     let at = text.rfind("later").unwrap();
     let unresolved = vec![FileDiag {
-        file: FileId(1),
+        file: FileId::from_raw(1),
         diag: Diag::new(Span::new(at, text.len() - 2), "no `later` in scope"),
     }];
     assert_eq!(Err(unresolved.clone()), src.built().map(|_| ()));
@@ -175,9 +175,9 @@ fn a_failed_build_does_not_disturb_the_memo() {
     let held = builds_uncached(&src);
     let mut broken = src.clone();
     broken.decls[1].text = "type".to_string();
-    let end = broken.file_text(FileId(1)).len();
+    let end = broken.file_text(FileId::from_raw(1)).len();
     let unparsed = Err(vec![FileDiag {
-        file: FileId(1),
+        file: FileId::from_raw(1),
         diag: Diag::new(
             Span::new(end, end),
             "expected a type name, found the end of the text",

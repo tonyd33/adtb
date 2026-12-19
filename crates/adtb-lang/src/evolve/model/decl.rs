@@ -86,7 +86,7 @@ impl Model {
                 ),
             );
         }
-        let at = FileId(self.decls.len() as u32);
+        let at = FileId::at(self.decls.len());
         let h = format!("module {}\n", run.module()).len();
         let (from, fine) = (decl.origin(), decl.fine(self, h));
         let decl = SourceDecl {
@@ -286,7 +286,7 @@ impl Model {
         let built = match self.build_adopting(&[], &run.ahead(self)) {
             Ok(b) => b,
             Err(ds) => {
-                if let Some(d) = ds.iter().find(|d| d.file.0 as usize == at) {
+                if let Some(d) = ds.iter().find(|d| d.file.get() as usize == at) {
                     return refuse_diag(&d.diag);
                 }
                 let item = Item::Fn(function);
@@ -295,7 +295,7 @@ impl Model {
                 return Ok((Resolved::RedefineFn { function, decl }, Vec::new()));
             }
         };
-        let file = FileId(at as u32);
+        let file = FileId::at(at);
         if let Some(e) = built.errors_in(file).first() {
             return refuse_diag(e);
         }
@@ -443,12 +443,12 @@ impl Model {
                 return refused(format!("function `{}`", f.name));
             }
         }
-        let own = FileId(self.decl_at(Item::Type(t)).expect("a declared type") as u32);
+        let own = FileId::at(self.decl_at(Item::Type(t)).expect("a declared type"));
         for (file, _, r) in check::schema_refs(schema) {
             if file != own
                 && matches!(r, check::Ref::Ctor(d, _) | check::Ref::Field { def: d, .. } if d == def)
             {
-                return refused(self.shown_decl(file.0 as usize));
+                return refused(self.shown_decl(file.get() as usize));
             }
         }
         Ok(())
@@ -482,15 +482,15 @@ impl Model {
                 }
             }
         }
-        let file = FileId(
+        let file = FileId::at(
             self.decl_at(Item::Relation(r))
-                .expect("a declared relation") as u32,
+                .expect("a declared relation"),
         );
         for (f, _, x) in check::schema_refs(schema) {
             if f != file && matches!(x, check::Ref::Relation(y) if y == rel) {
                 return refuse(format!(
                     "`drop relation {name}` is refused while {} names it",
-                    self.shown_decl(f.0 as usize)
+                    self.shown_decl(f.get() as usize)
                 ));
             }
         }

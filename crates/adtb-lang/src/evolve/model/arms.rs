@@ -49,7 +49,7 @@ impl Model {
         for (n, a) in arms.iter().enumerate() {
             let (item, target, k) = self.arm_target(run, a)?;
             let j = self.decl_at(item).expect("a declared target");
-            let file = FileId(j as u32);
+            let file = FileId::at(j);
             let within = computed_span(built, file, k);
             let mut found: Vec<Span> = refs
                 .iter()
@@ -104,7 +104,7 @@ impl Model {
             if !removed.is_empty() {
                 edits.extend(self.arm_removals(built, &refs, p.decl, p.at, def, &removed));
             }
-            let file = FileId(p.decl as u32);
+            let file = FileId::at(p.decl);
             let h = format!("module {}\n", self.decls[p.decl].module).len();
             let end = built
                 .decl(file)
@@ -173,7 +173,7 @@ impl Model {
                 let read = |f: FileId| {
                     written
                         .iter()
-                        .any(|w| self.decl_at(w.item) == Some(f.0 as usize))
+                        .any(|w| self.decl_at(w.item) == Some(f.get() as usize))
                 };
                 self.arms_refused(&after.unbound(read)?, &written)?;
                 for w in written {
@@ -213,7 +213,7 @@ impl Model {
     /// declarations, inside an arm of `written`.
     fn arms_refused(&self, ds: &[FileDiag], written: &[ArmM]) -> Res<()> {
         for d in ds {
-            let i = d.file.0 as usize;
+            let i = d.file.get() as usize;
             if !written.iter().any(|w| self.decl_at(w.item) == Some(i)) {
                 continue;
             }
@@ -276,7 +276,7 @@ impl Model {
         else {
             return Ok(None);
         };
-        let file = FileId(j as u32);
+        let file = FileId::at(j);
         let h = format!("module {}\n", self.decls[j].module).len();
         if built.text(file).get(h + r.start..h + r.end).is_none() {
             return broken("an arm the model printed is outside its declaration's build");

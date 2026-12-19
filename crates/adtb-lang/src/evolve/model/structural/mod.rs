@@ -432,7 +432,7 @@ impl Model {
         let tmodule = self.module_of((Space::Shared, t)).unwrap_or_default();
         let mut out: Vec<Edit> = Vec::new();
         for j in 0..self.decls.len() {
-            let file = FileId(j as u32);
+            let file = FileId::at(j);
             let Some(d) = built.decl(file) else {
                 continue;
             };

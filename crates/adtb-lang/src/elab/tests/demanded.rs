@@ -16,7 +16,7 @@ fn a_failing_computed_field_is_reported_once_in_its_own_file_whatever_reads_it()
     ];
     let at = declaring.find("\"a\"").expect("the failing text");
     let want = vec![(
-        FileId(0),
+        FileId::FIRST,
         Span::new(at, at + 3),
         "expected I64, found Text".to_string(),
     )];
@@ -33,7 +33,7 @@ fn a_failing_computed_field_is_reported_once_in_its_own_file_whatever_reads_it()
                 .enumerate()
                 .map(|(i, f)| {
                     let file = parse_schema(f, Options::default()).ok().expect("parses");
-                    (FileId(i as u32), file)
+                    (FileId::at(i), file)
                 })
                 .collect();
             let s = build(&parsed).expect("the schema builds");

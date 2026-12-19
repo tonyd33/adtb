@@ -137,7 +137,7 @@ impl Source {
     }
 
     pub(super) fn parsed(&self, i: usize) -> Option<Decl> {
-        let text = self.file_text(FileId(i as u32));
+        let text = self.file_text(FileId::at(i));
         parse_schema(&text, Options { elisions: true })
             .ok()
             .ok()

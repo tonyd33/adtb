@@ -314,13 +314,13 @@ fn files(entries: &[Entry]) -> Result<Files, Vec<String>> {
         out.offsets.push(offsets);
         out.texts.push(text);
         match parsed.ok() {
-            Ok(f) => out.files.push((FileId(i as u32), f)),
+            Ok(f) => out.files.push((FileId::at(i), f)),
             Err(ds) => {
                 for d in ds {
                     errs.push(out.render(
                         entries,
                         &FileDiag {
-                            file: FileId(i as u32),
+                            file: FileId::at(i),
                             diag: d,
                         },
                     ));
@@ -337,7 +337,7 @@ impl Files {
         if d.file == FileId::PRELUDE {
             return format!("prelude: {}", d.diag.message);
         }
-        let i = d.file.0 as usize;
+        let i = d.file.get() as usize;
         let at = d.diag.span.start as usize;
         let &(start, j) = self.offsets[i]
             .iter()

@@ -15,11 +15,11 @@ impl Source {
                 .module_named(&f.module.text)
                 .unwrap_or(schema::PRELUDE);
             for d in &f.decls {
-                canon::decl_names(schema, module, d, &mut out[file.0 as usize]);
+                canon::decl_names(schema, module, d, &mut out[file.get() as usize]);
             }
         }
         for (file, span, r) in check::schema_refs(schema) {
-            if let Some(names) = out.get_mut(file.0 as usize) {
+            if let Some(names) = out.get_mut(file.get() as usize) {
                 names.note(schema, span, &r);
             }
         }

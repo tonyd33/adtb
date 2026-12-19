@@ -121,7 +121,7 @@ pub fn signature_ids(schema: &Committed, signature: &ast::CallSignature) -> Resu
             t,
             FnTypes::Allowed,
             &mut Vec::new(),
-            FileId(0),
+            FileId::FIRST,
         )
         .map_err(|d| d.message)
     };

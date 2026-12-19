@@ -532,7 +532,7 @@ fn foreign(db: &Database<SimRuntime>) -> (RelId, TypeId) {
     let file = parse_schema(&format!("module other\n{decls}"), Options::default())
         .ok()
         .expect("the schema parses");
-    let other = build(&[(FileId(0), file)]).expect("the schema builds");
+    let other = build(&[(FileId::FIRST, file)]).expect("the schema builds");
     let rel = RelId(other.relations.len() as u32 - 1);
     (rel, other.relation(rel).elem_def)
 }

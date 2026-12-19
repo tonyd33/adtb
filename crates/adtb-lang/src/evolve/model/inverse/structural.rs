@@ -440,7 +440,7 @@ impl Cx<'_> {
             let Some(id) = ids.check_id(k) else {
                 return self.err("the log does not hold the check the operator rewrites");
             };
-            out.push((id.raw(), at.decl(chk.file.0 as usize)?));
+            out.push((id.raw(), at.decl(chk.file.get() as usize)?));
         }
         Ok(out)
     }
@@ -702,13 +702,13 @@ impl Cx<'_> {
         };
         let mut out = Vec::new();
         for (k, chk) in schema.constraint_defs() {
-            let j = chk.file.0 as usize;
+            let j = chk.file.get() as usize;
             let Some(d @ Decl::Constraint(_)) = before.parsed(j) else {
                 continue;
             };
             let jh = header(&before.decls[j].module).len();
             let matches = refs.iter().filter(|(f, _, r)| {
-                f.0 as usize == j && matches!(r, Ref::Match(x) if over(schema, x, def))
+                f.get() as usize == j && matches!(r, Ref::Match(x) if over(schema, x, def))
             });
             for (n, (_, span, _)) in matches.enumerate() {
                 let mut texts = Vec::new();
@@ -748,7 +748,7 @@ fn arm_ctor(refs: &[(FileId, Span, Ref)], j: usize, def: TypeId, a: &ast::Arm) -
     };
     let name = ctor.as_ref().unwrap_or(&path.name).span;
     refs.iter().find_map(|(g, s, x)| match x {
-        Ref::Ctor(d, c) if g.0 as usize == j && *s == name && *d == def => Some(*c),
+        Ref::Ctor(d, c) if g.get() as usize == j && *s == name && *d == def => Some(*c),
         _ => None,
     })
 }

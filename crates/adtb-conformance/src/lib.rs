@@ -204,7 +204,7 @@ fn schema(body: &str, dir: &Path) -> Result<Run, String> {
         let file = parse_schema(text, Options::default())
             .ok()
             .map_err(|ds| messages(text, ds.iter().map(|d| (d.span.range().start, &d.message))))?;
-        files.push((FileId(i as u32), file));
+        files.push((FileId::at(i), file));
     }
     let schema = build(&files).map_err(|ds| format!("{ds:?}"))?;
     let compiled = check_schema(schema).map_err(|ds| format!("{ds:?}"))?;

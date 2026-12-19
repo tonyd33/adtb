@@ -282,7 +282,7 @@ fn constraints(schema: &Schema, names: &[Names], all: &BTreeMap<u64, Held>) -> V
     let app = schema.module_named("app");
     let mut out = Vec::new();
     for (i, k) in schema.constraint_defs() {
-        let (Some(id), Some(n)) = (ids.constraint_id(i), names.get(k.file.0 as usize)) else {
+        let (Some(id), Some(n)) = (ids.constraint_id(i), names.get(k.file.get() as usize)) else {
             continue;
         };
         if Some(k.module) != app {

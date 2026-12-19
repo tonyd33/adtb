@@ -88,7 +88,7 @@ impl Model {
         let (mut pruned, mut refs) = (None, None);
         let mut edits = Vec::new();
         for chk in &schema.checks {
-            let item = self.decls[chk.file.0 as usize].item;
+            let item = self.decls[chk.file.get() as usize].item;
             if self.restating.iter().any(|(i, _)| *i == item) || !rels.contains(&chk.relation) {
                 continue;
             }
@@ -168,7 +168,7 @@ impl Model {
                 }
                 (_, None) => return broken("a merge or nest without its product"),
             };
-            let j = chk.file.0 as usize;
+            let j = chk.file.get() as usize;
             edits.extend(selection.map(|s| Edit::new(j, w.sel.clone(), s)));
             if let Some((renamed, matched)) = predicate {
                 let carried = self.carried_term(j, &w, renamed, matched.as_ref())?;
@@ -360,7 +360,7 @@ impl Model {
             return None;
         };
         let idents = cd.on.sel.as_ref()?.idents();
-        let h = format!("module {}\n", self.decls[chk.file.0 as usize].module).len();
+        let h = format!("module {}\n", self.decls[chk.file.get() as usize].module).len();
         let (r, p) = (sel_range(built.text(chk.file), idents), cd.predicate.span);
         let w = Written {
             h,
@@ -571,24 +571,24 @@ impl Model {
                 let at = ds
                     .iter()
                     .filter(|d| d.diag.kind != DiagKind::Poisoned)
-                    .map(|d| d.file.0 as usize)
+                    .map(|d| d.file.get() as usize)
                     .find(|&i| i < model.decls.len());
                 return Err(unchecked(
                     at.map_or_else(|| "the schema".to_string(), |i| model.shown_decl(i)),
                 ));
             }
         };
-        let j = file.0 as usize;
+        let j = file.get() as usize;
         let Some(at) = model.decl_at(self.decls[j].item) else {
             let used = used_files(schema, refs, file);
             let gone = removed.iter().find_map(|&i| {
                 let k = self.decl_at(i)?;
-                used.contains(&FileId(u32::try_from(k).ok()?))
+                used.contains(&FileId::from_raw(u32::try_from(k).ok()?))
                     .then(|| self.shown_decl(k))
             });
             return Err(unchecked(gone.unwrap_or_else(|| self.shown_decl(j))));
         };
-        let in_pruned = FileId(u32::try_from(at).expect("fewer than 2^32 declarations"));
+        let in_pruned = FileId::at(at);
         let compiled_schema = compiled.schema();
         let Some(pred) = compiled_schema
             .checks

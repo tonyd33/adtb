@@ -311,7 +311,7 @@ impl ElementTexts {
                         panic!("the source of a built schema names its objects: {ds:?}")
                     })
                 });
-                let names = names.get(file.0 as usize).unwrap_or_else(|| {
+                let names = names.get(file.get() as usize).unwrap_or_else(|| {
                     panic!(
                         "an index element of `{name}` is not a field path and has no source file"
                     )

@@ -74,7 +74,7 @@ relation us : U key id generate sequence
 fn f (n: I64) -> I64 = n";
         let parsed = crate::parse::parse_schema(src, crate::parse::Options::default());
         let file = parsed.ok().expect("the schema parses");
-        let schema = crate::schema::build(&[(crate::span::FileId(0), file)])
+        let schema = crate::schema::build(&[(crate::span::FileId::FIRST, file)])
             .unwrap_or_else(|_| panic!("the schema builds"));
         let rel = |name: &str| {
             RelId(

@@ -490,7 +490,7 @@ impl SchemaDefs {
                 }],
                 record: true,
             },
-            file: FileId(0),
+            file: FileId::FIRST,
             span,
         });
         id

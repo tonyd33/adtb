@@ -33,7 +33,7 @@ impl Fixture {
         let file = parse_schema(&text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"));
-        let schema = build(&[(FileId(0), file)])
+        let schema = build(&[(FileId::FIRST, file)])
             .unwrap_or_else(|ds| panic!("the schema does not build: {ds:?}"));
         let compiled =
             check_schema(schema).unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}"));

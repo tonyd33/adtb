@@ -44,7 +44,7 @@ impl Model {
     /// it. Returns the file of the declaration.
     pub(super) fn relift(&mut self, built: &Built, item: Item) -> Res<FileId> {
         let i = self.decl_at(item).expect("a declared item");
-        let file = FileId(i as u32);
+        let file = FileId::at(i);
         let Some(d) = built.decl(file) else {
             return broken("a declaration the model printed does not parse");
         };
@@ -193,7 +193,7 @@ impl Model {
     /// Returns the canonical form of the fields of clause `k` of relation variable `r`, a unique
     /// or index, as `built` writes it, `None` when it does not resolve there.
     pub(super) fn index_canonical(&self, built: &Built, r: u64, k: usize) -> Option<String> {
-        let file = FileId(self.decl_at(Item::Relation(r))? as u32);
+        let file = FileId::at(self.decl_at(Item::Relation(r))?);
         let (RelationClause::Unique(fs, _, _) | RelationClause::Index { fields: fs, .. }) =
             Self::clause_written(built, file, k).ok()?
         else {
@@ -434,7 +434,7 @@ impl Model {
         computed: u64,
     ) -> Option<String> {
         let i = self.decl_at(Item::Relation(r))?;
-        let file = FileId(i as u32);
+        let file = FileId::at(i);
         let k = self.relations[&r]
             .clauses
             .iter()
@@ -573,7 +573,7 @@ impl Model {
         let Some(i) = self.decl_at(Item::Relation(r)) else {
             return broken("a relation variable with a clause and no declaration");
         };
-        let file = FileId(i as u32);
+        let file = FileId::at(i);
         let (span, ds) = match built {
             Some(b) => {
                 let ds = b.unbound(|f| f == file)?.into_iter();

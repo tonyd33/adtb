@@ -131,7 +131,7 @@ fn render(label: &str, src: &str, first_line: usize, d: &Diag) -> String {
 
 fn render_files(label: &str, files: &[(usize, String)], ds: &[FileDiag]) -> String {
     ds.iter()
-        .map(|fd| match files.get(fd.file.0 as usize) {
+        .map(|fd| match files.get(fd.file.get() as usize) {
             Some((first, src)) if !fd.file.is_engine() => render(label, src, *first, &fd.diag),
             _ => format!("{label}: in the prelude: {}\n", fd.diag.message),
         })
@@ -149,7 +149,7 @@ fn check(label: &str, schema: &str, text: Option<&str>) -> Result<Vec<AdhocItem>
                 .map(|d| render(label, src, *first, d))
                 .collect::<String>()
         })?;
-        parsed.push((FileId(i as u32), file));
+        parsed.push((FileId::at(i), file));
     }
     let built = build(&parsed).map_err(|ds| render_files(label, &files, &ds))?;
     let program = check_schema(&built).map_err(|ds| render_files(label, &files, &ds))?;

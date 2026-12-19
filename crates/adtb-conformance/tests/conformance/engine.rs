@@ -92,7 +92,7 @@ fn spelled(body: &str) -> Result<bool, String> {
     }
     let names = source.names().map_err(|ds| format!("{ds:?}"))?;
     for (i, names) in names.iter().enumerate() {
-        let text = source.file_text(FileId(i as u32));
+        let text = source.file_text(FileId::at(i));
         canonical_term(&text, Span::new(0, text.len()), names).map_err(|u| u.to_string())?;
     }
     Ok(true)

@@ -181,7 +181,7 @@ impl Model {
             };
             let failing: Vec<Item> = ds
                 .iter()
-                .filter_map(|d| self.decls.get(d.file.0 as usize))
+                .filter_map(|d| self.decls.get(d.file.get() as usize))
                 .map(|d| d.item)
                 .filter(|i| {
                     matches!(
@@ -368,7 +368,7 @@ impl Model {
         let Some(r) = r else {
             return broken("a split's replacement with no relation variable");
         };
-        let file = FileId(self.decl_at(Item::Relation(r)).expect("the relation") as u32);
+        let file = FileId::at(self.decl_at(Item::Relation(r)).expect("the relation"));
         let Some(ast::Decl::Relation(rd)) = built.decl(file) else {
             return broken("a relation the model printed does not parse");
         };

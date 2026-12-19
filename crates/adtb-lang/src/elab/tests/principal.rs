@@ -8,7 +8,7 @@ fn root_principal_checks_in_unrelated_schema_functions_and_bundle_scopes() {
     ]
     .into_iter()
     .enumerate()
-    .map(|(i, text)| (FileId(i as u32), parse_schema(text, Options::default()).ok().unwrap()))
+    .map(|(i, text)| (FileId::at(i), parse_schema(text, Options::default()).ok().unwrap()))
     .collect::<Vec<_>>();
     let schema = build(&files).unwrap();
     let program = check_schema(&schema).unwrap();

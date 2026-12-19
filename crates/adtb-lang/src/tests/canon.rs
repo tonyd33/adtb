@@ -23,7 +23,7 @@ fn source(decls: &[(&str, &str)]) -> Source {
 
 /// The canonical token form of declaration `i` of `src` from the first `from` to its end.
 fn term(src: &Source, i: usize, from: &str) -> String {
-    let text = src.file_text(FileId(i as u32));
+    let text = src.file_text(FileId::at(i));
     let start = text
         .find(from)
         .unwrap_or_else(|| panic!("no {from:?} in {text:?}"));

@@ -42,7 +42,7 @@ fn schema(extra: &str) -> Committed {
             .collect::<Vec<_>>()
     );
     let file = parsed.ok().expect("parsed");
-    match build(&[(FileId(0), file)]) {
+    match build(&[(FileId::FIRST, file)]) {
         Ok(s) => s,
         Err(ds) => panic!(
             "{extra}\ndoes not build: {:?}",

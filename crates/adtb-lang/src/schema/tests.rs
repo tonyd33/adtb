@@ -27,7 +27,7 @@ fn build_src(srcs: &[&str]) -> Result<Committed, Vec<String>> {
         .enumerate()
         .map(|(i, s)| {
             (
-                FileId(i as u32),
+                FileId::at(i),
                 parse_schema(s, Options::default()).ok().unwrap(),
             )
         })
@@ -164,7 +164,7 @@ fn a_module_the_engine_source_declares_is_an_engine_module_no_user_file_may_name
         .unwrap();
     let got = build_over(
         &BuiltIn::new(PRELUDE_SRC, &engine),
-        &[(FileId(0), user)],
+        &[(FileId::FIRST, user)],
         &[],
     )
     .map(drop)
@@ -733,7 +733,7 @@ fn a_key_of_a_relation_a_later_operator_adds_has_the_form_of_the_empty_record() 
         AheadState::Pending,
         Adder::Operator(0),
     );
-    let s = build_ahead(&[(FileId(0), file)], &[ahead]).unwrap();
+    let s = build_ahead(&[(FileId::FIRST, file)], &[ahead]).unwrap();
     let o = s.ty(s.relation(relation(&s, "os")).elem_def);
     let u = &o.field_named(0, "u").unwrap().ty;
     assert_eq!(
@@ -771,7 +771,7 @@ relation qs : Q (Key later) key k",
         AheadState::Pending,
         Adder::Operator(0),
     );
-    let s = build_ahead(&[(FileId(0), file)], &[ahead]).unwrap();
+    let s = build_ahead(&[(FileId::FIRST, file)], &[ahead]).unwrap();
     let m = s.module_named("m").unwrap();
     let data = |name: &str, args: Vec<Ty>| Ty::Data {
         def: s.module(m).types[name],
@@ -825,7 +825,7 @@ relation qs : Q (Key later) key k",
 #[test]
 fn a_schema_missing_the_catalog_id_of_any_identified_object_is_not_committed() {
     let files = vec![(
-        FileId(0),
+        FileId::FIRST,
         parse_schema(RUNNING, Options::default()).ok().unwrap(),
     )];
     let full = build(&files).expect("the schema builds");

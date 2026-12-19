@@ -93,7 +93,7 @@ impl Checker<'_> {
         let scope =
             TypeScope::new(self.module(), &names, TypeMode::Signature).naming(self.vis.scope());
         let mut ordered = Vec::new();
-        let ty = schema::resolve_type(self.schema, &scope, t, fns, &mut ordered, FileId(0))?;
+        let ty = schema::resolve_type(self.schema, &scope, t, fns, &mut ordered, FileId::FIRST)?;
         let mut named = Vec::new();
         crate::canon::type_refs(self.schema, self.module(), t, &mut named);
         for (span, r) in named {

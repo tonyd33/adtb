@@ -24,7 +24,7 @@ impl Source {
                 continue;
             };
             let text = self.file_text(file);
-            let names = &names[file.0 as usize];
+            let names = &names[file.get() as usize];
             let term = |span: Span| {
                 canonical_term(&text, span, names)
                     .map(|canonical| (text[span.range()].to_string(), canonical))
