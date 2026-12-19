@@ -3,7 +3,7 @@
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::types::{Base, Fields, KeyCtors, RelId, RelRef, Ty, TypeId};
-use adtb_wire::wire::{self, Ctor, Field, Type, Value, Writer};
+use adtb_wire::wire::{self, Ctor, Field, ResultType, Type, Value, Writer};
 
 use crate::exec::{Val, zoned_offset};
 
@@ -25,29 +25,37 @@ pub(in crate::api) fn result_type(schema: &Schema, ty: &Ty) -> Option<Type> {
     wire_type(schema, ty, &[])
 }
 
+/// Returns the body of the ResultType message of a result whose elements are of wire type `ty`,
+/// in the order of an `order by` when `ordered`.
+///
+/// Errors: `NonNfcText` for a name not in NFC.
+pub(in crate::api) fn described(ty: Type, ordered: bool) -> Result<Vec<u8>, wire::Error> {
+    let mut w = Writer::new();
+    ResultType { ty, ordered }.write(&mut w)?;
+    Ok(w.into_bytes())
+}
+
 /// Returns `v`, a value of `ty` at `schema`, as a value of `w`, the wire type of `ty`. Returns
 /// `None` for a value not of `ty` or a zoned date-time whose zone the rules do not define.
 pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Option<Value> {
     value(schema, (ty, &[]), w, v)
 }
 
-/// Returns the report of `rows`, rows of type `row` at `schema`: the result descriptor of `row`,
-/// and the rows as a Rows body, at [`result_type`]. Returns `None` when `row` has no wire type or
-/// a row is not of it.
+/// Returns the report of `rows`, rows of type `row` at `schema`: the ResultType of `row`, which
+/// no `order by` orders, and the rows as a Rows body. Returns `None` when `row` has no wire type
+/// or a row is not of it.
 pub(in crate::api) fn report(
     schema: &Schema,
     row: &Ty,
     rows: &[Val],
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     let wty = result_type(schema, row)?;
-    let mut head = Writer::new();
-    wty.write(&mut head).ok()?;
     let mut body = Writer::new();
     body.uvarint(rows.len() as u64);
     for v in rows {
         wire::encode(&wty, &to_wire(schema, row, &wty, v)?, &mut body).ok()?;
     }
-    Some((head.into_bytes(), body.into_bytes()))
+    Some((described(wty, false).ok()?, body.into_bytes()))
 }
 
 /// Returns the wire type of `ty` with type arguments `env`. Each anonymous record's fields and

@@ -1,0 +1,42 @@
+# The ResultType describing an ad hoc result ends in the ordered flag, 1 for a result with
+# `order by` and 0 for a set, and lists an anonymous record's fields and an anonymous sum's
+# constructors in the order the statement writes them, the constructors tagged from 1 by first
+# appearance, as the wire protocol's descriptors state. A composite key's value lists its fields
+# in the order its `key` clause writes them, and names the constructor of `Pair`, id 1028 after
+# the ids of `Item`, its constructor, `items` and `Pair`. Each expected line is written from those
+# rules.
+migrate
+  module w
+  add module w
+  add type Item = { id: Key items, name: Text, qty: I64 }
+  add relation items : Item key id generate sequence
+  add type Pair = { zone: Text, code: I64 }
+  add relation pairs : Pair key (zone, code)
+
+run
+  insert w::items { name: "b", qty: 2 }
+  insert w::items { name: "a", qty: 1 }
+
+probe wire
+  from i in w::items select { qty: i.qty, name: i.name }
+----
+ordered 0
+{ qty: I64, name: Text }
+
+probe wire
+  from i in w::items select { qty: i.qty, name: i.name } order by i.name
+----
+ordered 1
+{ qty: I64, name: Text }
+
+probe wire
+  from i in w::items select match i.qty | 1 -> Zed { name: i.name, at: i.qty } | _ -> Ann {}
+----
+ordered 0
+(1 Zed { name: Text, at: I64 } | 2 Ann)
+
+probe wire
+  from p in w::pairs select key p
+----
+ordered 0
+Key w::pairs [1028] { zone: Text, code: I64 }

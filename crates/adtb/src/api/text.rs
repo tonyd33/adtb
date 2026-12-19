@@ -33,6 +33,7 @@ use super::stated::{self, Placing};
 pub struct DynRows {
     ty: Ty,
     form: Form,
+    wire: Option<adtb_wire::wire::Type>,
     ordered: bool,
     rows: std::vec::IntoIter<Val>,
 }
@@ -57,6 +58,12 @@ impl DynRows {
     /// stated order.
     pub fn ordered(&self) -> bool {
         self.ordered
+    }
+
+    /// Returns the body of the wire's ResultType message describing the rows; `None` when their
+    /// type has no wire encoding.
+    pub fn result_type(&self) -> Option<Vec<u8>> {
+        super::wire::described(self.wire.clone()?, self.ordered).ok()
     }
 
     /// Returns these rows, in the order of an `order by` when `ordered`.
@@ -539,6 +546,7 @@ impl Prepared {
 pub(super) fn rows(schema: &Schema, ty: Ty, rows: Vec<Val>) -> DynRows {
     DynRows {
         form: Form::of(schema, &ty),
+        wire: super::wire::result_type(schema, &ty),
         ty,
         ordered: false,
         rows: rows.into_iter(),

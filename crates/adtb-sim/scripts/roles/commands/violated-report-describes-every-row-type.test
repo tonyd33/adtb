@@ -2,7 +2,8 @@
 # type of its rows: a key `uuidv7` generates is described by the byte 0x12 and encoded as its
 # sixteen bytes with no length prefix, `()` is described as the record with an empty name and no
 # fields and takes no bytes, and an anonymous sum is described with an empty name, each
-# constructor tagged by its place counting from 1. Each expected report is written by hand from
+# constructor tagged by its place counting from 1. Each report's descriptor is followed by the
+# ordered flag 0. Each expected report is written by hand from
 # the wire value encoding and the ResultType descriptors, the key's constructor id read from
 # `catalog::constructors`.
 seed 5
@@ -33,6 +34,6 @@ constructors.key(1025)
 query
   from a in catalog::audit.Call where a.role == "owner" select a.outcome
 ----
-Failed { error: Rejected { reason: Violated { constraint: "w::no_x", report: Report(0x2309773a3a746f6b656e730181081201019000000000700080000000000000ab), redacted: 0 } } }
-Failed { error: Rejected { reason: Violated { constraint: "w::no_y", report: Report(0x20000001), redacted: 0 } } }
-Failed { error: Rejected { reason: Violated { constraint: "w::no_z", report: Report(0x2100020101410002014201016e080201020176), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_x", report: Report(0x2309773a3a746f6b656e73018108120001019000000000700080000000000000ab), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_y", report: Report(0x2000000001), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_z", report: Report(0x2100020101410002014201016e08000201020176), redacted: 0 } } }

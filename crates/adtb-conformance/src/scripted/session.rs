@@ -33,7 +33,7 @@ use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
 use super::txn::{self, Txns};
-use super::{Act, Head, Step, Until, checked, plan, task};
+use super::{Act, Head, Step, Until, checked, plan, task, wire};
 
 const FILE: &str = "app.adt";
 
@@ -897,6 +897,7 @@ impl Script {
                 fault::test_restore(rt, &self.options, step, (source, want))
             }
             Head::ProbeChecks(name) => plan::checks(db, step, name),
+            Head::ProbeWire => wire::result_type(db, step),
             Head::Task { name, act } => task::acted(rt, db, &mut self.tasks, step, (name, act)),
             Head::ProbeChecked(probe) => checked::held(db)
                 .map_err(|e| Differs::at(step, e))

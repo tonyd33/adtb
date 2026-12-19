@@ -25,6 +25,7 @@ pub struct Layout {
     ty: Ty,
     form: Form,
     ordered: bool,
+    described: Option<Vec<u8>>,
     arrow: Option<(Arc<ArrowSchema>, exec::Rows)>,
 }
 
@@ -35,14 +36,19 @@ impl Layout {
         ordered: bool,
         format: Format,
     ) -> Result<Layout, Error> {
-        let arrow = match format {
-            Format::Rows => None,
-            Format::Arrow => Some(arrow::layout(schema, &ty)?),
+        let (described, arrow) = match format {
+            Format::Rows => {
+                let wire = super::super::wire::result_type(schema, &ty);
+                let described = wire.and_then(|w| super::super::wire::described(w, ordered).ok());
+                (described, None)
+            }
+            Format::Arrow => (None, Some(arrow::layout(schema, &ty)?)),
         };
         Ok(Layout {
             form: Form::of(schema, &ty),
             ty,
             ordered,
+            described,
             arrow,
         })
     }
@@ -61,6 +67,12 @@ impl Layout {
     /// no stated order.
     pub fn ordered(&self) -> bool {
         self.ordered
+    }
+
+    /// Returns the body of the ResultType message of a task submitted for rows; `None` for one
+    /// submitted for Arrow, or when the elements' type has no wire encoding.
+    pub fn result_type(&self) -> Option<&[u8]> {
+        self.described.as_deref()
     }
 
     /// Returns the schema of the record batches of a task submitted for Arrow.

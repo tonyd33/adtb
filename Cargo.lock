@@ -53,6 +53,7 @@ dependencies = [
  "adtb-sim",
  "adtb-simkit",
  "adtb-testkit",
+ "adtb-wire",
  "clap",
  "serde_json",
 ]

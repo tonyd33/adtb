@@ -19,6 +19,7 @@ adtb-lang.workspace = true
 adtb-reference.workspace = true
 adtb-script.workspace = true
 adtb-sim.workspace = true
+adtb-wire.workspace = true
 adtb-simkit = { workspace = true, optional = true }
 serde_json = "=1.0.157"
 

@@ -88,6 +88,9 @@
 //!   every node does. A member stated as `null` matches one the plan or the row omits.
 //! - `probe plan`: the body, one explain sent as a `command` is; the rows after `----` are the
 //!   lines of its `text`, in order. An explain that runs its statement differs.
+//! - `probe wire`: the body, one ad hoc query run in process; the rows after `----` are `ordered
+//!   1` or `ordered 0`, the ordered flag of the ResultType describing its result, then its element
+//!   type, read back from the ResultType's bytes, on one line.
 //! - `probe checks NAME`: the rows are, for each incremental check of constraint or check NAME, by
 //!   its qualified name, a row `on insert into REL`, `on delete from REL`, `on change to REL` or
 //!   `on any change`, REL the constructor relation whose change runs it, then the lines of its
@@ -349,6 +352,7 @@ mod role;
 mod session;
 mod task;
 mod txn;
+mod wire;
 
 use std::time::Duration;
 
@@ -457,6 +461,7 @@ enum Head {
     Plan,
     ProbePlan,
     ProbeChecks(String),
+    ProbeWire,
     ProbeLocks(String),
     ProbeChecked(checked::Checked),
     Error(String),

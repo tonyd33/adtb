@@ -477,6 +477,40 @@ impl Type {
     }
 }
 
+/// The body of a ResultType message: the element type of an item's result and whether its rows
+/// come in the order of an `order by`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultType {
+    pub ty: Type,
+    pub ordered: bool,
+}
+
+impl ResultType {
+    /// Append the body: the descriptor of `ty`, then the ordered flag, 1 or 0.
+    ///
+    /// Errors: `NonNfcText` for a name not in NFC.
+    pub fn write(&self, w: &mut Writer) -> Result<()> {
+        self.ty.write(w)?;
+        w.u8(u8::from(self.ordered));
+        Ok(())
+    }
+
+    /// Returns the body `r` holds next, consuming its bytes; on an error `r` is left where it was.
+    ///
+    /// Errors: those of [`Type::read`], and `InvalidOrdered` for a flag other than 0 or 1.
+    pub fn read(r: &mut Reader<'_>) -> Result<ResultType> {
+        r.atom(|r| {
+            let ty = Type::read_at(r, 1)?;
+            let ordered = match r.u8()? {
+                0 => false,
+                1 => true,
+                other => return Err(Error::InvalidOrdered(other)),
+            };
+            Ok(ResultType { ty, ordered })
+        })
+    }
+}
+
 fn write_fields(fields: &[Field], w: &mut Writer) -> Result<()> {
     w.uvarint(fields.len() as u64);
     fields.iter().try_for_each(|f| {

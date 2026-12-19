@@ -1,0 +1,5 @@
+use users
+
+probe wire
+----
+ordered 0

@@ -1,8 +1,9 @@
 # A call refused as `Violated` records in its audit row the error it returns, its report the rows
-# of the violated constraint's query in the wire encoding: the result descriptor of their type,
-# then a Rows body. One constraint of each kind: a declared denial, whose rows are its query's
-# anonymous records, fields in the order its text writes them; a unique and a reference, whose
-# rows are the relation's; and a domain, whose rows are the newtype's values.
+# of the violated constraint's query in the wire encoding: a ResultType, the result descriptor of
+# their type and the ordered flag 0, then a Rows body. One constraint of each kind: a declared
+# denial, whose rows are its query's anonymous records, fields in the order its text writes them;
+# a unique and a reference, whose rows are the relation's; and a domain, whose rows are the
+# newtype's values.
 seed 5
 migrate
   module w
@@ -39,7 +40,7 @@ query
 query
   from a in catalog::audit.Call where a.role == "owner" select a.outcome
 ----
-Failed { error: Rejected { reason: Violated { constraint: "w::Pos.domain", report: Report(0x2406773a3a506f7304010000000000000000), redacted: 0 } } }
-Failed { error: Rejected { reason: Violated { constraint: "w::items.Item.owner", report: Report(0x2007773a3a4974656d040269642308773a3a6974656d7301860804046e616d6508056f776e65722309773a3a6f776e65727301830804037174792406773a3a506f7304010400000000000000016309000000000000000500000000000000), redacted: 0 } } }
-Failed { error: Rejected { reason: Violated { constraint: "w::items.unique(name)", report: Report(0x2007773a3a4974656d040269642308773a3a6974656d7301860804046e616d6508056f776e65722309773a3a6f776e65727301830804037174792406773a3a506f73040201000000000000000161010000000000000005000000000000000300000000000000016101000000000000000500000000000000), redacted: 0 } } }
-Failed { error: Rejected { reason: Violated { constraint: "w::no_big", report: Report(0x200002016e0801620401036269670100000000000000), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::Pos.domain", report: Report(0x2406773a3a506f730400010000000000000000), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::items.Item.owner", report: Report(0x2007773a3a4974656d040269642308773a3a6974656d7301860804046e616d6508056f776e65722309773a3a6f776e65727301830804037174792406773a3a506f730400010400000000000000016309000000000000000500000000000000), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::items.unique(name)", report: Report(0x2007773a3a4974656d040269642308773a3a6974656d7301860804046e616d6508056f776e65722309773a3a6f776e65727301830804037174792406773a3a506f7304000201000000000000000161010000000000000005000000000000000300000000000000016101000000000000000500000000000000), redacted: 0 } } }
+Failed { error: Rejected { reason: Violated { constraint: "w::no_big", report: Report(0x200002016e080162040001036269670100000000000000), redacted: 0 } } }

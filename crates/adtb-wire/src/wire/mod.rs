@@ -8,7 +8,7 @@ mod value;
 pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
 pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
-pub use value::{Ctor, DEPTH, Field, Type, Value, decode, encode};
+pub use value::{Ctor, DEPTH, Field, ResultType, Type, Value, decode, encode};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -51,6 +51,7 @@ pub enum Error {
     DecoderFailed,
     TrailingBytes(usize),
     UnknownDescriptor(u8),
+    InvalidOrdered(u8),
     DuplicateTag(u64),
     UnknownTag(u64),
     EmptySum,
