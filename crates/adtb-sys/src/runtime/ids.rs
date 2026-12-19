@@ -25,3 +25,20 @@ impl FileId {
         self.0
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SocketId(u32);
+
+impl SocketId {
+    /// Returns the id of the socket a runtime opened `index`th.
+    ///
+    /// Panics:
+    /// - `index` is 2^32 or more.
+    pub fn new(index: usize) -> SocketId {
+        SocketId(u32::try_from(index).expect("a process opens fewer than 2^32 sockets"))
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}

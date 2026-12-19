@@ -175,6 +175,15 @@ impl Files {
                 (None, Ok(Done::Closed))
             }
             Op::Timer { .. } => unreachable!("a timer is not a file operation"),
+            op @ (Op::Listen { .. }
+            | Op::Accept { .. }
+            | Op::Connect { .. }
+            | Op::Recv { .. }
+            | Op::Send { .. }
+            | Op::Shutdown { .. }
+            | Op::CloseSocket { .. }
+            | Op::Cancel { .. }
+            | Op::UserName { .. }) => unreachable!("{:?} is not a file operation", op.kind()),
             Op::OpenRoot { path } => (None, self.open_root(&path)),
             Op::Beneath { root, op } => super::beneath::perform(self, &self.file(root), *op),
         }

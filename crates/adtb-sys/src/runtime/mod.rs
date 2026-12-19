@@ -1,10 +1,11 @@
 //! Define the runtime interfaces: I/O, clock, threads and entropy.
 
-use std::ops::Add;
+use std::ops::{Add, Range};
 use std::time::{Duration, SystemTime};
 
 mod faults;
 mod ids;
+mod socket;
 
 pub use crate::buf::AlignedBuf;
 pub use crate::fatal::{FATAL_IO, FatalIo, IoError};
@@ -12,7 +13,8 @@ pub use faults::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
     decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
 };
-pub use ids::{FileId, ThreadId};
+pub use ids::{FileId, SocketId, ThreadId};
+pub use socket::{Addr, Creds, Peer, Shut};
 
 #[cfg(test)]
 mod tests;
@@ -223,6 +225,52 @@ pub enum Op {
         root: FileId,
         op: Box<Op>,
     },
+    /// Listen at `addr`, completing as `Listening` with the address bound. Fail with `Exists`
+    /// when the address is taken; a Unix path that is a socket nobody accepts on is replaced.
+    Listen {
+        addr: Addr,
+    },
+    /// Accept a connection on the listening `socket`, completing as `Accepted`.
+    Accept {
+        socket: SocketId,
+    },
+    /// Connect to `addr`, completing as `Connected`. Fail with `Refused` when nothing accepts at
+    /// the address, and with `NotFound` when a Unix path is absent.
+    Connect {
+        addr: Addr,
+    },
+    /// Receive into `buf`, completing as `Received` with at least one byte, or zero at the end
+    /// of the peer's stream.
+    Recv {
+        socket: SocketId,
+        buf: AlignedBuf,
+    },
+    /// Send `buf[bytes]`, completing as `Sent` with at least one byte.
+    ///
+    /// Preconditions: `bytes` is a nonempty range within `buf`.
+    Send {
+        socket: SocketId,
+        buf: AlignedBuf,
+        bytes: Range<usize>,
+    },
+    /// Shut the sides of the connected `socket` that `how` names.
+    Shutdown {
+        socket: SocketId,
+        how: Shut,
+    },
+    /// Release `socket`. No op on it may be in flight, and its id is never used again.
+    CloseSocket {
+        socket: SocketId,
+    },
+    /// Complete the socket op `target`, submitted on the same queue and not yet polled, with
+    /// `Canceled` unless it completed first, then complete as `Settled`.
+    Cancel {
+        target: Ticket,
+    },
+    /// Returns the name of the host's user `uid`, failing with `NotFound` when it has none.
+    UserName {
+        uid: u32,
+    },
 }
 
 /// The kind of an [`Op`], without its arguments.
@@ -244,6 +292,34 @@ pub enum OpKind {
     Close,
     Timer,
     OpenRoot,
+    Listen,
+    Accept,
+    Connect,
+    Recv,
+    Send,
+    Shutdown,
+    CloseSocket,
+    Cancel,
+    UserName,
+}
+
+impl OpKind {
+    /// Returns whether ops of this kind belong to the network: the socket ops and `UserName`.
+    /// No fault of [`Faults`] strikes them.
+    pub fn is_net(self) -> bool {
+        matches!(
+            self,
+            OpKind::Listen
+                | OpKind::Accept
+                | OpKind::Connect
+                | OpKind::Recv
+                | OpKind::Send
+                | OpKind::Shutdown
+                | OpKind::CloseSocket
+                | OpKind::Cancel
+                | OpKind::UserName
+        )
+    }
 }
 
 impl Op {
@@ -266,6 +342,15 @@ impl Op {
             Op::Timer { .. } => OpKind::Timer,
             Op::OpenRoot { .. } => OpKind::OpenRoot,
             Op::Beneath { op, .. } => op.kind(),
+            Op::Listen { .. } => OpKind::Listen,
+            Op::Accept { .. } => OpKind::Accept,
+            Op::Connect { .. } => OpKind::Connect,
+            Op::Recv { .. } => OpKind::Recv,
+            Op::Send { .. } => OpKind::Send,
+            Op::Shutdown { .. } => OpKind::Shutdown,
+            Op::CloseSocket { .. } => OpKind::CloseSocket,
+            Op::Cancel { .. } => OpKind::Cancel,
+            Op::UserName { .. } => OpKind::UserName,
         }
     }
 }
@@ -285,12 +370,20 @@ pub enum Done {
     Present,
     Closed,
     Fired,
+    Listening { socket: SocketId, addr: Addr },
+    Accepted { socket: SocketId, peer: Peer },
+    Connected { socket: SocketId },
+    Received(usize),
+    Sent(usize),
+    Shut,
+    Settled,
+    UserName(String),
 }
 
 #[derive(Debug)]
 pub struct Completion {
     pub ticket: Ticket,
-    /// The buffer of a `Read` or `Write`, returned to the caller.
+    /// The buffer of a `Read`, `Write`, `Recv` or `Send`, returned to the caller.
     pub buf: Option<AlignedBuf>,
     pub result: Result<Done, IoError>,
 }

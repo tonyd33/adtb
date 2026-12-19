@@ -17,6 +17,12 @@ pub enum IoError {
     /// A path of a `Beneath` op leaves its root: it is absolute, names `.` or `..`, or passes a
     /// symbolic link.
     Outside,
+    /// An established connection was reset, broke or timed out.
+    Reset,
+    /// A `Connect` that nothing accepted: refused, unreachable or timed out.
+    Refused,
+    /// A `Cancel` took the op.
+    Canceled,
 }
 
 /// Prefix the diagnostic of a fatal storage I/O failure.

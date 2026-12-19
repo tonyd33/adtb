@@ -694,6 +694,7 @@ impl State {
                 .and_then(|h| h.as_ref())
                 .map(|(_, path)| path.clone()),
             Op::Timer { .. } => None,
+            op => unreachable!("{:?} is refused at submission", op.kind()),
         }
     }
 
@@ -854,6 +855,7 @@ impl State {
                 }
                 Err(e) => (None, Err(e)),
             },
+            op => unreachable!("{:?} is refused at submission", op.kind()),
         }
     }
 
@@ -1343,6 +1345,11 @@ impl SimIo {
 
 impl Io for SimIo {
     fn submit(&mut self, op: Op) -> Ticket {
+        assert!(
+            !op.kind().is_net(),
+            "the simulator has no network for {:?}",
+            op.kind()
+        );
         let Some(st) = self.rt.enter() else {
             return self.unrun(op);
         };

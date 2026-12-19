@@ -5,6 +5,8 @@ mod faults;
 mod files;
 mod pool;
 mod queue;
+mod ready;
+mod sockets;
 mod timer;
 mod uring;
 
@@ -25,7 +27,7 @@ pub(crate) use self::beneath::{held, is_outside, list, read_only, write_new};
 pub use self::faults::{Damage, DamageKind, Lasting, Loss};
 use self::files::Files;
 use self::pool::Pool;
-use self::queue::{Ring, Waiter};
+use self::queue::{QueueId, Ring, Waiter};
 use self::timer::Timers;
 pub use self::uring::Unavailable;
 use self::uring::Uring;
@@ -126,7 +128,9 @@ impl OsRuntime {
     fn start(files: Files, backend: Backend) -> Result<OsRuntime, Unavailable> {
         let files = Arc::new(files);
         let engine = match backend {
-            Backend::Pool { threads } => Engine::Pool(Pool::start(Arc::clone(&files), threads)),
+            Backend::Pool { threads } => {
+                Engine::Pool(Pool::start(Arc::clone(&files), threads, true))
+            }
             Backend::Uring { entries } => Engine::Uring(Uring::start(Arc::clone(&files), entries)?),
         };
         Ok(OsRuntime {
@@ -220,6 +224,16 @@ impl OsRuntime {
     /// the sector or the atomic unit.
     pub fn set_faults(&self, faults: Faults) {
         self.backend.files.set_faults(faults);
+    }
+}
+
+#[cfg(test)]
+impl Shared {
+    fn sockets(&self) -> &sockets::Sockets {
+        match &self.engine {
+            Engine::Pool(pool) => pool.sockets(),
+            Engine::Uring(ring) => ring.sockets(),
+        }
     }
 }
 
@@ -427,6 +441,7 @@ fn ticket(n: u64) -> Ticket {
 pub struct OsIo {
     backend: Arc<Shared>,
     ring: Arc<Ring>,
+    queue: QueueId,
     next: u64,
 }
 
@@ -434,7 +449,7 @@ impl Io for OsIo {
     fn submit(&mut self, op: Op) -> Ticket {
         let ticket = ticket(self.next);
         self.next += 1;
-        let waiter = Waiter::new(Arc::clone(&self.ring), ticket);
+        let waiter = Waiter::new(Arc::clone(&self.ring), self.queue, ticket);
         match op {
             Op::Timer { at } => self.backend.timers.add(at, waiter),
             op => match &self.backend.engine {
@@ -457,6 +472,7 @@ impl Runtime for OsRuntime {
         OsIo {
             backend: Arc::clone(&self.backend),
             ring: Arc::default(),
+            queue: QueueId::fresh(),
             next: 0,
         }
     }

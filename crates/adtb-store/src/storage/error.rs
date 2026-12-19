@@ -276,7 +276,9 @@ pub fn io_text(e: IoError) -> &'static str {
         IoError::Exists => "the name is taken",
         IoError::NotADirectory => "a component of the path is not a directory",
         IoError::Full => "the device is full",
-        IoError::Failed => "the device refused the operation",
+        IoError::Failed | IoError::Reset | IoError::Refused | IoError::Canceled => {
+            "the device refused the operation"
+        }
         IoError::Outside => "the path leaves its root or passes a symbolic link",
     }
 }

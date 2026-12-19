@@ -52,7 +52,7 @@ pub(super) fn host_error(e: IoError) -> std::io::Error {
         IoError::Exists => ErrorKind::AlreadyExists,
         IoError::NotADirectory => ErrorKind::NotADirectory,
         IoError::Full => ErrorKind::StorageFull,
-        IoError::Failed => ErrorKind::Other,
+        IoError::Failed | IoError::Reset | IoError::Refused | IoError::Canceled => ErrorKind::Other,
         IoError::Outside => ErrorKind::PermissionDenied,
     })
 }

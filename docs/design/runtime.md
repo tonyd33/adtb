@@ -333,8 +333,10 @@ Rulings: project/arch/runtime/own-loop, buffer/io-path/direct, buffer/async/urin
 The server's transports and the clients that tests drive reach sockets
 through ops of this interface, submitted on a queue as file ops are,
 and the simulator runs them over the network of §5.1. No thread of the
-engine or the server blocks in a socket system call. None of this
-subsection is built yet (§7.8).
+engine or the server blocks in a socket system call. The pool runs
+them as this subsection states; `Uring` runs them on its one-thread
+pool's readiness thread until its own socket ring is built, and the
+simulator refuses them until its network is (§7.8).
 
 A socket is named by an id of its own kind: no file op takes it, and
 no socket op takes a `FileId`. An address is a Unix stream socket path,
@@ -349,8 +351,9 @@ a numeric TCP address and port; port 0 binds a free port.
 | `Recv` | the count of bytes received into its buffer, at least one, or zero at the end of the peer's stream |
 | `Send` | the count of bytes of its buffer sent, at least one |
 | `Shutdown` | done, the socket's sending side or both sides shut |
-| `Close` | done, the socket released |
+| `CloseSocket` | done, the socket released |
 | `Cancel` | done, once the op it names has completed |
+| `UserName` | the name of the host's user with a user id; `NotFound` when it has none |
 
 Preconditions:
 
@@ -358,7 +361,7 @@ Preconditions:
   socket at a time, and at most one `Accept` on a listening socket.
 - `Cancel` names a socket op submitted on the same queue whose
   completion has not been polled.
-- `Close` is submitted with no other op on the socket in flight, and
+- `CloseSocket` is submitted with no other op on the socket in flight, and
   the socket's id is never used after it.
 - No runtime is dropped with a socket op in flight. A socket op waiting
   on its peer completes only when the peer acts, the connection fails,
@@ -385,7 +388,7 @@ Postconditions every backend must meet:
 - `Cancel` completes its target with `Canceled` unless the target
   completed first, then completes itself. After a `Recv` or `Send`
   completes `Canceled`, the socket's place in the stream is unknown, and
-  it takes only `Shutdown` and `Close`. A listening socket whose
+  it takes only `Shutdown` and `CloseSocket`. A listening socket whose
   `Accept` was canceled may accept again.
 - The credentials `Accept` returns on a Unix socket are the user id,
   group id and process id the kernel recorded for the peer when it
@@ -414,14 +417,16 @@ Socket ops add the errors `Reset`, `Refused` and `Canceled` to
 Under `Uring`, `Accept`, `Connect`, `Recv`, `Send`, `Shutdown` and
 `Cancel` are io_uring operations completed on the reaping thread, which
 reads an accepted Unix socket's credentials before it completes the
-`Accept`; `Listen` and `Close` complete on the submitting thread, as a
+`Accept`; `Listen` and `CloseSocket` complete on the submitting thread, as a
 file's `Close` does. `try_new` refuses `Uring` with `Unavailable` when
 the host lacks one of these operations, so `on_host` falls back to
 `Pool`. Under `Pool`, sockets are non-blocking: a pool thread makes an
 op's system call, and when it would block, hands the op to the backend's
 one readiness thread, which returns it to the pool once the socket is
-ready. `Cancel` withdraws an op waiting for readiness; an op a pool
-thread is running completes with its own result. Under either, an op's
+ready. `Cancel` withdraws an op waiting for readiness or for a pool
+thread; an op a pool thread is running completes with its own result.
+A Unix `Connect` whose listener's backlog is full completes `Refused`
+at once, as the host's non-blocking connect does. Under either, an op's
 completion unparks the thread that submitted it, as in §2. `with_faults`
 injects no fault into a socket op.
 

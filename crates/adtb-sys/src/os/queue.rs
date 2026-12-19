@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 
@@ -17,10 +18,25 @@ impl Ring {
     }
 }
 
+/// The name of one I/O queue, unique within the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct QueueId(u64);
+
+impl QueueId {
+    pub(crate) fn fresh() -> QueueId {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        QueueId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// The name of one submitted op within the process.
+pub(crate) type Key = (QueueId, Ticket);
+
 /// Where one submitted op completes: its queue, its ticket and the thread to unpark.
 #[derive(Debug)]
 pub(crate) struct Waiter {
     ring: Arc<Ring>,
+    queue: QueueId,
     ticket: Ticket,
     thread: Thread,
 }
@@ -28,12 +44,22 @@ pub(crate) struct Waiter {
 impl Waiter {
     /// Returns where an op submitted on the calling thread under `ticket` completes, waking that
     /// thread.
-    pub(crate) fn new(ring: Arc<Ring>, ticket: Ticket) -> Waiter {
+    pub(crate) fn new(ring: Arc<Ring>, queue: QueueId, ticket: Ticket) -> Waiter {
         Waiter {
             ring,
+            queue,
             ticket,
             thread: thread::current(),
         }
+    }
+
+    /// Returns the key of the op `ticket` of this waiter's queue.
+    pub(crate) fn sibling(&self, ticket: Ticket) -> Key {
+        (self.queue, ticket)
+    }
+
+    pub(crate) fn key(&self) -> Key {
+        (self.queue, self.ticket)
     }
 
     pub(crate) fn complete(self, buf: Option<AlignedBuf>, result: Result<Done, IoError>) {

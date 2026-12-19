@@ -335,7 +335,7 @@ impl Uring {
             ring,
             events,
             state: Mutex::default(),
-            pool: Pool::start(Arc::clone(&files), 1),
+            pool: Pool::start(Arc::clone(&files), 1, true),
             files,
             reaper: Mutex::default(),
         });
@@ -343,6 +343,11 @@ impl Uring {
         let reaper = host_thread("adtb-uring".to_owned(), move || run.reap());
         *uring.reaper.lock().unwrap_or_else(PoisonError::into_inner) = Some(reaper);
         Ok(uring)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sockets(&self) -> &super::sockets::Sockets {
+        self.pool.sockets()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -353,15 +358,17 @@ impl Uring {
     ///
     /// Panic on a `Timer`, which no file operation completes.
     pub(crate) fn push(&self, op: Op, waiter: Waiter) {
-        if matches!(
-            op,
-            Op::List { .. }
-                | Op::CreateNew { .. }
-                | Op::RemoveDir { .. }
-                | Op::Rename { .. }
-                | Op::OpenRoot { .. }
-                | Op::Beneath { .. }
-        ) {
+        if op.kind().is_net()
+            || matches!(
+                op,
+                Op::List { .. }
+                    | Op::CreateNew { .. }
+                    | Op::RemoveDir { .. }
+                    | Op::Rename { .. }
+                    | Op::OpenRoot { .. }
+                    | Op::Beneath { .. }
+            )
+        {
             return self.pool.push(op, waiter);
         }
         let (op, after) = match self.files.admit(op) {
@@ -413,6 +420,7 @@ impl Uring {
                 unreachable!("an op the pool runs goes to it before admission")
             }
             Op::Timer { .. } => unreachable!("a timer is not a file operation"),
+            op => unreachable!("{:?} goes to the pool before admission", op.kind()),
         };
         let mut st = self.lock();
         let slot = st.insert(Pending {
