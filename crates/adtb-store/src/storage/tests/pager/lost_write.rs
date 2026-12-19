@@ -74,7 +74,7 @@ const OVER: &str = "over the log recovery reads";
 
 /// Returns faults that inject nothing over 512-byte sectors, writing a page of `layout` whole
 /// when its pages are written atomically.
-fn quiet(layout: Layout) -> Faults {
+pub(super) fn quiet(layout: Layout) -> Faults {
     let unit = if layout.atomic { PAGE as u64 } else { 512 };
     Faults {
         geometry: Geometry::new(512, unit).expect("a page is whole sectors"),
@@ -253,7 +253,7 @@ pub(super) fn lost_batches<R: Runtime>(
     let Some((header, mut img)) = log_image(rt, layout) else {
         return lost.to_vec();
     };
-    let block = img.block as u64;
+    let block = img.block() as u64;
     let mut spans = Vec::new();
     for at in img.blocks_from(Lsn(0)).collect::<Vec<_>>() {
         if let Slot::Bytes(b) = img.slot(at)

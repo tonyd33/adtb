@@ -133,7 +133,7 @@ fn a_checkpoint_names_the_map_root_at_its_last_change_in_session_or_replayed() {
         let at = pager.checkpoint_lsn();
         let (_pin, mut img) = pager.load_log().expect("load the log");
         let start = img.batch_start(at).expect("the checkpoint's batch");
-        let block = img.block;
+        let block = img.block();
         let batch = batch_at(&mut img, start).expect("the batch");
         let named = batch
             .records(block)
@@ -499,7 +499,7 @@ fn records(n: usize) -> Vec<u8> {
 
 /// Returns a one-segment log holding batches of `sizes` commit records each, numbered from 1,
 /// and the first LSN of each batch followed by the end.
-fn image(sizes: &[usize]) -> (LogImage<InMemory>, Vec<Lsn>) {
+fn image(sizes: &[usize]) -> (Vec<u8>, Vec<Lsn>) {
     let mut seg = vec![0; SEGMENT as usize];
     let mut at = 0;
     let mut starts = Vec::new();
@@ -517,12 +517,12 @@ fn image(sizes: &[usize]) -> (LogImage<InMemory>, Vec<Lsn>) {
         at += b.len();
     }
     starts.push(Lsn(at as u64));
-    let img = LogImage::in_memory(BLOCK, SEGMENT, 4096, BTreeMap::from([(0, Some(seg))]));
-    (img, starts)
+    (seg, starts)
 }
 
-fn seg(img: &mut LogImage<InMemory>) -> &mut Vec<u8> {
-    img.source.0.get_mut(&0).unwrap().as_mut().unwrap()
+/// Returns the log of the one segment `seg`.
+fn log(seg: Vec<u8>) -> LogImage<InMemory> {
+    LogImage::in_memory(BLOCK, SEGMENT, 4096, BTreeMap::from([(0, Some(seg))]))
 }
 
 /// What a scan of a log found: the start and record count of each batch it accepted, the index
@@ -591,27 +591,27 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
             }
         };
 
-    let (img, s) = image(&[3, 9, 1]);
+    let (seg, s) = image(&[3, 9, 1]);
     let whole = || ended(vec![(s[0], 3), (s[1], 9), (s[2], 1)], s[3], Vec::new());
-    row("zero past the end", img, whole(), Some(whole()));
+    row("zero past the end", log(seg), whole(), Some(whole()));
 
-    let (mut img, s) = image(&[3, 9]);
+    let (mut seg, s) = image(&[3, 9]);
     let second = s[1].0 as usize + BLOCK;
-    seg(&mut img)[second..second + BLOCK].fill(0);
+    seg[second..second + BLOCK].fill(0);
     let first = || ended(vec![(s[0], 3)], s[1], Vec::new());
-    row("a batch missing a block", img, first(), Some(first()));
+    row("a batch missing a block", log(seg), first(), Some(first()));
 
-    let (mut img, s) = image(&[3, 9]);
-    seg(&mut img)[second + 50] ^= 4;
+    let (mut seg, s) = image(&[3, 9]);
+    seg[second + 50] ^= 4;
     let damaged = vec![found(Lsn(s[1].0 + BLOCK as u64), Damaged)];
     row(
         "a torn block",
-        img,
+        log(seg),
         first(),
         Some(ended(vec![(s[0], 3)], s[1], damaged)),
     );
 
-    let (mut img, s) = image(&[3]);
+    let (mut seg, s) = image(&[3]);
     let elsewhere = frame(
         Lsn(s[1].0 + BLOCK as u64),
         2,
@@ -621,7 +621,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
         BLOCK,
     );
     let at = s[1].0 as usize;
-    seg(&mut img)[at..at + BLOCK].copy_from_slice(&elsewhere);
+    seg[at..at + BLOCK].copy_from_slice(&elsewhere);
     let damaged = vec![found(s[1], Damaged)];
     let lost = found(s[1], Gap);
     let refused = Scanned {
@@ -630,13 +630,13 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     };
     row(
         "a block valid elsewhere",
-        img,
+        log(seg),
         refused,
         Some(ended(vec![(s[0], 3)], s[1], damaged)),
     );
 
-    let (mut img, s) = image(&[3, 9, 2]);
-    seg(&mut img)[s[1].0 as usize + 40] ^= 1;
+    let (mut seg, s) = image(&[3, 9, 2]);
+    seg[s[1].0 as usize + 40] ^= 1;
     let gap = found(s[1], Gap);
     let stopped = Scanned {
         fatal: Some(gap),
@@ -648,9 +648,9 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
         resumed: vec![1],
         ..ended(vec![(s[0], 3), (s[2], 2)], s[1], findings)
     };
-    row("a batch after a bad one", img, stopped, Some(resumed));
+    row("a batch after a bad one", log(seg), stopped, Some(resumed));
 
-    let (mut img, s) = image(&[2]);
+    let (mut seg, s) = image(&[2]);
     let at = s[1].0 as usize;
     let discarded = frame(s[1], 2, 1, &[0; 16], &records(9), BLOCK);
     let rewritten = frame(s[1], 2, 1, &[0; 16], &records(1), BLOCK);
@@ -662,31 +662,36 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
         &records(1),
         BLOCK,
     );
-    seg(&mut img)[at..at + discarded.len()].copy_from_slice(&discarded);
-    seg(&mut img)[at..at + rewritten.len()].copy_from_slice(&rewritten);
-    seg(&mut img)[at + BLOCK..at + BLOCK + newer.len()].copy_from_slice(&newer);
+    seg[at..at + discarded.len()].copy_from_slice(&discarded);
+    seg[at..at + rewritten.len()].copy_from_slice(&rewritten);
+    seg[at + BLOCK..at + BLOCK + newer.len()].copy_from_slice(&newer);
     let end = Lsn(s[1].0 + 2 * BLOCK as u64);
     let stale: Vec<LogFinding> = (2..discarded.len() / BLOCK)
         .map(|i| found(Lsn(s[1].0 + (i * BLOCK) as u64), Stale))
         .collect();
     let accepted = vec![(s[0], 2), (s[1], 1), (Lsn(s[1].0 + BLOCK as u64), 1)];
     let rewrite = || ended(accepted.clone(), end, stale.clone());
-    row("blocks of an older batch", img, rewrite(), Some(rewrite()));
+    row(
+        "blocks of an older batch",
+        log(seg),
+        rewrite(),
+        Some(rewrite()),
+    );
 
-    let (mut img, s) = image(&[2, 2]);
+    let (mut seg, s) = image(&[2, 2]);
     let skipped = frame(s[1], 7, 1, &[0; 16], &records(2), BLOCK);
     let at = s[1].0 as usize;
-    seg(&mut img)[at..at + skipped.len()].copy_from_slice(&skipped);
+    seg[at..at + skipped.len()].copy_from_slice(&skipped);
     let gap = found(s[1], Gap);
     let stopped = Scanned {
         fatal: Some(gap),
         ..ended(vec![(s[0], 2)], s[1], vec![gap])
     };
-    row("a sequence number skipped", img, stopped, None);
+    row("a sequence number skipped", log(seg), stopped, None);
 
-    let (mut img, s) = image(&[2]);
-    img.source.0.insert(SEGMENT, None);
-    img.bases.push(SEGMENT);
+    let (seg, s) = image(&[2]);
+    let segments = BTreeMap::from([(0, Some(seg)), (SEGMENT, None)]);
+    let img = LogImage::in_memory(BLOCK, SEGMENT, 4096, segments);
     let unreadable = found(Lsn(SEGMENT), Unreadable);
     let stopped = Scanned {
         fatal: Some(unreadable),

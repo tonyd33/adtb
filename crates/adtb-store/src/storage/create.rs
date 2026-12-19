@@ -264,19 +264,18 @@ impl Unpublished {
         hold(&aside)?;
         let mut segments = pager.segments().lock(pager.rt());
         let published = pager.io(|drv| {
-            rename(drv, &log_of(&aside), &log, false).map_err(|e| match e {
+            segments.rename_dir(drv, log.clone()).map_err(|e| match e {
                 IoError::Exists => OpenError::LogPresent,
                 e => OpenError::Io(e),
             })?;
             self.force(drv);
             let filed = self.publish_file(drv);
-            if filed.is_err() && rename(drv, &log, &log_of(&aside), false).is_ok() {
+            if filed.is_err() && segments.rename_dir(drv, log_of(&aside)).is_ok() {
                 self.force(drv);
             }
             filed
         });
         if published.is_ok() {
-            segments.dir = log;
             drop(segments);
             pager.release_session_log();
             pager.start_checkpoints();

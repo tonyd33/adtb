@@ -175,7 +175,7 @@ impl<R: Runtime> Pager<R> {
         };
         let start = img.batch_start(self.log().needed())?;
         let floor = start.0.min(archived);
-        img.bases.retain(|&b| b <= floor);
+        img.keep_through(floor);
         let last = folded(&mut img, floor)?;
         let end = self.fold(&last).ok()?;
         self.log_checkpoint();
@@ -191,8 +191,7 @@ impl<R: Runtime> Pager<R> {
         } else {
             floor
         };
-        let bases = std::mem::take(&mut img.bases);
-        drop(img);
+        let bases = img.into_bases();
         Some(self.io(|d| segments.recycle(d, &bases, floor)))
     }
 

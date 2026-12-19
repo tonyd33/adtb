@@ -704,11 +704,11 @@ impl<R: Runtime> Pager<R> {
             .load_log()
             .map_err(|(what, error)| BackupError::Io { what, error })?;
         let from = img.batch_start(redo).ok_or_else(|| read_failed(redo))?;
-        let segment = img.segment;
+        let segment = img.segment();
         let mut parts = Vec::new();
         let mut base = from.0 - from.0 % segment;
         while base < end.0 {
-            if !img.bases.contains(&base) {
+            if !img.bases().contains(&base) {
                 return Err(BackupError::Io {
                     what: format!("log segment {}", segment_name(base)),
                     error: IoError::NotFound,
@@ -759,8 +759,8 @@ fn copy_segment<R: Runtime>(
     let name = inside(LOG, &segment_name(base));
     let path = inside(aside, &name);
     let file = fs.create(&path)?;
-    let stop = end.0.min(base + img.segment);
-    let block = img.block as u64;
+    let stop = end.0.min(base + img.segment());
+    let block = img.block() as u64;
     let hash = fs.closing(&name, file, |fs| {
         let mut hash = blake3::Hasher::new();
         let mut at = base;
@@ -774,7 +774,7 @@ fn copy_segment<R: Runtime>(
                 match img.slot(Lsn(b)) {
                     Slot::Bytes(data) => {
                         if let BlockState::Valid(h, _) = read_block(Lsn(b), &data)
-                            && h.file_id != img.file_id
+                            && h.file_id != img.file_id()
                         {
                             return Err(read_failed(Lsn(b)));
                         }
@@ -1115,14 +1115,14 @@ pub(super) fn open_segments<R: Runtime>(
 /// gap to `end`, holding its checkpoint.
 fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest, end: Lsn) -> Io<bool> {
     let start = manifest.start.lsn;
-    let first = Lsn(start.0 - start.0 % img.block as u64);
+    let first = Lsn(start.0 - start.0 % img.block() as u64);
     if img.slot(first) == Slot::Unreadable {
         return Err(read_failed(first));
     }
     let Some(from) = img.batch_start(start) else {
         return Ok(false);
     };
-    let block = img.block;
+    let block = img.block();
     let mut names_checkpoint = false;
     let scanned = scan(img, from, Mode::Recovery, |batch, _| {
         names_checkpoint |= holds_checkpoint(batch, block, manifest);
@@ -1242,7 +1242,7 @@ impl<S: LogSource> LogImage<S> {
             && h.index > 0
         {
             let left = u64::from(h.count - h.index);
-            return Some(Lsn(base.0 + left * self.block as u64));
+            return Some(Lsn(base.0 + left * self.block() as u64));
         }
         Some(base)
     }

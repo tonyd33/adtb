@@ -179,7 +179,7 @@ pub(super) fn cut<R: Runtime>(
 }
 
 fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cut> {
-    let (end, block) = (m.end.lsn, img.block);
+    let (end, block) = (m.end.lsn, img.block());
     let first = Lsn(m.start.lsn.0 - m.start.lsn.0 % block as u64);
     if img.slot(first) == Slot::Unreadable {
         return Err(read_failed(first));
@@ -248,7 +248,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     };
     let batch = batch_at(img, start).ok_or_else(damaged)?;
     let blocks = batch
-        .cut_after(lsn, block, &img.file_id)
+        .cut_after(lsn, block, &img.file_id())
         .ok_or_else(damaged)?;
     Ok(Cut {
         end: Lsn(start.0 + blocks.len() as u64),

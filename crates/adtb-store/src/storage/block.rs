@@ -176,15 +176,16 @@ impl LogSource for InMemory {
 /// The log's segments, read block by block from a source.
 #[derive(Debug)]
 pub(crate) struct LogImage<S> {
-    pub block: usize,
-    pub segment: u64,
-    /// The first LSN of every segment present, in order.
-    pub bases: Vec<u64>,
+    block: usize,
+    segment: u64,
+    /// The first LSN of every segment present, in order: those the source held when read, or
+    /// those of them through a floor.
+    bases: Vec<u64>,
     /// The id of the file the log is read for: a block with another belongs to another file.
-    pub file_id: [u8; 16],
+    file_id: [u8; 16],
     /// The page size of the file, which every page image the log holds fills.
     page_size: usize,
-    pub source: S,
+    source: S,
 }
 
 #[cfg(test)]
@@ -247,6 +248,36 @@ impl<S: LogSource> LogImage<S> {
 
     pub(crate) fn first(&self) -> Option<Lsn> {
         self.bases.first().map(|&b| Lsn(b))
+    }
+
+    /// Returns the bytes of a block.
+    pub(crate) fn block(&self) -> usize {
+        self.block
+    }
+
+    /// Returns the bytes of a segment.
+    pub(crate) fn segment(&self) -> u64 {
+        self.segment
+    }
+
+    /// Returns the id of the file the log is read for.
+    pub(crate) fn file_id(&self) -> [u8; 16] {
+        self.file_id
+    }
+
+    /// Returns the first LSN of every segment present, in order.
+    pub(crate) fn bases(&self) -> &[u64] {
+        &self.bases
+    }
+
+    /// Drop the segments that start past `floor`.
+    pub(crate) fn keep_through(&mut self, floor: u64) {
+        self.bases.retain(|&b| b <= floor);
+    }
+
+    /// Returns the first LSN of every segment present, in order.
+    pub(crate) fn into_bases(self) -> Vec<u64> {
+        self.bases
     }
 
     /// Returns the finding of a log that cannot be read from `at`: `Unreadable` at the block at

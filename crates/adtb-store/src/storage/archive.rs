@@ -165,7 +165,7 @@ impl<R: Runtime> Archiver<R> {
 
     /// Run a pass and record its outcome in the status.
     pub fn archive(&self) {
-        let log_dir = self.pager.segments().lock(self.pager.rt()).dir.clone();
+        let log_dir = self.pager.segments().lock(self.pager.rt()).dir().to_owned();
         let failure = self.pass(&log_dir).err();
         self.status.lock(self.pager.rt()).failure = failure;
     }

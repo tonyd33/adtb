@@ -241,7 +241,7 @@ fn retained<S: LogSource>(
         };
         return (none, Vec::new());
     };
-    let block = img.block;
+    let block = img.block();
     let mut undecoded = None;
     let s = scan(img, first, Mode::Verify, |batch, after_gap| {
         reading.visit(batch, after_gap, block);

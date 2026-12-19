@@ -288,7 +288,7 @@ pub(crate) fn folded<S: LogSource>(
     floor: u64,
 ) -> Option<BTreeMap<Pid, Lsn>> {
     let first = img.first_batch()?;
-    let block = img.block;
+    let block = img.block();
     let mut last = BTreeMap::new();
     let mut whole = true;
     let s = scan(img, first, Mode::Verify, |batch, _| {

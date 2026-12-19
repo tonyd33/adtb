@@ -239,7 +239,7 @@ impl<R: Runtime> Pager<R> {
         let Ok((_pin, mut img)) = loaded else {
             return commits;
         };
-        let block = img.block;
+        let block = img.block();
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
                 for (_, record) in batch.records(block).map_while(Result::ok) {
@@ -260,7 +260,7 @@ impl<R: Runtime> Pager<R> {
         let Ok((_pin, mut img)) = self.load_log() else {
             return damage;
         };
-        let block = img.block;
+        let block = img.block();
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
                 for (_, record) in batch.records(block).map_while(Result::ok) {
@@ -283,7 +283,7 @@ impl<R: Runtime> Pager<R> {
         let Ok((_pin, mut img)) = self.load_log() else {
             return markers;
         };
-        let block = img.block;
+        let block = img.block();
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
                 for record in batch.records(block) {
@@ -352,7 +352,7 @@ impl<R: Runtime> Pager<R> {
             Err((path, error)) => return RetainedLog::unreadable(end, path, error),
         };
         let mut reading = LogReading::default();
-        let block = img.block;
+        let block = img.block();
         let first = img.first_batch();
         let s = first.map(|first| {
             scan(&mut img, first, Mode::Verify, |batch, after_gap| {

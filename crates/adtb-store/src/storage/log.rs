@@ -60,7 +60,8 @@ impl Batch {
 /// The log's segment files, behind the segments lock, which one flusher holds at a time.
 #[derive(Debug)]
 pub(crate) struct Segments {
-    pub(crate) dir: String,
+    /// The directory holding the segments, those of `files` open among them.
+    dir: String,
     block: usize,
     segment: u64,
     file_id: [u8; 16],
@@ -298,6 +299,26 @@ impl Segments {
         }
     }
 
+    pub(crate) fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    /// Rename the directory holding the segments, its files open, to `to`.
+    pub(crate) fn rename_dir<R: Runtime>(
+        &mut self,
+        drv: &mut Driver<R>,
+        to: String,
+    ) -> Result<(), IoError> {
+        let op = Op::Rename {
+            from: self.dir.clone(),
+            to: to.clone(),
+            replace: false,
+        };
+        drv.attempt(op).map_err(Failed::cause)?;
+        self.dir = to;
+        Ok(())
+    }
+
     fn path(&self, base: u64) -> String {
         format!("{}/{}", self.dir, segment_name(base))
     }
@@ -503,7 +524,7 @@ impl Segments {
         end: Lsn,
     ) {
         let base = end.0 - end.0 % self.segment;
-        let present = img.bases.contains(&base);
+        let present = img.bases().contains(&base);
         if present {
             let mut last = None;
             let mut at = end.0;
@@ -529,7 +550,7 @@ impl Segments {
             drv.allocate(file, self.segment);
             drv.sync_all(&[file]);
         }
-        let later: Vec<u64> = img.bases.iter().copied().filter(|&b| b > base).collect();
+        let later: Vec<u64> = img.bases().iter().copied().filter(|&b| b > base).collect();
         for b in &later {
             drv.remove(&self.path(*b));
             if let Some(file) = self.files.remove(b) {

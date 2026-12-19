@@ -79,7 +79,7 @@ fn checkpoint_at<S: LogSource>(
     start: Lsn,
     ck: Lsn,
 ) -> Option<(Lsn, Option<MapRoot>)> {
-    let block = img.block;
+    let block = img.block();
     batch_at(img, start)?.records(block).find_map(|r| match r {
         Ok((lsn, Record::Checkpoint { redo, map, .. })) if lsn == ck => Some((redo, map)),
         _ => None,
@@ -225,7 +225,7 @@ impl<R: Runtime> Pager<R> {
             settled: BTreeMap::new(),
             applied: 0,
         };
-        let block = img.block;
+        let block = img.block();
         let end = s.end;
         let (mut map, mut since) = (map, ck);
         let mut unproven = None;
