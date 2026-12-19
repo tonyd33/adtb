@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Creds, Done, Io, IoError, Op, OpKind, Peer, Runtime, Shut,
-    SocketId, Threads,
+    Addr, AlignedBuf, Clock, Completion, Creds, Done, Entropy, Io, IoError, Op, OpKind, Peer,
+    Runtime, Shut, SocketId, Threads,
 };
 use adtb_sim::{Action, Config, Match, NetFaults, Node, Plan, Planned, Sim, SimRuntime};
 use adtb_testkit::profile;
@@ -90,8 +90,8 @@ struct Stream {
 }
 
 /// Send [`pattern`] from a client on node 1 to a server on node 0 under `fault`, then shut the
-/// client's side; with a partition, cut the nodes apart from the first chunk sent until 5 ms
-/// after the last.
+/// client's side; with a partition, cut the nodes apart once a drawn count of chunks has been
+/// sent, until a drawn time after the last.
 fn exchange(sim: &mut Sim, fault: Fault) -> Stream {
     let out = Arc::new(Mutex::new(Stream::default()));
     let seen = Arc::clone(&out);
@@ -149,6 +149,9 @@ fn send(
 ) -> Option<IoError> {
     let sent = pattern();
     let partitioned = matches!(fault, Fault::Partition | Fault::Stall);
+    let cut = CHUNK * (rt.next_u64() % (STREAM / CHUNK) as u64) as usize;
+    let least = if fault == Fault::Stall { 2_000 } else { 100 };
+    let heal = Duration::from_micros(least + rt.next_u64() % 8_000);
     let mut at = 0;
     while at < sent.len() {
         let end = sent.len().min(at + CHUNK);
@@ -157,6 +160,7 @@ fn send(
             buf: AlignedBuf::from_slice(&sent[at..end]),
             bytes: 0..end - at,
         };
+        let before = at;
         match done(rt, io, op) {
             Ok(Done::Sent(n)) => {
                 seen.lock().unwrap().short += usize::from(n < end - at);
@@ -165,12 +169,12 @@ fn send(
             Err(e) => return Some(e),
             other => panic!("a Send gave {other:?}"),
         }
-        if at == CHUNK && partitioned {
+        if partitioned && before <= cut && at > cut {
             rt.partition(&[Node(0)], &[Node(1)]);
         }
     }
     if partitioned {
-        sleep(rt, io, Duration::from_millis(5));
+        sleep(rt, io, heal);
         rt.heal();
     }
     None
