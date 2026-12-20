@@ -6,10 +6,11 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
 
 use adtb_sys::fatal::contain;
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::Ranked;
 use adtb_sys::pages;
 
 use super::sched::Inner;
+use crate::ranks;
 use crate::runtime::{Completion, FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 /// Work the scheduler runs in steps on its workers, ahead of calls and outside admission: one
@@ -35,7 +36,7 @@ pub(super) struct ConnId(u64);
 /// One step of a connection on the worker that runs it.
 pub struct Cx<'a, R: Runtime> {
     rt: &'a R,
-    queue: &'a Lock<Queue<R>>,
+    queue: &'a Ranked<Queue<R>>,
     id: ConnId,
     done: Vec<Completion>,
     submitted: usize,
@@ -110,8 +111,8 @@ struct Table<R: Runtime> {
 
 /// The connections of a scheduler and its workers' queues.
 pub(super) struct Links<R: Runtime> {
-    queues: Vec<Lock<Queue<R>>>,
-    table: Lock<Table<R>>,
+    queues: Vec<Ranked<Queue<R>>>,
+    table: Ranked<Table<R>>,
 }
 
 /// A connection to run, taken from the table.
@@ -127,19 +128,23 @@ impl<R: Runtime> Links<R> {
         Links {
             queues: (0..workers)
                 .map(|_| {
-                    Lock::new(Queue {
+                    let queue = Queue {
                         io: rt.io(),
                         routes: BTreeMap::new(),
-                    })
+                    };
+                    Ranked::new(ranks::WORKER_QUEUE, queue)
                 })
                 .collect(),
-            table: Lock::new(Table {
-                slots: BTreeMap::new(),
-                ready: VecDeque::new(),
-                next: ConnId::default(),
-                closed: false,
-                waiter: None,
-            }),
+            table: Ranked::new(
+                ranks::CONN_TABLE,
+                Table {
+                    slots: BTreeMap::new(),
+                    ready: VecDeque::new(),
+                    next: ConnId::default(),
+                    closed: false,
+                    waiter: None,
+                },
+            ),
         }
     }
 

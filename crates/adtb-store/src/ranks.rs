@@ -52,6 +52,10 @@ ranks! {
     IDLE, Idle = 12, "the idle workers lock";
     /// The lock of the transactions' running ids, snapshots and holds.
     STATE, State = 13, "the transaction state lock";
+    /// The lock of a scheduler's connections, taken under the task queue and calls locks.
+    CONN_TABLE, ConnTable = 14, "the connection table lock";
+    /// The lock of one worker's socket op queue and the connection that submitted each op.
+    WORKER_QUEUE, WorkerQueue = 15, "a worker's queue lock";
 }
 
 /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch or

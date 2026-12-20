@@ -133,9 +133,12 @@ fn take(lock: RankedLock) -> Option<fn(&Database<SimRuntime>)> {
         RankedLock::Dead => Some(|db| drop(db.session.dead.lock(&db.rt))),
         RankedLock::Sequences => Some(|db| drop(db.sequences.lock(&db.rt))),
         RankedLock::State => Some(|db| drop(db.txns().running())),
-        RankedLock::BundleWriter | RankedLock::TaskQueue | RankedLock::Calls | RankedLock::Idle => {
-            None
-        }
+        RankedLock::BundleWriter
+        | RankedLock::TaskQueue
+        | RankedLock::Calls
+        | RankedLock::Idle
+        | RankedLock::ConnTable
+        | RankedLock::WorkerQueue => None,
     }
 }
 
