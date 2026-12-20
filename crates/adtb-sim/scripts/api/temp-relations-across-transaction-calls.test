@@ -1,3 +1,5 @@
+# Temp relations the text of an interactive transaction declares stay declared for its later
+# calls, except those of a call that fails, and end with the transaction.
 use paid-shop
 
 begin t
@@ -28,4 +30,36 @@ in t error Invalid { detail: "temp relation `st` is declared twice" }
   temp relation st : { k: I64 } key k
   from s in st select s.k
 
-commit t
+in t error Faulted { fault: DivisionByZero }
+  temp relation failed : { k: I64 } key k
+  insert failed { k: 1 / 0 }
+
+in t error Invalid { detail: "`failed` is a parameter of this text, but the call supplies no value for it" }
+  from f in failed select f.k
+
+in t run
+  temp relation failed : { k: I64 } key k
+  insert failed { k: 4 }
+
+in t query
+  from f in failed select f.k
+----
+4
+
+rollback t
+
+begin u
+
+in u error Invalid { detail: "`first` is a parameter of this text, but the call supplies no value for it" }
+  from f in first select f.k
+
+in u run
+  temp relation first : { k: I64 } key k
+  insert first { k: 5 }
+
+in u query
+  from f in first select f.k
+----
+5
+
+commit u
