@@ -10,10 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Io, IoError, Op, OpKind, Runtime,
-    SocketId, ThreadId, Threads, Ticket,
+    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Io, IoError, Op, OpKind, Runtime, SocketId,
+    ThreadId, Threads, Ticket,
 };
-use adtb::{Database, Log, Registration};
+use adtb::testing::{Damage, Plant};
+use adtb::{Database, Log, OpenOptions, Registration};
 use adtb_server::{Config, Server, Settings, Wire};
 use adtb_sim::{Action, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::open;
@@ -116,17 +117,18 @@ fn served(
     rows: usize,
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
-    served_to(seed, rows, Ending::Shutdown, body);
+    served_to(seed, rows, Ending::Shutdown, |_, db| db, body);
 }
 
 /// A database with the bundle registered, `web` mapped from the OS user `tester` on the
 /// listener `local` and called `ann` there too, `web` holding `adhoc` and the bundle's call
-/// grant, and a server of it listening; `body` runs as the client, then the server and the
-/// database end as `end` states.
+/// grant, and a server listening on the database `prepare` returns from it; `body` runs as the
+/// client, then the server and the database end as `end` states.
 fn served_to(
     seed: u64,
     rows: usize,
     end: Ending,
+    prepare: impl FnOnce(&SimRuntime, Database<SimRuntime>) -> Database<SimRuntime> + Send + 'static,
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
     let outcome = Sim::new(seed, adtb_sim::Config::default()).run(move |rt| {
@@ -166,6 +168,7 @@ fn served_to(
                 .collect();
             write(&db, &inserts.join("\n"));
         }
+        let db = prepare(&rt, db);
         rt.set_user(1000, "tester");
         let config = Arc::new(Config {
             db: db.clone(),
@@ -670,28 +673,71 @@ fn a_hello_the_server_does_not_serve_answers_one_refusal_and_closes() {
     });
 }
 
+/// A Hello whose peer mapping or role the server cannot read, here for an unreadable page of the
+/// catalog relation holding it, is refused `Internal`, not as a failed authentication.
+#[test]
+fn a_hello_whose_mapping_or_role_cannot_be_read_is_refused_internal() {
+    for (seed, relation, ctor) in [
+        (16, "catalog::peer_mappings", "PeerMapping"),
+        (17, "catalog::roles", "Role"),
+    ] {
+        let unreadable = move |rt: &SimRuntime, db: Database<SimRuntime>| {
+            db.close().expect("it closes");
+            let options = OpenOptions {
+                pool_bytes: Some(1),
+                ..open::options(2)
+            };
+            let db = open::opened(rt, "wire.adt", &Log::new(LOG.iter().copied()), &options);
+            let t = db.testing();
+            let heap = t.heap(relation, ctor).expect("the catalog declares it");
+            for page in t.owned(heap).expect("its pages") {
+                let damage = Damage::Unreadable;
+                t.plant(Plant::Refuse { page, damage }).expect("the damage");
+            }
+            db
+        };
+        served_to(seed, 0, Ending::Shutdown, unreadable, move |rt, addr| {
+            let mut c = Client::connect(rt, addr);
+            c.greet(&hello(None, "peer", "web"));
+            let m = c.next();
+            assert_eq!((StreamId(0), Kind::Error), (m.stream, m.kind), "{relation}");
+            let got = Refused::read(&m.body).expect("a refusal before Ready decodes");
+            assert_eq!(Refusal::Internal, got.reason, "{relation}: {got:?}");
+            assert!(c.closed_within(WAIT), "{relation}");
+            c.close();
+            Vec::new()
+        });
+    }
+}
+
 /// A fatal I/O failure a bound Hello's step meets ends that connection unanswered and not its
 /// worker: each later Hello, past the number of workers, ends so too, and the server shuts down.
 #[test]
 fn a_fatal_failure_in_a_hello_closes_its_connection_unanswered() {
-    served_to(13, 0, Ending::Stopped, |rt, addr| {
-        rt.plan(Plan::new().rule(
-            Match::kinds([OpKind::Write, OpKind::Sync]).prefixed("wire.adt-log"),
-            Action::Fail(IoError::Failed),
-        ));
-        let denied = Bind {
-            bundle: "web-9.9".into(),
-            version: version(),
-            catalog: None,
-        };
-        for i in 0..3 {
-            let mut c = Client::connect(rt, addr);
-            c.greet(&hello(Some(denied.clone()), "peer", "web"));
-            assert!(c.closed_within(WAIT), "Hello {i} closes with no reply");
-            c.close();
-        }
-        Vec::new()
-    });
+    served_to(
+        13,
+        0,
+        Ending::Stopped,
+        |_, db| db,
+        |rt, addr| {
+            rt.plan(Plan::new().rule(
+                Match::kinds([OpKind::Write, OpKind::Sync]).prefixed("wire.adt-log"),
+                Action::Fail(IoError::Failed),
+            ));
+            let denied = Bind {
+                bundle: "web-9.9".into(),
+                version: version(),
+                catalog: None,
+            };
+            for i in 0..3 {
+                let mut c = Client::connect(rt, addr);
+                c.greet(&hello(Some(denied.clone()), "peer", "web"));
+                assert!(c.closed_within(WAIT), "Hello {i} closes with no reply");
+                c.close();
+            }
+            Vec::new()
+        },
+    );
 }
 
 #[test]
@@ -1067,35 +1113,45 @@ fn streams_past_the_bound_are_overloaded() {
 /// its database before the server.
 #[test]
 fn a_shutdown_drop_or_close_answers_a_running_call_with_retry_shutdown() {
-    for (seed, end) in [(9, Ending::Shutdown), (14, Ending::Drop), (15, Ending::Close)] {
-        served_to(seed, 3000, end, move |rt, addr| {
-            let (rt2, addr) = (rt.clone(), addr.clone());
-            let main = rt.current();
-            let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let seen = stalled.clone();
-            let t = rt.spawn("client", move || {
-                let (mut c, _) = ready(&rt2, &addr, bound());
-                c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
-                let (data, last) = until_stalled(&mut c, 1);
-                assert!(
-                    !data.is_empty() && last.is_none(),
-                    "{end:?}: the read stalls on its credit"
-                );
-                seen.store(true, std::sync::atomic::Ordering::Release);
-                rt2.unpark(main);
-                let (_, last) = until_final(&mut c, 1);
-                assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last), "{end:?}");
-                assert!(
-                    c.closed_within(WAIT),
-                    "{end:?}: the server closes once its streams end"
-                );
-                c.close();
-            });
-            while !stalled.load(std::sync::atomic::Ordering::Acquire) {
-                rt.park();
-            }
-            vec![t]
-        });
+    for (seed, end) in [
+        (9, Ending::Shutdown),
+        (14, Ending::Drop),
+        (15, Ending::Close),
+    ] {
+        served_to(
+            seed,
+            3000,
+            end,
+            |_, db| db,
+            move |rt, addr| {
+                let (rt2, addr) = (rt.clone(), addr.clone());
+                let main = rt.current();
+                let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let seen = stalled.clone();
+                let t = rt.spawn("client", move || {
+                    let (mut c, _) = ready(&rt2, &addr, bound());
+                    c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
+                    let (data, last) = until_stalled(&mut c, 1);
+                    assert!(
+                        !data.is_empty() && last.is_none(),
+                        "{end:?}: the read stalls on its credit"
+                    );
+                    seen.store(true, std::sync::atomic::Ordering::Release);
+                    rt2.unpark(main);
+                    let (_, last) = until_final(&mut c, 1);
+                    assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last), "{end:?}");
+                    assert!(
+                        c.closed_within(WAIT),
+                        "{end:?}: the server closes once its streams end"
+                    );
+                    c.close();
+                });
+                while !stalled.load(std::sync::atomic::Ordering::Acquire) {
+                    rt.park();
+                }
+                vec![t]
+            },
+        );
     }
 }
 

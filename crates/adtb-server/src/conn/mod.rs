@@ -306,13 +306,20 @@ impl<R: Runtime> Wire<R> {
         let authority = c.db.role_authority();
         let failed = || (Refusal::AuthFailed, String::new());
         let role = match (hello.mechanism.as_str(), user) {
-            ("peer", Some(user)) => authority.peer_role(listener, user).ok().flatten(),
+            ("peer", Some(user)) => authority
+                .peer_role(listener, user)
+                .map_err(|e| refusal(&e))?,
             _ => None,
         };
         if role.as_deref() != Some(hello.role.as_str()) {
             return Err(failed());
         }
-        let session = authority.session(&hello.role).map_err(|_| failed())?;
+        let session = authority.session(&hello.role).map_err(|e| match e {
+            Error::Rejected {
+                reason: RejectReason::Denied { .. },
+            } => failed(),
+            e => refusal(&e),
+        })?;
         let binding = match &hello.binding {
             None => None,
             Some(b) => {
