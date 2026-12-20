@@ -1,9 +1,11 @@
-//! The server across a fatal stop of its database and a compaction's switch. Each expected value
-//! is the one wire.md and catalog.md's constructor ids state.
+//! The server across a fatal stop of its database, a compaction's switch and a change of the
+//! stream idle limit. Each expected value is the one wire.md and catalog.md's constructor ids
+//! state.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use adtb::runtime::Instant;
 use adtb_testkit::{Rng, profile};
 
 use super::*;
@@ -271,6 +273,31 @@ fn a_connection_after_a_compaction_switch_is_served() {
             }
             let (mut c, _) = ready(rt, addr, bound());
             assert_eq!(want, all_names(&mut c, 1));
+            c.close();
+        },
+    );
+}
+
+/// A stream opened after `StreamIdleLimit` changes on a connection already Ready is cancelled
+/// past the new limit and its `StreamIdle` names it.
+#[test]
+fn a_stream_opened_after_the_stream_idle_limit_changes_meets_the_new_limit() {
+    served_db(
+        17,
+        MANY,
+        Ending::Shutdown,
+        |_| {},
+        |rt, addr, db| {
+            let (mut c, ready) = ready(rt, addr, bound());
+            assert_eq!(IDLE.as_micros() as i64, ready.stream_idle);
+            let longer = Duration::from_millis(120);
+            write(&db, "set setting StreamIdleLimit = { limit: 120ms }");
+            let sent: Instant = rt.now();
+            c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
+            let (_, last) = until_final(&mut c, 1);
+            let limit = (longer.as_micros() as i64).to_le_bytes();
+            assert_eq!(reason(RETRY, STREAM_IDLE, &limit), error_of(&last));
+            assert!(rt.now() >= sent + longer, "it idled for the new limit");
             c.close();
         },
     );
