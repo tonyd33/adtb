@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Wake, Waker};
+use std::time::Duration;
 
 use adtb::daemon::Poke;
 use adtb::runtime::{
@@ -171,6 +172,7 @@ impl<R: Runtime> Hub<R> {
         socket: SocketId,
         origin: Origin,
         handshake_by: Instant,
+        linger: Duration,
         bounds: Bounds,
     ) -> bool {
         let watch = Arc::new(Watch {
@@ -213,6 +215,8 @@ impl<R: Runtime> Hub<R> {
             ctl: None,
             peer_ended: false,
             failed: None,
+            linger,
+            linger_by: None,
             phase: Phase::Open,
         };
         match self.sched.attach(Box::new(link)) {
@@ -321,8 +325,11 @@ enum Phase {
     Open,
     /// Sending the replies left, reading nothing.
     Draining,
-    /// Its sending side shut, or being shut.
+    /// Its sending side being shut.
     ShutSend,
+    /// Its sending side shut, reading and dropping what the peer still sends until the peer
+    /// ends, a `Recv` fails or the linger limit passes, so closing resets no reply unread.
+    Lingering,
     ShutBoth,
     /// Both sides shut, waiting for its ops in flight.
     Settling,
@@ -352,6 +359,9 @@ struct Link<R: Runtime> {
     peer_ended: bool,
     /// The error of the first `Recv` or `Send` that failed.
     failed: Option<IoError>,
+    linger: Duration,
+    /// When it stops lingering, set as it starts.
+    linger_by: Option<Instant>,
     phase: Phase,
 }
 
@@ -361,6 +371,7 @@ impl<R: Runtime> Link<R> {
             self.recv = None;
             match c.result {
                 Ok(Done::Received(0)) => self.peer_ended = true,
+                Ok(Done::Received(_)) if self.phase == Phase::Lingering => {}
                 Ok(Done::Received(n)) => {
                     let buf = c.buf.expect("a Recv returns its buffer");
                     self.inbound.extend_from_slice(&buf[..n]);
@@ -388,7 +399,7 @@ impl<R: Runtime> Link<R> {
         } else if self.ctl == Some(c.ticket) {
             self.ctl = None;
             self.phase = match self.phase {
-                Phase::ShutSend => Phase::ShutBoth,
+                Phase::ShutSend => Phase::Lingering,
                 Phase::ShutBoth => Phase::Settling,
                 Phase::Closing => Phase::Closed,
                 p => unreachable!("a link in {p:?} has no Shutdown or CloseSocket in flight"),
@@ -450,13 +461,16 @@ impl<R: Runtime> Link<R> {
         {
             self.lookup = Some(cx.submit(Op::UserName { uid: creds.uid }));
         }
-        if self.phase == Phase::Open
-            && self.recv.is_none()
-            && !self.peer_ended
+        let lingering = self.phase == Phase::Lingering && self.failed.is_none();
+        let reading = self.phase == Phase::Open
             && self.inbound.len() < self.bounds.read
-            && self.out.len() < self.bounds.out
-        {
-            let len = CHUNK.min(self.bounds.read - self.inbound.len());
+            && self.out.len() < self.bounds.out;
+        if (reading || lingering) && self.recv.is_none() && !self.peer_ended {
+            let len = if lingering {
+                CHUNK
+            } else {
+                CHUNK.min(self.bounds.read - self.inbound.len())
+            };
             let buf = AlignedBuf::zeroed(len);
             self.recv = Some(cx.submit(Op::Recv {
                 socket: self.socket,
@@ -493,6 +507,18 @@ impl<R: Runtime> Link<R> {
                 } else if self.out.is_empty() && self.send.is_none() {
                     self.ctl = Some(cx.submit(shut(Shut::Send)));
                     self.phase = Phase::ShutSend;
+                }
+            }
+            Phase::Lingering => {
+                let by = *self.linger_by.get_or_insert(now + self.linger);
+                if self.peer_ended || self.failed.is_some() || now >= by {
+                    self.ctl = Some(cx.submit(shut(Shut::Both)));
+                    self.phase = Phase::ShutBoth;
+                } else {
+                    let was = self.watch.wake_at.lock(&self.hub.rt).replace(by);
+                    if was != Some(by) {
+                        self.hub.poke_reaper();
+                    }
                 }
             }
             Phase::ShutBoth => {

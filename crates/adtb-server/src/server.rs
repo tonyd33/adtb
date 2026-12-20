@@ -18,6 +18,9 @@ pub struct Settings {
     /// How long a connection has to complete its first frame before it is closed without a
     /// reply.
     pub handshake: Duration,
+    /// How long a connection whose sending side is shut reads and drops what its peer still
+    /// sends, waiting for the peer to end, before it closes.
+    pub linger: Duration,
     pub bounds: Bounds,
 }
 
@@ -26,6 +29,7 @@ impl Default for Settings {
         Settings {
             name: Arc::from("local"),
             handshake: Duration::from_secs(10),
+            linger: Duration::from_secs(2),
             bounds: Bounds {
                 read: 256 << 10,
                 out: 256 << 10,
@@ -150,7 +154,8 @@ fn listen<R: Runtime>(run: &mut Running<R>, hub: &Arc<Hub<R>>, socket: SocketId,
                             peer,
                             user: None,
                         };
-                        if !hub.attach(socket, origin, run.now() + s.handshake, s.bounds) {
+                        if !hub.attach(socket, origin, run.now() + s.handshake, s.linger, s.bounds)
+                        {
                             close(run, socket);
                         }
                     }
