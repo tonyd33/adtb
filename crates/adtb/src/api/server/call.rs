@@ -819,6 +819,9 @@ impl<R: Runtime> Call<R> {
         match ran {
             Ok(rows) => {
                 open.rest();
+                if let Work::Text = self.work {
+                    open.declared(self.admitted.prepared().compiled.clone());
+                }
                 let snapshot = Position::from(e.db.read_position(lent.txn()));
                 drop(lent);
                 let results = self.whole(e, rows)?;

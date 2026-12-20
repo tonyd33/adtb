@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::task::Waker;
 use std::time::{Duration, SystemTime};
 
+use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
@@ -107,6 +108,9 @@ struct Held {
     /// The version its first call ran at.
     runs_at: Option<RunsAt>,
     local: Local,
+    /// The schema the last text call that ended without failing was checked against, holding
+    /// the temp relations declared so far.
+    temps: Option<Compiled>,
 }
 
 impl<R: Runtime> Open<R> {
@@ -202,6 +206,18 @@ impl<R: Runtime> Open<R> {
         }
         h.runs_at = Some(at);
         Ok(())
+    }
+
+    /// Returns the schema holding the temp relations the transaction's calls declared, `None`
+    /// before a text call ends without failing.
+    pub(super) fn temps(&self) -> Option<Compiled> {
+        self.held.lock(&self.rt).temps.clone()
+    }
+
+    /// Keep `compiled`, the schema a text call that ended without failing was checked against,
+    /// as the one the transaction's later text calls are checked against.
+    pub(super) fn declared(&self, compiled: Compiled) {
+        self.held.lock(&self.rt).temps = Some(compiled);
     }
 
     /// Returns `f` of what the transaction's temp relations and read files hold.
@@ -574,7 +590,9 @@ impl<R: Runtime> Through<'_, R> {
         let e = self.engine()?;
         let claim = self.claimed(&e, txn, false)?;
         let opts = claim.open().options(opts)?;
-        let (admitted, call, _open) = self.session.admit_text(&e, text, params, &opts)?;
+        let temps = claim.open().temps();
+        let (admitted, call, _open) =
+            (self.session).admit_text(&e, (text, temps.as_ref()), params, &opts)?;
         claim.open().admits(admitted.prepared())?;
         submit(&e, (admitted, Work::Text), Some(call), opts, Some(claim))
     }

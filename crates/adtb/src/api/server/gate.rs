@@ -4,7 +4,7 @@
 use crate::api::entered::{Enters, Handle};
 
 use adtb_lang::ast::{self, AdhocItem};
-use adtb_lang::check::Command;
+use adtb_lang::check::{Command, Compiled};
 use adtb_lang::schema::{ModuleDef, Schema, ValueDef};
 use adtb_lang::types::{RelId, Ty};
 
@@ -49,7 +49,7 @@ impl<R: Runtime> RoleSession<R> {
     pub(super) fn admit_text<'e>(
         &self,
         e: &'e Handle<R>,
-        text: &str,
+        (text, temps): (&str, Option<&Compiled>),
         params: &[(&str, Ty, Val)],
         opts: &TaskOptions,
     ) -> Result<(Admitted, RoleCall<R>, Entered<'e, R>), Error> {
@@ -140,7 +140,7 @@ impl<R: Runtime> RoleSession<R> {
             .map_err(|err| TextError::Other(e.refusal().unwrap_or(err)))
             .and_then(|parsed| {
                 let p = Prepared::naming(
-                    &e.over(&e.compiled),
+                    &e.over(temps.unwrap_or(&e.compiled)),
                     scope.as_ref(),
                     &e.explained(),
                     &parsed,
