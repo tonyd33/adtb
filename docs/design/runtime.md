@@ -451,7 +451,21 @@ Postconditions of the scheduler:
 - A completion waits at most until the worker it arrived on ends its
   current task or step. A worker blocked on storage I/O inside a step
   ([server.md §5.1](server.md#51-implementation-status)) delays the completions on its queue by as long.
-- A worker returns at shutdown only with no op in flight on its queue.
+- A step that raises a fatal I/O failure ends its connection, not its
+  worker: the connection serves nothing more and closes its socket once
+  no op it submitted is in flight. A step that returns holding a page
+  latch crashes the process.
+- A shutdown, as when its database closes, wakes every attached
+  connection, and each later step of one sees the scheduler closing. A
+  connection that sees it ends as at its server's shutdown
+  ([server.md §1.4](server.md#14-connections-on-the-workers)): it
+  answers each request that arrives and each call it runs with
+  `Retry { Shutdown }`, sends its final frames and closes its socket.
+  A database's close ends its connections so, and waits for them to
+  end, before it waits for its running calls. Dropping a server shuts
+  it down so.
+- A worker returns at shutdown only once every attached connection has
+  ended and no op is in flight on its queue.
 
 Precondition on a step: it submits no socket op on a queue it does not
 run on, and it holds no latch and no state lock across the wait.

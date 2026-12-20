@@ -214,6 +214,10 @@ A server shuts down in this order:
    flight on its queue. No connection step runs after its database's
    workers have stopped, since each connection closed in step 3.
 
+Dropping a server runs this shutdown. A database that closes while
+connections are attached to its workers ends each of them as steps 2
+and 3 do ([runtime.md §2.2](runtime.md#22-the-worker-loop)).
+
 Rulings: net/server/async, net/pool/none-needed, net/flow/credit,
 net/cancel/in-band, net/admission/connections
 
