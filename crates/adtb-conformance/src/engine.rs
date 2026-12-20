@@ -13,6 +13,7 @@ use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::textual::{self, Form};
 use adtb_lang::types::Ty;
 
+use crate::parity::{noted_begin, noted_end, noted_in, noted_text};
 use crate::{
     Difference, Directive, FIX_ROUNDS, Got, Kind, Script, differ, differ_got, modules, repeated,
 };
@@ -61,6 +62,7 @@ pub fn run_engine_in<R: Runtime>(rt: R, script: &Script, dir: &Path) -> Vec<Diff
             out.push(differ(d.line(), "`schema` is the first directive"));
             break;
         }
+        crate::parity::at(Some(d.line()));
         if let Err(e) = directive(&db, d) {
             out.push(e);
         }
@@ -187,7 +189,9 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 return Err(differ(d.line(), "a query holds one statement"));
             }
             let got = if deferrable(d.body()) {
-                (db.query_text(d.body(), &[], &CallOptions::default())).map(|r| r.items)
+                let got = db.query_text(d.body(), &[], &CallOptions::default());
+                noted_text(db, &got);
+                got.map(|r| r.items)
             } else {
                 let read_only = TxnOptions {
                     read_only: true,
@@ -195,8 +199,8 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 };
                 let mut t = begin(db, d.line(), &read_only)?;
                 let got = t.query_text(d.body(), &[], &TxnCallOptions::default());
-                t.rollback()
-                    .map_err(|e| differ(d.line(), format!("the rollback fails: {}", shown(&e))))?;
+                noted_in(&t, &got);
+                rolled_back(t, d.line())?;
                 got
             };
             let mut results = got.map_err(|e| refusal_of(d.line(), &e))?;
@@ -229,9 +233,9 @@ fn ran<R: Runtime>(
     d: &Directive,
     rows: Option<&[String]>,
 ) -> Result<(), Difference> {
-    let mut got = db
-        .query_text(d.body(), &[], &CallOptions::default())
-        .map_err(|e| refusal_of(d.line(), &e))?;
+    let got = db.query_text(d.body(), &[], &CallOptions::default());
+    noted_text(db, &got);
+    let mut got = got.map_err(|e| refusal_of(d.line(), &e))?;
     let Some(rows) = rows else {
         return Ok(());
     };
@@ -268,8 +272,15 @@ fn begin<'a, R: Runtime>(
     line: usize,
     opts: &TxnOptions,
 ) -> Result<AdHocTransaction<'a, R>, Difference> {
-    db.begin(opts)
-        .map_err(|e| differ(line, format!("no transaction begins: {}", shown(&e))))
+    let got = db.begin(opts);
+    noted_begin(&got);
+    got.map_err(|e| differ(line, format!("no transaction begins: {}", shown(&e))))
+}
+
+fn rolled_back<R: Runtime>(t: AdHocTransaction<'_, R>, line: usize) -> Result<(), Difference> {
+    let got = t.rollback();
+    noted_end("Rollback", &got);
+    got.map_err(|e| differ(line, format!("the rollback fails: {}", shown(&e))))
 }
 
 fn values(rows: DynRows) -> Result<Vec<Value>, Error> {
@@ -283,8 +294,7 @@ fn values(rows: DynRows) -> Result<Vec<Value>, Error> {
 pub fn ended<R: Runtime>(db: &Database<R>, line: usize, body: &str) -> Result<Ended, Difference> {
     let mut t = begin(db, line, &TxnOptions::default())?;
     let ended = refusal(&mut t, body);
-    t.rollback()
-        .map_err(|e| differ(line, format!("the rollback fails: {}", shown(&e))))?;
+    rolled_back(t, line)?;
     Ok(ended)
 }
 
@@ -303,7 +313,11 @@ pub enum Ended {
 ///
 /// Text refused as `Invalid` before its last statement counts as text refused as a whole.
 fn refusal<R: Runtime>(t: &mut AdHocTransaction<'_, R>, body: &str) -> Ended {
-    let mut call = |text: &str| t.query_text(text, &[], &TxnCallOptions::default());
+    let mut call = |text: &str| {
+        let got = t.query_text(text, &[], &TxnCallOptions::default());
+        noted_in(t, &got);
+        got
+    };
     let (prefix, last) = match last_start(body) {
         Some(at) => body.split_at(at),
         None => ("", body),

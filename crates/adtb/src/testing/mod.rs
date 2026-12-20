@@ -74,6 +74,7 @@ pub struct Knobs {
     range_pages: Option<usize>,
     spill_bytes: Option<usize>,
     migration_damage: Vec<Pid>,
+    peers_named: bool,
 }
 
 impl Knobs {
@@ -113,6 +114,20 @@ impl Knobs {
             sweep_lag: Some(ids),
             ..self
         }
+    }
+
+    /// Returns these knobs mapping a peer that no rule of a listener matches to the role its
+    /// OS user names, with no peer mapping written.
+    pub fn with_peers_named(self) -> Knobs {
+        Knobs {
+            peers_named: true,
+            ..self
+        }
+    }
+
+    /// Returns whether a peer no rule matches maps to the role its OS user names.
+    pub(crate) fn peers_named(&self) -> bool {
+        self.peers_named
     }
 
     /// Returns these knobs promoting the serializer's read locks at `limits`.

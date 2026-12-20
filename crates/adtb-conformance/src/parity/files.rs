@@ -1,17 +1,19 @@
-//! Parity of the conformance files: each `run` is one ad hoc call, each `query` one call of a
+//! The wire run of a conformance file: each `run` is one ad hoc call, each `query` one call of a
 //! read-only interactive transaction rolled back after it, and each `error` its statements but
 //! the last as one call and the last as another in a transaction rolled back after them, as the
-//! engine side of the runner makes them.
+//! engine side of the runner makes them in process.
 
 use std::path::Path;
 
+use adtb::testing::Knobs;
 use adtb::{CreateOptions, Database, Log, OpenOptions, TxnOptions};
 use adtb_sim::{Config, Outcome as SimOutcome, Sim, SimRuntime};
 
 use crate::engine::{deferrable, last_start, migrations};
-use crate::{FIX_ROUNDS, Kind, Script, panic_message};
+use crate::{Difference, FIX_ROUNDS, Kind, Script, panic_message};
 
-use super::side::{Ops, Side, Txns, WireSide};
+use super::note::recorded;
+use super::side::{Ops, WireSide};
 use super::{Outcome, Run, Tally, compared};
 
 const FILE: &str = "conformance.adt";
@@ -19,23 +21,41 @@ const FILE: &str = "conformance.adt";
 /// The name of the one transaction a directive holds open.
 const TXN: &str = "directive";
 
-/// Returns what the parity of conformance file `script`, its file scans reading relative paths
-/// against `dir`, finds.
-pub(crate) fn conformance(script: &Script, dir: &Path) -> Tally {
-    let process = run(script, dir, false);
+/// Returns each difference of conformance file `script` on the engine, its file scans reading
+/// relative paths against `dir`, and what comparing that run with a run through the client
+/// finds.
+pub(crate) fn checked(script: &Script, dir: &Path) -> (Vec<Difference>, Tally) {
+    let ((found, stopped), mut process) = recorded(|| crate::engine_ran(script, dir));
+    let differs = match &stopped {
+        Some(why) => vec![crate::differ(0, why.clone())],
+        None => found,
+    };
+    process.stopped = stopped;
+    let schemas = (script.directives().iter()).filter(|d| *d.kind() == Kind::Schema);
+    for _ in schemas {
+        process.skip("schema");
+    }
     if process.observed.is_empty() {
-        return Tally {
+        let alone = match &process.stopped {
+            Some(why) => format!("the run in process stops: {why}"),
+            None => "no step has a wire form".into(),
+        };
+        let tally = Tally {
             skipped: process.skipped,
+            alone: Some(alone),
             ..Tally::default()
         };
+        return (differs, tally);
     }
-    compared(&process, &run(script, dir, true))
+    (differs, compared(&process, &on_wire(script, dir)))
 }
 
-fn run(script: &Script, dir: &Path, wire: bool) -> Run {
+/// Returns what the wire run of conformance file `script`, its file scans reading relative paths
+/// against `dir`, observed.
+pub(crate) fn on_wire(script: &Script, dir: &Path) -> Run {
     let mut out = Run::default();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Sim::new(0, Config::default()).run(|rt| ran(&rt, script, dir, wire, &mut out))
+        Sim::new(0, Config::default()).run(|rt| ran(&rt, script, dir, &mut out))
     }));
     match ran {
         Ok(SimOutcome::Finished) => {}
@@ -45,7 +65,7 @@ fn run(script: &Script, dir: &Path, wire: bool) -> Run {
     out
 }
 
-fn ran(rt: &SimRuntime, script: &Script, dir: &Path, wire: bool, out: &mut Run) {
+fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
     let mut directives = script.directives();
     let mut log = Log::default();
     if let [first, rest @ ..] = directives
@@ -66,6 +86,7 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, wire: bool, out: &mut Run) 
         file_root: Some(dir.to_path_buf()),
         file_roots: vec![".".into()],
         export_roots: vec![".".into()],
+        testing: Knobs::default().with_peers_named(),
         ..OpenOptions::default()
     };
     let db = match Database::open_in(rt.clone(), FILE, &log, &options) {
@@ -75,58 +96,37 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, wire: bool, out: &mut Run) 
             return;
         }
     };
-    let mut side = if wire {
-        let mut w = WireSide::default();
-        if let Err(e) = w.leg.opened(rt, &db) {
-            out.stopped = Some(e);
-        }
-        Side::Wire(w)
-    } else {
-        Side::Process
-    };
-    {
-        let mut txns = Txns::new();
-        for d in directives {
-            let mut ops = Ops {
-                rt,
-                db: &db,
-                side: &mut side,
-                txns: &mut txns,
-                run: out,
-                line: d.line(),
-            };
-            match d.kind() {
-                Kind::Schema => ops.run.skip("schema"),
-                Kind::Run { .. } => {
-                    ops.text(d.body(), None, false);
-                }
-                Kind::Query { .. } if deferrable(d.body()) => {
-                    ops.text(d.body(), None, false);
-                }
-                Kind::Query { .. } => {
-                    let ro = TxnOptions {
-                        read_only: true,
-                        ..TxnOptions::default()
-                    };
-                    in_txn(&mut ops, &ro, &[d.body()]);
-                }
-                Kind::Error { .. } => {
-                    let body = d.body();
-                    let parts = match last_start(body) {
-                        Some(at) if !body[..at].trim().is_empty() => {
-                            vec![&body[..at], &body[at..]]
-                        }
-                        Some(at) => vec![&body[at..]],
-                        None => vec![body],
-                    };
-                    in_txn(&mut ops, &TxnOptions::default(), &parts);
-                }
+    let mut wire = WireSide::default();
+    if let Err(e) = wire.leg.opened(rt, &db) {
+        out.stopped = Some(e);
+    }
+    for d in directives {
+        let mut ops = Ops {
+            rt,
+            db: &db,
+            wire: &mut wire,
+            run: out,
+            line: d.line(),
+        };
+        match d.kind() {
+            Kind::Schema => ops.run.skip("schema"),
+            Kind::Run { .. } => {
+                ops.text(d.body(), None, false);
             }
+            Kind::Query { .. } if deferrable(d.body()) => {
+                ops.text(d.body(), None, false);
+            }
+            Kind::Query { .. } => {
+                let ro = TxnOptions {
+                    read_only: true,
+                    ..TxnOptions::default()
+                };
+                in_txn(&mut ops, &ro, &[d.body()]);
+            }
+            Kind::Error { .. } => in_txn(&mut ops, &TxnOptions::default(), &error_parts(d.body())),
         }
     }
-    if let Side::Wire(w) = &mut side {
-        w.leg.closing();
-    }
+    wire.leg.closing();
     if let Err(e) = db.close() {
         out.stopped = Some(format!(
             "the database does not close: {}",
@@ -137,7 +137,7 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, wire: bool, out: &mut Run) 
 
 /// Run each of `texts` as one call of a transaction begun with `opts`, up to the first that
 /// fails, then roll it back.
-fn in_txn(ops: &mut Ops<'_, '_>, opts: &TxnOptions, texts: &[&str]) {
+pub(crate) fn in_txn(ops: &mut Ops<'_>, opts: &TxnOptions, texts: &[&str]) {
     if ops.begin(TXN, opts, None).0 != Outcome::Opened {
         return;
     }
@@ -150,4 +150,14 @@ fn in_txn(ops: &mut Ops<'_, '_>, opts: &TxnOptions, texts: &[&str]) {
         }
     }
     ops.rollback(TXN);
+}
+
+/// Returns the statements of an `error` directive's `body` as the calls it makes: every
+/// statement but the last as one, then the last.
+pub(crate) fn error_parts(body: &str) -> Vec<&str> {
+    match last_start(body) {
+        Some(at) if !body[..at].trim().is_empty() => vec![&body[..at], &body[at..]],
+        Some(at) => vec![&body[at..]],
+        None => vec![body],
+    }
 }

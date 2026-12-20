@@ -10,12 +10,14 @@ use adtb::batch::{Batch, BatchBuilder, Schema, Type};
 use adtb::key::Scalar;
 use adtb::runtime::{ThreadId, Threads};
 use adtb::{
-    CallOptions, Called, Completion, Database, Determinism, DynRows, Error, Observation,
+    CallOptions, Called, Completion, Database, Determinism, DynRows, Error, InTxn, Observation,
     OpenOptions, Pins, Registered, RoleBinding, Task, TaskOptions, Value,
 };
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
+
+use crate::parity::{self, Completion as Done, Item, Outcome};
 
 use super::plan;
 use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected, sleep};
@@ -66,7 +68,12 @@ pub(super) fn called(
     };
     let key = (step.role.clone(), name.clone());
     let Some(ordinal) = *ordinal else {
-        return Ok(match bind() {
+        let bound = bind();
+        parity::note("Hello", || match &bound {
+            Ok(_) => Outcome::Bound,
+            Err(e) => parity::unbound(e),
+        });
+        return Ok(match bound {
             Ok(handle) => {
                 handles.insert(key, handle);
                 Answer::Bound
@@ -82,23 +89,35 @@ pub(super) fn called(
                 fresh = handle;
                 &fresh
             }
-            Err(e) => return Ok(Answer::Refused(refused(&e))),
+            Err(e) => {
+                parity::note("Call", || parity::unbound(&e));
+                return Ok(Answer::Refused(refused(&e)));
+            }
         },
     };
     let opts = asserting(db, step)?;
     let got = match (handle, named(txns, step)?) {
-        (Handle::Owner(reg), Some(t)) => t
-            .call(reg, ordinal, &args, &call_options(step))
-            .and_then(pending)
-            .map(|(committed, r)| (committed, vec![r])),
+        (Handle::Owner(reg), Some(t)) => {
+            let got = t.call(reg, ordinal, &args, &call_options(step));
+            parity::note("Call", || in_txn(reg, ordinal, &got));
+            got.and_then(pending)
+                .map(|(committed, r)| (committed, vec![r]))
+        }
         (Handle::Role(_), Some(_)) => unreachable!("a role calls in no transaction"),
-        (Handle::Owner(reg), None) => reg.call(ordinal, &args, &opts.call).and_then(|c| match c {
-            Called::Rows(rows) => typed(rows.value).map(|r| (false, vec![r])),
-            Called::Committed(c) => typed(c.value).map(|r| (true, vec![r])),
-        }),
+        (Handle::Owner(reg), None) => {
+            let got = reg.call(ordinal, &args, &opts.call);
+            parity::note("Call", || owned(reg, ordinal, &got));
+            got.and_then(|c| match c {
+                Called::Rows(rows) => typed(rows.value).map(|r| (false, vec![r])),
+                Called::Committed(c) => typed(c.value).map(|r| (true, vec![r])),
+            })
+        }
         (Handle::Role(binding), None) => match binding.submit(ordinal, args, opts) {
-            Err(e) => Err(e),
-            Ok(task) => match drain(rt, &task) {
+            Err(e) => {
+                parity::note("Call", || parity::failed(&e));
+                Err(e)
+            }
+            Ok(task) => match drain(rt, &task, ("Call", false)) {
                 Err(e) => return Ok(Answer::Failed(refused(&e))),
                 Ok((results, c)) => Ok((matches!(c, Completion::Committed { .. }), results)),
             },
@@ -111,6 +130,48 @@ pub(super) fn called(
         Ok((_, mut results)) => match (results.pop(), results.is_empty()) {
             (Some((_, form, ordered, rows)), true) => Ok(Answer::Rows(form, ordered, rows)),
             _ => Err(Differs::at(step, "the call has other than one result")),
+        },
+    }
+}
+
+/// Returns the outcome of a call of `ordinal` of `reg` in a transaction, which states no
+/// completion.
+fn in_txn(reg: &Registered<SimRuntime>, ordinal: u32, got: &Result<InTxn, Error>) -> Outcome {
+    let rows = match got {
+        Err(e) => return parity::failed(e),
+        Ok(InTxn::Rows(r)) => &r.value,
+        Ok(InTxn::Pending(r)) => r,
+    };
+    match parity::call_item(reg, ordinal, rows) {
+        Err(e) => parity::failed(&e),
+        Ok(item) => Outcome::Done {
+            items: vec![item],
+            completion: None,
+            attempts: None,
+        },
+    }
+}
+
+/// Returns the outcome of a call of `ordinal` of `reg` as a transaction of its own.
+fn owned(reg: &Registered<SimRuntime>, ordinal: u32, got: &Result<Called, Error>) -> Outcome {
+    let (rows, completion, attempts) = match got {
+        Err(e) => return parity::failed(e),
+        Ok(Called::Rows(r)) => {
+            let s = r.snapshot;
+            (&r.value, Done::Read((s.epoch, s.lsn)), None)
+        }
+        Ok(Called::Committed(c)) => {
+            let p = c.position;
+            let done = Done::Commit((p.epoch, p.lsn));
+            (&c.value, done, Some(u64::from(c.attempts)))
+        }
+    };
+    match parity::call_item(reg, ordinal, rows) {
+        Err(e) => parity::failed(&e),
+        Ok(item) => Outcome::Done {
+            items: vec![item],
+            completion: Some(completion),
+            attempts,
         },
     }
 }
@@ -193,17 +254,53 @@ pub(super) fn taken(
     }
 }
 
-/// Returns each result of `task` and how it completed, or its failure.
-fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completion), Error> {
+/// Returns each result of `task` and how it completed, or its failure, noting its outcome as
+/// that of operation `op`, with each result's ResultType when `text`.
+fn drain(
+    rt: &SimRuntime,
+    task: &Task<SimRuntime>,
+    (op, text): (&'static str, bool),
+) -> Result<(Results, Completion), Error> {
     task.supply(usize::MAX);
+    let noting = parity::noting();
+    let waker = waker(rt);
     let mut results: Results = Vec::new();
-    loop {
-        match taken(rt, task, &mut results, false) {
-            Stop::End => task.drained(),
-            Stop::Done(Completion::Failed(e)) => return Err(e),
-            Stop::Done(c) => return Ok((results, c)),
-            Stop::Batch => unreachable!("a drain stops at no batch"),
+    let mut items: Vec<Item> = Vec::new();
+    let mut unread = None;
+    let mut layout = None;
+    let done = loop {
+        match task.observe(&waker) {
+            Observation::Pending => rt.park(),
+            Observation::Layout(l) => {
+                results.push((l.ty().clone(), l.form().clone(), l.ordered(), Vec::new()));
+                if noting {
+                    items.push(parity::laid(&l, text));
+                }
+                layout = Some(l);
+            }
+            Observation::Batch(b) => {
+                let rows = b.rows().expect("a task submitted for rows has rows");
+                let result = results.last_mut().expect("a layout precedes each batch");
+                result.3.extend(rows.iter().cloned());
+                let (Some(l), Some(item)) = (layout.as_ref(), items.last_mut()) else {
+                    continue;
+                };
+                match l.rows(&b) {
+                    Ok(encoded) => item.rows.extend(encoded),
+                    Err(e) => unread = Some(e),
+                }
+            }
+            Observation::End => task.drained(),
+            Observation::Done(c) => break c,
         }
+    };
+    parity::note(op, || match &unread {
+        Some(e) => parity::failed(e),
+        None => parity::drained(items, &done),
+    });
+    match done {
+        Completion::Failed(e) => Err(e),
+        c => Ok((results, c)),
     }
 }
 
@@ -228,9 +325,12 @@ pub(super) fn sent(
         .role_authority()
         .session(role)
         .and_then(|s| s.submit_text(&step.body, &[], opts));
+    if let Err(e) = &submitted {
+        parity::note("CallText", || parity::failed(e));
+    }
     Ok(match submitted {
         Err(e) => Sent::Refused(e),
-        Ok(task) => match drain(rt, &task) {
+        Ok(task) => match drain(rt, &task, ("CallText", true)) {
             Err(e) => Sent::Failed(e),
             Ok((results, _)) => Sent::Done(results),
         },

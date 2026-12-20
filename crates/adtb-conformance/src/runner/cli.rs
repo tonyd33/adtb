@@ -160,12 +160,9 @@ pub fn main() -> ExitCode {
             let corpus = Corpus { format, root };
             let selection = runner::select(&corpus, &file);
             match (selection.cases.as_slice(), selection.problems.as_slice()) {
-                ([case], []) if parity => {
-                    println!("{}", runner::encode_tally(&runner::on_parity(case)));
-                    ExitCode::SUCCESS
-                }
                 ([case], []) => {
-                    println!("{}", runner::encode(&runner::on_engine(case)));
+                    let (found, tally) = runner::checked(case, parity);
+                    println!("{}", runner::encode(&found, tally.as_ref()));
                     ExitCode::SUCCESS
                 }
                 (cases, problems) => {

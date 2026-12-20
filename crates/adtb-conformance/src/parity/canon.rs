@@ -1,20 +1,26 @@
 //! The outcomes of a run in a form the other run shares: each key `uuidv7` generates and each
-//! instant by its rank among those the run's outcomes hold, and each transaction id an error
-//! names by the order it first appears in. The two runs read the clock at other times and draw
-//! other ids, so these compare by order and not by value.
+//! instant by its rank among those the run's outcomes hold, each transaction id an error names by
+//! the order it first appears in, and each position an error names by its rank among the commit
+//! positions the run's operations reported. The two runs read the clock at other times and draw
+//! other ids, and the server's audit rows of the wire run's calls commit where the in-process
+//! run does not, so these compare by order and not by value.
 
 use std::collections::BTreeSet;
 
 use adtb_wire::wire::{self, Limits, Reader, ResultType, Value};
 
-use super::{Item, Observed, Outcome, hex};
+use super::{Item, Observed, Outcome, Pos, hex};
 
 /// The constructor ids of `RejectReason`'s `Violated` and `RetryReason`'s `Serialization`.
 const VIOLATED: u64 = 66;
 const SERIALIZATION: u64 = 59;
 
-/// Returns `observed` with each row and each error value in canonical form.
-pub(super) fn canonical(observed: &[Observed]) -> Vec<Observed> {
+/// The constructor ids of the `RejectReason`s that name positions, with how many each names.
+const POSITIONED: [(u64, usize); 4] = [(93, 1), (94, 1), (95, 1), (475, 2)];
+
+/// Returns `observed` with each row and each error value in canonical form, each position an
+/// error names by `rank`.
+pub(super) fn canonical(observed: &[Observed], rank: &dyn Fn(Pos) -> u64) -> Vec<Observed> {
     let mut seen = Seen::default();
     let read: Vec<Read> = observed.iter().map(|o| read(&o.outcome)).collect();
     for r in &read {
@@ -32,7 +38,7 @@ pub(super) fn canonical(observed: &[Observed]) -> Vec<Observed> {
         .map(|(o, r)| Observed {
             line: o.line,
             op: o.op,
-            outcome: r.canon(&o.outcome, &mut ranks),
+            outcome: r.canon(&o.outcome, &mut ranks, rank),
         })
         .collect()
 }
@@ -52,6 +58,7 @@ struct Refusal {
     /// `Violated`'s constraint, or `Serialization`'s transaction id.
     head: Option<String>,
     txn: Option<i64>,
+    positions: Vec<Pos>,
     rows: Vec<Value>,
     rest: Vec<u8>,
 }
@@ -62,6 +69,29 @@ fn read(o: &Outcome) -> Read {
         Outcome::Failed { value, .. } => Read::Error(refusal(value)),
         _ => Read::Other,
     }
+}
+
+/// The `RejectReason`s a Hello's bind is refused with, by constructor id and the name of the
+/// refusal before Ready.
+const BIND: [(u64, &str); 7] = [
+    (72, "Denied"),
+    (86, "UnknownBundle"),
+    (87, "VersionMismatch"),
+    (88, "Retired"),
+    (89, "BundleExpired"),
+    (91, "BundleSuperseded"),
+    (342, "CatalogMismatch"),
+];
+
+/// Returns whether `p`, an outcome in process, and `w`, one over the wire, are one refusal of a
+/// call's bundle: the call refused in process, and the Hello binding the fresh connection the
+/// call goes over refused with the same reason, which carries no field.
+pub(super) fn refused_at_bind(p: &Outcome, w: &Outcome) -> bool {
+    let (Outcome::Failed { value, .. }, Outcome::Unbound(name)) = (p, w) else {
+        return false;
+    };
+    refusal(value)
+        .is_some_and(|r| r.class == 50 && BIND.iter().any(|(id, n)| *id == r.reason && n == name))
 }
 
 fn limits(bytes: &[u8]) -> Limits {
@@ -96,7 +126,7 @@ fn refusal(value: &[u8]) -> Option<Refusal> {
     let mut r = Reader::new(value, limits(value));
     let class = r.uvarint().ok()?;
     let reason = r.uvarint().ok()?;
-    let (mut head, mut txn, mut rows) = (None, None, Vec::new());
+    let (mut head, mut txn, mut rows, mut positions) = (None, None, Vec::new(), Vec::new());
     if reason == VIOLATED {
         head = Some(r.text().ok()?.to_owned());
         let report = r.bytes().ok()?;
@@ -109,12 +139,17 @@ fn refusal(value: &[u8]) -> Option<Refusal> {
         rr.finish().ok()?;
     } else if class == 49 && reason == SERIALIZATION {
         txn = Some(r.i64().ok()?);
+    } else if let Some((_, n)) = POSITIONED.iter().find(|(id, _)| *id == reason) {
+        for _ in 0..*n {
+            positions.push((r.u64().ok()?, r.u64().ok()?));
+        }
     }
     Some(Refusal {
         class,
         reason,
         head,
         txn,
+        positions,
         rows,
         rest: r.remaining().to_vec(),
     })
@@ -129,7 +164,7 @@ impl Read {
         }
     }
 
-    fn canon(&self, o: &Outcome, ranks: &mut Ranks) -> Outcome {
+    fn canon(&self, o: &Outcome, ranks: &mut Ranks, rank: &dyn Fn(Pos) -> u64) -> Outcome {
         match (self, o) {
             (
                 Read::Rows(read),
@@ -158,8 +193,9 @@ impl Read {
                 let mut rows: Vec<String> = e.rows.iter().map(|v| ranks.canon(v)).collect();
                 rows.sort();
                 let txn = e.txn.map(|t| ranks.txn(t));
+                let at: Vec<u64> = e.positions.iter().map(|p| rank(*p)).collect();
                 let value = format!(
-                    "{} {} {:?} txn {txn:?} [{}] {}",
+                    "{} {} {:?} txn {txn:?} at {at:?} [{}] {}",
                     e.class,
                     e.reason,
                     e.head,

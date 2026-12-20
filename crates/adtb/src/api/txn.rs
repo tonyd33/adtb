@@ -73,6 +73,21 @@ pub struct TextResults {
     pub snapshot: Option<Position>,
 }
 
+impl<R: Runtime> AdHocTransaction<'_, R> {
+    /// Returns each row left of `rows`, a result of this transaction's text, in the wire encoding
+    /// at its schema with the temp relations its texts declared, as a Rows message holds it.
+    ///
+    /// Fail with an internal error naming why when the rows' type has no wire encoding or a row
+    /// is no value of it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn wire_rows(&self, rows: &DynRows) -> Result<Vec<Vec<u8>>, Error> {
+        match &self.temps {
+            Some(c) => rows.wire_rows(c.schema()),
+            None => rows.wire_rows(self.engine.call()?.compiled.schema()),
+        }
+    }
+}
+
 impl TextResults {
     /// Returns the results of text that ran as `done`, a commit when it `wrote`, else a read.
     pub(super) fn of(done: Committed<Vec<DynRows>>, wrote: bool) -> TextResults {

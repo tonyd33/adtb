@@ -600,14 +600,26 @@ pub fn on_reference(script: &Script, dir: &Path) -> Vec<Difference> {
 /// Run `script` as [`run_engine_in`] does, on the simulator with seed 0. Returns a panic of the
 /// engine or a crash of the simulated process as a difference.
 pub fn on_engine(script: &Script, dir: &Path) -> Vec<Difference> {
+    match engine_ran(script, dir) {
+        (found, None) => found,
+        (_, Some(stopped)) => failed(stopped),
+    }
+}
+
+/// Returns each difference [`on_engine`] finds, and why the run stopped short when the engine
+/// panicked or the process crashed.
+pub(crate) fn engine_ran(script: &Script, dir: &Path) -> (Vec<Difference>, Option<String>) {
     let mut found = Vec::new();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         adtb_sim::Sim::new(0, adtb_sim::Config::default())
             .run(|rt| found = run_engine_in(rt, script, dir))
     }));
     match ran {
-        Ok(adtb_sim::Outcome::Finished) => found,
-        Ok(adtb_sim::Outcome::Crashed) => failed("the simulated process crashes".into()),
-        Err(p) => failed(format!("the engine panics: {}", panic_message(&*p))),
+        Ok(adtb_sim::Outcome::Finished) => (found, None),
+        Ok(adtb_sim::Outcome::Crashed) => (found, Some("the simulated process crashes".into())),
+        Err(p) => {
+            let stopped = format!("the engine panics: {}", panic_message(&*p));
+            (found, Some(stopped))
+        }
     }
 }

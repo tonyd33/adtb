@@ -29,7 +29,7 @@ use crate::{Difference, Directive, Found, Got, Kind, Rewrite, panic_message};
 use super::Knob;
 use super::clock;
 use super::fault;
-use super::parity::{Around, Parity};
+use super::parity::{Around, Parity, unformed};
 use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
@@ -782,7 +782,6 @@ impl Script {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn step<'a>(
         &mut self,
         rt: &SimRuntime,
@@ -797,10 +796,26 @@ impl Script {
                 all: &self.steps,
                 positions: &mut self.positions,
             };
-            if let Some(made) = p.step(rt, db, (txns, &mut self.handles), step, around) {
+            if let Some(made) = p.step(rt, db, step, around) {
                 return made;
             }
         }
+        let formed = unformed(step, &self.steps).is_none();
+        parity::at(formed.then_some(step.line));
+        let made = self.made(rt, db, txns, step);
+        parity::at(None);
+        made
+    }
+
+    /// Make `step` in process, comparing its outcome with what it states.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    fn made<'a>(
+        &mut self,
+        rt: &SimRuntime,
+        db: &'a Database<SimRuntime>,
+        txns: &mut Txns<'a>,
+        step: &Step,
+    ) -> Result<(), Differs> {
         let conformance = |kind| Directive::new(step.line, kind, step.body.clone());
         match &step.head {
             Head::Seed(_)
@@ -985,31 +1000,49 @@ impl Script {
 /// A script that states a token runs twice: the first run learns the instants it prints from
 /// what differs, each token standing for an instant no run prints.
 pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
+    checked_file(root, path, false).0
+}
+
+/// Run the script at `path` under the corpus `root` as [`run_file`] does. Returns each directive
+/// that differs, and when `parity`, what comparing that run with a run sending each step with a
+/// wire form through the client finds.
+pub fn checked_file(root: &Path, path: &Path, parity: bool) -> (Vec<Found>, Option<Tally>) {
     let steps = match read::script(root, path) {
         Ok(s) => s,
-        Err(e) => return vec![Found::at(None, e)],
+        Err(e) => {
+            let tally = Tally {
+                differences: vec![(0, e.clone())],
+                ..Tally::default()
+            };
+            return (vec![Found::at(None, e)], parity.then_some(tally));
+        }
     };
     let tokened = steps.iter().any(|s| {
         let mut head = s.head.clone();
         let value = compared(&mut head).map(|v| v.clone());
         s.rows.iter().chain(&value).any(|t| clock::tokened(t))
     });
-    if !tokened {
-        return run_steps(root, path, steps, clock::Clock::Untokened, None).0;
-    }
-    let learnt = run_steps(root, path, steps.clone(), clock::Clock::Learning, None).0;
-    let instants = clock::ranked(&learnt.iter().map(Found::shown).collect::<Vec<_>>());
-    let out = run_steps(
-        root,
-        path,
-        steps,
-        clock::Clock::Ranked(instants.clone()),
-        None,
-    )
-    .0;
+    let instants = tokened.then(|| {
+        let learnt = run_steps(root, path, steps.clone(), clock::Clock::Learning, None).found;
+        clock::ranked(&learnt.iter().map(Found::shown).collect::<Vec<_>>())
+    });
+    let clock = match &instants {
+        Some(i) => clock::Clock::Ranked(i.clone()),
+        None => clock::Clock::Untokened,
+    };
+    let ran = || run_steps(root, path, steps.clone(), clock, None);
+    let (ran, noted) = if parity {
+        parity::recorded(ran)
+    } else {
+        (ran(), Run::default())
+    };
+    let tally = parity.then(|| wire_parity(root, path, &steps, noted, ran.stopped));
+    let Some(instants) = instants else {
+        return (ran.found, tally);
+    };
     let tokens = |t: &String| clock::shown(t, &instants);
     let all = |ts: &Vec<String>| ts.iter().map(tokens).collect::<Vec<_>>();
-    out.into_iter()
+    let found = (ran.found.into_iter())
         .map(|f| Found {
             line: f.line,
             head: tokens(&f.head),
@@ -1023,8 +1056,91 @@ pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
                 Rewrite::Rows(rows) => Rewrite::Rows(all(&rows)),
             }),
         })
-        .collect()
+        .collect();
+    (found, tally)
 }
+
+/// Returns what comparing `process`, the operations the in-process run of `steps` noted, ending
+/// early as `stopped` says, with a run of them through the client finds.
+fn wire_parity(
+    root: &Path,
+    path: &Path,
+    steps: &[Step],
+    mut process: Run,
+    stopped: Option<String>,
+) -> Tally {
+    process.stopped = stopped;
+    for kind in steps.iter().filter_map(|s| unformed(s, steps)) {
+        process.skip(&kind);
+    }
+    let formed = steps
+        .iter()
+        .filter(|s| unformed(s, steps).is_none())
+        .count();
+    if process.observed.is_empty() {
+        let alone = match (&process.stopped, formed) {
+            (Some(why), _) => format!("the run in process stops: {why}"),
+            (None, 0) => "no step has a wire form".into(),
+            (None, n) => {
+                let m = format!("{n} steps have a wire form, and the run in process notes none");
+                return Tally {
+                    differences: vec![(0, m)],
+                    ..Tally::default()
+                };
+            }
+        };
+        return Tally {
+            skipped: process.skipped,
+            alone: Some(alone),
+            ..Tally::default()
+        };
+    }
+    let cut = steps
+        .iter()
+        .position(|s| unformed(s, steps).is_some_and(|k| PHYSICAL.contains(&k.as_str())));
+    let mut cut_at = None;
+    if let Some(i) = cut {
+        let line = steps[i].line;
+        let before = process.observed.len();
+        process.observed.retain(|o| o.line < line);
+        if process.observed.len() < before {
+            cut_at = unformed(&steps[i], steps).map(|k| format!("after a {k} step"));
+        }
+    }
+    let last = steps.iter().rposition(|s| unformed(s, steps).is_none());
+    let ran = &steps[..cut.unwrap_or(steps.len()).min(last.map_or(0, |l| l + 1))];
+    let wire = run_steps(
+        root,
+        path,
+        ran.to_vec(),
+        clock::Clock::Untokened,
+        Some(Parity::default()),
+    );
+    let mut over = wire.parity.unwrap_or_default();
+    if let Some(why) = wire.stopped {
+        over.stopped.get_or_insert(why);
+    }
+    let mut t = parity::compared(&process, &over);
+    if t.cut.is_none() {
+        t.cut = cut_at;
+    }
+    t
+}
+
+/// The kinds of step that act on what lies elsewhere in the run over the wire: the database's
+/// pages, its I/O and its processes, as its server writes audit rows the run in process does not,
+/// and a session or call named by its key, as the run's own connections are sessions too. Past
+/// the first, the runs are not compared.
+const PHYSICAL: [&str; 8] = [
+    "Mark",
+    "Plant",
+    "Raw",
+    "Fault",
+    "Edit",
+    "Crash",
+    "Fail",
+    "stop by key",
+];
 
 /// Returns the value `head` compares an outcome with, besides the rows, if it states one.
 fn compared(head: &mut Head) -> Option<&mut String> {
@@ -1091,53 +1207,26 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
     };
 }
 
-/// Returns what the parity of the script at `path` under the corpus `root` finds.
-pub fn parity_file(root: &Path, path: &Path) -> Tally {
-    let steps = match read::script(root, path) {
-        Ok(s) => s,
-        Err(e) => {
-            return Tally {
-                differences: vec![(0, e)],
-                ..Tally::default()
-            };
-        }
-    };
-    let run = |wire| {
-        let (found, run) = run_steps(
-            root,
-            path,
-            steps.clone(),
-            clock::Clock::Untokened,
-            Some(Parity::new(wire)),
-        );
-        let mut run = run.expect("a parity run returns its run");
-        if let Some(f) = found
-            .iter()
-            .find(|f| f.head.contains("the engine panics") || f.head.contains("crashes"))
-        {
-            run.stopped.get_or_insert_with(|| f.head.clone());
-        }
-        run
-    };
-    let process = run(false);
-    if process.observed.is_empty() {
-        return Tally {
-            skipped: process.skipped,
-            ..Tally::default()
-        };
-    }
-    parity::compared(&process, &run(true))
+/// How a run of a script ended.
+struct Ran {
+    /// Each directive that differs.
+    found: Vec<Found>,
+    /// What the wire run observed, for a wire run.
+    parity: Option<Run>,
+    /// Why the run stopped before its last step, when the engine panicked or the process crashed
+    /// unplanned.
+    stopped: Option<String>,
 }
 
-/// Run `steps`, the script at `path`, its tokens standing for what `clock` says, as the parity
-/// run `parity` when one. Returns each directive that differs, and the parity run.
+/// Run `steps`, the script at `path`, its tokens standing for what `clock` says, as the wire
+/// run `parity` when one.
 fn run_steps(
     root: &Path,
     path: &Path,
     mut steps: Vec<Step>,
     clock: clock::Clock,
     parity: Option<Parity>,
-) -> (Vec<Found>, Option<Run>) {
+) -> Ran {
     let dir = root.join(path);
     let dir = dir.parent().unwrap_or(root);
     for step in &mut steps {
@@ -1153,10 +1242,13 @@ fn run_steps(
         steps,
         next: start,
         log: Vec::new(),
-        options: OpenOptions {
-            testing: Knobs::without_background_vacuum(),
-            ..unconfined(options(WORKERS), parity.is_some())
-        },
+        options: wired(
+            OpenOptions {
+                testing: Knobs::without_background_vacuum(),
+                ..options(WORKERS)
+            },
+            parity.is_some(),
+        ),
         bundles: Vec::new(),
         handles: Handles::default(),
         tasks: task::Tasks::default(),
@@ -1198,30 +1290,33 @@ fn run_steps(
     let mut out: Vec<Found> = script.out.iter().map(Differs::found).collect();
     let unopened = |s| Differs::at(s, "no open registers the bundle").found();
     out.extend(script.bundles.iter().map(unopened));
-    match ran {
-        Ok(None) => {}
-        Ok(Some(crash)) => out.push(Found::at(None, crash)),
-        Err(p) => out.push(Found::at(
-            None,
-            format!(
-                "{}: the engine panics: {}",
-                shown(root, path),
-                panic_message(&*p)
-            ),
+    let stopped = match ran {
+        Ok(stopped) => stopped,
+        Err(p) => Some(format!(
+            "{}: the engine panics: {}",
+            shown(root, path),
+            panic_message(&*p)
         )),
+    };
+    out.extend(stopped.iter().map(|s| Found::at(None, s.clone())));
+    Ran {
+        found: out,
+        parity: script.parity.map(|p| p.run),
+        stopped,
     }
-    (out, script.parity.map(|p| p.run))
 }
 
-/// Returns `options` with every path under the file root in the file and export roots when
-/// `parity`, so a session over the wire reads and writes what the in-process API does.
-fn unconfined(options: OpenOptions, parity: bool) -> OpenOptions {
-    if !parity {
+/// Returns `options` as the wire run opens with them when `wire`: every path under the file root
+/// in the file and export roots, so a session over the wire reads and writes what the in-process
+/// API does, and each peer mapped to the role its OS user names, with no peer mapping written.
+fn wired(options: OpenOptions, wire: bool) -> OpenOptions {
+    if !wire {
         return options;
     }
     OpenOptions {
         file_roots: vec![".".into()],
         export_roots: vec![".".into()],
+        testing: options.testing.with_peers_named(),
         ..options
     }
 }

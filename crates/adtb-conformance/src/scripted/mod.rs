@@ -561,4 +561,4 @@ pub(crate) fn blocks(text: &str) -> Result<Vec<Block>, Unread> {
 }
 
 pub use read::directive_words;
-pub use session::{parity_file, run_file};
+pub use session::{checked_file, run_file};

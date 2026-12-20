@@ -1390,7 +1390,9 @@ conformance file and engine script whose steps have a wire form once
 in process and once through the Rust client (`adtb-client`) to a
 server over the simulated network, and fails on any difference in
 rows, refusal value, completion position or attempts, except in the
-cases it lists as known to differ.
+cases it lists as known to differ, each as a defect or as a difference
+a ruling states, and only while a listed case's first difference is
+the one listed.
 
 The in-process API has operations with no message: opening a file,
 host functions and the metrics callback

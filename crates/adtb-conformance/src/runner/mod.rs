@@ -29,7 +29,7 @@ use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 pub use adtb_script::shown;
 
 pub use child::{decode, encode};
-pub use parity::{encode as encode_tally, on_parity};
+pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
 
 /// The directory of conformance files, relative to the workspace root.
 pub const CONFORMANCE: &str = "conformance";
@@ -110,12 +110,13 @@ pub struct Options {
     /// The program that runs one case on the engine in a process of its own, as `PROGRAM
     /// engine-case [--script] ROOT FILE`; `None` runs it in this process.
     isolate: Option<PathBuf>,
-    /// Run each case in process and through the client, and compare; and with `floor`, fail
+    /// Run each case on the engine and through the client, and compare; and with `floor`, fail
     /// when a message of the parity table no case sent.
     parity: Option<Floor>,
 }
 
-/// Whether a parity run fails when a message of the parity table no case sent.
+/// Whether a parity run fails when a message of the parity table no case sent: asserted for a
+/// run of every case and for the cases that send each between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Floor {
     Asserted,
@@ -138,8 +139,8 @@ impl Options {
         }
     }
 
-    /// Returns the options that run each case in process and through the client and compare
-    /// them, failing as `floor` says when a message of the parity table no case sent.
+    /// Returns the options that run each case on the engine, compare that run with one through
+    /// the client, and fail as `floor` says.
     pub fn parity(self, floor: Floor) -> Options {
         Options {
             parity: Some(floor),
@@ -293,6 +294,8 @@ pub struct Report {
     problems: Vec<Found>,
     /// Whether `fail_fast` stopped the run before its last case.
     stopped: bool,
+    /// What the parity of the cases counted, for a parity run.
+    parity: Option<ParityCounts>,
 }
 
 impl Report {
@@ -320,6 +323,11 @@ impl Report {
     pub fn ok(&self) -> bool {
         self.failed() == 0
     }
+
+    /// Returns what the parity of the cases counted, for a parity run.
+    pub fn parity(&self) -> Option<&ParityCounts> {
+        self.parity.as_ref()
+    }
 }
 
 /// Run every case of `selection` under `options`, writing a line for each case that fails or is
@@ -334,7 +342,7 @@ pub fn run(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let ended: Mutex<Vec<Option<Verdict>>> = Mutex::new(vec![None; cases.len()]);
-    let tallies: Mutex<Vec<Tally>> = Mutex::new(Vec::new());
+    let counts: Mutex<ParityCounts> = Mutex::new(ParityCounts::default());
     let jobs = if options.fail_fast {
         1
     } else {
@@ -352,14 +360,10 @@ pub fn run(
                         let Some(case) = cases.get(i) else {
                             return Ok(());
                         };
-                        let verdict = match options.parity {
-                            Some(_) => {
-                                let (v, t) = parity_verdict(case, options);
-                                tallies.lock().expect("the tallies lock").push(t);
-                                v
-                            }
-                            None => verdict(case, options),
-                        };
+                        let (verdict, tally) = verdict(case, options);
+                        if let Some((t, listing)) = tally {
+                            counts.lock().expect("the counts lock").add(&t, listing);
+                        }
                         if options.fail_fast && matches!(verdict, Verdict::Failed(_)) {
                             stop.store(true, Ordering::Relaxed);
                         }
@@ -389,72 +393,49 @@ pub fn run(
             .collect(),
         problems,
         stopped,
+        parity: None,
     };
     let out = out.into_inner().expect("the output locks");
     if let Some(floor) = options.parity {
-        let tallies = tallies.into_inner().expect("the tallies lock");
-        let mut all = Tally::default();
-        for t in &tallies {
-            all.add(t);
-        }
-        let both = tallies.iter().filter(|t| t.both).count();
-        let (counts, missing) =
-            parity::summary(&all, both, tallies.len(), floor == Floor::Asserted);
-        out.write_all(counts.as_bytes())?;
-        for m in missing {
-            report.problems.push(Found::at(
-                None,
-                format!("parity: no case sends {}", m.name()),
-            ));
-        }
+        let counts = counts.into_inner().expect("the counts lock");
+        let (shown, problems) = parity::summary(&counts, floor == Floor::Asserted);
+        out.write_all(shown.as_bytes())?;
+        (report.problems).extend(problems.into_iter().map(|p| Found::at(None, p)));
+        report.parity = Some(counts);
     }
     out.write_all(diff::summary(&report, options.color).as_bytes())?;
     Ok(report)
 }
 
+/// What a case's parity found, and the listing it passes by when one.
+type Paritied = Option<(Tally, Option<parity::Listed>)>;
+
 /// Run `case` and return its verdict, writing the rows of its differences when `options` asks
-/// for an update.
-fn verdict(case: &Case, options: &Options) -> Verdict {
+/// for an update, with its parity for a parity run.
+fn verdict(case: &Case, options: &Options) -> (Verdict, Paritied) {
     if !options.includes(case) {
-        return Verdict::Skipped;
+        return (Verdict::Skipped, None);
     }
-    let found = differences(case, options);
+    let (mut found, tally) = differences(case, options);
+    let tally = tally.map(|t| {
+        let (differ, listing) = parity::found(case, &t);
+        found.extend(differ.into_iter().map(|f| (f, false)));
+        (t, listing)
+    });
     if found.is_empty() {
-        return Verdict::Passed;
+        return (Verdict::Passed, tally);
     }
     if let Some(update) = options.update
         && let Some(edits) = writes(&found, update)
     {
-        return match update::write(case, &edits) {
+        let v = match update::write(case, &edits) {
             Ok(()) => Verdict::Updated,
             Err(e) => Verdict::Failed(vec![Found::at(None, e)]),
         };
+        return (v, tally);
     }
-    Verdict::Failed(found.into_iter().map(|(f, _)| f).collect())
-}
-
-/// Returns whether `parity-differs.txt` lists `case` as hanging over the wire, which the parity
-/// run skips.
-pub fn parity_hangs(case: &Case) -> bool {
-    parity::listed(&shown(&case.root, &case.path)).is_some_and(|c| c.starts_with("hangs:"))
-}
-
-/// Run the parity of `case` and return its verdict and tally.
-fn parity_verdict(case: &Case, options: &Options) -> (Verdict, Tally) {
-    if !options.includes(case) || parity_hangs(case) {
-        return (Verdict::Skipped, Tally::default());
-    }
-    let tally = match &options.isolate {
-        Some(program) => parity::in_child(program, case),
-        None => on_parity(case),
-    };
-    let found = parity::found(case, &tally);
-    let verdict = if found.is_empty() {
-        Verdict::Passed
-    } else {
-        Verdict::Failed(found)
-    };
-    (verdict, tally)
+    let v = Verdict::Failed(found.into_iter().map(|(f, _)| f).collect());
+    (v, tally)
 }
 
 /// What an update writes in a directive, by the line it starts on.
@@ -503,22 +484,28 @@ fn writes(found: &[(Found, bool)], update: Update) -> Option<Vec<Edit>> {
 }
 
 /// Returns each difference of `case`, with whether an update writes its rows.
-fn differences(case: &Case, options: &Options) -> Vec<(Found, bool)> {
+fn differences(case: &Case, options: &Options) -> (Vec<(Found, bool)>, Option<Tally>) {
+    let parity = options.parity.is_some();
     let engine = || match &options.isolate {
-        Some(program) => child::on_engine(program, case),
-        None => on_engine(case),
+        Some(program) => child::on_engine(program, case, parity),
+        None => checked(case, parity),
     };
     match case.format {
-        Format::Scripts => engine().into_iter().map(|f| (f, true)).collect(),
+        Format::Scripts => {
+            let (found, tally) = engine();
+            (found.into_iter().map(|f| (f, true)).collect(), tally)
+        }
         Format::Conformance => {
             let mut out = Vec::new();
             if options.sides.reference() {
                 out.extend(on_reference(case).into_iter().map(|f| (f, true)));
             }
-            if options.sides.engine() {
-                out.extend(engine().into_iter().map(|f| (f, false)));
+            if !options.sides.engine() {
+                return (out, None);
             }
-            out
+            let (found, tally) = engine();
+            out.extend(found.into_iter().map(|f| (f, false)));
+            (out, tally)
         }
     }
 }
@@ -530,17 +517,39 @@ pub fn on_reference(case: &Case) -> Vec<Found> {
 
 /// Returns each difference of `case` on the engine over the simulator, in this process.
 pub fn on_engine(case: &Case) -> Vec<Found> {
+    checked(case, false).0
+}
+
+/// Returns each difference of `case` on the engine over the simulator, in this process, and
+/// when `parity`, what comparing that run with a run through the client finds.
+pub fn checked(case: &Case, parity: bool) -> (Vec<Found>, Option<Tally>) {
     match case.format {
-        Format::Conformance => conformance(case, "engine", crate::on_engine),
         #[cfg(feature = "scripts")]
-        Format::Scripts => crate::scripted::run_file(&case.root, &case.path),
-        #[cfg(not(feature = "scripts"))]
-        Format::Scripts => {
-            let at = shown(&case.root, &case.path);
-            let message = format!("{at}: the runner is built without the `scripts` feature");
-            vec![Found::at(None, message)]
+        Format::Conformance if parity => {
+            let mut tally = None;
+            let found = conformance(case, "engine", |script, dir| {
+                let (found, t) = crate::parity::checked(script, dir);
+                tally = Some(t);
+                found
+            });
+            (found, tally)
         }
+        #[cfg(not(feature = "scripts"))]
+        Format::Conformance if parity => unbuilt(case),
+        Format::Conformance => (conformance(case, "engine", crate::on_engine), None),
+        #[cfg(feature = "scripts")]
+        Format::Scripts => crate::scripted::checked_file(&case.root, &case.path, parity),
+        #[cfg(not(feature = "scripts"))]
+        Format::Scripts => unbuilt(case),
     }
+}
+
+/// Returns the difference of `case` that a runner built without the `scripts` feature cannot run.
+#[cfg(not(feature = "scripts"))]
+fn unbuilt(case: &Case) -> (Vec<Found>, Option<Tally>) {
+    let at = shown(&case.root, &case.path);
+    let message = format!("{at}: the runner is built without the `scripts` feature");
+    (vec![Found::at(None, message)], None)
 }
 
 /// Returns each difference `run` finds in the conformance file `case`, its head naming `side`.

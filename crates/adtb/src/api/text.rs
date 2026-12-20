@@ -42,6 +42,7 @@ pub struct DynRows {
 
 impl DynRows {
     /// Returns the rows left to read.
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn left(&self) -> &[Val] {
         self.rows.as_slice()
     }
@@ -92,13 +93,7 @@ impl Iterator for DynRows {
     fn next(&mut self) -> Option<Self::Item> {
         self.rows.next().map(Ok)
     }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.rows.size_hint()
-    }
 }
-
-impl ExactSizeIterator for DynRows {}
 
 /// The normal forms of a text's items, the kind of root they and its commands were normalised
 /// as, and the requirements of what each item and each term of a command of ad hoc text reads by

@@ -8,22 +8,64 @@
 //! refusal, as the wire encoding of its value of the prelude sum `Error`, or a handshake's
 //! refusal by its reason; with the completion and the attempts where the in-process API states
 //! them. A completion is a read at a snapshot or a commit, at the rank of its position among the
-//! commit positions the run's operations reported: each run commits rows the other does not, the
-//! audit rows of the server's calls, so positions compare by order and not by value.
+//! commit positions the run's operations reported, and so is a position a refusal names: the
+//! wire run's server commits the audit rows of its logins and calls, which the run in process
+//! does not, so these positions compare by order and not by value. Rows are compared by value.
 //!
-//! A step with no wire form runs in process in both runs and is counted by its kind.
+//! The in-process run is the case's own run on the engine, which notes the outcome of each
+//! operation of a step with a wire form as it makes it; the wire run makes the case again with
+//! those steps sent through the client, up to the last such step. A step with no wire form runs
+//! in process in both runs and is counted by its kind. A step that acts on what lies elsewhere in
+//! the wire run, its pages, I/O or processes, or a session or call named by its key, ends the
+//! comparison: the operations after it are not compared, and the case is counted by its kind.
+//!
+//! A call refused at its bundle in process agrees with the Hello of the fresh connection it goes
+//! over refused for the same reason, which carries no field.
 
+#[cfg(feature = "scripts")]
 mod canon;
+#[cfg(feature = "scripts")]
 mod files;
+#[cfg(feature = "scripts")]
+mod note;
+#[cfg(feature = "scripts")]
 pub(crate) mod side;
+#[cfg(feature = "scripts")]
 mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use files::conformance;
-pub(crate) use wire::{Conn, WireLeg};
 #[cfg(feature = "scripts")]
-pub(crate) use wire::{call_item, client, failed, replied};
+pub(crate) use files::{checked, error_parts, in_txn};
+#[cfg(feature = "scripts")]
+pub(crate) use note::{
+    at, note, noted_begin, noted_commit, noted_end, noted_in, noted_text, noting, recorded,
+};
+#[cfg(not(feature = "scripts"))]
+pub(crate) use unnoted::{at, noted_begin, noted_end, noted_in, noted_text};
+#[cfg(feature = "scripts")]
+pub(crate) use wire::{Conn, WireLeg, call_item, client, drained, failed, laid, replied, unbound};
+
+/// The notes of an engine built without the `scripts` feature, which makes no parity run.
+#[cfg(not(feature = "scripts"))]
+mod unnoted {
+    use adtb::runtime::Runtime;
+    use adtb::{AdHocTransaction, Database, DynRows, Error, TextResults};
+
+    pub(crate) fn at(_: Option<usize>) {}
+
+    pub(crate) fn noted_text<R: Runtime>(_: &Database<R>, _: &Result<TextResults, Error>) {}
+
+    pub(crate) fn noted_in<R: Runtime>(
+        _: &AdHocTransaction<'_, R>,
+        _: &Result<Vec<DynRows>, Error>,
+    ) {
+    }
+
+    pub(crate) fn noted_begin<R: Runtime>(_: &Result<AdHocTransaction<'_, R>, Error>) {}
+
+    pub(crate) fn noted_end(_: &'static str, _: &Result<(), Error>) {}
+}
 
 /// A message of the parity table of the server protocol, of the milestone 10 set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,9 +112,11 @@ impl Message {
     }
 }
 
+#[cfg(feature = "scripts")]
 /// A position on the database's history.
 pub(crate) type Pos = (u64, u64);
 
+#[cfg(feature = "scripts")]
 /// How an operation completed, where the in-process API states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Completion {
@@ -81,6 +125,7 @@ pub(crate) enum Completion {
     Neither,
 }
 
+#[cfg(feature = "scripts")]
 /// One result: the body of its ResultType, none for a registered call's, and its elements in the
 /// wire encoding, in the order they came.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +140,7 @@ pub(crate) struct Item {
     pub(crate) unread: Option<String>,
 }
 
+#[cfg(feature = "scripts")]
 /// What one operation returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -106,7 +152,6 @@ pub(crate) enum Outcome {
     },
     /// A handshake or bind refused, by the reason the table of refusals before Ready names.
     Unbound(String),
-    #[cfg(feature = "scripts")]
     Bound,
     Opened,
     Done {
@@ -118,6 +163,7 @@ pub(crate) enum Outcome {
     Unrun(String),
 }
 
+#[cfg(feature = "scripts")]
 /// One operation of a step and its outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Observed {
@@ -126,6 +172,7 @@ pub(crate) struct Observed {
     pub(crate) outcome: Outcome,
 }
 
+#[cfg(feature = "scripts")]
 /// What one run of a case observed.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Run {
@@ -137,6 +184,7 @@ pub(crate) struct Run {
     pub(crate) stopped: Option<String>,
 }
 
+#[cfg(feature = "scripts")]
 impl Run {
     pub(crate) fn observe(&mut self, line: usize, op: &'static str, outcome: Outcome) {
         self.observed.push(Observed { line, op, outcome });
@@ -159,6 +207,10 @@ pub struct Tally {
     pub messages: BTreeSet<Message>,
     /// Each difference, `LINE: MESSAGE`.
     pub differences: Vec<(usize, String)>,
+    /// Why the case did not run both ways, when it did not.
+    pub alone: Option<String>,
+    /// The kind of operation the comparison stopped at, as no run past it is comparable.
+    pub cut: Option<String>,
 }
 
 impl Tally {
@@ -173,14 +225,14 @@ impl Tally {
     }
 }
 
+#[cfg(feature = "scripts")]
 /// Returns what comparing the in-process run `process` with the wire run `wire` finds.
 pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
     let mut t = Tally {
-        both: !wire.messages.is_empty(),
-        compared: 0,
+        both: true,
         skipped: process.skipped.clone(),
         messages: wire.messages.clone(),
-        differences: Vec::new(),
+        ..Tally::default()
     };
     for (run, side) in [(process, "in process"), (wire, "over the wire")] {
         if let Some(why) = &run.stopped {
@@ -188,12 +240,25 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
                 .push((0, format!("the run {side} stops: {why}")));
         }
     }
-    let ps = ranked(&canon::canonical(&process.observed));
-    let ws = ranked(&canon::canonical(&wire.observed));
+    let ps = ranked(&process.observed);
+    let ws = ranked(&wire.observed);
     for i in 0..ps.len().max(ws.len()) {
         match (ps.get(i), ws.get(i)) {
             (Some(p), Some(w)) if p.line == w.line && p.op == w.op => {
+                if let Outcome::Done { items, .. } = &p.outcome
+                    && items.iter().any(|i| i.unread.is_some())
+                {
+                    t.cut = Some(format!(
+                        "{}: a result with no wire encoding in process",
+                        p.op
+                    ));
+                    break;
+                }
                 t.compared += 1;
+                let raw = (&process.observed[i].outcome, &wire.observed[i].outcome);
+                if canon::refused_at_bind(raw.0, raw.1) {
+                    continue;
+                }
                 if let Some(d) = differs(&p.outcome, &w.outcome) {
                     t.differences.push((p.line, format!("{}: {d}", p.op)));
                 }
@@ -221,8 +286,11 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
     t
 }
 
-/// Returns `observed` with each position replaced by its rank: how many commit positions the
-/// operations reported lie at or below it.
+#[cfg(feature = "scripts")]
+/// Returns `observed` in canonical form, with each position replaced by its rank: how many commit
+/// positions the operations reported lie below it, and for a snapshot, how many lie at it. The
+/// wire run's server commits audit rows between them, so a snapshot lies at or past the last
+/// commit it sees, and a position an error names at or before the next.
 fn ranked(observed: &[Observed]) -> Vec<Observed> {
     let commits: Vec<Pos> = observed
         .iter()
@@ -234,19 +302,19 @@ fn ranked(observed: &[Observed]) -> Vec<Observed> {
             _ => None,
         })
         .collect();
-    let rank = |p: Pos| (commits.iter().filter(|c| **c <= p).count() as u64, 0);
-    observed
-        .iter()
-        .map(|o| {
-            let mut o = o.clone();
+    let rank = |p: Pos| commits.iter().filter(|c| **c < p).count() as u64;
+    let at = |p: Pos| commits.iter().filter(|c| **c == p).count() as u64;
+    canon::canonical(observed, &rank)
+        .into_iter()
+        .map(|mut o| {
             if let Outcome::Done {
                 completion: Some(c),
                 ..
             } = &mut o.outcome
             {
                 *c = match *c {
-                    Completion::Read(p) => Completion::Read(rank(p)),
-                    Completion::Commit(p) => Completion::Commit(rank(p)),
+                    Completion::Read(p) => Completion::Read((rank(p) + at(p), 0)),
+                    Completion::Commit(p) => Completion::Commit((rank(p), 0)),
                     Completion::Neither => Completion::Neither,
                 };
             }
@@ -255,6 +323,7 @@ fn ranked(observed: &[Observed]) -> Vec<Observed> {
         .collect()
 }
 
+#[cfg(feature = "scripts")]
 /// Returns how the wire outcome `w` differs from the in-process outcome `p`, if it does. A
 /// completion or attempts the in-process API does not state is not compared.
 fn differs(p: &Outcome, w: &Outcome) -> Option<String> {
@@ -301,6 +370,7 @@ fn differs(p: &Outcome, w: &Outcome) -> Option<String> {
     }
 }
 
+#[cfg(feature = "scripts")]
 fn items_differ(p: &Item, w: &Item) -> Option<String> {
     if p.result_type != w.result_type {
         return Some(format!(
@@ -309,22 +379,16 @@ fn items_differ(p: &Item, w: &Item) -> Option<String> {
             hex_opt(w.result_type.as_deref())
         ));
     }
-    if p.unread.is_some() || w.unread.is_some() {
-        return (p.rows.len() != w.rows.len()).then(|| {
-            format!(
-                "{} rows in process, {} over the wire",
-                p.rows.len(),
-                w.rows.len()
-            )
-        });
-    }
     let (mut a, mut b) = (p.rows.clone(), w.rows.clone());
     if p.ordered != Some(true) {
         a.sort();
         b.sort();
     }
     (a != b).then(|| {
-        let each = |rows: &[Vec<u8>]| rows.iter().map(|r| hex(r)).collect::<Vec<_>>().join(", ");
+        let each = |rows: &[Vec<u8>]| {
+            let shown = rows.iter().map(|r| String::from_utf8_lossy(r));
+            shown.collect::<Vec<_>>().join(", ")
+        };
         format!(
             "rows [{}] in process, [{}] over the wire",
             each(&a),
@@ -333,11 +397,11 @@ fn items_differ(p: &Item, w: &Item) -> Option<String> {
     })
 }
 
+#[cfg(feature = "scripts")]
 fn shown(o: &Outcome) -> String {
     match o {
         Outcome::Failed { shown, .. } => format!("refused {shown}"),
         Outcome::Unbound(r) => format!("refused before Ready with {r}"),
-        #[cfg(feature = "scripts")]
         Outcome::Bound => "bound".into(),
         Outcome::Opened => "a transaction opened".into(),
         Outcome::Done { items, .. } => format!("{} results", items.len()),
@@ -345,10 +409,12 @@ fn shown(o: &Outcome) -> String {
     }
 }
 
+#[cfg(feature = "scripts")]
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+#[cfg(feature = "scripts")]
 fn hex_opt(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "none".into(), hex)
 }

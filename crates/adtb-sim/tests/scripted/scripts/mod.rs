@@ -1,4 +1,5 @@
-//! Engine scripts: the scripts under `scripts/AREA/` run on the simulator, one test per area. The
+//! Engine scripts: the scripts under `scripts/AREA/` run on the simulator, one test per area, each
+//! also through the Rust client to a server, its outcomes compared with the run's own. The
 //! directives are in the doc comment of `adtb_conformance::scripted`.
 
 use adtb_testkit::scratch::Scratch;
@@ -6,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use adtb_conformance::Found;
-use adtb_conformance::runner::{self, Corpus, Format, Options, Sides};
+use adtb_conformance::runner::{self, Corpus, Floor, Format, Options, Sides};
 use adtb_conformance::scripted::{directive_words, run_file};
 
 /// How many scripts run at once: the slots each area test holds.
@@ -36,7 +37,7 @@ fn differences(dir: &Path) -> Vec<String> {
 
 /// Run every script under `dir` and fail naming each difference.
 fn run(dir: &Path) {
-    let options = Options::new(Sides::Engine, WORKERS);
+    let options = Options::new(Sides::Engine, WORKERS).parity(Floor::Unasserted);
     let scripts = runner::select(&corpus(), dir).cases().len();
     let passed = runner::passes(&corpus(), dir, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(scripts, passed, "{}", dir.display());
@@ -63,7 +64,7 @@ fn run_part(area: &str, part: usize) {
         "part {part} of {} holds no script",
         dir.display()
     );
-    let options = Options::new(Sides::Engine, WORKERS);
+    let options = Options::new(Sides::Engine, WORKERS).parity(Floor::Unasserted);
     let passed = runner::passes_selected(selection, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(scripts, passed, "part {part} of {}", dir.display());
 }

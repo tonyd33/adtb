@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value as Json, json};
 
+use crate::parity::Tally;
 use crate::{Found, Rewrite};
 
 use super::{Case, Format, shown};
@@ -16,8 +17,8 @@ use super::{Case, Format, shown};
 const DEADLINE: Duration = Duration::from_secs(180);
 const POLL: Duration = Duration::from_millis(20);
 
-/// Returns `found` as the one line a child prints.
-pub fn encode(found: &[Found]) -> String {
+/// Returns `found`, and the parity `tally` of a parity run, as the one line a child prints.
+pub fn encode(found: &[Found], tally: Option<&Tally>) -> String {
     let each = |f: &Found| {
         json!({
             "line": f.line,
@@ -31,12 +32,21 @@ pub fn encode(found: &[Found]) -> String {
             },
         })
     };
-    Json::Array(found.iter().map(each).collect()).to_string()
+    json!({
+        "found": Json::Array(found.iter().map(each).collect()),
+        "tally": tally.map_or(Json::Null, super::parity::encode),
+    })
+    .to_string()
 }
 
-/// Returns the differences a child printed with [`encode`], or why they do not read.
-pub fn decode(text: &str) -> Result<Vec<Found>, String> {
-    let all: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+/// Returns the differences and parity a child printed with [`encode`], or why they do not read.
+pub fn decode(text: &str) -> Result<(Vec<Found>, Option<Tally>), String> {
+    let both: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let tally = match &both["tally"] {
+        Json::Null => None,
+        t => Some(super::parity::decode(t).ok_or("the tally does not read")?),
+    };
+    let all = &both["found"];
     let strings = |v: &Json| -> Option<Vec<String>> {
         v.as_array()?
             .iter()
@@ -82,21 +92,31 @@ pub fn decode(text: &str) -> Result<Vec<Found>, String> {
             rewrite,
         })
     };
-    all.as_array()
-        .ok_or("not an array")?
-        .iter()
+    let found = (all.as_array().ok_or("not an array")?.iter())
         .map(|f| one(f).ok_or_else(|| format!("not a difference: {f}")))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((found, tally))
 }
 
-/// Returns each difference of `case` on the engine, run by `program` in a child process.
-pub(super) fn on_engine(program: &Path, case: &Case) -> Vec<Found> {
+/// Returns each difference of `case` on the engine, and its parity when `parity`, run by
+/// `program` in a child process.
+pub(super) fn on_engine(program: &Path, case: &Case, parity: bool) -> (Vec<Found>, Option<Tally>) {
     let at = shown(&case.root, &case.path);
-    let failed = |message: String| vec![Found::at(None, format!("{at}:0: engine: {message}"))];
+    let failed = |message: String| {
+        let found = vec![Found::at(None, format!("{at}:0: engine: {message}"))];
+        let tally = Tally {
+            differences: vec![(0, message)],
+            ..Tally::default()
+        };
+        (found, parity.then_some(tally))
+    };
     let mut command = Command::new(program);
     command.arg("engine-case");
     if case.format == Format::Scripts {
         command.arg("--script");
+    }
+    if parity {
+        command.arg("--parity");
     }
     command.arg(&case.root).arg(&case.path);
     match ran(program, command) {

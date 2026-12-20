@@ -1,187 +1,280 @@
-//! The parity run of each case: in process and through the client, compared.
+//! The parity of each case, its run on the engine compared with a run through the client: the
+//! cases listed as known to differ, and the counts over a run.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::sync::LazyLock;
 
 use serde_json::{Value as Json, json};
 
 use crate::Found;
 use crate::parity::{Message, Tally};
 
-use super::{Case, Format, shown};
+use super::{Case, shown};
 
-/// Each case whose runs differ for a cause the wire's contract states, one `CASE: CAUSE` a line.
+/// Each case whose runs differ, by section: a defect, or a difference a ruling makes.
 const DIFFERS: &str = include_str!("../../parity-differs.txt");
 
-/// Returns what the parity of `case` finds, run in this process.
-pub fn on_parity(case: &Case) -> Tally {
-    match case.format {
-        #[cfg(feature = "scripts")]
-        Format::Scripts => crate::scripted::parity_file(&case.root, &case.path),
-        #[cfg(not(feature = "scripts"))]
-        Format::Scripts => Tally {
-            differences: vec![(
-                0,
-                "the runner is built without the `scripts` feature".into(),
-            )],
-            ..Tally::default()
-        },
-        Format::Conformance => {
-            let unread = |e: String| Tally {
-                differences: vec![(0, e)],
-                ..Tally::default()
-            };
-            let text = match fs::read_to_string(&case.path) {
-                Ok(t) => t,
-                Err(e) => return unread(e.to_string()),
-            };
-            match crate::parse(&text) {
-                Ok(script) => {
-                    let dir = case.path.parent().unwrap_or(Path::new(""));
-                    crate::parity::conformance(&script, dir)
-                }
-                Err(d) => unread(format!("{}: {}", d.line, d.message)),
-            }
-        }
-    }
-}
+static LIST: LazyLock<Result<Vec<Listed>, String>> = LazyLock::new(read_list);
 
-/// Returns what the parity of `case` finds, run by `program` in a child process.
-pub(super) fn in_child(program: &Path, case: &Case) -> Tally {
-    let failed = |message: String| Tally {
-        differences: vec![(0, message)],
-        ..Tally::default()
-    };
-    let mut command = Command::new(program);
-    command.args(["engine-case", "--parity"]);
-    if case.format == Format::Scripts {
-        command.arg("--script");
-    }
-    command.arg(&case.root).arg(&case.path);
-    match super::child::ran(program, command) {
-        Ok(out) => {
-            decode(&out).unwrap_or_else(|e| failed(format!("prints what does not read: {e}")))
-        }
-        Err(e) => failed(e),
-    }
-}
-
-/// Returns `t` as the one line a child prints.
-pub fn encode(t: &Tally) -> String {
+/// Returns `t` as JSON.
+pub(super) fn encode(t: &Tally) -> Json {
     json!({
         "both": t.both,
         "compared": t.compared,
         "skipped": t.skipped,
         "messages": t.messages.iter().map(|m| m.name()).collect::<Vec<_>>(),
         "differences": t.differences,
+        "alone": t.alone,
+        "cut": t.cut,
     })
-    .to_string()
 }
 
-fn decode(text: &str) -> Result<Tally, String> {
-    let all: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let read = || -> Option<Tally> {
-        let skipped = (all["skipped"].as_object()?.iter())
-            .map(|(k, v)| Some((k.clone(), usize::try_from(v.as_u64()?).ok()?)))
-            .collect::<Option<_>>()?;
-        let messages = (all["messages"].as_array()?.iter())
-            .map(|m| {
-                Message::ALL
-                    .into_iter()
-                    .find(|x| Some(x.name()) == m.as_str())
-            })
-            .collect::<Option<_>>()?;
-        let differences = (all["differences"].as_array()?.iter())
-            .map(|d| {
-                let line = usize::try_from(d.get(0)?.as_u64()?).ok()?;
-                Some((line, d.get(1)?.as_str()?.to_owned()))
-            })
-            .collect::<Option<_>>()?;
-        Some(Tally {
-            both: all["both"].as_bool()?,
-            compared: usize::try_from(all["compared"].as_u64()?).ok()?,
-            skipped,
-            messages,
-            differences,
-        })
-    };
-    read().ok_or_else(|| "not a tally".into())
-}
-
-/// Returns the differences of `t`, the parity of `case`, as the runner reports them.
-///
-/// A case `parity-differs.txt` lists passes when it differs and fails when it agrees.
-pub(super) fn found(case: &Case, t: &Tally) -> Vec<Found> {
-    let at = shown(&case.root, &case.path);
-    if let Some(cause) = listed(&at) {
-        if t.differences.is_empty() {
-            let m = format!("{at}:0: parity: agrees, but is listed as differing: {cause}");
-            return vec![Found::at(None, m)];
-        }
-        return Vec::new();
-    }
-    (t.differences.iter())
-        .map(|(line, m)| {
-            Found::at(
-                (*line > 0).then_some(*line),
-                format!("{at}:{line}: parity: {m}"),
-            )
-        })
-        .collect()
-}
-
-/// Returns the cause `parity-differs.txt` gives for case `at` differing, `None` when it does not
-/// list it.
-pub(super) fn listed(at: &str) -> Option<&'static str> {
-    (DIFFERS.lines())
-        .filter_map(|l| l.split_once(": "))
-        .find(|(case, _)| *case == at)
-        .map(|(_, cause)| cause)
-}
-
-/// Returns the parity's counts over every case run, `cases` of them, with each message of the
-/// floor no case sent when `floor`.
-pub(super) fn summary(
-    all: &Tally,
-    both: usize,
-    cases: usize,
-    floor: bool,
-) -> (String, Vec<Message>) {
-    let mut out = format!(
-        "parity: {both} of {cases} cases run both ways, {} operations compared\n",
-        all.compared
-    );
-    let skipped: Vec<String> = (all.skipped.iter())
-        .map(|(k, n)| format!("{k} {n}"))
-        .collect();
-    writeln!(
-        out,
-        "parity: steps with no wire form, by kind: {}",
-        skipped.join(", ")
-    )
-    .expect("a string takes text");
-    let missing: Vec<Message> = if floor {
-        (Message::ALL.into_iter())
-            .filter(|m| !all.messages.contains(m))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let each: Vec<String> = (Message::ALL.iter())
+/// Returns the tally [`encode`] wrote, or `None` when it does not read.
+pub(super) fn decode(all: &Json) -> Option<Tally> {
+    let skipped = (all["skipped"].as_object()?.iter())
+        .map(|(k, v)| Some((k.clone(), usize::try_from(v.as_u64()?).ok()?)))
+        .collect::<Option<_>>()?;
+    let messages = (all["messages"].as_array()?.iter())
         .map(|m| {
-            format!(
-                "{} {}",
-                m.name(),
-                if all.messages.contains(m) {
-                    "sent"
-                } else {
-                    "unsent"
-                }
-            )
+            Message::ALL
+                .into_iter()
+                .find(|x| Some(x.name()) == m.as_str())
         })
+        .collect::<Option<_>>()?;
+    let differences = (all["differences"].as_array()?.iter())
+        .map(|d| {
+            let line = usize::try_from(d.get(0)?.as_u64()?).ok()?;
+            Some((line, d.get(1)?.as_str()?.to_owned()))
+        })
+        .collect::<Option<_>>()?;
+    let text = |v: &Json| match v {
+        Json::Null => Some(None),
+        a => a.as_str().map(|a| Some(a.to_owned())),
+    };
+    let (alone, cut) = (text(&all["alone"])?, text(&all["cut"])?);
+    Some(Tally {
+        both: all["both"].as_bool()?,
+        compared: usize::try_from(all["compared"].as_u64()?).ok()?,
+        skipped,
+        messages,
+        differences,
+        alone,
+        cut,
+    })
+}
+
+/// A case `parity-differs.txt` lists: the first difference its parity finds, and the ruling
+/// that makes that difference expected, none for a defect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Listed {
+    pub(super) case: &'static str,
+    pub(super) first: &'static str,
+    pub(super) ruling: Option<&'static str>,
+}
+
+/// Returns each case `parity-differs.txt` lists, or the first line it cannot read.
+///
+/// A line is blank, a comment starting `#`, a section head `[defects]` or `[ruling: REASON]`, or
+/// `CASE: first differs at line N: MESSAGE` in a section.
+fn read_list() -> Result<Vec<Listed>, String> {
+    let mut section: Option<Option<&'static str>> = None;
+    let mut out: Vec<Listed> = Vec::new();
+    for (n, line) in DIFFERS.lines().enumerate() {
+        let unread = |why: &str| format!("parity-differs.txt:{}: {why}", n + 1);
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[defects]" {
+            section = Some(None);
+            continue;
+        }
+        if let Some(reason) = line
+            .strip_prefix("[ruling: ")
+            .and_then(|r| r.strip_suffix(']'))
+        {
+            section = Some(Some(reason));
+            continue;
+        }
+        let Some(ruling) = section else {
+            return Err(unread("a case outside a section"));
+        };
+        let Some((case, first)) = line.split_once(": ") else {
+            return Err(unread("no `CASE: DIFFERENCE`"));
+        };
+        if !first.starts_with("first differs at line ") {
+            return Err(unread(
+                "a difference not stated as `first differs at line N: ...`",
+            ));
+        }
+        if out.iter().any(|l| l.case == case) {
+            return Err(unread("a case listed twice"));
+        }
+        out.push(Listed {
+            case,
+            first,
+            ruling,
+        });
+    }
+    Ok(out)
+}
+
+/// Returns each case `parity-differs.txt` lists, or the first line it cannot read.
+pub(super) fn list() -> Result<&'static [Listed], &'static str> {
+    LIST.as_deref().map_err(String::as_str)
+}
+
+/// Returns the name of each case `parity-differs.txt` lists, as the runner names a case, or the
+/// first line it cannot read.
+pub fn listed_cases() -> Result<Vec<&'static str>, &'static str> {
+    Ok(list()?.iter().map(|l| l.case).collect())
+}
+
+/// Returns what `parity-differs.txt` lists for case `at`, `None` when it does not list it or
+/// does not read.
+fn listed(at: &str) -> Option<Listed> {
+    list().ok()?.iter().find(|l| l.case == at).copied()
+}
+
+/// Returns the first difference of `t` as `parity-differs.txt` states it.
+fn first(t: &Tally) -> Option<String> {
+    (t.differences.first()).map(|(line, m)| format!("first differs at line {line}: {m}"))
+}
+
+/// Returns the differences of `t`, the parity of `case`, as the runner reports them, with the
+/// listing the case passes by.
+///
+/// A case `parity-differs.txt` lists passes only while its first difference is the one listed.
+pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Option<Listed>) {
+    let at = shown(&case.root, &case.path);
+    if let Some(l) = listed(&at) {
+        return match first(t) {
+            Some(got) if got == l.first => (Vec::new(), Some(l)),
+            Some(got) => {
+                let head = format!("{at}:0: parity: the first difference is not the one listed");
+                let mut f = Found::at(None, head);
+                f.values = Some((l.first.to_owned(), got));
+                (vec![f], None)
+            }
+            None => {
+                let m = format!("{at}:0: parity: agrees, but is listed as differing");
+                (vec![Found::at(None, m)], None)
+            }
+        };
+    }
+    let each = (t.differences.iter()).map(|(line, m)| {
+        Found::at(
+            (*line > 0).then_some(*line),
+            format!("{at}:{line}: parity: {m}"),
+        )
+    });
+    (each.collect(), None)
+}
+
+/// What a parity run counted over its cases.
+#[derive(Clone, Debug, Default)]
+pub struct Counts {
+    /// The cases whose parity ran.
+    pub cases: usize,
+    /// The cases run both ways.
+    pub both: usize,
+    /// The counts of every case, summed.
+    pub all: Tally,
+    /// The cases not run both ways, by why.
+    pub alone: BTreeMap<String, usize>,
+    /// The cases whose comparison stopped at an operation no run past is comparable, by its kind.
+    pub cut: BTreeMap<String, usize>,
+    /// The cases that differ as listed as defects.
+    pub defects: usize,
+    /// The cases that differ as listed by a ruling, by its reason.
+    pub ruled: BTreeMap<&'static str, usize>,
+}
+
+impl Counts {
+    /// Add case `t`, which passes as `listing` when one.
+    pub(super) fn add(&mut self, t: &Tally, listing: Option<Listed>) {
+        self.cases += 1;
+        self.both += usize::from(t.both);
+        self.all.add(t);
+        if let Some(why) = &t.alone {
+            *self.alone.entry(why.clone()).or_default() += 1;
+        }
+        if let Some(kind) = &t.cut {
+            *self.cut.entry(kind.clone()).or_default() += 1;
+        }
+        if let Some(l) = listing {
+            match l.ruling {
+                Some(r) => *self.ruled.entry(r).or_default() += 1,
+                None => self.defects += 1,
+            }
+        }
+    }
+}
+
+/// Returns the parity's counts, with each problem of the run: a list that does not read, no
+/// operation compared while a case ran both ways or had a step with a wire form, and when
+/// `floor`, each message of the parity table no case sent.
+pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
+    let mut out = format!(
+        "parity: {} of {} cases run both ways, {} operations compared\n",
+        c.both, c.cases, c.all.compared
+    );
+    let line = |out: &mut String, head: &str, each: Vec<String>| {
+        writeln!(out, "parity: {head}: {}", each.join(", ")).expect("a string takes text");
+    };
+    let counted = |m: &BTreeMap<String, usize>| m.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    line(
+        &mut out,
+        "cases run only in process, by why",
+        counted(&c.alone),
+    );
+    line(
+        &mut out,
+        "steps with no wire form, by kind",
+        counted(&c.all.skipped),
+    );
+    line(
+        &mut out,
+        "cases compared up to an operation, by kind",
+        counted(&c.cut),
+    );
+    let sent = |m: &Message| {
+        let s = if c.all.messages.contains(m) {
+            "sent"
+        } else {
+            "unsent"
+        };
+        format!("{} {s}", m.name())
+    };
+    line(
+        &mut out,
+        "messages",
+        Message::ALL.iter().map(sent).collect(),
+    );
+    let ruled = c
+        .ruled
+        .iter()
+        .map(|(r, n)| format!("{n} by `{r}`"))
         .collect();
-    writeln!(out, "parity: messages: {}", each.join(", ")).expect("a string takes text");
-    (out, missing)
+    line(
+        &mut out,
+        &format!("cases differing as listed: {} defects", c.defects),
+        ruled,
+    );
+    let mut problems = Vec::new();
+    if let Err(e) = list() {
+        problems.push(format!("parity: {e}"));
+    }
+    let formed = c.cases - c.alone.values().sum::<usize>();
+    if formed > 0 && (c.both == 0 || c.all.compared == 0) {
+        problems.push(format!(
+            "parity: {formed} cases have a step with a wire form, and no operation was compared"
+        ));
+    }
+    if floor {
+        for m in Message::ALL.iter().filter(|m| !c.all.messages.contains(m)) {
+            problems.push(format!("parity: no case sends {}", m.name()));
+        }
+    }
+    (out, problems)
 }

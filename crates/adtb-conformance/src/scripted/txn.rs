@@ -10,6 +10,8 @@ use adtb_lang::textual::{self, Form};
 use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
+use crate::parity;
+
 use super::role::{Sent, Typed, typed};
 use super::session::{Differs, refused, settled};
 use super::{Head, Step};
@@ -69,13 +71,19 @@ pub(super) fn texted(
     step: &Step,
 ) -> Result<Sent, Differs> {
     let got = match named(txns, step)? {
-        Some(t) => t.query_text(&step.body, &[], &call_options(step)),
+        Some(t) => {
+            let got = t.query_text(&step.body, &[], &call_options(step));
+            parity::noted_in(t, &got);
+            got
+        }
         None => {
             let opts = CallOptions {
                 assert: asserted(db, step)?,
                 ..CallOptions::default()
             };
-            (db.query_text(&step.body, &[], &opts)).map(|r| r.items)
+            let got = db.query_text(&step.body, &[], &opts);
+            parity::noted_text(db, &got);
+            got.map(|r| r.items)
         }
     };
     Ok(match got {
@@ -112,7 +120,9 @@ pub(super) fn ended<'a>(
                 assert: asserted(db, step)?,
                 ..TxnOptions::default()
             };
-            let got = db.begin(&opts).map(|t| {
+            let got = db.begin(&opts);
+            parity::noted_begin(&got);
+            let got = got.map(|t| {
                 if let Some(id) = id {
                     positions.insert(id.clone(), format!("TxnId({})", t.id().get()));
                 }
@@ -127,7 +137,9 @@ pub(super) fn ended<'a>(
             ..
         } => {
             bindable(step, positions, position.as_ref())?;
-            let got = taken(txns, step, name)?.commit(None).map(|p| {
+            let got = taken(txns, step, name)?.commit(None);
+            parity::noted_commit(&got);
+            let got = got.map(|p| {
                 if let Some(at) = position {
                     let shown = format!("Position {{ epoch: {}, lsn: {} }}", p.epoch, p.lsn);
                     positions.insert(at.clone(), shown);
@@ -135,7 +147,11 @@ pub(super) fn ended<'a>(
             });
             (got, error)
         }
-        Head::Rollback { name, error } => (taken(txns, step, name)?.rollback(), error),
+        Head::Rollback { name, error } => {
+            let got = taken(txns, step, name)?.rollback();
+            parity::noted_end("Rollback", &got);
+            (got, error)
+        }
         _ => unreachable!("only begin, commit and rollback end"),
     };
     let got = got.map(|()| Vec::new()).map_err(|e| refused(&e));

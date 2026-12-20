@@ -6,19 +6,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(feature = "scripts")]
-use adtb::Registered;
-use adtb::runtime::{Addr, Creds};
-use adtb::{Database, DynRows, Error, TextResults};
+use adtb::runtime::{Addr, Creds, Runtime};
+use adtb::{
+    AdHocTransaction, Completion as Done, Database, DynRows, Error, Layout, Registered, TextResults,
+};
 use adtb_client::{Client, Error as ClientError, Options, Reply};
 use adtb_server::{Config, Server, Settings, Wire};
 use adtb_sim::SimRuntime;
 use adtb_wire::wire::{self, Bind, End, Type, Writer};
 
 use super::{Completion, Item, Outcome};
-
-/// The listener the server's peer mappings are kept under.
-const LISTENER: &str = "local";
 
 /// How long a shutdown sends the replies of calls still running.
 const DRAIN: Duration = Duration::from_millis(50);
@@ -46,7 +43,8 @@ pub(crate) struct WireLeg {
     server: Option<Server<SimRuntime>>,
     addr: Option<Addr>,
     conns: BTreeMap<Conn, Client<SimRuntime>>,
-    /// The OS user id each role connects as.
+    /// The OS user id each role connects as, as an OS user named as the role, which the testing
+    /// knob `peers_named` maps to it.
     users: BTreeMap<String, u32>,
 }
 
@@ -122,7 +120,6 @@ impl WireLeg {
     fn connect(
         &mut self,
         rt: &SimRuntime,
-        db: &Database<SimRuntime>,
         role: &str,
         bind: Option<Bind>,
     ) -> Result<Client<SimRuntime>, Outcome> {
@@ -131,22 +128,12 @@ impl WireLeg {
         };
         let next = 2000 + u32::try_from(self.users.len()).expect("few roles");
         let uid = *self.users.entry(role.to_owned()).or_insert(next);
-        let user = format!("parity-{uid}");
-        let authority = db.role_authority();
-        let mapped = authority
-            .peer_role(LISTENER, &user)
-            .map_err(|e| unrun(&e))?;
-        if mapped.as_deref() != Some(role) {
-            authority.map_peer(&user, LISTENER, role).map_err(|e| {
-                Outcome::Unrun(format!("no peer mapping: {}", crate::refusal_text(&e)))
-            })?;
-        }
         rt.set_creds(Creds {
             uid,
             gid: uid,
             pid: 1,
         });
-        rt.set_user(uid, &user);
+        rt.set_user(uid, role);
         let mut opts = Options::peer(role, bind);
         opts.database = "app".into();
         Client::connect(rt, &addr, &opts).map_err(|e| match e {
@@ -161,7 +148,7 @@ impl WireLeg {
 /// connection that fails.
 pub(crate) fn client<'l>(
     leg: &'l mut WireLeg,
-    (rt, db): (&SimRuntime, &Database<SimRuntime>),
+    rt: &SimRuntime,
     conn: &Conn,
     bind: Option<Bind>,
     fresh: bool,
@@ -170,17 +157,13 @@ pub(crate) fn client<'l>(
         leg.forget(conn);
     }
     if !leg.conns.contains_key(conn) {
-        let c = leg.connect(rt, db, &conn.role, bind)?;
+        let c = leg.connect(rt, &conn.role, bind)?;
         leg.conns.insert(conn.clone(), c);
     }
     Ok(leg
         .conns
         .get_mut(conn)
         .expect("the connection was just made"))
-}
-
-fn unrun(e: &Error) -> Outcome {
-    Outcome::Unrun(crate::refusal_text(e))
 }
 
 /// Returns the outcome of error `e` in process.
@@ -194,8 +177,9 @@ pub(crate) fn failed(e: &Error) -> Outcome {
     }
 }
 
-/// Returns the outcome of a reply over the wire. `ty` reads the rows of a result with no
-/// ResultType, a registered call's.
+/// Returns the outcome of a reply over the wire: of a registered call when `ty`, its one result's
+/// rows read at `ty` across every Rows message, none for an empty result; else of ad hoc text,
+/// one result for each ResultType.
 pub(crate) fn replied(r: Result<Reply, ClientError>, ty: Option<&Type>) -> Outcome {
     let reply = match r {
         Ok(reply) => reply,
@@ -212,6 +196,23 @@ pub(crate) fn replied(r: Result<Reply, ClientError>, ty: Option<&Type>) -> Outco
         }
         Err(e) => return Outcome::Unrun(format!("the request fails: {e}")),
     };
+    if let Some(ty) = ty {
+        let mut rows = Vec::new();
+        for r in &reply.results {
+            match r.elements(ty) {
+                Ok(vs) => rows.extend(vs.iter().map(|v| encoded(ty, v))),
+                Err(e) => return Outcome::Unrun(format!("the rows do not read: {e:?}")),
+            }
+        }
+        let item = Item {
+            result_type: None,
+            rows,
+            ordered: None,
+            ty: Some(ty.clone()),
+            unread: None,
+        };
+        return ended(vec![item], &reply.end);
+    }
     let mut items = Vec::new();
     for r in &reply.results {
         let described = match r.described() {
@@ -219,8 +220,8 @@ pub(crate) fn replied(r: Result<Reply, ClientError>, ty: Option<&Type>) -> Outco
             Some(Err(e)) => return Outcome::Unrun(format!("a ResultType does not read: {e:?}")),
             None => None,
         };
-        let Some(ty) = described.as_ref().or(ty) else {
-            return Outcome::Unrun("a result has no type to read it by".into());
+        let Some(ty) = described.as_ref() else {
+            return Outcome::Unrun("a result of ad hoc text has no ResultType".into());
         };
         let rows = match r.elements(ty) {
             Ok(vs) => vs.iter().map(|v| encoded(ty, v)).collect(),
@@ -260,15 +261,18 @@ fn encoded(ty: &Type, v: &wire::Value) -> Vec<u8> {
 }
 
 /// Returns the item of ad hoc text's result `rows` in process.
-pub(crate) fn text_item(db: &Database<SimRuntime>, rows: &DynRows) -> Result<Item, Error> {
+pub(crate) fn text_item(
+    rows: &DynRows,
+    encoded: impl Fn(&DynRows) -> Result<Vec<Vec<u8>>, Error>,
+) -> Result<Item, Error> {
     let mut unread = None;
     Ok(Item {
         result_type: Some(rows.result_type()?),
-        rows: match rows.wire_rows(&db.schema()) {
+        rows: match encoded(rows) {
             Ok(encoded) => encoded,
             Err(e) => {
                 unread = Some(crate::refusal_text(&e));
-                vec![Vec::new(); rows.len()]
+                Vec::new()
             }
         },
         ordered: Some(rows.ordered()),
@@ -278,7 +282,6 @@ pub(crate) fn text_item(db: &Database<SimRuntime>, rows: &DynRows) -> Result<Ite
 }
 
 /// Returns the item of the result `rows` of a call of `ordinal` of `reg` in process.
-#[cfg(feature = "scripts")]
 pub(crate) fn call_item(
     reg: &Registered<SimRuntime>,
     ordinal: u32,
@@ -294,12 +297,16 @@ pub(crate) fn call_item(
 }
 
 /// Returns the outcome of ad hoc text run as a transaction of its own in process.
-pub(crate) fn texted(db: &Database<SimRuntime>, got: Result<TextResults, Error>) -> Outcome {
+pub(crate) fn texted<R: Runtime>(db: &Database<R>, got: &Result<TextResults, Error>) -> Outcome {
     let r = match got {
         Ok(r) => r,
-        Err(e) => return failed(&e),
+        Err(e) => return failed(e),
     };
-    let items: Result<Vec<Item>, Error> = r.items.iter().map(|i| text_item(db, i)).collect();
+    let items: Result<Vec<Item>, Error> = r
+        .items
+        .iter()
+        .map(|i| text_item(i, |r| r.wire_rows(&db.schema())))
+        .collect();
     let completion = match (r.commit, r.snapshot) {
         (Some(p), _) => Completion::Commit((p.epoch, p.lsn)),
         (None, Some(p)) => Completion::Read((p.epoch, p.lsn)),
@@ -317,12 +324,18 @@ pub(crate) fn texted(db: &Database<SimRuntime>, got: Result<TextResults, Error>)
 
 /// Returns the outcome of ad hoc text run as one call of an interactive transaction in process,
 /// which states no completion.
-pub(crate) fn texted_in(db: &Database<SimRuntime>, got: Result<Vec<DynRows>, Error>) -> Outcome {
-    match got.and_then(|rs| {
-        rs.iter()
-            .map(|r| text_item(db, r))
-            .collect::<Result<Vec<_>, _>>()
-    }) {
+pub(crate) fn texted_in<R: Runtime>(
+    t: &AdHocTransaction<'_, R>,
+    got: &Result<Vec<DynRows>, Error>,
+) -> Outcome {
+    let items = match got {
+        Ok(rs) => rs
+            .iter()
+            .map(|r| text_item(r, |r| t.wire_rows(r)))
+            .collect(),
+        Err(e) => Err(e.clone()),
+    };
+    match items {
         Ok(items) => Outcome::Done {
             items,
             completion: None,
@@ -330,4 +343,48 @@ pub(crate) fn texted_in(db: &Database<SimRuntime>, got: Result<Vec<DynRows>, Err
         },
         Err(e) => failed(&e),
     }
+}
+
+/// Returns the item a task's result laid out as `l` starts, its ResultType kept when `text`.
+pub(crate) fn laid(l: &Layout, text: bool) -> Item {
+    let described = l.result_type().map(<[u8]>::to_vec);
+    let ty = described.as_deref().and_then(|body| {
+        let limits = wire::Limits {
+            bytes: body.len(),
+            items: body.len() + 1,
+        };
+        wire::ResultType::read(&mut wire::Reader::new(body, limits)).ok()
+    });
+    Item {
+        result_type: if text { described } else { None },
+        rows: Vec::new(),
+        ordered: Some(l.ordered()),
+        ty: ty.map(|t| t.ty),
+        unread: None,
+    }
+}
+
+/// Returns the outcome of a task in process that completed as `c` after the results `items`.
+pub(crate) fn drained(items: Vec<Item>, c: &Done) -> Outcome {
+    let completion = match c {
+        Done::Failed(e) => return failed(e),
+        Done::Read { snapshot } => Completion::Read((snapshot.epoch, snapshot.lsn)),
+        Done::Committed { position, .. } => Completion::Commit((position.epoch, position.lsn)),
+        _ => Completion::Neither,
+    };
+    let attempts = match c {
+        Done::Committed { attempts, .. } => u64::from(*attempts),
+        _ => 1,
+    };
+    Outcome::Done {
+        items,
+        completion: Some(completion),
+        attempts: Some(attempts),
+    }
+}
+
+/// Returns the outcome of a bind refused with `e`, by the reason the table of refusals before
+/// Ready names.
+pub(crate) fn unbound(e: &Error) -> Outcome {
+    Outcome::Unbound(crate::engine::name(e))
 }
