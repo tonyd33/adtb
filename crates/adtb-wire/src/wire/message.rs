@@ -394,13 +394,7 @@ impl CallOptions {
                 3 => o.deadline = Some(option_value(v, Reader::i64)?),
                 4 => o.trace = Some(option_value(v, |r| Ok(r.text()?.to_owned()))?),
                 5 => o.assert = Some(v.to_vec()),
-                6 => {
-                    o.durability = Some(match option_value(v, Reader::u8)? {
-                        0 => Durability::Local,
-                        1 => Durability::Quorum,
-                        _ => return Err(Error::InvalidField("durability")),
-                    });
-                }
+                6 => o.durability = Some(read_durability(v)?),
                 7 => o.after = Some(option_value(v, Reader::position)?),
                 8 => o.limit = Some(option_value(v, Reader::i64)?),
                 9 => o.priority = Some(option_value(v, Reader::u8)?),
@@ -618,6 +612,140 @@ impl End {
         write_options(&mut w, if self.incomplete { &incomplete } else { &[] });
         w.into_bytes()
     }
+}
+
+/// The options of a Begin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Begin {
+    pub read_only: bool,
+    pub deadline: Option<i64>,
+    /// The encoded principal value, read against the schema's `Principal`.
+    pub assert: Option<Vec<u8>>,
+    pub durability: Option<Durability>,
+    pub after: Option<Position>,
+    pub deferrable: bool,
+    pub limit: Option<i64>,
+    pub priority: Option<u8>,
+}
+
+fn read_durability(v: &[u8]) -> Result<Durability> {
+    match option_value(v, Reader::u8)? {
+        0 => Ok(Durability::Local),
+        1 => Ok(Durability::Quorum),
+        _ => Err(Error::InvalidField("durability")),
+    }
+}
+
+impl Begin {
+    /// Errors: those of the primitives, `InvalidField` for a durability other than 0 or 1,
+    /// `UnknownOption`, and `TrailingBytes`.
+    pub fn read(body: &[u8]) -> Result<Begin> {
+        whole(body, |r| {
+            let mut b = Begin::default();
+            for (key, v) in r.options(&[1, 2, 3, 4, 5, 6, 7, 8])? {
+                match key {
+                    1 => {
+                        empty(v)?;
+                        b.read_only = true;
+                    }
+                    2 => b.deadline = Some(option_value(v, Reader::i64)?),
+                    3 => b.assert = Some(v.to_vec()),
+                    4 => b.durability = Some(read_durability(v)?),
+                    5 => b.after = Some(option_value(v, Reader::position)?),
+                    6 => {
+                        empty(v)?;
+                        b.deferrable = true;
+                    }
+                    7 => b.limit = Some(option_value(v, Reader::i64)?),
+                    8 => b.priority = Some(option_value(v, Reader::u8)?),
+                    _ => return Err(Error::UnknownOption(key)),
+                }
+            }
+            Ok(b)
+        })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut options = Vec::new();
+        let mut put = |key, write: &dyn Fn(&mut Writer)| options.push((key, encoded(write)));
+        if self.read_only {
+            put(1, &|_| {});
+        }
+        if let Some(d) = self.deadline {
+            put(2, &|w| w.i64(d));
+        }
+        if let Some(a) = &self.assert {
+            put(3, &|w| w.fixed(a));
+        }
+        if let Some(d) = self.durability {
+            put(4, &|w| w.u8(u8::from(d == Durability::Quorum)));
+        }
+        if let Some(p) = self.after {
+            put(5, &|w| w.position(p));
+        }
+        if self.deferrable {
+            put(6, &|_| {});
+        }
+        if let Some(l) = self.limit {
+            put(7, &|w| w.i64(l));
+        }
+        if let Some(p) = self.priority {
+            put(8, &|w| w.u8(p));
+        }
+        let mut w = Writer::new();
+        write_options(&mut w, &options);
+        w.into_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub txn: u64,
+    pub request: Option<u64>,
+    pub durability: Option<Durability>,
+}
+
+impl Commit {
+    /// Errors: those of the primitives, `InvalidField` for a durability other than 0 or 1,
+    /// `UnknownOption`, and `TrailingBytes`.
+    pub fn read(body: &[u8]) -> Result<Commit> {
+        whole(body, |r| {
+            let mut c = Commit {
+                txn: r.u64()?,
+                request: None,
+                durability: None,
+            };
+            for (key, v) in r.options(&[1, 2])? {
+                match key {
+                    1 => c.request = Some(option_value(v, Reader::u64)?),
+                    2 => c.durability = Some(read_durability(v)?),
+                    _ => return Err(Error::UnknownOption(key)),
+                }
+            }
+            Ok(c)
+        })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.u64(self.txn);
+        let mut options = Vec::new();
+        if let Some(n) = self.request {
+            options.push((1, encoded(|w| w.u64(n))));
+        }
+        if let Some(d) = self.durability {
+            options.push((2, encoded(|w| w.u8(u8::from(d == Durability::Quorum)))));
+        }
+        write_options(&mut w, &options);
+        w.into_bytes()
+    }
+}
+
+/// Returns the `u64` transaction id of a Rollback or TxnOpened body.
+///
+/// Errors: `Incomplete` and `TrailingBytes`.
+pub fn read_txn(body: &[u8]) -> Result<u64> {
+    whole(body, Reader::u64)
 }
 
 /// Returns the `u64` nonce of a Ping or Pong body.

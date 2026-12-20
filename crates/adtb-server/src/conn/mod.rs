@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use adtb::runtime::{Instant, Peer, Runtime};
 use adtb::{
     CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
-    RoleBinding, RoleSession, Task, TaskOptions,
+    RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
 };
 use adtb_wire::wire::{
     self, Call, CallText, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header, Hello, Kind,
@@ -19,6 +19,9 @@ use adtb_wire::wire::{
 
 use crate::link::{Served, Service, Turn};
 use stream::{Msg, Stop, Stream, error, shutdown};
+
+/// The credit of a Begin, Commit or Rollback stream, whose replies consume none.
+const CONTROL_CREDIT: u64 = u64::MAX;
 
 /// The only protocol version served.
 const PROTO: Proto = Proto { major: 1, minor: 0 };
@@ -531,7 +534,10 @@ fn open_stream<R: Runtime>(
             let ordinal =
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
             let args = binding.arguments(ordinal, &call.args)?;
-            let task: Task<R> = binding.submit(ordinal, args, opts)?;
+            let task: Task<R> = match call.options.txn {
+                Some(t) => binding.submit_in(txn(t)?, ordinal, args, opts)?,
+                None => binding.submit(ordinal, args, opts)?,
+            };
             Ok(Stream::new(task, false, call.credit, limit))
         }
         Kind::CallText => {
@@ -541,8 +547,42 @@ fn open_stream<R: Runtime>(
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
                 .collect();
-            let task = s.role.submit_text(&text.text, &named, opts)?;
+            let t = &text.text;
+            let task = match (text.options.txn, &s.binding) {
+                (None, _) => s.role.submit_text(t, &named, opts)?,
+                (Some(n), Some(b)) => b.submit_text_in(txn(n)?, t, &named, opts)?,
+                (Some(n), None) => s.role.submit_text_in(txn(n)?, t, &named, opts)?,
+            };
             Ok(Stream::new(task, true, text.credit, limit))
+        }
+        Kind::Begin => {
+            let begin = wire::Begin::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+            let opts = begin_options(&begin)?;
+            let task = match &s.binding {
+                Some(b) => b.begin(&opts)?,
+                None => s.role.begin(&opts)?,
+            };
+            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
+        }
+        Kind::Commit => {
+            let commit = wire::Commit::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+            if commit.request.is_some() {
+                return Err(unserved("request"));
+            }
+            let (id, level) = (txn(commit.txn)?, commit.durability.map(durability));
+            let task = match &s.binding {
+                Some(b) => b.commit(id, level)?,
+                None => s.role.commit(id, level)?,
+            };
+            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
+        }
+        Kind::Rollback => {
+            let id = wire::read_txn(&m.body).map_err(|e| malformed(e.to_string()))?;
+            let task = match &s.binding {
+                Some(b) => b.rollback(txn(id)?)?,
+                None => s.role.rollback(txn(id)?)?,
+            };
+            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
         }
         Kind::Subscribe | Kind::FeedAck => {
             Err(malformed("the feature `feeds` was not granted".into()))
@@ -558,39 +598,18 @@ fn options(o: &wire::CallOptions, format: wire::Format) -> Result<TaskOptions, E
     if format == wire::Format::Arrow {
         return Err(malformed("the feature `arrow` was not granted".into()));
     }
-    if o.txn.is_some() {
-        return Err(rejected(RejectReason::UnknownTransaction));
-    }
-    let unserved = |what: &str| {
-        Err(rejected(RejectReason::Invalid {
-            detail: format!("this server does not take the option `{what}` yet"),
-        }))
-    };
     if o.request.is_some() {
-        return unserved("request");
+        return Err(unserved("request"));
     }
     if o.assert.is_some() {
-        return unserved("assert");
+        return Err(unserved("assert"));
     }
-    let micros = |n: i64| Duration::from_micros(n.unsigned_abs());
     let call = CallOptions {
-        deadline: o.deadline.map(|d| {
-            if d >= 0 {
-                SystemTime::UNIX_EPOCH + micros(d)
-            } else {
-                SystemTime::UNIX_EPOCH - micros(d)
-            }
-        }),
+        deadline: o.deadline.map(instant),
         limit: o.limit.map(micros),
         priority: o.priority,
-        durability: match o.durability {
-            Some(wire::Durability::Quorum) => adtb::Durability::Quorum,
-            _ => adtb::Durability::Local,
-        },
-        after: o.after.map(|p| adtb::Position {
-            epoch: p.epoch,
-            lsn: p.lsn,
-        }),
+        durability: o.durability.map(durability).unwrap_or_default(),
+        after: o.after.map(position),
         retry: o.retry.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
         ..CallOptions::default()
     };
@@ -598,6 +617,60 @@ fn options(o: &wire::CallOptions, format: wire::Format) -> Result<TaskOptions, E
         call,
         format: Format::Rows,
     })
+}
+
+/// Returns the options of the transaction Begin `b` opens, or the error to answer it with.
+fn begin_options(b: &wire::Begin) -> Result<TxnOptions, Error> {
+    if b.assert.is_some() {
+        return Err(unserved("assert"));
+    }
+    Ok(TxnOptions {
+        read_only: b.read_only,
+        deferrable: b.deferrable,
+        deadline: b.deadline.map(instant),
+        limit: b.limit.map(micros),
+        priority: b.priority,
+        durability: b.durability.map(durability).unwrap_or_default(),
+        after: b.after.map(position),
+        assert: None,
+    })
+}
+
+/// Returns the transaction a request names by `n`; one no transaction can take is unknown.
+fn txn(n: u64) -> Result<TxnId, Error> {
+    TxnId::from_wire(n).ok_or_else(|| rejected(RejectReason::UnknownTransaction))
+}
+
+fn unserved(option: &str) -> Error {
+    rejected(RejectReason::Invalid {
+        detail: format!("this server does not take the option `{option}` yet"),
+    })
+}
+
+fn micros(n: i64) -> Duration {
+    Duration::from_micros(n.unsigned_abs())
+}
+
+fn instant(at: i64) -> SystemTime {
+    if at >= 0 {
+        SystemTime::UNIX_EPOCH + micros(at)
+    } else {
+        SystemTime::UNIX_EPOCH - micros(at)
+    }
+}
+
+fn durability(d: wire::Durability) -> adtb::Durability {
+    match d {
+        wire::Durability::Local => adtb::Durability::Local,
+        wire::Durability::Quorum => adtb::Durability::Quorum,
+    }
+}
+
+fn position(p: wire::Position) -> adtb::Position {
+    adtb::Position {
+        epoch: p.epoch,
+        lsn: p.lsn,
+    }
 }
 
 fn rejected(reason: RejectReason) -> Error {

@@ -8,10 +8,13 @@ use adtb_wire::wire::HANDSHAKE_FRAME;
 use super::*;
 
 /// The message kinds whose decoders the search must reach with mutated bodies.
-const DECODERS: [Kind; 7] = [
+const DECODERS: [Kind; 10] = [
     Kind::Hello,
     Kind::Call,
     Kind::CallText,
+    Kind::Begin,
+    Kind::Commit,
+    Kind::Rollback,
     Kind::Ping,
     Kind::Credit,
     Kind::Cancel,
@@ -39,12 +42,13 @@ const CLIENT_KINDS: [Kind; 16] = [
 ];
 
 /// The kinds a server sends after Ready.
-const SERVED_KINDS: [Kind; 5] = [
+const SERVED_KINDS: [Kind; 6] = [
     Kind::Pong,
     Kind::ResultType,
     Kind::Rows,
     Kind::End,
     Kind::Error,
+    Kind::TxnOpened,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,7 +70,7 @@ fn body(rng: &mut Rng, kind: Kind) -> Vec<u8> {
                 .write()
                 .expect("the Hello encodes")
         }
-        Kind::Ping => rng.next_u64().to_le_bytes().to_vec(),
+        Kind::Ping | Kind::Rollback => rng.next_u64().to_le_bytes().to_vec(),
         Kind::Credit => (CREDIT as u32).to_le_bytes().to_vec(),
         Kind::Cancel | Kind::Goodbye => Vec::new(),
         Kind::Call => match rng.below(3) {
@@ -88,6 +92,18 @@ fn body(rng: &mut Rng, kind: Kind) -> Vec<u8> {
             };
             text(t, vec![n], CREDIT)
         }
+        Kind::Begin => wire::Begin {
+            read_only: rng.below(2) == 0,
+            priority: (rng.below(2) == 0).then_some(1),
+            ..wire::Begin::default()
+        }
+        .write(),
+        Kind::Commit => wire::Commit {
+            txn: rng.next_u64(),
+            request: None,
+            durability: (rng.below(2) == 0).then_some(wire::Durability::Local),
+        }
+        .write(),
         _ => (0..rng.below(12)).map(|_| rng.next_u64() as u8).collect(),
     }
 }
@@ -437,6 +453,9 @@ fn served_message(case: &str, m: &Message, nonce: u64, e: &Expect) -> bool {
         }
         Kind::End => {
             End::read(&m.body).unwrap_or_else(|err| panic!("{case}: End: {err:?}"));
+        }
+        Kind::TxnOpened => {
+            wire::read_txn(&m.body).unwrap_or_else(|err| panic!("{case}: TxnOpened: {err:?}"));
         }
         _ => {}
     }

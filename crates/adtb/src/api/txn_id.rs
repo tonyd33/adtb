@@ -11,6 +11,17 @@ impl TxnId {
         TxnId(raw)
     }
 
+    /// Returns the id a client sent as the `u64` `wire`, `None` for one no transaction takes:
+    /// zero or at least 2^63.
+    pub fn from_wire(wire: u64) -> Option<TxnId> {
+        i64::try_from(wire).ok().filter(|n| *n > 0).map(TxnId)
+    }
+
+    /// Returns the id as the `u64` a client is sent.
+    pub fn to_wire(self) -> u64 {
+        self.0.unsigned_abs()
+    }
+
     pub const fn get(self) -> i64 {
         self.0
     }

@@ -138,10 +138,12 @@ requires. Built: a connection's buffers, bounds, `Recv`, `Send` and
 end, the listener, the reaper's handshake limit and stream idle wakes,
 the shutdown order, and over them the wire protocol's preface, Hello
 with peer authentication and binding, Ready, Call and CallText with
-their ResultType, Rows, End and Error, Credit, Cancel, Ping, Goodbye,
+their ResultType, Rows, End and Error, Begin with its TxnOpened, Commit,
+Rollback and a Call or CallText naming a transaction over the registry
+of §3.3, Credit, Cancel, Ping, Goodbye,
 the stream idle limit and `Retry { Shutdown }`. Not built: TLS, SCRAM
-and certificate authentication, Begin, Commit, Rollback and Append,
-each answered `Rejected { Denied }`, Subscribe and FeedAck, answered
+and certificate authentication, Append,
+answered `Rejected { Denied }`, Subscribe and FeedAck, answered
 `Fatal { Malformed }` as a feature not granted, request numbers,
 assertions, compression, the admission
 byte bound on a request's bytes and the listener's bound on its

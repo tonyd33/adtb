@@ -259,7 +259,8 @@ impl<R: Runtime> Stream<R> {
     }
 
     /// Returns the final message once every message formed has been framed and the task has
-    /// settled: End, or Error with the encoded prelude `Error`.
+    /// settled: End, TxnOpened naming the transaction a Begin opened, or Error with the encoded
+    /// prelude `Error`.
     pub(super) fn last(&self) -> Option<(Kind, Vec<u8>)> {
         let c = self.done.as_ref()?;
         if !self.msgs.is_empty() {
@@ -297,9 +298,10 @@ impl<R: Runtime> Stream<R> {
                 }
                 return Some(error(e));
             }
-            Completion::Begun { .. } | Completion::RolledBack => {
-                unreachable!("a call settles as neither a begin nor a rollback")
+            Completion::Begun { txn } => {
+                return Some((Kind::TxnOpened, txn.to_wire().to_le_bytes().to_vec()));
             }
+            Completion::RolledBack => end(None, None, 1, false),
         };
         Some((Kind::End, end.write()))
     }

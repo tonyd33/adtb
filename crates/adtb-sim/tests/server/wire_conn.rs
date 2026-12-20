@@ -893,9 +893,9 @@ fn a_refused_call_answers_one_error_on_its_stream() {
             "a reused stream id: {last:?}"
         );
         let unserved = [
-            (Kind::Begin, REJECTED, DENIED),
-            (Kind::Commit, REJECTED, DENIED),
-            (Kind::Rollback, REJECTED, DENIED),
+            (Kind::Begin, FATAL, MALFORMED),
+            (Kind::Commit, FATAL, MALFORMED),
+            (Kind::Rollback, FATAL, MALFORMED),
             (Kind::Append, REJECTED, DENIED),
             (Kind::Subscribe, FATAL, MALFORMED),
             (Kind::FeedAck, FATAL, MALFORMED),
@@ -1210,3 +1210,6 @@ fn a_failed_client_assertion_fails_the_run_with_its_payload() {
 
 #[path = "wire_fuzz.rs"]
 mod fuzz;
+
+#[path = "wire_txn.rs"]
+mod txn;
