@@ -44,7 +44,7 @@ pub use layout::{
     field_type, is_record, key_type, key_value_ty, new_order_keys, row, scalar, stored_ctors,
     type_nodes,
 };
-pub use links::{Connection, Cx, Linked};
+pub use links::{Connection, Cx, Linked, Submitted};
 pub use memory::{
     Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
 };

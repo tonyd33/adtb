@@ -33,12 +33,21 @@ pub trait Connection<R: Runtime>: Send + 'static {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ConnId(u64);
 
+/// An op a connection submitted, unique among its ops in flight. A ticket alone names an op only
+/// on the worker queue it went on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Submitted {
+    worker: usize,
+    ticket: Ticket,
+}
+
 /// One step of a connection on the worker that runs it.
 pub struct Cx<'a, R: Runtime> {
     rt: &'a R,
+    worker: usize,
     queue: &'a Ranked<Queue<R>>,
     id: ConnId,
-    done: Vec<Completion>,
+    done: Vec<(Submitted, Completion)>,
     submitted: usize,
     closing: bool,
 }
@@ -56,18 +65,21 @@ impl<R: Runtime> Cx<'_, R> {
 
     /// Returns the completions of the connection's ops that arrived since its last step, taking
     /// them.
-    pub fn completions(&mut self) -> Vec<Completion> {
+    pub fn completions(&mut self) -> Vec<(Submitted, Completion)> {
         std::mem::take(&mut self.done)
     }
 
     /// Submit `op` on the queue of the worker running the step. Its completion wakes the
     /// connection and reaches it in a later step, which may run on another worker.
-    pub fn submit(&mut self, op: Op) -> Ticket {
+    pub fn submit(&mut self, op: Op) -> Submitted {
         let mut q = self.queue.lock(self.rt);
         let ticket = q.io.submit(op);
         q.routes.insert(ticket, self.id);
         self.submitted += 1;
-        ticket
+        Submitted {
+            worker: self.worker,
+            ticket,
+        }
     }
 }
 
@@ -96,7 +108,7 @@ struct Slot<R: Runtime> {
     state: State,
     /// `None` while it runs.
     conn: Option<Box<dyn Connection<R>>>,
-    inbox: Vec<Completion>,
+    inbox: Vec<(Submitted, Completion)>,
     in_flight: usize,
 }
 
@@ -119,7 +131,7 @@ pub(super) struct Links<R: Runtime> {
 pub(super) struct Taken<R: Runtime> {
     id: ConnId,
     conn: Box<dyn Connection<R>>,
-    done: Vec<Completion>,
+    done: Vec<(Submitted, Completion)>,
     closing: bool,
 }
 
@@ -203,7 +215,11 @@ impl<R: Runtime> Links<R> {
                         c.ticket
                     )
                 });
-                done.push((id, c));
+                let op = Submitted {
+                    worker: i,
+                    ticket: c.ticket,
+                };
+                done.push((id, op, c));
             }
         }
         if done.is_empty() {
@@ -211,13 +227,13 @@ impl<R: Runtime> Links<R> {
         }
         let mut t = self.table.lock(rt);
         let mut ready = false;
-        for (id, c) in done {
+        for (id, op, c) in done {
             let slot = t
                 .slots
                 .get_mut(&id)
                 .expect("a connection with an op in flight has a slot");
             slot.in_flight -= 1;
-            slot.inbox.push(c);
+            slot.inbox.push((op, c));
             ready |= t.wake(id);
         }
         ready
@@ -285,6 +301,7 @@ impl<R: Runtime> Links<R> {
         } = taken;
         let mut cx = Cx {
             rt,
+            worker: i,
             queue: &self.queues[i],
             id,
             done,

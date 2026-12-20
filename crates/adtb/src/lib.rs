@@ -45,4 +45,4 @@ pub use catalog::{Dormant, version_hash};
 pub use delta::{CheckPlan, Part as DeltaPart};
 pub use exec::HostError;
 pub use exec::Val as Value;
-pub use exec::{Connection, Cx, Linked, Scheduler};
+pub use exec::{Connection, Cx, Linked, Scheduler, Submitted};

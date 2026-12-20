@@ -10,9 +10,9 @@ use std::time::Duration;
 use adtb::daemon::Poke;
 use adtb::runtime::{
     AlignedBuf, Completion, Done, FatalIo, Instant, IoError, Op, Peer, Runtime, Shut, SocketId,
-    ThreadId, Ticket,
+    ThreadId,
 };
-use adtb::{Connection, Cx, Linked, Scheduler};
+use adtb::{Connection, Cx, Linked, Scheduler, Submitted};
 use adtb_sys::lock::Lock;
 
 /// What a connection's bytes mean.
@@ -366,12 +366,12 @@ struct Link<R: Runtime> {
     out: Vec<u8>,
     /// The bytes sent, counted from the first.
     sent: u64,
-    recv: Option<Ticket>,
-    send: Option<Ticket>,
+    recv: Option<Submitted>,
+    send: Option<Submitted>,
     /// The `UserName` of a Unix peer's user, in flight.
-    lookup: Option<Ticket>,
+    lookup: Option<Submitted>,
     /// The `Shutdown` or `CloseSocket` in flight.
-    ctl: Option<Ticket>,
+    ctl: Option<Submitted>,
     peer_ended: bool,
     /// The error of the first `Recv` or `Send` that failed.
     failed: Option<IoError>,
@@ -382,8 +382,8 @@ struct Link<R: Runtime> {
 }
 
 impl<R: Runtime> Link<R> {
-    fn take(&mut self, c: Completion) {
-        if self.recv == Some(c.ticket) {
+    fn take(&mut self, op: Submitted, c: Completion) {
+        if self.recv == Some(op) {
             self.recv = None;
             match c.result {
                 Ok(Done::Received(0)) => self.peer_ended = true,
@@ -395,7 +395,7 @@ impl<R: Runtime> Link<R> {
                 Err(e) => self.failed = self.failed.or(Some(e)),
                 Ok(other) => panic!("a Recv completed as {other:?}"),
             }
-        } else if self.send == Some(c.ticket) {
+        } else if self.send == Some(op) {
             self.send = None;
             match c.result {
                 Ok(Done::Sent(n)) => {
@@ -405,14 +405,14 @@ impl<R: Runtime> Link<R> {
                 Err(e) => self.failed = self.failed.or(Some(e)),
                 Ok(other) => panic!("a Send completed as {other:?}"),
             }
-        } else if self.lookup == Some(c.ticket) {
+        } else if self.lookup == Some(op) {
             self.lookup = None;
             self.origin.user = Some(match c.result {
                 Ok(Done::UserName(name)) => Ok(name),
                 Err(e) => Err(e),
                 Ok(other) => panic!("a UserName completed as {other:?}"),
             });
-        } else if self.ctl == Some(c.ticket) {
+        } else if self.ctl == Some(op) {
             self.ctl = None;
             self.phase = match self.phase {
                 Phase::ShutSend => Phase::Lingering,
@@ -421,7 +421,7 @@ impl<R: Runtime> Link<R> {
                 p => unreachable!("a link in {p:?} has no Shutdown or CloseSocket in flight"),
             };
         } else {
-            panic!("a link was handed {:?}, which it did not submit", c.ticket);
+            panic!("a link was handed {op:?}, which it did not submit");
         }
     }
 
@@ -554,8 +554,8 @@ impl<R: Runtime> Link<R> {
 
 impl<R: Runtime> Connection<R> for Link<R> {
     fn step(&mut self, cx: &mut Cx<'_, R>) -> bool {
-        for c in cx.completions() {
-            self.take(c);
+        for (op, c) in cx.completions() {
+            self.take(op, c);
         }
         if cx.closing() {
             self.hub.drain_one(&self.watch, cx.now() + DRAIN);
