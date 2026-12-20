@@ -284,9 +284,17 @@ pub enum Refusal {
     CatalogMismatch = 12,
     EditionLocked = 13,
     UnknownEdition = 14,
+    Shutdown = 15,
+    Serialization = 16,
+    SafePointTimeout = 17,
+    StreamIdle = 18,
+    FileChanged = 19,
+    Fenced = 20,
+    ReplayConflict = 21,
+    Internal = 22,
 }
 
-const REFUSALS: [Refusal; 14] = [
+const REFUSALS: [Refusal; 22] = [
     Refusal::UnsupportedProtocol,
     Refusal::AuthFailed,
     Refusal::Overloaded,
@@ -301,6 +309,14 @@ const REFUSALS: [Refusal; 14] = [
     Refusal::CatalogMismatch,
     Refusal::EditionLocked,
     Refusal::UnknownEdition,
+    Refusal::Shutdown,
+    Refusal::Serialization,
+    Refusal::SafePointTimeout,
+    Refusal::StreamIdle,
+    Refusal::FileChanged,
+    Refusal::Fenced,
+    Refusal::ReplayConflict,
+    Refusal::Internal,
 ];
 
 /// The body of an Error before Ready.

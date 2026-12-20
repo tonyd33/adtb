@@ -599,6 +599,8 @@ fn malformed(detail: String) -> Error {
 }
 
 /// Returns the refusal before Ready of the bind error `e`.
+/// Returns the pre-Ready refusal answering `e`: a reason with a code of its own keeps it, a closed
+/// database answers `Shutdown` and every other reason `Internal`.
 fn refusal(e: &Error) -> (Refusal, String) {
     let detail = e.to_string();
     let reason = match e {
@@ -609,10 +611,66 @@ fn refusal(e: &Error) -> (Refusal, String) {
             RejectReason::Retired { .. } => Refusal::Retired,
             RejectReason::BundleExpired { .. } => Refusal::BundleExpired,
             RejectReason::BundleSuperseded { .. } => Refusal::BundleSuperseded,
-            _ => Refusal::Denied,
+            RejectReason::Denied { .. } => Refusal::Denied,
+            RejectReason::AuthFailed => Refusal::AuthFailed,
+            RejectReason::UnsupportedProtocol { .. } => Refusal::UnsupportedProtocol,
+            RejectReason::UnknownDatabase { .. } => Refusal::UnknownDatabase,
+            RejectReason::EditionLocked => Refusal::EditionLocked,
+            RejectReason::UnknownEdition { .. } => Refusal::UnknownEdition,
+            RejectReason::Closed => Refusal::Shutdown,
+            RejectReason::Violated { .. }
+            | RejectReason::KeyViolation { .. }
+            | RejectReason::KeyChanged { .. }
+            | RejectReason::NotOpen { .. }
+            | RejectReason::UserError { .. }
+            | RejectReason::Faulted { .. }
+            | RejectReason::Invalid { .. }
+            | RejectReason::SchemaRefused { .. }
+            | RejectReason::Untranslatable { .. }
+            | RejectReason::BadInput { .. }
+            | RejectReason::SchemaMismatch { .. }
+            | RejectReason::Cancelled
+            | RejectReason::Terminated
+            | RejectReason::DeadlineExceeded
+            | RejectReason::StatementLimit { .. }
+            | RejectReason::TransactionExpired { .. }
+            | RejectReason::TransactionBusy
+            | RejectReason::MixedVersions
+            | RejectReason::UnknownQuery
+            | RejectReason::UnknownTransaction
+            | RejectReason::BundleStale { .. }
+            | RejectReason::DowngradeRefused { .. }
+            | RejectReason::TooOld { .. }
+            | RejectReason::HistoryUnavailable { .. }
+            | RejectReason::PositionNotOnHistory { .. }
+            | RejectReason::WrongVersion { .. }
+            | RejectReason::ReadOnlyReplica { .. }
+            | RejectReason::RequestExpired
+            | RejectReason::RequestReused
+            | RejectReason::MigrationInProgress
+            | RejectReason::DumpDamaged { .. }
+            | RejectReason::BackupDamaged { .. }
+            | RejectReason::RestorePointUnavailable { .. }
+            | RejectReason::Internal { .. }
+            | RejectReason::RowTooLarge { .. }
+            | RejectReason::KeyTooLarge { .. } => Refusal::Internal,
         },
-        Error::Retry { .. } => Refusal::Overloaded,
-        Error::Fatal { .. } => Refusal::Denied,
+        Error::Retry { reason } => match reason {
+            RetryReason::Serialization { .. } => Refusal::Serialization,
+            RetryReason::SafePointTimeout { .. } => Refusal::SafePointTimeout,
+            RetryReason::Overloaded { .. } => Refusal::Overloaded,
+            RetryReason::StreamIdle { .. } => Refusal::StreamIdle,
+            RetryReason::FileChanged { .. } => Refusal::FileChanged,
+            RetryReason::Fenced => Refusal::Fenced,
+            RetryReason::ReplayConflict { .. } => Refusal::ReplayConflict,
+            RetryReason::Shutdown => Refusal::Shutdown,
+        },
+        Error::Fatal { reason } => match reason {
+            FatalReason::Malformed { .. } => Refusal::Malformed,
+            FatalReason::Quarantined { .. }
+            | FatalReason::MissingFunction { .. }
+            | FatalReason::Storage { .. } => Refusal::Internal,
+        },
     };
     (reason, detail)
 }
