@@ -2,12 +2,15 @@
 //! queue of its own.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
 
+use adtb_sys::fatal::contain;
 use adtb_sys::lock::Lock;
+use adtb_sys::pages;
 
 use super::sched::Inner;
-use crate::runtime::{Completion, Instant, Io, Op, Runtime, Ticket};
+use crate::runtime::{Completion, FatalIo, Instant, Io, Op, Runtime, Ticket};
 
 /// Work the scheduler runs in steps on its workers, ahead of calls and outside admission: one
 /// step per wake, however many wakes came before it ran.
@@ -18,6 +21,12 @@ pub trait Connection<R: Runtime>: Send + 'static {
     /// Postconditions: it waits on no op on the worker. On `true`, no op it submitted is in
     /// flight and none has completed unseen.
     fn step(&mut self, cx: &mut Cx<'_, R>) -> bool;
+
+    /// End a connection whose step raised the fatal I/O failure `failure`: it serves nothing
+    /// more, and its later steps end it, closing its socket once no op it submitted is in flight.
+    ///
+    /// Preconditions: the step that raised `failure` had taken every completion it was handed.
+    fn fatal(&mut self, failure: FatalIo);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -218,9 +227,11 @@ impl<R: Runtime> Links<R> {
         !self.queues[i].lock(rt).routes.is_empty()
     }
 
-    /// Run one step of `taken` on worker `i`, then leave it idle, queue it again or drop it.
+    /// Run one step of `taken` on worker `i`, then leave it idle, queue it again or drop it. A
+    /// step that raises a fatal I/O failure hands it to the connection, which runs again.
     ///
-    /// Panic when it ends with an op in flight.
+    /// Panic when it ends with an op in flight, and, in debug builds and under `latch-checks`,
+    /// when it returns holding a page latch.
     pub(super) fn step(&self, rt: &R, i: usize, taken: Taken<R>) {
         let Taken { id, mut conn, done } = taken;
         let mut cx = Cx {
@@ -230,7 +241,18 @@ impl<R: Runtime> Links<R> {
             done,
             submitted: 0,
         };
-        let ended = conn.step(&mut cx);
+        let ran = contain(AssertUnwindSafe(|| conn.step(&mut cx)));
+        assert!(
+            pages::latched_by_this_thread() == 0,
+            "a connection's step returned holding a page latch"
+        );
+        let (ended, failed) = match ran {
+            Ok(ended) => (ended, false),
+            Err(failure) => {
+                conn.fatal(failure);
+                (false, true)
+            }
+        };
         let (submitted, unseen) = (cx.submitted, cx.done.len());
         let mut t = self.table.lock(rt);
         let slot = t
@@ -255,7 +277,7 @@ impl<R: Runtime> Links<R> {
             slot.inbox = back;
         }
         slot.conn = Some(conn);
-        if woken || unseen > 0 {
+        if woken || failed || unseen > 0 {
             slot.state = State::Ready;
             t.ready.push_back(id);
         } else {

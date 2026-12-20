@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use adtb::daemon::Poke;
 use adtb::runtime::{
-    AlignedBuf, Completion, Done, Instant, IoError, Op, Peer, Runtime, Shut, SocketId, ThreadId,
-    Ticket,
+    AlignedBuf, Completion, Done, FatalIo, Instant, IoError, Op, Peer, Runtime, Shut, SocketId,
+    ThreadId, Ticket,
 };
 use adtb::{Connection, Cx, Linked, Scheduler};
 use adtb_sys::lock::Lock;
@@ -552,5 +552,13 @@ impl<R: Runtime> Connection<R> for Link<R> {
             return true;
         }
         false
+    }
+
+    fn fatal(&mut self, _: FatalIo) {
+        // A later phase already shuts and closes the socket.
+        if matches!(self.phase, Phase::Open | Phase::Draining) {
+            self.out.clear();
+            self.phase = Phase::ShutBoth;
+        }
     }
 }

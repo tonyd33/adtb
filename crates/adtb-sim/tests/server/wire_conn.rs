@@ -4,16 +4,18 @@
 //! wire.md and catalog.md's constructor ids state.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Done, Io, Op, Runtime, SocketId, ThreadId, Threads, Ticket,
+    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Io, IoError, Op, OpKind, Runtime,
+    SocketId, ThreadId, Threads, Ticket,
 };
 use adtb::{Database, Log, Registration};
 use adtb_server::{Config, Server, Settings, Wire};
-use adtb_sim::{Sim, SimRuntime};
+use adtb_sim::{Action, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::open;
 use adtb_wire::wire::{
     self, Bind, Call, CallOptions, CallText, Chunks, Decoder, Direction, End, Hello, Kind, Limits,
@@ -95,15 +97,35 @@ fn bound() -> Option<Bind> {
     })
 }
 
-/// A database with the bundle registered, `web` mapped from the OS user `tester` on the
-/// listener `local` and called `ann` there too, `web` holding `adhoc` and the bundle's call
-/// grant, and a server of it listening; `body` runs as the client.
+/// How a served database and its server end once the client's body returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// Shut the server down, then close the database.
+    Shutdown,
+    /// Shut the server down and drop it, then close the database a fatal I/O failure stopped,
+    /// which raises that failure.
+    Stopped,
+}
+
 fn served(
     seed: u64,
     rows: usize,
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
-    Sim::new(seed, adtb_sim::Config::default()).run(move |rt| {
+    served_to(seed, rows, Ending::Shutdown, body);
+}
+
+/// A database with the bundle registered, `web` mapped from the OS user `tester` on the
+/// listener `local` and called `ann` there too, `web` holding `adhoc` and the bundle's call
+/// grant, and a server of it listening; `body` runs as the client, then the server and the
+/// database end as `end` states.
+fn served_to(
+    seed: u64,
+    rows: usize,
+    end: Ending,
+    body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
+) {
+    let outcome = Sim::new(seed, adtb_sim::Config::default()).run(move |rt| {
         let at = |log: &[&str]| {
             open::opened(
                 &rt,
@@ -159,12 +181,33 @@ fn served(
             .listen(addr, Settings::default())
             .expect("it listens");
         let threads = body(&rt, &addr);
-        server.shutdown(Duration::from_millis(50));
+        let open = match end {
+            Ending::Shutdown => {
+                server.shutdown(Duration::from_millis(50));
+                Some(db)
+            }
+            Ending::Stopped => {
+                server.shutdown(Duration::from_millis(50));
+                drop(server);
+                Some(db)
+            }
+        };
         for t in threads {
             rt.join(t);
         }
-        db.close().expect("it closes");
+        if let Some(db) = open {
+            if end == Ending::Stopped {
+                let closed = catch_unwind(AssertUnwindSafe(|| db.close()));
+                let payload = closed.expect_err("the close raises the failure that stopped it");
+                let failure = (payload.downcast_ref::<FatalIo>())
+                    .expect("the close raises a fatal I/O failure");
+                assert_eq!(IoError::Failed, failure.cause());
+            } else {
+                db.close().expect("it closes");
+            }
+        }
     });
+    assert_eq!(Outcome::Finished, outcome, "seed {seed}, {end:?}");
 }
 
 fn write(db: &Database<SimRuntime>, text: &str) {
@@ -292,7 +335,7 @@ impl Client {
                 self.stale.push(timer);
             }
             match c.result {
-                Err(adtb::runtime::IoError::Canceled) => {}
+                Err(IoError::Canceled) => {}
                 Ok(Done::Received(0)) | Err(_) => self.ended = true,
                 Ok(Done::Received(n)) => {
                     let buf = c.buf.expect("a Recv returns its buffer");
@@ -608,6 +651,30 @@ fn a_hello_the_server_does_not_serve_answers_one_refusal_and_closes() {
                 c.closed_within(WAIT),
                 "{h:?}: the server closes after its refusal"
             );
+            c.close();
+        }
+        Vec::new()
+    });
+}
+
+/// A fatal I/O failure a bound Hello's step meets ends that connection unanswered and not its
+/// worker: each later Hello, past the number of workers, ends so too, and the server shuts down.
+#[test]
+fn a_fatal_failure_in_a_hello_closes_its_connection_unanswered() {
+    served_to(13, 0, Ending::Stopped, |rt, addr| {
+        rt.plan(Plan::new().rule(
+            Match::kinds([OpKind::Write, OpKind::Sync]).prefixed("wire.adt-log"),
+            Action::Fail(IoError::Failed),
+        ));
+        let denied = Bind {
+            bundle: "web-9.9".into(),
+            version: version(),
+            catalog: None,
+        };
+        for i in 0..3 {
+            let mut c = Client::connect(rt, addr);
+            c.greet(&hello(Some(denied.clone()), "peer", "web"));
+            assert!(c.closed_within(WAIT), "Hello {i} closes with no reply");
             c.close();
         }
         Vec::new()
