@@ -1343,8 +1343,9 @@ minor version defined.
 
 A feature is a named capability offered in Hello and granted in
 Ready. A peer must not use a feature that was not granted. Protocol
-1.0 defines the feature `arrow` (Arrow format results, §5.4) and
-`feeds` (Subscribe, §9); a server that grants neither still conforms.
+1.0 defines the feature `arrow` (Arrow format results, §5.4, and the
+Append stream, §7.3, whose data is Arrow IPC) and `feeds` (Subscribe,
+§9); a server that grants neither still conforms.
 
 ### 13.3 Compatibility promise
 
@@ -1379,9 +1380,10 @@ transport, authentication, flow control and encoding.
 | Cancel | `CancelToken::cancel` |
 | Push | `Bundle::notices` |
 
-Subscribe, FeedAck and Push are outside the parity set of milestone 10
-of the implementation plan: they join it, on both sides, in milestone
-10b. Their rows above, and §9 and §10, state what they mean.
+Subscribe, FeedAck, Push, Append and Arrow format results are outside
+the parity set of milestone 10 of the implementation plan: they join
+it, on both sides, in milestone 10b. Their rows above, and §5.4, §7.3,
+§9 and §10, state what they mean.
 
 The in-process API has operations with no message: opening a file,
 host functions and the metrics callback

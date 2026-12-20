@@ -926,8 +926,10 @@ idempotent writes: in process no reply is lost, so a call that returns
 an error has not committed.
 
 Feeds (§4.4) and notices (§4.5), the in-process side of Subscribe,
-FeedAck and Push, are outside the parity set of milestone 10 of the
-implementation plan and join it in milestone 10b
+FeedAck and Push, `call_arrow` (§4.2), the in-process side of Arrow
+format results, and the bulk append, the in-process side of Append, are
+outside the parity set of milestone 10 of the implementation plan and
+join it in milestone 10b
 ([wire.md](wire.md#14-parity-with-the-in-process-api)).
 
 Rulings: net/parity/mirror
