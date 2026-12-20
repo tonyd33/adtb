@@ -18,6 +18,7 @@ use adtb::{Database, Log, OpenOptions, Registration};
 use adtb_server::{Config, Server, Settings, Wire};
 use adtb_sim::{Action, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::open;
+use adtb_testkit::Unwound;
 use adtb_wire::wire::{
     self, Bind, Call, CallOptions, CallText, Chunks, Decoder, Direction, End, Hello, Kind, Limits,
     Message, MessageLimits, PREFACE, Param, Proto, Reader, Ready, Reassembler, Refusal, Refused,
@@ -193,40 +194,35 @@ fn served_to(
         let addr = server
             .listen(addr, Settings::default())
             .expect("it listens");
+        let (mut server, mut db) = (Unwound::new(server), Unwound::new(db));
         let threads = body(&rt, &addr);
-        let open = match end {
-            Ending::Shutdown => {
-                server.shutdown(Duration::from_millis(50));
-                Some(db)
-            }
+        match end {
+            Ending::Shutdown => server.get().shutdown(Duration::from_millis(50)),
             Ending::Stopped => {
-                server.shutdown(Duration::from_millis(50));
-                drop(server);
-                Some(db)
+                server.get().shutdown(Duration::from_millis(50));
+                drop(server.take());
             }
-            Ending::Drop => {
-                drop(server);
-                Some(db)
-            }
+            Ending::Drop => drop(server.take()),
             Ending::Close => {
-                db.close().expect("it closes");
-                drop(server);
-                None
+                db.take().close().expect("it closes");
+                drop(server.take());
             }
-        };
+        }
         for t in threads {
             rt.join(t);
         }
-        if let Some(db) = open {
-            if end == Ending::Stopped {
-                let closed = catch_unwind(AssertUnwindSafe(|| db.close()));
-                let payload = closed.expect_err("the close raises the failure that stopped it");
-                let failure = (payload.downcast_ref::<FatalIo>())
-                    .expect("the close raises a fatal I/O failure");
-                assert_eq!(IoError::Failed, failure.cause());
-            } else {
-                db.close().expect("it closes");
-            }
+        if end == Ending::Close {
+            return;
+        }
+        let db = db.take();
+        if end == Ending::Stopped {
+            let closed = catch_unwind(AssertUnwindSafe(|| db.close()));
+            let payload = closed.expect_err("the close raises the failure that stopped it");
+            let failure =
+                (payload.downcast_ref::<FatalIo>()).expect("the close raises a fatal I/O failure");
+            assert_eq!(IoError::Failed, failure.cause());
+        } else {
+            db.close().expect("it closes");
         }
     });
     assert_eq!(Outcome::Finished, outcome, "seed {seed}, {end:?}");
@@ -1182,6 +1178,33 @@ fn a_shutdown_drop_or_close_answers_a_running_call_with_retry_shutdown() {
                 vec![t]
             },
         );
+    }
+}
+
+/// A client's failed assertion, on the run's own thread or on a thread it spawned while it waits,
+/// fails the run at once with the assertion's payload.
+#[test]
+fn a_failed_client_assertion_fails_the_run_with_its_payload() {
+    const FAILED: &str = "the client's assertion fails";
+    for spawned in [false, true] {
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            served(20, 0, move |rt, addr| {
+                if !spawned {
+                    let _client = ready(rt, addr, bound());
+                    std::panic::panic_any(FAILED);
+                }
+                let (rt2, addr) = (rt.clone(), addr.clone());
+                let t = rt.spawn("client", move || {
+                    let _client = ready(&rt2, &addr, bound());
+                    std::panic::panic_any(FAILED);
+                });
+                rt.join(t);
+                Vec::new()
+            });
+        }));
+        let payload = run.expect_err("the run fails");
+        let got = payload.downcast_ref::<&str>().copied();
+        assert_eq!(Some(FAILED), got, "spawned {spawned}");
     }
 }
 

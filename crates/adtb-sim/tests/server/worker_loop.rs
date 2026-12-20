@@ -17,7 +17,7 @@ use adtb_exec::exec::{Entry, Priority, Resumable, Scheduler, Step, Stopped};
 use adtb_server::{Bounds, Served, Server, Service, Settings, Turn};
 use adtb_sim::{Config, NetFaults, Node, Sim, SimRuntime};
 use adtb_sys::os::{Backend, OsRuntime};
-use adtb_testkit::{backends, profile, scratch::Scratch};
+use adtb_testkit::{Unwound, backends, profile, scratch::Scratch};
 
 /// Echoes each frame of a 4-byte little-endian length and that many bytes.
 #[derive(Default)]
@@ -491,15 +491,20 @@ fn serve(seed: u64, fault: Fault) -> Run {
     let run = out.clone();
     Sim::new(seed, Config::default()).run(move |rt| {
         rt.set_net_faults(fault.faults());
-        let sched = Scheduler::start(rt.clone(), workers);
-        let server = Server::new(rt.clone(), sched.clone(), || Box::new(Echo::default()));
+        let sched = Unwound::new(Scheduler::start(rt.clone(), workers));
+        let server = Server::new(
+            rt.clone(),
+            sched.get().clone(),
+            || Box::new(Echo::default()),
+        );
+        let server = Unwound::new(server);
         let settings = Settings {
             handshake: LIMIT,
             bounds: BOUNDS,
             ..Settings::default()
         };
         let addr = Addr::Unix(PathBuf::from("/run/adtb/loop.sock"));
-        let addr = server.listen(addr, settings).expect("the server listens");
+        let addr = (server.get().listen(addr, settings)).expect("the server listens");
         let main = rt.current();
         let started = Arc::new(AtomicUsize::new(0));
         let (mut finishing, mut lingering) = (Vec::new(), Vec::new());
@@ -521,7 +526,7 @@ fn serve(seed: u64, fault: Fault) -> Run {
             }
         }
         await_count(&rt, &started, kinds.len());
-        run.lock().unwrap().ran = Some(call(&rt, &sched));
+        run.lock().unwrap().ran = Some(call(&rt, sched.get()));
         if fault == Fault::Partition {
             let mut q = Q::new(&rt);
             sleep(&mut q, cut);
@@ -533,8 +538,8 @@ fn serve(seed: u64, fault: Fault) -> Run {
             rt.join(t);
         }
         run.lock().unwrap().down = Some(rt.now());
-        server.shutdown(Duration::from_millis(5));
-        run.lock().unwrap().most = server.most_held();
+        server.get().shutdown(Duration::from_millis(5));
+        run.lock().unwrap().most = server.get().most_held();
         for t in lingering {
             rt.join(t);
         }

@@ -39,8 +39,10 @@ pub mod spec;
 pub mod writes;
 
 mod rng;
+mod unwound;
 
 pub use rng::Rng;
+pub use unwound::Unwound;
 
 /// Returns the array of the values of type `$t` listed, in their order. Fail to compile unless the
 /// list names every value of `$t` once.
