@@ -302,3 +302,44 @@ fn a_stream_opened_after_the_stream_idle_limit_changes_meets_the_new_limit() {
         },
     );
 }
+
+/// A connection the server refused or never greeted, whose peer neither sends nor closes, is
+/// closed by a shutdown within its linger limit.
+#[test]
+fn a_shutdown_closes_a_refused_or_ungreeted_connection_its_peer_leaves_open() {
+    let unknown = Hello {
+        database: "elsewhere".into(),
+        ..hello(bound(), "peer", "web")
+    };
+    for (seed, greeting) in [(30, Some(unknown)), (31, None)] {
+        served_to(
+            seed,
+            0,
+            Ending::Prompt,
+            |_, db| db,
+            move |rt, addr| {
+                let (rt2, addr) = (rt.clone(), addr.clone());
+                let main = rt.current();
+                let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let seen = started.clone();
+                let t = rt.spawn("client", move || {
+                    let mut c = Client::connect(&rt2, &addr);
+                    if let Some(h) = &greeting {
+                        c.greet(h);
+                        let m = c.next();
+                        let got = Refused::read(&m.body).expect("a refusal before Ready decodes");
+                        assert_eq!(Refusal::UnknownDatabase, got.reason, "{h:?}");
+                    }
+                    seen.store(true, std::sync::atomic::Ordering::Release);
+                    rt2.unpark(main);
+                    nap(&rt2, Duration::from_secs(60));
+                    c.close();
+                });
+                while !started.load(std::sync::atomic::Ordering::Acquire) {
+                    rt.park();
+                }
+                vec![t]
+            },
+        );
+    }
+}

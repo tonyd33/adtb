@@ -128,7 +128,7 @@ struct Entry<R: Runtime> {
     watch: Arc<Watch>,
     /// `None` until the scheduler has taken the connection.
     linked: Option<Linked<R>>,
-    /// The deadline the reaper last woke it for.
+    /// The deadline the reaper last woke it for, at or past which it then stepped.
     woken_for: Option<Instant>,
 }
 
@@ -325,14 +325,17 @@ impl<R: Runtime> Hub<R> {
                     (!e.watch.greeted.load(Ordering::Acquire)).then_some(e.watch.handshake_by);
                 let drain = *e.watch.drain_by.lock(&self.rt);
                 let wake = *e.watch.wake_at.lock(&self.rt);
-                let Some(at) = handshake.into_iter().chain(drain).chain(wake).min() else {
+                // A wake for a deadline came at or past it, so the connection's step saw every
+                // deadline at or before it as passed; each deadline set later lies past the time
+                // it was set, or, for a drain, wakes the connection itself.
+                let unseen = |at: &Instant| e.woken_for.is_none_or(|w| *at > w);
+                let deadlines = handshake.into_iter().chain(drain).chain(wake);
+                let Some(at) = deadlines.filter(unseen).min() else {
                     continue;
                 };
                 if at > now {
                     next = Some(next.map_or(at, |n| n.min(at)));
-                } else if e.woken_for != Some(at)
-                    && let Some(l) = &e.linked
-                {
+                } else if let Some(l) = &e.linked {
                     e.woken_for = Some(at);
                     due.push(l.clone());
                 }

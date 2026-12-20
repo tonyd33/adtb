@@ -104,6 +104,9 @@ fn bound() -> Option<Bind> {
 enum Ending {
     /// Shut the server down, then close the database.
     Shutdown,
+    /// Shut the server down, which returns within `Settings::default().linger` and a second of
+    /// the simulated clock, then close the database.
+    Prompt,
     /// Drop the server, then close the database.
     Drop,
     /// Close the database, then drop the server.
@@ -197,7 +200,7 @@ fn served_to(
         let (mut server, mut db) = (Unwound::new(server), Unwound::new(db));
         let threads = body(&rt, &addr);
         match end {
-            Ending::Shutdown => server.get().shutdown(Duration::from_millis(50)),
+            Ending::Shutdown | Ending::Prompt => shut(&rt, server.get(), end),
             Ending::Stopped => {
                 server.get().shutdown(Duration::from_millis(50));
                 drop(server.take());
@@ -226,6 +229,19 @@ fn served_to(
         }
     });
     assert_eq!(Outcome::Finished, outcome, "seed {seed}, {end:?}");
+}
+
+/// Shut `server` down with a drain of 50 ms, which for `Ending::Prompt` returns within the linger
+/// limit and a second of the simulated clock.
+fn shut(rt: &SimRuntime, server: &Server<SimRuntime>, end: Ending) {
+    let start = rt.now();
+    server.shutdown(Duration::from_millis(50));
+    let took = rt.now().saturating_since(start);
+    let limit = Settings::default().linger + Duration::from_secs(1);
+    assert!(
+        end != Ending::Prompt || took <= limit,
+        "the shutdown took {took:?}"
+    );
 }
 
 fn write(db: &Database<SimRuntime>, text: &str) {
