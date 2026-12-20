@@ -897,7 +897,15 @@ impl State {
         }
     }
 
+    /// Open the directory `path` names as a root, each `.` component and empty one after the
+    /// first left out as a host's file system resolves them.
     fn open_root(&mut self, path: String) -> Result<Done, IoError> {
+        let (lead, rest) = path.split_at(usize::from(path.starts_with('/')));
+        let parts: Vec<&str> = rest
+            .split('/')
+            .filter(|c| !matches!(*c, "" | "."))
+            .collect();
+        let path = format!("{lead}{}", parts.join("/"));
         if !self.disk.is_dir(&path) {
             return Err(IoError::NotFound);
         }
