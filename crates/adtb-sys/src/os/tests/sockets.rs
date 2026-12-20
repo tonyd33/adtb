@@ -529,20 +529,40 @@ fn a_connect_with_nobody_listening_fails_by_transport() {
     }
 }
 
+/// Returns the name `getent passwd` gives user `uid`, `None` when it finds none.
+fn host_user(uid: u32) -> Option<String> {
+    let out = std::process::Command::new("getent")
+        .args(["passwd", &uid.to_string()])
+        .output()
+        .expect("getent runs");
+    match out.status.code() {
+        Some(0) => {
+            let line = String::from_utf8(out.stdout).expect("getent prints UTF-8");
+            let name = line.split(':').next().expect("a passwd entry has a name");
+            Some(name.to_owned())
+        }
+        Some(2) => None,
+        other => panic!("getent passwd {uid} ended with {other:?}"),
+    }
+}
+
+/// The ids of a user the host names and of one it does not.
+const NAMED: u32 = 0;
+const UNNAMED: u32 = 4_000_000_000;
+
 #[test]
 #[cfg_attr(miri, ignore = "Miri reads no user database")]
 fn a_user_name_is_the_hosts() {
+    let named = host_user(NAMED).expect("the host names uid 0");
+    assert_eq!(None, host_user(UNNAMED), "the host names no uid {UNNAMED}");
     for backend in backends() {
         let dir = Dir::new();
         let mut q = Q::new(backend, &dir);
         assert_eq!(
-            Ok(Done::UserName("root".to_owned())),
-            q.run(Op::UserName { uid: 0 })
+            Ok(Done::UserName(named.clone())),
+            q.run(Op::UserName { uid: NAMED })
         );
-        assert_eq!(
-            Err(IoError::NotFound),
-            q.run(Op::UserName { uid: 4_000_000_000 })
-        );
+        assert_eq!(Err(IoError::NotFound), q.run(Op::UserName { uid: UNNAMED }));
     }
 }
 
@@ -670,8 +690,10 @@ fn a_socket_op_waiting_on_its_peer_holds_no_backend_thread() {
         });
         assert_eq!(Ok(Done::Removed), removed, "{backend:?}");
         assert_eq!(
-            Ok(Done::UserName("root".to_owned())),
-            q.run(Op::UserName { uid: 0 })
+            Ok(Done::UserName(
+                host_user(NAMED).expect("the host names uid 0")
+            )),
+            q.run(Op::UserName { uid: NAMED })
         );
         assert_eq!(
             Err(IoError::Canceled),

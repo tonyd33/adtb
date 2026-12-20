@@ -685,8 +685,8 @@ fn the_loop_serves_a_real_connection_and_shuts_down_clean_on_each_backend() {
     let backends = [Some(Backend::Pool { threads: 2 }), backends::uring(8)];
     for backend in backends.into_iter().flatten() {
         let dir = Scratch::new("worker_loop", "real");
-        let path = dir.path().canonicalize().unwrap().join("s.sock");
-        real(backend, &dir, Addr::Unix(path));
+        let sockets = Scratch::short("worker-loop");
+        real(backend, &dir, Addr::Unix(sockets.socket("s.sock")));
         let tcp = "127.0.0.1:0".parse().unwrap();
         real(backend, &dir, Addr::Tcp(tcp));
     }

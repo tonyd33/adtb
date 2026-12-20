@@ -11,14 +11,27 @@ pub struct Scratch {
     path: PathBuf,
 }
 
+/// The bytes of a Unix socket address's path on Linux, its closing NUL among them.
+const SUN_PATH: usize = 108;
+
 impl Scratch {
     /// Create a new directory under `target/tmp/GROUP`, unique across processes and calls.
     pub fn new(group: &str, label: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/tmp")
             .join(group);
         std::fs::create_dir_all(&parent).expect("create scratch parent");
+        Self::under(&parent, label)
+    }
+
+    /// Create a new directory under the host's temporary directory, unique across processes and
+    /// calls, whose path is short enough for a Unix socket's in it.
+    pub fn short(label: &str) -> Self {
+        Self::under(&std::env::temp_dir(), &format!("adtb-{label}"))
+    }
+
+    fn under(parent: &Path, label: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{label}-{}-{nonce}", std::process::id()));
@@ -28,6 +41,23 @@ impl Scratch {
                 Err(error) => panic!("create scratch directory: {error}"),
             }
         }
+    }
+
+    /// Returns the absolute path of the Unix socket `name` in the directory.
+    ///
+    /// Panic when the path, with its closing NUL, passes the bytes a Unix socket's address holds.
+    pub fn socket(&self, name: &str) -> PathBuf {
+        let path = (self.path.canonicalize())
+            .expect("the scratch directory resolves")
+            .join(name);
+        let len = path.as_os_str().len();
+        assert!(
+            len < SUN_PATH,
+            "the socket path {} is {len} bytes, past the {} a Unix socket's address holds",
+            path.display(),
+            SUN_PATH - 1
+        );
+        path
     }
 
     pub fn path(&self) -> &Path {
