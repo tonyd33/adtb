@@ -423,6 +423,7 @@ const OVERLOADED: u64 = 61;
 const STREAM_IDLE: u64 = 62;
 const SHUTDOWN: u64 = 481;
 const CANCELLED: u64 = 78;
+const DENIED: u64 = 72;
 const UNKNOWN_QUERY: u64 = 84;
 const UNKNOWN_TRANSACTION: u64 = 85;
 const MALFORMED: u64 = 104;
@@ -444,8 +445,14 @@ fn error_of(m: &Message) -> Vec<u8> {
 
 /// Returns whether Error message `m` is `Fatal { Malformed }` with some detail.
 fn is_malformed(m: &Message) -> bool {
+    has_detail(m, FATAL, MALFORMED)
+}
+
+/// Returns whether `m` is an Error of constructor `ctor` and reason `why`, whose one field is a
+/// text.
+fn has_detail(m: &Message, ctor: u64, why: u64) -> bool {
     let e = error_of(m);
-    let head = reason(FATAL, MALFORMED, &[]);
+    let head = reason(ctor, why, &[]);
     e.starts_with(&head) && {
         let mut r = Reader::new(&e[head.len()..], LIMITS);
         r.text().is_ok() && r.finish().is_ok()
@@ -889,6 +896,23 @@ fn a_refused_call_answers_one_error_on_its_stream() {
             data.is_empty() && is_malformed(&last),
             "a reused stream id: {last:?}"
         );
+        let unserved = [
+            (Kind::Begin, REJECTED, DENIED),
+            (Kind::Commit, REJECTED, DENIED),
+            (Kind::Rollback, REJECTED, DENIED),
+            (Kind::Append, REJECTED, DENIED),
+            (Kind::Subscribe, FATAL, MALFORMED),
+            (Kind::FeedAck, FATAL, MALFORMED),
+        ];
+        for (kind, ctor, why) in unserved {
+            c.message(stream, kind, &[]);
+            let (data, last) = until_final(&mut c, stream);
+            assert!(
+                data.is_empty() && has_detail(&last, ctor, why),
+                "{kind:?}: {last:?}"
+            );
+            stream += 2;
+        }
         c.close();
         let (mut c, _) = ready(rt, addr, None);
         c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));

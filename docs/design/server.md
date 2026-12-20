@@ -140,8 +140,10 @@ the shutdown order, and over them the wire protocol's preface, Hello
 with peer authentication and binding, Ready, Call and CallText with
 their ResultType, Rows, End and Error, Credit, Cancel, Ping, Goodbye,
 the stream idle limit and `Retry { Shutdown }`. Not built: TLS, SCRAM
-and certificate authentication, Begin, Commit, Rollback, Append,
-Subscribe, request numbers, assertions, compression, the admission
+and certificate authentication, Begin, Commit, Rollback and Append,
+each answered `Rejected { Denied }`, Subscribe and FeedAck, answered
+`Fatal { Malformed }` as a feature not granted, request numbers,
+assertions, compression, the admission
 byte bound on a request's bytes and the listener's bound on its
 connections
 ([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
