@@ -72,6 +72,9 @@ pub struct Bounds {
 /// The most bytes one `Recv` or `Send` moves.
 const CHUNK: usize = 16 << 10;
 
+/// How long a connection a dropped server or a closing scheduler ends sends its replies.
+pub(crate) const DRAIN: Duration = Duration::from_secs(5);
+
 /// What the server and its reaper see of a connection.
 pub(crate) struct Watch {
     pub(crate) handshake_by: Instant,
@@ -255,6 +258,19 @@ impl<R: Runtime> Hub<R> {
             l.wake();
         }
         self.poke_reaper();
+    }
+
+    /// Set `watch`'s drain deadline to `by` unless one is set.
+    fn drain_one(&self, watch: &Watch, by: Instant) {
+        let set = {
+            let mut at = watch.drain_by.lock(&self.rt);
+            let set = at.is_none();
+            at.get_or_insert(by);
+            set
+        };
+        if set {
+            self.poke_reaper();
+        }
     }
 
     /// Wait until every connection has closed.
@@ -540,6 +556,9 @@ impl<R: Runtime> Connection<R> for Link<R> {
     fn step(&mut self, cx: &mut Cx<'_, R>) -> bool {
         for c in cx.completions() {
             self.take(c);
+        }
+        if cx.closing() {
+            self.hub.drain_one(&self.watch, cx.now() + DRAIN);
         }
         if self.phase == Phase::Open {
             self.serve(cx.now());

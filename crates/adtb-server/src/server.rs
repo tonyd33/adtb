@@ -8,7 +8,7 @@ use adtb::daemon::{Daemon, Role, Running};
 use adtb::runtime::{Addr, Done, Io, IoError, Op, Runtime, SocketId, Ticket};
 use adtb_sys::lock::Lock;
 
-use crate::link::{Bounds, Hub, Origin, Service};
+use crate::link::{Bounds, DRAIN, Hub, Origin, Service};
 
 /// The open-time settings of a listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +114,12 @@ impl<R: Runtime> Server<R> {
         self.hub.wait_closed();
         self.reaper.stop();
         self.hub.sched().shutdown();
+    }
+}
+
+impl<R: Runtime> Drop for Server<R> {
+    fn drop(&mut self) {
+        self.shutdown(DRAIN);
     }
 }
 

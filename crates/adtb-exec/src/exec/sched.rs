@@ -482,12 +482,23 @@ impl<R: Runtime> Scheduler<R> {
         self.inner.ran.load(Ordering::Acquire)
     }
 
-    /// Stop every queued, ready and waiting call with `ShutDown`, and every running call once
-    /// its step returns `Wait` or `WaitUntil`; refuse every later call and connection. Then stop
-    /// the workers once no task is left and no op is in flight on their queues, wait for every
-    /// one but the calling thread to return, and run any task still queued on the calling thread.
-    pub fn shutdown(&self) {
+    /// Refuse every later connection and wake every attached one, whose later steps see the
+    /// scheduler closing. Then, unless called on one of its workers, wait until each has ended.
+    pub fn end_connections(&self) {
         self.links.close(&self.rt);
+        self.inner.unpark_idle(&self.rt);
+        if !self.runs_on(self.rt.current()) {
+            self.links.wait_ended(&self.rt);
+        }
+    }
+
+    /// Stop every queued, ready and waiting call with `ShutDown`, and every running call once
+    /// its step returns `Wait` or `WaitUntil`; refuse every later call and connection, and wake
+    /// every attached connection, whose later steps see the scheduler closing. Then stop the
+    /// workers once no task is left and every attached connection has ended, wait for every one
+    /// but the calling thread to return, and run any task still queued on the calling thread.
+    pub fn shutdown(&self) {
+        self.end_connections();
         {
             let mut q = self.inner.queue.lock(&self.rt);
             let mut c = self.inner.calls.lock(&self.rt);
@@ -651,7 +662,9 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
             inner.unpark_idle(rt);
         }
         if let Some(taken) = links.take(rt) {
-            links.step(rt, i, taken);
+            if links.step(rt, i, taken) {
+                inner.unpark_idle(rt);
+            }
             continue;
         }
         let (next, stopped) = {
@@ -665,15 +678,15 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
                     let next = match taken {
                         Some((id, call, waker)) => Next::Call(id, call, waker),
                         None if stopped => continue,
-                        None if inner.stop.load(Ordering::Acquire) && !links.busy(rt, i) => {
-                            return;
-                        }
                         None => {
                             // Registered idle under the calls lock and before the last look at
                             // the connections, so a wake after either finds this worker.
                             inner.idle.lock(rt).push(rt.current());
                             if links.has_ready(rt) {
                                 continue;
+                            }
+                            if inner.stop.load(Ordering::Acquire) && !links.attached(rt) {
+                                return;
                             }
                             Next::Park
                         }

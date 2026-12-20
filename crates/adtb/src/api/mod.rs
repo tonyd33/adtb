@@ -449,9 +449,9 @@ impl<R: Runtime> Engine<R> {
         self.compiled.shared_schema()
     }
 
-    /// Close the engine once every running call has returned: stop every submitted task, write
-    /// every changed page, take a checkpoint, close the files and release the lock on the
-    /// database file. Every later call is refused.
+    /// Close the engine once every running call has returned: end every connection attached to
+    /// its workers, stop every submitted task, write every changed page, take a checkpoint, close
+    /// the files and release the lock on the database file. Every later call is refused.
     ///
     /// A close on a scheduler thread, or on the thread already closing the engine, returns at
     /// once while another close runs. The observers of the calls the close stops are woken once
@@ -492,6 +492,12 @@ impl<R: Runtime> Engine<R> {
         } else {
             self.closing.lock(&self.rt)
         };
+        let linked = self.sched.lock(&self.rt).clone();
+        // A connection's call holds the engine open until the connection stops it, and reaches
+        // its connection only while no close has deferred its wakers.
+        if let Some(s) = linked {
+            s.end_connections();
+        }
         *self.close.lock(&self.rt) = Some(Close {
             by: me,
             kept: Vec::new(),

@@ -10,7 +10,7 @@ use adtb_sys::lock::Lock;
 use adtb_sys::pages;
 
 use super::sched::Inner;
-use crate::runtime::{Completion, FatalIo, Instant, Io, Op, Runtime, Ticket};
+use crate::runtime::{Completion, FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 /// Work the scheduler runs in steps on its workers, ahead of calls and outside admission: one
 /// step per wake, however many wakes came before it ran.
@@ -39,11 +39,18 @@ pub struct Cx<'a, R: Runtime> {
     id: ConnId,
     done: Vec<Completion>,
     submitted: usize,
+    closing: bool,
 }
 
 impl<R: Runtime> Cx<'_, R> {
     pub fn now(&self) -> Instant {
         self.rt.now()
+    }
+
+    /// Returns whether the scheduler is shutting down. A connection that sees it ends as at its
+    /// server's shutdown.
+    pub fn closing(&self) -> bool {
+        self.closing
     }
 
     /// Returns the completions of the connection's ops that arrived since its last step, taking
@@ -97,6 +104,8 @@ struct Table<R: Runtime> {
     ready: VecDeque<ConnId>,
     next: ConnId,
     closed: bool,
+    /// The thread waiting for every connection to end.
+    waiter: Option<ThreadId>,
 }
 
 /// The connections of a scheduler and its workers' queues.
@@ -110,6 +119,7 @@ pub(super) struct Taken<R: Runtime> {
     id: ConnId,
     conn: Box<dyn Connection<R>>,
     done: Vec<Completion>,
+    closing: bool,
 }
 
 impl<R: Runtime> Links<R> {
@@ -128,6 +138,7 @@ impl<R: Runtime> Links<R> {
                 ready: VecDeque::new(),
                 next: ConnId::default(),
                 closed: false,
+                waiter: None,
             }),
         }
     }
@@ -157,8 +168,14 @@ impl<R: Runtime> Links<R> {
         Ok(id)
     }
 
+    /// Refuse every later connection and wake each attached one.
     pub(super) fn close(&self, rt: &R) {
-        self.table.lock(rt).closed = true;
+        let mut t = self.table.lock(rt);
+        t.closed = true;
+        let ids: Vec<ConnId> = t.slots.keys().copied().collect();
+        for id in ids {
+            t.wake(id);
+        }
     }
 
     /// Make connection `id` ready unless it is ready already. Returns whether it became ready.
@@ -212,34 +229,62 @@ impl<R: Runtime> Links<R> {
         let id = t.ready.pop_front()?;
         let slot = t.slots.get_mut(&id).expect("a ready connection has a slot");
         slot.state = State::Running { woken: false };
-        Some(Taken {
+        let taken = Taken {
             id,
             conn: slot
                 .conn
                 .take()
                 .expect("a ready connection is held by its slot"),
             done: std::mem::take(&mut slot.inbox),
-        })
+            closing: t.closed,
+        };
+        Some(taken)
     }
 
-    /// Returns whether an op is in flight on worker `i`'s queue.
-    pub(super) fn busy(&self, rt: &R, i: usize) -> bool {
-        !self.queues[i].lock(rt).routes.is_empty()
+    /// Wait until no connection is attached.
+    ///
+    /// Preconditions: the table is closed, and the calling thread is no worker.
+    pub(super) fn wait_ended(&self, rt: &R) {
+        loop {
+            {
+                let mut t = self.table.lock(rt);
+                if t.slots.is_empty() {
+                    t.waiter = None;
+                    return;
+                }
+                t.waiter = Some(rt.current());
+            }
+            rt.park();
+        }
+    }
+
+    /// Returns whether a connection is attached. None is once every op on the workers' queues
+    /// has completed and been handed on, since a connection ends only with none in flight.
+    pub(super) fn attached(&self, rt: &R) -> bool {
+        !self.table.lock(rt).slots.is_empty()
     }
 
     /// Run one step of `taken` on worker `i`, then leave it idle, queue it again or drop it. A
     /// step that raises a fatal I/O failure hands it to the connection, which runs again.
     ///
+    /// Returns whether it ended the last connection of a closed table.
+    ///
     /// Panic when it ends with an op in flight, and, in debug builds and under `latch-checks`,
     /// when it returns holding a page latch.
-    pub(super) fn step(&self, rt: &R, i: usize, taken: Taken<R>) {
-        let Taken { id, mut conn, done } = taken;
+    pub(super) fn step(&self, rt: &R, i: usize, taken: Taken<R>) -> bool {
+        let Taken {
+            id,
+            mut conn,
+            done,
+            closing,
+        } = taken;
         let mut cx = Cx {
             rt,
             queue: &self.queues[i],
             id,
             done,
             submitted: 0,
+            closing,
         };
         let ran = contain(AssertUnwindSafe(|| conn.step(&mut cx)));
         assert!(
@@ -269,7 +314,15 @@ impl<R: Runtime> Links<R> {
                 "a connection ended with an op in flight or a completion unseen"
             );
             t.slots.remove(&id);
-            return;
+            if !(t.closed && t.slots.is_empty()) {
+                return false;
+            }
+            let waiter = t.waiter.take();
+            drop(t);
+            if let Some(w) = waiter {
+                rt.unpark(w);
+            }
+            return true;
         }
         if unseen > 0 {
             let mut back = cx.done;
@@ -283,6 +336,7 @@ impl<R: Runtime> Links<R> {
         } else {
             slot.state = State::Idle;
         }
+        false
     }
 }
 

@@ -102,6 +102,10 @@ fn bound() -> Option<Bind> {
 enum Ending {
     /// Shut the server down, then close the database.
     Shutdown,
+    /// Drop the server, then close the database.
+    Drop,
+    /// Close the database, then drop the server.
+    Close,
     /// Shut the server down and drop it, then close the database a fatal I/O failure stopped,
     /// which raises that failure.
     Stopped,
@@ -190,6 +194,15 @@ fn served_to(
                 server.shutdown(Duration::from_millis(50));
                 drop(server);
                 Some(db)
+            }
+            Ending::Drop => {
+                drop(server);
+                Some(db)
+            }
+            Ending::Close => {
+                db.close().expect("it closes");
+                drop(server);
+                None
             }
         };
         for t in threads {
@@ -1049,36 +1062,41 @@ fn streams_past_the_bound_are_overloaded() {
     });
 }
 
+/// However the server or its database ends while a call runs, the call answers
+/// `Retry { Shutdown }` and the connection closes: a server's shutdown, its drop and the close of
+/// its database before the server.
 #[test]
-fn shutdown_answers_a_running_call_with_retry_shutdown() {
-    served(9, 3000, |rt, addr| {
-        let (rt2, addr) = (rt.clone(), addr.clone());
-        let main = rt.current();
-        let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = stalled.clone();
-        let t = rt.spawn("client", move || {
-            let (mut c, _) = ready(&rt2, &addr, bound());
-            c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
-            let (data, last) = until_stalled(&mut c, 1);
-            assert!(
-                !data.is_empty() && last.is_none(),
-                "the read stalls on its credit"
-            );
-            seen.store(true, std::sync::atomic::Ordering::Release);
-            rt2.unpark(main);
-            let (_, last) = until_final(&mut c, 1);
-            assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last));
-            assert!(
-                c.closed_within(WAIT),
-                "the server closes once its streams end"
-            );
-            c.close();
+fn a_shutdown_drop_or_close_answers_a_running_call_with_retry_shutdown() {
+    for (seed, end) in [(9, Ending::Shutdown), (14, Ending::Drop), (15, Ending::Close)] {
+        served_to(seed, 3000, end, move |rt, addr| {
+            let (rt2, addr) = (rt.clone(), addr.clone());
+            let main = rt.current();
+            let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let seen = stalled.clone();
+            let t = rt.spawn("client", move || {
+                let (mut c, _) = ready(&rt2, &addr, bound());
+                c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
+                let (data, last) = until_stalled(&mut c, 1);
+                assert!(
+                    !data.is_empty() && last.is_none(),
+                    "{end:?}: the read stalls on its credit"
+                );
+                seen.store(true, std::sync::atomic::Ordering::Release);
+                rt2.unpark(main);
+                let (_, last) = until_final(&mut c, 1);
+                assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last), "{end:?}");
+                assert!(
+                    c.closed_within(WAIT),
+                    "{end:?}: the server closes once its streams end"
+                );
+                c.close();
+            });
+            while !stalled.load(std::sync::atomic::Ordering::Acquire) {
+                rt.park();
+            }
+            vec![t]
         });
-        while !stalled.load(std::sync::atomic::Ordering::Acquire) {
-            rt.park();
-        }
-        vec![t]
-    });
+    }
 }
 
 #[path = "wire_fuzz.rs"]
