@@ -419,7 +419,6 @@ const OVERLOADED: u64 = 61;
 const STREAM_IDLE: u64 = 62;
 const SHUTDOWN: u64 = 481;
 const CANCELLED: u64 = 78;
-const DENIED: u64 = 72;
 const UNKNOWN_QUERY: u64 = 84;
 const UNKNOWN_TRANSACTION: u64 = 85;
 const MALFORMED: u64 = 104;
@@ -896,7 +895,9 @@ fn a_refused_call_answers_one_error_on_its_stream() {
             (Kind::Begin, FATAL, MALFORMED),
             (Kind::Commit, FATAL, MALFORMED),
             (Kind::Rollback, FATAL, MALFORMED),
-            (Kind::Append, REJECTED, DENIED),
+            (Kind::Append, FATAL, MALFORMED),
+            (Kind::AppendData, FATAL, MALFORMED),
+            (Kind::AppendEnd, FATAL, MALFORMED),
             (Kind::Subscribe, FATAL, MALFORMED),
             (Kind::FeedAck, FATAL, MALFORMED),
         ];

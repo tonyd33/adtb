@@ -142,9 +142,10 @@ their ResultType, Rows, End and Error, Begin with its TxnOpened, Commit,
 Rollback and a Call or CallText naming a transaction over the registry
 of §3.3, Credit, Cancel, Ping, Goodbye,
 the stream idle limit and `Retry { Shutdown }`. Not built: TLS, SCRAM
-and certificate authentication, Append,
-answered `Rejected { Denied }`, Subscribe and FeedAck, answered
-`Fatal { Malformed }` as a feature not granted, request numbers,
+and certificate authentication, Append, AppendData and AppendEnd,
+answered `Fatal { Malformed }` as the feature `arrow` not granted,
+Subscribe and FeedAck, answered `Fatal { Malformed }` as the feature
+`feeds` not granted, request numbers,
 assertions, compression, the admission
 byte bound on a request's bytes and the listener's bound on its
 connections

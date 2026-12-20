@@ -620,6 +620,9 @@ fn open_stream<R: Runtime>(
         Kind::Subscribe | Kind::FeedAck => {
             Err(malformed("the feature `feeds` was not granted".into()))
         }
+        Kind::Append | Kind::AppendData | Kind::AppendEnd => {
+            Err(malformed("the feature `arrow` was not granted".into()))
+        }
         _ => Err(rejected(RejectReason::Denied {
             detail: format!("this server does not serve {:?} yet", m.kind),
         })),
