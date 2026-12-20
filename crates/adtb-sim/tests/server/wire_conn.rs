@@ -183,6 +183,8 @@ struct Client {
     messages: Reassembler,
     got: VecDeque<Message>,
     ended: bool,
+    /// What a failure to decode the server's bytes names.
+    case: String,
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -214,6 +216,7 @@ impl Client {
             }),
             got: VecDeque::new(),
             ended: false,
+            case: String::new(),
         }
     }
 
@@ -302,18 +305,14 @@ impl Client {
     }
 
     fn take(&mut self, mut input: &[u8]) {
-        while let Some(f) = self
-            .decoder
-            .next(&mut input)
-            .expect("the server's frames decode")
-        {
-            if let Some(m) = self
-                .messages
-                .push(f)
-                .expect("the server's messages reassemble")
-            {
-                self.got.push_back(m);
-            }
+        loop {
+            let f = (self.decoder.next(&mut input))
+                .unwrap_or_else(|e| panic!("{}: the server's frames decode: {e:?}", self.case));
+            let Some(f) = f else { return };
+            let m = (self.messages.push(f)).unwrap_or_else(|e| {
+                panic!("{}: the server's messages reassemble: {e:?}", self.case)
+            });
+            self.got.extend(m);
         }
     }
 
@@ -1014,3 +1013,6 @@ fn shutdown_answers_a_running_call_with_retry_shutdown() {
         vec![t]
     });
 }
+
+#[path = "wire_fuzz.rs"]
+mod fuzz;
