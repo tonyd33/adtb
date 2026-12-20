@@ -1,0 +1,17 @@
+[package]
+name = "adtb-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+adtb-sys.workspace = true
+adtb-wire.workspace = true
+
+[dev-dependencies]
+adtb-lang = { workspace = true, features = ["test-heap-cap"] }
+
+[lints]
+workspace = true

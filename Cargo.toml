@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 adtb = { path = "crates/adtb" }
+adtb-client = { path = "crates/adtb-client" }
 adtb-codegen = { path = "crates/adtb-codegen" }
 adtb-conformance = { path = "crates/adtb-conformance" }
 adtb-exec = { path = "crates/adtb-exec" }

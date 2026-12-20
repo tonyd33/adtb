@@ -1,0 +1,95 @@
+//! What a request through a client fails with.
+
+use adtb_sys::runtime::IoError;
+use adtb_wire::wire::{self, Kind, Limits, Reader, Refused};
+
+/// The constructor ids of the prelude sum `Error` and of `RetryReason`'s `Serialization`.
+const RETRY: u64 = 49;
+const REJECTED: u64 = 50;
+const FATAL: u64 = 51;
+const SERIALIZATION: u64 = 59;
+
+/// What a client does about a failure: the constructor of the prelude sum `Error`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Retry,
+    Rejected,
+    Fatal,
+}
+
+/// An Error message the server sent after Ready: one value of the prelude sum `Error`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub class: Class,
+    /// The constructor id of the reason.
+    pub reason: u64,
+    /// The value's encoding, the class's tag first.
+    pub value: Vec<u8>,
+}
+
+impl Failure {
+    /// Returns the failure an Error body after Ready holds.
+    ///
+    /// Errors: those of the primitives, and `InvalidField` for a class tag the prelude's `Error`
+    /// lacks.
+    pub fn read(body: &[u8]) -> Result<Failure, wire::Error> {
+        let limits = Limits {
+            bytes: body.len(),
+            items: body.len().saturating_add(1),
+        };
+        let mut r = Reader::new(body, limits);
+        let value = r.bytes()?.to_vec();
+        r.finish()?;
+        let mut v = Reader::new(&value, limits);
+        let class = match v.uvarint()? {
+            RETRY => Class::Retry,
+            REJECTED => Class::Rejected,
+            FATAL => Class::Fatal,
+            _ => return Err(wire::Error::InvalidField("class")),
+        };
+        let reason = v.uvarint()?;
+        Ok(Failure {
+            class,
+            reason,
+            value,
+        })
+    }
+
+    /// Returns whether it is `Retry { Serialization }`, which a client answers by running its
+    /// transaction again.
+    pub fn is_serialization(&self) -> bool {
+        self.class == Class::Retry && self.reason == SERIALIZATION
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A socket op failed: the connect refused or found nothing, or the connection reset.
+    Io(IoError),
+    /// The server closed the connection before the reply.
+    Closed,
+    /// Nothing arrived within the client's wait.
+    TimedOut,
+    /// The server's bytes break the protocol.
+    Malformed(wire::Error),
+    /// The server sent a message the request does not take.
+    Unexpected { stream: u32, kind: Kind },
+    /// The server refused the handshake.
+    Handshake(Refused),
+    /// The server answered the request with Error.
+    Server(Failure),
+}
+
+impl From<wire::Error> for Error {
+    fn from(e: wire::Error) -> Error {
+        Error::Malformed(e)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for Error {}
