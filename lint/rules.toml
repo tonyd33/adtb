@@ -296,7 +296,7 @@ fix = "Look it up with `.get(..)` and refuse a miss as internal, naming the id; 
 
 [[rule]]
 query = "catch-unwind.tql"
-include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
+include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs", "crates/adtb-server/src/**/*.rs"]
 exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb-exec/src/exec/host.rs", "crates/adtb-store/src/ranks.rs"]
 
 [rule.rows.catch_unwind]
@@ -306,7 +306,7 @@ fix = "Let the panic crash the process, or let a fatal I/O failure end the threa
 
 [[rule]]
 query = "unserved-spawns.tql"
-include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
+include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs", "crates/adtb-server/src/**/*.rs"]
 exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
 
 [rule.rows.unserved_spawns]
@@ -316,7 +316,7 @@ fix = "Pass the body as `serving(move || ..)` in the call; a body built by `serv
 
 [[rule]]
 query = "registered-spawns.tql"
-include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
+include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs", "crates/adtb-server/src/**/*.rs"]
 exclude = ["crates/adtb-store/src/daemon.rs", "**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
 
 [rule.rows.unregistered_spawns]
