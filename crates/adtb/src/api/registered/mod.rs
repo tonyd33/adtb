@@ -1434,17 +1434,9 @@ impl<R: Runtime> Registered<R> {
             )));
         }
         let mut wire = Vec::new();
-        for (i, (ty, value)) in entry.types.iter().zip(args).enumerate() {
-            let schema = self.checked.schema();
-            if !super::value::valid(schema, ty, value)
-                || super::wire::encode(schema, ty, value, &mut wire).is_none()
-            {
-                return Err(Error::malformed(format!(
-                    "argument {} of `{}` is not a value of its declared parameter type",
-                    i + 1,
-                    entry.name
-                )));
-            }
+        for (i, param) in entry.types.iter().zip(args).enumerate() {
+            let what = || format!("argument {} of `{}`", i + 1, entry.name);
+            super::wire::argument(self.checked.schema(), param, &mut wire, what)?;
         }
         Ok(*blake3::hash(&wire).as_bytes())
     }

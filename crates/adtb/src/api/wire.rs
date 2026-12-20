@@ -14,14 +14,49 @@ use crate::exec::{F32, F64, Val, zoned_offset};
 use super::error::Error;
 use super::error_value::unwired;
 
-/// Append `v`, a value of `ty` at `schema`, in the wire value encoding. Returns `None` for a value
-/// not of `ty`, a type with no wire type or a zone the rules do not define.
-pub(in crate::api) fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Option<()> {
-    let wty = result_type(schema, ty)?;
+/// Append `v`, a value of `ty` at `schema`, in the wire value encoding.
+///
+/// Errors: `NoType` when `ty` has no wire type, `NotOfType` for a value not of `ty` or a zone the
+/// rules do not define, and `Wire` when the codec refuses the value.
+fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Result<(), Unencoded> {
+    let wty = result_type(schema, ty).ok_or(Unencoded::NoType)?;
+    let v = value(schema, (ty, &[]), &wty, v).ok_or(Unencoded::NotOfType)?;
     let mut w = Writer::new();
-    wire::encode(&wty, &value(schema, (ty, &[]), &wty, v)?, &mut w).ok()?;
+    wire::encode(&wty, &v, &mut w).map_err(Unencoded::Wire)?;
     out.extend(w.into_bytes());
-    Some(())
+    Ok(())
+}
+
+/// Append `v`, the argument `what` names of a parameter of type `ty` at `schema`, in the wire
+/// value encoding.
+///
+/// Fail with `Malformed` naming `what` when `v` is not a value of `ty`, the codec's refusal
+/// among them, and with an internal error naming why when `ty` has no wire type.
+pub(in crate::api) fn argument(
+    schema: &Schema,
+    (ty, v): (&Ty, &Val),
+    out: &mut Vec<u8>,
+    what: impl Fn() -> String,
+) -> Result<(), Error> {
+    let encoded = if super::value::valid(schema, ty, v) {
+        encode(schema, ty, v, out)
+    } else {
+        Err(Unencoded::NotOfType)
+    };
+    let refused = |why: &str| {
+        let what = what();
+        Error::malformed(format!(
+            "{what} is not a value of its declared parameter type{why}"
+        ))
+    };
+    match encoded {
+        Ok(()) => Ok(()),
+        Err(Unencoded::NotOfType) => Err(refused("")),
+        Err(why @ Unencoded::Wire(_)) => Err(refused(&format!(": {why}"))),
+        Err(why @ Unencoded::NoType) => {
+            Err(Error::rejected(unwired(Unwired::Argument(what()), why)))
+        }
+    }
 }
 
 /// Returns the body of the ResultType message of a result whose elements are of wire type `ty`,
@@ -61,6 +96,8 @@ pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Op
 /// Values that have no wire encoding.
 #[derive(Debug)]
 pub(in crate::api) enum Unwired {
+    /// The argument this names.
+    Argument(String),
     /// The report of the violated constraint this names.
     Report(String),
     /// A result of this type.

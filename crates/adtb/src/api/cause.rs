@@ -101,6 +101,9 @@ impl fmt::Display for Broken {
                     "a result of type {ty:?} has no batch columns that are its Arrow columns"
                 )
             }
+            Broken::NoWire(Unwired::Argument(what), why) => {
+                write!(f, "{what} has no wire encoding: {why}")
+            }
             Broken::NoWire(Unwired::Report(c), why) => {
                 write!(f, "the report of `{c}` has no wire encoding: {why}")
             }
