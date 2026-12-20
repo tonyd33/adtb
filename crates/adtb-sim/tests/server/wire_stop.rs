@@ -1,5 +1,5 @@
-//! The server across a fatal stop of its database. Each expected value is the one wire.md and
-//! catalog.md's constructor ids state.
+//! The server across a fatal stop of its database and a compaction's switch. Each expected value
+//! is the one wire.md and catalog.md's constructor ids state.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -38,6 +38,15 @@ fn served_db(
             Vec::new()
         },
     );
+}
+
+/// Sleep `d` of the simulated clock.
+fn nap(rt: &SimRuntime, d: Duration) {
+    let mut io = rt.io();
+    io.submit(Op::Timer { at: rt.now() + d });
+    while io.poll().is_none() {
+        rt.park();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,4 +227,51 @@ fn a_fatal_stop_answers_every_open_stream_and_closes_the_connection() {
     profile::assert_reached("streams open at the stop", r.open_at_stop, FLOOR);
     profile::assert_reached("stalled reads open at the stop", r.stalled_at_stop, FLOOR);
     profile::assert_reached("requests after the stop", r.after_stop, FLOOR);
+}
+
+/// Returns the sorted names a call of `names` on `stream` answers.
+#[track_caller]
+fn all_names(c: &mut Client, stream: u32) -> Vec<String> {
+    c.message(
+        stream,
+        Kind::Call,
+        &call(1, &[], CREDIT, CallOptions::default()),
+    );
+    let (data, last) = until_final(c, stream);
+    end_of(&last);
+    let mut got: Vec<String> = (data.iter())
+        .flat_map(|m| texts(rows_of(m, &Type::Text)))
+        .collect();
+    got.sort();
+    got
+}
+
+/// A connection accepted after an online compaction switched the database runs on the new
+/// file's workers and reads its rows.
+#[test]
+fn a_connection_after_a_compaction_switch_is_served() {
+    served_db(
+        16,
+        3,
+        Ending::Shutdown,
+        |_| {},
+        |rt, addr, db| {
+            let want: Vec<String> = (0..3).map(name).collect();
+            let (mut c, _) = ready(rt, addr, bound());
+            assert_eq!(want, all_names(&mut c, 1));
+            c.close();
+            write(&db, "compact into \"wire-copy.adt\"");
+            let jobs = || {
+                let mut r = (db.query_text("sys::jobs", &[], &adtb::CallOptions::default()))
+                    .expect("sys::jobs reads");
+                r.items.pop().expect("a result").count()
+            };
+            while jobs() > 0 {
+                nap(rt, Duration::from_millis(1));
+            }
+            let (mut c, _) = ready(rt, addr, bound());
+            assert_eq!(want, all_names(&mut c, 1));
+            c.close();
+        },
+    );
 }

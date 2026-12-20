@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Wake, Waker};
 
 use adtb_store::daemon::{self, Daemon, Poke, Role, Running};
@@ -268,6 +268,8 @@ pub struct Scheduler<R: Runtime> {
     links: Arc<Links<R>>,
     /// The worker and deadline threads it started.
     threads: Vec<ThreadId>,
+    /// The scheduler that takes the connections attached after this one shuts down.
+    successor: OnceLock<Arc<Scheduler<R>>>,
 }
 
 impl<R: Runtime> std::fmt::Debug for Scheduler<R> {
@@ -371,7 +373,24 @@ impl<R: Runtime> Scheduler<R> {
             deadlines,
             links,
             threads,
+            successor: OnceLock::new(),
         })
+    }
+
+    /// Name `next` the scheduler that takes the connections attached after this one shuts down.
+    ///
+    /// Preconditions: it is called before this scheduler shuts down, and at most once.
+    pub fn hand_over(&self, next: Arc<Scheduler<R>>) {
+        (self.successor.set(next)).expect("a scheduler hands over to one successor");
+    }
+
+    /// Returns the last of this scheduler and the successors each hands over to in turn.
+    pub fn current(self: &Arc<Self>) -> Arc<Scheduler<R>> {
+        let mut at = self.clone();
+        while let Some(next) = at.successor.get().cloned() {
+            at = next;
+        }
+        at
     }
 
     /// Run `conn` in steps on the workers, its first step soon. Returns its wake, or `conn` back

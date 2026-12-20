@@ -143,7 +143,8 @@ struct Registry<R: Runtime> {
 /// The connections of a server and what they run on.
 pub(crate) struct Hub<R: Runtime> {
     rt: R,
-    sched: Arc<Scheduler<R>>,
+    /// The scheduler it last attached to, which may have handed over to a successor since.
+    sched: Lock<Arc<Scheduler<R>>>,
     make: Box<dyn Fn() -> Box<dyn Service> + Send + Sync>,
     registry: Lock<Registry<R>>,
     pub(crate) reaper: Lock<Option<Poke>>,
@@ -158,7 +159,7 @@ impl<R: Runtime> Hub<R> {
     ) -> Hub<R> {
         Hub {
             rt,
-            sched,
+            sched: Lock::new(sched),
             make,
             registry: Lock::new(Registry {
                 open: BTreeMap::new(),
@@ -170,12 +171,16 @@ impl<R: Runtime> Hub<R> {
         }
     }
 
-    pub(crate) fn sched(&self) -> &Scheduler<R> {
-        &self.sched
+    /// Returns the scheduler its connections now attach to.
+    pub(crate) fn sched(&self) -> Arc<Scheduler<R>> {
+        let mut s = self.sched.lock(&self.rt);
+        *s = s.current();
+        s.clone()
     }
 
     /// Make the accepted `socket` a connection on the scheduler's workers, which closes it.
-    /// Returns false, leaving `socket` to the caller, once the scheduler has shut down.
+    /// Returns false, leaving `socket` to the caller, once the scheduler and each successor it
+    /// handed over to have shut down.
     pub(crate) fn attach(
         self: &Arc<Self>,
         socket: SocketId,
@@ -228,7 +233,21 @@ impl<R: Runtime> Hub<R> {
             linger_by: None,
             phase: Phase::Open,
         };
-        match self.sched.attach(Box::new(link)) {
+        let mut conn: Box<dyn Connection<R>> = Box::new(link);
+        let mut sched = self.sched();
+        let attached = loop {
+            match sched.attach(conn) {
+                Err(back) => {
+                    let next = self.sched();
+                    if Arc::ptr_eq(&next, &sched) {
+                        break Err(back);
+                    }
+                    (conn, sched) = (back, next);
+                }
+                attached => break attached,
+            }
+        };
+        match attached {
             Ok(linked) => {
                 wakes.set(linked.clone());
                 if let Some(e) = self.registry.lock(&self.rt).open.get_mut(&id) {

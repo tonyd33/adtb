@@ -195,6 +195,11 @@ routing of its completions in §2.2 and, under test, the network of
 runtime.md §5.1. TLS is a transform of the connection's bytes between
 its frames and its socket ops, and changes no op.
 
+A server's connections attach to the scheduler it was made with. A
+scheduler a compaction's switch shuts down names the scheduler of the
+database's new file its successor first, and a connection accepted
+later attaches to the last successor.
+
 Each listener is a daemon of the store's daemon primitive that latches
 no page and that a process may end without. It keeps one `Accept` in
 flight and hands each accepted socket, with its peer's address and

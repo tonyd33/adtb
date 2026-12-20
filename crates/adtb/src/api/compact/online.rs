@@ -509,10 +509,21 @@ impl<R: Runtime> Engine<R> {
         self.reopen(reopening);
         *open = false;
         drop(open);
-        if let Some(s) = self.sched.lock(&self.rt).clone() {
-            s.shutdown();
-        }
+        self.hand_over_scheduler();
         outcome
+    }
+
+    /// Shut this engine's scheduler down, handing the connections attached later to the
+    /// scheduler of the engine it switched to.
+    fn hand_over_scheduler(&self) {
+        use super::super::entered::Enters;
+        let Some(s) = self.sched.lock(&self.rt).clone() else {
+            return;
+        };
+        if let Some(next) = self.successor().and_then(|h| h.serve().ok()) {
+            s.hand_over(next.scheduler());
+        }
+        s.shutdown();
     }
 
     /// Returns this engine's open flag held exclusively at a moment when no transaction is open
