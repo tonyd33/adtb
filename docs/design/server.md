@@ -145,8 +145,8 @@ Subscribe, request numbers, assertions, compression, the admission
 byte bound on a request's bytes and the listener's bound on its
 connections
 ([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
-The stream idle limit is the server's setting, not yet the file's
-`StreamIdleLimit`.
+The stream idle limit is the file's `StreamIdleLimit` as Ready is
+built, and as each stream opens for that stream.
 
 Postconditions of a connection:
 

@@ -1,9 +1,6 @@
 # A setting no part of the engine reads yet is refused, naming it, and keeps its default.
 use users
 
-adhoc error Invalid { detail: "setting StreamIdleLimit does not take effect in this engine yet" }
-  set setting StreamIdleLimit = { limit: 1s }
-
 adhoc error Invalid { detail: "setting RequestWindow does not take effect in this engine yet" }
   set setting RequestWindow = { keep: 1s }
 

@@ -72,6 +72,7 @@ pub(super) struct Settings {
     statement: Option<Duration>,
     transaction: Option<Duration>,
     idle: Option<Duration>,
+    stream_idle: Duration,
 }
 
 /// Whether the engine acts on a setting.
@@ -125,6 +126,11 @@ impl Settings {
         self.idle
     }
 
+    /// Returns how long a result stream may stay blocked on credit.
+    pub(super) fn stream_idle(&self) -> Duration {
+        self.stream_idle
+    }
+
     /// Returns the settings `rows` state.
     ///
     /// Precondition: `rows` holds a row of every setting.
@@ -143,6 +149,7 @@ impl Settings {
             statement: None,
             transaction: None,
             idle: None,
+            stream_idle: Duration::ZERO,
         };
         for row in rows {
             out.set(row);
@@ -190,8 +197,8 @@ impl Settings {
             S::WaitSampling { every, keep } => self.sampling = (micros(every), micros(keep)),
             S::StatsWindow(l) => self.stats.0 = micros(l),
             S::StatsRetention(k) => self.stats.1 = micros(k),
-            S::StreamIdleLimit(_)
-            | S::RequestWindow(_)
+            S::StreamIdleLimit(l) => self.stream_idle = micros(l),
+            S::RequestWindow(_)
             | S::SafePointDelay(_)
             | S::ReplicaWait(_)
             | S::FeedRetention(_)

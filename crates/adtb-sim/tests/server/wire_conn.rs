@@ -162,6 +162,13 @@ fn served_to(
         authority
             .grant(&owner, &format!("grant call {BUNDLE} to web"))
             .expect("it grants");
+        write(
+            &db,
+            &format!(
+                "set setting StreamIdleLimit = {{ limit: {}ms }}",
+                IDLE.as_millis()
+            ),
+        );
         if rows > 0 {
             let inserts: Vec<String> = (0..rows)
                 .map(|i| format!("insert shop::customers {{ name: \"{}\" }}", name(i)))
@@ -176,7 +183,6 @@ fn served_to(
             release: "adtb test".into(),
             max_frame: 1 << 16,
             max_streams: MAX_STREAMS,
-            stream_idle: IDLE,
             max_message: 1 << 20,
         });
         let sched = db.scheduler().expect("the scheduler");

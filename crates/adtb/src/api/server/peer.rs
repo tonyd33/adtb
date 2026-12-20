@@ -81,6 +81,13 @@ impl<R: Runtime> RoleAuthority<R> {
             idle: s.idle(),
         })
     }
+
+    /// Returns the file's `StreamIdleLimit`: how long a result stream may stay blocked on credit.
+    pub fn stream_idle_limit(&self) -> Result<Duration, Error> {
+        let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+        let e = &e.call()?;
+        Ok(e.settings.lock(&e.rt).stream_idle())
+    }
 }
 
 /// Returns whether `pattern`, in which `*` matches any run of characters, matches all of `text`.

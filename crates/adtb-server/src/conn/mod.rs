@@ -34,7 +34,6 @@ pub struct Config<R: Runtime> {
     /// The largest frame body it accepts after Ready.
     pub max_frame: u32,
     pub max_streams: u32,
-    pub stream_idle: Duration,
     /// The most bytes of one request message, and of the partial messages buffered at once.
     pub max_message: usize,
 }
@@ -213,7 +212,7 @@ impl<R: Runtime> Wire<R> {
             Kind::Cancel => match wire::read_empty(body) {
                 Ok(()) => {
                     if let Some(st) = s.streams.get_mut(&id) {
-                        st.stop(Stop::Cancel, self.config.stream_idle);
+                        st.stop(Stop::Cancel);
                     }
                 }
                 Err(e) => self.malformed(m.stream, e.to_string()),
@@ -248,7 +247,8 @@ impl<R: Runtime> Wire<R> {
                 },
             })
         } else {
-            open_stream(s, m)
+            (self.config.db.role_authority().stream_idle_limit())
+                .and_then(|limit| open_stream(s, m, limit))
         };
         match opened {
             Ok(st) => {
@@ -343,6 +343,7 @@ impl<R: Runtime> Wire<R> {
             (None, _) => authority.edition().to_owned(),
         };
         let limits = authority.txn_limits().map_err(|e| refusal(&e))?;
+        let stream_idle = authority.stream_idle_limit().map_err(|e| refusal(&e))?;
         let micros = |d: Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
         let ready = Ready {
             proto: PROTO,
@@ -355,7 +356,7 @@ impl<R: Runtime> Wire<R> {
             edition,
             last: Vec::new(),
             lease_until: binding.as_ref().and_then(|b| b.binding().lease_until),
-            stream_idle: micros(c.stream_idle),
+            stream_idle: micros(stream_idle),
             txn_limit: limits.transaction.map(micros),
             idle_limit: limits.idle.map(micros),
         };
@@ -377,21 +378,20 @@ impl<R: Runtime> Wire<R> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
-        let limit = self.config.stream_idle;
         let mut wake: Option<Instant> = None;
         let mut settled = Vec::new();
         for (&id, st) in &mut s.streams {
             if turn.draining {
-                st.stop(Stop::Shutdown, limit);
+                st.stop(Stop::Shutdown);
             }
             if let Err(e) = st.pump(turn.waker, turn.sent) {
-                st.stop(Stop::Cancel, limit);
+                st.stop(Stop::Cancel);
                 settled.push((id, error(&e)));
                 continue;
             }
-            match st.idle_at(turn.now, limit) {
+            match st.idle_at(turn.now) {
                 Some(at) if at <= turn.now => {
-                    st.stop(Stop::Idle, limit);
+                    st.stop(Stop::Idle);
                     if let Err(e) = st.pump(turn.waker, turn.sent) {
                         settled.push((id, error(&e)));
                         continue;
@@ -514,8 +514,13 @@ fn frame(
     true
 }
 
-/// Returns the stream of the request `m`, its task submitted, or the error to answer it with.
-fn open_stream<R: Runtime>(s: &Session<R>, m: &Message) -> Result<Stream<R>, Error> {
+/// Returns the stream of the request `m`, its task submitted and blocked on credit for at most
+/// `limit`, or the error to answer it with.
+fn open_stream<R: Runtime>(
+    s: &Session<R>,
+    m: &Message,
+    limit: Duration,
+) -> Result<Stream<R>, Error> {
     match m.kind {
         Kind::Call => {
             let call = Call::read(&m.body).map_err(|e| malformed(e.to_string()))?;
@@ -527,7 +532,7 @@ fn open_stream<R: Runtime>(s: &Session<R>, m: &Message) -> Result<Stream<R>, Err
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
             let args = binding.arguments(ordinal, &call.args)?;
             let task: Task<R> = binding.submit(ordinal, args, opts)?;
-            Ok(Stream::new(task, false, call.credit))
+            Ok(Stream::new(task, false, call.credit, limit))
         }
         Kind::CallText => {
             let text = CallText::read(&m.body).map_err(|e| malformed(e.to_string()))?;
@@ -537,7 +542,7 @@ fn open_stream<R: Runtime>(s: &Session<R>, m: &Message) -> Result<Stream<R>, Err
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
                 .collect();
             let task = s.role.submit_text(&text.text, &named, opts)?;
-            Ok(Stream::new(task, true, text.credit))
+            Ok(Stream::new(task, true, text.credit, limit))
         }
         Kind::Subscribe | Kind::FeedAck => {
             Err(malformed("the feature `feeds` was not granted".into()))

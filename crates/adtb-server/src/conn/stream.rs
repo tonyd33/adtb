@@ -77,6 +77,8 @@ pub(super) struct Stream<R: Runtime> {
     /// Result data was dropped unsent.
     dropped: bool,
     blocked_since: Option<Instant>,
+    /// How long it may stay blocked on credit.
+    limit: Duration,
 }
 
 /// Returns `n` bytes as a `uvarint`'s length.
@@ -87,7 +89,7 @@ fn varint_len(n: u64) -> usize {
 }
 
 impl<R: Runtime> Stream<R> {
-    pub(super) fn new(task: Task<R>, text: bool, credit: u64) -> Stream<R> {
+    pub(super) fn new(task: Task<R>, text: bool, credit: u64, limit: Duration) -> Stream<R> {
         Stream {
             task,
             text,
@@ -104,6 +106,7 @@ impl<R: Runtime> Stream<R> {
             stop: None,
             dropped: false,
             blocked_since: None,
+            limit,
         }
     }
 
@@ -112,13 +115,13 @@ impl<R: Runtime> Stream<R> {
     }
 
     /// Stop the call for `why`, dropping the result data not begun.
-    pub(super) fn stop(&mut self, why: Stop, limit: Duration) {
+    pub(super) fn stop(&mut self, why: Stop) {
         if self.stop.is_some() || self.done.is_some() {
             return;
         }
         self.stop = Some(why);
         match why {
-            Stop::Idle => self.task.expire_idle(limit),
+            Stop::Idle => self.task.expire_idle(self.limit),
             Stop::Cancel | Stop::Shutdown => self.task.cancel(),
         }
         self.drop_unsent();
@@ -238,9 +241,9 @@ impl<R: Runtime> Stream<R> {
         self.rows += msg.rows;
     }
 
-    /// Returns when it has been blocked on credit for `limit`, starting its clock at `now` when
+    /// Returns when it has been blocked on credit for its limit, starting its clock at `now` when
     /// it becomes blocked; `None` while it is not.
-    pub(super) fn idle_at(&mut self, now: Instant, limit: Duration) -> Option<Instant> {
+    pub(super) fn idle_at(&mut self, now: Instant) -> Option<Instant> {
         let waiting = self.done.is_none() && self.stop.is_none() && self.msgs.is_empty();
         let blocked = waiting
             && (self
@@ -252,7 +255,7 @@ impl<R: Runtime> Stream<R> {
             self.blocked_since = None;
             return None;
         }
-        Some(*self.blocked_since.get_or_insert(now) + limit)
+        Some(*self.blocked_since.get_or_insert(now) + self.limit)
     }
 
     /// Returns the final message once every message formed has been framed and the task has
