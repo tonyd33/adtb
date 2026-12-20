@@ -234,8 +234,19 @@ not depend on any version:
 | 12 | `CatalogMismatch` |
 | 13 | `EditionLocked` |
 | 14 | `UnknownEdition` |
+| 15 | `Shutdown`; the server is shutting down or the database is closed |
+| 16 | `Serialization` |
+| 17 | `SafePointTimeout` |
+| 18 | `StreamIdle` |
+| 19 | `FileChanged` |
+| 20 | `Fenced` |
+| 21 | `ReplayConflict` |
+| 22 | `Internal`; the server failed to answer the Hello, as on a storage failure |
 
-A pre-Ready `Overloaded` carries no `retry_after`.
+A pre-Ready `Overloaded` carries no `retry_after`. A Hello the server
+cannot answer for a reason that `Retry` names (§11.2) is refused with
+that reason's code, carrying none of its fields. A refusal of the
+handshake that this table does not name is refused with `Internal`.
 
 After Ready an Error body is a value of the prelude sum `Error` (§11).
 
