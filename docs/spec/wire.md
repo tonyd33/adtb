@@ -1385,6 +1385,13 @@ the parity set of milestone 10 of the implementation plan: they join
 it, on both sides, in milestone 10b. Their rows above, and §5.4, §7.3,
 §9 and §10, state what they mean.
 
+`cargo conformance --parity` checks this table: it runs every
+conformance file and engine script whose steps have a wire form once
+in process and once through the Rust client (`adtb-client`) to a
+server over the simulated network, and fails on any difference in
+rows, refusal value, completion position or attempts, except in the
+cases it lists as known to differ.
+
 The in-process API has operations with no message: opening a file,
 host functions and the metrics callback
 ([embedding.md](embedding.md#11-parity-with-the-server)). Credit,

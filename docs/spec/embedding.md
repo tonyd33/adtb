@@ -925,6 +925,11 @@ are authentication, credit, compression, Ping, and request numbers for
 idempotent writes: in process no reply is lost, so a call that returns
 an error has not committed.
 
+The parity run, `cargo conformance --parity`, makes each conformance
+file and engine script both through this API and through the Rust
+client to a server, and compares the outcomes
+([wire.md](wire.md#14-parity-with-the-in-process-api)).
+
 Feeds (§4.4) and notices (§4.5), the in-process side of Subscribe,
 FeedAck and Push, `call_arrow` (§4.2), the in-process side of Arrow
 format results, and the bulk append, the in-process side of Append, are

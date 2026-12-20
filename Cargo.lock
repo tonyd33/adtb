@@ -22,6 +22,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "adtb-client"
+version = "0.1.0"
+dependencies = [
+ "adtb-lang",
+ "adtb-sys",
+ "adtb-wire",
+]
+
+[[package]]
 name = "adtb-codegen"
 version = "0.1.0"
 dependencies = [
@@ -46,10 +55,12 @@ name = "adtb-conformance"
 version = "0.1.0"
 dependencies = [
  "adtb",
+ "adtb-client",
  "adtb-conformance",
  "adtb-lang",
  "adtb-reference",
  "adtb-script",
+ "adtb-server",
  "adtb-sim",
  "adtb-simkit",
  "adtb-testkit",

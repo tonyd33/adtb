@@ -11,8 +11,12 @@ pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
 use crate::exec::{F32, F64, Val, zoned_offset};
 
+use super::RejectReason;
 use super::error::Error;
 use super::error_value::unwired;
+use super::registered::Registered;
+use super::text::DynRows;
+use crate::runtime::Runtime;
 
 /// Append `v`, a value of `ty` at `schema`, in the wire value encoding.
 ///
@@ -56,6 +60,83 @@ pub(in crate::api) fn argument(
         Err(why @ Unencoded::NoType) => {
             Err(Error::rejected(unwired(Unwired::Argument(what()), why)))
         }
+    }
+}
+
+impl<R: Runtime> Registered<R> {
+    /// Returns `args`, the arguments of the callable of `ordinal` in parameter order, as a Call's
+    /// `args`: each in the wire encoding of its parameter's type at the version the registration
+    /// is checked at, concatenated.
+    ///
+    /// Fail with `UnknownQuery` for an ordinal past the callables, and with `Malformed` naming
+    /// the first argument that is no value of its type or the count when it differs.
+    pub fn wire_arguments(&self, ordinal: u32, args: &[Val]) -> Result<Vec<u8>, Error> {
+        let callee =
+            (self.callee(ordinal)).ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
+        if callee.types.len() != args.len() {
+            return Err(Error::malformed(format!(
+                "`{}` takes {} arguments, not {}",
+                callee.name,
+                callee.types.len(),
+                args.len()
+            )));
+        }
+        let mut out = Vec::new();
+        for (i, (ty, v)) in callee.types.iter().zip(args).enumerate() {
+            argument(self.schema(), (ty, v), &mut out, || {
+                format!("argument {} of `{}`", i + 1, callee.name)
+            })?;
+        }
+        Ok(out)
+    }
+
+    /// Returns the wire type of each element of the result of the callable of `ordinal` at the
+    /// version the registration is checked at: the element type of a set, else the result's
+    /// type. Returns `None` for an ordinal past the callables or a type with no wire type.
+    pub fn wire_result(&self, ordinal: u32) -> Option<Type> {
+        let result = self.callee(ordinal)?.result;
+        let element = match result {
+            Ty::Set(e) | Ty::NonEmpty(e) => e,
+            t => t,
+        };
+        result_type(self.schema(), element)
+    }
+
+    /// Returns each of `rows`, the result of a call of this registration, in the wire encoding
+    /// at the version the registration is checked at, as a Rows message holds it.
+    ///
+    /// Fail with an internal error naming why when the rows' type has no wire encoding or a row
+    /// is no value of it.
+    pub fn wire_rows(&self, rows: &DynRows) -> Result<Vec<Vec<u8>>, Error> {
+        rows.wire_rows(self.schema())
+    }
+}
+
+impl DynRows {
+    /// Returns each row left to read, a value of the rows' type at `schema`, in the wire
+    /// encoding, as a Rows message holds it.
+    ///
+    /// Fail with an internal error naming why when the rows' type has no wire encoding at
+    /// `schema`, among them a type `schema` lacks such as a temp relation's, or a row is no value
+    /// of it.
+    pub fn wire_rows(&self, schema: &Schema) -> Result<Vec<Vec<u8>>, Error> {
+        let unwired_as = |why| Error::rejected(unwired(Unwired::Result(self.ty().clone()), why));
+        let outside =
+            |t: &Ty| matches!(t, Ty::Data { def, .. } if def.0 as usize >= schema.types.len());
+        if self.ty().mentions(&outside) {
+            return Err(unwired_as(Unencoded::NoType));
+        }
+        let w = result_type(schema, self.ty()).ok_or_else(|| unwired_as(Unencoded::NoType))?;
+        self.left()
+            .iter()
+            .map(|v| {
+                let v = to_wire(schema, self.ty(), &w, v)
+                    .ok_or_else(|| unwired_as(Unencoded::NotOfType))?;
+                let mut out = Writer::new();
+                wire::encode(&w, &v, &mut out).map_err(|e| unwired_as(Unencoded::Wire(e)))?;
+                Ok(out.into_bytes())
+            })
+            .collect()
     }
 }
 

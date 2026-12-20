@@ -11,6 +11,7 @@
 mod child;
 pub mod cli;
 mod diff;
+mod parity;
 mod update;
 
 use std::fs;
@@ -22,11 +23,13 @@ use std::thread;
 
 use adtb_script::{Entry, case_name};
 
+use crate::parity::Tally;
 use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
 pub use adtb_script::shown;
 
 pub use child::{decode, encode};
+pub use parity::{encode as encode_tally, on_parity};
 
 /// The directory of conformance files, relative to the workspace root.
 pub const CONFORMANCE: &str = "conformance";
@@ -107,6 +110,16 @@ pub struct Options {
     /// The program that runs one case on the engine in a process of its own, as `PROGRAM
     /// engine-case [--script] ROOT FILE`; `None` runs it in this process.
     isolate: Option<PathBuf>,
+    /// Run each case in process and through the client, and compare; and with `floor`, fail
+    /// when a message of the parity table no case sent.
+    parity: Option<Floor>,
+}
+
+/// Whether a parity run fails when a message of the parity table no case sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Floor {
+    Asserted,
+    Unasserted,
 }
 
 impl Options {
@@ -121,6 +134,16 @@ impl Options {
             fail_fast: false,
             color: false,
             isolate: None,
+            parity: None,
+        }
+    }
+
+    /// Returns the options that run each case in process and through the client and compare
+    /// them, failing as `floor` says when a message of the parity table no case sent.
+    pub fn parity(self, floor: Floor) -> Options {
+        Options {
+            parity: Some(floor),
+            ..self
         }
     }
 
@@ -171,6 +194,12 @@ impl Selection {
 
     pub fn problems(&self) -> &[Found] {
         &self.problems
+    }
+
+    /// Add the cases and problems of `other`.
+    pub fn extend(&mut self, other: Selection) {
+        self.cases.extend(other.cases);
+        self.problems.extend(other.problems);
     }
 
     /// Returns the selection of every `parts`th case, in path order, from case `part`, with every
@@ -305,6 +334,7 @@ pub fn run(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let ended: Mutex<Vec<Option<Verdict>>> = Mutex::new(vec![None; cases.len()]);
+    let tallies: Mutex<Vec<Tally>> = Mutex::new(Vec::new());
     let jobs = if options.fail_fast {
         1
     } else {
@@ -322,7 +352,14 @@ pub fn run(
                         let Some(case) = cases.get(i) else {
                             return Ok(());
                         };
-                        let verdict = verdict(case, options);
+                        let verdict = match options.parity {
+                            Some(_) => {
+                                let (v, t) = parity_verdict(case, options);
+                                tallies.lock().expect("the tallies lock").push(t);
+                                v
+                            }
+                            None => verdict(case, options),
+                        };
                         if options.fail_fast && matches!(verdict, Verdict::Failed(_)) {
                             stop.store(true, Ordering::Relaxed);
                         }
@@ -344,7 +381,7 @@ pub fn run(
     written?;
     let ended = ended.into_inner().expect("the verdicts lock");
     let stopped = ended.iter().any(Option::is_none);
-    let report = Report {
+    let mut report = Report {
         cases: cases
             .iter()
             .zip(ended)
@@ -354,6 +391,23 @@ pub fn run(
         stopped,
     };
     let out = out.into_inner().expect("the output locks");
+    if let Some(floor) = options.parity {
+        let tallies = tallies.into_inner().expect("the tallies lock");
+        let mut all = Tally::default();
+        for t in &tallies {
+            all.add(t);
+        }
+        let both = tallies.iter().filter(|t| t.both).count();
+        let (counts, missing) =
+            parity::summary(&all, both, tallies.len(), floor == Floor::Asserted);
+        out.write_all(counts.as_bytes())?;
+        for m in missing {
+            report.problems.push(Found::at(
+                None,
+                format!("parity: no case sends {}", m.name()),
+            ));
+        }
+    }
     out.write_all(diff::summary(&report, options.color).as_bytes())?;
     Ok(report)
 }
@@ -377,6 +431,30 @@ fn verdict(case: &Case, options: &Options) -> Verdict {
         };
     }
     Verdict::Failed(found.into_iter().map(|(f, _)| f).collect())
+}
+
+/// Returns whether `parity-differs.txt` lists `case` as hanging over the wire, which the parity
+/// run skips.
+pub fn parity_hangs(case: &Case) -> bool {
+    parity::listed(&shown(&case.root, &case.path)).is_some_and(|c| c.starts_with("hangs:"))
+}
+
+/// Run the parity of `case` and return its verdict and tally.
+fn parity_verdict(case: &Case, options: &Options) -> (Verdict, Tally) {
+    if !options.includes(case) || parity_hangs(case) {
+        return (Verdict::Skipped, Tally::default());
+    }
+    let tally = match &options.isolate {
+        Some(program) => parity::in_child(program, case),
+        None => on_parity(case),
+    };
+    let found = parity::found(case, &tally);
+    let verdict = if found.is_empty() {
+        Verdict::Passed
+    } else {
+        Verdict::Failed(found)
+    };
+    (verdict, tally)
 }
 
 /// What an update writes in a directive, by the line it starts on.

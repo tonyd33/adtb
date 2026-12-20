@@ -98,16 +98,27 @@ pub(super) fn on_engine(program: &Path, case: &Case) -> Vec<Found> {
     if case.format == Format::Scripts {
         command.arg("--script");
     }
+    command.arg(&case.root).arg(&case.path);
+    match ran(program, command) {
+        Ok(out) => {
+            decode(&out).unwrap_or_else(|e| failed(format!("prints what does not read: {e}")))
+        }
+        Err(e) => failed(e),
+    }
+}
+
+/// Returns the trimmed standard output of `command`, a run of `program`, killed past the deadline.
+///
+/// Fail naming why when it does not start, passes the deadline, fails or prints nothing.
+pub(super) fn ran(program: &Path, mut command: Command) -> Result<String, String> {
     let spawned = command
-        .arg(&case.root)
-        .arg(&case.path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
     let mut child = match spawned {
         Ok(c) => c,
-        Err(e) => return failed(format!("{} does not start: {e}", program.display())),
+        Err(e) => return Err(format!("{} does not start: {e}", program.display())),
     };
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
@@ -136,7 +147,7 @@ pub(super) fn on_engine(program: &Path, case: &Case) -> Vec<Found> {
         (status, joined(out), joined(err))
     });
     let Some(status) = status else {
-        return failed(format!("does not finish within {DEADLINE:?}"));
+        return Err(format!("does not finish within {DEADLINE:?}"));
     };
     let err = String::from_utf8_lossy(err.as_deref().unwrap_or_default()).into_owned();
     let tail = || {
@@ -145,10 +156,10 @@ pub(super) fn on_engine(program: &Path, case: &Case) -> Vec<Found> {
     };
     let out = match out {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(e) => return failed(format!("its output does not read: {e}")),
+        Err(e) => return Err(format!("its output does not read: {e}")),
     };
     if !status.success() || out.trim().is_empty() {
-        return failed(format!("aborts ({status}): {}", tail()));
+        return Err(format!("aborts ({status}): {}", tail()));
     }
-    decode(out.trim()).unwrap_or_else(|e| failed(format!("prints what does not read: {e}")))
+    Ok(out.trim().to_owned())
 }

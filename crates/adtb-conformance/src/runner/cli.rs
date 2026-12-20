@@ -7,7 +7,7 @@ use std::thread;
 
 use clap::{Parser, Subcommand};
 
-use super::{CONFORMANCE, Corpus, Format, Options, SCRIPTS, Selection, Sides, Update};
+use super::{CONFORMANCE, Corpus, Floor, Format, Options, SCRIPTS, Selection, Sides, Update};
 use crate::probe;
 use crate::{Found, runner};
 
@@ -78,6 +78,16 @@ struct Run {
     reference: bool,
     #[arg(long, help = "run the conformance files on the engine only")]
     engine: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["reference", "update"],
+        help = "run each conformance file and engine script in process and through the Rust \
+                client to a server over the simulated network, failing on any difference in \
+                rows, refusal, completion position or attempts; print the operations compared, \
+                the steps with no wire form by kind and the messages sent, and with every case \
+                selected fail when a message of the parity table no case sends"
+    )]
+    parity: bool,
     #[arg(long, help = "print no colour")]
     no_color: bool,
 }
@@ -107,6 +117,8 @@ enum Command {
     EngineCase {
         #[arg(long)]
         script: bool,
+        #[arg(long)]
+        parity: bool,
         root: PathBuf,
         file: PathBuf,
     },
@@ -134,7 +146,12 @@ pub fn main() -> ExitCode {
                 }
             }
         }
-        Some(Command::EngineCase { script, root, file }) => {
+        Some(Command::EngineCase {
+            script,
+            parity,
+            root,
+            file,
+        }) => {
             let format = if script {
                 Format::Scripts
             } else {
@@ -143,6 +160,10 @@ pub fn main() -> ExitCode {
             let corpus = Corpus { format, root };
             let selection = runner::select(&corpus, &file);
             match (selection.cases.as_slice(), selection.problems.as_slice()) {
+                ([case], []) if parity => {
+                    println!("{}", runner::encode_tally(&runner::on_parity(case)));
+                    ExitCode::SUCCESS
+                }
                 ([case], []) => {
                     println!("{}", runner::encode(&runner::on_engine(case)));
                     ExitCode::SUCCESS
@@ -257,6 +278,13 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
             && io::stdout().is_terminal()
             && std::env::var_os("NO_COLOR").is_none(),
         isolate: Some(program),
+        parity: run
+            .parity
+            .then_some(if run.file_name.is_empty() && run.include.is_none() {
+                Floor::Asserted
+            } else {
+                Floor::Unasserted
+            }),
     };
     let mut all = Selection::default();
     for s in selections {

@@ -29,11 +29,13 @@ use crate::{Difference, Directive, Found, Got, Kind, Rewrite, panic_message};
 use super::Knob;
 use super::clock;
 use super::fault;
+use super::parity::{Around, Parity};
 use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
 use super::txn::{self, Txns};
 use super::{Act, Head, Step, Until, checked, plan, task, wire};
+use crate::parity::{self, Run, Tally};
 
 const FILE: &str = "app.adt";
 
@@ -167,7 +169,7 @@ impl Differs {
 static HASHED: Mutex<BTreeMap<Vec<String>, Result<String, String>>> = Mutex::new(BTreeMap::new());
 
 /// Returns the version hash of `migrations` as 64 hex digits, or why it has none.
-fn hash(migrations: &[String]) -> Result<String, String> {
+pub(super) fn hash(migrations: &[String]) -> Result<String, String> {
     let hashed = || HASHED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(h) = hashed().get(migrations) {
         return h.clone();
@@ -397,6 +399,8 @@ struct Script {
     out: Vec<Differs>,
     /// The runtime of the process running, which a sleeping host function waits in.
     running: role::Running,
+    /// The parity run this is, if any.
+    parity: Option<Parity>,
 }
 
 impl Script {
@@ -565,9 +569,15 @@ impl Script {
                 return;
             }
         };
+        if let Some(p) = &mut self.parity {
+            p.opened(rt, &db);
+        }
         let closing = self.opened(rt, &db, &first);
         let unmet = self.faults.unmet_damage(db.testing());
         self.out.extend(unmet);
+        if let Some(p) = &mut self.parity {
+            p.closing();
+        }
         self.close(db, &first, closing);
         let unmet = self.faults.unmet();
         self.out.extend(unmet);
@@ -780,6 +790,17 @@ impl Script {
         txns: &mut Txns<'a>,
         step: &Step,
     ) -> Result<(), Differs> {
+        if let Some(p) = &mut self.parity {
+            let around = Around {
+                log: &self.log,
+                ahead: &self.steps[self.next..],
+                all: &self.steps,
+                positions: &mut self.positions,
+            };
+            if let Some(made) = p.step(rt, db, (txns, &mut self.handles), step, around) {
+                return made;
+            }
+        }
         let conformance = |kind| Directive::new(step.line, kind, step.body.clone());
         match &step.head {
             Head::Seed(_)
@@ -974,11 +995,18 @@ pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
         s.rows.iter().chain(&value).any(|t| clock::tokened(t))
     });
     if !tokened {
-        return run_steps(root, path, steps, clock::Clock::Untokened);
+        return run_steps(root, path, steps, clock::Clock::Untokened, None).0;
     }
-    let learnt = run_steps(root, path, steps.clone(), clock::Clock::Learning);
+    let learnt = run_steps(root, path, steps.clone(), clock::Clock::Learning, None).0;
     let instants = clock::ranked(&learnt.iter().map(Found::shown).collect::<Vec<_>>());
-    let out = run_steps(root, path, steps, clock::Clock::Ranked(instants.clone()));
+    let out = run_steps(
+        root,
+        path,
+        steps,
+        clock::Clock::Ranked(instants.clone()),
+        None,
+    )
+    .0;
     let tokens = |t: &String| clock::shown(t, &instants);
     let all = |ts: &Vec<String>| ts.iter().map(tokens).collect::<Vec<_>>();
     out.into_iter()
@@ -1063,9 +1091,53 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
     };
 }
 
-/// Run `steps`, the script at `path`, its tokens standing for what `clock` says. Returns each
-/// directive that differs.
-fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock) -> Vec<Found> {
+/// Returns what the parity of the script at `path` under the corpus `root` finds.
+pub fn parity_file(root: &Path, path: &Path) -> Tally {
+    let steps = match read::script(root, path) {
+        Ok(s) => s,
+        Err(e) => {
+            return Tally {
+                differences: vec![(0, e)],
+                ..Tally::default()
+            };
+        }
+    };
+    let run = |wire| {
+        let (found, run) = run_steps(
+            root,
+            path,
+            steps.clone(),
+            clock::Clock::Untokened,
+            Some(Parity::new(wire)),
+        );
+        let mut run = run.expect("a parity run returns its run");
+        if let Some(f) = found
+            .iter()
+            .find(|f| f.head.contains("the engine panics") || f.head.contains("crashes"))
+        {
+            run.stopped.get_or_insert_with(|| f.head.clone());
+        }
+        run
+    };
+    let process = run(false);
+    if process.observed.is_empty() {
+        return Tally {
+            skipped: process.skipped,
+            ..Tally::default()
+        };
+    }
+    parity::compared(&process, &run(true))
+}
+
+/// Run `steps`, the script at `path`, its tokens standing for what `clock` says, as the parity
+/// run `parity` when one. Returns each directive that differs, and the parity run.
+fn run_steps(
+    root: &Path,
+    path: &Path,
+    mut steps: Vec<Step>,
+    clock: clock::Clock,
+    parity: Option<Parity>,
+) -> (Vec<Found>, Option<Run>) {
     let dir = root.join(path);
     let dir = dir.parent().unwrap_or(root);
     for step in &mut steps {
@@ -1083,7 +1155,7 @@ fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock
         log: Vec::new(),
         options: OpenOptions {
             testing: Knobs::without_background_vacuum(),
-            ..options(WORKERS)
+            ..unconfined(options(WORKERS), parity.is_some())
         },
         bundles: Vec::new(),
         handles: Handles::default(),
@@ -1093,6 +1165,7 @@ fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock
         faults: fault::State::new(FILE),
         out: Vec::new(),
         running: role::Running::default(),
+        parity,
     };
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut sim = Sim::new(seed, Config::default());
@@ -1137,7 +1210,20 @@ fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock
             ),
         )),
     }
-    out
+    (out, script.parity.map(|p| p.run))
+}
+
+/// Returns `options` with every path under the file root in the file and export roots when
+/// `parity`, so a session over the wire reads and writes what the in-process API does.
+fn unconfined(options: OpenOptions, parity: bool) -> OpenOptions {
+    if !parity {
+        return options;
+    }
+    OpenOptions {
+        file_roots: vec![".".into()],
+        export_roots: vec![".".into()],
+        ..options
+    }
 }
 
 #[cfg(test)]

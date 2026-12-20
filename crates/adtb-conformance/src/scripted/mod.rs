@@ -350,6 +350,7 @@ mod clock;
 mod fail;
 mod fault;
 mod pages;
+mod parity;
 mod plan;
 mod raw;
 mod read;
@@ -560,4 +561,4 @@ pub(crate) fn blocks(text: &str) -> Result<Vec<Block>, Unread> {
 }
 
 pub use read::directive_words;
-pub use session::run_file;
+pub use session::{parity_file, run_file};

@@ -129,7 +129,13 @@ The `xtask` crate's commands and the conformance runner:
   `--reference` or `--engine`, `--jobs N`, `--fail-fast`; `--update` writes the rows each
   differing directive got in place of its expected rows, the reference's for a conformance file;
   `--update=all` also writes the refusal it got in place of the one it states, and for a `plan`
-  step the plan's value of each member where it differs, all or nothing per case. The script directives are in the doc
+  step the plan's value of each member where it differs, all or nothing per case. `--parity` runs each case in process and through
+  the Rust client (`adtb-client`) to a server over the simulated network instead, compares each
+  operation's rows, refusal, completion position and attempts, prints the operations compared, the
+  steps with no wire form by kind and the messages of wire.md's parity table sent, and with every
+  case selected fails when no case sends one of them. A case
+  `crates/adtb-conformance/parity-differs.txt` lists with its first difference passes only while it
+  differs; one listed as `hangs:` is skipped. The script directives are in the doc
   comment of `crates/adtb-conformance/src/scripted/mod.rs`.
 - `cargo conformance probe --schema FILE [--data FILE] [--explain] [--checks NAME] TEXT`: check a text and
   run it on the reference and the engine side by side; `--checks app::c` prints the plan of each

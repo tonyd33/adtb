@@ -1,0 +1,354 @@
+//! Parity of the in-process API and the wire: each case runs twice on the simulator, once with
+//! every step in process and once with each step that has a wire form sent through the Rust
+//! client to a server in the same simulated process, and the outcome of each operation of the
+//! two runs is compared.
+//!
+//! An operation's outcome is the ResultType body of each result and its rows in the wire
+//! encoding, in order when the in-process result is ordered and as a multiset otherwise; or the
+//! refusal, as the wire encoding of its value of the prelude sum `Error`, or a handshake's
+//! refusal by its reason; with the completion and the attempts where the in-process API states
+//! them. A completion is a read at a snapshot or a commit, at the rank of its position among the
+//! commit positions the run's operations reported: each run commits rows the other does not, the
+//! audit rows of the server's calls, so positions compare by order and not by value.
+//!
+//! A step with no wire form runs in process in both runs and is counted by its kind.
+
+mod canon;
+mod files;
+pub(crate) mod side;
+mod wire;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) use files::conformance;
+pub(crate) use wire::{Conn, WireLeg};
+#[cfg(feature = "scripts")]
+pub(crate) use wire::{call_item, client, failed, replied};
+
+/// A message of the parity table of the server protocol, of the milestone 10 set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Message {
+    HelloBinding,
+    Call,
+    CallText,
+    Begin,
+    CallInTxn,
+    Commit,
+    Rollback,
+    BeginAdHoc,
+    CallTextInTxn,
+    Cancel,
+}
+
+impl Message {
+    pub const ALL: [Message; 10] = [
+        Message::HelloBinding,
+        Message::Call,
+        Message::CallText,
+        Message::Begin,
+        Message::CallInTxn,
+        Message::Commit,
+        Message::Rollback,
+        Message::BeginAdHoc,
+        Message::CallTextInTxn,
+        Message::Cancel,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Message::HelloBinding => "Hello binding",
+            Message::Call => "Call",
+            Message::CallText => "CallText",
+            Message::Begin => "Begin",
+            Message::CallInTxn => "Call with txn",
+            Message::Commit => "Commit",
+            Message::Rollback => "Rollback",
+            Message::BeginAdHoc => "Begin in an ad hoc session",
+            Message::CallTextInTxn => "CallText with txn",
+            Message::Cancel => "Cancel",
+        }
+    }
+}
+
+/// A position on the database's history.
+pub(crate) type Pos = (u64, u64);
+
+/// How an operation completed, where the in-process API states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Completion {
+    Read(Pos),
+    Commit(Pos),
+    Neither,
+}
+
+/// One result: the body of its ResultType, none for a registered call's, and its elements in the
+/// wire encoding, in the order they came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub(crate) result_type: Option<Vec<u8>>,
+    pub(crate) rows: Vec<Vec<u8>>,
+    /// Whether the rows come in the order of an `order by`, as the in-process result states.
+    pub(crate) ordered: Option<bool>,
+    /// The type the rows read at when no ResultType describes them.
+    pub(crate) ty: Option<adtb_wire::wire::Type>,
+    /// Why the in-process rows have no wire encoding, `rows` then holding an empty one per row.
+    pub(crate) unread: Option<String>,
+}
+
+/// What one operation returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Refused or failed with the error whose value of the prelude sum `Error` has this wire
+    /// encoding, shown as the run can show it.
+    Failed {
+        value: Vec<u8>,
+        shown: String,
+    },
+    /// A handshake or bind refused, by the reason the table of refusals before Ready names.
+    Unbound(String),
+    #[cfg(feature = "scripts")]
+    Bound,
+    Opened,
+    Done {
+        items: Vec<Item>,
+        completion: Option<Completion>,
+        attempts: Option<u64>,
+    },
+    /// The run could not make the operation, for this reason.
+    Unrun(String),
+}
+
+/// One operation of a step and its outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Observed {
+    pub(crate) line: usize,
+    pub(crate) op: &'static str,
+    pub(crate) outcome: Outcome,
+}
+
+/// What one run of a case observed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Run {
+    pub(crate) observed: Vec<Observed>,
+    /// The steps with no wire form, by kind.
+    pub(crate) skipped: BTreeMap<String, usize>,
+    pub(crate) messages: BTreeSet<Message>,
+    /// Why the run stopped short, when it did.
+    pub(crate) stopped: Option<String>,
+}
+
+impl Run {
+    pub(crate) fn observe(&mut self, line: usize, op: &'static str, outcome: Outcome) {
+        self.observed.push(Observed { line, op, outcome });
+    }
+
+    pub(crate) fn skip(&mut self, kind: &str) {
+        *self.skipped.entry(kind.to_owned()).or_default() += 1;
+    }
+}
+
+/// What the parity of one case found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Whether the case had a step with a wire form, and so ran both ways.
+    pub both: bool,
+    /// The operations compared.
+    pub compared: usize,
+    /// The steps with no wire form, by kind.
+    pub skipped: BTreeMap<String, usize>,
+    pub messages: BTreeSet<Message>,
+    /// Each difference, `LINE: MESSAGE`.
+    pub differences: Vec<(usize, String)>,
+}
+
+impl Tally {
+    /// Add `other`'s counts to these.
+    pub fn add(&mut self, other: &Tally) {
+        self.both |= other.both;
+        self.compared += other.compared;
+        for (k, n) in &other.skipped {
+            *self.skipped.entry(k.clone()).or_default() += n;
+        }
+        self.messages.extend(other.messages.iter().copied());
+    }
+}
+
+/// Returns what comparing the in-process run `process` with the wire run `wire` finds.
+pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
+    let mut t = Tally {
+        both: !wire.messages.is_empty(),
+        compared: 0,
+        skipped: process.skipped.clone(),
+        messages: wire.messages.clone(),
+        differences: Vec::new(),
+    };
+    for (run, side) in [(process, "in process"), (wire, "over the wire")] {
+        if let Some(why) = &run.stopped {
+            t.differences
+                .push((0, format!("the run {side} stops: {why}")));
+        }
+    }
+    let ps = ranked(&canon::canonical(&process.observed));
+    let ws = ranked(&canon::canonical(&wire.observed));
+    for i in 0..ps.len().max(ws.len()) {
+        match (ps.get(i), ws.get(i)) {
+            (Some(p), Some(w)) if p.line == w.line && p.op == w.op => {
+                t.compared += 1;
+                if let Some(d) = differs(&p.outcome, &w.outcome) {
+                    t.differences.push((p.line, format!("{}: {d}", p.op)));
+                }
+            }
+            (p, w) => {
+                let at = p.or(w).map_or(0, |o| o.line);
+                let shown = |o: Option<&Observed>| {
+                    o.map_or_else(
+                        || "nothing".into(),
+                        |o| format!("{} at line {}", o.op, o.line),
+                    )
+                };
+                t.differences.push((
+                    at,
+                    format!(
+                        "the runs part: in process {}, over the wire {}",
+                        shown(p),
+                        shown(w)
+                    ),
+                ));
+                break;
+            }
+        }
+    }
+    t
+}
+
+/// Returns `observed` with each position replaced by its rank: how many commit positions the
+/// operations reported lie at or below it.
+fn ranked(observed: &[Observed]) -> Vec<Observed> {
+    let commits: Vec<Pos> = observed
+        .iter()
+        .filter_map(|o| match o.outcome {
+            Outcome::Done {
+                completion: Some(Completion::Commit(p)),
+                ..
+            } => Some(p),
+            _ => None,
+        })
+        .collect();
+    let rank = |p: Pos| (commits.iter().filter(|c| **c <= p).count() as u64, 0);
+    observed
+        .iter()
+        .map(|o| {
+            let mut o = o.clone();
+            if let Outcome::Done {
+                completion: Some(c),
+                ..
+            } = &mut o.outcome
+            {
+                *c = match *c {
+                    Completion::Read(p) => Completion::Read(rank(p)),
+                    Completion::Commit(p) => Completion::Commit(rank(p)),
+                    Completion::Neither => Completion::Neither,
+                };
+            }
+            o
+        })
+        .collect()
+}
+
+/// Returns how the wire outcome `w` differs from the in-process outcome `p`, if it does. A
+/// completion or attempts the in-process API does not state is not compared.
+fn differs(p: &Outcome, w: &Outcome) -> Option<String> {
+    match (p, w) {
+        (
+            Outcome::Done {
+                items: pi,
+                completion: pc,
+                attempts: pa,
+            },
+            Outcome::Done {
+                items: wi,
+                completion: wc,
+                attempts: wa,
+            },
+        ) => {
+            if pi.len() != wi.len() {
+                return Some(format!(
+                    "{} results in process, {} over the wire",
+                    pi.len(),
+                    wi.len()
+                ));
+            }
+            for (n, (a, b)) in pi.iter().zip(wi).enumerate() {
+                if let Some(d) = items_differ(a, b) {
+                    return Some(format!("result {}: {d}", n + 1));
+                }
+            }
+            if pc.is_some() && pc != wc {
+                return Some(format!("completes {pc:?} in process, {wc:?} over the wire"));
+            }
+            if pa.is_some() && pa != wa {
+                return Some(format!("{pa:?} attempts in process, {wa:?} over the wire"));
+            }
+            None
+        }
+        (Outcome::Failed { value: a, .. }, Outcome::Failed { value: b, .. }) if a == b => None,
+        (p, w) if p == w => None,
+        (p, w) => Some(format!(
+            "{} in process, {} over the wire",
+            shown(p),
+            shown(w)
+        )),
+    }
+}
+
+fn items_differ(p: &Item, w: &Item) -> Option<String> {
+    if p.result_type != w.result_type {
+        return Some(format!(
+            "ResultType {} in process, {} over the wire",
+            hex_opt(p.result_type.as_deref()),
+            hex_opt(w.result_type.as_deref())
+        ));
+    }
+    if p.unread.is_some() || w.unread.is_some() {
+        return (p.rows.len() != w.rows.len()).then(|| {
+            format!(
+                "{} rows in process, {} over the wire",
+                p.rows.len(),
+                w.rows.len()
+            )
+        });
+    }
+    let (mut a, mut b) = (p.rows.clone(), w.rows.clone());
+    if p.ordered != Some(true) {
+        a.sort();
+        b.sort();
+    }
+    (a != b).then(|| {
+        let each = |rows: &[Vec<u8>]| rows.iter().map(|r| hex(r)).collect::<Vec<_>>().join(", ");
+        format!(
+            "rows [{}] in process, [{}] over the wire",
+            each(&a),
+            each(&b)
+        )
+    })
+}
+
+fn shown(o: &Outcome) -> String {
+    match o {
+        Outcome::Failed { shown, .. } => format!("refused {shown}"),
+        Outcome::Unbound(r) => format!("refused before Ready with {r}"),
+        #[cfg(feature = "scripts")]
+        Outcome::Bound => "bound".into(),
+        Outcome::Opened => "a transaction opened".into(),
+        Outcome::Done { items, .. } => format!("{} results", items.len()),
+        Outcome::Unrun(why) => format!("not run: {why}"),
+    }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_opt(bytes: Option<&[u8]>) -> String {
+    bytes.map_or_else(|| "none".into(), hex)
+}

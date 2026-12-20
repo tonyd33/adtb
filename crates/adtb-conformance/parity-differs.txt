@@ -1,0 +1,175 @@
+conformance/model/03-primitives-over-rows.test: first differs at line 84: CallText: 1 results in process, not run: the request fails: Malformed(NonNfcText) over the wire
+conformance/model/03-text-nfc.test: first differs at line 14: CallText: 1 results in process, not run: the request fails: Malformed(NonNfcText) over the wire
+scripts/admission/a-query-or-report-past-the-wire-depth-is-refused-when-checked.test: first differs at line 284: Call: 1 results in process, 0 over the wire
+scripts/api/verify-or-deferrable-read-on-a-thread-holding-a-writer-is-refused.test: first differs at line 7: CallText: refused Rejected { reason: Invalid { detail: "this thread holds an open read-write transaction, which a verify or a deferrable read would wait for"...
+scripts/authority/call-grants/a-nonowner-without-an-option-gets-the-same-denial-for-a-present-and-an-absent-target.test: first differs at line 6: CallText: result 1: rows [496e74283329] in process, [496e74283429] over the wire
+scripts/authority/call-grants/call-grants-round-trip-through-their-public-text.test: first differs at line 6: CallText: result 1: rows [496e74283329] in process, [496e74283429] over the wire
+scripts/authority/call-grants/dropping-a-grantor-is-refused-and-dropping-a-grantee-removes-what-it-held.test: first differs at line 12: CallText: result 1: rows [496e74283629] in process, [496e74283729] over the wire
+scripts/authority/capabilities-and-grant-options-persist-without-changing-the-schema.test: first differs at line 39: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/bundles/a-bundle-never-registered-and-not-presented-again-holds-back-nothing-and-stays-not-live-across-a-dropped-field.test: first differs at line 33: Hello: refused before Ready with BundleSuperseded in process, refused before Ready with VersionMismatch over the wire
+scripts/bundles/a-bundle-never-registered-and-not-presented-again-holds-back-nothing-and-stays-not-live-across-other-host-code.test: first differs at line 31: Hello: refused before Ready with BundleSuperseded in process, refused before Ready with VersionMismatch over the wire
+scripts/bundles/a-transaction-runs-every-statement-at-one-version.test: first differs at line 29: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
+scripts/bundles/call-renews-lease.test: first differs at line 8: Call: 1 results in process, 0 over the wire
+scripts/bundles/count-over-bound-and-top-rows-runs.test: first differs at line 29: CallText: completes Some(Commit((2, 0))) in process, Some(Commit((1, 0))) over the wire
+scripts/bundles/every-read-of-removed-constructor-empty.test: first differs at line 29: Call: 1 results in process, 0 over the wire
+scripts/bundles/expired-registered-again-live.test: first differs at line 13: Call: 1 results in process, 0 over the wire
+scripts/bundles/interactive-refusals-leave-renewal-and-transaction.test: first differs at line 17: Call: refused Fatal { reason: Malformed { detail: "`names` takes 0 arguments, not 1" } } in process, not run: the arguments do not encode: Fatal { reason: Ma...
+scripts/bundles/lease-and-grace-passed-expired.test: first differs at line 13: Call: refused Rejected { reason: BundleExpired { bundle: "web-1.0", query: "names" } } in process, refused before Ready with BundleExpired over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: first differs at line 22: CallText: refused Rejected { reason: Cancelled } in process, not run: the request fails: TimedOut over the wire
+scripts/bundles/query-statistics-count-each-registered-call-under-its-current-plan.test: first differs at line 27: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/bundles/refused-arguments-do-not-renew.test: first differs at line 18: Call: refused Fatal { reason: Malformed { detail: "`add` takes 1 arguments, not 0" } } in process, not run: the arguments do not encode: Fatal { reason: Malf...
+scripts/bundles/refused-arity-does-not-renew.test: first differs at line 15: Call: refused Fatal { reason: Malformed { detail: "`names` takes 0 arguments, not 1" } } in process, not run: the arguments do not encode: Fatal { reason: Ma...
+scripts/bundles/renewal-recorded-survives-reopen.test: first differs at line 13: Call: 1 results in process, 0 over the wire
+scripts/bundles/selection-reads-constructors-after-removal.test: first differs at line 36: Call: 1 results in process, 0 over the wire
+scripts/bundles/superseded-registered-again-live.test: first differs at line 18: Call: 1 results in process, 0 over the wire
+scripts/bundles/within-grace-serves-unrenewed.test: first differs at line 8: Call: 1 results in process, 0 over the wire
+scripts/catalog/grants/activating-regrant-own-option-option.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/activating-regrant-own-option-plain.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/database-quarantined-whole-reads-its-log-grants.test: first differs at line 9: CallText: 1 results in process, not run: no peer mapping: Fatal { reason: Quarantined { what: "the database" } } over the wire
+scripts/catalog/grants/dormant-row-stays-until-regranted.test: first differs at line 13: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/grant-naming-missing-role-refused-when-it-merges.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/grant-to-missing-role-refused.test: first differs at line 11: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-of-active-and-dormant-keeps-active.test: first differs at line 11: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-of-two-dormant-keeps-one.test: first differs at line 20: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-uncarried-dormant-ctor-list-grant-names-its-revoke.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-uncarried-dormant-field-grant-names-its-revoke.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-uncarried-dormant-grant-names-revoke.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-uncarried-dormant-renamed-grant-names-its-revoke.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/merge-uncarried-dormant-set-grant-names-its-revoke.test: first differs at line 13: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/operator-revoke-acts-as-owner.test: first differs at line 30: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/catalog/grants/privilege-list-round-trips.test: first differs at line 54: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/catalog/grants/prune-merge-takes-no-option-from-dormant-first.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/prune-merge-takes-no-option-from-dormant-second.test: first differs at line 21: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/regrant-of-another-field-set-leaves-dormant.test: first differs at line 16: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/reverting-a-revoke-restores-dormancy.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/reverting-activating-regrant-makes-row-dormant.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/grants/stored-log-grant-to-a-missing-role-opens-dormant-and-restores-reported.test: first differs at line 18: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/catalog/log-rows-survive-a-crash-after-the-migration-commits.test: first differs at line 6: the runs part: in process CallText at line 6, over the wire Begin at line 11
+scripts/catalog/windows/windows-survive-a-reopen-and-an-online-compaction-and-no-dump-holds-them.test: first differs at line 40: CallText: 1 results in process, refused Rejected reason 73  over the wire
+scripts/commands/apply-migrations-applies-each-file-as-its-version.test: first differs at line 19: CallText: 1 results in process, refused Rejected reason 73  over the wire
+scripts/commands/apply-migrations-keeps-the-query-windows.test: first differs at line 16: CallText: 1 results in process, refused Rejected reason 73  over the wire
+scripts/commands/apply-migrations-refuses-a-set-the-log-does-not-continue.test: first differs at line 16: CallText: refused Rejected { reason: Invalid { detail: "the migration set has a gap: 4 follows 2" } } in process, refused Rejected reason 73  over the wire
+scripts/commands/apply-migrations-stops-at-the-first-refused-migration.test: first differs at line 12: CallText: refused Rejected { reason: SchemaRefused { operator: "add constraint no_ann = from u in users where u.name == \"ann\" select u", detail: "constrain...
+scripts/commands/apply-migrations-waits-for-an-open-transaction-and-applies-nothing-when-it-stays-open.test: first differs at line 16: CallText: refused Rejected { reason: Invalid { detail: "transactions 819132333471810077 stayed open; `apply migrations` applied nothing" } } in process, refu...
+scripts/commands/explain-analyze-gives-each-operator-the-rows-it-passed-on.test: first differs at line 24: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/commands/set-setting-transaction-limit-aborts-a-transaction-open-past-it.test: first differs at line 44: Rollback: 0 results in process, refused Rejected reason 82  over the wire
+scripts/dump/archive-restore-refuses-what-the-chain-and-archive-cannot-reach.test: first differs at line 18: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/archive-worker-and-close-archive-every-complete-segment.test: first differs at line 46: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/dump/backup-copying-a-rotted-page-lists-it-and-its-proof-fails.test: first differs at line 9: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/backup-needing-a-host-function-it-lacks-is-unproven-naming-it.test: first differs at line 16: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/backup-proven-from-its-own-log-restores-verifying-clean.test: first differs at line 130: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/chain-entry-naming-no-link-is-refused-naming-it.test: first differs at line 6: CallText: 3 results in process, refused Fatal reason 107  over the wire
+scripts/dump/damaged-commit-log-fails-the-dump-that-meets-it.test: first differs at line 9: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/dump/damaged-heap-page-fails-dump-of-file-quarantined-whole.test: first differs at line 11: CallText: refused Fatal { reason: Quarantined { what: "app::shapes.Square" } } in process, refused Fatal reason 107  over the wire
+scripts/dump/deployment-row-that-does-not-decode-fails-the-dump-as-storage.test: first differs at line 13: CallText: refused Fatal { reason: Storage { detail: "registration origin 7" } } in process, refused Fatal reason 107  over the wire
+scripts/dump/failed-read-of-a-backup-is-a-storage-failure-and-changes-nothing.test: first differs at line 14: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/lease-expired-before-dump-stays-expired.test: first differs at line 16: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/log-grant-restores-active-with-its-id.test: first differs at line 26: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/lost-catalog-write-refuses-dump-of-file-quarantined-whole.test: first differs at line 15: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, refused before Ready with Internal over the wire
+scripts/dump/lost-status-write-refuses-dump-of-file-quarantined-whole.test: first differs at line 16: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/dump/occupied-target-or-restore-path-is-refused.test: first differs at line 5: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/prove-whose-test-database-does-not-open-fails-as-storage-and-records-no-verdict.test: first differs at line 10: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/quarantined-heap-fails-dump-quarantined-index-does-not.test: first differs at line 7: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/quarantined-whole-dumps-and-restores-every-row.test: first differs at line 9: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/read-failure-creating-the-restored-file-is-fatal-and-leaves-nothing.test: first differs at line 5: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/registration-after-snapshot-leaves-family-unowned.test: first differs at line 23: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restore-draws-past-every-id-the-source-drew.test: first differs at line 31: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restore-given-host-function-at-another-version-refused.test: first differs at line 15: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restore-lacking-host-function-refused.test: first differs at line 16: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restore-point-other-than-snapshot-unavailable.test: first differs at line 9: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restore-whose-constraint-query-faults-is-refused-with-the-fault.test: first differs at line 14: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/restored-file-begins-new-epoch-keeps-no-past.test: first differs at line 9: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/dump/unreadable-catalog-refuses-the-dump.test: first differs at line 9: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/dump/url-target-or-source-is-refused.test: first differs at line 7: CallText: refused Rejected { reason: Invalid { detail: "`s3://bucket/app`: a backup target is a file system path, not a `s3` URL" } } in process, refused Rej...
+scripts/dump/writing-transaction-refuses-dump-read-only-dumps-snapshot.test: first differs at line 3: CallText: completes Some(Commit((2, 0))) in process, Some(Commit((1, 0))) over the wire
+scripts/execution/activity/a-bundle-call-names-its-query-and-its-session-its-bundle.test: first differs at line 25: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: first differs at line 17: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/activity/a-held-calls-wait-is-sampled-each-interval-and-totalled.test: first differs at line 30: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/activity/a-serialization-failure-is-logged-naming-both-sides.test: first differs at line 39: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/activity/activity-reads-need-monitor-and-conflict-keys-a-read-of-rows.test: first differs at line 21: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/activity/an-open-transaction-holds-the-horizon-of-what-was-deleted-after-it-began.test: first differs at line 24: CallText: result 1: rows [496e74283229] in process, [496e74283329] over the wire
+scripts/execution/activity/terminate-session-fails-its-calls-and-ends-it.test: hangs: the run over the wire does not finish within 180s
+scripts/execution/activity/the-conflict-log-keeps-the-newest-rows-its-setting-allows.test: first differs at line 65: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/execution/ssi/a-doomed-transaction-fails-its-next-statement.test: first differs at line 26: Commit: completes Some(Commit((3, 0))) in process, Some(Commit((2, 0))) over the wire
+scripts/execution/ssi/a-read-only-transaction-with-no-concurrent-writer-holds-no-locks.test: first differs at line 23: Commit: completes Some(Commit((2, 0))) in process, Some(Commit((3, 0))) over the wire
+scripts/execution/ssi/a-reader-begun-before-the-first-commit-completes-no-anomaly.test: first differs at line 9: CallText: completes Some(Commit((2, 0))) in process, Some(Commit((1, 0))) over the wire
+scripts/execution/ssi/a-write-conflict-names-the-constructor-relation-written.test: first differs at line 30: Rollback: 0 results in process, refused Rejected reason 85 (3255) over the wire
+scripts/execution/ssi/write-skew-fails-at-the-write-once-the-other-side-committed.test: first differs at line 29: Rollback: 0 results in process, refused Rejected reason 85 (3255) over the wire
+scripts/faults/aborts/failing-write-whose-abort-record-fails-returns-the-records-failure-and-counts-it.test: first differs at line 16: CallText: refused Fatal { reason: Storage { detail: "page 12 is unreadable" } } in process, not run: no peer mapping: Fatal { reason: Storage { detail: "page...
+scripts/faults/clog/damaged-commit-log-root-is-a-damage-row.test: first differs at line 15: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/clog/damaged-commit-log-root-quarantines-the-database.test: first differs at line 17: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/clog/damaged-status-page-quarantines-the-database.test: first differs at line 17: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/dump-crashed-before-publishing-leaves-no-dump.test: first differs at line 17: the runs part: in process CallText at line 17, over the wire CallText at line 7
+scripts/faults/dump-meeting-damage-ends-its-transaction.test: first differs at line 16: CallText: refused Fatal { reason: Quarantined { what: "app::users.User" } } in process, refused Fatal reason 107  over the wire
+scripts/faults/marked/diverged-log-refused-and-empty-log-opens-under-a-flipped-status-page.test: first differs at line 32: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/marked/diverged-log-refused-under-damaged-mark.test: first differs at line 20: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/marked/dump-reading-a-missing-migrations-row-quarantines-the-database.test: first differs at line 11: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, refused Fatal reason 107  over the wire
+scripts/faults/marked/past-log-refused-under-damaged-mark.test: first differs at line 38: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/marked/setting-change-committing-over-recorded-damage-of-a-catalog-heap-is-refused-naming-the-database.test: first differs at line 23: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/pages/entry-naming-an-empty-slot-named-by-the-page-it-names.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/quarantine/call-meeting-damage-ends-its-transaction-and-one-refused-by-its-mark-does-not.test: first differs at line 34: CallText: refused Fatal { reason: Quarantined { what: "app::identities.Apple" } } in process, 1 results over the wire
+scripts/faults/quarantine/file-with-a-damaged-catalog-page-opens-for-verify.test: first differs at line 9: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/quarantine/findings-name-each-mark-made-or-lifted-in-session.test: first differs at line 29: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/quarantine/history-heap-page-verify-finds-damaged-marks-its-constructor.test: first differs at line 18: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/quarantine/key-lookup-runs-from-the-heaps-while-its-key-index-is-quarantined.test: first differs at line 7: CallText: refused Fatal { reason: Quarantined { what: "app::identities key id" } } in process, 1 results over the wire
+scripts/faults/quarantine/orphan-entry-fails-the-call-that-finds-it-and-ends-its-transaction.test: first differs at line 22: CallText: refused Fatal { reason: Quarantined { what: "app::identities index (user) in (Google | Apple)" } } in process, refused Rejected reason 85 (3255) ov...
+scripts/faults/quarantine/page-no-relation-holds-damaged-opens-for-verify-only.test: first differs at line 35: CallText: refused Fatal { reason: Quarantined { what: "the database" } } in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the...
+scripts/faults/quarantine/read-of-the-past-fails-on-a-damaged-history-heap-without-the-history-key-index.test: first differs at line 35: CallText: refused Fatal { reason: Quarantined { what: "app::identities key id" } } in process, 1 results over the wire
+scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: first differs at line 44: CallText: refused Fatal { reason: Quarantined { what: "app::identities key id" } } in process, 1 results over the wire
+scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: first differs at line 37: CallText: refused Fatal { reason: Quarantined { what: "app::identities key id" } } in process, 1 results over the wire
+scripts/faults/quarantine/verify-checksum-finding-marks-what-holds-the-page.test: first differs at line 9: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/quarantine/verify-of-an-unread-catalog-says-what-it-did-not-check.test: first differs at line 10: CallText: 1 results in process, not run: Fatal { reason: Quarantined { what: "the database" } } over the wire
+scripts/faults/verify/constraint-meeting-an-orphan-entry-is-a-structure-finding.test: first differs at line 24: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/verify/findings-of-a-removed-relation-go-at-the-next-run-and-ids-stay-monotonic.test: first differs at line 20: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/verify/flipped-page-is-a-checksum-finding.test: first differs at line 8: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/verify/lost-write-is-a-stale-page-finding.test: first differs at line 13: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/verify/verify-r-keeps-a-damaged-page-a-constraint-of-r-read.test: first differs at line 25: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/faults/verify/verify-r-reports-only-the-pages-and-constraints-of-r.test: first differs at line 12: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/oplog/a-merge-giving-a-product-field-a-constant-reverts-keeping-every-row.test: first differs at line 45: CallText: 1 results in process, refused Fatal reason 107  over the wire
+scripts/past/commit-times-and-safe-snapshots.test: first differs at line 21: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/past/moved-version-reads-its-out-of-line-value-until-the-window-passes.test: first differs at line 61: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 352312 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/no-retention-window-no-past.test: first differs at line 14: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 274082 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/past-window-unavailable-names-oldest.test: first differs at line 40: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 275700 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/position-after-snapshot-unavailable.test: first differs at line 4: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 275182 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/quiescent-commit-survives-a-crash-before-any-history-read.test: first differs at line 31: CallText: result 1: rows [322829] in process, [312829, 322829] over the wire
+scripts/past/read-before-a-migration-that-rewrote-it-is-unavailable.test: first differs at line 20: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 303839 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/registered-at-body-reads-a-field-a-later-migration-dropped.test: first differs at line 39: Call: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 320941 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/registered-at-body-reads-a-field-a-later-migration-renamed.test: first differs at line 39: Call: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 320941 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/registered-at-body-reads-a-field-a-later-migration-retyped.test: first differs at line 40: Call: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 321453 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/retention-window-setting-zero-by-default.test: first differs at line 14: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 274082 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/rolled-back-and-failed-writes-publish-nothing.test: first differs at line 30: CallText: result 1: rows [322829] in process, [312829, 322829] over the wire
+scripts/past/try-passes-history-unavailable-through.test: first differs at line 5: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 275182 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/window-shrunk-to-zero-keeps-nothing.test: first differs at line 22: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 278196 } } } in process, refused Rejected reason 94  over the wire
+scripts/past/writer-running-publishes-no-marker.test: first differs at line 29: CallText: refused Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 274666 } } } in process, refused Rejected reason 94  over the wire
+scripts/plans/constructor-and-field-statistics-count-rows-values-and-failures.test: first differs at line 88: Rollback: 0 results in process, refused Rejected reason 85 (3255) over the wire
+scripts/registered/pinned-violation-report-redacts-rows-with-no-value-at-the-pin.test: first differs at line 67: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/registered/read-only-refuses-a-transaction.test: first differs at line 4: Begin: a transaction opened in process, refused before Ready with VersionMismatch over the wire
+scripts/registered/registered-transaction-in-transaction.test: first differs at line 4: Begin: a transaction opened in process, refused before Ready with VersionMismatch over the wire
+scripts/registered/rolled-back-transaction.test: first differs at line 4: Begin: a transaction opened in process, refused before Ready with VersionMismatch over the wire
+scripts/registered/transaction-asserted-principal.test: first differs at line 6: CallText: 1 results in process, not run: no transaction `t` is open over the wire
+scripts/registration/binding/bind-denied-alike.test: first differs at line 15: CallText: result 1: rows [696e7374616e742330] in process, [696e7374616e742331] over the wire
+scripts/registration/binding/call-args-malformed-refused-unaudited.test: first differs at line 27: Call: refused Fatal { reason: Malformed { detail: "argument 1 of `named` is not a value of its declared parameter type" } } in process, not run: the argument...
+scripts/registration/binding/call-renews-when-served.test: first differs at line 18: CallText: result 1: rows [696e7374616e742330] in process, [696e7374616e742331] over the wire
+scripts/registration/binding/definer-rights.test: first differs at line 38: Call: 1 results in process, 0 over the wire
+scripts/registration/binding/expired-refuses-holders-and-others.test: first differs at line 15: Call: refused Rejected { reason: BundleExpired { bundle: "web-1.0", query: "q" } } in process, refused before Ready with BundleExpired over the wire
+scripts/registration/binding/family-grant-on-equal-ids.test: first differs at line 11: Call: 1 results in process, 0 over the wire
+scripts/registration/binding/migration-expired-stays-expired.test: first differs at line 16: Hello: refused before Ready with BundleExpired in process, refused before Ready with VersionMismatch over the wire
+scripts/registration/binding/owners-run-with-no-grant.test: first differs at line 6: Call: 1 results in process, 0 over the wire
+scripts/registration/binding/query-grant.test: first differs at line 10: Call: 1 results in process, 0 over the wire
+scripts/registration/binding/raised-grace-brings-back-no-expired.test: first differs at line 23: Call: refused Rejected { reason: BundleExpired { bundle: "cat-1.0", query: "ctors" } } in process, refused before Ready with BundleExpired over the wire
+scripts/registration/binding/raised-grace-keeps-a-live-bundle.test: first differs at line 15: Call: 1 results in process, 0 over the wire
+scripts/registration/binding/retired-and-superseded-refuse.test: first differs at line 26: Call: refused Rejected { reason: Retired { bundle: "web-1.0" } } in process, refused before Ready with Retired over the wire
+scripts/registration/older-pin-checked-on-its-translation.test: first differs at line 11: Call: 1 results in process, 0 over the wire
+scripts/registration/open-never-renews-unpresented.test: first differs at line 32: Hello: refused before Ready with BundleExpired in process, refused before Ready with VersionMismatch over the wire
+scripts/registration/owner-bundle-not-blocked.test: first differs at line 10: Call: 1 results in process, 0 over the wire
+scripts/registration/owner-reregistering-checked-against-owner.test: first differs at line 18: Hello: refused before Ready with BundleExpired in process, refused before Ready with VersionMismatch over the wire
+scripts/registration/presenting-keeps-the-owner.test: first differs at line 12: Call: 1 results in process, 0 over the wire
+scripts/registration/reopen-supersedes-an-opened-bundle.test: first differs at line 12: Call: 1 results in process, 0 over the wire
+scripts/registration/reregistering-needs-the-owner.test: first differs at line 32: Call: 1 results in process, 0 over the wire
+scripts/registration/revoke-names-every-blocked-bundle.test: first differs at line 16: Call: 1 results in process, 0 over the wire
+scripts/roles/audited-call-after-open-reads-no-audit.test: first differs at line 6: CallText: result 1: rows [496e7428333429] in process, [496e7428333629] over the wire
+scripts/roles/commands/backup-needs-write-files-inside-the-export-roots.test: first differs at line 26: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/roles/commands/compact-needs-maintain-and-runs-only-in-process.test: first differs at line 27: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/roles/commands/violated-call-records-the-report-it-returns.test: first differs at line 40: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/roles/commands/violated-report-describes-every-row-type.test: first differs at line 34: CallText: result 1: rows [...] in process, [...] over the wire
+scripts/roles/sys-needs-monitor.test: first differs at line 7: CallText: result 1: rows [496e74283129] in process, [496e74283229] over the wire

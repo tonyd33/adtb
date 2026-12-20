@@ -252,7 +252,7 @@ fn ran<R: Runtime>(
 
 /// Returns whether `body` is one `read_only deferrable` block, which writes nothing and does not
 /// run inside an interactive transaction.
-fn deferrable(body: &str) -> bool {
+pub(crate) fn deferrable(body: &str) -> bool {
     parse_adhoc(body, Options::default())
         .ok()
         .is_ok_and(|items| match items.as_slice() {
@@ -325,7 +325,7 @@ fn refusal<R: Runtime>(t: &mut AdHocTransaction<'_, R>, body: &str) -> Ended {
 
 /// Returns the offset of the line the last item of ad hoc text `body` starts on, when the text
 /// parses and that item is a query, a write or a `transact` block.
-fn last_start(body: &str) -> Option<usize> {
+pub(crate) fn last_start(body: &str) -> Option<usize> {
     let items = parse_adhoc(body, Options::default()).ok().ok()?;
     let start = match items.last()? {
         AdhocItem::Expr(e) => e.span.start,
@@ -405,7 +405,7 @@ fn refusal_of(line: usize, e: &Error) -> Difference {
 }
 
 /// Returns the reason constructor `e` is refused with.
-fn name(e: &Error) -> String {
+pub(crate) fn name(e: &Error) -> String {
     let reason = match e {
         Error::Retry { reason } => format!("{reason:?}"),
         Error::Rejected { reason } => format!("{reason:?}"),

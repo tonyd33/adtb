@@ -1,6 +1,7 @@
 mod cli;
 mod engine;
 mod engine_runner;
+mod parity;
 mod probe;
 mod runner;
 mod suite;

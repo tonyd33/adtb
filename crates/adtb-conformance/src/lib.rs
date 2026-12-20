@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod engine;
+pub mod parity;
 pub mod probe;
 pub mod runner;
 #[cfg(feature = "scripts")]
