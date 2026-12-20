@@ -10,8 +10,8 @@ use std::task::Waker;
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Done, Instant, Io, IoError, Op, Runtime, Shut, SocketId,
-    ThreadId, Threads, Ticket,
+    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, Runtime, Shut,
+    SocketId, ThreadId, Threads, Ticket,
 };
 use adtb_exec::exec::{Entry, Priority, Resumable, Scheduler, Step, Stopped};
 use adtb_server::{Bounds, Served, Server, Service, Settings, Turn};
@@ -44,6 +44,10 @@ impl Service for Echo {
             done: turn.draining,
             wake_at: None,
         }
+    }
+
+    fn fatal(&mut self, failure: &FatalIo) {
+        unreachable!("an echo enters no engine, so none of its turns raises {failure}");
     }
 }
 
@@ -356,7 +360,7 @@ impl Resumable for Note {
         panic!("the call stopped with {why:?}");
     }
 
-    fn fatal(self: Box<Self>, failure: adtb::runtime::FatalIo) {
+    fn fatal(self: Box<Self>, failure: FatalIo) {
         panic!("the call failed with {failure}");
     }
 }

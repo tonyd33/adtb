@@ -204,6 +204,12 @@ impl Error {
             },
         }
     }
+
+    /// Returns the failure a call of a database that the fatal I/O failure `failure` stopped
+    /// fails with.
+    pub fn stopped(failure: &FatalIo) -> Error {
+        Error::storage(Failure::Stopped(failure.clone()))
+    }
 }
 
 /// What makes a file one the engine refuses to open, made into the text of `OpenError::Corrupt`.

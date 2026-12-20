@@ -1,0 +1,221 @@
+//! The server across a fatal stop of its database. Each expected value is the one wire.md and
+//! catalog.md's constructor ids state.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use adtb_testkit::{Rng, profile};
+
+use super::*;
+
+const STORAGE: u64 = 107;
+/// Enough names that a read of them all passes [`CREDIT`].
+const MANY: usize = 1500;
+
+/// Serve a database as [`served_to`] does, `prepare` run on it first, and run `body` as the
+/// client with a handle of it, which `body` drops before the server and the database end.
+fn served_db(
+    seed: u64,
+    rows: usize,
+    end: Ending,
+    prepare: impl FnOnce(&Database<SimRuntime>) + Send + 'static,
+    body: impl FnOnce(&SimRuntime, &Addr, Database<SimRuntime>) + Send + 'static,
+) {
+    let slot = Arc::new(Mutex::new(None));
+    let kept = slot.clone();
+    served_to(
+        seed,
+        rows,
+        end,
+        move |_, db| {
+            prepare(&db);
+            *kept.lock().expect("unpoisoned") = Some(db.clone());
+            db
+        },
+        move |rt, addr| {
+            let db = (slot.lock().expect("unpoisoned").take()).expect("prepared");
+            body(rt, addr, db);
+            Vec::new()
+        },
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Req {
+    /// A read of every name, which stalls on its initial credit.
+    Stalled,
+    /// A read of no name.
+    Read,
+    Write,
+}
+
+const REQS: [Req; 3] = [Req::Stalled, Req::Read, Req::Write];
+
+fn send(c: &mut Client, stream: u32, r: Req) {
+    let (ordinal, args) = match r {
+        Req::Stalled => (1, Vec::new()),
+        Req::Read => (2, text_arg("nobody")),
+        Req::Write => (3, text_arg("added")),
+    };
+    let body = call(ordinal, &args, CREDIT, CallOptions::default());
+    c.message(stream, Kind::Call, &body);
+}
+
+/// Returns whether `m` is `Fatal { Storage }` with some detail.
+fn is_storage(m: &Message) -> bool {
+    m.kind == Kind::Error && has_detail(m, FATAL, STORAGE)
+}
+
+/// What the cases of the fatal stop search reached.
+#[derive(Debug, Default)]
+struct Stops {
+    /// Streams without their final message when the stop's first answer arrived.
+    open_at_stop: usize,
+    /// Of those, reads stalled on credit mid-result.
+    stalled_at_stop: usize,
+    /// Requests sent after the stop's first answer and answered before the connection closed.
+    after_stop: usize,
+}
+
+const FLOOR: usize = 3;
+
+impl Stops {
+    fn short(&self) -> bool {
+        [self.open_at_stop, self.stalled_at_stop, self.after_stop]
+            .iter()
+            .any(|n| *n < FLOOR)
+    }
+}
+
+/// The final message of each stream a client has received, and the highest stream that any
+/// message came on.
+#[derive(Default)]
+struct Seen {
+    finals: BTreeMap<u32, Message>,
+    highest: u32,
+}
+
+impl Seen {
+    /// Take the messages `c` receives until `done` holds, or the server closes the connection.
+    #[track_caller]
+    fn take(&mut self, c: &mut Client, case: &str, done: impl Fn(&Seen) -> bool) {
+        while !done(self) {
+            let Some(m) = c.next_within(WAIT) else {
+                assert!(c.ended, "{case}: a message or the end within {WAIT:?}");
+                return;
+            };
+            self.highest = self.highest.max(m.stream.0);
+            if matches!(m.kind, Kind::End | Kind::Error) {
+                assert!(
+                    self.finals.insert(m.stream.0, m).is_none(),
+                    "{case}: one final"
+                );
+            }
+        }
+    }
+
+    /// Returns the first `Fatal { Storage }` received.
+    fn stopped(&self) -> Option<&Message> {
+        self.finals.values().find(|m| is_storage(m))
+    }
+}
+
+/// Check the final message of each stream of `sent`: every stream up to the highest one the
+/// server answered on has one, since the server reads requests in order and closes no
+/// connection with a stream open. A read or write may have ended; every other stream, and each
+/// read or write that failed, answers the one `Fatal { Storage }` the stop answers.
+fn judge(case: &str, sent: &BTreeMap<u32, (Req, bool)>, seen: &Seen) {
+    let stopped = seen
+        .stopped()
+        .unwrap_or_else(|| panic!("{case}: the stop is answered"));
+    let failure = error_of(stopped);
+    for (s, (r, before)) in sent {
+        let Some(m) = seen.finals.get(s) else {
+            assert!(
+                *s > seen.highest,
+                "{case}: stream {s} ends before the connection"
+            );
+            continue;
+        };
+        let failed = m.kind == Kind::Error && error_of(m) == failure;
+        let ended = *before && matches!(r, Req::Read | Req::Write) && m.kind == Kind::End;
+        assert!(failed || ended, "{case}: stream {s} answers {m:?}");
+    }
+}
+
+/// Send each of `rs` on the next stream, noting it in `sent` with whether it goes `before` the
+/// log's writes fail.
+fn send_all(c: &mut Client, sent: &mut BTreeMap<u32, (Req, bool)>, rs: &[Req], before: bool) {
+    for r in rs {
+        let id = sent.last_key_value().map_or(1, |(id, _)| id + 2);
+        send(c, id, *r);
+        sent.insert(id, (*r, before));
+    }
+}
+
+/// The requests a case sends before the log's writes fail, a stalled read among them half the
+/// time.
+const BEFORE: [Req; 4] = [Req::Stalled, Req::Stalled, Req::Read, Req::Write];
+
+/// Run one case of the fatal stop search: requests, then the log's writes failing and a write
+/// that stops the database, then requests after the stop's first answer.
+fn stop_case(seed: u64, reached: &Arc<Mutex<Stops>>) {
+    let reached = reached.clone();
+    let mut rng = Rng::new(seed);
+    let before: Vec<Req> = (0..=rng.below(2)).map(|_| *rng.pick(&BEFORE)).collect();
+    let after: Vec<Req> = (0..=rng.below(2)).map(|_| *rng.pick(&REQS)).collect();
+    let prepare = |db: &Database<SimRuntime>| {
+        write(db, "set setting StreamIdleLimit = { limit: 600000ms }");
+    };
+    served_db(seed, MANY, Ending::Stopped, prepare, move |rt, addr, db| {
+        let case = format!("seed {seed}, {before:?} then {after:?}");
+        let (mut c, _) = ready(rt, addr, bound());
+        let mut sent: BTreeMap<u32, (Req, bool)> = BTreeMap::new();
+        send_all(&mut c, &mut sent, &before, true);
+        rt.plan(Plan::new().rule(
+            Match::kinds([OpKind::Write, OpKind::Sync]).prefixed("wire.adt-log"),
+            Action::Fail(IoError::Failed),
+        ));
+        send_all(&mut c, &mut sent, &[Req::Write], false);
+        let mut seen = Seen::default();
+        seen.take(&mut c, &case, |s| s.stopped().is_some());
+        let open: Vec<Req> = (sent.iter())
+            .filter(|(s, (_, before))| *before && !seen.finals.contains_key(s))
+            .map(|(_, (r, _))| *r)
+            .collect();
+        send_all(&mut c, &mut sent, &after, false);
+        let all = sent.len();
+        seen.take(&mut c, &case, |s| s.finals.len() == all);
+        assert!(
+            c.closed_within(WAIT),
+            "{case}: the connection closes once its streams end"
+        );
+        c.close();
+        drop(db);
+        judge(&case, &sent, &seen);
+        let mut r = reached.lock().expect("unpoisoned");
+        r.open_at_stop += open.len();
+        r.stalled_at_stop += open.iter().filter(|r| **r == Req::Stalled).count();
+        let later = sent.len() - after.len();
+        r.after_stop += (sent.keys().skip(later))
+            .filter(|s| seen.finals.contains_key(s))
+            .count();
+    });
+}
+
+/// A fatal stop of the database at a random point among a connection's requests answers every
+/// stream open at the stop, and each opened after it before the connection closes, with one
+/// final message, `Fatal { Storage }` for each the stop cut short, and the connection closes once
+/// they have.
+#[test]
+fn a_fatal_stop_answers_every_open_stream_and_closes_the_connection() {
+    let reached = Arc::new(Mutex::new(Stops::default()));
+    profile::draw_until(profile::sweep(0..8), 8..64, &mut |seed| {
+        stop_case(seed, &reached);
+        reached.lock().expect("unpoisoned").short()
+    });
+    let r = reached.lock().expect("unpoisoned");
+    profile::assert_reached("streams open at the stop", r.open_at_stop, FLOOR);
+    profile::assert_reached("stalled reads open at the stop", r.stalled_at_stop, FLOOR);
+    profile::assert_reached("requests after the stop", r.after_stop, FLOOR);
+}

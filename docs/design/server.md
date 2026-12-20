@@ -181,6 +181,13 @@ Postconditions of a connection:
 - It ends by sending its final frames, shutting its socket's sending
   side, then both sides, waiting for every op in flight on the socket
   and closing it. No socket is closed with an op in flight.
+- Once one of its steps raises the fatal I/O failure that stopped its
+  database, it enters the engine no more: it stops each open stream's
+  call and answers the stream, through the stream's final message, with
+  `Fatal { Storage }` naming the failure, unless the call had settled
+  first, answers the request it was opening and each request that
+  arrives with the same error, and ends once no stream is open. Before
+  Ready it ends unanswered.
 
 A connection relies on nothing of the runtime but the order, short
 counts, end of stream, credentials and errors of runtime.md §2.1, the

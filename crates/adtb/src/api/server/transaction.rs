@@ -21,7 +21,7 @@ use super::super::expiry::{Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
 use super::super::txn::{RunsAt, TxnOptions, expired};
-use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId, cause};
+use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
 use super::call::Work;
 use super::result::Completion;
@@ -380,7 +380,7 @@ impl<R: Runtime> Resumable for Control<R> {
 
     fn fatal(mut self: Box<Self>, failure: FatalIo) {
         self.release();
-        let err = Error::storage(cause::Failure::Stopped(failure));
+        let err = Error::stopped(&failure);
         self.settle(Completion::Failed(err));
     }
 }

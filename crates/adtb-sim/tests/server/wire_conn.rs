@@ -1213,3 +1213,6 @@ mod fuzz;
 
 #[path = "wire_txn.rs"]
 mod txn;
+
+#[path = "wire_stop.rs"]
+mod stop;

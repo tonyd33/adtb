@@ -49,11 +49,13 @@ impl Unit {
 }
 
 /// Why the server stopped a stream's call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stop {
     Cancel,
     Shutdown,
     Idle,
+    /// The database stopped on this fatal failure.
+    Fatal(Box<Error>),
 }
 
 pub(super) struct Stream<R: Runtime> {
@@ -119,11 +121,11 @@ impl<R: Runtime> Stream<R> {
         if self.stop.is_some() || self.done.is_some() {
             return;
         }
-        self.stop = Some(why);
         match why {
             Stop::Idle => self.task.expire_idle(self.limit),
-            Stop::Cancel | Stop::Shutdown => self.task.cancel(),
+            Stop::Cancel | Stop::Shutdown | Stop::Fatal(_) => self.task.cancel(),
         }
+        self.stop = Some(why);
         self.drop_unsent();
     }
 
@@ -293,10 +295,10 @@ impl<R: Runtime> Stream<R> {
                         reason: RejectReason::Cancelled
                     }
                 );
-                if cancelled && self.stop == Some(Stop::Shutdown) {
-                    return Some(error(&shutdown()));
-                }
-                return Some(error(e));
+                return Some(match &self.stop {
+                    Some(Stop::Shutdown | Stop::Fatal(_)) if cancelled => error(&self.stopped()),
+                    _ => error(e),
+                });
             }
             Completion::Begun { txn } => {
                 return Some((Kind::TxnOpened, txn.to_wire().to_le_bytes().to_vec()));
@@ -308,8 +310,9 @@ impl<R: Runtime> Stream<R> {
 
     /// Returns the error a call stopped before its result was sent answers.
     fn stopped(&self) -> Error {
-        match self.stop {
+        match &self.stop {
             Some(Stop::Shutdown) => shutdown(),
+            Some(Stop::Fatal(e)) => (**e).clone(),
             Some(Stop::Idle | Stop::Cancel) | None => Error::Rejected {
                 reason: RejectReason::Cancelled,
             },

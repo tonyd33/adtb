@@ -24,7 +24,7 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
-use super::super::{Closes, Entered, Error, Halted, Position, RejectReason, TxnId, cause};
+use super::super::{Closes, Entered, Error, Halted, Position, RejectReason, TxnId};
 use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
 use super::result::{Completion, Layout};
@@ -1311,7 +1311,7 @@ impl<R: Runtime> Resumable for Call<R> {
     }
 
     fn fatal(mut self: Box<Self>, failure: FatalIo) {
-        self.end(Error::storage(cause::Failure::Stopped(failure)));
+        self.end(Error::stopped(&failure));
     }
 }
 

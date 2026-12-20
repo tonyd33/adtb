@@ -453,8 +453,8 @@ Postconditions of the scheduler:
   current task or step. A worker blocked on storage I/O inside a step
   ([server.md §5.1](server.md#51-implementation-status)) delays the completions on its queue by as long.
 - A step that raises a fatal I/O failure ends its connection, not its
-  worker: the connection serves nothing more and closes its socket once
-  no op it submitted is in flight. A step that returns holding a page
+  worker: the connection's later steps enter the engine no more, end it
+  and close its socket once no op it submitted is in flight. A step that returns holding a page
   latch crashes the process.
 - A shutdown, as when its database closes, wakes every attached
   connection, and each later step of one sees the scheduler closing. A

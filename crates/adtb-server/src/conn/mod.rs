@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use adtb::runtime::{Instant, Peer, Runtime};
+use adtb::runtime::{FatalIo, Instant, Peer, Runtime};
 use adtb::{
     CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
     RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
@@ -52,6 +52,8 @@ struct Session<R: Runtime> {
     highest: u32,
     /// The stream whose frame the next round sends first.
     turn: u32,
+    /// The failure a fatal stop of the database answers every request with.
+    failed: Option<Error>,
 }
 
 enum Phase<R: Runtime> {
@@ -75,6 +77,10 @@ pub struct Wire<R: Runtime> {
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
     greeted: bool,
+    /// The bytes at the front of the input whose frames were taken, past which reading resumes.
+    consumed: usize,
+    /// The stream whose request is being opened.
+    opening: Option<u32>,
 }
 
 impl<R: Runtime> std::fmt::Debug for Wire<R> {
@@ -98,6 +104,8 @@ impl<R: Runtime> Wire<R> {
             ctl: VecDeque::new(),
             appended: 0,
             greeted: false,
+            consumed: 0,
+            opening: None,
         }
     }
 
@@ -127,6 +135,7 @@ impl<R: Runtime> Wire<R> {
 
     /// Read the preface and the frames that have arrived, as far as the phase allows.
     fn read(&mut self, turn: &mut Turn<'_>) {
+        turn.inbound.drain(..std::mem::take(&mut self.consumed));
         if matches!(self.phase, Phase::Preface) {
             if turn.inbound.len() < PREFACE.len() {
                 return;
@@ -144,6 +153,7 @@ impl<R: Runtime> Wire<R> {
             match self.decoder.next(&mut input) {
                 Ok(Some(frame)) => {
                     let header = frame.header;
+                    self.consumed = turn.inbound.len() - input.len();
                     match self.messages.push(frame) {
                         Ok(Some(m)) => self.message(m, turn),
                         Ok(None) => {}
@@ -156,6 +166,7 @@ impl<R: Runtime> Wire<R> {
         }
         let used = turn.inbound.len() - input.len();
         turn.inbound.drain(..used);
+        self.consumed = 0;
         if matches!(self.phase, Phase::Ended) {
             turn.inbound.clear();
         }
@@ -241,7 +252,9 @@ impl<R: Runtime> Wire<R> {
         }
         s.highest = id;
         let open = s.streams.len();
-        let opened = if turn.draining {
+        let opened = if let Some(e) = &s.failed {
+            Err(e.clone())
+        } else if turn.draining {
             Err(shutdown())
         } else if open >= usize::try_from(self.config.max_streams).unwrap_or(usize::MAX) {
             Err(Error::Retry {
@@ -250,8 +263,11 @@ impl<R: Runtime> Wire<R> {
                 },
             })
         } else {
-            (self.config.db.role_authority().stream_idle_limit())
-                .and_then(|limit| open_stream(s, m, limit))
+            self.opening = Some(id);
+            let opened = (self.config.db.role_authority().stream_idle_limit())
+                .and_then(|limit| open_stream(s, m, limit));
+            self.opening = None;
+            opened
         };
         match opened {
             Ok(st) => {
@@ -370,6 +386,7 @@ impl<R: Runtime> Wire<R> {
             streams: BTreeMap::new(),
             highest: 0,
             turn: 0,
+            failed: None,
         };
         Ok((ready, session))
     }
@@ -472,17 +489,33 @@ impl<R: Runtime> Service for Wire<R> {
         }
         let wake_at = self.pump(turn);
         self.write(turn.out, turn.bound);
-        let open = match &self.phase {
-            Phase::Serving(s) => !s.streams.is_empty(),
-            _ => false,
+        let (open, failed) = match &self.phase {
+            Phase::Serving(s) => (!s.streams.is_empty(), s.failed.is_some()),
+            _ => (false, false),
         };
-        let done =
-            self.ctl.is_empty() && (matches!(self.phase, Phase::Ended) || !open && turn.draining);
+        let done = self.ctl.is_empty()
+            && (matches!(self.phase, Phase::Ended) || !open && (turn.draining || failed));
         Served {
             greeted: self.greeted,
             done,
             wake_at,
         }
+    }
+
+    fn fatal(&mut self, failure: &FatalIo) {
+        let e = Error::stopped(failure);
+        let Phase::Serving(s) = &mut self.phase else {
+            self.phase = Phase::Ended;
+            return;
+        };
+        if let Some(id) = self.opening.take() {
+            let (kind, body) = error(&e);
+            self.ctl.push_back((id, Msg::new(kind, body)));
+        }
+        for st in s.streams.values_mut() {
+            st.stop(Stop::Fatal(Box::new(e.clone())));
+        }
+        s.failed = Some(e);
     }
 }
 

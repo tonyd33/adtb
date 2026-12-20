@@ -347,7 +347,7 @@ impl<R: Runtime> Engine<R> {
     /// `None` while none has.
     pub(super) fn failed_storage(&self) -> Option<Error> {
         let failure = self.pager.stop().stopped()?;
-        Some(Error::storage(cause::Failure::Stopped(failure.clone())))
+        Some(Error::stopped(failure))
     }
 }
 

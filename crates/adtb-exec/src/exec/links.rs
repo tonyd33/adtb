@@ -23,8 +23,8 @@ pub trait Connection<R: Runtime>: Send + 'static {
     /// flight and none has completed unseen.
     fn step(&mut self, cx: &mut Cx<'_, R>) -> bool;
 
-    /// End a connection whose step raised the fatal I/O failure `failure`: it serves nothing
-    /// more, and its later steps end it, closing its socket once no op it submitted is in flight.
+    /// End a connection whose step raised the fatal I/O failure `failure`: its later steps enter
+    /// the engine no more and end it, closing its socket once no op it submitted is in flight.
     ///
     /// Preconditions: the step that raised `failure` had taken every completion it was handed.
     fn fatal(&mut self, failure: FatalIo);

@@ -20,6 +20,12 @@ pub trait Service: Send + 'static {
     /// Consume what it can from the front of `turn.inbound`, appending its replies to `turn.out`
     /// only while `turn.out` stays within `turn.bound` bytes.
     fn serve(&mut self, turn: &mut Turn<'_>) -> Served;
+
+    /// Take the fatal I/O failure `failure` that a call of `serve` raised.
+    ///
+    /// Postconditions: no later call of `serve` enters the engine; each answers what it took
+    /// and what arrives without it and, once it has, returns done.
+    fn fatal(&mut self, failure: &FatalIo);
 }
 
 /// Who is at the other end of a connection.
@@ -573,11 +579,7 @@ impl<R: Runtime> Connection<R> for Link<R> {
         false
     }
 
-    fn fatal(&mut self, _: FatalIo) {
-        // A later phase already shuts and closes the socket.
-        if matches!(self.phase, Phase::Open | Phase::Draining) {
-            self.out.clear();
-            self.phase = Phase::ShutBoth;
-        }
+    fn fatal(&mut self, failure: FatalIo) {
+        self.service.fatal(&failure);
     }
 }
