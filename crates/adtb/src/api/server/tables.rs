@@ -12,6 +12,7 @@ use crate::catalog::{
     engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
+use crate::key::Value;
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 use adtb_wire::scram::Verifier;
@@ -422,6 +423,21 @@ impl<'s> Tables<'s> {
             .map(|c| c.verifier))
     }
 
+    /// Returns the key of every decoy verifier.
+    ///
+    /// Fail as malformed when `catalog::decoy` holds no row or more than one.
+    pub(super) fn decoy_key<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+    ) -> Result<[u8; 32], Error> {
+        let codec = Codec::<DecoyRow>::new(self.schema);
+        match &self.typed(e, tx, &codec)?[..] {
+            [(row, _)] => Ok(row.key),
+            _ => Err(Error::malformed("`catalog::decoy` holds exactly one row")),
+        }
+    }
+
     /// Insert the row of id `id` holding role `role`'s verifier `v`.
     pub(super) fn add_credential(
         &self,
@@ -704,6 +720,38 @@ impl Decode for CredentialRow {
                 stored_key: key(CREDENTIAL_STORED)?,
                 server_key: key(CREDENTIAL_SERVER)?,
             },
+        })
+    })];
+}
+
+/// The row of `catalog::decoy`: the key of every decoy verifier.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) struct DecoyRow {
+    pub(super) key: [u8; 32],
+}
+
+const DECOY: Fields = ctor_fields(k::DECOY, &["key"]);
+const DECOY_KEY: Field = field(DECOY, "key");
+
+impl DecoyRow {
+    /// Returns the stored constructor and fields of the row holding `key`.
+    pub(super) fn encoded(codec: &Codec<DecoyRow>, key: &[u8; 32]) -> (u32, Vec<Value>) {
+        codec.encode(k::DECOY, [(DECOY_KEY, Value::Bytes(key.to_vec()))])
+    }
+}
+
+impl Relation for relation::Decoy {
+    type Row = DecoyRow;
+}
+
+impl Decode for DecoyRow {
+    type Relation = relation::Decoy;
+    const CTORS: &'static [Ctor<DecoyRow>] = &[Ctor::new(DECOY, |r| {
+        Ok(DecoyRow {
+            key: r
+                .bytes(DECOY_KEY)?
+                .try_into()
+                .map_err(|_| r.bad(DECOY_KEY))?,
         })
     })];
 }

@@ -284,6 +284,7 @@ coded! {
     FeedMembers => FEED_MEMBERS,
     Credentials => CREDENTIALS,
     PeerMappings => PEER_MAPPINGS,
+    Decoy => DECOY,
     Audit => AUDIT,
     VerifyFindings => VERIFY_FINDINGS,
     Types => TYPES,

@@ -768,7 +768,7 @@ is a directory holding:
 | `ids` | for every catalog object other than a constructor, the key the database assigned it |
 | `generators` | the next value of every key generator |
 | `bundles/` | every registered bundle with its deployment state: owner, pinned and catalog versions, edition, lease and state |
-| `security` | the deployment state of security: the rows of `catalog::roles`, the credential verifiers of `catalog::credentials` (never plaintext secrets), the rows of `catalog::grants` of kind `Deployment` (capability grants `adhoc`, `assert`, `schema`, `monitor`, `cancel`, `maintain`, `configure`, `read_files`, `write_files`, bundle call grants, and grants on `catalog::` and `sys::` relations), and the peer mappings of `catalog::peer_mappings` |
+| `security` | the deployment state of security: the rows of `catalog::roles`, the credential verifiers of `catalog::credentials` (never plaintext secrets), the rows of `catalog::grants` of kind `Deployment` (capability grants `adhoc`, `assert`, `schema`, `monitor`, `cancel`, `maintain`, `configure`, `read_files`, `write_files`, bundle call grants, and grants on `catalog::` and `sys::` relations), the peer mappings of `catalog::peer_mappings` and the decoy key of `catalog::decoy` |
 | `settings` | the rows of `catalog::settings` |
 | `requests` | the request marks and recorded replies of `sys::request_marks` |
 | `audit` | `catalog::audit` with its ledger |

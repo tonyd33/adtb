@@ -194,6 +194,9 @@ relation grants : RoleGrant key id
 type PeerMapping = { listener: Text, ordinal: I32, pattern: Text, role: Text }
 relation peer_mappings : PeerMapping key (listener, ordinal)
 
+type Decoy = { key: Bytes }
+relation decoy : Decoy key key
+
 type TzRelease = { id: Key tz_releases, release: Text, adopted: Key migrations }
 relation tz_releases : TzRelease
   key id

@@ -13,7 +13,7 @@ begin w id I
 in w run
   insert users { name: "ann", tier: Free }
 
-adhoc error Invalid { detail: "transactions 819132333471810077 stayed open; `apply migrations` applied nothing" }
+adhoc error Invalid { detail: "transactions 1034788746250815261 stayed open; `apply migrations` applied nothing" }
   apply migrations "migrations/0002-hash.adt"
 
 commit w
@@ -21,7 +21,7 @@ commit w
 query
   $I
 ----
-TxnId(819132333471810077)
+TxnId(1034788746250815261)
 
 query
   count(m for m in catalog::migrations)

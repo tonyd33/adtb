@@ -703,10 +703,10 @@ Plans are defined in §7.
 | --- | --- |
 | `catalog::settings` | §10.2 |
 | `catalog::tz_releases`, `catalog::zones` | §3.1 |
-| `catalog::roles`, `catalog::credentials`, `catalog::grants`, `catalog::peer_mappings` | below; [security.md](security.md#2-authentication) |
+| `catalog::roles`, `catalog::credentials`, `catalog::grants`, `catalog::peer_mappings`, `catalog::decoy` | below; [security.md](security.md#2-authentication) |
 | `catalog::audit` | [security.md](security.md#82-the-audit-relation) |
 
-Roles, their credentials, grants and peer mappings:
+Roles, their credentials, grants, peer mappings and the decoy key:
 
 ```adt
 type Role = { id: Key roles, name: Text, created: Instant }
@@ -727,6 +727,9 @@ relation grants : RoleGrant key id
 
 type PeerMapping = { listener: Text, ordinal: I32, pattern: Text, role: Text }
 relation peer_mappings : PeerMapping key (listener, ordinal)
+
+type Decoy = { key: Bytes }
+relation decoy : Decoy key key
 ```
 
 A row of `credentials` is a SCRAM-SHA-256 verifier
@@ -765,7 +768,9 @@ without a field list whose fields differ from the dormant row's is
 another privilege and has a row of its own. `revoke` deletes the
 row. A row of `peer_mappings` is one rule of a listener's
 peer mapping ([security.md](security.md#22-sources)), tried in
-`ordinal` order.
+`ordinal` order. `decoy` holds one row, the 32-byte key of every decoy
+verifier of the file ([security.md](security.md#21-roles)), written
+when the file is created; only the schema owner reads it.
 
 Rulings: engine/catalog-relations, project/spec/normative/catalog, spec/evolution/product-state/source-state, spec/evolution/operator-type/catalog-sum, spec/evolution/version-hash/value-encoding, spec/evolution/term-encoding/canonical-tokens, spec/evolution/object-ids/every-object, spec/catalog-refs/key-value, spec/default-field-rows/per-field
 
@@ -1207,6 +1212,7 @@ Module `catalog`, types:
 | 452 | `Default` | 453 (one constructor) |
 | 454 | `Computed` | 455 (one constructor) |
 | 458 | `Term` | 459 (one constructor) |
+| 482 | `Decoy` | 483 (one constructor) |
 
 Module `catalog`, relation variables:
 
@@ -1244,6 +1250,7 @@ Module `catalog`, relation variables:
 | 450 | `catalog::migration_clauses` |
 | 456 | `catalog::defaults` |
 | 457 | `catalog::computed` |
+| 484 | `catalog::decoy` |
 
 Module `sys`, types:
 
@@ -1312,7 +1319,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 482 to 1023 are unassigned.
+to 309 and from 485 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1333,12 +1340,13 @@ and 570, `Finding.Structure` its field `where` at id 571,
 ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `ArchiveState` its fields `destination`, `archived`, `lag` and
 `failure` at ids 576 to 579, `Setting.QueryStatsLimit` its field
-`shapes` at id 580, and `Operator.AddField` its field `owner`, the type of a header field
-or the constructor of a field, at id 581.
+`shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
+or the constructor of a field, at id 581, `Decoy` its field `key` at id 582, and
+`AuditEvent.Login` its field `listener` at id 583.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
-they end at 61, the key of `sys::archive`. A field or index that a later edition or catalog
+they end at 62, the key of `catalog::decoy`. A field or index that a later edition or catalog
 version adds takes the next id of its space not used in any earlier
 one. The engine declares no named sets, constraints, defaults or
 computed fields. The prelude is not part of a schema: its functions

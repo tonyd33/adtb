@@ -19,8 +19,9 @@ use super::{
 };
 
 /// The relations of deployment state, the only relations a deploy writes.
-const DEPLOYED: [EngineRel; 4] = [
+const DEPLOYED: [EngineRel; 5] = [
     engine_rel::ROLES,
+    engine_rel::DECOY,
     engine_rel::GRANTS,
     engine_rel::BUNDLES,
     engine_rel::REGISTERED,
@@ -79,7 +80,7 @@ impl Catalog {
     /// once it is durable.
     ///
     /// Fail as broken, writing nothing, when `writes` names a relation other than the engine's
-    /// `roles`, `grants`, `bundles` and `registered`, or a row of `grants` that is not a
+    /// `roles`, `decoy`, `grants`, `bundles` and `registered`, or a row of `grants` that is not a
     /// deployment grant.
     ///
     /// Precondition: every deleted row is a row the latest commit holds.

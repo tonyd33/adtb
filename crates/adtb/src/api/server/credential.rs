@@ -15,8 +15,8 @@ use super::{RoleAuthority, role_name};
 pub enum Credential {
     /// The role's stored verifier.
     Stored(Verifier),
-    /// A verifier no password matches, the same for each attempt as the role while the database
-    /// is open, for a role that does not exist or has no verifier.
+    /// A verifier no password matches, derived from the role's name under the file's decoy key,
+    /// for a role that does not exist or has no verifier.
     Decoy(Verifier),
 }
 
@@ -45,24 +45,19 @@ impl<R: Runtime> RoleAuthority<R> {
         })
     }
 
-    /// Returns what a SCRAM exchange as role `role` is checked against.
+    /// Returns what a SCRAM exchange as role `role` is checked against. Read the decoy key for
+    /// every role, so a file whose decoy key does not read fails alike for each.
     pub fn verifier(&self, role: &str) -> Result<Credential, Error> {
         self.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
+            let key = t.decoy_key(e, tx)?;
             let stored = match t.find_role(e, tx, role)? {
                 Some(r) => t.verifier_of(e, tx, r.id)?,
                 None => None,
             };
             Ok(match stored {
                 Some(v) => Credential::Stored(v),
-                None => {
-                    let key = e.activity.decoy.get_or_init(|| {
-                        let mut key = [0; 32];
-                        e.rt.fill(&mut key);
-                        key
-                    });
-                    Credential::Decoy(decoy(key, role))
-                }
+                None => Credential::Decoy(decoy(&key, role)),
             })
         })
     }

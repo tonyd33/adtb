@@ -433,3 +433,59 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
     });
     assert_eq!(Outcome::Finished, outcome);
 }
+
+/// Returns the decoy verifier `db` checks an exchange as `role` against.
+#[track_caller]
+fn decoy_of(db: &Database<SimRuntime>, role: &str) -> adtb_wire::scram::Verifier {
+    match db.role_authority().verifier(role) {
+        Ok(adtb::Credential::Decoy(v)) => v,
+        other => panic!("role `{role}` has a decoy, not {other:?}"),
+    }
+}
+
+/// The decoy of a role without a verifier is kept by the file: the same on every attempt, after a
+/// reopen and in a restore of a dump holding the security section; another file's differs, and
+/// the role's password does not prove it.
+#[test]
+fn a_missing_roles_decoy_is_the_same_across_attempts_a_reopen_and_a_restore() {
+    let outcome = Sim::new(11, adtb_sim::Config::default()).run(|rt| {
+        let opts = OpenOptions {
+            export_roots: vec![PathBuf::from("out")],
+            ..open::options(2)
+        };
+        let log = Log::new(LOG[..1].iter().copied());
+        let db = open::opened(&rt, "decoy.adt", &log, &opts);
+        db.role_authority().create_role("web").expect("the role");
+        let first = decoy_of(&db, "nobody");
+        assert_eq!(first, decoy_of(&db, "nobody"), "a second attempt");
+        assert_ne!(first, decoy_of(&db, "web"), "a decoy names its role");
+        let proven = adtb_wire::scram::Verifier::new(PASSWORD, &first.salt, first.iterations);
+        assert_ne!(proven, first, "a password proves no decoy");
+        let dumped = db.query_text("dump to \"out/d\"", &[], &adtb::CallOptions::default());
+        dumped.expect("the owner dumps");
+        db.close().expect("it closes");
+        let db = open::opened(&rt, "decoy.adt", &log, &opts);
+        assert_eq!(first, decoy_of(&db, "nobody"), "after a reopen");
+        db.close().expect("it closes");
+        let no_create = OpenOptions {
+            create: None,
+            ..opts.clone()
+        };
+        let archive = adtb::ArchiveTarget::path("out/d").expect("a path");
+        adtb::restore_in(
+            rt.clone(),
+            &archive,
+            "copy.adt",
+            adtb::RestorePoint::Latest,
+            &no_create,
+        )
+        .expect("the dump restores");
+        let copy = open::opened(&rt, "copy.adt", &log, &no_create);
+        assert_eq!(first, decoy_of(&copy, "nobody"), "after a restore");
+        copy.close().expect("it closes");
+        let other = open::opened(&rt, "other.adt", &log, &opts);
+        assert_ne!(first, decoy_of(&other, "nobody"), "in another file");
+        other.close().expect("it closes");
+    });
+    assert_eq!(Outcome::Finished, outcome);
+}

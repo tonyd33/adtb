@@ -16,7 +16,7 @@ mod result;
 mod session;
 mod store;
 mod tables;
-pub(super) use tables::AuditRow;
+pub(super) use tables::{AuditRow, DecoyRow};
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};
 mod task;

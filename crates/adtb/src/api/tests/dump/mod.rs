@@ -460,15 +460,22 @@ fn granted() -> Files {
     sim.files()
 }
 
-/// Returns the security of the dump in `files` holding only the schema owner.
+/// Returns the security of the dump in `files` holding only the schema owner and the decoy key.
 fn owner_only(files: &Files) -> Files {
     let owner_only = |n: &str, t: &str| match n {
-        "security" => t
-            .split_inclusive('\n')
-            .enumerate()
-            .filter(|(i, l)| *i == 0 || l.starts_with("data ") || l.contains("roles.key(1),"))
-            .map(|(_, l)| l)
-            .collect(),
+        "security" => {
+            let mut decoy = false;
+            t.split_inclusive('\n')
+                .enumerate()
+                .filter(|(i, l)| {
+                    if l.starts_with("data ") {
+                        decoy = l.starts_with("data catalog::decoy");
+                    }
+                    *i == 0 || l.starts_with("data ") || decoy || l.contains("roles.key(1),")
+                })
+                .map(|(_, l)| l)
+                .collect()
+        }
         _ => t.to_owned(),
     };
     reissued(files, |_| {}, owner_only)
@@ -1182,7 +1189,7 @@ type Strikes = fn(&Struck) -> bool;
 const PINNED: [(u64, Strikes); 3] = [
     (91, reads_the_created_file),
     (102, reads_the_created_file),
-    (903, lists_the_restored_log),
+    (912, lists_the_restored_log),
 ];
 
 #[test]
@@ -1408,4 +1415,48 @@ fn a_dump_crashed_anywhere_leaves_nothing_or_the_whole_dump() {
         &|image| image.contains_key(&format!("{DUMP}/manifest")),
         &mut |at, image| assert_dumped_or_absent(&image, at as u64, &format!("event {at}")),
     );
+}
+
+/// Returns `files` with the dump's `security` entry holding of `catalog::decoy` only the document
+/// line, or no document of it at all when `document` is false.
+fn decoy_edited(files: &Files, document: bool) -> Files {
+    reissued(
+        files,
+        |_| {},
+        |n, t| match n {
+            "security" => {
+                let mut decoy = false;
+                t.split_inclusive('\n')
+                    .filter(|l| {
+                        if l.starts_with("data ") {
+                            decoy = l.starts_with("data catalog::decoy");
+                            return !decoy || document;
+                        }
+                        !decoy
+                    })
+                    .collect()
+            }
+            _ => t.to_owned(),
+        },
+    )
+}
+
+/// A `security` entry of a build before `catalog::decoy`, holding no document of it, restores and
+/// the restored file holds a decoy key; one whose document holds no row is damaged.
+#[test]
+fn a_security_entry_restores_without_a_decoy_document_and_not_with_an_empty_one() {
+    let (files, _) = dumped();
+    let (got, _) = answered(&decoy_edited(&files, true));
+    assert_eq!(Answer::Damaged("security".to_owned()), got);
+    let mut sim = Sim::with_files(18, Config::default(), decoy_edited(&files, false));
+    process::run(&mut sim, |rt| {
+        restore_dump(&rt).unwrap();
+        let copy = open::opened(&rt, COPY, &Log::new(app_log()), &open::options(2));
+        let decoy = copy.role_authority().verifier("nobody");
+        assert!(
+            matches!(decoy, Ok(crate::Credential::Decoy(_))),
+            "{decoy:?}"
+        );
+        copy.close().unwrap();
+    });
 }

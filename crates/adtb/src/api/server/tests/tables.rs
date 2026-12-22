@@ -18,7 +18,7 @@ use crate::runtime::{Runtime as _, Threads as _};
 use crate::test_world::api::query as rows;
 use crate::test_world::open;
 use crate::write::RebuildTurn;
-use adtb_store::storage::{Damage, HEADER_LEN, Pager};
+use adtb_store::storage::{Damage, HEADER_LEN, Pager, Pid};
 
 use super::super::RoleAuthority;
 use super::{Capability, Error, Given, Tables, Val};
@@ -562,18 +562,24 @@ fn a_damaged_page_met_writing_a_registrations_facts_is_a_storage_failure() {
         ))
         .expect("the bundle parses");
         let e = db.tested();
-        for pid in e.deployment.roots().pages(&e.pager).unwrap() {
+        let pages = e.deployment.roots().pages(&e.pager).unwrap();
+        for &pid in &pages {
             e.pager.plant_damage(pid, Damage::Unreadable);
         }
         let authority = db.role_authority();
         let owner = authority.session("owner").unwrap();
         let got = authority.register(&owner, &bundle).map(drop);
-        let unreadable = Error::Fatal {
-            reason: crate::FatalReason::Storage {
-                detail: "page 706 is unreadable".into(),
-            },
+        let unreadable = |pid: Pid| {
+            Err(Error::Fatal {
+                reason: crate::FatalReason::Storage {
+                    detail: format!("page {} is unreadable", pid.get()),
+                },
+            })
         };
-        assert_eq!(Err(unreadable), got);
+        assert!(
+            pages.iter().any(|&pid| unreadable(pid) == got),
+            "{got:?} names a page of {pages:?}"
+        );
     });
 }
 
@@ -928,7 +934,7 @@ mod codecs {
     use crate::catalog::testing::{Sample, Sampled};
     use crate::key::Value;
 
-    use super::super::{AuditRow, CredentialRow, PeerRow};
+    use super::super::{AuditRow, CredentialRow, DecoyRow, PeerRow};
 
     impl Sampled for AuditRow {
         fn samples(_: &Schema) -> Vec<Sample<AuditRow>> {
@@ -974,6 +980,13 @@ mod codecs {
                 ],
                 want,
             )]
+        }
+    }
+
+    impl Sampled for DecoyRow {
+        fn samples(_: &Schema) -> Vec<Sample<DecoyRow>> {
+            let want = DecoyRow { key: [5; 32] };
+            vec![(k::DECOY, vec![("key", Value::Bytes(vec![5; 32]))], want)]
         }
     }
 

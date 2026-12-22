@@ -331,6 +331,7 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
         (("prelude", "RejectReason", "KeyTooLarge"), 471),
         (("catalog", "ClauseBody", "Privilege"), 472),
         (("catalog", "ClauseBody", "Scope"), 476),
+        (("catalog", "Decoy", "Decoy"), 483),
     ];
     for (ctor, want) in ctors {
         assert_eq!(Some(want), fixed_ctor(&s, ctor), "{ctor:?}");
@@ -363,6 +364,7 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
         (("catalog", "ClauseBody", Some("Privilege"), "target"), 570),
         (("catalog", "ClauseBody", Some("Scope"), "set"), 575),
         (("catalog", "Operator", Some("AddField"), "owner"), 581),
+        (("catalog", "Decoy", Some("Decoy"), "key"), 582),
     ];
     for (field, want) in fields {
         assert_eq!(Some(want), fixed_field(&s, field), "{field:?}");
@@ -392,7 +394,7 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
         ids.field_ids().map(|(_, id)| id.raw()).max(),
         index_ids.map(CatIndexId::raw).max(),
     ];
-    assert_eq!([0, 219, 241, 340, 0, 1, 1, 2, 92, 581, 61].map(Some), got);
+    assert_eq!([0, 219, 241, 340, 0, 1, 1, 2, 92, 582, 62].map(Some), got);
 }
 
 #[test]

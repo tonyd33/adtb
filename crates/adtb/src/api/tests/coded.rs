@@ -7,7 +7,7 @@ use crate::catalog::{
 
 use super::super::bundle::{Registered, Row};
 use super::super::dump::{FeedMemberRow, FeedRow};
-use super::super::server::{AuditRow, CredentialRow, PeerRow};
+use super::super::server::{AuditRow, CredentialRow, DecoyRow, PeerRow};
 use super::super::verify::FindingRow;
 
 /// A check run over one codec's row type, returning each way it fails.
@@ -32,6 +32,7 @@ fn each(c: Coded, check: &impl Check) -> Vec<String> {
         Coded::FeedMembers => of::<FeedMemberRow>(c, check),
         Coded::Credentials => of::<CredentialRow>(c, check),
         Coded::PeerMappings => of::<PeerRow>(c, check),
+        Coded::Decoy => of::<DecoyRow>(c, check),
         Coded::Audit => of::<AuditRow>(c, check),
         Coded::VerifyFindings => of::<FindingRow>(c, check),
         Coded::Types => of::<TypeRow>(c, check),

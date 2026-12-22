@@ -36,8 +36,6 @@ pub(in crate::api) struct Activity<R: Runtime> {
     waits: Waits<R>,
     steps: Arc<Steps>,
     pub(super) registry: Registry<R>,
-    /// The key the decoy verifier of a role without one is derived under, drawn on first use.
-    pub(super) decoy: std::sync::OnceLock<[u8; 32]>,
 }
 
 /// Whose a session is.
@@ -199,7 +197,6 @@ impl<R: Runtime> Activity<R> {
         let engine = Arc::new(Live::new(1, OWNER_ROLE, started, Whose::Engine));
         let sessions = BTreeMap::from([(engine.id, Arc::downgrade(&engine))]);
         Activity {
-            decoy: std::sync::OnceLock::new(),
             waits: Waits::new(rt.clone()),
             registry: Registry::new(rt.clone()),
             rt,

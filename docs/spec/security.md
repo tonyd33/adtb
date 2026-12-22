@@ -127,13 +127,20 @@ drop role web
 
 Roles are rows of `catalog::roles`. A role's credentials are SCRAM
 verifiers, never plaintext, kept in `catalog::credentials`, on which
-no role holds a grant unless the schema owner grants it. Every grant,
+no role holds a grant unless the schema owner grants it. The file also
+holds one decoy key, drawn when the file is created, as the one row of
+`catalog::decoy`, which only the schema owner reads and on which a
+grant is refused as `Invalid`. Password authentication for a role that
+does not exist or has no password runs against a decoy verifier
+derived from the role's name under that key (§2.2). Every grant,
 of either kind, is a row of `catalog::grants`
 ([catalog.md](catalog.md#26-other-catalog-relations)). Roles,
-credential verifiers, peer mappings (§2.2) and the grants that are
+credential verifiers, the decoy key, peer mappings (§2.2) and the grants that are
 deployment state (§3.2) are not part of the schema version's hash; a dump carries them in its
 security section, together with the audit relation and its ledger, and
-a restore reinstates them. Grants that are operators are restored by
+a restore reinstates them. A dump whose security section holds no
+decoy key, written before the file held one, restores with the key
+the restored file draws when it is created. Grants that are operators are restored by
 replaying the log ([interop.md](interop.md#6-dump-and-restore)).
 
 A grant operator names its grantee by role name, and roles are not in

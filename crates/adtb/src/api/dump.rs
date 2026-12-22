@@ -27,6 +27,7 @@ use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;
 use super::entered::Enters;
 use super::error::{FatalReason, RejectReason};
+use super::server::DecoyRow;
 use super::statements::Refusal;
 use super::{
     CallOptions, CreateOptions, Database, Engine, Entered, Error, Log, OWNER_ID, OpenError,
@@ -65,7 +66,15 @@ const KEYED: [EngineRel; 9] = [
     engine_rel::COMPUTED,
 ];
 /// The catalog relations of the `security` entry, whose `grants` are its `Deployment` rows.
-const SECURED: [EngineRel; 4] = [
+const SECURED: [EngineRel; 5] = [
+    engine_rel::ROLES,
+    engine_rel::CREDENTIALS,
+    engine_rel::GRANTS,
+    engine_rel::PEER_MAPPINGS,
+    engine_rel::DECOY,
+];
+/// The catalog relations of a `security` entry a build before `catalog::decoy` wrote.
+const UNDECOYED: [EngineRel; 4] = [
     engine_rel::ROLES,
     engine_rel::CREDENTIALS,
     engine_rel::GRANTS,
@@ -983,12 +992,22 @@ fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
 }
 
 /// Returns the rows of `text`, a `security` entry, by relation of `schema`, the schema of a file
-/// holding no migration, with the id of each role.
+/// holding no migration, with the id of each role. An entry a build before `catalog::decoy`
+/// wrote holds no document of it, and its rows hold none of that relation.
 ///
-/// Fail with `DumpDamaged` naming `security` when a role or grant row is not one, its schema
-/// owner has another name, or its grants hold a row of the log.
+/// Fail with `DumpDamaged` naming `security` when a role, grant or decoy row is not one, its
+/// schema owner has another name, its grants hold a row of the log, or its document of
+/// `catalog::decoy` holds other than one row.
 fn security_rows(schema: &Schema, text: &str, e: &Envelope) -> Result<(Rows, Vec<i64>), Error> {
-    let rows = read_sections(schema, text, e, &SECURED).ok_or_else(|| damaged(SECURITY))?;
+    let rows = read_sections(schema, text, e, &SECURED)
+        .or_else(|| read_sections(schema, text, e, &UNDECOYED))
+        .ok_or_else(|| damaged(SECURITY))?;
+    let decoy = Codec::<DecoyRow>::new(schema);
+    if rows.contains_key(&decoy.relation())
+        && decoded(schema, &decoy, &rows).map_or(true, |keys| keys.len() != 1)
+    {
+        return Err(damaged(SECURITY));
+    }
     let (roles, grants) = (
         Codec::<RoleRow>::new(schema),
         Codec::<RoleGrant>::new(schema),

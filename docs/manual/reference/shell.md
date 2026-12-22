@@ -443,7 +443,7 @@ file format, which cannot be undone, and prints the row of `sys::format`.
 
 ```console
 $ adtb upgrade shelter.db --finalize
-Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 6, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 7, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 ```
 
 `adtb migrate FILE MIGRATION...` runs the command `apply migrations`

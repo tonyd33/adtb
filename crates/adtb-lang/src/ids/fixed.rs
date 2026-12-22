@@ -436,6 +436,7 @@ pub const TYPES: &[FixedType] = &[
     ("catalog", "Default", 452, &[("Default", 453)]),
     ("catalog", "Computed", 454, &[("Computed", 455)]),
     ("catalog", "Term", 458, &[("Term", 459)]),
+    ("catalog", "Decoy", 482, &[("Decoy", 483)]),
     ("sys", "Collation", 243, &[("Collation", 244)]),
     ("sys", "CtorStats", 245, &[("CtorStats", 246)]),
     ("sys", "FieldStats", 247, &[("FieldStats", 248)]),
@@ -547,6 +548,7 @@ pub const RELATIONS: &[(&str, &str, u64)] = &[
     ("catalog", "migration_clauses", 450),
     ("catalog", "defaults", 456),
     ("catalog", "computed", 457),
+    ("catalog", "decoy", 484),
     ("sys", "collations", 321),
     ("sys", "ctor_stats", 322),
     ("sys", "field_stats", 323),
@@ -629,10 +631,12 @@ const fn fixed_ctor(module: &str, ty: &str, ctor: &str) -> super::CatCtorId {
 pub(crate) const FIRST_ADDED_CTOR: super::CatCtorId =
     fixed_ctor("prelude", "RejectReason", "KeyTooLarge");
 
-/// The fields added to a constructor before [`FIRST_ADDED_CTOR`], as its id and the field's name,
-/// which take ids after the fields of every added constructor, in this order.
-pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] =
-    &[(fixed_ctor("catalog", "Operator", "AddField"), "owner")];
+/// The fields that take ids after the fields of every constructor from [`FIRST_ADDED_CTOR`], as
+/// the id of their constructor and the field's name, in this order.
+pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
+    (fixed_ctor("catalog", "Operator", "AddField"), "owner"),
+    (fixed_ctor("catalog", "Decoy", "Decoy"), "key"),
+];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
 /// such type.
@@ -712,6 +716,7 @@ pub mod engine_rel {
             GRANTS "grants",
             CREDENTIALS "credentials",
             PEER_MAPPINGS "peer_mappings",
+            DECOY "decoy",
             AUDIT "audit",
             MIGRATIONS "migrations",
             MIGRATION_OPS "migration_ops",
@@ -1062,6 +1067,7 @@ pub mod engine_ctor {
         "catalog" "RoleGrant" { ROLE_GRANT "RoleGrant" }
         "catalog" "Credential" { CREDENTIAL "Credential" }
         "catalog" "PeerMapping" { PEER_MAPPING "PeerMapping" }
+        "catalog" "Decoy" { DECOY "Decoy" }
         "catalog" "Migration" { MIGRATION "Migration" }
         "catalog" "Operator" {
             OP_ADD_MODULE "AddModule",

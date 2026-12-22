@@ -1065,23 +1065,23 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 893, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Index, 5, 873, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Engine, 5, 859, (Damaged, CatalogRoot, Opening)),
-        (LostCurrent, Kind::Engine, 5, 867, (Damaged, Counters, Opening)),
-        (LostCurrent, Kind::Engine, 5, 860, (Damaged, CommitTimes, Opening)),
-        (LostCurrent, Kind::CommitLog, 1001, 896, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 909, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 913, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 913, (Unarmed, LsnMap, Opening)),
-        (LostCurrent, Kind::Bitmap, 5, 898, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 906, (Damaged, MarksPage, Opening)),
-        (LostCurrent, Kind::Heap, 1001, 897, (Damaged, Relation, Running)),
-        (Recycled, Kind::Heap, 1001, 877, (Damaged, Relation, Running)),
-        (Recycled, Kind::CommitLog, 2, 861, (Damaged, CommitLog, Running)),
-        (Flipped, Kind::Heap, 3, 875, (Damaged, Relation, Opening)),
-        (Flipped, Kind::CommitLog, 5, 861, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 913, (Unread, LsnMap, Opening)),
+        (LostCurrent, Kind::Heap, 5, 907, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Index, 5, 883, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Engine, 5, 867, (Damaged, CatalogRoot, Opening)),
+        (LostCurrent, Kind::Engine, 5, 877, (Damaged, Counters, Opening)),
+        (LostCurrent, Kind::Engine, 5, 868, (Damaged, CommitTimes, Opening)),
+        (LostCurrent, Kind::CommitLog, 1001, 907, (Damaged, CommitLog, Opening)),
+        (LostCurrent, Kind::CommitLog, 5, 920, (Settled, CommitLog, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 924, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 924, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::Bitmap, 5, 912, (Damaged, Bitmap, Opening)),
+        (LostCurrent, Kind::Marks, 5, 917, (Damaged, MarksPage, Opening)),
+        (LostCurrent, Kind::Heap, 1001, 908, (Damaged, Relation, Running)),
+        (Recycled, Kind::Heap, 1001, 888, (Damaged, Relation, Running)),
+        (Recycled, Kind::CommitLog, 2, 869, (Damaged, CommitLog, Running)),
+        (Flipped, Kind::Heap, 3, 886, (Damaged, Relation, Opening)),
+        (Flipped, Kind::CommitLog, 5, 869, (Damaged, CommitLog, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 924, (Unread, LsnMap, Opening)),
     ]
 };
 
@@ -1576,13 +1576,13 @@ enum Shows {
 /// page unreadable for good, which opens for verify; a lost write of an engine page past a
 /// recycle beside a damage list page unreadable for good, whose open meets the stale page and
 /// opens; and a lost write of a status page whose settle's rewrite the crash after the tear of an
-/// engine page at 979 tears.
+/// engine page at 990 tears.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
         2,
-        (863, Kind::Engine),
+        (871, Kind::Engine),
         Point {
-            at: 892,
+            at: 903,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1590,9 +1590,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         2,
-        (859, Kind::Engine),
+        (867, Kind::Engine),
         Point {
-            at: 892,
+            at: 903,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1600,9 +1600,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         6,
-        (973, Kind::CommitLog),
+        (984, Kind::CommitLog),
         Point {
-            at: 979,
+            at: 990,
             injection: Injection::Torn,
         },
         Kind::Engine,

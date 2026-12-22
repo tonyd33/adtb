@@ -12,7 +12,7 @@ run
 
 fail open bk/scratch.partial-*/restored.adt
 
-prove bk fatal Storage { detail: "`bk/scratch.partial-d147307416763355/restored.adt`: other error" }
+prove bk fatal Storage { detail: "`bk/scratch.partial-8c32c9ac6bed9879/restored.adt`: other error" }
 
 probe files bk/proof
 ----

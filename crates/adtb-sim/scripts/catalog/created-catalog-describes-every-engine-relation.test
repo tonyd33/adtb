@@ -51,6 +51,10 @@ catalog::ctor_states.CtorState heap
 catalog::ctor_states.CtorState history heap
 catalog::ctor_states history key index
 catalog::ctor_states key (relation, ctor) over CtorState
+catalog::decoy.Decoy heap
+catalog::decoy.Decoy history heap
+catalog::decoy history key index
+catalog::decoy key key over Decoy
 catalog::defaults.Default heap
 catalog::defaults.Default history heap
 catalog::defaults history key index

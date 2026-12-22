@@ -826,7 +826,7 @@ fn a_rebuild_joins_only_a_change_no_running_transaction_holds() {
 }
 
 #[test]
-fn a_deploy_writes_only_roles_grants_bundles_and_registered() {
+fn a_deploy_writes_only_roles_the_decoy_grants_bundles_and_registered() {
     let mut refused = BTreeMap::new();
     let mut sim = Sim::new(31, Config::default());
     finished(&mut sim, |rt: SimRuntime| {
@@ -850,6 +850,7 @@ fn a_deploy_writes_only_roles_grants_bundles_and_registered() {
     });
     let deployed = [
         "catalog::roles",
+        "catalog::decoy",
         "catalog::grants",
         "catalog::bundles",
         "catalog::registered",
