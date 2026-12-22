@@ -204,7 +204,10 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run `write`, the row of a call that changed nothing. A mark on the audit, found before or
     /// by `write`, leaves the row unwritten and the call's answer standing.
-    fn audit_unless_marked(&self, write: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+    pub(super) fn audit_unless_marked(
+        &self,
+        write: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let _open = self.enter()?;
         if self.audit_unwritable().is_some() {
             return Ok(());

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{FatalIo, Instant, Runtime};
 use adtb::{
-    CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
+    CallOptions, Database, Error, FatalReason, Format, Login, Pins, RejectReason, RetryReason,
     RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
 };
 use adtb_wire::cert::Presented;
@@ -19,7 +19,7 @@ use adtb_wire::wire::{
     Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused, StreamId,
 };
 
-use crate::link::{Served, Service, Turn};
+use crate::link::{Origin, Served, Service, Turn};
 use auth::{Challenge, Mechanism, failed};
 use stream::{Msg, Stop, Stream, error, shutdown};
 
@@ -214,11 +214,11 @@ impl<R: Runtime> Wire<R> {
             }
             let proven = match wire::read_auth(&m.body) {
                 Ok(last) => c.finish(&last, turn.origin),
-                Err(e) => return self.refuse(Refusal::Malformed, &e.to_string()),
+                Err(e) => Err(malformed(e.to_string())),
             };
             let hello = c.hello.clone();
-            let role = hello.role.clone();
-            return self.ready(proven.and_then(|last| self.accept(&hello, &role, last)));
+            let proven = proven.map(|last| (hello.role.clone(), last));
+            return self.settle(&hello, turn.origin, proven);
         }
         let Phase::Serving(s) = &mut self.phase else {
             return;
@@ -311,7 +311,7 @@ impl<R: Runtime> Wire<R> {
             return self.refuse(r.0, &r.1);
         }
         let origin = turn.origin;
-        let mapped = match Mechanism::of(&hello.mechanism, origin) {
+        let proven = match Mechanism::of(&hello.mechanism, origin) {
             None => Err(failed()),
             Some(Mechanism::Peer) => match &origin.user {
                 None => return,
@@ -325,32 +325,66 @@ impl<R: Runtime> Wire<R> {
                 self.mapped(&origin.listener, subject.map(Presented::Subject))
             }
             Some(Mechanism::Scram { plus }) => {
-                match Challenge::new(&self.config.db, hello, plus) {
+                match Challenge::new(&self.config.db, hello.clone(), plus) {
                     Ok(c) => {
                         let body = wire::auth_body(c.server_first());
                         self.ctl.push_back((0, Msg::new(Kind::AuthChallenge, body)));
                         self.phase = Phase::Challenged(Box::new(c));
+                        return;
                     }
-                    Err((reason, message)) => self.refuse(reason, &message),
+                    Err(e) => Err(e),
                 }
-                return;
             }
         };
-        self.ready(mapped.and_then(|role| self.accept(&hello, &role, Vec::new())));
+        self.settle(&hello, origin, proven.map(|role| (role, Vec::new())));
     }
 
     /// Returns the role the rule of `listener` matching `credential` maps it to.
-    fn mapped(
-        &self,
-        listener: &str,
-        credential: Option<Presented<'_>>,
-    ) -> Result<String, (Refusal, String)> {
+    fn mapped(&self, listener: &str, credential: Option<Presented<'_>>) -> Result<String, Error> {
         let Some(credential) = credential else {
             return Err(failed());
         };
         let authority = self.config.db.role_authority();
-        let role = authority.peer_role(listener, credential);
-        role.map_err(|e| refusal(&e))?.ok_or_else(failed)
+        authority
+            .peer_role(listener, credential)?
+            .ok_or_else(failed)
+    }
+
+    /// End the authentication of `hello` from `origin`: `proven` is the role its mechanism proved
+    /// with the SCRAM server-final message, or why it proved none. Record the attempt's one
+    /// `Login` row, then answer Ready once the role proven is the Hello's and has a session and
+    /// its binding holds, else the refusal.
+    fn settle(&mut self, hello: &Hello, origin: &Origin, proven: Result<(String, Vec<u8>), Error>) {
+        let authority = self.config.db.role_authority();
+        let session = proven.and_then(|(role, last)| {
+            if role != hello.role {
+                return Err(failed());
+            }
+            match authority.session(&role) {
+                Ok(session) => Ok((session, last)),
+                Err(Error::Rejected {
+                    reason: RejectReason::Denied { .. },
+                }) => Err(failed()),
+                Err(e) => Err(e),
+            }
+        });
+        let login = Login {
+            role: &hello.role,
+            source: &hello.mechanism,
+            listener: &origin.listener,
+            failed: session.as_ref().err(),
+        };
+        if let Err(e) = authority.login(&login) {
+            let (reason, message) = refusal(&e);
+            return self.refuse(reason, &message);
+        }
+        match session {
+            Ok((session, last)) => self.ready(self.accept(hello, session, last)),
+            Err(e) => {
+                let (reason, message) = refusal(&e);
+                self.refuse(reason, &message);
+            }
+        }
     }
 
     /// Queue Ready and serve the session `accepted`, or its refusal.
@@ -386,24 +420,15 @@ impl<R: Runtime> Wire<R> {
     }
 
     /// Returns Ready, carrying the SCRAM server-final message `last`, and the session of `hello`
-    /// once authentication proved role `proven`, or the refusal to answer it with.
+    /// once authentication proved its role and issued `session`, or the refusal to answer it with.
     fn accept(
         &self,
         hello: &Hello,
-        proven: &str,
+        session: RoleSession<R>,
         last: Vec<u8>,
     ) -> Result<(Ready, Session<R>), (Refusal, String)> {
         let c = &self.config;
         let authority = c.db.role_authority();
-        if proven != hello.role {
-            return Err(failed());
-        }
-        let session = authority.session(&hello.role).map_err(|e| match e {
-            Error::Rejected {
-                reason: RejectReason::Denied { .. },
-            } => failed(),
-            e => refusal(&e),
-        })?;
         let binding = match &hello.binding {
             None => None,
             Some(b) => {
@@ -784,9 +809,8 @@ fn malformed(detail: String) -> Error {
     }
 }
 
-/// Returns the refusal before Ready of the bind error `e`.
 /// Returns the pre-Ready refusal answering `e`: a reason with a code of its own keeps it, a closed
-/// database answers `Shutdown` and every other reason `Internal`.
+/// database answers `Shutdown` and every other reason `Internal`. `AuthFailed` carries no detail.
 fn refusal(e: &Error) -> (Refusal, String) {
     let detail = e.to_string();
     let reason = match e {
@@ -798,7 +822,7 @@ fn refusal(e: &Error) -> (Refusal, String) {
             RejectReason::BundleExpired { .. } => Refusal::BundleExpired,
             RejectReason::BundleSuperseded { .. } => Refusal::BundleSuperseded,
             RejectReason::Denied { .. } => Refusal::Denied,
-            RejectReason::AuthFailed => Refusal::AuthFailed,
+            RejectReason::AuthFailed => return (Refusal::AuthFailed, String::new()),
             RejectReason::UnsupportedProtocol { .. } => Refusal::UnsupportedProtocol,
             RejectReason::UnknownDatabase { .. } => Refusal::UnknownDatabase,
             RejectReason::EditionLocked => Refusal::EditionLocked,

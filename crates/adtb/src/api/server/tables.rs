@@ -5,7 +5,7 @@ use adtb_lang::evolve::{DeployedGrant, GrantRow, Privilege, RowTarget};
 use adtb_lang::ids::{CatCtorId, engine_ctor as k, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::{Form, print};
-use adtb_lang::types::{RelId, Ty};
+use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
     Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, Rot, ctor_fields,
@@ -545,6 +545,40 @@ impl<'s> Tables<'s> {
         )
     }
 
+    /// Record the authentication attempt `login`.
+    pub(super) fn audit_login<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        changes: &mut Changes,
+        login: &Login<'_>,
+    ) -> Result<(), Error> {
+        let principal = match login.failed {
+            None => self.printed(&service(self.schema, login.role), self.schema.principal)?,
+            Some(_) => {
+                let anonymous =
+                    (self.schema.ids().ctor_of(k::PRINCIPAL_ANONYMOUS)).ok_or_else(|| {
+                        Error::malformed("the prelude's `Principal` is in the schema")
+                    })?;
+                self.printed(&Val::ctor(anonymous.index(), Vec::new()), anonymous.def())?
+            }
+        };
+        let seq = e.audit_seq()?;
+        let fields = vec![
+            (LOGIN_SOURCE, Val::text(login.source)),
+            (LOGIN_LISTENER, Val::text(login.listener)),
+            (LOGIN_OUTCOME, e.sums.outcome(login.failed)),
+        ];
+        let row = self.event_row(
+            e,
+            seq,
+            (k::AUDIT_LOGIN, LOGIN_HEAD),
+            (login.role, &principal),
+            fields,
+        )?;
+        changes.insert(self.audit, row);
+        Ok(())
+    }
+
     /// Record that `role`, running for `caller`, was refused the call of `origin`.
     pub(super) fn audit_denied<R: Runtime>(
         &self,
@@ -594,11 +628,12 @@ impl<'s> Tables<'s> {
             (CALL_ARGS, Val::Bytes(Arc::from(call.args.as_slice()))),
             (CALL_OUTCOME, e.sums.outcome(call.failed)),
         ];
+        let principal = self.printed(call.caller, self.schema.principal)?;
         self.event_row(
             e,
             seq,
             (k::AUDIT_CALL, CALL_HEAD),
-            (call.role, call.caller),
+            (call.role, &principal),
             fields,
         )
     }
@@ -611,8 +646,9 @@ impl<'s> Tables<'s> {
         who: (&str, &Val),
         event: (Field, Val),
     ) -> Result<(), Error> {
+        let principal = self.printed(who.1, self.schema.principal)?;
         let seq = e.audit_seq()?;
-        let row = self.event_row(e, seq, ctor, who, vec![event])?;
+        let row = self.event_row(e, seq, ctor, (who.0, &principal), vec![event])?;
         changes.insert(self.audit, row);
         Ok(())
     }
@@ -622,25 +658,29 @@ impl<'s> Tables<'s> {
         e: &Entered<'_, R>,
         seq: i64,
         (ctor, head): (CatCtorId, Head),
-        (role, principal): (&str, &Val),
+        (role, principal): (&str, &str),
         event: Vec<(Field, Val)>,
     ) -> Result<Val, Error> {
-        let ty = Ty::Data {
-            def: self.schema.principal,
-            args: Vec::new(),
-            ctors: None,
-        };
-        let principal = print(principal, &Form::of(self.schema, &ty))
-            .map_err(|_| Error::malformed("a principal prints"))?;
         let mut fields = vec![
             (head.seq, Val::Int(seq)),
             (head.at, Val::Instant(e.clock())),
             (head.role, Val::text(role)),
-            (head.principal, Val::text(&principal)),
+            (head.principal, Val::text(principal)),
         ];
         fields.extend(event);
         let (c, fields) = e.audit.encode(ctor, fields);
         Ok(Val::ctor(c, fields))
+    }
+
+    /// Returns the canonical text of `principal`, a value of type `def`.
+    fn printed(&self, principal: &Val, def: TypeId) -> Result<String, Error> {
+        let ty = Ty::Data {
+            def,
+            args: Vec::new(),
+            ctors: None,
+        };
+        print(principal, &Form::of(self.schema, &ty))
+            .map_err(|_| Error::malformed("a principal prints"))
     }
 
     pub(super) fn audit_relation(&self) -> RelId {
@@ -657,6 +697,17 @@ pub(in super::super) enum CallOrigin {
     Function { name: String },
     /// Ad hoc text by its hash.
     AdHoc([u8; 32]),
+}
+
+/// An authentication attempt as its `Login` audit row states it: the role the Hello names, the
+/// mechanism it names, the listener that accepted the connection, and `failed` the error unless
+/// the role was proven.
+#[derive(Clone, Copy, Debug)]
+pub struct Login<'l> {
+    pub role: &'l str,
+    pub source: &'l str,
+    pub listener: &'l str,
+    pub failed: Option<&'l Error>,
 }
 
 /// A call as its `Call` audit row states it, `failed` its error unless it succeeded.
@@ -803,7 +854,15 @@ pub(crate) struct AuditRow {
 
 const LOGIN: Fields = ctor_fields(
     k::AUDIT_LOGIN,
-    &["seq", "at", "role", "principal", "source", "outcome"],
+    &[
+        "seq",
+        "at",
+        "role",
+        "principal",
+        "source",
+        "listener",
+        "outcome",
+    ],
 );
 const GRANT: Fields = ctor_fields(
     k::AUDIT_GRANT,
@@ -883,6 +942,9 @@ const DENIED_HEAD: Head = head(DENIED);
 const COMMIT_HEAD: Head = head(COMMIT);
 const TRUNCATE_HEAD: Head = head(TRUNCATE);
 
+const LOGIN_SOURCE: Field = field(LOGIN, "source");
+const LOGIN_LISTENER: Field = field(LOGIN, "listener");
+const LOGIN_OUTCOME: Field = field(LOGIN, "outcome");
 const GRANT_STATEMENT: Field = field(GRANT, "statement");
 const RETIRE_BUNDLE: Field = field(RETIRE, "bundle");
 const CALL_ORIGIN: Field = field(CALL, "origin");

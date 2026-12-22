@@ -54,6 +54,7 @@ pub use credential::Credential;
 pub use peer::TxnLimits;
 pub use result::{Completion, Format, Layout, ResultBatch};
 pub use session::RoleSession;
+pub use tables::Login;
 pub use task::{Observation, Task, TaskOptions};
 
 #[derive(Clone, Debug)]

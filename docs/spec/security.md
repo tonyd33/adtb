@@ -179,6 +179,17 @@ first match names the role; a credential matching no rule fails
 authentication. A failure never reveals whether the role exists or
 which check failed. Every attempt, successful or not, is audited.
 
+A password attempt for a role that does not exist or has no password
+is challenged as one for a role with a password is: its salt and
+iteration count are those of the decoy verifier of the role's name
+(§2.1), the same on every attempt, across a reopen and across a dump
+and restore. Every failure of an attempt falls in one timing class: a
+password attempt is answered only after the client's proof, which the
+server checks against the stored or the decoy verifier alike, and any
+other attempt, of peer or certificate or of a mechanism the listener
+does not accept, is answered at its Hello; each failure is the one
+`AuthFailed`, with no detail.
+
 TCP connections are TLS from the first byte ([wire.md](wire.md#12-tls));
 password authentication over TCP without channel binding is refused.
 
@@ -796,6 +807,12 @@ While a constructor of `catalog::audit` is quarantined, a call that writes
 data fails with `Quarantined`, since a change must not commit unrecorded.
 A read, a refusal and `verify` answer, and their rows are not written.
 
+An authentication attempt is a Hello the server admits that names a
+mechanism; it writes one `Login` row when it is answered, `Ready` or
+`AuthFailed`, and none when the connection ends before the answer. The
+row's `role` is the role the Hello names, `source` the mechanism and
+`listener` the name of the listener that accepted the connection.
+
 A call in process has no connection role and writes no `Call` row. A call
 that never starts, refused `Overloaded` or stopped by a close, writes none.
 
@@ -807,7 +824,7 @@ sum of event kinds:
 
 ```adt
 type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: Text }
-  = Login    { source: Text, outcome: Outcome }
+  = Login    { source: Text, listener: Text, outcome: Outcome }
   | Grant    { statement: Text }
   | Register { bundle: Text, version: I64 }
   | Retire   { bundle: Text }

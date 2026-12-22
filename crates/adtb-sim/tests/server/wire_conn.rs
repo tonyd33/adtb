@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Io, IoError, Op, OpKind, Runtime, SocketId,
-    ThreadId, Threads, Ticket,
+    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, OpKind, Runtime,
+    SocketId, ThreadId, Threads, Ticket,
 };
 use adtb::testing::{Damage, Plant};
 use adtb::{Database, Log, OpenOptions, Registration};
@@ -360,31 +360,39 @@ impl Client {
     fn next_within(&mut self, d: Duration) -> Option<Message> {
         let by = self.rt.now() + d;
         while self.got.is_empty() && !self.ended && self.rt.now() < by {
-            let recv = self.io.submit(Op::Recv {
-                socket: self.socket,
-                buf: AlignedBuf::zeroed(4 << 10),
-            });
-            let timer = self.io.submit(Op::Timer { at: by });
-            let mut c = self.wait(&[recv, timer]);
-            if c.ticket == timer {
-                let cancel = self.io.submit(Op::Cancel { target: recv });
-                let first = self.wait(&[recv, cancel]);
-                let second = self.wait(&[recv, cancel]);
-                c = if first.ticket == recv { first } else { second };
-            } else {
-                self.stale.push(timer);
-            }
-            match c.result {
-                Err(IoError::Canceled) => {}
-                Ok(Done::Received(0)) | Err(_) => self.ended = true,
-                Ok(Done::Received(n)) => {
-                    let buf = c.buf.expect("a Recv returns its buffer");
-                    self.take(&buf[..n]);
-                }
-                other => panic!("a Recv completed as {other:?}"),
+            if let Some(bytes) = self.recv(by) {
+                self.take(&bytes);
             }
         }
         self.got.pop_front()
+    }
+
+    /// Returns the bytes one receive got by `by`, or `None` when it got none, setting `ended`
+    /// once the server has closed.
+    fn recv(&mut self, by: Instant) -> Option<Vec<u8>> {
+        let recv = self.io.submit(Op::Recv {
+            socket: self.socket,
+            buf: AlignedBuf::zeroed(4 << 10),
+        });
+        let timer = self.io.submit(Op::Timer { at: by });
+        let mut c = self.wait(&[recv, timer]);
+        if c.ticket == timer {
+            let cancel = self.io.submit(Op::Cancel { target: recv });
+            let first = self.wait(&[recv, cancel]);
+            let second = self.wait(&[recv, cancel]);
+            c = if first.ticket == recv { first } else { second };
+        } else {
+            self.stale.push(timer);
+        }
+        match c.result {
+            Err(IoError::Canceled) => None,
+            Ok(Done::Received(0)) | Err(_) => {
+                self.ended = true;
+                None
+            }
+            Ok(Done::Received(n)) => Some(c.buf.expect("a Recv returns its buffer")[..n].to_vec()),
+            other => panic!("a Recv completed as {other:?}"),
+        }
     }
 
     fn take(&mut self, mut input: &[u8]) {

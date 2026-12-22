@@ -360,10 +360,63 @@ fn attempt_once(
     Ok(names)
 }
 
-#[test]
-fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one_auth_failed() {
-    let outcome = Sim::new(7, adtb_sim::Config::default()).run(|rt| {
-        let db = database(&rt);
+/// Returns the `Login` row attempt `a` writes, as [`logins`] prints it: the role its Hello names,
+/// `Service` of that role once proven and `Anonymous` otherwise, the mechanism, the listener and
+/// the outcome.
+fn login_row(a: &Attempt) -> String {
+    let (principal, outcome) = if a.ready {
+        (
+            format!("\"Service {{ name: \\\"{}\\\" }}\"", a.role),
+            "Succeeded",
+        )
+    } else {
+        (
+            "\"Anonymous\"".to_owned(),
+            "Failed { error: Rejected { reason: AuthFailed } }",
+        )
+    };
+    let listener = if matches!(a.via, Via::Unix) {
+        "local"
+    } else {
+        "tls"
+    };
+    format!(
+        "{{ role: \"{}\", principal: {principal}, source: \"{}\", listener: \"{listener}\", outcome: {outcome} }}",
+        a.role, a.mechanism
+    )
+}
+
+/// Returns each `Login` row of `db`, in the order of their sequence numbers.
+fn logins(db: &Database<SimRuntime>) -> Vec<String> {
+    let text = "from a in catalog::audit.Login select { seq: a.seq, row: { role: a.role, \
+        principal: a.principal, source: a.source, listener: a.listener, outcome: a.outcome } }";
+    let mut rows: Vec<(u64, String)> = adtb_simkit::api::query(db, text)
+        .into_iter()
+        .map(|r| {
+            let (seq, row) = r.split_once(", row: ").expect("a seq and a row");
+            let seq = seq
+                .trim_start_matches("{ seq: audit.key(")
+                .trim_end_matches(')');
+            let row = row.strip_suffix(" }").expect("the record closes");
+            (seq.parse().expect("a seq"), row.to_owned())
+        })
+        .collect();
+    rows.sort();
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// A server of [`database`] on a Unix socket listener `local` and a TLS listener `tls`.
+struct Served {
+    server: Unwound<Server<SimRuntime>>,
+    db: Unwound<Database<SimRuntime>>,
+    unix: Addr,
+    tcp: Addr,
+    certs: Certs,
+}
+
+impl Served {
+    fn start(rt: &SimRuntime) -> Served {
+        let db = database(rt);
         rt.set_user(1000, "tester");
         let certs = Certs::new(rt.wall());
         let config = Arc::new(Config {
@@ -395,15 +448,35 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
         };
         let at = Endpoint::Tcp("127.0.0.1:0".parse().unwrap(), tls);
         let tcp = (server.listen(at, settings)).expect("the TLS listener listens");
-        let (mut server, mut db) = (Unwound::new(server), Unwound::new(db));
+        Served {
+            server: Unwound::new(server),
+            db: Unwound::new(db),
+            unix,
+            tcp,
+            certs,
+        }
+    }
+
+    fn stop(mut self, rt: &SimRuntime) {
+        shut(rt, self.server.get(), Ending::Shutdown);
+        drop(self.server.take());
+        self.db.take().close().expect("it closes");
+    }
+}
+
+#[test]
+fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one_auth_failed() {
+    let outcome = Sim::new(7, adtb_sim::Config::default()).run(|rt| {
+        let served = Served::start(&rt);
+        let (unix, tcp, certs) = (&served.unix, &served.tcp, &served.certs);
         let mut readies = 0;
         for a in ATTEMPTS {
             let addr = if matches!(a.via, Via::Unix) {
-                &unix
+                unix
             } else {
-                &tcp
+                tcp
             };
-            let got = attempt_once(&rt, addr, a, &certs);
+            let got = attempt_once(&rt, addr, a, certs);
             if a.ready {
                 assert_eq!(Ok(vec!["ann".to_owned()]), got, "{}", a.name);
                 readies += 1;
@@ -416,6 +489,12 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
             }
         }
         assert_eq!(4, readies, "a proven role of each mechanism");
+        let logged: Vec<String> = ATTEMPTS.iter().map(login_row).collect();
+        assert_eq!(
+            logged,
+            logins(served.db.get()),
+            "one Login row per attempt, in order"
+        );
         for mechanism in [SCRAM, PLUS] {
             let opts = client::Options {
                 mechanism: mechanism.to_owned(),
@@ -423,13 +502,11 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
                 wait: WAIT,
                 ..client::Options::peer("web", None)
             };
-            let got = client::Client::connect(&rt, &tcp, &opts).map(|_| ());
+            let got = client::Client::connect(&rt, tcp, &opts).map(|_| ());
             let refused = Err(client::Error::Plaintext);
             assert_eq!(refused, got, "{mechanism} over TCP without TLS");
         }
-        shut(&rt, server.get(), Ending::Shutdown);
-        drop(server.take());
-        db.take().close().expect("it closes");
+        served.stop(&rt);
     });
     assert_eq!(Outcome::Finished, outcome);
 }
@@ -486,6 +563,214 @@ fn a_missing_roles_decoy_is_the_same_across_attempts_a_reopen_and_a_restore() {
         let other = open::opened(&rt, "other.adt", &log, &opts);
         assert_ne!(first, decoy_of(&other, "nobody"), "in another file");
         other.close().expect("it closes");
+    });
+    assert_eq!(Outcome::Finished, outcome);
+}
+
+/// A connection whose frames the test writes by hand.
+trait ByHand {
+    fn put(&mut self, bytes: &[u8]);
+    fn answer(&mut self) -> Message;
+}
+
+impl ByHand for Client {
+    fn put(&mut self, bytes: &[u8]) {
+        self.send(bytes);
+    }
+
+    fn answer(&mut self) -> Message {
+        self.next()
+    }
+}
+
+/// A [`Client`] through TLS, trusting `ca` for `db.test` and presenting no certificate.
+struct Sealed {
+    raw: Client,
+    tls: rustls::ClientConnection,
+}
+
+impl Sealed {
+    fn connect(rt: &SimRuntime, addr: &Addr, ca: &Cert) -> Sealed {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der(ca)).expect("the authority loads");
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"adt".to_vec()];
+        let name = rustls::pki_types::ServerName::try_from("db.test").expect("a name");
+        let tls = rustls::ClientConnection::new(Arc::new(config), name).expect("a session");
+        let mut s = Sealed {
+            raw: Client::connect(rt, addr),
+            tls,
+        };
+        while s.tls.is_handshaking() {
+            s.flush();
+            s.pull();
+        }
+        s.flush();
+        s
+    }
+
+    fn flush(&mut self) {
+        let mut records = Vec::new();
+        while self.tls.wants_write() {
+            self.tls.write_tls(&mut records).expect("records write");
+        }
+        if !records.is_empty() {
+            self.raw.send(&records);
+        }
+    }
+
+    /// Read the records one receive gets and decode the frames they hold.
+    fn pull(&mut self) {
+        let by = self.raw.rt.now() + WAIT;
+        let bytes = self.raw.recv(by).expect("the server's records arrive");
+        let mut at = &bytes[..];
+        while !at.is_empty() {
+            self.tls.read_tls(&mut at).expect("the records read");
+        }
+        self.tls.process_new_packets().expect("the records open");
+        let mut plain = Vec::new();
+        match std::io::Read::read_to_end(&mut self.tls.reader(), &mut plain) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("the plaintext reads: {e}"),
+        }
+        self.raw.take(&plain);
+    }
+}
+
+impl ByHand for Sealed {
+    fn put(&mut self, bytes: &[u8]) {
+        std::io::Write::write_all(&mut self.tls.writer(), bytes).expect("the plaintext writes");
+        self.flush();
+    }
+
+    fn answer(&mut self) -> Message {
+        loop {
+            if let Some(m) = self.raw.got.pop_front() {
+                return m;
+            }
+            self.pull();
+        }
+    }
+}
+
+/// What the server answered a SCRAM exchange written by hand.
+struct Exchanged {
+    /// The salt and iteration count of its AuthChallenge, as the server-first message states
+    /// them.
+    challenge: String,
+    /// The message answering the client's final message.
+    answer: Message,
+}
+
+/// Returns what the server answers an exchange of `mechanism` as `role` proving `password`, its
+/// proof bound to the channel binding data `channel`.
+fn exchange(
+    rt: &SimRuntime,
+    conn: &mut impl ByHand,
+    (mechanism, role, password): (&str, &str, &str),
+    channel: &[u8],
+) -> Exchanged {
+    let mut nonce = [0; adtb_wire::scram::NONCE];
+    adtb::runtime::Entropy::fill(rt, &mut nonce);
+    let (mut c, first) = adtb_wire::scram::Client::first(&nonce, mechanism == PLUS);
+    let mut h = hello(None, mechanism, role);
+    h.initial = first;
+    let mut bytes = PREFACE.to_vec();
+    bytes.extend(framed(
+        0,
+        Kind::Hello,
+        &h.write().expect("the Hello encodes"),
+    ));
+    conn.put(&bytes);
+    let m = conn.answer();
+    assert_eq!(
+        Kind::AuthChallenge,
+        m.kind,
+        "{role}: a challenge comes first"
+    );
+    let server_first = wire::read_auth(&m.body).expect("the challenge reads");
+    let text = String::from_utf8(server_first.clone()).expect("the challenge is text");
+    let (_, challenge) = text.split_once(",s=").expect("the challenge states a salt");
+    let last = (c.last(password, &server_first, channel)).expect("the client answers");
+    conn.put(&framed(0, Kind::AuthResponse, &wire::auth_body(&last)));
+    Exchanged {
+        challenge: challenge.to_owned(),
+        answer: conn.answer(),
+    }
+}
+
+/// Returns whether `m` is the handshake's `AuthFailed`, with no detail.
+fn auth_failed(m: &Message) -> bool {
+    let failed = Refused {
+        reason: Refusal::AuthFailed,
+        message: String::new(),
+    };
+    m.kind == Kind::Error && Refused::read(&m.body).is_ok_and(|r| r == failed)
+}
+
+/// The SCRAM failures of a Unix socket, each a role and a password: a wrong password, a role
+/// that does not exist, one without a password and one dropped.
+const FAILURES: [(&str, &str); 4] = [
+    ("web", "pencil "),
+    ("nobody", PASSWORD),
+    ("owner", PASSWORD),
+    ("gone", PASSWORD),
+];
+
+/// Every failed SCRAM attempt is challenged as a real role is, with the same challenge for a
+/// missing role on each attempt, and is answered `AuthFailed` only after its proof; a proof bound
+/// to another channel over TLS fails, and the same exchange bound to the server's certificate
+/// succeeds.
+#[test]
+fn every_failed_scram_attempt_is_challenged_and_refused_alike_after_its_proof() {
+    let outcome = Sim::new(5, adtb_sim::Config::default()).run(|rt| {
+        let served = Served::start(&rt);
+        let unix = |role, password| {
+            let mut c = Client::connect(&rt, &served.unix);
+            let got = exchange(&rt, &mut c, (SCRAM, role, password), &[]);
+            c.close();
+            got
+        };
+        let ready = unix("web", PASSWORD);
+        assert_eq!(Kind::Ready, ready.answer.kind, "the right password");
+        let shape = |challenge: &str| {
+            let (salt, iterations) = challenge.split_once(",i=").expect("an iteration count");
+            let salt = adtb_wire::scram::unbase64(salt).expect("a base64 salt");
+            (salt.len(), iterations.to_owned())
+        };
+        for (role, password) in FAILURES {
+            let got = unix(role, password);
+            assert!(auth_failed(&got.answer), "{role}: {:?}", got.answer.kind);
+            assert_eq!(shape(&ready.challenge), shape(&got.challenge), "{role}");
+        }
+        let first = unix("nobody", PASSWORD).challenge;
+        assert_eq!(
+            first,
+            unix("nobody", PASSWORD).challenge,
+            "a second attempt"
+        );
+        let tls = |channel: &[u8]| {
+            let mut c = Sealed::connect(&rt, &served.tcp, &served.certs.ca);
+            let got = exchange(&rt, &mut c, (PLUS, "web", PASSWORD), channel);
+            c.raw.close();
+            got
+        };
+        let server = adtb_wire::cert::end_point(&der(&served.certs.server));
+        let bound = tls(&server.expect("the server's binding data"));
+        assert_eq!(
+            Kind::Ready,
+            bound.answer.kind,
+            "bound to the server's certificate"
+        );
+        let elsewhere = tls(&[0; 32]);
+        assert!(auth_failed(&elsewhere.answer), "bound to another channel");
+        served.stop(&rt);
     });
     assert_eq!(Outcome::Finished, outcome);
 }

@@ -1,11 +1,10 @@
 //! Authenticating a Hello: the mechanisms each transport accepts, and the SCRAM exchange.
 
 use adtb::runtime::{Peer, Runtime};
-use adtb::{Credential, Database};
+use adtb::{Credential, Database, Error, RejectReason};
 use adtb_wire::scram::{self, NONCE};
-use adtb_wire::wire::{Hello, Refusal};
+use adtb_wire::wire::Hello;
 
-use super::refusal;
 use crate::link::Origin;
 
 /// How a Hello authenticates, among the mechanisms its connection's transport accepts.
@@ -31,9 +30,11 @@ impl Mechanism {
     }
 }
 
-/// Returns the one refusal of every failed authentication.
-pub(super) fn failed() -> (Refusal, String) {
-    (Refusal::AuthFailed, String::new())
+/// Returns the one error of every failed authentication.
+pub(super) fn failed() -> Error {
+    Error::Rejected {
+        reason: RejectReason::AuthFailed,
+    }
 }
 
 /// A SCRAM exchange between its challenge and the client's final message.
@@ -51,14 +52,13 @@ impl Challenge {
         db: &Database<R>,
         hello: Hello,
         plus: bool,
-    ) -> Result<Challenge, (Refusal, String)> {
-        let credential = db.role_authority().verifier(&hello.role);
-        let (verifier, stored) = match credential.map_err(|e| refusal(&e))? {
+    ) -> Result<Challenge, Error> {
+        let (verifier, stored) = match db.role_authority().verifier(&hello.role)? {
             Credential::Stored(v) => (v, true),
             Credential::Decoy(v) => (v, false),
         };
         let mut nonce = [0; NONCE];
-        let sched = db.scheduler().map_err(|e| refusal(&e))?;
+        let sched = db.scheduler()?;
         sched.runtime().fill(&mut nonce);
         let exchange = scram::Server::challenge(&hello.initial, verifier, &nonce, plus)
             .map_err(|_| failed())?;
@@ -74,12 +74,9 @@ impl Challenge {
     }
 
     /// Returns the server-final message when the client-final message `last` proves the role's
-    /// stored verifier and binds the channel of `origin`.
-    pub(super) fn finish(
-        &self,
-        last: &[u8],
-        origin: &Origin,
-    ) -> Result<Vec<u8>, (Refusal, String)> {
+    /// stored verifier and binds the channel of `origin`. Check the proof against the decoy of a
+    /// role without a verifier as against a stored one, and fail only after.
+    pub(super) fn finish(&self, last: &[u8], origin: &Origin) -> Result<Vec<u8>, Error> {
         let channel = origin.tls.as_ref().map_or(&[][..], |t| &t.binding[..]);
         match self.exchange.finish(last, channel) {
             Ok(server_final) if self.stored => Ok(server_final),

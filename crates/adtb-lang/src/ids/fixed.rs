@@ -636,6 +636,7 @@ pub(crate) const FIRST_ADDED_CTOR: super::CatCtorId =
 pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "Operator", "AddField"), "owner"),
     (fixed_ctor("catalog", "Decoy", "Decoy"), "key"),
+    (fixed_ctor("catalog", "AuditEvent", "Login"), "listener"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1000,6 +1001,7 @@ pub mod engine_ctor {
         "sys" "WaitTotal" { WAIT_TOTAL "WaitTotal" }
         "sys" "Horizon" { HORIZON "Horizon" }
         "sys" "Conflict" { CONFLICT "Conflict" }
+        "prelude" "Principal" { PRINCIPAL_ANONYMOUS "Anonymous" }
         "catalog" "Plan" { PLAN "Plan" }
         "catalog" "PlanState" { PLAN_CURRENT "Current", PLAN_SUPERSEDED "Superseded" }
         "sys" "CommitTime" { COMMIT_TIME "CommitTime" }

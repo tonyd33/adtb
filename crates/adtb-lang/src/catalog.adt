@@ -229,7 +229,7 @@ type Setting { id: Key settings }
 relation catalog::settings : Setting key id
 
 type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: Text }
-  = Login    { source: Text, outcome: Outcome }
+  = Login    { source: Text, listener: Text, outcome: Outcome }
   | Grant    { statement: Text }
   | Register { bundle: Text, version: I64 }
   | Retire   { bundle: Text }

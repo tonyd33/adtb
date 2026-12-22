@@ -4,10 +4,12 @@
 use adtb_wire::scram::{ITERATIONS, SALT, Verifier};
 use blake3::Hasher;
 
+use crate::api::entered::Enters;
 use crate::runtime::Runtime;
 
 use super::super::{Error, OWNER_ROLE};
-use super::tables::Tables;
+use super::store;
+use super::tables::{Login, Tables};
 use super::{RoleAuthority, role_name};
 
 /// What a server checks a SCRAM exchange of a role against.
@@ -58,6 +60,18 @@ impl<R: Runtime> RoleAuthority<R> {
             Ok(match stored {
                 Some(v) => Credential::Stored(v),
                 None => Credential::Decoy(decoy(&key, role)),
+            })
+        })
+    }
+
+    /// Record the authentication attempt `login` in a transaction of its own, unless a mark on
+    /// the audit stops the row.
+    pub fn login(&self, login: &Login<'_>) -> Result<(), Error> {
+        let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
+        let e = &engine.call()?;
+        e.audit_unless_marked(|| {
+            store::run(e, true, &mut |e, _, id, changes| {
+                Tables::new(e.schema(), id, None).audit_login(e, changes, login)
             })
         })
     }

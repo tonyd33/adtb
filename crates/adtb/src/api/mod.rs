@@ -102,7 +102,7 @@ pub use load::{Appender, Load, LoadOptions, LoadReport};
 pub use metrics::MetricsCallback;
 pub use registered::{Called, InTxn, Registered, Registration};
 pub use server::{
-    Binding, CallDescriptor, CallKind, Capability, Completion, Credential, Format, Layout,
+    Binding, CallDescriptor, CallKind, Capability, Completion, Credential, Format, Layout, Login,
     Observation, Pins, ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task, TaskOptions,
     TxnLimits,
 };

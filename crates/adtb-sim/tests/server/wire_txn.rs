@@ -14,7 +14,7 @@ const TRANSACTION_BUSY: u64 = 83;
 const TRUE: u64 = 2;
 /// The points a Cancel arrives at past its call: in the call's write, then after each step.
 const CANCEL_POINTS: u32 = 24;
-const CANCEL_STEP: Duration = Duration::from_micros(3);
+const CANCEL_STEP: Duration = Duration::from_micros(1);
 
 /// Returns the id of the transaction a Begin with `b` on `stream` opens.
 #[track_caller]
