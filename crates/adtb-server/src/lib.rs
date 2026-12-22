@@ -11,5 +11,5 @@ mod tls;
 
 pub use conn::{Config, Wire};
 pub use link::{Bounds, Origin, Served, Service, Settings, Turn};
-pub use server::Server;
+pub use server::{Endpoint, Server};
 pub use tls::{ALPN, Secured, Tls};

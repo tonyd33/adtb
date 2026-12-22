@@ -14,7 +14,7 @@ use adtb::runtime::{
     SocketId, ThreadId, Threads, Ticket,
 };
 use adtb_exec::exec::{Entry, Priority, Resumable, Scheduler, Step, Stopped};
-use adtb_server::{Bounds, Served, Server, Service, Settings, Turn};
+use adtb_server::{Bounds, Endpoint, Served, Server, Service, Settings, Turn};
 use adtb_sim::{Config, NetFaults, Node, Sim, SimRuntime};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::{Unwound, backends, profile, scratch::Scratch};
@@ -507,8 +507,8 @@ fn serve(seed: u64, fault: Fault) -> Run {
             bounds: BOUNDS,
             ..Settings::default()
         };
-        let addr = Addr::Unix(PathBuf::from("/run/adtb/loop.sock"));
-        let addr = (server.get().listen(addr, settings)).expect("the server listens");
+        let at = Endpoint::Unix(PathBuf::from("/run/adtb/loop.sock"));
+        let addr = (server.get().listen(at, settings)).expect("the server listens");
         let main = rt.current();
         let started = Arc::new(AtomicUsize::new(0));
         let (mut finishing, mut lingering) = (Vec::new(), Vec::new());
@@ -663,13 +663,13 @@ fn connections_on_the_workers_echo_in_order_or_fail_with_reset_and_close_at_thei
     );
 }
 
-/// Serve one echo client at `addr` on `backend`, then shut down.
-fn real(backend: Backend, dir: &Scratch, addr: Addr) {
+/// Serve one echo client at `at` on `backend`, then shut down.
+fn real(backend: Backend, dir: &Scratch, at: Endpoint) {
     let rt = OsRuntime::new(dir.path(), backend);
     let sched = Scheduler::start(rt.clone(), 2);
     let server = Server::new(rt.clone(), sched, || Box::new(Echo::default()));
     let addr = server
-        .listen(addr, Settings::default())
+        .listen(at, Settings::default())
         .expect("the server listens");
     let mut q = Q::new(&rt);
     let socket = q.connect(&addr);
@@ -695,8 +695,6 @@ fn the_loop_serves_a_real_connection_and_shuts_down_clean_on_each_backend() {
     for backend in backends.into_iter().flatten() {
         let dir = Scratch::new("worker_loop", "real");
         let sockets = Scratch::short("worker-loop");
-        real(backend, &dir, Addr::Unix(sockets.socket("s.sock")));
-        let tcp = "127.0.0.1:0".parse().unwrap();
-        real(backend, &dir, Addr::Tcp(tcp));
+        real(backend, &dir, Endpoint::Unix(sockets.socket("s.sock")));
     }
 }

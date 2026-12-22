@@ -91,8 +91,6 @@ pub struct Settings {
     /// sends, waiting for the peer to end, before it closes.
     pub linger: Duration,
     pub bounds: Bounds,
-    /// The TLS each connection of a TCP listener begins with; a Unix socket listener has none.
-    pub tls: Option<Tls>,
 }
 
 impl Default for Settings {
@@ -105,7 +103,6 @@ impl Default for Settings {
                 read: 256 << 10,
                 out: 256 << 10,
             },
-            tls: None,
         }
     }
 }
@@ -213,7 +210,8 @@ impl<R: Runtime> Hub<R> {
         s.clone()
     }
 
-    /// Make the accepted `socket` a connection on the scheduler's workers, which closes it.
+    /// Make the accepted `socket` a connection on the scheduler's workers, which closes it,
+    /// beginning with `tls` when given.
     /// Returns false, leaving `socket` to the caller, once the scheduler and each successor it
     /// handed over to have shut down.
     pub(crate) fn attach(
@@ -222,6 +220,7 @@ impl<R: Runtime> Hub<R> {
         origin: Origin,
         accepted: Instant,
         settings: &Settings,
+        tls: Option<&Tls>,
     ) -> bool {
         let handshake_by = accepted + settings.handshake;
         let watch = Arc::new(Watch {
@@ -246,7 +245,7 @@ impl<R: Runtime> Hub<R> {
             r.open.insert(id, entry);
             id
         };
-        let session = match settings.tls.as_ref().map(Session::new).transpose() {
+        let session = match tls.map(Session::new).transpose() {
             Ok(session) => session.map(Box::new),
             Err(_) => {
                 self.registry.lock(&self.rt).open.remove(&id);

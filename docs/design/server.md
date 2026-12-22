@@ -197,8 +197,10 @@ A connection relies on nothing of the runtime but the order, short
 counts, end of stream, credentials and errors of runtime.md §2.1, the
 routing of its completions in §2.2 and, under test, the network of
 runtime.md §5.1. TLS is a transform of the connection's bytes between
-its frames and its socket ops, and changes no op. No byte reaches the
-protocol before the TLS handshake completes. A client certificate is
+its frames and its socket ops, and changes no op. A server listens on
+TCP only with a TLS configuration, and every connection of a TCP
+listener begins with its TLS. No byte reaches the protocol before the
+TLS handshake completes. A client certificate is
 taken in the handshake whatever its issuer, its possession of the key
 checked; whether a trusted authority issued it, and that it is valid
 at the moment the handshake completed, is judged only when a Hello

@@ -15,7 +15,7 @@ use adtb::runtime::{
 };
 use adtb::testing::{Damage, Plant};
 use adtb::{Database, Log, OpenOptions, Registration};
-use adtb_server::{Config, Server, Settings, Wire};
+use adtb_server::{Config, Endpoint, Server, Settings, Wire};
 use adtb_sim::{Action, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::open;
 use adtb_testkit::Unwound;
@@ -136,8 +136,8 @@ fn served_to(
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
     let unix = |server: &Server<SimRuntime>| {
-        let addr = Addr::Unix(PathBuf::from("/run/adtb/wire.sock"));
-        (server.listen(addr, Settings::default())).expect("it listens")
+        let at = Endpoint::Unix(PathBuf::from("/run/adtb/wire.sock"));
+        (server.listen(at, Settings::default())).expect("it listens")
     };
     served_with(seed, rows, end, prepare, unix, body);
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use adtb::runtime::{Addr, IoError};
 use adtb::{Database, Log, OpenOptions};
-use adtb_server::{Config, Server, Settings, Tls, Wire};
+use adtb_server::{Config, Endpoint, Server, Settings, Tls, Wire};
 use adtb_sys::os::{OsRuntime, Stops};
 
 /// How long a shutdown keeps sending the replies of calls still running.
@@ -130,7 +130,7 @@ fn listen(
             name: Arc::from("local"),
             ..Settings::default()
         };
-        match server.listen(Addr::Unix(absolute), settings) {
+        match server.listen(Endpoint::Unix(absolute), settings) {
             Ok(Addr::Unix(at)) => writeln!(out, "listening on adt://{}", at.display()),
             Ok(Addr::Tcp(at)) => panic!("a Unix socket listens at the TCP address {at}"),
             Err(e) => return Err(format!("{flag}: {}", refused(e))),
@@ -138,12 +138,14 @@ fn listen(
         .map_err(|e| format!("stdout: {e}"))?;
     }
     for addr in listeners.tcp {
+        let Some(tls) = &tls else {
+            return Err("--tcp needs TLS: --tls-cert and --tls-key".to_owned());
+        };
         let settings = Settings {
             name: Arc::from("tcp"),
-            tls: tls.clone(),
             ..Settings::default()
         };
-        match server.listen(Addr::Tcp(*addr), settings) {
+        match server.listen(Endpoint::Tcp(*addr, tls.clone()), settings) {
             Ok(Addr::Tcp(at)) => writeln!(out, "listening on adt://{at}"),
             Ok(Addr::Unix(at)) => panic!("a TCP listener listens at the path {}", at.display()),
             Err(e) => return Err(format!("--tcp {addr}: {}", refused(e))),

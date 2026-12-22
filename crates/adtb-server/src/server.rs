@@ -1,5 +1,7 @@
 //! The server's listeners and reaper, as daemons, and the order it shuts down in.
 
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +11,16 @@ use adtb::runtime::{Addr, Done, Io, IoError, Op, Runtime, SocketId, Ticket};
 use adtb_sys::lock::Lock;
 
 use crate::link::{DRAIN, Hub, Origin, Service, Settings};
+use crate::tls::Tls;
+
+/// Where a listener listens.
+#[derive(Clone, Debug)]
+pub enum Endpoint {
+    /// A Unix socket at this absolute path, whose connections carry the protocol without TLS.
+    Unix(PathBuf),
+    /// A numeric TCP address, each of whose connections begins with this TLS.
+    Tcp(SocketAddr, Tls),
+}
 
 /// How long a listener waits after a failed `Accept` before it accepts again.
 const NAP: Duration = Duration::from_millis(10);
@@ -48,9 +60,13 @@ impl<R: Runtime> Server<R> {
         }
     }
 
-    /// Listen at `addr` with `settings`, on the calling thread. Returns the address bound, or
+    /// Listen at `at` with `settings`, on the calling thread. Returns the address bound, or
     /// the error of its `Listen`.
-    pub fn listen(&self, addr: Addr, settings: Settings) -> Result<Addr, IoError> {
+    pub fn listen(&self, at: Endpoint, settings: Settings) -> Result<Addr, IoError> {
+        let (addr, tls) = match at {
+            Endpoint::Unix(path) => (Addr::Unix(path), None),
+            Endpoint::Tcp(addr, tls) => (Addr::Tcp(addr), Some(tls)),
+        };
         let mut io = self.rt.io();
         let ticket = io.submit(Op::Listen { addr });
         let done = loop {
@@ -65,7 +81,7 @@ impl<R: Runtime> Server<R> {
         };
         let listener = Daemon::new(self.rt.clone(), Role::Listener);
         let hub = self.hub.clone();
-        listener.start(move |run| listen(run, &hub, socket, settings));
+        listener.start(move |run| listen(run, &hub, socket, &settings, tls.as_ref()));
         self.listeners.lock(&self.rt).push(listener);
         Ok(addr)
     }
@@ -118,7 +134,13 @@ fn settle<R: Runtime, const N: usize>(
 
 /// Keep one `Accept` in flight on `socket`, handing each accepted socket to `hub`, until
 /// stopped; then cancel it and close `socket`.
-fn listen<R: Runtime>(run: &mut Running<R>, hub: &Arc<Hub<R>>, socket: SocketId, s: Settings) {
+fn listen<R: Runtime>(
+    run: &mut Running<R>,
+    hub: &Arc<Hub<R>>,
+    socket: SocketId,
+    s: &Settings,
+    tls: Option<&Tls>,
+) {
     let mut accept = None;
     let mut nap = None;
     loop {
@@ -133,7 +155,7 @@ fn listen<R: Runtime>(run: &mut Running<R>, hub: &Arc<Hub<R>>, socket: SocketId,
                             user: None,
                             tls: None,
                         };
-                        if !hub.attach(socket, origin, run.now(), &s) {
+                        if !hub.attach(socket, origin, run.now(), s, tls) {
                             close(run, socket);
                         }
                     }

@@ -379,7 +379,7 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
             Box::new(Wire::new(config.clone()))
         });
         let unix = (server.listen(
-            Addr::Unix(PathBuf::from("/run/adtb/auth.sock")),
+            Endpoint::Unix(PathBuf::from("/run/adtb/auth.sock")),
             Settings::default(),
         ))
         .expect("the Unix socket listens");
@@ -391,11 +391,10 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
         .expect("the server's TLS loads");
         let settings = Settings {
             name: Arc::from("tls"),
-            tls: Some(tls),
             ..Settings::default()
         };
-        let tcp = (server.listen(Addr::Tcp("127.0.0.1:0".parse().unwrap()), settings))
-            .expect("the TLS listener listens");
+        let at = Endpoint::Tcp("127.0.0.1:0".parse().unwrap(), tls);
+        let tcp = (server.listen(at, settings)).expect("the TLS listener listens");
         let (mut server, mut db) = (Unwound::new(server), Unwound::new(db));
         let mut readies = 0;
         for a in ATTEMPTS {

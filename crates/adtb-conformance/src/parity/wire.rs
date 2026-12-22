@@ -11,7 +11,7 @@ use adtb::{
     AdHocTransaction, Completion as Done, Database, DynRows, Error, Layout, Registered, TextResults,
 };
 use adtb_client::{Client, Error as ClientError, Options, Reply};
-use adtb_server::{Config, Server, Settings, Wire};
+use adtb_server::{Config, Endpoint, Server, Settings, Wire};
 use adtb_sim::SimRuntime;
 use adtb_wire::wire::{self, Bind, End, Type, Writer};
 
@@ -67,9 +67,9 @@ impl WireLeg {
         let server = Server::new(rt.clone(), sched, move || {
             Box::new(Wire::new(config.clone()))
         });
-        let addr = Addr::Unix(PathBuf::from("/run/adtb/parity.sock"));
+        let at = Endpoint::Unix(PathBuf::from("/run/adtb/parity.sock"));
         let addr = server
-            .listen(addr, Settings::default())
+            .listen(at, Settings::default())
             .map_err(|e| format!("the server does not listen: {e:?}"))?;
         self.server = Some(server);
         self.addr = Some(addr);

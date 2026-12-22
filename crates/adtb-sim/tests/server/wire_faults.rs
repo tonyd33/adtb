@@ -678,21 +678,20 @@ fn run(seed: u64) -> Run {
         db
     };
     let listen = move |server: &Server<SimRuntime>| {
-        let (addr, settings) = match served {
+        let (at, settings) = match served {
             Some(tls) => (
-                Addr::Tcp("127.0.0.1:0".parse().expect("an address")),
+                Endpoint::Tcp("127.0.0.1:0".parse().expect("an address"), tls),
                 Settings {
                     name: Arc::from("tls"),
-                    tls: Some(tls),
                     ..Settings::default()
                 },
             ),
             None => (
-                Addr::Unix(PathBuf::from("/run/adtb/wire.sock")),
+                Endpoint::Unix(PathBuf::from("/run/adtb/wire.sock")),
                 Settings::default(),
             ),
         };
-        server.listen(addr, settings).expect("it listens")
+        server.listen(at, settings).expect("it listens")
     };
     served_with(
         seed,
