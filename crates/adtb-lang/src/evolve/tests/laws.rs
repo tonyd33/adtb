@@ -924,7 +924,21 @@ fn the_migrations_of_the_script_corpus_keep_their_laws() {
         })
         .collect();
     scripts.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let applied: Mutex<BTreeMap<String, Option<Source>>> = Mutex::default();
+    let mut users: BTreeMap<String, usize> = BTreeMap::new();
+    for script in &scripts {
+        let mut prefix = String::new();
+        for text in script {
+            prefix.push_str(text);
+            prefix.push('\0');
+            *users.entry(prefix.clone()).or_default() += 1;
+        }
+    }
+    users.retain(|_, n| *n > 1);
+    // Each prefix several scripts share, with the scripts yet to reach it and its source once
+    // applied; it is dropped when the last of them takes it.
+    type Shared = BTreeMap<String, (usize, Option<Option<Source>>)>;
+    let applied: Mutex<Shared> =
+        Mutex::new(users.into_iter().map(|(p, n)| (p, (n, None))).collect());
     let next_job = AtomicUsize::new(0);
     let work = || {
         let mut seen = Seen::default();
@@ -937,19 +951,28 @@ fn the_migrations_of_the_script_corpus_keep_their_laws() {
             for text in script {
                 prefix.push_str(text);
                 prefix.push('\0');
-                let held = applied
-                    .lock()
-                    .expect("the applied prefixes")
-                    .get(&prefix)
-                    .cloned();
+                let held = {
+                    let mut shared = applied.lock().expect("the applied prefixes");
+                    match shared.get_mut(&prefix) {
+                        Some((left, held)) => {
+                            *left -= 1;
+                            let got = held.clone();
+                            if *left == 0 {
+                                shared.remove(&prefix);
+                            }
+                            got
+                        }
+                        None => None,
+                    }
+                };
                 src = match held {
                     Some(next) => next.unwrap_or(src),
                     None => {
                         let next = lawful(&src, text, &mut seen);
-                        applied
-                            .lock()
-                            .expect("the applied prefixes")
-                            .insert(prefix.clone(), next.clone());
+                        let mut shared = applied.lock().expect("the applied prefixes");
+                        if let Some((_, held)) = shared.get_mut(&prefix) {
+                            *held = Some(next.clone());
+                        }
                         next.unwrap_or(src)
                     }
                 };
