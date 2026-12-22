@@ -70,6 +70,7 @@ impl<R: Runtime> Entered<'_, R> {
         let body = &mut |e: &Entered<'_, R>, tx: &Txn, id, changes: &mut store::Changes| {
             let t = Tables::new(e.schema(), id, None);
             confirm(&t, e, tx)?;
+            let by_name = by.name;
             let by = by.id;
             let roles = t.role_names(e, tx)?;
             let bundle = &claim.row.header.name;
@@ -112,6 +113,8 @@ impl<R: Runtime> Entered<'_, R> {
             };
             let planned = e.replan_in(tx, (&[&*checked], Owed::Both), &call_id, &mut write);
             let planned = planned.map_err(|err| e.write_error(id, err))?;
+            let header = &claim.row.header;
+            t.audit_register(e, changes, by_name, (&header.name, header.pins))?;
             let w = tx
                 .catalog_writer()
                 .expect("a write transaction of the write path has an id");

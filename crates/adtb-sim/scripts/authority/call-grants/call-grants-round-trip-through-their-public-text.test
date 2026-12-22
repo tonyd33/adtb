@@ -6,7 +6,7 @@ as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
 query
   count(a for a in catalog::audit)
 ----
-3
+4
 
 grant
   grant call web-1.0 to bob
@@ -14,7 +14,7 @@ grant
 query
   count(a for a in catalog::audit)
 ----
-4
+5
 
 revoke
   revoke call web-1.0 from bob

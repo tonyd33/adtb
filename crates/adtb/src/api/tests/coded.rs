@@ -7,8 +7,9 @@ use crate::catalog::{
 
 use super::super::bundle::{Registered, Row};
 use super::super::dump::{FeedMemberRow, FeedRow};
-use super::super::server::{AuditRow, CredentialRow, DecoyRow, PeerRow};
+use super::super::server::{CredentialRow, DecoyRow, PeerRow};
 use super::super::verify::FindingRow;
+use crate::catalog::AuditRow;
 
 /// A check run over one codec's row type, returning each way it fails.
 trait Check {

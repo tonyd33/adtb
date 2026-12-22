@@ -934,27 +934,7 @@ mod codecs {
     use crate::catalog::testing::{Sample, Sampled};
     use crate::key::Value;
 
-    use super::super::{AuditRow, CredentialRow, DecoyRow, PeerRow};
-
-    impl Sampled for AuditRow {
-        fn samples(_: &Schema) -> Vec<Sample<AuditRow>> {
-            [
-                k::AUDIT_LOGIN,
-                k::AUDIT_GRANT,
-                k::AUDIT_REGISTER,
-                k::AUDIT_RETIRE,
-                k::AUDIT_SCHEMA_OP,
-                k::AUDIT_CALL,
-                k::AUDIT_DENIED,
-                k::AUDIT_COMMIT,
-                k::AUDIT_TRUNCATE,
-            ]
-            .into_iter()
-            .zip(11..)
-            .map(|(id, seq)| (id, vec![("seq", Value::I64(seq))], AuditRow { seq }))
-            .collect()
-        }
-    }
+    use super::super::{CredentialRow, DecoyRow, PeerRow};
 
     impl Sampled for CredentialRow {
         fn samples(_: &Schema) -> Vec<Sample<CredentialRow>> {

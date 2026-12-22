@@ -1,6 +1,7 @@
 //! Hold the catalog: relations, deployments, grants and their rows, and open and migrate them.
 
 mod admit;
+mod audit;
 mod broken;
 mod change;
 mod codec;
@@ -73,6 +74,11 @@ use crate::verify::{self, Depth, Problem, Report};
 use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 
 pub(crate) use crate::exec::OrderKeys;
+pub(crate) use audit::{
+    AuditRow, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, DENIED_HEAD, DENIED_ORIGIN,
+    GRANT_HEAD, GRANT_STATEMENT, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
+    REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD,
+};
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
 pub(crate) use codec::{

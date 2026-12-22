@@ -1,0 +1,38 @@
+# Each registration that commits writes one `Register` row naming the registering role, its
+# service as the principal, the bundle and the version it pins: through a role session, through
+# `register bundle` run by a role, and as the schema owner. A refused registration writes none.
+seed 202
+option file_root ../fixtures/files
+option file_roots bundles
+use granted
+
+grant
+  grant adhoc to web
+  grant read_files to web
+
+as web register shop-1.0 pins 2 edition "2026-10" use customer-names
+
+as ops register shop-1.1 pins 2 edition "2026-10" use customer-names error Denied { detail: "family shop is owned by role web" }
+
+query
+  from a in catalog::audit.Register select { role: a.role, who: a.principal, bundle: a.bundle, version: a.version }
+----
+{ role: "web", who: "Service { name: \"web\" }", bundle: "shop-1.0", version: 2 }
+
+as web register shop-1.0 pins 2 edition "2026-10" use customer-names
+
+register shop-1.1 pins 2 edition "2026-10" use customer-names
+
+as web run
+  register bundle "bundles/shop-names.adb"
+
+query rowsort
+  from a in catalog::audit.Register select { role: a.role, who: a.principal, bundle: a.bundle, version: a.version }
+----
+{ role: "owner", who: "Service { name: \"owner\" }", bundle: "shop-1.1", version: 2 }
+{ role: "web", who: "Service { name: \"web\" }", bundle: "shop-1.0", version: 2 }
+
+query
+  { web: count(a for a in (from a in catalog::audit.Register where a.role == "web" select a)), ops: count(a for a in (from a in catalog::audit.Register where a.role == "ops" select a)) }
+----
+{ web: 3, ops: 0 }

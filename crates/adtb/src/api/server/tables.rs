@@ -8,8 +8,11 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
-    Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, Rot, ctor_fields,
-    engine_relation, field, relation,
+    CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN,
+    Decode, Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD,
+    LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION,
+    RETIRE_BUNDLE, RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, ctor_fields, engine_relation,
+    field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -556,7 +559,7 @@ impl<'s> Tables<'s> {
         statement: String,
     ) -> Result<(), Error> {
         let principal = service(self.schema, role);
-        let event = (GRANT_STATEMENT, Val::text(&statement));
+        let event = vec![(GRANT_STATEMENT, Val::text(&statement))];
         self.audit_row(
             e,
             changes,
@@ -609,7 +612,7 @@ impl<'s> Tables<'s> {
         caller: &Val,
         origin: &CallOrigin,
     ) -> Result<(), Error> {
-        let event = (DENIED_ORIGIN, e.sums.origin(origin));
+        let event = vec![(DENIED_ORIGIN, e.sums.origin(origin))];
         self.audit_row(
             e,
             changes,
@@ -627,12 +630,36 @@ impl<'s> Tables<'s> {
         (role, caller): (&str, &Val),
         bundle: &str,
     ) -> Result<(), Error> {
-        let event = (RETIRE_BUNDLE, Val::text(bundle));
+        let event = vec![(RETIRE_BUNDLE, Val::text(bundle))];
         self.audit_row(
             e,
             changes,
             (k::AUDIT_RETIRE, RETIRE_HEAD),
             (role, caller),
+            event,
+        )
+    }
+
+    /// Record that `role`, running as its own service, registered `bundle`, which pins `version`.
+    pub(super) fn audit_register<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        changes: &mut Changes,
+        role: &str,
+        (bundle, version): (&str, u64),
+    ) -> Result<(), Error> {
+        let version = i64::try_from(version)
+            .map_err(|_| Error::invalid(format!("bundle {bundle} pins no version an I64 holds")))?;
+        let principal = service(self.schema, role);
+        let event = vec![
+            (REGISTER_BUNDLE, Val::text(bundle)),
+            (REGISTER_VERSION, Val::Int(version)),
+        ];
+        self.audit_row(
+            e,
+            changes,
+            (k::AUDIT_REGISTER, REGISTER_HEAD),
+            (role, &principal),
             event,
         )
     }
@@ -665,11 +692,11 @@ impl<'s> Tables<'s> {
         changes: &mut Changes,
         ctor: (CatCtorId, Head),
         who: (&str, &Val),
-        event: (Field, Val),
+        event: Vec<(Field, Val)>,
     ) -> Result<(), Error> {
         let principal = self.printed(who.1, self.schema.principal)?;
         let seq = e.audit_seq()?;
-        let row = self.event_row(e, seq, ctor, (who.0, &principal), vec![event])?;
+        let row = self.event_row(e, seq, ctor, (who.0, &principal), event)?;
         changes.insert(self.audit, row);
         Ok(())
     }
@@ -858,174 +885,6 @@ impl Decode for PeerRow {
             role: r.text(PEER_ROLE)?.to_owned(),
         })
     })];
-}
-
-/// A row of `catalog::audit`, its codec encoding the rows the engine writes.
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct AuditRow {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only the codec's read-back test reads it; remove it once the engine reads an audit row"
-        )
-    )]
-    seq: i64,
-}
-
-const LOGIN: Fields = ctor_fields(
-    k::AUDIT_LOGIN,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "source",
-        "listener",
-        "outcome",
-    ],
-);
-const GRANT: Fields = ctor_fields(
-    k::AUDIT_GRANT,
-    &["seq", "at", "role", "principal", "statement"],
-);
-const REGISTER: Fields = ctor_fields(
-    k::AUDIT_REGISTER,
-    &["seq", "at", "role", "principal", "bundle", "version"],
-);
-const RETIRE: Fields = ctor_fields(
-    k::AUDIT_RETIRE,
-    &["seq", "at", "role", "principal", "bundle"],
-);
-const SCHEMA_OP: Fields = ctor_fields(
-    k::AUDIT_SCHEMA_OP,
-    &["seq", "at", "role", "principal", "version"],
-);
-const CALL: Fields = ctor_fields(
-    k::AUDIT_CALL,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "origin",
-        "args",
-        "outcome",
-    ],
-);
-const DENIED: Fields = ctor_fields(
-    k::AUDIT_DENIED,
-    &["seq", "at", "role", "principal", "origin"],
-);
-const COMMIT: Fields = ctor_fields(
-    k::AUDIT_COMMIT,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "position",
-        "origin",
-        "changes",
-    ],
-);
-const TRUNCATE: Fields = ctor_fields(
-    k::AUDIT_TRUNCATE,
-    &["seq", "at", "role", "principal", "through", "digest"],
-);
-
-/// The `seq`, `at`, `role` and `principal` fields of one audit constructor's list of fields.
-#[derive(Clone, Copy)]
-struct Head {
-    seq: Field,
-    at: Field,
-    role: Field,
-    principal: Field,
-}
-
-/// Returns the header fields of `fields`. Fails to compile in a constant when it lists one not.
-const fn head(fields: Fields) -> Head {
-    Head {
-        seq: field(fields, "seq"),
-        at: field(fields, "at"),
-        role: field(fields, "role"),
-        principal: field(fields, "principal"),
-    }
-}
-
-const LOGIN_HEAD: Head = head(LOGIN);
-const GRANT_HEAD: Head = head(GRANT);
-const REGISTER_HEAD: Head = head(REGISTER);
-const RETIRE_HEAD: Head = head(RETIRE);
-const SCHEMA_OP_HEAD: Head = head(SCHEMA_OP);
-const CALL_HEAD: Head = head(CALL);
-const DENIED_HEAD: Head = head(DENIED);
-const COMMIT_HEAD: Head = head(COMMIT);
-const TRUNCATE_HEAD: Head = head(TRUNCATE);
-
-const LOGIN_SOURCE: Field = field(LOGIN, "source");
-const LOGIN_LISTENER: Field = field(LOGIN, "listener");
-const LOGIN_OUTCOME: Field = field(LOGIN, "outcome");
-const GRANT_STATEMENT: Field = field(GRANT, "statement");
-const RETIRE_BUNDLE: Field = field(RETIRE, "bundle");
-const CALL_ORIGIN: Field = field(CALL, "origin");
-const CALL_ARGS: Field = field(CALL, "args");
-const CALL_OUTCOME: Field = field(CALL, "outcome");
-const DENIED_ORIGIN: Field = field(DENIED, "origin");
-
-impl Relation for relation::Audit {
-    type Row = AuditRow;
-}
-
-impl Decode for AuditRow {
-    type Relation = relation::Audit;
-    const CTORS: &'static [Ctor<AuditRow>] = &[
-        Ctor::new(LOGIN, |r| {
-            Ok(AuditRow {
-                seq: r.int(LOGIN_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(GRANT, |r| {
-            Ok(AuditRow {
-                seq: r.int(GRANT_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(REGISTER, |r| {
-            Ok(AuditRow {
-                seq: r.int(REGISTER_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(RETIRE, |r| {
-            Ok(AuditRow {
-                seq: r.int(RETIRE_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(SCHEMA_OP, |r| {
-            Ok(AuditRow {
-                seq: r.int(SCHEMA_OP_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(CALL, |r| {
-            Ok(AuditRow {
-                seq: r.int(CALL_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(DENIED, |r| {
-            Ok(AuditRow {
-                seq: r.int(DENIED_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(COMMIT, |r| {
-            Ok(AuditRow {
-                seq: r.int(COMMIT_HEAD.seq)?,
-            })
-        }),
-        Ctor::new(TRUNCATE, |r| {
-            Ok(AuditRow {
-                seq: r.int(TRUNCATE_HEAD.seq)?,
-            })
-        }),
-    ];
 }
 
 #[cfg(test)]
