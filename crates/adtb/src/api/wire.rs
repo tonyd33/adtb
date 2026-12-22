@@ -59,13 +59,14 @@ pub(in crate::api) fn argument(
     }
 }
 
-/// The wire forms a test compares the results of in-process calls in.
+/// The wire forms a test compares the results of in-process calls in, and the calls it sends.
 #[cfg(any(test, feature = "testing"))]
 mod tested {
     use adtb_lang::schema::Schema;
     use adtb_lang::types::Ty;
     use adtb_wire::wire::{self, Type, Writer};
 
+    use super::super::Database;
     use super::super::RejectReason;
     use super::super::error::Error;
     use super::super::error_value::unwired;
@@ -79,10 +80,7 @@ mod tested {
         /// Returns `args`, the arguments of the callable of `ordinal` in parameter order, as a Call's
         /// `args`: each in the wire encoding of its parameter's type at the version the registration
         /// is checked at, concatenated.
-        ///
-        /// Fail with `UnknownQuery` for an ordinal past the callables, and with `Malformed` naming
-        /// the first argument that is no value of its type or the count when it differs.
-        pub fn wire_arguments(&self, ordinal: u32, args: &[Val]) -> Result<Vec<u8>, Error> {
+        fn wire_arguments(&self, ordinal: u32, args: &[Val]) -> Result<Vec<u8>, Error> {
             let callee = (self.callee(ordinal))
                 .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
             if callee.types.len() != args.len() {
@@ -150,6 +148,30 @@ mod tested {
                     Ok(out.into_bytes())
                 })
                 .collect()
+        }
+    }
+
+    impl<R: Runtime> Database<R> {
+        /// Returns a call of `ordinal` of the registration `name` this open serves with `args` as a
+        /// client sends it, binding nothing and renewing no lease: the Call's `args` and the wire
+        /// type of each element of its result.
+        ///
+        /// Fail with `UnknownBundle` for a name no registration of this open has, with
+        /// `UnknownQuery` for an ordinal past the callables, and with `Malformed` naming the first
+        /// argument that is no value of its type or the count when it differs.
+        pub fn wire_call(
+            &self,
+            name: &str,
+            ordinal: u32,
+            args: &[Val],
+        ) -> Result<(Vec<u8>, Option<Type>), Error> {
+            let reg = Registered::served(&self.engine, name).ok_or_else(|| {
+                Error::rejected(RejectReason::UnknownBundle {
+                    bundle: name.to_owned(),
+                })
+            })?;
+            let encoded = reg.wire_arguments(ordinal, args)?;
+            Ok((encoded, reg.wire_result(ordinal)))
         }
     }
 }

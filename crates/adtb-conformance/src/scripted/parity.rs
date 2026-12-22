@@ -358,8 +358,7 @@ fn wire_call(
     log: &[String],
 ) -> Outcome {
     let w = &mut *ops.wire;
-    let reg = ops.db.registered(name).ok();
-    let ty = reg.as_ref().and_then(|r| r.wire_result(ordinal));
+    let call = ops.db.wire_call(name, ordinal, args);
     let role = step.role.as_deref().unwrap_or(OWNER);
     let (conn, txn) = match step.txn.as_deref() {
         Some(t) => match w.txns.get(t) {
@@ -395,19 +394,19 @@ fn wire_call(
     if step.cancelled {
         ops.run.messages.insert(Message::Cancel);
     }
-    let out = match reg.as_ref().map(|r| r.wire_arguments(ordinal, args)) {
-        Some(Err(e))
+    let out = match call {
+        Err(e)
             if !matches!(
                 e,
                 Error::Rejected {
-                    reason: RejectReason::UnknownQuery
+                    reason: RejectReason::UnknownQuery | RejectReason::UnknownBundle { .. }
                 }
             ) =>
         {
             failed(&e)
         }
-        encoded => {
-            let encoded = encoded.and_then(Result::ok).unwrap_or_default();
+        call => {
+            let (encoded, ty) = call.unwrap_or_default();
             let sent = if step.cancelled {
                 c.send_call_cancelled(u64::from(ordinal), encoded, opts)
             } else {
