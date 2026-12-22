@@ -3,20 +3,23 @@
 # parity finds are exactly those listed for it, over every section.
 
 [defects]
-# the wire run sends a transaction's call on the transaction's connection, bound to the bundle its first
-# call named, so a call naming another bundle runs the first bundle's callable at its version and is not refused
-# MixedVersions as in process
+
+[ruling: an interactive transaction lives on one connection, bound to one bundle (wire.md 6.2), and the wire run sends each of its calls on the connection that began it, as a client must]
+# a call naming another bundle runs the bound bundle's callable of its ordinal there, where in process it is refused
+# MixedVersions
 scripts/bundles/a-transaction-runs-every-statement-at-one-version.test: differs at line 29: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 42: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
-# a call of a retired or superseded bundle is audited as a Call in process, and over the wire its Hello is refused before any call
-scripts/registration/binding/retired-and-superseded-refuse.test: differs at line 30: CallText: result 1: rows [(42(Text("web-1.0"), Int(1)), 47(50(88(Text("web-1.0"))))), (42(Text("web-2.0"), Int(1)), 47(50(91(Text("web-2.0")))))] in process, [] over the wire
-# a query over the wire reads sys::sessions and sys::calls from its own connection's session, whose row and running call show, where a query in process runs in the program's session, in a transaction, and shows no call of its own
+
+[ruling: a reader of sys::sessions and sys::calls sees every session, its own included, and its own running call; a query over the wire runs in its connection's session, one in process in the program's (catalog.md 6.1)]
 scripts/execution/activity/a-bundle-call-names-its-query-and-its-session-its-bundle.test: differs at line 35: CallText: result 1: rows [(Text("owner"), 4(), Text("in a transaction"))] in process, [(Text("owner"), 4(), Text("idle"))] over the wire
 scripts/execution/activity/activity-reads-need-monitor-and-conflict-keys-a-read-of-rows.test: differs at line 21: CallText: result 1: rows [Int(1), Int(2), Int(8)] in process, [Int(1), Int(2), Int(3), Int(4)] over the wire
 scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: differs at line 17: CallText: result 1: rows [(Int(1), Text("owner"), 4(), 260()), (Int(3), Text("owner"), 4(), 261())] in process, [(Int(1), Text("owner"), 4(), 260()), (Int(3), Text("owner"), 4(), 262(Int(313434472515025913))), (Int(4), Text("owner"), 4(), 261())] over the wire
 scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: differs at line 23: CallText: result 1: rows [(Int(1), Int(3), 4(), 276(269(Text("capacity for its next batch"))), 167(), 4())] in process, [(Int(3), Int(4), 4(), 276(269(Text("capacity for its next batch"))), 167(), 4()), (Int(5), Int(3), 4(), 275(), 165(), 4())] over the wire
 scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: differs at line 32: CallText: result 1: rows [Int(1), Int(2)] in process, [Int(1), Int(2), Int(3)] over the wire
 scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: differs at line 38: CallText: result 1: rows [] in process, [Int(7)] over the wire
+
+[ruling: over the wire a bind refusal comes before any call and is audited as the connection's authentication outcome (wire.md 3.4); in process the refused call is audited as a Call (security.md 8.1)]
+scripts/registration/binding/retired-and-superseded-refuse.test: differs at line 30: CallText: result 1: rows [(42(Text("web-1.0"), Int(1)), 47(50(88(Text("web-1.0"))))), (42(Text("web-2.0"), Int(1)), 47(50(91(Text("web-2.0")))))] in process, [] over the wire
 
 [ruling: the server writes a Login audit row for each connection and a Call row for each call it starts, where a call in process writes none (security.md 8.1) unless it goes through a role binding (`as ROLE`), and a call refused Overloaded or stopped by a close writes none either way; the positions of later commits, the transaction ids drawn after them and the dumps and archives holding the audit relation shift with them]
 # a read-only transaction's commit reports its snapshot, which the audit commits move past the run's own commits

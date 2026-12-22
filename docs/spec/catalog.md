@@ -1512,6 +1512,11 @@ type Call = { id: Key calls, session: Key sessions, query: Option Key catalog::r
 relation calls : Call volatile key id
 ```
 
+A reader of `sessions` and `calls` sees every session, its own included,
+and its own running call. A query over the wire runs in the session of
+its connection ([wire.md](wire.md#34-binding-and-ready)); a query in
+process runs in the program's session.
+
 `WaitReason` is a closed sum. Its constructors:
 
 | Constructor | The call waits for |
