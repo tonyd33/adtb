@@ -20,8 +20,8 @@
 "crates/adtb-testkit/tests/differential.rs" = 10369
 
 [prod]
-"crates/adtb-client" = 3037
-"crates/adtb" = 301913
+"crates/adtb-client" = 3263
+"crates/adtb" = 302271
 "crates/adtb-codegen" = 4766
 "crates/adtb-exec" = 113257
 "crates/adtb-file" = 6562
@@ -37,10 +37,10 @@
 
 [test]
 "crates/adtb-client" = 7
-"crates/adtb" = 177623
+"crates/adtb" = 177707
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4572
-"crates/adtb-conformance" = 67130
+"crates/adtb-conformance" = 67315
 "crates/adtb-exec" = 22787
 "crates/adtb-file" = 1168
 "crates/adtb-heap" = 64709
@@ -51,7 +51,7 @@
 "crates/adtb-server" = 7
 "crates/adtb-wire" = 7130
 "crates/adtb-shell" = 8159
-"crates/adtb-sim" = 355357
+"crates/adtb-sim" = 356081
 "crates/adtb-simkit" = 5372
 "crates/adtb-store" = 100267
 "crates/adtb-sys" = 15426
