@@ -68,6 +68,11 @@ pub(super) struct Stream<R: Runtime> {
     pub(super) msgs: VecDeque<Msg>,
     /// The elements of every Rows message framed whole.
     rows: u64,
+    /// The elements of every batch the task produced.
+    produced_rows: u64,
+    /// The ResultType bodies the task's results call for, and those framed whole.
+    described: u64,
+    described_sent: u64,
     /// Every batch has been observed.
     produced: bool,
     /// The offset, from the connection's first byte, past its last data frame.
@@ -76,8 +81,6 @@ pub(super) struct Stream<R: Runtime> {
     supplied: bool,
     done: Option<Completion>,
     stop: Option<Stop>,
-    /// Result data was dropped unsent.
-    dropped: bool,
     blocked_since: Option<Instant>,
     /// How long it may stay blocked on credit.
     limit: Duration,
@@ -100,13 +103,15 @@ impl<R: Runtime> Stream<R> {
             pending: VecDeque::new(),
             msgs: VecDeque::new(),
             rows: 0,
+            produced_rows: 0,
+            described: 0,
+            described_sent: 0,
             produced: false,
             data_end: 0,
             drained: false,
             supplied: false,
             done: None,
             stop: None,
-            dropped: false,
             blocked_since: None,
             limit,
         }
@@ -130,7 +135,6 @@ impl<R: Runtime> Stream<R> {
     }
 
     fn drop_unsent(&mut self) {
-        self.dropped |= !self.pending.is_empty() || self.msgs.iter().any(|m| m.at == 0);
         self.pending.clear();
         self.msgs.retain(|m| m.at > 0);
     }
@@ -151,6 +155,7 @@ impl<R: Runtime> Stream<R> {
             }
             match self.task.observe(waker) {
                 Observation::Layout(l) => {
+                    self.described += u64::from(self.text);
                     if self.text && self.stop.is_none() {
                         let described = l.result_type().unwrap_or_default().to_vec();
                         self.pending.push_back(Unit::ResultType(described));
@@ -159,6 +164,7 @@ impl<R: Runtime> Stream<R> {
                 }
                 Observation::Batch(b) => {
                     self.supplied = false;
+                    self.produced_rows += b.len() as u64;
                     if self.stop.is_none() {
                         let layout = (self.layout.as_ref())
                             .expect("a task observes a result's layout before its first batch");
@@ -241,6 +247,7 @@ impl<R: Runtime> Stream<R> {
     pub(super) fn framed(&mut self, end: u64, msg: &Msg) {
         self.data_end = end;
         self.rows += msg.rows;
+        self.described_sent += u64::from(msg.kind == Kind::ResultType);
     }
 
     /// Returns when it has been blocked on credit for its limit, starting its clock at `now` when
@@ -268,7 +275,7 @@ impl<R: Runtime> Stream<R> {
         if !self.msgs.is_empty() {
             return None;
         }
-        let incomplete = self.dropped;
+        let incomplete = self.rows < self.produced_rows || self.described_sent < self.described;
         let end = |commit: Option<adtb::Position>,
                    snapshot: Option<adtb::Position>,
                    attempts: u32,
