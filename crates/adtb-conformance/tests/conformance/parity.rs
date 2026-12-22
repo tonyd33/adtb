@@ -14,11 +14,11 @@ fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The cases that send each message of the parity table between them. Only the first sends
-/// Cancel, and it is listed as differing.
-const FLOOR: [&str; 3] = [
-    "bundles/only-an-admitted-call-fixes-a-transactions-version.test",
-    "api/temp-relations-across-transaction-calls.test",
+/// The cases that send each message of the parity table between them, none listed as differing.
+const FLOOR: [&str; 4] = [
+    "bundles/interactive-refusals-leave-renewal-and-transaction.test",
+    "registration/binding/call-renews-when-served.test",
+    "api/cancelled-call-leaves-transaction-open.test",
     "api/key-violation-names-key.test",
 ];
 

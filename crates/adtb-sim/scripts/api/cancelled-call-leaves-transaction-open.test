@@ -1,0 +1,27 @@
+# A call of an interactive transaction cancelled before it runs is refused Cancelled and ends only
+# itself: the transaction stays open without its effects, and its later calls and its commit run.
+use paid-shop
+
+begin t
+
+in t run
+  insert notes { body: "kept" }
+
+in t cancelled error Cancelled
+  insert notes { body: "undone" }
+
+in t query
+  from n in notes select n.body
+----
+"kept"
+
+in t run
+  insert notes { body: "later" }
+
+commit t
+
+query rowsort
+  from n in notes select n.body
+----
+"kept"
+"later"

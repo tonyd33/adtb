@@ -3,7 +3,9 @@
 # parity finds are exactly those listed for it, over every section.
 
 [defects]
-# a registered call at another version than its transaction's earlier calls runs over the wire, refused MixedVersions in process
+# the wire run sends a transaction's call on the transaction's connection, bound to the bundle its first
+# call named, so a call naming another bundle runs the first bundle's callable at its version and is not refused
+# MixedVersions as in process
 scripts/bundles/a-transaction-runs-every-statement-at-one-version.test: differs at line 29: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 42: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 # a call of a retired or superseded bundle is audited as a Call in process, and over the wire its Hello is refused before any call
