@@ -773,3 +773,59 @@ fn every_failed_scram_attempt_is_challenged_and_refused_alike_after_its_proof() 
     });
     assert_eq!(Outcome::Finished, outcome);
 }
+
+/// The BLAKE3-256 hash of no bytes: the `args` of ad hoc text with no parameter it hashes.
+const NO_ARGS: &str = "0xaf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+
+#[test]
+fn a_password_set_by_text_over_a_session_proves_the_role_and_stays_out_of_its_call_row() {
+    let outcome = Sim::new(11, adtb_sim::Config::default()).run(|rt| {
+        let served = Served::start(&rt);
+        let db = served.db.get();
+        (db.role_authority())
+            .grant_capability("web", adtb::Capability::Schema, false)
+            .expect("the capability");
+        let web = |password: &str| client::Options {
+            mechanism: SCRAM.to_owned(),
+            password: Some(client::Password(password.to_owned())),
+            wait: WAIT,
+            ..client::Options::peer("web", None)
+        };
+        let mut c = client::Client::connect(&rt, &served.unix, &web(PASSWORD))
+            .expect("web proves its password");
+        let p = Param {
+            name: "p".into(),
+            ty: Type::Text,
+            value: Value::Text("quill".into()),
+        };
+        let set = c.call_text("alter role web password p", vec![p], CallOptions::default());
+        assert_eq!(0, set.expect("the password is set").results.len());
+        c.goodbye().expect("the connection ends");
+        let failed = Refused {
+            reason: Refusal::AuthFailed,
+            message: String::new(),
+        };
+        let old = client::Client::connect(&rt, &served.unix, &web(PASSWORD)).map(drop);
+        assert_eq!(
+            Err(client::Error::Handshake(failed)),
+            old,
+            "the old password"
+        );
+        let new = client::Client::connect(&rt, &served.unix, &web("quill"));
+        new.expect("the new password proves web")
+            .goodbye()
+            .expect("the connection ends");
+        let grants = "from a in catalog::audit.Grant where a.role == \"web\" select a.statement";
+        let grants = adtb_simkit::api::query(db, grants);
+        assert_eq!(vec!["\"alter role web password\"".to_owned()], grants);
+        let calls = "from a in catalog::audit.Call where a.role == \"web\" select a.args";
+        let calls = adtb_simkit::api::query(db, calls);
+        assert_eq!(
+            vec![NO_ARGS.to_owned()],
+            calls,
+            "the password is not hashed"
+        );
+        served.stop(&rt);
+    });
+    assert_eq!(Outcome::Finished, outcome);
+}

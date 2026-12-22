@@ -8,7 +8,7 @@ use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::{Bounds, Holding, Items, Leave, Local, Replan, Text, Txn, either};
 
-use super::super::{Entered, Error, TxnId};
+use super::super::{Entered, Error, Position, TxnId};
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -99,6 +99,26 @@ pub(super) fn run_under<R: Runtime, T>(
     run_committing(e, grant, body, begin, &mut |e, (tx, ()), _| {
         e.db.commit(tx).map(drop)
     })
+}
+
+/// Run `body` as [`run`] does in a write transaction. Returns its value, the commit's position
+/// and the attempts made.
+pub(super) fn run_committed<R: Runtime, T>(
+    e: &Entered<'_, R>,
+    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
+) -> Result<(T, Position, u32), Error> {
+    let mut attempts = 0;
+    let begin = &mut |e: &Entered<'_, R>, id| {
+        attempts += 1;
+        Ok((e.begin(id)?, ()))
+    };
+    let mut at = None;
+    let value = run_committing(e, None, body, begin, &mut |e, (tx, ()), _| {
+        at = Some(e.db.commit(tx)?);
+        Ok(())
+    })?;
+    let at = at.expect("a run that returns has committed");
+    Ok((value, Position::from(at), attempts))
 }
 
 /// Run `body` as [`run`] does in a write transaction begun in the order of replans, committing

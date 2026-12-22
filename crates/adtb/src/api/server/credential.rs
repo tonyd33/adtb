@@ -7,7 +7,8 @@ use blake3::Hasher;
 use crate::api::entered::Enters;
 use crate::runtime::Runtime;
 
-use super::super::{Error, OWNER_ROLE};
+use super::super::Error;
+use super::manage::Manage;
 use super::store;
 use super::tables::{Login, Tables};
 use super::{RoleAuthority, role_name};
@@ -26,25 +27,11 @@ impl<R: Runtime> RoleAuthority<R> {
     /// Store the verifier of `password` under a fresh salt as role `role`'s credential,
     /// replacing the one it had. Refuse a role that does not exist with `Invalid` naming it.
     pub fn set_password(&self, role: &str, password: &str) -> Result<(), Error> {
-        let role = role_name(role)?;
-        self.access(true, |e, tx, id, changes| {
-            let t = Tables::new(e.schema(), id, None);
-            let named = t.named_role(e, tx, &role)?;
-            for row in t.credentials_of(e, tx, named.id)? {
-                changes.delete(t.credentials, row);
-            }
-            let mut salt = [0; SALT];
-            e.rt.fill(&mut salt);
-            let verifier = Verifier::new(password, &salt, ITERATIONS);
-            let next = t.next_credential_id(e, tx)?;
-            t.add_credential(changes, next, named.id, &verifier)?;
-            t.audit(
-                e,
-                changes,
-                OWNER_ROLE,
-                format!("alter role {role} password"),
-            )
+        self.manage_as_owner(&Manage::Password {
+            role: role_name(role)?,
+            password: password.to_owned(),
         })
+        .map(drop)
     }
 
     /// Returns what a SCRAM exchange as role `role` is checked against. Read the decoy key for

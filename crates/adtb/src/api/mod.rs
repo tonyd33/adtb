@@ -611,7 +611,7 @@ impl<R: Runtime> Database<R> {
     ///
     /// Text that is one statement of roles or peer mappings, `create role`, `drop role`, `alter
     /// role R password p`, `map peer` or `unmap peer`, runs as the embedded owner, as
-    /// [`RoleAuthority`] does, and returns no rows.
+    /// [`RoleAuthority`] does, and returns no rows and its commit position.
     ///
     /// Text that is `apply migrations` alone runs in no transaction: once no call runs and no
     /// transaction is open, calls that start meanwhile waiting, it opens the file again with the
@@ -626,12 +626,12 @@ impl<R: Runtime> Database<R> {
         let parsed = Prepared::parsed(text);
         if let Ok(parsed) = &parsed
             && let [item] = parsed.items()
-            && self.role_authority().manage(item, params)?
+            && let Some((at, attempts)) = self.role_authority().manage(item, params)?
         {
             return Ok(TextResults {
                 items: Vec::new(),
-                attempts: 1,
-                commit: None,
+                attempts,
+                commit: Some(at),
                 snapshot: None,
             });
         }

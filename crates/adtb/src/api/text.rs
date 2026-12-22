@@ -202,6 +202,11 @@ impl Parsed<'_> {
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
     }
+
+    /// Remove and return the items, leaving text that runs nothing.
+    pub(super) fn take_items(&mut self) -> Vec<AdhocItem> {
+        std::mem::take(&mut self.items)
+    }
 }
 
 /// The role a text was admitted for and the audit identity of the text.

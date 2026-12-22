@@ -856,7 +856,8 @@ the bundle's pinned version ([wire.md](wire.md#4-value-encoding)). For
 ad hoc text, `args` hashes one line `name=value` per parameter, the
 value in its canonical text ([interop.md](interop.md#1-textual-value-syntax)),
 the lines sorted by name and each ending in a line feed; the parameter
-given as the passphrase of `dump` or `restore` (§9.5) is left out. A
+given as the passphrase of `dump` or `restore` (§9.5), or as the
+password of `alter role`, is left out. A
 text that does not parse, whose passphrase operand is not a bare name,
 or with a value that does not print or a type outside the schema,
 hashes the parameter names alone instead: each name followed by a zero

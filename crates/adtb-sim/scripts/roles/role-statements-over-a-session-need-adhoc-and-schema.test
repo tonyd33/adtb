@@ -1,0 +1,68 @@
+seed 1
+use empty
+
+role w
+
+as w error Denied { detail: "role `w` lacks `adhoc`" }
+  create role web
+
+grant
+  grant adhoc to w
+
+as w error Denied { detail: "role `w` lacks `schema`" }
+  map peer "x" on local to w
+
+as w error Denied { detail: "role `w` lacks `schema`" }
+  create role web
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "w")
+----
+3
+
+grant
+  grant schema to w
+
+as w run
+  create role web
+
+as w run
+  map peer "dep*" on local to web
+
+as w failed Invalid { detail: "role `nobody` does not exist" }
+  map peer "x" on local to nobody
+
+as w failed Invalid { detail: "listener `local` has no rule 9" }
+  unmap peer 9 on local
+
+as w error Invalid { detail: "the password is a parameter of type Text, never written in the text" }
+  alter role web password "x"
+
+as w error Invalid { detail: "only queries, writes, transact blocks, temp relations and commands, or one statement of roles or peer mappings alone, run as ad hoc text in process" }
+  create role a
+  create role b
+
+as w run
+  drop role web
+
+query rowsort
+  from a in catalog::audit.Grant where a.role == "w" select a.statement
+----
+"create role web"
+"drop role web"
+"map peer \"dep*\" on local to web"
+
+query rowsort
+  from r in catalog::roles select r.name
+----
+"owner"
+"w"
+
+query rowsort
+  from m in catalog::peer_mappings select m.pattern
+----
+
+query
+  count(a for a in catalog::audit.Call where a.role == "w")
+----
+7

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use adtb_lang::ast::{AdhocItem, ExprKind, PeerStmt, RoleStmt};
+use adtb_lang::ast::AdhocItem;
 use adtb_lang::types::Ty;
 use adtb_wire::cert::Presented;
 
@@ -13,8 +13,9 @@ use crate::exec::{Scheduler, Val};
 use crate::runtime::Runtime;
 
 use super::super::bundle::EDITION;
-use super::super::{Database, Error, OWNER_ROLE};
-use super::tables::{PeerRow, Tables};
+use super::super::{Database, Error, Position};
+use super::manage::Manage;
+use super::tables::Tables;
 use super::{RoleAuthority, role_name};
 
 /// The file's limits on interactive transactions, as a connection's Ready states them.
@@ -37,89 +38,37 @@ impl<R: Runtime> RoleAuthority<R> {
     /// Append the rule of `listener` mapping the peers `pattern` matches to `role`, with the
     /// listener's next ordinal. Refuse a role that does not exist with `Invalid` naming it.
     pub fn map_peer(&self, pattern: &str, listener: &str, role: &str) -> Result<(), Error> {
-        let role = role_name(role)?;
-        self.access(true, |e, tx, id, changes| {
-            let t = Tables::new(e.schema(), id, None);
-            t.named_role(e, tx, &role)?;
-            let last = t
-                .peer_rules(e, tx, listener)?
-                .last()
-                .map_or(0, |p| p.ordinal);
-            let rule = PeerRow {
-                listener: listener.to_owned(),
-                ordinal: last + 1,
-                pattern: pattern.to_owned(),
-                role: role.clone(),
-            };
-            t.add_peer(changes, &rule)?;
-            let quoted = pattern.replace('\\', "\\\\").replace('"', "\\\"");
-            let statement = format!("map peer \"{quoted}\" on {listener} to {role}");
-            t.audit(e, changes, OWNER_ROLE, statement)
+        self.manage_as_owner(&Manage::MapPeer {
+            pattern: pattern.to_owned(),
+            listener: listener.to_owned(),
+            role: role_name(role)?,
         })
+        .map(drop)
     }
 
     /// Remove rule `ordinal` of `listener`. Refuse an ordinal the listener has no rule of with
     /// `Invalid` naming both.
     pub fn unmap_peer(&self, ordinal: u64, listener: &str) -> Result<(), Error> {
-        self.access(true, |e, tx, id, changes| {
-            let t = Tables::new(e.schema(), id, None);
-            if !t.remove_peer_rule(e, tx, changes, listener, ordinal)? {
-                return Err(Error::invalid(format!(
-                    "listener `{listener}` has no rule {ordinal}"
-                )));
-            }
-            let statement = format!("unmap peer {ordinal} on {listener}");
-            t.audit(e, changes, OWNER_ROLE, statement)
+        self.manage_as_owner(&Manage::UnmapPeer {
+            ordinal,
+            listener: listener.to_owned(),
         })
+        .map(drop)
     }
 
     /// Run `item` as the embedded owner when it is a statement of roles or peer mappings, a
-    /// password given as its parameter of `params`. Returns whether it was one.
+    /// password given as its parameter of `params`. Returns the commit's position and the
+    /// attempts made when it was one.
     ///
     /// Refuse a password written other than as a parameter of type `Text` with `Invalid`.
     pub(in crate::api) fn manage(
         &self,
         item: &AdhocItem,
         params: &[(&str, Ty, Val)],
-    ) -> Result<bool, Error> {
-        match item {
-            AdhocItem::Role(RoleStmt::Create(role), _) => self.create_role(&role.text)?,
-            AdhocItem::Role(RoleStmt::Drop(role), _) => self.drop_role(&role.text)?,
-            AdhocItem::Role(RoleStmt::AlterPassword(role, password), _) => {
-                let given = match &password.kind {
-                    ExprKind::Name(q) if q.module.is_none() => {
-                        params.iter().find(|(n, ..)| *n == q.name.text)
-                    }
-                    _ => None,
-                };
-                let Some((_, Ty::Base(adtb_lang::types::Base::Text), Val::Text(password))) = given
-                else {
-                    return Err(Error::invalid(
-                        "the password is a parameter of type Text, never written in the text",
-                    ));
-                };
-                self.set_password(&role.text, password)?;
-            }
-            AdhocItem::Peer(
-                PeerStmt::Map {
-                    pattern,
-                    listener,
-                    role,
-                },
-                _,
-            ) => self.map_peer(pattern, &listener.text, &role.text)?,
-            AdhocItem::Peer(PeerStmt::Unmap { ordinal, listener }, _) => {
-                self.unmap_peer(*ordinal, &listener.text)?;
-            }
-            AdhocItem::Expr(_)
-            | AdhocItem::Write(_)
-            | AdhocItem::Transact(_)
-            | AdhocItem::Command(..)
-            | AdhocItem::Grant(_)
-            | AdhocItem::Revoke(_)
-            | AdhocItem::Temp(_) => return Ok(false),
-        }
-        Ok(true)
+    ) -> Result<Option<(Position, u32)>, Error> {
+        Manage::of(item, params)?
+            .map(|m| self.manage_as_owner(&m))
+            .transpose()
     }
 
     /// Returns the role the first rule of `listener`, in ordinal order, whose pattern matches

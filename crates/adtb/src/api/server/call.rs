@@ -24,10 +24,12 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
-use super::super::{Closes, Entered, Error, Halted, Position, RejectReason, TxnId};
+use super::super::{Closes, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId};
 use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
+use super::manage::Manage;
 use super::result::{Completion, Layout};
+use super::store::Changes;
 use super::tables::{CallOrigin, CallRow};
 use super::task::{Out, Request, Shared, TaskOptions, stopped};
 use super::transaction::Claim;
@@ -38,6 +40,8 @@ use crate::api::txn::{RunsAt, expired};
 pub(super) enum Work {
     Registered(Box<Bound>),
     Text,
+    /// A statement of roles or peer mappings, whose text runs nothing else.
+    Manage(Box<Manage>),
 }
 
 /// What a role's call keeps for its audit row and its recheck.
@@ -290,7 +294,7 @@ impl<R: Runtime> Call<R> {
             Some(r) if !self.unrecorded.get() => r.error(),
             _ => match &self.work {
                 Work::Registered(bound) => bound.reported(err),
-                Work::Text => err,
+                Work::Text | Work::Manage(_) => err,
             },
         };
         let shown = match self
@@ -589,7 +593,7 @@ impl<R: Runtime> Call<R> {
                 let rows = b.elements(p.schema(), elem.clone(), Vec::new())?;
                 (b.schema().clone(), rows.ty().clone())
             }
-            Work::Text => (p.schema().clone(), elem.clone()),
+            Work::Text | Work::Manage(_) => (p.schema().clone(), elem.clone()),
         };
         let ordered = p.ordered(p.items()[0]);
         let layout = Arc::new(Layout::new(&schema, ty, ordered, self.opts.format)?);
@@ -609,7 +613,7 @@ impl<R: Runtime> Call<R> {
     fn whole(&self, e: &Entered<'_, R>, rows: Vec<DynRows>) -> Result<Results<R>, Error> {
         let (schema, rows) = match &self.work {
             Work::Registered(b) => (b.schema().clone(), vec![b.result(e, rows)?]),
-            Work::Text => (self.admitted.prepared().schema().clone(), rows),
+            Work::Text | Work::Manage(_) => (self.admitted.prepared().schema().clone(), rows),
         };
         let mut out = VecDeque::new();
         for r in rows {
@@ -658,7 +662,25 @@ impl<R: Runtime> Call<R> {
             let limit = bounds.limit;
             let local = &mut Local::default();
             match e.resumable(id, &tx, &self.admitted, local, (bounds, &mut || true)) {
-                Ok(rows) => return self.commit(e, w, id, tx, rows),
+                Ok(rows) => {
+                    let Work::Manage(m) = &self.work else {
+                        return self.commit(e, w, id, tx, rows);
+                    };
+                    let _writer = m.excludes_registrations().then(|| e.deployed.write(&e.rt));
+                    let by = self.role_call.as_ref().map_or(OWNER_ROLE, |c| &c.role);
+                    let mut changes = Changes::default();
+                    let applied = m.apply(e, (&tx, id), &mut changes, by).and_then(|()| {
+                        (changes.apply(e, &tx, self.grant.as_ref()))
+                            .map_err(|err| e.write_error(id, err))
+                    });
+                    match applied {
+                        Ok(()) => return self.commit(e, w, id, tx, rows),
+                        Err(err) => {
+                            let err = self.abandon(e, id, tx, || err)?;
+                            self.retry(&mut w, err, false)?;
+                        }
+                    }
+                }
                 Err(Halted::Blocked { on, rerun }) => {
                     w.rerun = Some(rerun);
                     let until = limit.map(|l| (l, rerun.limit_at(l)));
@@ -798,7 +820,7 @@ impl<R: Runtime> Call<R> {
         };
         open.runs_at(match &self.work {
             Work::Registered(b) => RunsAt::Pinned(b.version()),
-            Work::Text => RunsAt::Snapshot,
+            Work::Text | Work::Manage(_) => RunsAt::Snapshot,
         })?;
         i.watched = None;
         let bounds = self.bounds(e);
@@ -829,7 +851,7 @@ impl<R: Runtime> Call<R> {
         match ran {
             Ok(rows) => {
                 open.rest();
-                if let Work::Text = self.work {
+                if let Work::Text | Work::Manage(_) = self.work {
                     open.declared(self.admitted.prepared().compiled.clone());
                 }
                 let snapshot = Position::from(e.db.read_position(lent.txn()));
@@ -1123,7 +1145,7 @@ impl<R: Runtime> Call<R> {
                         Work::Registered(b) => b
                             .elements(&s.schema, s.elem.clone(), fresh)?
                             .collect::<Result<Vec<_>, _>>()?,
-                        Work::Text => fresh,
+                        Work::Text | Work::Manage(_) => fresh,
                     };
                     let mut added = 0;
                     for v in fresh {

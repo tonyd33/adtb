@@ -553,8 +553,9 @@ impl<R: Runtime> RoleSession<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-            let (admitted, call, _open) = self.admit_text(&e, (text, None), params, &opts)?;
-            submit(&e, (admitted, Work::Text), Some(call), opts, None)
+            let (admitted, work, call, _open) =
+                self.admit_text(&e, (text, None, true), params, &opts)?;
+            submit(&e, (admitted, work), Some(call), opts, None)
         };
         submitted().map_err(served)
     }

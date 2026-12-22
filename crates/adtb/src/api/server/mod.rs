@@ -10,6 +10,7 @@ mod gate;
 pub(in crate::api) use gate::Judged;
 mod grant;
 mod initialize;
+mod manage;
 mod peer;
 mod register;
 mod result;
@@ -42,9 +43,10 @@ use crate::runtime::Runtime;
 
 use super::{Database, Entered, Error, OWNER_ID, OWNER_ROLE, RejectReason, TxnId};
 use grant::Calls;
+use manage::Manage;
 use store::Changes;
 pub(super) use tables::CallOrigin;
-use tables::{Given, Grant, Role, Tables};
+use tables::{Given, Grant, Tables};
 
 #[cfg(any(test, feature = "testing"))]
 pub(super) use adhoc::granted_lacking;
@@ -91,65 +93,16 @@ impl<R: Runtime> RoleAuthority<R> {
 
     /// Create a role without credentials or grants.
     pub fn create_role(&self, name: &str) -> Result<(), Error> {
-        let name = role_name(name)?;
-        self.access(true, |e, tx, id, changes| {
-            let t = Tables::new(e.schema(), id, None);
-            let roles = t.roles(e, tx)?;
-            if roles.iter().any(|r| r.name == name) {
-                return Err(Error::invalid(format!("role `{name}` already exists")));
-            }
-            let id = t.next_role_id(e, tx)?;
-            let role = Role {
-                id: tables::RoleId(id),
-                name: name.to_owned(),
-                created: e.clock(),
-            };
-            changes.insert(t.roles, t.role_value(&role)?);
-            t.audit(e, changes, OWNER_ROLE, format!("create role {name}"))
-        })
+        self.manage_as_owner(&Manage::CreateRole(role_name(name)?))
+            .map(drop)
     }
 
     /// Drop a role and the grants it holds, its credentials and peer mappings. Refuse a role the
     /// schema log names, that owns a family or a bundle that is not retired, or that is the grantor
     /// of a deployment grant, naming those rows.
     pub fn drop_role(&self, name: &str) -> Result<(), Error> {
-        let name = role_name(name)?;
-        let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
-        let engine = engine.enter();
-        let _writer = engine.deployed.write(&engine.rt);
-        self.access(true, |e, tx, id, changes| {
-            let t = Tables::new(e.schema(), id, None);
-            let role = t.named_role(e, tx, &name)?;
-            if name == OWNER_ROLE || e.role_mentions.contains(&name) {
-                return Err(denied("the role is required by the schema log"));
-            }
-            if let Some(why) = e.ownership(role.id.0) {
-                return Err(denied(why));
-            }
-            let grants = t.grants(e, tx)?;
-            let given: Vec<String> = grants
-                .iter()
-                .filter(|g| g.kind == GrantKind::Deployment && g.grantor == name)
-                .map(|g| g.printed(e.schema()))
-                .collect();
-            if !given.is_empty() {
-                return Err(Error::invalid(format!(
-                    "role `{name}` is the grantor of these grants: {}",
-                    given.join(", ")
-                )));
-            }
-            changes.delete(t.roles, t.role_value(&role)?);
-            for grant in grants {
-                if grant.grantee == name {
-                    changes.delete(t.grants, grant.value);
-                }
-            }
-            for row in t.credentials_of(e, tx, role.id)? {
-                changes.delete(t.credentials, row);
-            }
-            t.remove_peer_mappings(e, tx, changes, &name)?;
-            t.audit(e, changes, OWNER_ROLE, format!("drop role {name}"))
-        })
+        self.manage_as_owner(&Manage::DropRole(role_name(name)?))
+            .map(drop)
     }
 
     /// Grant one capability as the schema owner, retaining an existing grant option.

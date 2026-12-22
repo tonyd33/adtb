@@ -21,6 +21,7 @@ use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
 use super::call::{RoleCall, Work};
 use super::grant::Calls;
+use super::manage::Manage;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CallRow, Tables, service};
 use super::task::{TaskOptions, args_hash};
@@ -44,15 +45,17 @@ struct Asking<'a, R: Runtime> {
 
 impl<R: Runtime> RoleSession<R> {
     /// Admit ad hoc `text` of the session, each free name typed and bound by `params`, to run as
-    /// a task under `opts`. Returns the admitted program, its call and the engine held open.
+    /// a task under `opts`, in a transaction of its own when `own` holds, where text that is one
+    /// statement of roles or peer mappings runs as that statement. Returns the admitted program,
+    /// its work, its call and the engine held open.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn admit_text<'e>(
         &self,
         e: &'e Handle<R>,
-        (text, temps): (&str, Option<&Compiled>),
+        (text, temps, own): (&str, Option<&Compiled>, bool),
         params: &[(&str, Ty, Val)],
         opts: &TaskOptions,
-    ) -> Result<(Admitted, RoleCall<R>, Entered<'e, R>), Error> {
+    ) -> Result<(Admitted, Work, RoleCall<R>, Entered<'e, R>), Error> {
         let authority = RoleAuthority {
             engine: self.engine.clone(),
         };
@@ -138,8 +141,16 @@ impl<R: Runtime> RoleSession<R> {
         });
         let checked = parsed
             .map_err(|err| TextError::Other(e.refusal().unwrap_or(err)))
-            .and_then(|parsed| {
-                let p = Prepared::naming(
+            .and_then(|mut parsed| {
+                let managed = match parsed.items() {
+                    [item] if own => Manage::of(item, params).map_err(TextError::Other)?,
+                    _ => None,
+                };
+                let items = match managed {
+                    Some(_) => parsed.take_items(),
+                    None => parsed.items().to_vec(),
+                };
+                let mut p = Prepared::naming(
                     &e.over(temps.unwrap_or(&e.compiled)),
                     scope.as_ref(),
                     &e.explained(),
@@ -147,10 +158,12 @@ impl<R: Runtime> RoleSession<R> {
                     params,
                     caller.clone(),
                 )?;
+                p.writes |= managed.is_some();
                 let p = e.admit_text(Ok(p)).map_err(TextError::Other)?;
-                Ok((p, parsed))
+                let work = managed.map_or(Work::Text, |m| Work::Manage(Box::new(m)));
+                Ok((p, work, items))
             });
-        let (p, parsed) = match checked {
+        let (p, work, items) = match checked {
             Ok(checked) => checked,
             Err(TextError::Checker(_)) if hides => return Err(refused()),
             Err(TextError::Checker(err)) => {
@@ -169,7 +182,7 @@ impl<R: Runtime> RoleSession<R> {
         let readmission = (self.name != OWNER_ROLE).then(|| Readmission::Text {
             session: self.clone(),
             text: hash,
-            items: parsed.items().to_vec(),
+            items,
             params: names,
             assertion,
         });
@@ -188,7 +201,7 @@ impl<R: Runtime> RoleSession<R> {
         );
         let admitted =
             e.admit_program(p, &queued, Authority::Role(Judged(issuer.map(Box::new))))?;
-        Ok((admitted, call, entered))
+        Ok((admitted, work, call, entered))
     }
 }
 
@@ -350,10 +363,11 @@ impl<R: Runtime> RoleAuthority<R> {
                 | AdhocItem::Write(_)
                 | AdhocItem::Transact(_)
                 | AdhocItem::Temp(_) => continue,
-                AdhocItem::Grant(_)
-                | AdhocItem::Revoke(_)
-                | AdhocItem::Role(..)
-                | AdhocItem::Peer(..) => {
+                AdhocItem::Role(..) | AdhocItem::Peer(..) => {
+                    self.demand(session, caller, &origin, Capability::Schema)?;
+                    continue;
+                }
+                AdhocItem::Grant(_) | AdhocItem::Revoke(_) => {
                     return refuse("management statements run only for the embedded owner's role");
                 }
             };
@@ -607,6 +621,7 @@ fn passphrases(items: &[AdhocItem]) -> Option<Vec<&str>> {
     let operands = items.iter().filter_map(|item| match item {
         AdhocItem::Command(ast::Command::Dump { encrypt, .. }, _) => encrypt.as_ref(),
         AdhocItem::Command(ast::Command::Restore { decrypt, .. }, _) => decrypt.as_deref(),
+        AdhocItem::Role(ast::RoleStmt::AlterPassword(_, password), _) => Some(password),
         _ => None,
     });
     let names = operands.map(|k| match &k.kind {

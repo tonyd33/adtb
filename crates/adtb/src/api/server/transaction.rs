@@ -24,7 +24,6 @@ use super::super::text::Prepared;
 use super::super::txn::{RunsAt, TxnOptions, Versions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
-use super::call::Work;
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, RoleId, service};
@@ -606,10 +605,10 @@ impl<R: Runtime> Through<'_, R> {
         let claim = self.claimed(&e, txn, Naming::Call)?;
         let opts = claim.open().options(opts)?;
         let temps = claim.open().temps();
-        let (admitted, call, _open) =
-            (self.session).admit_text(&e, (text, temps.as_ref()), params, &opts)?;
+        let (admitted, work, call, _open) =
+            (self.session).admit_text(&e, (text, temps.as_ref(), false), params, &opts)?;
         claim.open().admits(admitted.prepared())?;
-        submit(&e, (admitted, Work::Text), Some(call), opts, Some(claim))
+        submit(&e, (admitted, work), Some(call), opts, Some(claim))
     }
 }
 

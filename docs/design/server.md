@@ -377,8 +377,14 @@ proof, as a wrong password's. The open that creates a file draws the
 key and writes its row.
 
 `Database::query_text` runs text that is one statement of roles or
-peer mappings through `RoleAuthority` as the embedded owner;
-`RoleAuthority::manage` returns whether an item was one.
+peer mappings through `RoleAuthority` as the embedded owner and
+returns its commit position; `RoleAuthority::manage` returns that
+position when an item was one. `RoleSession::submit_text` runs such
+text, outside an interactive transaction, as a call of the session's
+role: it needs `adhoc` and `schema`, judged at submit and when the
+call leaves the queue, each refusal a `Denied` row; the statement's
+rows, its `Grant` row naming the role and the call's `Call` row commit
+together, and the call completes committed with no result.
 
 `RoleAuthority::principal` derives Service from the authenticated role
 when no assertion is supplied. An assertion requires the current
