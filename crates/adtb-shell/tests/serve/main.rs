@@ -299,6 +299,7 @@ fn a_tls_listener_serves_scram_with_channel_binding_and_refuses_peer_authenticat
 #[test]
 fn serve_refuses_a_tcp_listener_without_tls_and_no_listener() {
     let (dir, db) = seeded("serve-refused");
+    let sock = dir.socket("x.sock");
     let cases: [(&[&str], &str); 3] = [
         (
             &["--tcp", "127.0.0.1:0"],
@@ -309,7 +310,7 @@ fn serve_refuses_a_tcp_listener_without_tls_and_no_listener() {
             "serve needs a listener: --unix PATH or --tcp ADDRESS\n",
         ),
         (
-            &["--unix", "x.sock", "--tls-cert", "c.pem"],
+            &["--unix", arg(&sock), "--tls-cert", "c.pem"],
             "--tls-cert, --tls-key and --tls-client-ca serve only a --tcp listener\n",
         ),
     ];

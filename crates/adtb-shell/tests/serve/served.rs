@@ -36,6 +36,17 @@ pub(crate) fn create(db: &Path, schema: &str, text: &str) {
 /// A child process, killed and reaped when dropped unless reaped before.
 struct Owned(Child);
 
+/// Kills the child it holds when dropped while its thread panics, which ends the child's output.
+struct KilledOnPanic<'a>(&'a mut Child);
+
+impl Drop for KilledOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() && self.0.kill().is_err() {
+            // It exited already; its owner reaps it.
+        }
+    }
+}
+
 impl Owned {
     /// Returns its exit status, waiting at most about [`PATIENCE`]; panics past it.
     fn exited(&mut self) -> ExitStatus {
@@ -146,6 +157,7 @@ impl Served {
         let stdout = served.child.0.stdout.take().expect("a piped stdout");
         let (send, lines) = channel();
         let ended = std::thread::scope(|s| {
+            let _killed = KilledOnPanic(&mut served.child.0);
             s.spawn(move || {
                 for line in BufReader::new(stdout).lines().take(listeners) {
                     let Ok(line) = line else { return };
@@ -164,7 +176,6 @@ impl Served {
                     }
                     Err(RecvTimeoutError::Disconnected) => return true,
                     Err(RecvTimeoutError::Timeout) => {
-                        served.child.0.kill().expect("the child is killed");
                         panic!("adtb serve prints each address within {PATIENCE:?}");
                     }
                 }
