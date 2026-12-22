@@ -1451,6 +1451,12 @@ impl Bound {
         self.checked.version
     }
 
+    /// Returns whether the call is of a registered transaction, which completes as a commit
+    /// whether or not it writes.
+    pub(super) fn commits(&self) -> bool {
+        matches!(self.checked.entries[self.entry].kind, Callable::Txn)
+    }
+
     /// Returns `err`, the failure of the call, with a violation's report encoded at the version
     /// the registration is checked at.
     pub(super) fn reported(&self, err: Error) -> Error {

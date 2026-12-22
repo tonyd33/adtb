@@ -1160,10 +1160,15 @@ impl<R: Runtime> Call<R> {
             return Ok(Then::Step(Step::Wait));
         }
         if let Some((id, tx)) = tx {
-            let at = self.commit_ending(e, id, tx).map_err(either)?;
+            let at = Position::from(self.commit_ending(e, id, tx).map_err(either)?);
             self.audit(e, None)?;
-            self.settle(Completion::Read {
-                snapshot: Position::from(at),
+            self.settle(match &self.work {
+                Work::Registered(b) if b.commits() => Completion::Committed {
+                    position: at,
+                    attempts: 1,
+                    incomplete: false,
+                },
+                _ => Completion::Read { snapshot: at },
             });
         }
         Ok(Then::Step(Step::Done))

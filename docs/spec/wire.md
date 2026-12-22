@@ -718,7 +718,8 @@ by calling again. Only reads on a replica, and transactions begun with
 `deferrable`, wait for a safe snapshot
 ([transactions.md](transactions.md#64-read-only-transactions)). A call
 of a registered transaction runs its block as one transaction and
-commits before it replies.
+commits before it replies, and its End carries the commit position
+whether or not the block wrote.
 
 ### 6.2 Interactive transactions
 

@@ -6,9 +6,6 @@
 # a registered call at another version than its transaction's earlier calls runs over the wire, refused MixedVersions in process
 scripts/bundles/a-transaction-runs-every-statement-at-one-version.test: differs at line 29: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 42: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
-# a registered transaction that writes nothing completes as a commit in process and as a read over the wire, and the reads after it rank by one commit fewer
-scripts/bundles/count-over-bound-and-top-rows-runs.test: differs at line 36: Call: completes Some(Commit((0, 0))) in process, Some(Read((1, 0))) over the wire
-scripts/bundles/count-over-bound-and-top-rows-runs.test: differs at line 40: Call: completes Some(Read((2, 0))) in process, Some(Read((1, 0))) over the wire
 # harness: the Hello binding renews the lease over the wire, and the run in process calls without binding
 scripts/bundles/interactive-refusals-leave-renewal-and-transaction.test: differs at line 26: CallText: result 1: rows [instant#0] in process, [instant#1] over the wire
 scripts/bundles/refused-arguments-do-not-renew.test: differs at line 20: CallText: result 1: rows [instant#0] in process, [instant#1] over the wire
