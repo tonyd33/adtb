@@ -15,6 +15,8 @@ const TRUE: u64 = 2;
 /// The points a Cancel arrives at past its call: in the call's write, then after each step.
 const CANCEL_POINTS: u32 = 24;
 const CANCEL_STEP: Duration = Duration::from_micros(1);
+/// The seeds each running every point, which interleave the call's steps and its Cancel apart.
+const CANCEL_SEEDS: std::ops::Range<u64> = 37..41;
 
 /// Returns the id of the transaction a Begin with `b` on `stream` opens.
 #[track_caller]
@@ -452,64 +454,87 @@ fn cancel_leaves_begin_commit_and_rollback_their_replies_and_a_call_inside_its_r
 /// write; the transaction goes on either way.
 #[test]
 fn a_call_cancelled_at_any_point_keeps_its_write_only_when_it_ends() {
-    served(37, 0, |rt, addr| {
-        let (mut c, _) = ready(rt, addr, None);
-        let t = begin(&mut c, 1, &Begin::default());
-        let text_in = |text: &str| {
-            let call = CallText {
-                text: text.into(),
-                format: wire::Format::Rows,
-                credit: CREDIT,
-                params: Vec::new(),
-                options: inside(t),
-            };
-            call.write().expect("the CallText encodes")
+    let (counted, counts) = std::sync::mpsc::channel();
+    let seeds = adtb_testkit::profile::sweep(CANCEL_SEEDS);
+    for seed in seeds.clone() {
+        let counted = counted.clone();
+        served(seed, 0, move |rt, addr| {
+            let got = cancelled_at_each_point(rt, addr, seed);
+            counted.send(got).expect("the counts are received");
+            Vec::new()
+        });
+    }
+    drop(counted);
+    let (mut cancelled, mut ended) = ([0, 0], 0);
+    for ([first, later], end) in counts {
+        cancelled[0] += first;
+        cancelled[1] += later;
+        ended += end;
+    }
+    let runs = seeds.end - seeds.start;
+    assert!(
+        cancelled[0] == runs && cancelled[1] >= 2 && ended >= 2,
+        "cancelled in the call's write and in a later one {cancelled:?}, ended {ended}, over \
+         seeds {seeds:?}"
+    );
+}
+
+/// Run a call with Cancel arriving at each point inside a transaction of the server at `addr`,
+/// checking each outcome. Returns how many were cancelled with the call's write and after it, and
+/// how many ended.
+fn cancelled_at_each_point(rt: &SimRuntime, addr: &Addr, seed: u64) -> ([u64; 2], u64) {
+    let (mut c, _) = ready(rt, addr, None);
+    let t = begin(&mut c, 1, &Begin::default());
+    let text_in = |text: &str| {
+        let call = CallText {
+            text: text.into(),
+            format: wire::Format::Rows,
+            credit: CREDIT,
+            params: Vec::new(),
+            options: inside(t),
         };
-        let (mut cancelled, mut ended) = ([0, 0], 0);
-        for at in 0..CANCEL_POINTS {
-            let s = 3 + 4 * at;
-            let name = format!("at {at}");
-            let call = text_in(&format!(
-                "insert shop::customers {{ name: \"{name}\" }}\nfrom c in shop::customers select c.name"
-            ));
-            if at == 0 {
-                let mut both = framed(s, Kind::CallText, &call);
-                both.extend(framed(s, Kind::Cancel, &[]));
-                c.send(&both);
-            } else {
-                c.message(s, Kind::CallText, &call);
-                stop::nap(rt, CANCEL_STEP * (at - 1));
-                c.message(s, Kind::Cancel, &[]);
-            }
-            let (_, last) = until_final(&mut c, s);
-            let kept = match last.kind {
-                Kind::Error => {
-                    assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "at {at}");
-                    cancelled[usize::from(at > 0)] += 1;
-                    false
-                }
-                _ => {
-                    end_of(&last);
-                    ended += 1;
-                    true
-                }
-            };
-            let read =
-                format!("from c in shop::customers where c.name == \"{name}\" select c.name");
-            c.message(s + 2, Kind::CallText, &text_in(&read));
-            let (data, last) = until_final(&mut c, s + 2);
-            end_of(&last);
-            let got: Vec<String> = (data[1..].iter())
-                .flat_map(|m| texts(rows_of(m, &Type::Text)))
-                .collect();
-            let want = if kept { vec![name] } else { Vec::new() };
-            assert_eq!(want, got, "at {at}");
+        call.write().expect("the CallText encodes")
+    };
+    let (mut cancelled, mut ended) = ([0, 0], 0);
+    for at in 0..CANCEL_POINTS {
+        let s = 3 + 4 * at;
+        let name = format!("at {at}");
+        let call = text_in(&format!(
+            "insert shop::customers {{ name: \"{name}\" }}\nfrom c in shop::customers select c.name"
+        ));
+        if at == 0 {
+            let mut both = framed(s, Kind::CallText, &call);
+            both.extend(framed(s, Kind::Cancel, &[]));
+            c.send(&both);
+        } else {
+            c.message(s, Kind::CallText, &call);
+            stop::nap(rt, CANCEL_STEP * (at - 1));
+            c.message(s, Kind::Cancel, &[]);
         }
-        assert!(
-            cancelled[0] == 1 && cancelled[1] >= 2 && ended >= 2,
-            "cancelled in the call's write and in a later one {cancelled:?}, ended {ended}"
-        );
-        c.close();
-        Vec::new()
-    });
+        let (_, last) = until_final(&mut c, s);
+        let kept = match last.kind {
+            Kind::Error => {
+                let got = error_of(&last);
+                assert_eq!(reason(REJECTED, CANCELLED, &[]), got, "seed {seed} at {at}");
+                cancelled[usize::from(at > 0)] += 1;
+                false
+            }
+            _ => {
+                end_of(&last);
+                ended += 1;
+                true
+            }
+        };
+        let read = format!("from c in shop::customers where c.name == \"{name}\" select c.name");
+        c.message(s + 2, Kind::CallText, &text_in(&read));
+        let (data, last) = until_final(&mut c, s + 2);
+        end_of(&last);
+        let got: Vec<String> = (data[1..].iter())
+            .flat_map(|m| texts(rows_of(m, &Type::Text)))
+            .collect();
+        let want = if kept { vec![name] } else { Vec::new() };
+        assert_eq!(want, got, "seed {seed} at {at}");
+    }
+    c.close();
+    (cancelled, ended)
 }
