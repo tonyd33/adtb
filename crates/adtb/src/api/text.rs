@@ -685,8 +685,8 @@ fn typed(
         )
     }) {
         return Err(TextError::Other(Error::invalid(
-            "only queries, writes, transact blocks, temp relations and commands run as ad hoc \
-             text in process",
+            "only queries, writes, transact blocks, temp relations and commands, or one \
+             statement of roles or peer mappings alone, run as ad hoc text in process",
         )));
     }
     if let Some((name, ..)) = params

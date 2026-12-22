@@ -609,6 +609,10 @@ impl<R: Runtime> Database<R> {
     ///
     /// A database without replicas commits at `local` whatever level the options name.
     ///
+    /// Text that is one statement of roles or peer mappings, `create role`, `drop role`, `alter
+    /// role R password p`, `map peer` or `unmap peer`, runs as the embedded owner, as
+    /// [`RoleAuthority`] does, and returns no rows.
+    ///
     /// Text that is `apply migrations` alone runs in no transaction: once no call runs and no
     /// transaction is open, calls that start meanwhile waiting, it opens the file again with the
     /// migrations applied, and those calls then run at the new version. Another `apply
@@ -619,19 +623,33 @@ impl<R: Runtime> Database<R> {
         params: &[(&str, Ty, Val)],
         opts: &CallOptions,
     ) -> Result<TextResults, Error> {
+        let parsed = Prepared::parsed(text);
+        if let Ok(parsed) = &parsed
+            && let [item] = parsed.items()
+            && self.role_authority().manage(item, params)?
+        {
+            return Ok(TextResults {
+                items: Vec::new(),
+                attempts: 1,
+                commit: None,
+                snapshot: None,
+            });
+        }
         let claim = apply::presented(text)
             .then(|| self.claim_applying())
             .transpose()?;
         let paths = {
             let e = &self.engine.call()?;
             let caller = e.principal(opts.assert.as_ref())?;
-            let p = e.admit_text(Prepared::new(
-                &e.over(&e.compiled),
-                &e.explained(),
-                text,
-                params,
-                caller,
-            ))?;
+            let p = e.admit_text(parsed.and_then(|parsed| {
+                Prepared::of_items(
+                    &e.over(&e.compiled),
+                    &e.explained(),
+                    &parsed,
+                    params,
+                    caller,
+                )
+            }))?;
             match apply::paths(&p)? {
                 Some(paths) => paths,
                 None => {

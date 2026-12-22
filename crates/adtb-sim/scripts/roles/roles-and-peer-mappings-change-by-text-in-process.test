@@ -1,0 +1,65 @@
+seed 1
+use empty
+
+run
+  create role web
+
+run
+  map peer "dep*" on local to web
+
+run
+  map peer "CN=*.web.internal" on tls to web
+
+run
+  map peer "ops" on local to web
+
+query rowsort
+  from m in catalog::peer_mappings select { listener: m.listener, ordinal: m.ordinal, pattern: m.pattern, role: m.role }
+----
+{ listener: "local", ordinal: 1, pattern: "dep*", role: "web" }
+{ listener: "local", ordinal: 2, pattern: "ops", role: "web" }
+{ listener: "tls", ordinal: 1, pattern: "CN=*.web.internal", role: "web" }
+
+run
+  unmap peer 1 on local
+
+adhoc error Invalid { detail: "listener `local` has no rule 1" }
+  unmap peer 1 on local
+
+adhoc error Invalid { detail: "role `nobody` does not exist" }
+  map peer "x" on local to nobody
+
+adhoc error Invalid { detail: "the password is a parameter of type Text, never written in the text" }
+  alter role web password "x"
+
+adhoc error Invalid { detail: "only queries, writes, transact blocks, temp relations and commands, or one statement of roles or peer mappings alone, run as ad hoc text in process" }
+  create role a
+  create role b
+
+query rowsort
+  from m in catalog::peer_mappings select { listener: m.listener, ordinal: m.ordinal, pattern: m.pattern, role: m.role }
+----
+{ listener: "local", ordinal: 2, pattern: "ops", role: "web" }
+{ listener: "tls", ordinal: 1, pattern: "CN=*.web.internal", role: "web" }
+
+run
+  drop role web
+
+query rowsort
+  from r in catalog::roles select r.name
+----
+"owner"
+
+query rowsort
+  from m in catalog::peer_mappings select m.pattern
+----
+
+query rowsort
+  from a in catalog::audit.Grant select a.statement
+----
+"create role web"
+"drop role web"
+"map peer \"CN=*.web.internal\" on tls to web"
+"map peer \"dep*\" on local to web"
+"map peer \"ops\" on local to web"
+"unmap peer 1 on local"

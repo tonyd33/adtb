@@ -142,9 +142,7 @@ authentication and binding, AuthChallenge and AuthResponse, Ready, Call and Call
 their ResultType, Rows, End and Error, Begin with its TxnOpened, Commit,
 Rollback and a Call or CallText naming a transaction over the registry
 of §3.3, Credit, Cancel, Ping, Goodbye,
-the stream idle limit and `Retry { Shutdown }`. Not built: the `Login`
-audit row of an attempt, a listener's configured set of mechanisms
-(each transport accepts every mechanism wire.md allows on it), Append,
+the stream idle limit and `Retry { Shutdown }`. Not built: Append,
 AppendData and AppendEnd,
 answered `Fatal { Malformed }` as the feature `arrow` not granted,
 Subscribe and FeedAck, answered `Fatal { Malformed }` as the feature
@@ -358,7 +356,9 @@ listener in `catalog::peer_mappings`, in ordinal order, maps what the
 peer presents to, an OS user name or a certificate's parsed subject,
 each matched as [../spec/security.md §2.2](../spec/security.md#22-sources)
 states, or `None` when no rule matches; `map_peer` appends a rule
-with the listener's next ordinal as the embedded owner. The server
+with the listener's next ordinal as the embedded owner, and
+`unmap_peer` removes one, refusing an ordinal the listener has no
+rule of. The server
 compares the mapped role with the Hello's and issues the session; any
 mismatch, a missing rule or role, an unknown user and a subject that
 does not parse answer one `AuthFailed`.
@@ -368,10 +368,17 @@ credential with the SCRAM-SHA-256 verifier of the password under a
 fresh salt, as the embedded owner, refusing a role that does not exist.
 `RoleAuthority::verifier(role)` returns the role's stored verifier, or,
 for a role that does not exist or has none, a decoy that no password
-matches and that is the same for every attempt as that role while the
-database is open. The server runs the exchange against either alike
-and answers a decoy's with `AuthFailed` after the client's proof, as a
-wrong password's.
+matches, derived from the role's name under the key `catalog::decoy`
+holds, so the same for every attempt as that role in the file. It
+reads the key for every role, and fails as malformed when the relation
+does not hold exactly one row. The server runs the exchange against
+either alike and answers a decoy's with `AuthFailed` after the client's
+proof, as a wrong password's. The open that creates a file draws the
+key and writes its row.
+
+`Database::query_text` runs text that is one statement of roles or
+peer mappings through `RoleAuthority` as the embedded owner;
+`RoleAuthority::manage` returns whether an item was one.
 
 `RoleAuthority::principal` derives Service from the authenticated role
 when no assertion is supplied. An assertion requires the current
@@ -745,8 +752,16 @@ closes writes none. A registered call's `args` hashes its arguments' wire
 encoding, ad hoc text's the canonical text of its parameters. Retiring a
 bundle writes its `Retire` row in the transaction that retires it. `Grant`
 rows name the role that issued the change. Calls through the synchronous
-facade write no `Call` row, and `Register`, `SchemaOp`, `Commit` and `Login`
-rows are not written.
+facade write no `Call` row, and `Register`, `SchemaOp` and `Commit` rows are
+not written.
+
+`RoleAuthority::login` writes the `Login` row of one authentication attempt
+in a system transaction of its own: the role the Hello names, its mechanism
+as the source, the listener's name and the outcome, the principal `Service`
+of the role when it succeeded and `Anonymous` when it failed. The server
+calls it once per Hello it authenticates, when it answers `Ready` or
+`AuthFailed`, and not for a connection that ends before that answer. A
+failure to write the row refuses the attempt.
 
 The engine starts its task
 scheduler on the first submit. A

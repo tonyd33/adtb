@@ -491,6 +491,27 @@ impl<'s> Tables<'s> {
         Ok(())
     }
 
+    /// Delete rule `ordinal` of `listener`. Returns whether it had one.
+    pub(super) fn remove_peer_rule<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        changes: &mut Changes,
+        listener: &str,
+        ordinal: u64,
+    ) -> Result<bool, Error> {
+        let codec = Codec::<PeerRow>::new(self.schema);
+        let rule = (self.typed(e, tx, &codec)?.into_iter())
+            .find(|(p, _)| p.listener == listener && u64::try_from(p.ordinal) == Ok(ordinal));
+        Ok(match rule {
+            Some((_, row)) => {
+                changes.delete(self.peers, row);
+                true
+            }
+            None => false,
+        })
+    }
+
     /// Returns the rules of `listener`, in ordinal order.
     pub(super) fn peer_rules<R: Runtime>(
         &self,

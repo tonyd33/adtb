@@ -4,10 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use adtb_lang::ast::{AdhocItem, ExprKind, PeerStmt, RoleStmt};
+use adtb_lang::types::Ty;
 use adtb_wire::cert::Presented;
 
 use crate::api::entered::Enters;
-use crate::exec::Scheduler;
+use crate::exec::{Scheduler, Val};
 use crate::runtime::Runtime;
 
 use super::super::bundle::EDITION;
@@ -54,6 +56,70 @@ impl<R: Runtime> RoleAuthority<R> {
             let statement = format!("map peer \"{quoted}\" on {listener} to {role}");
             t.audit(e, changes, OWNER_ROLE, statement)
         })
+    }
+
+    /// Remove rule `ordinal` of `listener`. Refuse an ordinal the listener has no rule of with
+    /// `Invalid` naming both.
+    pub fn unmap_peer(&self, ordinal: u64, listener: &str) -> Result<(), Error> {
+        self.access(true, |e, tx, id, changes| {
+            let t = Tables::new(e.schema(), id, None);
+            if !t.remove_peer_rule(e, tx, changes, listener, ordinal)? {
+                return Err(Error::invalid(format!(
+                    "listener `{listener}` has no rule {ordinal}"
+                )));
+            }
+            let statement = format!("unmap peer {ordinal} on {listener}");
+            t.audit(e, changes, OWNER_ROLE, statement)
+        })
+    }
+
+    /// Run `item` as the embedded owner when it is a statement of roles or peer mappings, a
+    /// password given as its parameter of `params`. Returns whether it was one.
+    ///
+    /// Refuse a password written other than as a parameter of type `Text` with `Invalid`.
+    pub(in crate::api) fn manage(
+        &self,
+        item: &AdhocItem,
+        params: &[(&str, Ty, Val)],
+    ) -> Result<bool, Error> {
+        match item {
+            AdhocItem::Role(RoleStmt::Create(role), _) => self.create_role(&role.text)?,
+            AdhocItem::Role(RoleStmt::Drop(role), _) => self.drop_role(&role.text)?,
+            AdhocItem::Role(RoleStmt::AlterPassword(role, password), _) => {
+                let given = match &password.kind {
+                    ExprKind::Name(q) if q.module.is_none() => {
+                        params.iter().find(|(n, ..)| *n == q.name.text)
+                    }
+                    _ => None,
+                };
+                let Some((_, Ty::Base(adtb_lang::types::Base::Text), Val::Text(password))) = given
+                else {
+                    return Err(Error::invalid(
+                        "the password is a parameter of type Text, never written in the text",
+                    ));
+                };
+                self.set_password(&role.text, password)?;
+            }
+            AdhocItem::Peer(
+                PeerStmt::Map {
+                    pattern,
+                    listener,
+                    role,
+                },
+                _,
+            ) => self.map_peer(pattern, &listener.text, &role.text)?,
+            AdhocItem::Peer(PeerStmt::Unmap { ordinal, listener }, _) => {
+                self.unmap_peer(*ordinal, &listener.text)?;
+            }
+            AdhocItem::Expr(_)
+            | AdhocItem::Write(_)
+            | AdhocItem::Transact(_)
+            | AdhocItem::Command(..)
+            | AdhocItem::Grant(_)
+            | AdhocItem::Revoke(_)
+            | AdhocItem::Temp(_) => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// Returns the role the first rule of `listener`, in ordinal order, whose pattern matches
