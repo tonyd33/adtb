@@ -192,4 +192,10 @@ impl Served {
         signal(self.pid(), sig);
         (self.child.exited(), self.stderr())
     }
+
+    /// Kill it with SIGKILL and reap it.
+    pub(crate) fn kill(mut self) {
+        self.child.0.kill().expect("the child is killed");
+        self.child.exited();
+    }
 }

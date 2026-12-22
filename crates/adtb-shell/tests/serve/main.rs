@@ -1,8 +1,10 @@
-//! `adtb serve` run as a child process, and the shell connected to it.
+//! `adtb serve` run as a child process, the shell connected to it, and a list-append workload
+//! against it under SIGKILL, SIGSTOP and SIGCONT.
 
 extern crate adtb_lang as _;
 
 mod served;
+mod workload;
 
 use std::process::Output;
 
