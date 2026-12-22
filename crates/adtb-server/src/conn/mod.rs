@@ -81,7 +81,8 @@ pub struct Wire<R: Runtime> {
     ctl: VecDeque<(u32, Msg)>,
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
-    greeted: bool,
+    /// Set once Ready or the refusal of the handshake is queued.
+    settled: bool,
     /// The bytes at the front of the input whose frames were taken, past which reading resumes.
     consumed: usize,
     /// The stream whose request is being opened.
@@ -108,7 +109,7 @@ impl<R: Runtime> Wire<R> {
             messages: Reassembler::new(limits),
             ctl: VecDeque::new(),
             appended: 0,
-            greeted: false,
+            settled: false,
             consumed: 0,
             opening: None,
         }
@@ -129,6 +130,7 @@ impl<R: Runtime> Wire<R> {
         });
         self.ctl.push_back((0, Msg::new(Kind::Error, body)));
         self.phase = Phase::Ended;
+        self.settled = true;
     }
 
     /// Queue `e` on stream 0 after Ready and end the connection.
@@ -200,7 +202,6 @@ impl<R: Runtime> Wire<R> {
             if m.kind != Kind::Hello {
                 return self.refuse(Refusal::Malformed, "the first message is not Hello");
             }
-            self.greeted = true;
             match Hello::read(&m.body) {
                 Ok(h) => self.phase = Phase::Authenticating(Box::new(h)),
                 Err(e) => self.refuse(Refusal::Malformed, &e.to_string()),
@@ -360,6 +361,7 @@ impl<R: Runtime> Wire<R> {
                 self.ctl.push_back((0, Msg::new(Kind::Ready, body)));
                 self.decoder = Decoder::new(Direction::Client, self.config.max_frame);
                 self.phase = Phase::Serving(Box::new(session));
+                self.settled = true;
             }
             Err((reason, message)) => self.refuse(reason, &message),
         }
@@ -559,7 +561,7 @@ impl<R: Runtime> Service for Wire<R> {
         let done = self.ctl.is_empty()
             && (matches!(self.phase, Phase::Ended) || !open && (turn.draining || failed));
         Served {
-            greeted: self.greeted,
+            settled: self.settled,
             done,
             wake_at,
         }

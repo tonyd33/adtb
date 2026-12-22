@@ -817,6 +817,19 @@ fn a_malformed_hello_is_refused_and_a_bad_preface_or_silence_closes_unanswered()
             "no Hello closes at the handshake limit unanswered"
         );
         c.close();
+        let accepted = rt.now();
+        let mut c = Client::connect(rt, addr);
+        let (_, first) = adtb_wire::scram::Client::first(&[7; adtb_wire::scram::NONCE], false);
+        c.greet(&Hello {
+            initial: first,
+            ..hello(None, "SCRAM-SHA-256", "web")
+        });
+        assert_eq!(Kind::AuthChallenge, c.next().kind);
+        assert!(
+            c.closed_within(limit * 2) && rt.now() >= accepted + limit,
+            "a client silent after AuthChallenge closes at the handshake limit unanswered"
+        );
+        c.close();
         Vec::new()
     });
 }

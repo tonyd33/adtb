@@ -210,8 +210,10 @@ connection.
 
 Each listener has a handshake limit, an open-time setting of the server
 process ([catalog.md](catalog.md#10-configuration)), 10 seconds by
-default. The server closes a connection whose preface and Hello it has
-not received in full within the limit of accepting it, without a reply.
+default. The limit covers the preface, the Hello and every
+AuthChallenge and AuthResponse round: the server closes a connection
+that it has neither answered with Ready nor refused within the limit of
+accepting it, without a reply.
 
 Before Ready no edition or protocol version is shared, so frames are
 read with fixed rules: every frame body is at most 16384 bytes, and an

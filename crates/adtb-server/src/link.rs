@@ -61,8 +61,8 @@ pub struct Turn<'a> {
 /// What a turn left the connection to do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Served {
-    /// The peer has completed its first message.
-    pub greeted: bool,
+    /// The handshake has ended in Ready or a refusal.
+    pub settled: bool,
     /// The service is done: the connection sends what `out` holds and closes.
     pub done: bool,
     /// When the service next needs a turn that nothing else wakes it for.
@@ -84,8 +84,8 @@ pub struct Bounds {
 pub struct Settings {
     /// The name its peer mappings are kept under.
     pub name: Arc<str>,
-    /// How long a connection has to complete its first frame before it is closed without a
-    /// reply.
+    /// How long a connection has to reach the end of its handshake, as its service settles it,
+    /// before it is closed without a reply.
     pub handshake: Duration,
     /// How long a connection whose sending side is shut reads and drops what its peer still
     /// sends, waiting for the peer to end, before it closes.
@@ -119,7 +119,7 @@ pub(crate) const DRAIN: Duration = Duration::from_secs(5);
 /// What the server and its reaper see of a connection.
 pub(crate) struct Watch {
     pub(crate) handshake_by: Instant,
-    pub(crate) greeted: AtomicBool,
+    pub(crate) settled: AtomicBool,
     /// Set once the server shuts down: the connection ends, sending its replies until then.
     pub(crate) drain_by: Lock<Option<Instant>>,
     /// When its service next needs a turn.
@@ -226,7 +226,7 @@ impl<R: Runtime> Hub<R> {
         let handshake_by = accepted + settings.handshake;
         let watch = Arc::new(Watch {
             handshake_by,
-            greeted: AtomicBool::new(false),
+            settled: AtomicBool::new(false),
             drain_by: Lock::new(None),
             wake_at: Lock::new(None),
         });
@@ -365,7 +365,7 @@ impl<R: Runtime> Hub<R> {
             let mut r = self.registry.lock(&self.rt);
             for e in r.open.values_mut() {
                 let handshake =
-                    (!e.watch.greeted.load(Ordering::Acquire)).then_some(e.watch.handshake_by);
+                    (!e.watch.settled.load(Ordering::Acquire)).then_some(e.watch.handshake_by);
                 let drain = *e.watch.drain_by.lock(&self.rt);
                 let wake = *e.watch.wake_at.lock(&self.rt);
                 // A wake for a deadline came at or past it, so the connection's step saw every
@@ -551,8 +551,8 @@ impl<R: Runtime> Link<R> {
         if earlier {
             self.hub.poke_reaper();
         }
-        if served.greeted {
-            self.watch.greeted.store(true, Ordering::Release);
+        if served.settled {
+            self.watch.settled.store(true, Ordering::Release);
         } else if now >= self.watch.handshake_by {
             self.out.clear();
             self.phase = Phase::Draining;

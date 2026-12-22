@@ -1162,7 +1162,7 @@ Rulings on the questions these slices raised:
    database's; one scheduler per process comes later.
 7. Each listener has a handshake limit, an open-time setting of the
    server process, 10 seconds by default: the server closes a
-   connection without a complete Hello by then, without a reply
+   connection neither ready nor refused by then, without a reply
    ([../spec/wire.md §3.1](../spec/wire.md#31-sequence)).
 8. The peer's user name comes from an op that names a user id, run on
    the pool, which the simulator answers from a table the run states.

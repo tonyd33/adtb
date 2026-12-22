@@ -22,7 +22,7 @@ use adtb_testkit::{Unwound, backends, profile, scratch::Scratch};
 /// Echoes each frame of a 4-byte little-endian length and that many bytes.
 #[derive(Default)]
 struct Echo {
-    greeted: bool,
+    settled: bool,
 }
 
 impl Service for Echo {
@@ -36,11 +36,11 @@ impl Service for Echo {
             }
             out.extend_from_slice(&inbound[at..at + len]);
             at += len;
-            self.greeted = true;
+            self.settled = true;
         }
         inbound.drain(..at);
         Served {
-            greeted: self.greeted,
+            settled: self.settled,
             done: turn.draining,
             wake_at: None,
         }
