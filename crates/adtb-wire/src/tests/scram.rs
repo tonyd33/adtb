@@ -66,3 +66,32 @@ fn an_exchange_proves_the_password_only_over_the_channel_both_sides_bind() {
         exchange("pencil!", b"end point", b"end point")
     );
 }
+
+/// RFC 7677's least count of 4096 to a client's bound of 1000000: the client refuses a challenge
+/// outside them before it derives anything.
+#[test]
+fn a_client_answers_only_an_iteration_count_from_4096_to_1000000() {
+    let cases = [
+        (0, false),
+        (4095, false),
+        (4096, true),
+        (1_000_000, true),
+        (1_000_001, false),
+        (u32::MAX, false),
+    ];
+    for (count, answered) in cases {
+        let (mut client, _) = super::Client::first(&[7; super::NONCE], false);
+        let challenge = format!(
+            "r={}server,s={},i={count}",
+            base64(&[7; super::NONCE]),
+            base64(b"salt of sixteen!")
+        );
+        let got = client.last("pencil", challenge.as_bytes(), b"");
+        let want = if answered {
+            Ok(())
+        } else {
+            Err(super::Failure::Iterations)
+        };
+        assert_eq!(want, got.map(|_| ()), "i={count}");
+    }
+}

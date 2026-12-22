@@ -7,6 +7,7 @@ use std::time::Duration;
 use adtb::runtime::Addr;
 use adtb_client::{Client, Error, Options};
 use adtb_sys::os::{Backend as Io, OsRuntime};
+use adtb_wire::scram::Failure;
 use adtb_wire::wire::{Begin, CallOptions, Commit};
 
 use crate::printed::printed;
@@ -138,8 +139,15 @@ fn failure(e: &Error) -> String {
         }
         Error::Closed => "the server closed the connection".to_owned(),
         Error::Tls(why) => format!("the connection's TLS failed: {why}"),
+        Error::Scram(Failure::Iterations) => {
+            "the server asks for an iteration count outside 4096 to 1000000".to_owned()
+        }
         Error::Scram(why) => format!("the server did not prove the password: {why:?}"),
         Error::NoPassword => "a password mechanism needs a password".to_owned(),
+        Error::Plaintext => "a password mechanism over TCP needs TLS".to_owned(),
+        Error::Unbindable => {
+            "the server's certificate names no hash its channel binding can use".to_owned()
+        }
         Error::TimedOut => "the server did not answer".to_owned(),
         Error::Io(e) => format!("the connection failed: {e:?}"),
         Error::Malformed(e) => format!("the server's reply is malformed: {e}"),

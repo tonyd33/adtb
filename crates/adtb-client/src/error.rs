@@ -83,6 +83,11 @@ pub enum Error {
     Scram(scram::Failure),
     /// A SCRAM mechanism was asked for without a password.
     NoPassword,
+    /// A SCRAM mechanism was asked for over TCP without TLS.
+    Plaintext,
+    /// The server's certificate is signed by an algorithm whose channel binding data the client
+    /// cannot derive.
+    Unbindable,
     /// The server answered the request with Error.
     Server(Failure),
 }

@@ -7,6 +7,8 @@ use unicode_normalization::UnicodeNormalization;
 
 /// The iteration count of a verifier the engine stores.
 pub const ITERATIONS: u32 = 4096;
+/// The iteration counts a client accepts from a server.
+pub const CLIENT_ITERATIONS: std::ops::RangeInclusive<u32> = 4096..=1_000_000;
 /// The bytes of a verifier's salt.
 pub const SALT: usize = 16;
 /// The random bytes of each side's nonce.
@@ -121,6 +123,8 @@ pub enum Failure {
     Proof,
     /// The server's signature does not match the password.
     Signature,
+    /// The server's iteration count lies outside [`CLIENT_ITERATIONS`].
+    Iterations,
 }
 
 /// Returns the attribute `name` at the front of `text`, and the rest after its comma.
@@ -287,8 +291,8 @@ impl Client {
         }
         let salt = unbase64(salt).ok_or(Failure::Malformed)?;
         let iterations: u32 = iterations.parse().map_err(|_| Failure::Malformed)?;
-        if iterations == 0 {
-            return Err(Failure::Malformed);
+        if !CLIENT_ITERATIONS.contains(&iterations) {
+            return Err(Failure::Iterations);
         }
         let mut bound = self.header.as_bytes().to_vec();
         if self.header == PLUS_HEADER {

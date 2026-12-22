@@ -417,6 +417,17 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
             }
         }
         assert_eq!(4, readies, "a proven role of each mechanism");
+        for mechanism in [SCRAM, PLUS] {
+            let opts = client::Options {
+                mechanism: mechanism.to_owned(),
+                password: Some(client::Password(PASSWORD.to_owned())),
+                wait: WAIT,
+                ..client::Options::peer("web", None)
+            };
+            let got = client::Client::connect(&rt, &tcp, &opts).map(|_| ());
+            let refused = Err(client::Error::Plaintext);
+            assert_eq!(refused, got, "{mechanism} over TCP without TLS");
+        }
         shut(&rt, server.get(), Ending::Shutdown);
         drop(server.take());
         db.take().close().expect("it closes");

@@ -107,13 +107,16 @@ impl<R: Runtime> Socket<R> {
     }
 
     /// Returns the `tls-server-end-point` binding data of its TLS session, empty without one.
-    pub(crate) fn binding(&self) -> Vec<u8> {
-        let leaf = self
-            .tls
-            .as_ref()
-            .and_then(|c| c.peer_certificates()?.first());
+    ///
+    /// Errors: `Unbindable` when the server's certificate is missing or its binding data cannot
+    /// be derived.
+    pub(crate) fn binding(&self) -> Result<Vec<u8>, Error> {
+        let Some(c) = &self.tls else {
+            return Ok(Vec::new());
+        };
+        let leaf = c.peer_certificates().and_then(|chain| chain.first());
         leaf.and_then(|c| adtb_wire::cert::end_point(c))
-            .unwrap_or_default()
+            .ok_or(Error::Unbindable)
     }
 
     /// Send the records its TLS session has to send.

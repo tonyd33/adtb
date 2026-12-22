@@ -147,11 +147,18 @@ impl<R: Runtime> std::fmt::Debug for Client<R> {
 impl<R: Runtime> Client<R> {
     /// Connect to `addr`, send the preface and Hello, and wait for Ready.
     ///
-    /// Errors: `Io` when the connect fails, `Handshake` with the server's refusal, and those of
+    /// Errors: `Plaintext` for SCRAM over TCP without TLS, before any connect; `Io` when the
+    /// connect fails; `Unbindable` for SCRAM with channel binding to a certificate whose binding
+    /// data cannot be derived, before Hello; `Handshake` with the server's refusal; and those of
     /// a reply.
     pub fn connect(rt: &R, addr: &Addr, opts: &Options) -> Result<Client<R>, Error> {
         let scram = match (opts.mechanism.as_str(), &opts.password) {
             ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", None) => return Err(Error::NoPassword),
+            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", _)
+                if matches!(addr, Addr::Tcp(_)) && opts.tls.is_none() =>
+            {
+                return Err(Error::Plaintext);
+            }
             ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", Some(p)) => {
                 let mut nonce = [0; NONCE];
                 rt.fill(&mut nonce);
@@ -161,6 +168,19 @@ impl<R: Runtime> Client<R> {
             _ => None,
         };
         let mut socket = Socket::connect(rt, addr, opts.max_frame, opts.wait, opts.tls.as_ref())?;
+        let channel = if opts.mechanism == "SCRAM-SHA-256-PLUS" {
+            socket.binding()
+        } else {
+            Ok(Vec::new())
+        };
+        let channel = match channel {
+            Ok(channel) => channel,
+            Err(e) => {
+                // The refusal is the answer; the socket is released either way.
+                let _closed = socket.close();
+                return Err(e);
+            }
+        };
         let hello = Hello {
             proto_min: PROTO,
             proto_max: PROTO,
@@ -189,7 +209,7 @@ impl<R: Runtime> Client<R> {
                 match (m.kind, &mut exchange) {
                     (Kind::AuthChallenge, Some((c, password))) => {
                         let challenge = wire::read_auth(&m.body)?;
-                        let last = c.last(password, &challenge, &socket.binding());
+                        let last = c.last(password, &challenge, &channel);
                         let body = wire::auth_body(&last.map_err(Error::Scram)?);
                         let bytes = socket.framed(0, Kind::AuthResponse, &body);
                         socket.send(&bytes)?;
