@@ -361,7 +361,8 @@ mod tests {
     use super::*;
     use crate::runner::Format;
 
-    const CASE: &str = "scripts/execution/ssi/a-doomed-transaction-fails-its-next-statement.test";
+    const CASE: &str =
+        "scripts/api/verify-or-deferrable-read-on-a-thread-holding-a-writer-is-refused.test";
 
     fn case() -> Case {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../adtb-sim/scripts");

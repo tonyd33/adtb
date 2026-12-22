@@ -760,7 +760,7 @@ any connection with the same role and binding.
 
 A transaction open longer than the interactive transaction time limit,
 or idle between requests longer than the idle limit, is aborted by the
-engine; later calls naming it, and its Commit and Rollback, are
+engine; later calls naming it, and its Commit, are
 answered with Error `TransactionExpired`. The limits are the `TransactionLimit` and
 `IdleLimit` file settings ([catalog.md](catalog.md#102-file-settings));
 `TransactionLimit` is 5 seconds by default, and Ready sends both
@@ -786,7 +786,9 @@ The server does not retry an interactive transaction: a serialization
 failure at any call or at Commit is answered with Error
 `Serialization`, the transaction is aborted, and the client reruns its
 work ([transactions.md](transactions.md#55-retry)). Rollback (body: `u64`
-transaction id) aborts the transaction and is answered with End.
+transaction id) aborts the transaction and is answered with End; a
+Rollback of a transaction the engine already aborted, at a limit or by
+a failure such as a serialization failure, is answered with End too.
 
 ```text
 -> 5 Begin { assert: EndUser { user: k } }  <- 5 TxnOpened 0x1a1f...

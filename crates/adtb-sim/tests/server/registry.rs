@@ -4,8 +4,8 @@
 //! order and the committed rows are judged against a model of the registry: a request from
 //! another connection while one holds the transaction is busy, requests of one connection run in
 //! the order received, a transaction of another role or binding is unknown before an expired one
-//! is disclosed, a failed call takes back only its own effects and a serialization failure ends
-//! the transaction.
+//! is disclosed, a failed call takes back only its own effects, a serialization failure ends
+//! the transaction and a Rollback of a transaction the engine ended succeeds.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::task::Waker;
@@ -188,7 +188,9 @@ struct Req {
 enum Slot {
     Open,
     Expired,
-    /// Committed, rolled back or aborted.
+    /// Aborted by a serialization failure.
+    Aborted,
+    /// Committed or rolled back.
     Ended,
 }
 
@@ -227,6 +229,8 @@ struct Reached {
     queued: usize,
     unknown_never: usize,
     unknown_ended: usize,
+    /// Rollbacks of a transaction the engine ended, past a limit and by a serialization failure.
+    ended_rolled_back: [usize; 2],
     unknown_role: usize,
     unknown_binding: usize,
     expired_hidden: usize,
@@ -407,12 +411,18 @@ impl Case<'_> {
             }
             return Some(unknown());
         }
-        if txn.slot == Slot::Expired {
-            if matches!(kind, Kind::Commit | Kind::Rollback) {
-                txn.listed = false;
+        match (txn.slot, kind) {
+            (Slot::Expired | Slot::Aborted, Kind::Rollback) | (Slot::Open | Slot::Ended, _) => {}
+            (Slot::Expired, _) => {
+                txn.listed &= kind != Kind::Commit;
+                self.reached.expired_submit += 1;
+                return Some(expired());
             }
-            self.reached.expired_submit += 1;
-            return Some(expired());
+            (Slot::Aborted, _) => {
+                txn.listed &= kind != Kind::Commit;
+                self.reached.unknown_ended += 1;
+                return Some(unknown());
+            }
         }
         if !txn.queue.is_empty() && txn.owner != Some(conn) {
             self.reached.busy += 1;
@@ -466,6 +476,21 @@ impl Case<'_> {
             None => TxnId::from_raw(1 + rng.below(1 << 40) as i64),
         };
         self.send(conn, (t, id), kind);
+    }
+
+    /// Roll back a transaction a serialization failure aborted, from a connection of its key.
+    fn end_aborted(&mut self, rng: &mut Rng) {
+        let aborted: Vec<usize> = (0..self.txns.len())
+            .filter(|t| self.txns[*t].slot == Slot::Aborted && self.txns[*t].listed)
+            .collect();
+        let Some(&t) = rng.pick_some(&aborted) else {
+            return;
+        };
+        let conns: Vec<usize> = (0..CONNS.len())
+            .filter(|c| self.txns[t].same_key(CONNS[*c]))
+            .collect();
+        let conn = *rng.pick(&conns);
+        self.send(conn, (Some(t), self.txns[t].id), Kind::Rollback);
     }
 
     /// Queue a Commit or Rollback behind a read holding a transaction, from the read's
@@ -532,16 +557,24 @@ impl Case<'_> {
     fn applied(&mut self, t: usize, kind: Kind) -> Answer {
         let txn = &mut self.txns[t];
         let r = &mut self.reached;
-        match txn.slot {
-            Slot::Ended => return Answer::Failed(unknown()),
-            Slot::Expired => {
-                if matches!(kind, Kind::Commit | Kind::Rollback) {
-                    txn.listed = false;
-                }
+        match (txn.slot, kind) {
+            (Slot::Ended, _) => return Answer::Failed(unknown()),
+            (slot @ (Slot::Expired | Slot::Aborted), Kind::Rollback) => {
+                txn.slot = Slot::Ended;
+                txn.listed = false;
+                r.ended_rolled_back[usize::from(slot == Slot::Aborted)] += 1;
+                return Answer::RolledBack;
+            }
+            (Slot::Expired, _) => {
+                txn.listed &= kind != Kind::Commit;
                 r.expired_queued += 1;
                 return Answer::Failed(expired());
             }
-            Slot::Open => {}
+            (Slot::Aborted, _) => {
+                txn.listed &= kind != Kind::Commit;
+                return Answer::Failed(unknown());
+            }
+            (Slot::Open, _) => {}
         }
         let at = match kind {
             Kind::Commit => {
@@ -575,8 +608,7 @@ impl Case<'_> {
         }
         txn.touched = true;
         if txn.stale {
-            txn.slot = Slot::Ended;
-            txn.listed = false;
+            txn.slot = Slot::Aborted;
             r.serialization += 1;
             return Answer::Failed(Error::Retry {
                 reason: RetryReason::Serialization {
@@ -744,6 +776,7 @@ impl Case<'_> {
             19 | 20 | 26 => self.conflict(rng),
             21 | 27 if behind || rng.below(4) == 0 => self.expire(),
             22 | 23 => self.end_behind(rng),
+            24 => self.end_aborted(rng),
             _ => self.check(),
         }
     }
@@ -840,6 +873,8 @@ fn the_registry_answers_generated_requests_as_its_model_does() {
         all.queued += r.queued;
         all.unknown_never += r.unknown_never;
         all.unknown_ended += r.unknown_ended;
+        all.ended_rolled_back[0] += r.ended_rolled_back[0];
+        all.ended_rolled_back[1] += r.ended_rolled_back[1];
         all.unknown_role += r.unknown_role;
         all.unknown_binding += r.unknown_binding;
         all.expired_hidden += r.expired_hidden;
@@ -861,6 +896,16 @@ fn the_registry_answers_generated_requests_as_its_model_does() {
         ("requests queued behind another", all.queued, 4),
         ("unknown ids", all.unknown_never, 8),
         ("ended transactions", all.unknown_ended, 10),
+        (
+            "rollbacks of expired transactions",
+            all.ended_rolled_back[0],
+            1,
+        ),
+        (
+            "rollbacks of aborted transactions",
+            all.ended_rolled_back[1],
+            1,
+        ),
         ("transactions of another role", all.unknown_role, 5),
         ("transactions of another binding", all.unknown_binding, 6),
         ("expired transactions hidden", all.expired_hidden, 6),

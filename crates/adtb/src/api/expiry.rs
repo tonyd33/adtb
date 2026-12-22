@@ -67,6 +67,16 @@ impl Expiry {
     }
 }
 
+/// Close the transaction `h` holds. Returns it when it was open, and the failure of the reaper's
+/// abort of it.
+fn closed(h: &mut Held) -> (Option<Box<Txn>>, Option<Error>) {
+    let unrecorded = h.unrecorded.take();
+    match std::mem::replace(&mut h.state, State::Closed) {
+        State::Open(tx) => (Some(tx), unrecorded),
+        State::Running | State::Ending | State::Ended(_) | State::Closed => (None, unrecorded),
+    }
+}
+
 #[derive(Debug)]
 enum State {
     Open(Box<Txn>),
@@ -199,12 +209,15 @@ impl<R: Runtime> Slot<R> {
     /// Close the transaction. Returns it when it was open, for the caller to end, and the failure
     /// of the reaper's abort of it.
     pub(super) fn close(&self) -> (Option<Box<Txn>>, Option<Error>) {
+        closed(&mut self.settled())
+    }
+
+    /// Close the transaction as [`Slot::close`] does when it is open or the engine ended it.
+    /// Returns `None` when it was closed, or taken and not put back, as [`Slot::take`] then
+    /// finds it.
+    pub(super) fn close_open(&self) -> Option<(Option<Box<Txn>>, Option<Error>)> {
         let mut h = self.settled();
-        let unrecorded = h.unrecorded.take();
-        match std::mem::replace(&mut h.state, State::Closed) {
-            State::Open(tx) => (Some(tx), unrecorded),
-            State::Running | State::Ending | State::Ended(_) | State::Closed => (None, unrecorded),
-        }
+        (!matches!(h.state, State::Running | State::Closed)).then(|| closed(&mut h))
     }
 
     /// Returns the error the engine ended the transaction with, once it has.

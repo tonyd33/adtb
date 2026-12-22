@@ -425,7 +425,7 @@ asserted principal and effective limits with the transaction.
 | Same-connection continuation | Serialize requests in receive order without starting a second operation on that transaction. |
 | Other-connection continuation | Refuse with TransactionBusy while another connection owns queued, running or result-draining work; otherwise permit the same role and binding to continue. |
 | Connection loss | Cancel ordinary calls and release their claims after call rollback; control operations finish as §1.3 states. Retain the registry transaction until its own end or expiry. |
-| Time or idle expiry | Abort using engine time and retain the expired outcome needed to answer later requests with TransactionExpired. |
+| Time or idle expiry | Abort using engine time and retain the expired outcome needed to answer later calls and the Commit with TransactionExpired. |
 
 Unknown, ended and wrong-role/binding lookups are indistinguishable
 as UnknownTransaction. Check role and binding before disclosing an
@@ -757,9 +757,12 @@ memory grant. A failed call takes back its statements; a failure whose
 class ends the transaction, a serialization failure or the transaction
 limit, aborts it. The engine ends a transaction past its transaction or
 idle limit, the file's limits when it began, while no call runs its
-statements, a call waiting for capacity included; later requests are
-answered `TransactionExpired` until a Commit or Rollback has been so
-answered, and the registry then forgets it. A call states no
+statements, a call waiting for capacity included; later calls and a
+Commit are answered `TransactionExpired`. A transaction the engine
+ended stays in the registry until its Commit or Rollback, which the
+registry then forgets: a Commit fails as its later calls do and a
+Rollback succeeds, failing only when the record of the engine's abort
+failed. A call states no
 assertion, position to read after or rerun count: each is refused with
 `Invalid`. Text runs at the snapshot's version and a registered call at
 its pinned version, and a transaction refuses the second with

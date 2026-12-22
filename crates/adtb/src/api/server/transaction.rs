@@ -52,26 +52,38 @@ impl<R: Runtime> Registry<R> {
         }
     }
 
-    /// Returns transaction `id` of `key` for a request, a Commit or Rollback when `ends`.
+    /// Returns transaction `id` of `key` for request `r`. A Rollback has it also once the
+    /// engine has ended it.
     ///
     /// Errors:
     /// - `UnknownTransaction` for a transaction that is not in the registry or not of `key`.
-    /// - `TransactionExpired` for one a limit ended, which the registry forgets when `ends`.
-    fn find(&self, id: TxnId, key: &Key, ends: bool) -> Result<Arc<Open<R>>, Error> {
+    /// - What the engine ended it with, as [`disclosed`] answers it, for a call or a Commit,
+    ///   the registry then forgetting it for a Commit.
+    fn find(&self, id: TxnId, key: &Key, r: Naming) -> Result<Arc<Open<R>>, Error> {
         let open = self.open.lock(&self.rt).get(&id).cloned();
         let open = open.filter(|o| o.key == *key).ok_or_else(unknown)?;
-        let Some(cause) = open.slot.outcome() else {
-            return Ok(open);
-        };
-        if ends {
-            self.forget(id);
+        match (open.slot.outcome(), r) {
+            (None, _) | (Some(_), Naming::Rollback) => Ok(open),
+            (Some(cause), r) => {
+                if r == Naming::Commit {
+                    self.forget(id);
+                }
+                Err(disclosed(cause))
+            }
         }
-        Err(disclosed(cause))
     }
 
     fn forget(&self, id: TxnId) {
         self.open.lock(&self.rt).remove(&id);
     }
+}
+
+/// What a request naming a transaction does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Naming {
+    Call,
+    Commit,
+    Rollback,
 }
 
 /// An interactive transaction of the registry.
@@ -230,14 +242,11 @@ impl<R: Runtime> Open<R> {
     }
 
     /// End the transaction lent for a call that failed with `cause`, which ends it. Returns the
-    /// call's reply. A transaction a limit ended stays in the registry to answer later requests
-    /// with that limit; any other is forgotten.
+    /// call's reply. The transaction stays in the registry to answer later requests until its
+    /// Commit or Rollback.
     pub(super) fn end(&self, e: &Entered<'_, R>, lent: Lent<R>, cause: Error) -> Error {
         let tx = lent.consume();
         self.slot.ended(cause.clone());
-        if !expired(&cause) {
-            e.activity.registry.forget(self.id);
-        }
         either(e.abandon(self.id, *tx, || cause))
     }
 }
@@ -473,12 +482,15 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
     Completion::Begun { txn: id }
 }
 
-/// Commit or roll back `open` and forget it. Fail with what ended it when it has ended.
+/// Commit or roll back `open` and forget it. A commit fails with what ended it when the engine
+/// has ended it; a rollback then succeeds, failing only with the failure of the record of the
+/// engine's abort of it. Either fails with `UnknownTransaction` once a Commit or Rollback has
+/// ended it.
 fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<Completion, Error> {
-    let taken = open.take(e);
-    e.activity.registry.forget(open.id);
-    let tx = taken?.consume();
     if commit {
+        let taken = open.take(e);
+        e.activity.registry.forget(open.id);
+        let tx = taken?.consume();
         let at =
             e.db.commit(*tx)
                 .map_err(|err| e.write_error(open.id, err))?;
@@ -488,11 +500,19 @@ fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<C
             incomplete: false,
         });
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "permanent: a rollback ends the transaction with no failure"
-    )]
-    e.abort(open.id, *tx)?;
+    let closed = open.slot.close_open();
+    e.activity.registry.forget(open.id);
+    let (tx, unrecorded) = closed.ok_or_else(unknown)?;
+    if let Some(failed) = unrecorded {
+        return Err(failed);
+    }
+    if let Some(tx) = tx {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "permanent: a rollback ends the transaction with no failure"
+        )]
+        e.abort(open.id, *tx)?;
+    }
     Ok(Completion::RolledBack)
 }
 
@@ -517,11 +537,10 @@ impl<R: Runtime> Through<'_, R> {
         self.session.engine.upgrade().ok_or_else(Error::closed)
     }
 
-    /// Returns a claim on transaction `txn` for a request of the session, a Commit or Rollback
-    /// when `ends`.
-    fn claimed(&self, e: &Handle<R>, txn: TxnId, ends: bool) -> Result<Claim<R>, Error> {
+    /// Returns a claim on transaction `txn` for request `r` of the session.
+    fn claimed(&self, e: &Handle<R>, txn: TxnId, r: Naming) -> Result<Claim<R>, Error> {
         let e = e.enter();
-        let open = e.activity.registry.find(txn, &self.key(), ends)?;
+        let open = e.activity.registry.find(txn, &self.key(), r)?;
         open.claim(self.session.live.id())
     }
 
@@ -560,7 +579,12 @@ impl<R: Runtime> Through<'_, R> {
     fn end(&self, txn: TxnId, commit: bool) -> Result<Task<R>, Error> {
         let handle = self.engine()?;
         self.session.authority().principal(self.session, None)?;
-        let claim = self.claimed(&handle, txn, true)?;
+        let r = if commit {
+            Naming::Commit
+        } else {
+            Naming::Rollback
+        };
+        let claim = self.claimed(&handle, txn, r)?;
         let open = claim.open().clone();
         let entry = Entry {
             priority: open.class,
@@ -579,7 +603,7 @@ impl<R: Runtime> Through<'_, R> {
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
         let e = self.engine()?;
-        let claim = self.claimed(&e, txn, false)?;
+        let claim = self.claimed(&e, txn, Naming::Call)?;
         let opts = claim.open().options(opts)?;
         let temps = claim.open().temps();
         let (admitted, call, _open) =
@@ -693,7 +717,7 @@ impl<R: Runtime> RoleBinding<R> {
         let submitted = || {
             let t = self.through();
             let e = t.engine()?;
-            let claim = t.claimed(&e, txn, false)?;
+            let claim = t.claimed(&e, txn, Naming::Call)?;
             let opts = claim.open().options(opts)?;
             let read_only = Some(claim.open().read_only);
             let (admitted, work, call, _open) =
