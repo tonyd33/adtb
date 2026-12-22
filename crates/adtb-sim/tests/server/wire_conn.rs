@@ -1239,3 +1239,6 @@ mod txn;
 
 #[path = "wire_stop.rs"]
 mod stop;
+
+#[path = "wire_faults.rs"]
+mod faults;
