@@ -464,6 +464,10 @@ impl Io for OsIo {
     fn poll(&mut self) -> Option<Completion> {
         self.ring.pop()
     }
+
+    fn ready(&self) -> bool {
+        !self.ring.is_empty()
+    }
 }
 
 impl Runtime for OsRuntime {

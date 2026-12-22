@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
@@ -13,6 +14,24 @@ use adtb_sys::pages;
 use super::links::{Connection, Linked, Links};
 use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
+
+thread_local! {
+    /// The calling worker's hand-on of the completions on its queue, set for the worker's life.
+    static HAND_ON: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// Hand each completion on the calling worker's queue to the connection that submitted it, and
+/// wake an idle worker to run each connection that became ready. Does nothing off a worker or
+/// when the queue holds no completion, and then neither waits nor yields.
+pub(super) fn hand_on() {
+    HAND_ON
+        .try_with(|h| {
+            if let Some(f) = &*h.borrow() {
+                f();
+            }
+        })
+        .unwrap_or(());
+}
 
 /// Work a worker runs to completion.
 #[cfg_attr(
@@ -356,7 +375,16 @@ impl<R: Runtime> Scheduler<R> {
         let ids: Vec<ThreadId> = (0..workers)
             .map(|i| {
                 let (rt2, inner, links) = (rt.clone(), inner.clone(), links.clone());
-                daemon::spawn_worker(&rt, i, move || work(&rt2, &inner, &links, i))
+                daemon::spawn_worker(&rt, i, move || {
+                    let (rt3, inner3, links3) = (rt2.clone(), inner.clone(), links.clone());
+                    let on: Box<dyn Fn()> = Box::new(move || {
+                        if links3.pending(i) && links3.reap(&rt3, i) {
+                            inner3.unpark_idle(&rt3);
+                        }
+                    });
+                    HAND_ON.with(|h| *h.borrow_mut() = Some(on));
+                    work(&rt2, &inner, &links, i);
+                })
             })
             .collect();
         let deadlines = Daemon::new(rt.clone(), Role::Deadlines);

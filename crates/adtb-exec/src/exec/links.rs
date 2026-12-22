@@ -200,6 +200,12 @@ impl<R: Runtime> Links<R> {
         self.table.lock(rt).wake(id)
     }
 
+    /// Returns whether worker `i`'s queue holds a completion, without waiting for its lock or
+    /// yielding.
+    pub(super) fn pending(&self, i: usize) -> bool {
+        self.queues[i].try_lock().is_some_and(|q| q.io.ready())
+    }
+
     /// Hand each completion on worker `i`'s queue to the connection that submitted it, waking
     /// it. Returns whether one became ready.
     ///

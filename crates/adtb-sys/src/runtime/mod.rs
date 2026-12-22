@@ -400,6 +400,9 @@ pub trait Io: Send {
 
     /// Returns a completed op without blocking, if one is ready.
     fn poll(&mut self) -> Option<Completion>;
+
+    /// Returns whether a completed op is ready to poll, without blocking or yielding.
+    fn ready(&self) -> bool;
 }
 
 /// The physical memory and the cores of the machine a process runs on.

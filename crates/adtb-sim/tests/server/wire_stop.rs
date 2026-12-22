@@ -9,6 +9,7 @@ use adtb::runtime::Instant;
 use adtb_testkit::{Rng, profile};
 
 use super::*;
+use crate::embedding::{JOINED, LONG_RUN, SPILLING, cancel_bound, device_op};
 
 const STORAGE: u64 = 107;
 /// Enough names that a read of them all passes [`CREDIT`].
@@ -342,4 +343,52 @@ fn a_shutdown_closes_a_refused_or_ungreeted_connection_its_peer_leaves_open() {
             },
         );
     }
+}
+
+/// Past a cancelled statement's own bound, the device ops a Cancel waits for over the wire: the
+/// spill op the statement starts at the check that hands the Cancel on, and the log write and
+/// sync of the call's audit row.
+const WIRE_OPS: u32 = 3;
+
+/// A Cancel on the stream of a running CallText is answered `Cancelled` once the spill ops in
+/// flight and the call's audit row end and the Cancel and the Error cross the network.
+#[test]
+fn a_cancel_stops_a_running_call_within_the_spill_ops_in_flight() {
+    let spilling = |rt: &SimRuntime, db: Database<SimRuntime>| {
+        db.close().expect("it closes");
+        let opts = OpenOptions {
+            query_memory: adtb::QueryMemory::default().with_per_query(Some(SPILLING)),
+            ..open::options(2)
+        };
+        open::opened(rt, "wire.adt", &Log::new(LOG.iter().copied()), &opts)
+    };
+    served_to(38, JOINED, Ending::Shutdown, spilling, |rt, addr| {
+        let hops = adtb_sim::NetFaults::default().delay.1 * 2;
+        let bound = cancel_bound() + device_op() * WIRE_OPS + hops;
+        let group = "from a in shop::customers, b in shop::customers \
+            group a.name ++ b.name by b.name into g select { k: g.key, n: count(x for x in g) }";
+        let (mut c, _) = ready(rt, addr, None);
+        let started = rt.now();
+        c.message(1, Kind::CallText, &text(group, Vec::new(), CREDIT));
+        let (_, last) = until_final(&mut c, 1);
+        end_of(&last);
+        let took = rt.now().saturating_since(started);
+        assert!(
+            took >= bound * LONG_RUN,
+            "the call ran {took:?}, under {LONG_RUN} times the bound {bound:?}"
+        );
+        c.message(3, Kind::CallText, &text(group, Vec::new(), CREDIT));
+        nap(rt, took / 2);
+        let at = rt.now();
+        c.message(3, Kind::Cancel, &[]);
+        let (_, last) = until_final(&mut c, 3);
+        let lag = rt.now().saturating_since(at);
+        assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last));
+        assert!(
+            lag <= bound,
+            "answered {lag:?} after the Cancel, past {bound:?}"
+        );
+        c.close();
+        Vec::new()
+    });
 }

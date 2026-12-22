@@ -177,8 +177,13 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             caller: text.caller.cloned(),
             tally: tx.tally(),
             options,
+            spill: exec::Spill::new(
+                db.pager.drives(),
+                grant.clone(),
+                options.spill_bytes,
+                stop.halt(),
+            ),
             stop,
-            spill: exec::Spill::new(db.pager.drives(), grant.clone(), options.spill_bytes),
             grant,
             store: db.store(tx),
             drawn: RefCell::new(rows_in.held()),
@@ -259,7 +264,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             tally: None,
             options: db.options,
             stop: super::Stop::default(),
-            spill: exec::Spill::new(db.pager.drives(), grant.clone(), db.options.spill_bytes),
+            spill: exec::Spill::new(
+                db.pager.drives(),
+                grant.clone(),
+                db.options.spill_bytes,
+                exec::Stop::default(),
+            ),
             drawn: RefCell::new(grant.held()),
             undo: RefCell::new(UndoLog::new(&grant)),
             rows_in: grant.clone(),
@@ -1172,7 +1182,12 @@ impl<R: Runtime> Database<R> {
         mut each: impl FnMut(Val) -> Result<(), E>,
     ) -> Result<(), E> {
         let stmt = Stmt::reader(self, tx, grant.clone());
-        let spill = exec::Spill::new(self.pager.drives(), grant.clone(), usize::MAX);
+        let spill = exec::Spill::new(
+            self.pager.drives(),
+            grant.clone(),
+            usize::MAX,
+            exec::Stop::default(),
+        );
         let mut sorted = exec::Distinct::new(grant);
         let scanned = stmt.each_row(rel, Some(&[ctor]), |_, row| sorted.insert(row, &spill));
         tx.noted(scanned.map_err(Error::from))?;

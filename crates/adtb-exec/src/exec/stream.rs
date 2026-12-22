@@ -88,9 +88,9 @@ impl<R: Runtime> Production<R> {
         };
         Arc::get_mut(&mut self.cx)
             .expect("a production's context is shared only while a unit runs")
-            .deadline = deadline;
+            .spill
+            .stop_at(deadline)?;
         let (cx, run) = (&self.cx, &self.run);
-        cx.check_cancel()?;
         let mut set = run.out(&cx.grant);
         match unit {
             Unit::Pipeline(p, env) => cx.pipeline(run, &p, &env, None, &mut set)?,

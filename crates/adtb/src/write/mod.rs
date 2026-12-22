@@ -45,7 +45,7 @@ pub(crate) mod tests;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -506,12 +506,14 @@ pub(crate) struct Stop {
 impl Stop {
     /// Fail with what stops the statement at `now`, if it is stopped.
     pub(crate) fn check(&self, now: Instant) -> Result<(), exec::Error> {
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(exec::Error::Cancelled);
-        }
-        match &self.deadline {
-            Some(d) if now >= d.at => Err(d.error.clone()),
-            _ => Ok(()),
+        self.halt().check(now)
+    }
+
+    /// Returns what stops the statement's executions and their spill files.
+    pub(crate) fn halt(&self) -> exec::Stop {
+        exec::Stop {
+            cancel: self.cancel.clone(),
+            deadline: self.deadline.clone(),
         }
     }
 
@@ -1317,6 +1319,7 @@ impl<R: Runtime> Database<R> {
     /// unwound, since the counts were last taken, and starts both counts again.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn take_drops(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering;
         let unwound = self.session.unwound.swap(0, Ordering::Relaxed);
         (self.session.dropped.swap(0, Ordering::Relaxed), unwound)
     }
@@ -1380,12 +1383,13 @@ impl<R: Runtime> Database<R> {
         stop: &Stop,
         grant: &Arc<exec::Grant>,
     ) -> Result<exec::Call<R>, Error> {
+        let halt = stop.halt();
         let call = exec::Call::new(
             store.clone(),
             grant.clone(),
             options,
-            stop.cancel.clone(),
-            stop.deadline.clone(),
+            halt.cancel,
+            halt.deadline,
         );
         Ok(call.on(self.pool.clone()))
     }

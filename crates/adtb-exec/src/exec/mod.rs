@@ -57,7 +57,7 @@ pub use rot::{Rot, detail};
 pub use sched::{Admission, Task};
 pub use sched::{Admitted, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped};
 pub use sketch::{Estimates, Frequent, Sketch};
-pub use spill::{Distinct, Merge, Spill};
+pub use spill::{Distinct, Merge, Spill, Stop};
 pub use store::{
     Bindings, Histories, IndexedRows, Listing, Named, PastReads, ProbeBounds, Routes, RowKeys,
     Store, StoredHeap, StoredIndex,
@@ -350,9 +350,7 @@ pub struct Call<R: Runtime> {
     /// pipeline runs on the calling thread.
     pool: Option<Arc<Scheduler<R>>>,
     options: Options,
-    /// Set to stop the execution at its next morsel boundary.
-    cancel: Arc<AtomicBool>,
-    deadline: Option<Deadline>,
+    stop: Stop,
     reads: Option<Arc<dyn RowsRead>>,
     draws: Option<Arc<Draws>>,
 }
@@ -380,8 +378,7 @@ impl<R: Runtime> Call<R> {
             grant,
             pool: None,
             options,
-            cancel,
-            deadline,
+            stop: Stop { cancel, deadline },
             reads: None,
             draws: None,
         }
@@ -459,6 +456,7 @@ fn start<R: Runtime>(
             store.pager().drives(),
             call.grant.clone(),
             call.options.spill_bytes,
+            call.stop,
         ),
         rt,
         shared,
@@ -467,8 +465,6 @@ fn start<R: Runtime>(
         grant: call.grant,
         options: call.options,
         pool: call.pool,
-        cancel: call.cancel,
-        deadline: call.deadline,
     });
     Ok((cx, env))
 }

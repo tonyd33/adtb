@@ -39,8 +39,7 @@ pub(super) struct Ctx<R: Runtime> {
     pub grant: Arc<Grant>,
     pub options: Options,
     pub pool: Option<Arc<Scheduler<R>>>,
-    pub cancel: Arc<AtomicBool>,
-    pub deadline: Option<super::Deadline>,
+    /// The call's spill file, which also holds what stops the call.
     pub spill: Spill<R>,
 }
 
@@ -176,13 +175,7 @@ impl<R: Runtime> Ctx<R> {
     }
 
     pub(super) fn check_cancel(&self) -> Result<(), Error> {
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(Error::Cancelled);
-        }
-        match &self.deadline {
-            Some(d) if self.rt.now() >= d.at => Err(d.error.clone()),
-            _ => Ok(()),
-        }
+        self.spill.stopped()
     }
 
     pub(super) fn eval_env(
@@ -389,12 +382,11 @@ impl<R: Runtime> Ctx<R> {
             grant: self.grant.clone(),
             options: self.options,
             pool: None,
-            cancel: self.cancel.clone(),
-            deadline: self.deadline.clone(),
             spill: Spill::new(
                 self.store.pager().drives(),
                 self.grant.clone(),
                 self.options.spill_bytes,
+                self.spill.stop().clone(),
             ),
         });
         cx.eval_env(body, &env, false)
@@ -855,6 +847,7 @@ impl<R: Runtime> Ctx<R> {
         sel: Sel,
         out: &mut Distinct,
     ) -> Result<(), Error> {
+        self.check_cancel()?;
         if at.step > 0 {
             return self.steps(run, at, (f, sel), out);
         }

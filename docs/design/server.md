@@ -557,8 +557,9 @@ Postconditions:
 - A call whose token is cancelled, or whose deadline has passed, when
   it starts or before it commits fails with `Cancelled` or
   `DeadlineExceeded` and has no effect. One running a query stops at
-  its next morsel boundary, failing alike, or with `StatementLimit {
-  Time }` once a statement runs past `limit`. A call that commits
+  its next stop check, before each morsel an operator takes and each
+  read or write of its spill file, failing alike, or with
+  `StatementLimit { Time }` once a statement runs past `limit`. A call that commits
   returns its commit whatever the token does after.
 - A failed call inside an interactive transaction leaves the
   transaction open without its effects.

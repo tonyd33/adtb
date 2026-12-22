@@ -6,11 +6,14 @@ use adtb_simkit::open;
 use adtb_testkit::process::{once, run};
 use adtb_testkit::profile::every_case;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
-use adtb::runtime::{Clock, Done, HostSize, HostUnread, Io, Op, Runtime, Threads};
+use adtb::runtime::{
+    Clock, Done, HostSize, HostUnread, Instant, Io, Op, Runtime, ThreadId, Threads,
+};
 use adtb::{
     CallOptions, Called, CancelToken, Database, Error, Field, InTxn, LoadOptions, Log, OpenError,
     OpenOptions, Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
@@ -750,7 +753,7 @@ fn a_call_waiting_past_the_transaction_limit_fails_and_ends_its_transaction() {
         holder
             .query_text(rename, &[], &TxnCallOptions::default())
             .expect("the holder's write");
-        let outcome = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let outcome = Arc::new(Mutex::new(None));
         let waiter = {
             let (db, outcome) = (db.clone(), outcome.clone());
             rt.spawn("waiter", move || {
@@ -811,7 +814,7 @@ fn limit_race(rt: &SimRuntime, seed: u64, idle: bool, starts: Duration) {
     );
     let holding = db.testing().running();
     ran(&db, seed, "set setting TransactionLimit = { limit: None }");
-    let outcome = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let outcome = Arc::new(Mutex::new(None));
     let waiter = {
         let (db, rt, outcome) = (db.clone(), rt.clone(), outcome.clone());
         rt.clone().spawn("waiter", move || {
@@ -1033,4 +1036,116 @@ fn a_call_commit_or_rollback_racing_its_transaction_limit_ends_the_transaction_a
         count(AtLimit::Rollback, false, true),
         1,
     );
+}
+
+/// The device ops a cancelled statement waits for at most: the spill write or read in flight,
+/// the spill file's close and its removal, and one more for the scheduling between them.
+const CANCEL_OPS: u32 = 4;
+/// How many times the cancellation bound an uncancelled run of each long statement takes, at
+/// least.
+pub(super) const LONG_RUN: u32 = 10;
+/// The customers the long statements join with themselves.
+pub(super) const JOINED: usize = 200;
+/// The per-query memory under which the long statements spill.
+pub(super) const SPILLING: u64 = 8 << 20;
+/// The fractions of an uncancelled run's time, as divisors, after which a run is cancelled.
+const CANCEL_AT: [u32; 2] = [3, 2];
+
+/// Statements joining `JOINED` customers with themselves, each spilling as it runs: a probe, a
+/// chain forked over a list's elements, and a grouping bound and unnested.
+const LONG_STATEMENTS: [(&str, &str); 3] = [
+    (
+        "probe",
+        "from a in customers, b in customers select a.name ++ b.name",
+    ),
+    (
+        "fork",
+        "from a in customers, x in [a.name, a.name ++ \"!\"], b in customers select x ++ b.name",
+    ),
+    (
+        "group",
+        "from a in customers, b in customers group a.name ++ b.name by b.name into g \
+         select { k: g.key, n: count(x for x in g) }",
+    ),
+];
+
+/// Returns how long after its cancellation a running statement returns at most: `CANCEL_OPS`
+/// of the simulator's longest device op.
+pub(super) fn cancel_bound() -> Duration {
+    device_op() * CANCEL_OPS
+}
+
+/// Returns the longest device op of the simulator's default configuration.
+pub(super) fn device_op() -> Duration {
+    Config::default().latency.1
+}
+
+/// Returns the canceller, a thread that cancels `tok` once `after` has passed, and where it
+/// leaves the instant it cancelled at.
+fn cancel_after(
+    rt: &SimRuntime,
+    tok: &CancelToken,
+    after: Duration,
+) -> (ThreadId, Arc<Mutex<Option<Instant>>>) {
+    let at = Arc::new(Mutex::new(None));
+    let (rt2, tok, cancelled_at) = (rt.clone(), tok.clone(), at.clone());
+    let canceller = rt.spawn("canceller", move || {
+        sleep(&rt2, after);
+        tok.cancel();
+        *cancelled_at.lock().expect("unpoisoned") = Some(rt2.now());
+    });
+    (canceller, at)
+}
+
+/// A statement cancelled as it runs returns `Cancelled` once the spill ops in flight end.
+#[test]
+fn a_cancelled_statement_stops_within_the_spill_ops_in_flight() {
+    let bound = cancel_bound();
+    let mut sim = Sim::new(1, Config::default());
+    run(&mut sim, |rt| {
+        let opts = OpenOptions {
+            query_memory: adtb::QueryMemory::default().with_per_query(Some(SPILLING)),
+            ..with_app()
+        };
+        let db = open::opened(&rt, open::FILE, &log(), &opts);
+        let names: Vec<String> = (0..JOINED).map(|i| format!("\"c{i}\"")).collect();
+        let seed = format!(
+            "insert customers from (from k in [{}] select {{ name: k }})",
+            names.join(", ")
+        );
+        db.query_text(&seed, &[], &CallOptions::default())
+            .expect("the customers insert");
+        for (name, q) in LONG_STATEMENTS {
+            let started = rt.now();
+            db.query_text(q, &[], &CallOptions::default())
+                .unwrap_or_else(|e| panic!("{name} runs: {e:?}"));
+            let took = rt.now().saturating_since(started);
+            assert!(
+                took >= bound * LONG_RUN,
+                "{name} ran {took:?}, under {LONG_RUN} times the bound {bound:?}"
+            );
+            for part in CANCEL_AT {
+                let case = format!("{name} cancelled after 1/{part} of its run");
+                let tok = CancelToken::new();
+                let (canceller, at) = cancel_after(&rt, &tok, took / part);
+                let got = db.query_text(q, &[], &cancelled(&tok)).map(drop);
+                let returned = rt.now();
+                rt.join(canceller);
+                let at = (*at.lock().expect("unpoisoned")).expect("the canceller ran");
+                let cancelled = Error::Rejected {
+                    reason: RejectReason::Cancelled,
+                };
+                assert_eq!(Err(cancelled), got, "{case}");
+                assert!(
+                    at < returned,
+                    "{case}: the statement had returned at {at:?}"
+                );
+                let lag = returned.saturating_since(at);
+                assert!(
+                    lag <= bound,
+                    "{case}: returned {lag:?} after, past {bound:?}"
+                );
+            }
+        }
+    });
 }

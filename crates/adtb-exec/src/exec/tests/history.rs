@@ -73,7 +73,12 @@ fn scan_beside_a_move(grant: usize) {
         let grant = crate::exec::Budget::new(1 << 30)
             .admit(grant)
             .expect("a grant fits");
-        let sp = crate::exec::Spill::new(db.pager().drives(), grant.clone(), usize::MAX);
+        let sp = crate::exec::Spill::new(
+            db.pager().drives(),
+            grant.clone(),
+            usize::MAX,
+            crate::exec::Stop::default(),
+        );
         let mut moved = false;
         let mut rows = Vec::new();
         let listing = store.pages(id).expect("a listing");

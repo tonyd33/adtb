@@ -16,6 +16,13 @@ impl Ring {
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
 }
 
 /// The name of one I/O queue, unique within the process.

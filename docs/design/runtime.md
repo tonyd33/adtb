@@ -87,6 +87,7 @@ the engine's own event loop over one I/O interface:
 trait Io {
   fn submit(&mut self, op: Op) -> Ticket;
   fn poll(&mut self) -> Option<Completion>;
+  fn ready(&self) -> bool;
 }
 struct Worker<I: Io> { io: I, morsels: Queue, ... }
 ```
@@ -450,7 +451,12 @@ Postconditions of the scheduler:
   next step may run on another worker; the completion still arrives on
   the submitting worker's queue.
 - A completion waits at most until the worker it arrived on ends its
-  current task or step. A worker blocked on storage I/O inside a step
+  current task or step, or reaches the next stop check of a statement
+  it runs: before each morsel an operator takes and each read or write
+  of the statement's spill file, a worker hands each completion on its
+  queue to its connection and wakes an idle worker for each connection
+  made ready. A stop check that finds its queue empty, by `ready`,
+  which neither blocks nor yields, does nothing more. A worker blocked on storage I/O inside a step
   ([server.md §5.1](server.md#51-implementation-status)) delays the completions on its queue by as long.
 - A step that raises a fatal I/O failure ends its connection, not its
   worker: the connection's later steps enter the engine no more, end it

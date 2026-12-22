@@ -1487,4 +1487,12 @@ impl Io for SimIo {
         let mut st = self.rt.reschedule(st);
         st.rings[self.ring].pop_front()
     }
+
+    fn ready(&self) -> bool {
+        !self.unrun.is_empty()
+            || self
+                .rt
+                .enter()
+                .is_some_and(|st| !st.rings[self.ring].is_empty())
+    }
 }

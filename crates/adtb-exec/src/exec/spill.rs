@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_sys::lock::Lock;
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, Done, FileId, Instant, IoError, Op, Runtime};
 use crate::storage::{Driver, Drives, Failed, Malformed, Reader};
 
 use super::memory::{Arena, Grant};
 use super::value::{F32, F64, Val};
-use super::{Error, Exceeded, Rot};
+use super::{Deadline, Error, Exceeded, Rot};
 
 /// The unit of spill file I/O.
 const BLOCK: usize = 4096;
@@ -27,6 +27,29 @@ struct File<R: Runtime> {
     end: u64,
 }
 
+/// What stops a call: its cancellation and its deadline. The default never stops it.
+#[derive(Clone, Debug, Default)]
+pub struct Stop {
+    pub cancel: Arc<AtomicBool>,
+    pub deadline: Option<Deadline>,
+}
+
+impl Stop {
+    /// Fail with `Cancelled` once the call is cancelled, else with the deadline's error once
+    /// `now` reaches it. On a scheduler's worker, first hand the completions on its queue to
+    /// their connections.
+    pub fn check(&self, now: Instant) -> Result<(), Error> {
+        super::sched::hand_on();
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        match &self.deadline {
+            Some(d) if now >= d.at => Err(d.error.clone()),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// The spill file of one call, made on its first write and removed when the call ends.
 ///
 /// Its buffers are outside the call's grant: each writer and reader holds at most one chunk.
@@ -34,6 +57,8 @@ pub struct Spill<R: Runtime> {
     drives: Drives<R>,
     grant: Arc<Grant>,
     limit: usize,
+    /// Checked before each read and write of the file.
+    stop: Stop,
     file: Lock<Option<File<R>>>,
 }
 
@@ -53,14 +78,31 @@ struct Extent {
 
 impl<R: Runtime> Spill<R> {
     /// Returns a spill area of at most `limit` bytes for the call holding `grant`, over drivers
-    /// of `drives`.
-    pub fn new(drives: Drives<R>, grant: Arc<Grant>, limit: usize) -> Spill<R> {
+    /// of `drives`, whose reads and writes fail once `stop` stops the call.
+    pub fn new(drives: Drives<R>, grant: Arc<Grant>, limit: usize, stop: Stop) -> Spill<R> {
         Spill {
             drives,
             grant,
             limit,
+            stop,
             file: Lock::new(None),
         }
+    }
+
+    pub(super) fn stop(&self) -> &Stop {
+        &self.stop
+    }
+
+    /// Stop the call at `deadline` in place of its earlier one, and fail at once with what stops
+    /// it, if anything does.
+    pub(super) fn stop_at(&mut self, deadline: Option<Deadline>) -> Result<(), Error> {
+        self.stop.deadline = deadline;
+        self.stopped()
+    }
+
+    /// Fail with what stops the call, if it is stopped.
+    pub(super) fn stopped(&self) -> Result<(), Error> {
+        self.stop.check(self.drives.rt().now())
     }
 
     /// Returns the error of a call whose spilling would pass its spill bound.
@@ -102,6 +144,7 @@ impl<R: Runtime> Spill<R> {
     }
 
     fn write(&self, bytes: &[u8]) -> Result<Extent, Error> {
+        self.stopped()?;
         let padded = bytes.len().div_ceil(BLOCK) * BLOCK;
         let mut slot = self.file.lock(self.drives.rt());
         if slot.is_none() {
@@ -135,6 +178,7 @@ impl<R: Runtime> Spill<R> {
     }
 
     fn read(&self, e: Extent) -> Result<Vec<u8>, Error> {
+        self.stopped()?;
         let padded = e.len.div_ceil(BLOCK) * BLOCK;
         let mut slot = self.file.lock(self.drives.rt());
         let f = slot
@@ -649,7 +693,7 @@ impl<'a, R: Runtime> Merge<'a, R> {
 mod tests {
     use adtb_sim::{Config, Outcome, Sim};
 
-    use super::{CHUNK, Drives, Records, Spill, Writer};
+    use super::{CHUNK, Drives, Records, Spill, Stop, Writer};
     use crate::exec::Budget;
     use crate::exec::value::Val;
 
@@ -658,7 +702,7 @@ mod tests {
         let mut sim = Sim::new(0, Config::default());
         let outcome = sim.run(|rt| {
             let grant = Budget::new(1 << 20).admit(1 << 20).expect("a grant fits");
-            let sp = Spill::new(Drives::alone(rt), grant, usize::MAX);
+            let sp = Spill::new(Drives::alone(rt), grant, usize::MAX, Stop::default());
             let records: Vec<Vec<Val>> = (0..=3 * CHUNK)
                 .step_by(97)
                 .map(|n| vec![Val::text(&"x".repeat(n)), Val::Int(n as i64)])

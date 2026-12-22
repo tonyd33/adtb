@@ -67,7 +67,12 @@ impl<R: Runtime> Restoring<'_, R> {
                 &Stop::default(),
             )
             .map_err(&failed)?;
-        let spill = crate::exec::Spill::new(db.pager.drives(), grant.clone(), usize::MAX);
+        let spill = crate::exec::Spill::new(
+            db.pager.drives(),
+            grant.clone(),
+            usize::MAX,
+            crate::exec::Stop::default(),
+        );
         let mut sorted = crate::exec::Distinct::new(&grant);
         read(&mut |rows| {
             rows.into_iter()
@@ -320,7 +325,12 @@ pub(super) struct Keyed<R: Runtime> {
 impl<R: Runtime> Keyed<R> {
     pub(super) fn new(db: &Database<R>, grant: &Arc<crate::exec::Grant>) -> Keyed<R> {
         Keyed {
-            spill: crate::exec::Spill::new(db.pager.drives(), grant.clone(), usize::MAX),
+            spill: crate::exec::Spill::new(
+                db.pager.drives(),
+                grant.clone(),
+                usize::MAX,
+                crate::exec::Stop::default(),
+            ),
             sorted: crate::exec::Distinct::new(grant),
         }
     }
