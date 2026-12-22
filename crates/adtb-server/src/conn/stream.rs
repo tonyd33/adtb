@@ -286,7 +286,10 @@ impl<R: Runtime> Stream<R> {
                 attempts,
                 incomplete: cut,
             } => end(Some(*position), None, *attempts, *cut || incomplete),
-            Completion::Provisional { snapshot } => end(None, Some(*snapshot), 1, incomplete),
+            Completion::Provisional {
+                snapshot,
+                incomplete: cut,
+            } => end(None, Some(*snapshot), 1, *cut || incomplete),
             Completion::Read { .. } => return Some(error(&self.stopped())),
             Completion::Failed(e) => {
                 let cancelled = matches!(

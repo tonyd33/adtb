@@ -752,7 +752,8 @@ the one before it to let go of the transaction. A request lets go when
 its task ends: once drained, cancelled or dropped. A call settles
 `Provisional`, with the position of the transaction's snapshot, when
 its statements end; a later cancel, drop or idle expiry abandons its
-remaining output and leaves its effects. Cancelling or dropping a
+remaining output, marks the completion incomplete and leaves its
+effects. Cancelling or dropping a
 Begin, Commit or Rollback does not stop it, and none of them takes a
 memory grant. A failed call takes back its statements; a failure whose
 class ends the transaction, a serialization failure or the transaction

@@ -836,9 +836,9 @@ impl<R: Runtime> Call<R> {
                 drop(lent);
                 let results = self.whole(e, rows)?;
                 self.audit(e, None)?;
-                self.shared.defer(|s| {
-                    s.settle(Completion::Provisional { snapshot });
-                    ((), [s.observer.take(), None])
+                self.settle(Completion::Provisional {
+                    snapshot,
+                    incomplete: false,
                 });
                 self.phase = Phase::Output(Output {
                     results,

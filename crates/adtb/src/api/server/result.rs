@@ -195,9 +195,11 @@ pub enum Completion {
         txn: TxnId,
     },
     /// A call of an interactive transaction, its effects provisional until the transaction
-    /// commits, at the position of the transaction's snapshot.
+    /// commits, at the position of the transaction's snapshot. `incomplete` when its output was
+    /// abandoned before every batch was delivered.
     Provisional {
         snapshot: Position,
+        incomplete: bool,
     },
     RolledBack,
     Failed(Error),

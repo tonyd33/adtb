@@ -90,6 +90,9 @@ pub(super) struct State {
     /// Set once a call of an interactive transaction has run its statements: a request then
     /// abandons its output and leaves its effects.
     pub(super) provisional: bool,
+    /// Set once the output of a committed or provisional call is abandoned, which marks its
+    /// completion incomplete whenever it settles.
+    abandoned: bool,
     /// The transport's waker, which wakes with the waking thread unmarked.
     pub(super) observer: Option<Waker>,
     /// The call's waker while it waits for capacity or the drain acknowledgement.
@@ -141,18 +144,38 @@ impl State {
             c => c,
         };
         self.settled = Some(c);
+        self.mark_abandoned();
     }
 
-    /// Abandon the output of a committed call: discard unobserved batches and mark the commit
-    /// incomplete. A no-op once the output has been produced and drained.
+    /// Abandon the output of a committed or provisional call: discard unobserved batches and,
+    /// when a batch is discarded or still to come, mark its completion incomplete, now or when it
+    /// settles. A no-op once the output has been produced and drained.
     pub(super) fn abandon(&mut self) {
         if self.drained && self.produced {
             return;
         }
+        self.abandoned |= !self.out.is_empty() || !self.produced;
         self.out.clear();
         self.produced = true;
-        if let Some(Completion::Committed { incomplete, .. }) = &mut self.settled {
-            *incomplete = true;
+        self.mark_abandoned();
+    }
+
+    fn mark_abandoned(&mut self) {
+        if !self.abandoned {
+            return;
+        }
+        match &mut self.settled {
+            Some(
+                Completion::Committed { incomplete, .. }
+                | Completion::Provisional { incomplete, .. },
+            ) => *incomplete = true,
+            Some(
+                Completion::Read { .. }
+                | Completion::Begun { .. }
+                | Completion::RolledBack
+                | Completion::Failed(_),
+            )
+            | None => {}
         }
     }
 
