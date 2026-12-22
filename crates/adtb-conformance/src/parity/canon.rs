@@ -3,7 +3,8 @@
 //! the order it first appears in, and each position an error names by its rank among the commit
 //! positions the run's operations reported. The two runs read the clock at other times and draw
 //! other ids, and the server's audit rows of the wire run's calls commit where the in-process
-//! run does not, so these compare by order and not by value.
+//! run does not, so these compare by order and not by value. The time an operator of an explain
+//! analyze took is measured apart in each run and is left out.
 
 use std::collections::BTreeSet;
 
@@ -263,6 +264,7 @@ impl Ranks {
                     self.instants.binary_search(n).unwrap_or(usize::MAX)
                 )
             }
+            Value::Text(t) => format!("{:?}", Value::Text(unmeasured(t))),
             Value::Record(vs) => format!("({})", self.all(vs).join(", ")),
             Value::Ctor { tag, fields } => format!("{tag}({})", self.all(fields).join(", ")),
             Value::Set(vs) => {
@@ -277,4 +279,36 @@ impl Ranks {
     fn all(&self, vs: &[Value]) -> Vec<String> {
         vs.iter().map(|v| self.canon(v)).collect()
     }
+}
+
+/// Returns `text` with the time of each operator an explain analyze document or its text form
+/// states replaced by `_`.
+fn unmeasured(text: &str) -> String {
+    let document = masked(text, "\"time_us\": ", "");
+    let lines = document.split_inclusive('\n').map(|line| {
+        if line.trim_start().starts_with("actual rows ") {
+            masked(line, " time ", "us")
+        } else {
+            line.to_owned()
+        }
+    });
+    lines.collect()
+}
+
+/// Returns `text` with each run of digits between `mark` and `unit` replaced by `_`.
+fn masked(text: &str, mark: &str, unit: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(mark) {
+        let (head, after) = rest.split_at(at + mark.len());
+        out.push_str(head);
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        rest = after;
+        if digits > 0 && after[digits..].starts_with(unit) {
+            out.push('_');
+            rest = &after[digits..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
