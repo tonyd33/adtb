@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use adtb_wire::cert::Name;
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
@@ -39,7 +40,7 @@ pub struct Secured {
     pub binding: Arc<[u8]>,
     /// The subject of the client's certificate when it presented one that a trusted authority
     /// issued and that is valid now.
-    pub client: Option<String>,
+    pub client: Option<Name>,
 }
 
 fn provider() -> Arc<CryptoProvider> {

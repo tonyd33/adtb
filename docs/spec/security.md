@@ -191,7 +191,21 @@ unmap peer 1 on tls_main
 
 `map peer PATTERN on LISTENER to ROLE` appends a rule with the next
 ordinal of that listener; `unmap peer ORDINAL on LISTENER` removes
-one. A pattern is a text in which `*` matches any run of characters.
+one. A pattern for a peer's OS user name is a text in which `*` matches
+any run of characters. A pattern for a certificate's subject is a
+distinguished name written as RFC 4514 states, and the subject is read
+as one, never as text: the pattern matches a subject of the same
+relative names in the same order, each of the same attributes in the
+order the certificate holds them, each of the same type and with a
+value the pattern's value matches. A type is written as its short name
+`CN`, `C`, `L`, `ST`, `STREET`, `O`, `OU`, `UID` or `DC`, in any case,
+or as its dotted identifier. An unescaped `*` in a value matches any
+run of characters within that one value, never across a `,`, `+` or
+`=` that separates relative names, attributes or a type from its
+value; `\2a` is a literal `*`. A value written as `#` and hex matches
+only a value of no string type whose DER that hex is. A pattern that
+does not parse as RFC 4514 matches no certificate, and a certificate
+whose subject does not parse matches no pattern.
 The listener addresses and the sources each listener accepts are
 open-time settings of the server process
 ([catalog.md](catalog.md#10-configuration)).

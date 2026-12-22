@@ -13,6 +13,7 @@ use adtb::{
     CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
     RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
 };
+use adtb_wire::cert::Presented;
 use adtb_wire::wire::{
     self, Call, CallText, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header, Hello, Kind,
     Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused, StreamId,
@@ -313,11 +314,14 @@ impl<R: Runtime> Wire<R> {
             None => Err(failed()),
             Some(Mechanism::Peer) => match &origin.user {
                 None => return,
-                Some(user) => self.mapped(&origin.listener, user.as_deref().ok()),
+                Some(user) => {
+                    let user = user.as_deref().ok().map(Presented::User);
+                    self.mapped(&origin.listener, user)
+                }
             },
             Some(Mechanism::Certificate) => {
-                let subject = origin.tls.as_ref().and_then(|t| t.client.as_deref());
-                self.mapped(&origin.listener, subject)
+                let subject = origin.tls.as_ref().and_then(|t| t.client.as_ref());
+                self.mapped(&origin.listener, subject.map(Presented::Subject))
             }
             Some(Mechanism::Scram { plus }) => {
                 match Challenge::new(&self.config.db, hello, plus) {
@@ -338,7 +342,7 @@ impl<R: Runtime> Wire<R> {
     fn mapped(
         &self,
         listener: &str,
-        credential: Option<&str>,
+        credential: Option<Presented<'_>>,
     ) -> Result<String, (Refusal, String)> {
         let Some(credential) = credential else {
             return Err(failed());

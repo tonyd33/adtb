@@ -27,6 +27,10 @@ struct Certs {
     untrusted: Cert,
     /// Mapped by its subject, but expired at `now`.
     expired: Cert,
+    /// `CN=evil,O=x.web.internal`, whose text the pattern's `*` matches across a `,`.
+    across_names: Cert,
+    /// `CN=evil+OU=x.web.internal`, whose text the pattern's `*` matches across a `+`.
+    across_attributes: Cert,
 }
 
 impl Certs {
@@ -37,6 +41,8 @@ impl Certs {
             [("CN", "app.web.internal")],
             [("CN", "intruder.example")],
         ];
+        let across_names = [("O", "x.web.internal"), ("CN", "evil")];
+        let across_attributes = [("CN", "evil"), ("+OU", "x.web.internal")];
         let profile = |subject| Profile {
             subject,
             dns: None,
@@ -58,6 +64,8 @@ impl Certs {
                 not_after: now - Duration::from_secs(86_400),
                 ..profile(&app)
             }),
+            across_names: ca.issue(&profile(&across_names)),
+            across_attributes: ca.issue(&profile(&across_attributes)),
             ca,
         }
     }
@@ -248,6 +256,22 @@ const ATTEMPTS: &[Attempt] = &[
     attempt(
         "certificate, expired",
         Via::TlsAs(|c| &c.expired),
+        CERT,
+        "web",
+        None,
+        false,
+    ),
+    attempt(
+        "certificate, a wildcard across relative names",
+        Via::TlsAs(|c| &c.across_names),
+        CERT,
+        "web",
+        None,
+        false,
+    ),
+    attempt(
+        "certificate, a wildcard across attributes",
+        Via::TlsAs(|c| &c.across_attributes),
         CERT,
         "web",
         None,

@@ -351,15 +351,15 @@ that is not retired. Each migration refuses, naming every blocking
 bundle, when a live bundle's owner other than the schema owner would
 lack with grant option a grant its translation uses.
 
-`RoleAuthority::peer_role(listener, user)` returns the role the first
-rule of `listener` in `catalog::peer_mappings`, in ordinal order, maps
-the OS user `user` to, a `*` in its pattern matching any run of
-characters, or `None` when no rule matches; `map_peer` appends a rule
+`RoleAuthority::peer_role` returns the role the first rule of a
+listener in `catalog::peer_mappings`, in ordinal order, maps what the
+peer presents to, an OS user name or a certificate's parsed subject,
+each matched as [../spec/security.md §2.2](../spec/security.md#22-sources)
+states, or `None` when no rule matches; `map_peer` appends a rule
 with the listener's next ordinal as the embedded owner. The server
 compares the mapped role with the Hello's and issues the session; any
-mismatch, a missing rule or role and an unknown user answer one
-`AuthFailed`. A certificate maps by the same rules, its subject the
-text a pattern matches.
+mismatch, a missing rule or role, an unknown user and a subject that
+does not parse answer one `AuthFailed`.
 
 `RoleAuthority::set_password(role, password)` replaces the role's
 credential with the SCRAM-SHA-256 verifier of the password under a

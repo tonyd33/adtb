@@ -25,7 +25,8 @@ impl std::fmt::Debug for Cert {
 /// What a certificate states besides its key.
 #[derive(Clone, Copy, Debug)]
 pub struct Profile<'a> {
-    /// Its subject's attributes in order, each a type of `CN`, `O` and `OU` and a value.
+    /// Its subject's attributes in order, each a type of `CN`, `O` and `OU` and a value; a type
+    /// written with a leading `+` joins the relative name of the attribute before it.
     pub subject: &'a [(&'a str, &'a str)],
     /// The DNS name a server's certificate is for.
     pub dns: Option<&'a str>,
@@ -63,23 +64,29 @@ fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
 const ED25519: &[u8] = &[0x06, 0x03, 0x2b, 0x65, 0x70];
 
 fn name(attrs: &[(&str, &str)]) -> Vec<u8> {
-    let rdns: Vec<Vec<u8>> = attrs
-        .iter()
-        .map(|(ty, value)| {
-            let arc = match *ty {
-                "CN" => 3,
-                "O" => 10,
-                "OU" => 11,
-                other => panic!("a test names no attribute type {other}"),
-            };
-            let pair = seq(&[
-                vec![0x06, 0x03, 0x55, 0x04, arc],
-                tlv(0x0c, value.as_bytes()),
-            ]);
-            tlv(0x31, &pair)
-        })
-        .collect();
-    seq(&rdns)
+    let mut rdns: Vec<Vec<u8>> = Vec::new();
+    for (ty, value) in attrs {
+        let (joined, ty) = match ty.strip_prefix('+') {
+            Some(ty) => (true, ty),
+            None => (false, *ty),
+        };
+        let arc = match ty {
+            "CN" => 3,
+            "O" => 10,
+            "OU" => 11,
+            other => panic!("a test names no attribute type {other}"),
+        };
+        let pair = seq(&[
+            vec![0x06, 0x03, 0x55, 0x04, arc],
+            tlv(0x0c, value.as_bytes()),
+        ]);
+        match rdns.last_mut() {
+            Some(rdn) if joined => rdn.extend(pair),
+            _ => rdns.push(pair),
+        }
+    }
+    let sets: Vec<Vec<u8>> = rdns.iter().map(|rdn| tlv(0x31, rdn)).collect();
+    seq(&sets)
 }
 
 /// Returns `t` as an ASN.1 UTCTime.
