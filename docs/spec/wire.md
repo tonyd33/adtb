@@ -272,13 +272,15 @@ After Ready an Error body is a value of the prelude sum `Error` (§11).
 
 ### 3.3 Authentication
 
-A listener accepts a configured set of mechanisms
-([security.md](security.md#2-authentication)). A Hello naming one the
-listener does not accept is answered with Error `AuthFailed`.
+The mechanisms a listener accepts are fixed by its transport
+([security.md](security.md#22-sources)): a Unix-socket listener accepts
+`peer` and `SCRAM-SHA-256`, a TCP listener `SCRAM-SHA-256-PLUS` and
+`certificate`. A Hello naming one the listener does not accept is
+answered with Error `AuthFailed`.
 
 | Mechanism | Transport | Exchange |
 | --- | --- | --- |
-| `SCRAM-SHA-256-PLUS` | TCP | SCRAM-SHA-256 (RFC 7677) with channel binding `tls-server-end-point` (RFC 5929). Hello carries client-first; AuthChallenge carries server-first; AuthResponse carries client-final; Ready carries server-final. The SCRAM username attribute must be empty: the role is the Hello field. |
+| `SCRAM-SHA-256-PLUS` | TCP | SCRAM-SHA-256 (RFC 7677) with channel binding `tls-server-end-point` (RFC 5929): the hash of the server certificate under the hash its signature algorithm names, SHA-256 when that is MD5 or SHA-1 or when it names none, as Ed25519 does. The password is normalized to NFKC first. Hello carries client-first; AuthChallenge carries server-first; AuthResponse carries client-final; Ready carries server-final. The SCRAM username attribute must be empty: the role is the Hello field. |
 | `SCRAM-SHA-256` | Unix socket | As above without channel binding. A TCP listener must refuse it. |
 | `certificate` | TCP | The client certificate of the TLS handshake, mapped to a role by the listener's mapping; no AuthChallenge. |
 | `peer` | Unix socket | The OS credentials of the socket peer, mapped to a role by the listener's mapping; no AuthChallenge. |

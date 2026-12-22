@@ -116,7 +116,9 @@ are of two kinds (§3.2): relation grants on the schema's relation
 variables and `grant call fn` are operators in migrations, and the
 others are ad hoc statements.
 `alter role R password p` takes the password as a parameter `p` of
-type `Text`, so the secret never appears in statement text:
+type `Text`, so the secret never appears in statement text. A password
+is normalized to NFKC before SCRAM uses it, both where the verifier is
+stored and in every client that proves it:
 
 ```adt
 -- given p: Text
@@ -162,8 +164,9 @@ new mappings must be added explicitly.
 
 ### 2.2 Sources
 
-Each listener of a server states which authentication sources it
-accepts; they stack per listener.
+The sources a listener accepts are fixed by its transport: a
+Unix-socket listener accepts peer and password, a TCP listener password
+and certificate.
 
 | Source | Transport | What proves the role |
 | --- | --- | --- |
