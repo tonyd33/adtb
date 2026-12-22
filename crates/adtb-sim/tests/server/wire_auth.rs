@@ -1,8 +1,7 @@
 //! Authentication over the simulated network: peer and SCRAM without channel binding on a Unix
-//! socket, and certificate and SCRAM with channel binding over TLS on TCP, through the Rust
-//! client. Each expected
-//! outcome is the one wire.md 3.3 and security.md 2.2 state: Ready for a proven role, and one
-//! `AuthFailed` with no detail for every failure.
+//! socket, and certificate and SCRAM with channel binding over TLS on TCP. Each attempt is
+//! answered Ready for a proven role and one `AuthFailed` with no detail for every failure, and
+//! writes one `Login` audit row.
 
 use std::time::SystemTime;
 

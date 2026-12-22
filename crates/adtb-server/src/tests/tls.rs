@@ -44,7 +44,7 @@ fn completes(tls: &Tls, ca: &Cert, alpn: Vec<Vec<u8>>) -> bool {
     panic!("the handshake neither completes nor fails in 8 flights");
 }
 
-/// wire.md 1.2: the server refuses the TLS handshake of a client that offers no ALPN id or none
+/// The server refuses the TLS handshake of a client that offers no ALPN id or none
 /// it serves.
 #[test]
 fn a_handshake_completes_only_for_a_client_offering_alpn_adt() {
