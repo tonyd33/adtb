@@ -102,8 +102,9 @@ pub use load::{Appender, Load, LoadOptions, LoadReport};
 pub use metrics::MetricsCallback;
 pub use registered::{Called, InTxn, Registered, Registration};
 pub use server::{
-    Binding, CallDescriptor, CallKind, Capability, Completion, Format, Layout, Observation, Pins,
-    ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task, TaskOptions, TxnLimits,
+    Binding, CallDescriptor, CallKind, Capability, Completion, Credential, Format, Layout,
+    Observation, Pins, ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task, TaskOptions,
+    TxnLimits,
 };
 pub use sized::QueryMemory;
 pub use stop::CancelToken;

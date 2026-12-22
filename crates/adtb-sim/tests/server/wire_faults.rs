@@ -1,16 +1,20 @@
 //! The Rust client and the server across network faults: delays, short counts, drops, resets at
 //! drawn socket ops and partitions, under a workload of calls, text calls and interactive
-//! transactions with Cancel from two clients. Each outcome is checked against the workload's own
-//! model of what its request may return, and the rows at the end against every outcome.
+//! transactions with Cancel from two clients, on a Unix socket or over TLS by the seed. Each
+//! outcome is checked against the workload's own model of what its request may return, and the
+//! rows at the end against every outcome.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use adtb::runtime::Instant;
 use adtb_client as client;
+use adtb_server::Tls;
 use adtb_sim::{NetFaults, Node};
+use adtb_testkit::certs::{Cert, Profile, always};
 use adtb_testkit::{Rng, profile};
 use adtb_wire::wire::{Begin, Commit};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use super::*;
 
@@ -189,6 +193,8 @@ struct Run {
     received: Vec<Vec<Instant>>,
     /// The name of each row at the end, read without faults, or why the read failed.
     end: Option<Result<Vec<String>, String>>,
+    /// Whether its clients reached the server over TLS.
+    tls: bool,
 }
 
 fn inside(txn: u64) -> CallOptions {
@@ -493,13 +499,38 @@ fn step(
     }
 }
 
-/// Returns a connection of `web` bound to the bundle, connecting again while a fault ends the
-/// handshake.
-fn connect(rt: &SimRuntime, addr: &Addr) -> Result<Conn, String> {
+/// The password of `web` over TLS.
+const PASSWORD: &str = "pencil";
+
+/// Returns the options of a run's clients and the TLS its listener serves: `web` by peer
+/// authentication on a Unix socket, or by SCRAM with channel binding over TLS when `tls`.
+fn transport(tls: bool) -> (client::Options, Option<Tls>) {
     let mut opts = client::Options::peer("web", bound());
     opts.wait = PATIENCE;
+    if !tls {
+        return (opts, None);
+    }
+    let (not_before, not_after) = always();
+    let ca = Cert::authority("adtb test authority");
+    let server = ca.issue(&Profile {
+        subject: &[("CN", "db.test")],
+        dns: Some("db.test"),
+        not_before,
+        not_after,
+    });
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server.key));
+    let served = Tls::new(vec![CertificateDer::from(server.der)], key, Vec::new());
+    let roots = [CertificateDer::from(ca.der)];
+    opts.tls = Some(client::Tls::new(&roots, "db.test", None).expect("the client's TLS loads"));
+    opts.mechanism = "SCRAM-SHA-256-PLUS".to_owned();
+    opts.password = Some(client::Password(PASSWORD.to_owned()));
+    (opts, Some(served.expect("the server's TLS loads")))
+}
+
+/// Returns a connection by `opts`, connecting again while a fault ends the handshake.
+fn connect(rt: &SimRuntime, addr: &Addr, opts: &client::Options) -> Result<Conn, String> {
     for _ in 0..64 {
-        match Conn::connect(rt, addr, &opts) {
+        match Conn::connect(rt, addr, opts) {
             Ok(c) => return Ok(c),
             Err(client::Error::Io(IoError::Reset) | client::Error::Closed) => {}
             Err(e) => return Err(format!("the handshake fails: {e:?}")),
@@ -519,7 +550,12 @@ fn names_of(me: usize, i: usize, ask: Ask) -> Vec<String> {
 }
 
 /// Run `asks` as client `me`, connecting again after each connection lost.
-fn client(rt: &SimRuntime, addr: &Addr, me: usize, asks: &[Ask]) -> Vec<Settled> {
+fn client(
+    rt: &SimRuntime,
+    (addr, opts): (&Addr, &client::Options),
+    me: usize,
+    asks: &[Ask],
+) -> Vec<Settled> {
     rt.set_node(Node(1));
     let mut io = rt.io();
     let mut conn: Option<Conn> = None;
@@ -528,7 +564,7 @@ fn client(rt: &SimRuntime, addr: &Addr, me: usize, asks: &[Ask]) -> Vec<Settled>
         let names = names_of(me, i, ask);
         let c = match conn.take() {
             Some(c) => Ok(c),
-            None => connect(rt, addr),
+            None => connect(rt, addr, opts),
         };
         let sent = rt.now();
         let s = match c {
@@ -583,8 +619,8 @@ fn partition(rt: &SimRuntime, drawn: &[(Duration, Duration)]) -> Vec<(Instant, I
 }
 
 /// Returns the name of each row of `shop::customers`, read on a new connection.
-fn rows(rt: &SimRuntime, addr: &Addr) -> Result<Vec<String>, String> {
-    let mut c = connect(rt, addr)?;
+fn rows(rt: &SimRuntime, addr: &Addr, opts: &client::Options) -> Result<Vec<String>, String> {
+    let mut c = connect(rt, addr, opts)?;
     let reply = (c.call_text(
         "from c in shop::customers select c",
         Vec::new(),
@@ -623,9 +659,17 @@ fn run(seed: u64) -> Run {
     let asks: Vec<Vec<Ask>> = (0..CLIENTS)
         .map(|_| (0..6).map(|_| Ask::draw(&mut rng)).collect())
         .collect();
-    let out = Arc::new(Mutex::new(Run::default()));
+    let tls = rng.below(2) == 0;
+    let (opts, served) = transport(tls);
+    let out = Arc::new(Mutex::new(Run {
+        tls,
+        ..Run::default()
+    }));
     let kept = out.clone();
-    let limits = |_: &SimRuntime, db: Database<SimRuntime>| {
+    let limits = move |_: &SimRuntime, db: Database<SimRuntime>| {
+        if tls {
+            (db.role_authority().set_password("web", PASSWORD)).expect("the password");
+        }
         let ms = TXN_IDLE.as_millis();
         write(
             &db,
@@ -633,55 +677,80 @@ fn run(seed: u64) -> Run {
         );
         db
     };
-    served_to(seed, MANY, Ending::Shutdown, limits, move |rt, addr| {
-        let Addr::Unix(path) = addr else {
-            unreachable!("the server listens on a Unix path")
+    let listen = move |server: &Server<SimRuntime>| {
+        let (addr, settings) = match served {
+            Some(tls) => (
+                Addr::Tcp("127.0.0.1:0".parse().expect("an address")),
+                Settings {
+                    name: Arc::from("tls"),
+                    tls: Some(tls),
+                    ..Settings::default()
+                },
+            ),
+            None => (
+                Addr::Unix(PathBuf::from("/run/adtb/wire.sock")),
+                Settings::default(),
+            ),
         };
-        let path = path.to_string_lossy().into_owned();
-        let logs: Vec<_> = (0..CLIENTS)
-            .map(|i| {
-                rt.logged(
-                    Match::kind(OpKind::Recv)
-                        .path(&path)
-                        .on_thread(&format!("client {i}")),
-                )
-            })
-            .collect();
-        rt.set_net_faults(faults.net.clone());
-        rt.arm(Match::kinds([OpKind::Send, OpKind::Recv]).path(&path));
-        let strikes = (faults.strikes.iter())
-            .fold(Plan::new(), |p, &at| p.at(at, Action::Fail(IoError::Reset)));
-        rt.extend(strikes);
-        let clients: Vec<_> = asks
-            .into_iter()
-            .enumerate()
-            .map(|(i, asks)| {
-                let (rt2, addr, kept) = (rt.clone(), addr.clone(), kept.clone());
-                rt.spawn(&format!("client {i}"), move || {
-                    let settled = client(&rt2, &addr, i, &asks);
-                    kept.lock().unwrap().settled.extend(settled);
+        server.listen(addr, settings).expect("it listens")
+    };
+    served_with(
+        seed,
+        MANY,
+        Ending::Shutdown,
+        limits,
+        listen,
+        move |rt, addr| {
+            let path = match addr {
+                Addr::Unix(path) => path.to_string_lossy().into_owned(),
+                Addr::Tcp(at) => at.to_string(),
+            };
+            let logs: Vec<_> = (0..CLIENTS)
+                .map(|i| {
+                    rt.logged(
+                        Match::kind(OpKind::Recv)
+                            .path(&path)
+                            .on_thread(&format!("client {i}")),
+                    )
                 })
-            })
-            .collect();
-        let parted = partition(rt, &faults.partitions);
-        for t in clients {
-            rt.join(t);
-        }
-        rt.disarm();
-        rt.set_net_faults(NetFaults::default());
-        let mut run = kept.lock().unwrap();
-        run.partitions = parted;
-        run.received = (logs.iter())
-            .map(|log| {
-                (log.entries().iter())
-                    .filter(|e| e.bytes().is_some_and(|b| !b.is_empty()))
-                    .filter_map(adtb_sim::Submitted::completed)
-                    .collect()
-            })
-            .collect();
-        run.end = Some(rows(rt, addr));
-        Vec::new()
-    });
+                .collect();
+            rt.set_net_faults(faults.net.clone());
+            rt.arm(Match::kinds([OpKind::Send, OpKind::Recv]).path(&path));
+            let strikes = (faults.strikes.iter())
+                .fold(Plan::new(), |p, &at| p.at(at, Action::Fail(IoError::Reset)));
+            rt.extend(strikes);
+            let clients: Vec<_> = asks
+                .into_iter()
+                .enumerate()
+                .map(|(i, asks)| {
+                    let (rt2, addr, kept) = (rt.clone(), addr.clone(), kept.clone());
+                    let opts = opts.clone();
+                    rt.spawn(&format!("client {i}"), move || {
+                        let settled = client(&rt2, (&addr, &opts), i, &asks);
+                        kept.lock().unwrap().settled.extend(settled);
+                    })
+                })
+                .collect();
+            let parted = partition(rt, &faults.partitions);
+            for t in clients {
+                rt.join(t);
+            }
+            rt.disarm();
+            rt.set_net_faults(NetFaults::default());
+            let mut run = kept.lock().unwrap();
+            run.partitions = parted;
+            run.received = (logs.iter())
+                .map(|log| {
+                    (log.entries().iter())
+                        .filter(|e| e.bytes().is_some_and(|b| !b.is_empty()))
+                        .filter_map(adtb_sim::Submitted::completed)
+                        .collect()
+                })
+                .collect();
+            run.end = Some(rows(rt, addr, &opts));
+            Vec::new()
+        },
+    );
     std::mem::take(&mut *out.lock().unwrap())
 }
 
@@ -694,6 +763,7 @@ struct Reached {
     past_idle: usize,
     cancel_crossing: usize,
     retried: usize,
+    tls: usize,
 }
 
 /// Returns how long `parts` cut the network between `from` and `to`.
@@ -869,9 +939,11 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
             || r.past_idle < 1
             || r.cancel_crossing < 1
             || r.retried < 1
+            || r.tls < 1
     };
     profile::draw_until(profile::sweep(0..24), 24..400, &mut |seed| {
         let run = run(seed);
+        reached.tls += usize::from(run.tls);
         judge_requests(seed, &run, &mut reached);
         judge_rows(seed, &run, &mut reached);
         short(&reached)
@@ -894,4 +966,5 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
         reached.retried,
         1,
     );
+    profile::assert_reached("a run over TLS", reached.tls, 1);
 }

@@ -748,6 +748,20 @@ pub fn read_txn(body: &[u8]) -> Result<u64> {
     whole(body, Reader::u64)
 }
 
+/// Returns the one `bytes` field of an AuthChallenge or AuthResponse body.
+///
+/// Errors: those of the primitives and `TrailingBytes`.
+pub fn read_auth(body: &[u8]) -> Result<Vec<u8>> {
+    whole(body, |r| r.bytes().map(<[u8]>::to_vec))
+}
+
+/// Returns the body of an AuthChallenge or AuthResponse carrying `bytes`.
+pub fn auth_body(bytes: &[u8]) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.bytes(bytes);
+    w.into_bytes()
+}
+
 /// Returns the `u64` nonce of a Ping or Pong body.
 ///
 /// Errors: `Incomplete` and `TrailingBytes`.

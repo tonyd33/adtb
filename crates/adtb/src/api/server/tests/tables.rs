@@ -952,10 +952,27 @@ mod codecs {
 
     impl Sampled for CredentialRow {
         fn samples(_: &Schema) -> Vec<Sample<CredentialRow>> {
+            let want = CredentialRow {
+                id: 2,
+                role: 6,
+                verifier: adtb_wire::scram::Verifier {
+                    salt: vec![1, 2],
+                    iterations: 4096,
+                    stored_key: [3; 32],
+                    server_key: [4; 32],
+                },
+            };
             vec![(
                 k::CREDENTIAL,
-                vec![("role", Value::I64(6))],
-                CredentialRow { role: 6 },
+                vec![
+                    ("id", Value::I64(2)),
+                    ("role", Value::I64(6)),
+                    ("salt", Value::Bytes(vec![1, 2])),
+                    ("iterations", Value::I32(4096)),
+                    ("stored_key", Value::Bytes(vec![3; 32])),
+                    ("server_key", Value::Bytes(vec![4; 32])),
+                ],
+                want,
             )]
         }
     }

@@ -4,4 +4,6 @@
 #[cfg(test)]
 extern crate adtb_lang as _;
 
+pub mod cert;
+pub mod scram;
 pub mod wire;

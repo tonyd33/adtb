@@ -9,10 +9,13 @@ mod workload;
 use std::process::Output;
 
 use adtb::runtime::Addr;
-use adtb_client::{Client, Error, Options};
+use adtb_client::{Client, Error, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
+use adtb_testkit::certs::{Cert, Profile, always, pem};
 use adtb_testkit::scratch::Scratch;
 use adtb_wire::wire::Refusal;
+use adtb_wire::wire::{CallOptions, Type, Value};
+use rustls::pki_types::CertificateDer;
 
 use served::{Served, arg, create, shell};
 
@@ -206,11 +209,38 @@ fn a_second_server_of_one_file_and_a_busy_socket_are_refused() {
     assert_eq!((Some(0), String::new()), (status.code(), err));
 }
 
+/// The owner's password, set in process before serving.
+const PASSWORD: &str = "pencil";
+
+/// Returns the authority of a run and the arguments serving TLS with a certificate for
+/// `db.test` it issued, written as PEM files in `dir`.
+fn tls_files(dir: &Scratch) -> (Cert, Vec<String>) {
+    let (not_before, not_after) = always();
+    let ca = Cert::authority("adtb test authority");
+    let server = ca.issue(&Profile {
+        subject: &[("CN", "db.test")],
+        dns: Some("db.test"),
+        not_before,
+        not_after,
+    });
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    std::fs::write(&cert, pem("CERTIFICATE", &server.der)).expect("the certificate is written");
+    std::fs::write(&key, pem("PRIVATE KEY", &server.key)).expect("the key is written");
+    let args = ["--tls-cert", arg(&cert), "--tls-key", arg(&key)];
+    (ca, args.map(str::to_owned).to_vec())
+}
+
 #[test]
-fn a_loopback_tcp_listener_serves_the_protocol_and_refuses_peer_authentication() {
+fn a_tls_listener_serves_scram_with_channel_binding_and_refuses_peer_authentication() {
     let (dir, db) = seeded("serve-tcp");
+    let opened = adtb::open(&db, &adtb::Log::default(), &adtb::OpenOptions::default())
+        .expect("the file opens");
+    (opened.role_authority().set_password("owner", PASSWORD)).expect("the password is set");
+    opened.close().expect("the file closes");
     let sock = dir.socket("db.sock");
-    let args = ["--tcp", "127.0.0.1:0", "--unix", arg(&sock)];
+    let (ca, tls) = tls_files(&dir);
+    let mut args = vec!["--tcp", "127.0.0.1:0", "--unix", arg(&sock)];
+    args.extend(tls.iter().map(String::as_str));
     let served = Served::start(&db, &args, 2, &dir.join("serve.err"))
         .unwrap_or_else(|(status, err)| panic!("adtb serve exits {status}: {err}"));
     let [unix, tcp] = served.addrs.as_slice() else {
@@ -224,10 +254,32 @@ fn a_loopback_tcp_listener_serves_the_protocol_and_refuses_peer_authentication()
     assert_ne!(0, port);
     let rt = OsRuntime::new(dir.path(), Backend::Pool { threads: 1 });
     let addr = Addr::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
-    match Client::connect(&rt, &addr, &Options::peer("owner", None)) {
+    let roots = [CertificateDer::from(ca.der)];
+    let tls = adtb_client::Tls::new(&roots, "db.test", None).expect("the client's TLS loads");
+    let peer = Options {
+        tls: Some(tls),
+        ..Options::peer("owner", None)
+    };
+    match Client::connect(&rt, &addr, &peer) {
         Err(Error::Handshake(r)) => assert_eq!(Refusal::AuthFailed, r.reason),
         other => panic!("a peer Hello over TCP is refused, got {other:?}"),
     }
+    let scram = Options {
+        mechanism: "SCRAM-SHA-256-PLUS".to_owned(),
+        password: Some(Password(PASSWORD.to_owned())),
+        ..peer
+    };
+    let mut client = Client::connect(&rt, &addr, &scram).expect("SCRAM over TLS is Ready");
+    let query = "from u in users select u.name order by u.name";
+    let reply = (client.call_text(query, Vec::new(), CallOptions::default())).expect("it reads");
+    let names: Vec<Value> = (reply.results.iter())
+        .flat_map(|r| r.elements(&Type::Text).expect("the rows read"))
+        .collect();
+    assert_eq!(
+        vec![Value::Text("ann".into()), Value::Text("bo".into())],
+        names
+    );
+    client.goodbye().expect("it says goodbye");
     let out = remote(tcp, "owner", "from u in users select u.name\n");
     assert_eq!(
         (
@@ -241,4 +293,30 @@ fn a_loopback_tcp_listener_serves_the_protocol_and_refuses_peer_authentication()
     assert_eq!(vec![r#""ann""#, r#""bo""#], lines(&out.stdout), "{out:?}");
     let (status, err) = served.stop(libc::SIGTERM);
     assert_eq!((Some(0), String::new()), (status.code(), err));
+}
+
+/// The listener rulings of `adtb serve`: TCP only with TLS, and at least one listener.
+#[test]
+fn serve_refuses_a_tcp_listener_without_tls_and_no_listener() {
+    let (dir, db) = seeded("serve-refused");
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["--tcp", "127.0.0.1:0"],
+            "--tcp needs TLS: --tls-cert not given\n",
+        ),
+        (
+            &[],
+            "serve needs a listener: --unix PATH or --tcp ADDRESS\n",
+        ),
+        (
+            &["--unix", "x.sock", "--tls-cert", "c.pem"],
+            "--tls-cert, --tls-key and --tls-client-ca serve only a --tcp listener\n",
+        ),
+    ];
+    for (i, (args, want)) in cases.into_iter().enumerate() {
+        let Err((status, err)) = Served::start(&db, args, 1, &dir.join(format!("{i}.err"))) else {
+            panic!("adtb serve {args:?} serves");
+        };
+        assert_eq!((Some(2), want.to_owned()), (status.code(), err), "{args:?}");
+    }
 }

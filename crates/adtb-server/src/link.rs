@@ -15,6 +15,8 @@ use adtb::runtime::{
 use adtb::{Connection, Cx, Linked, Scheduler, Submitted};
 use adtb_sys::lock::Lock;
 
+use crate::tls::{Secured, Session, Tls};
+
 /// What a connection's bytes mean.
 pub trait Service: Send + 'static {
     /// Consume what it can from the front of `turn.inbound`, appending its replies to `turn.out`
@@ -36,6 +38,8 @@ pub struct Origin {
     pub peer: Peer,
     /// The name of the peer's OS user, once looked up; `None` until then and for a TCP peer.
     pub user: Option<Result<String, IoError>>,
+    /// What its TLS handshake established, once complete; `None` until then and without TLS.
+    pub tls: Option<Secured>,
 }
 
 /// One turn of a service over its connection's buffers.
@@ -73,6 +77,37 @@ pub struct Bounds {
     /// The replies not yet sent, which the service fills only within and past which it submits
     /// no `Recv`.
     pub out: usize,
+}
+
+/// The open-time settings of a listener.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// The name its peer mappings are kept under.
+    pub name: Arc<str>,
+    /// How long a connection has to complete its first frame before it is closed without a
+    /// reply.
+    pub handshake: Duration,
+    /// How long a connection whose sending side is shut reads and drops what its peer still
+    /// sends, waiting for the peer to end, before it closes.
+    pub linger: Duration,
+    pub bounds: Bounds,
+    /// The TLS each connection of a TCP listener begins with; a Unix socket listener has none.
+    pub tls: Option<Tls>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            name: Arc::from("local"),
+            handshake: Duration::from_secs(10),
+            linger: Duration::from_secs(2),
+            bounds: Bounds {
+                read: 256 << 10,
+                out: 256 << 10,
+            },
+            tls: None,
+        }
+    }
 }
 
 /// The most bytes one `Recv` or `Send` moves.
@@ -185,10 +220,10 @@ impl<R: Runtime> Hub<R> {
         self: &Arc<Self>,
         socket: SocketId,
         origin: Origin,
-        handshake_by: Instant,
-        linger: Duration,
-        bounds: Bounds,
+        accepted: Instant,
+        settings: &Settings,
     ) -> bool {
+        let handshake_by = accepted + settings.handshake;
         let watch = Arc::new(Watch {
             handshake_by,
             greeted: AtomicBool::new(false),
@@ -211,12 +246,20 @@ impl<R: Runtime> Hub<R> {
             r.open.insert(id, entry);
             id
         };
+        let session = match settings.tls.as_ref().map(Session::new).transpose() {
+            Ok(session) => session.map(Box::new),
+            Err(_) => {
+                self.registry.lock(&self.rt).open.remove(&id);
+                return false;
+            }
+        };
         let link = Link {
             id,
+            tls: session,
             hub: self.clone(),
             socket,
             service: (self.make)(),
-            bounds,
+            bounds: settings.bounds,
             watch,
             origin,
             waker: Waker::from(wakes.clone()),
@@ -229,7 +272,7 @@ impl<R: Runtime> Hub<R> {
             ctl: None,
             peer_ended: false,
             failed: None,
-            linger,
+            linger: settings.linger,
             linger_by: None,
             phase: Phase::Open,
         };
@@ -383,6 +426,8 @@ enum Phase {
 
 struct Link<R: Runtime> {
     id: u64,
+    /// The TLS session its bytes pass through, none on a listener without TLS.
+    tls: Option<Box<Session>>,
     hub: Arc<Hub<R>>,
     socket: SocketId,
     service: Box<dyn Service>,
@@ -418,7 +463,7 @@ impl<R: Runtime> Link<R> {
                 Ok(Done::Received(_)) if self.phase == Phase::Lingering => {}
                 Ok(Done::Received(n)) => {
                     let buf = c.buf.expect("a Recv returns its buffer");
-                    self.inbound.extend_from_slice(&buf[..n]);
+                    self.received(&buf[..n]);
                 }
                 Err(e) => self.failed = self.failed.or(Some(e)),
                 Ok(other) => panic!("a Recv completed as {other:?}"),
@@ -426,10 +471,13 @@ impl<R: Runtime> Link<R> {
         } else if self.send == Some(op) {
             self.send = None;
             match c.result {
-                Ok(Done::Sent(n)) => {
-                    self.out.drain(..n);
-                    self.sent += n as u64;
-                }
+                Ok(Done::Sent(n)) => match &mut self.tls {
+                    Some(s) => self.sent += s.sent(n),
+                    None => {
+                        self.out.drain(..n);
+                        self.sent += n as u64;
+                    }
+                },
                 Err(e) => self.failed = self.failed.or(Some(e)),
                 Ok(other) => panic!("a Send completed as {other:?}"),
             }
@@ -450,6 +498,24 @@ impl<R: Runtime> Link<R> {
             };
         } else {
             panic!("a link was handed {op:?}, which it did not submit");
+        }
+    }
+
+    /// Take the received bytes `bytes`, through its TLS session when it has one.
+    fn received(&mut self, bytes: &[u8]) {
+        let Some(s) = &mut self.tls else {
+            self.inbound.extend_from_slice(bytes);
+            return;
+        };
+        match s.received(bytes, &mut self.inbound) {
+            Ok(closed) => self.peer_ended |= closed,
+            Err(_) => {
+                self.out.clear();
+                self.phase = Phase::Draining;
+            }
+        }
+        if self.origin.tls.is_none() {
+            self.origin.tls = s.secured(self.hub.rt.wall());
         }
     }
 
@@ -497,6 +563,30 @@ impl<R: Runtime> Link<R> {
         }
     }
 
+    /// Submit a `Send` of what it has to send, closing its TLS session once it drains.
+    fn send(&mut self, cx: &mut Cx<'_, R>) {
+        if let (Phase::Draining, true, Some(s)) = (self.phase, self.out.is_empty(), &mut self.tls) {
+            s.close();
+        }
+        let sending = matches!(self.phase, Phase::Open | Phase::Draining);
+        if !sending || self.failed.is_some() || self.send.is_some() {
+            return;
+        }
+        let bytes = match &mut self.tls {
+            Some(s) => s.seal(&mut self.out, CHUNK),
+            None => &self.out[..],
+        };
+        let len = CHUNK.min(bytes.len());
+        if len > 0 {
+            let buf = AlignedBuf::from_slice(&bytes[..len]);
+            self.send = Some(cx.submit(Op::Send {
+                socket: self.socket,
+                buf,
+                bytes: 0..len,
+            }));
+        }
+    }
+
     /// Submit the ops its phase needs.
     fn submit(&mut self, cx: &mut Cx<'_, R>) {
         let now = cx.now();
@@ -521,16 +611,8 @@ impl<R: Runtime> Link<R> {
                 buf,
             }));
         }
-        let sending = matches!(self.phase, Phase::Open | Phase::Draining);
-        if sending && self.failed.is_none() && self.send.is_none() && !self.out.is_empty() {
-            let len = CHUNK.min(self.out.len());
-            let buf = AlignedBuf::from_slice(&self.out[..len]);
-            self.send = Some(cx.submit(Op::Send {
-                socket: self.socket,
-                buf,
-                bytes: 0..len,
-            }));
-        }
+        self.send(cx);
+        let unsent = !self.out.is_empty() || self.tls.as_ref().is_some_and(|s| s.unsent());
         if self.ctl.is_some() {
             return;
         }
@@ -548,7 +630,7 @@ impl<R: Runtime> Link<R> {
                 if self.failed.is_some() || passed {
                     self.ctl = Some(cx.submit(shut(Shut::Both)));
                     self.phase = Phase::ShutBoth;
-                } else if self.out.is_empty() && self.send.is_none() {
+                } else if !unsent && self.send.is_none() {
                     self.ctl = Some(cx.submit(shut(Shut::Send)));
                     self.phase = Phase::ShutSend;
                 }

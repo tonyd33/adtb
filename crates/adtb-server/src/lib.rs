@@ -7,7 +7,9 @@ extern crate adtb_lang as _;
 mod conn;
 mod link;
 mod server;
+mod tls;
 
 pub use conn::{Config, Wire};
-pub use link::{Bounds, Origin, Served, Service, Turn};
-pub use server::{Server, Settings};
+pub use link::{Bounds, Origin, Served, Service, Settings, Turn};
+pub use server::Server;
+pub use tls::{ALPN, Secured, Tls};

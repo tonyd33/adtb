@@ -2048,7 +2048,7 @@ $ adtb verify app.adt
 $ adtb compact app.adt --into app.compact.adt
 $ adtb explain app.adt 'web-2.4::login_key(users.key(3))'
 $ adtb upgrade app.adt --finalize
-$ adtb serve app.adt --pool 8GiB
+$ adtb serve app.adt --unix app.sock --pool 8GiB
 $ adtb register app.adt bundles/web.adb
 $ adtb migrate app.adt migrations/0013
 $ adtb dump app.adt app.dump

@@ -358,22 +358,28 @@ on: after a compaction, start a new chain with a full backup.
 `adtb serve FILE` opens `FILE` as the one process that holds it and
 serves it to clients until it receives SIGTERM or SIGINT. Each
 `--unix PATH` listens on a Unix socket at `PATH`, as the listener named
-`local`, and each `--tcp ADDRESS` on TCP at `ADDRESS`, as the listener
-named `tcp`; at least one is required. `--pool SIZE` sets the buffer
+`local`, and each `--tcp ADDRESS` on TCP with TLS at `ADDRESS`, as the
+listener named `tcp`; at least one is required. A TCP listener serves
+the PEM certificate chain `--tls-cert FILE` with the PEM key
+`--tls-key FILE`, and trusts the client certificates the PEM
+authorities `--tls-client-ca FILE` issue. `--pool SIZE` sets the buffer
 pool's size, such as `512MiB` or `8GiB`. Once every listener listens,
 it prints a line for each:
 
 ```text
-$ adtb serve shelter.db --unix /run/shelter/db.sock --tcp 127.0.0.1:0
+$ adtb serve shelter.db --unix /run/shelter/db.sock --tcp 127.0.0.1:0 \
+    --tls-cert db.pem --tls-key db.key --tls-client-ca clients.pem
 listening on adt:///run/shelter/db.sock
 listening on adt://127.0.0.1:41853
 ```
 
-A client on a Unix socket authenticates by its OS user: the listener's
-peer mapping, the rows of `catalog::peer_mappings` for the listener
-`local`, names the role the user connects as. This release serves TCP
-only on a loopback address and without TLS, so it accepts no
-authentication there and refuses every connection with `AuthFailed`.
+A client on a Unix socket authenticates by its OS user, the mechanism
+`peer`, or by its role's password, `SCRAM-SHA-256`. A client over TLS
+authenticates by its role's password bound to the TLS session,
+`SCRAM-SHA-256-PLUS`, or by its certificate, `certificate`. The
+listener's peer mapping, the rows of `catalog::peer_mappings` for the
+listener `local` or `tcp`, names the role an OS user or a certificate's
+subject connects as.
 
 On SIGTERM or SIGINT the server stops listening, answers each request
 that arrives with `Retry { Shutdown }`, sends the replies of calls
@@ -408,16 +414,11 @@ listen, as when another server listens at its address:
 <!-- exit 2 2 2 -->
 ```console
 $ adtb serve shelter.db
-error: the following required arguments were not provided:
-  --unix <PATH>
-
-Usage: adtb serve --unix <PATH> <FILE>
-
-For more information, try '--help'.
+serve needs a listener: --unix PATH or --tcp ADDRESS
 $ adtb serve missing.db --unix app.sock
 missing.db: the file does not exist
 $ adtb serve shelter.db --tcp 0.0.0.0:7433
---tcp 0.0.0.0:7433: only a loopback address is served, since TCP has no TLS yet
+--tcp needs TLS: --tls-cert not given
 ```
 
 ```text

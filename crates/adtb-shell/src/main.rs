@@ -209,16 +209,29 @@ enum Tool {
         #[arg(
             long,
             value_name = "PATH",
-            required_unless_present = "tcp",
             help = "listen on a Unix socket at PATH, as the listener `local`"
         )]
         unix: Vec<PathBuf>,
         #[arg(
             long,
             value_name = "ADDRESS",
-            help = "listen on TCP at the loopback ADDRESS, as the listener `tcp`"
+            help = "listen on TCP with TLS at ADDRESS, as the listener `tcp`"
         )]
         tcp: Vec<std::net::SocketAddr>,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "the PEM certificate chain a TCP listener serves"
+        )]
+        tls_cert: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", help = "the PEM key of --tls-cert")]
+        tls_key: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "the PEM authorities whose client certificates a TCP listener trusts"
+        )]
+        tls_client_ca: Option<PathBuf>,
     },
     /// Register the bundle file BUNDLE with the database FILE.
     Register {
@@ -283,7 +296,17 @@ fn main() -> ExitCode {
                 pool,
                 unix,
                 tcp,
-            } => serve::served(file, pool.as_deref(), serve::Listeners { unix, tcp }),
+                tls_cert,
+                tls_key,
+                tls_client_ca,
+            } => {
+                let tls = serve::TlsFiles {
+                    cert: tls_cert.as_deref(),
+                    key: tls_key.as_deref(),
+                    client_ca: tls_client_ca.as_deref(),
+                };
+                serve::served(file, pool.as_deref(), serve::Listeners { unix, tcp, tls })
+            }
             Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
                 .and_then(|path| ran(file, &format!("register bundle {path}"))),
             Tool::Migrate { file, migrations } => {

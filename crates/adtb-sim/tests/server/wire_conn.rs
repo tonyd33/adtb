@@ -135,6 +135,22 @@ fn served_to(
     prepare: impl FnOnce(&SimRuntime, Database<SimRuntime>) -> Database<SimRuntime> + Send + 'static,
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
+    let unix = |server: &Server<SimRuntime>| {
+        let addr = Addr::Unix(PathBuf::from("/run/adtb/wire.sock"));
+        (server.listen(addr, Settings::default())).expect("it listens")
+    };
+    served_with(seed, rows, end, prepare, unix, body);
+}
+
+/// As [`served_to`], the server listening where `listen` has it listen.
+fn served_with(
+    seed: u64,
+    rows: usize,
+    end: Ending,
+    prepare: impl FnOnce(&SimRuntime, Database<SimRuntime>) -> Database<SimRuntime> + Send + 'static,
+    listen: impl FnOnce(&Server<SimRuntime>) -> Addr + Send + 'static,
+    body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
+) {
     let outcome = Sim::new(seed, adtb_sim::Config::default()).run(move |rt| {
         let at = |log: &[&str]| {
             open::opened(
@@ -193,10 +209,7 @@ fn served_to(
         let server = Server::new(rt.clone(), sched, move || {
             Box::new(Wire::new(config.clone()))
         });
-        let addr = Addr::Unix(PathBuf::from("/run/adtb/wire.sock"));
-        let addr = server
-            .listen(addr, Settings::default())
-            .expect("it listens");
+        let addr = listen(&server);
         let (mut server, mut db) = (Unwound::new(server), Unwound::new(db));
         let threads = body(&rt, &addr);
         match end {
@@ -1242,3 +1255,6 @@ mod stop;
 
 #[path = "wire_faults.rs"]
 mod faults;
+
+#[path = "wire_auth.rs"]
+mod auth;

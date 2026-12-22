@@ -8,35 +8,7 @@ use adtb::daemon::{Daemon, Role, Running};
 use adtb::runtime::{Addr, Done, Io, IoError, Op, Runtime, SocketId, Ticket};
 use adtb_sys::lock::Lock;
 
-use crate::link::{Bounds, DRAIN, Hub, Origin, Service};
-
-/// The open-time settings of a listener.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Settings {
-    /// The name its peer mappings are kept under.
-    pub name: Arc<str>,
-    /// How long a connection has to complete its first frame before it is closed without a
-    /// reply.
-    pub handshake: Duration,
-    /// How long a connection whose sending side is shut reads and drops what its peer still
-    /// sends, waiting for the peer to end, before it closes.
-    pub linger: Duration,
-    pub bounds: Bounds,
-}
-
-impl Default for Settings {
-    fn default() -> Settings {
-        Settings {
-            name: Arc::from("local"),
-            handshake: Duration::from_secs(10),
-            linger: Duration::from_secs(2),
-            bounds: Bounds {
-                read: 256 << 10,
-                out: 256 << 10,
-            },
-        }
-    }
-}
+use crate::link::{DRAIN, Hub, Origin, Service, Settings};
 
 /// How long a listener waits after a failed `Accept` before it accepts again.
 const NAP: Duration = Duration::from_millis(10);
@@ -159,9 +131,9 @@ fn listen<R: Runtime>(run: &mut Running<R>, hub: &Arc<Hub<R>>, socket: SocketId,
                             listener: s.name.clone(),
                             peer,
                             user: None,
+                            tls: None,
                         };
-                        if !hub.attach(socket, origin, run.now() + s.handshake, s.linger, s.bounds)
-                        {
+                        if !hub.attach(socket, origin, run.now(), &s) {
                             close(run, socket);
                         }
                     }

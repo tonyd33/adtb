@@ -25,6 +25,9 @@ allow = [
     # The licence of foldhash, the hasher of the ordered maps tree-sitter's build reads its
     # language data into.
     "Zlib",
+    # The licence of ring, rustls-webpki and untrusted, the TLS stack's cryptography and
+    # certificate checks.
+    "ISC",
 ]
 confidence-threshold = 0.9
 
@@ -259,6 +262,27 @@ allow = [
     "windows-implement",
     "windows-interface",
     "windows-strings",
+    # TLS for the server's TCP listeners and the Rust client, and its certificate types and checks.
+    "rustls",
+    "rustls-pki-types",
+    "rustls-webpki",
+    # The cryptography rustls runs on, the DER reader it parses with, and its Windows system
+    # interface.
+    "ring",
+    "untrusted",
+    "windows-targets",
+    "windows_aarch64_gnullvm",
+    "windows_aarch64_msvc",
+    "windows_i686_gnu",
+    "windows_i686_gnullvm",
+    "windows_i686_msvc",
+    "windows_x86_64_gnu",
+    "windows_x86_64_gnullvm",
+    "windows_x86_64_msvc",
+    # SHA-256, HMAC and PBKDF2, the primitives of SCRAM-SHA-256.
+    "sha2",
+    "hmac",
+    "pbkdf2",
 ]
 
 [sources]

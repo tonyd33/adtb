@@ -41,6 +41,11 @@
   "vacuum",
   "verify",
 ]
+"adtb-client" = [
+  "error",
+  "tls",
+  "socket",
+]
 "adtb-lang" = [
   "span",
   "lex",
@@ -116,6 +121,7 @@
   "names",
 ]
 "adtb-server" = [
+  "tls",
   "link",
   "conn",
   "server",
@@ -150,6 +156,11 @@
   "confined",
   "pages",
   "sync",
+]
+"adtb-wire" = [
+  "cert",
+  "scram",
+  "wire",
 ]
 "xtask" = [
   "cfg",

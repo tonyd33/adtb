@@ -26,6 +26,7 @@ adtb = { workspace = true, features = ["testing"] }
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 adtb-testkit.workspace = true
 libc = "0.2.186"
+rustls.workspace = true
 
 [lints]
 workspace = true

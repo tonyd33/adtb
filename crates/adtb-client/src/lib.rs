@@ -1,5 +1,5 @@
-//! A client of the wire protocol over the runtime's socket ops: the handshake with peer
-//! authentication and binding, calls, text calls, interactive transactions, Credit, Cancel, Ping
+//! A client of the wire protocol over the runtime's socket ops: TLS, the handshake with peer,
+//! certificate or SCRAM authentication and binding, calls, text calls, interactive transactions, Credit, Cancel, Ping
 //! and Goodbye, on the real runtime and on the simulator alike.
 #![forbid(unsafe_code)]
 
@@ -8,10 +8,12 @@ extern crate adtb_lang as _;
 
 mod error;
 mod socket;
+mod tls;
 
 use std::time::Duration;
 
 use adtb_sys::runtime::{Addr, Runtime};
+use adtb_wire::scram::{self, NONCE};
 use adtb_wire::wire::{
     self, Begin, Bind, Call, CallOptions, CallText, Commit, End, Format, HANDSHAKE_FRAME, Hello,
     Kind, LEAST_CREDIT, Limits, PREFACE, Param, Proto, Ready, Refused, ResultType, Type, Value,
@@ -19,17 +21,23 @@ use adtb_wire::wire::{
 };
 
 pub use error::{Class, Error, Failure};
+pub use tls::{Password, Tls};
 
 use socket::Socket;
 
 const PROTO: Proto = Proto { major: 1, minor: 0 };
 
 /// How a client connects and what each of its requests asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Options {
     pub role: String,
-    /// The authentication mechanism; `peer` is the one a client without a secret uses.
+    /// The authentication mechanism, as a Hello names it: peer, certificate, or SCRAM with or
+    /// without channel binding.
     pub mechanism: String,
+    /// The password a SCRAM mechanism proves.
+    pub password: Option<Password>,
+    /// The TLS a TCP connection begins with.
+    pub tls: Option<Tls>,
     pub binding: Option<Bind>,
     /// The database served; empty for the listener's default.
     pub database: String,
@@ -50,6 +58,8 @@ impl Options {
         Options {
             role: role.to_owned(),
             mechanism: "peer".to_owned(),
+            password: None,
+            tls: None,
             binding,
             database: String::new(),
             client_name: "adtb-client".to_owned(),
@@ -140,7 +150,17 @@ impl<R: Runtime> Client<R> {
     /// Errors: `Io` when the connect fails, `Handshake` with the server's refusal, and those of
     /// a reply.
     pub fn connect(rt: &R, addr: &Addr, opts: &Options) -> Result<Client<R>, Error> {
-        let mut socket = Socket::connect(rt, addr, opts.max_frame, opts.wait)?;
+        let scram = match (opts.mechanism.as_str(), &opts.password) {
+            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", None) => return Err(Error::NoPassword),
+            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", Some(p)) => {
+                let mut nonce = [0; NONCE];
+                rt.fill(&mut nonce);
+                let plus = opts.mechanism == "SCRAM-SHA-256-PLUS";
+                Some((scram::Client::first(&nonce, plus), p.0.as_str()))
+            }
+            _ => None,
+        };
+        let mut socket = Socket::connect(rt, addr, opts.max_frame, opts.wait, opts.tls.as_ref())?;
         let hello = Hello {
             proto_min: PROTO,
             proto_max: PROTO,
@@ -153,18 +173,37 @@ impl<R: Runtime> Client<R> {
             binding: opts.binding.clone(),
             mechanism: opts.mechanism.clone(),
             role: opts.role.clone(),
-            initial: Vec::new(),
+            initial: scram
+                .as_ref()
+                .map(|((_, first), _)| first.clone())
+                .unwrap_or_default(),
             edition: None,
         };
+        let mut exchange = scram.map(|((c, _), p)| (c, p));
         let mut handshake = || -> Result<Ready, Error> {
             let mut bytes = PREFACE.to_vec();
             bytes.extend(socket.framed(0, Kind::Hello, &hello.write()?));
             socket.send(&bytes)?;
-            let m = socket.next(0)?;
-            match m.kind {
-                Kind::Ready => Ok(Ready::read(&m.body)?),
-                Kind::Error => Err(Error::Handshake(Refused::read(&m.body)?)),
-                kind => Err(Error::Unexpected { stream: 0, kind }),
+            loop {
+                let m = socket.next(0)?;
+                match (m.kind, &mut exchange) {
+                    (Kind::AuthChallenge, Some((c, password))) => {
+                        let challenge = wire::read_auth(&m.body)?;
+                        let last = c.last(password, &challenge, &socket.binding());
+                        let body = wire::auth_body(&last.map_err(Error::Scram)?);
+                        let bytes = socket.framed(0, Kind::AuthResponse, &body);
+                        socket.send(&bytes)?;
+                    }
+                    (Kind::Ready, _) => {
+                        let ready = Ready::read(&m.body)?;
+                        if let Some((c, _)) = &exchange {
+                            c.verify(&ready.last).map_err(Error::Scram)?;
+                        }
+                        return Ok(ready);
+                    }
+                    (Kind::Error, _) => return Err(Error::Handshake(Refused::read(&m.body)?)),
+                    (kind, _) => return Err(Error::Unexpected { stream: 0, kind }),
+                }
             }
         };
         let ready = match handshake() {

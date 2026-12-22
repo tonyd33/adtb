@@ -15,6 +15,7 @@ adtb-reference.workspace = true
 adtb-script.workspace = true
 adtb-sim = { workspace = true, optional = true }
 adtb-sys = { workspace = true, optional = true }
+ring = "0.17.14"
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [dev-dependencies]

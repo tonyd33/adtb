@@ -1,4 +1,4 @@
-//! Serve a database file on Unix sockets and loopback TCP until SIGTERM or SIGINT.
+//! Serve a database file on Unix sockets and TCP with TLS until SIGTERM or SIGINT.
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -8,17 +8,58 @@ use std::time::Duration;
 
 use adtb::runtime::{Addr, IoError};
 use adtb::{Database, Log, OpenOptions};
-use adtb_server::{Config, Server, Settings, Wire};
+use adtb_server::{Config, Server, Settings, Tls, Wire};
 use adtb_sys::os::{OsRuntime, Stops};
 
 /// How long a shutdown keeps sending the replies of calls still running.
 const DRAIN: Duration = Duration::from_secs(5);
 
-/// The listeners a server opens: Unix socket paths and TCP addresses.
+/// The listeners a server opens: Unix socket paths, and TCP addresses with their TLS.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Listeners<'a> {
     pub(crate) unix: &'a [PathBuf],
     pub(crate) tcp: &'a [SocketAddr],
+    pub(crate) tls: TlsFiles<'a>,
+}
+
+/// The PEM files of a TCP listener's TLS.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TlsFiles<'a> {
+    pub(crate) cert: Option<&'a Path>,
+    pub(crate) key: Option<&'a Path>,
+    pub(crate) client_ca: Option<&'a Path>,
+}
+
+impl TlsFiles<'_> {
+    /// Returns the TLS the files state, `None` when they name none, or why they state none a
+    /// TCP listener serves.
+    fn load(&self, tcp: bool) -> Result<Option<Tls>, String> {
+        let read = |flag: &str, path: &Path| {
+            std::fs::read(path).map_err(|e| format!("{flag} {}: {e}", path.display()))
+        };
+        match (tcp, self.cert, self.key) {
+            (false, None, None) if self.client_ca.is_none() => Ok(None),
+            (false, ..) => Err(
+                "--tls-cert, --tls-key and --tls-client-ca serve only a --tcp listener".to_owned(),
+            ),
+            (true, Some(cert), Some(key)) => {
+                let clients = match self.client_ca {
+                    Some(path) => read("--tls-client-ca", path)?,
+                    None => Vec::new(),
+                };
+                let (chain, key_pem) = (read("--tls-cert", cert)?, read("--tls-key", key)?);
+                Tls::from_pem(&chain, &key_pem, &clients).map(Some)
+            }
+            (true, cert, _) => Err(format!(
+                "--tcp needs TLS: {} not given",
+                if cert.is_none() {
+                    "--tls-cert"
+                } else {
+                    "--tls-key"
+                }
+            )),
+        }
+    }
 }
 
 /// Open the database `file` with a buffer pool of `pool` bytes when given, serve it on
@@ -29,11 +70,10 @@ pub(crate) fn served(
     pool: Option<&str>,
     listeners: Listeners<'_>,
 ) -> Result<bool, String> {
-    if let Some(a) = listeners.tcp.iter().find(|a| !a.ip().is_loopback()) {
-        return Err(format!(
-            "--tcp {a}: only a loopback address is served, since TCP has no TLS yet"
-        ));
+    if listeners.unix.is_empty() && listeners.tcp.is_empty() {
+        return Err("serve needs a listener: --unix PATH or --tcp ADDRESS".to_owned());
     }
+    let tls = listeners.tls.load(!listeners.tcp.is_empty())?;
     let options = OpenOptions {
         pool_bytes: pool.map(size).transpose()?,
         ..OpenOptions::default()
@@ -41,7 +81,7 @@ pub(crate) fn served(
     let stops = Stops::block().map_err(|e| format!("SIGTERM and SIGINT do not block: {e}"))?;
     let db = adtb::open(file, &Log::default(), &options)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let server = match listen(&db, file, listeners) {
+    let server = match listen(&db, file, listeners, tls) {
         Ok(server) => server,
         Err(why) => {
             if let Err(e) = db.close() {
@@ -64,6 +104,7 @@ fn listen(
     db: &Database,
     file: &Path,
     listeners: Listeners<'_>,
+    tls: Option<Tls>,
 ) -> Result<Server<OsRuntime>, String> {
     let sched = db
         .scheduler()
@@ -99,6 +140,7 @@ fn listen(
     for addr in listeners.tcp {
         let settings = Settings {
             name: Arc::from("tcp"),
+            tls: tls.clone(),
             ..Settings::default()
         };
         match server.listen(Addr::Tcp(*addr), settings) {

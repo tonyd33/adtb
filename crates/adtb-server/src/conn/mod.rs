@@ -1,13 +1,14 @@
 //! The wire protocol over one connection: the preface, Hello and Ready, then calls on streams,
 //! their credit, cancellation and idle limit, Ping, Goodbye and shutdown.
 
+mod auth;
 mod stream;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use adtb::runtime::{FatalIo, Instant, Peer, Runtime};
+use adtb::runtime::{FatalIo, Instant, Runtime};
 use adtb::{
     CallOptions, Database, Error, FatalReason, Format, Pins, RejectReason, RetryReason,
     RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
@@ -18,6 +19,7 @@ use adtb_wire::wire::{
 };
 
 use crate::link::{Served, Service, Turn};
+use auth::{Challenge, Mechanism, failed};
 use stream::{Msg, Stop, Stream, error, shutdown};
 
 /// The credit of a Begin, Commit or Rollback stream, whose replies consume none.
@@ -59,8 +61,10 @@ struct Session<R: Runtime> {
 enum Phase<R: Runtime> {
     Preface,
     Hello,
-    /// A Hello received, waiting for its peer's user name.
+    /// A Hello received, waiting for its peer's user name when it names `peer`.
     Authenticating(Box<Hello>),
+    /// A SCRAM challenge sent, waiting for the client's final message.
+    Challenged(Box<Challenge>),
     Serving(Box<Session<R>>),
     /// Its last message queued; nothing more is read.
     Ended,
@@ -149,7 +153,10 @@ impl<R: Runtime> Wire<R> {
             self.phase = Phase::Hello;
         }
         let mut input: &[u8] = turn.inbound;
-        while matches!(self.phase, Phase::Hello | Phase::Serving(_)) {
+        while matches!(
+            self.phase,
+            Phase::Hello | Phase::Challenged(_) | Phase::Serving(_)
+        ) {
             match self.decoder.next(&mut input) {
                 Ok(Some(frame)) => {
                     let header = frame.header;
@@ -198,6 +205,18 @@ impl<R: Runtime> Wire<R> {
                 Err(e) => self.refuse(Refusal::Malformed, &e.to_string()),
             }
             return;
+        }
+        if let Phase::Challenged(c) = &self.phase {
+            if m.kind != Kind::AuthResponse {
+                return self.refuse(Refusal::Malformed, "only AuthResponse comes before Ready");
+            }
+            let proven = match wire::read_auth(&m.body) {
+                Ok(last) => c.finish(&last, turn.origin),
+                Err(e) => return self.refuse(Refusal::Malformed, &e.to_string()),
+            };
+            let hello = c.hello.clone();
+            let role = hello.role.clone();
+            return self.ready(proven.and_then(|last| self.accept(&hello, &role, last)));
         }
         let Phase::Serving(s) = &mut self.phase else {
             return;
@@ -280,20 +299,58 @@ impl<R: Runtime> Wire<R> {
         }
     }
 
-    /// Authenticate the Hello waiting, once its peer's user is known, and bind it.
+    /// Authenticate the Hello waiting, and bind it once its role is proven.
     fn authenticate(&mut self, turn: &Turn<'_>) {
         let Phase::Authenticating(hello) = &self.phase else {
             return;
         };
-        let Some(user) = &turn.origin.user else {
-            if !matches!(turn.origin.peer, Peer::Unix(_)) {
-                self.refuse(Refusal::AuthFailed, "");
+        let hello = (**hello).clone();
+        if let Err(r) = self.admit(&hello) {
+            return self.refuse(r.0, &r.1);
+        }
+        let origin = turn.origin;
+        let mapped = match Mechanism::of(&hello.mechanism, origin) {
+            None => Err(failed()),
+            Some(Mechanism::Peer) => match &origin.user {
+                None => return,
+                Some(user) => self.mapped(&origin.listener, user.as_deref().ok()),
+            },
+            Some(Mechanism::Certificate) => {
+                let subject = origin.tls.as_ref().and_then(|t| t.client.as_deref());
+                self.mapped(&origin.listener, subject)
             }
-            return;
+            Some(Mechanism::Scram { plus }) => {
+                match Challenge::new(&self.config.db, hello, plus) {
+                    Ok(c) => {
+                        let body = wire::auth_body(c.server_first());
+                        self.ctl.push_back((0, Msg::new(Kind::AuthChallenge, body)));
+                        self.phase = Phase::Challenged(Box::new(c));
+                    }
+                    Err((reason, message)) => self.refuse(reason, &message),
+                }
+                return;
+            }
         };
-        let hello = hello.clone();
-        let user = user.clone();
-        match self.accept(&hello, user.ok().as_deref(), &turn.origin.listener) {
+        self.ready(mapped.and_then(|role| self.accept(&hello, &role, Vec::new())));
+    }
+
+    /// Returns the role the rule of `listener` matching `credential` maps it to.
+    fn mapped(
+        &self,
+        listener: &str,
+        credential: Option<&str>,
+    ) -> Result<String, (Refusal, String)> {
+        let Some(credential) = credential else {
+            return Err(failed());
+        };
+        let authority = self.config.db.role_authority();
+        let role = authority.peer_role(listener, credential);
+        role.map_err(|e| refusal(&e))?.ok_or_else(failed)
+    }
+
+    /// Queue Ready and serve the session `accepted`, or its refusal.
+    fn ready(&mut self, accepted: Result<(Ready, Session<R>), (Refusal, String)>) {
+        match accepted {
             Ok((ready, session)) => {
                 let body = ready.write().expect("Ready holds NFC text");
                 self.ctl.push_back((0, Msg::new(Kind::Ready, body)));
@@ -304,33 +361,35 @@ impl<R: Runtime> Wire<R> {
         }
     }
 
-    /// Returns Ready and the session of `hello` from the peer whose OS user is `user`, or the
-    /// refusal to answer it with.
-    fn accept(
-        &self,
-        hello: &Hello,
-        user: Option<&str>,
-        listener: &str,
-    ) -> Result<(Ready, Session<R>), (Refusal, String)> {
-        let c = &self.config;
+    /// Refuse a Hello of a protocol or database the server does not serve, or that carries
+    /// initial bytes its mechanism takes none of.
+    fn admit(&self, hello: &Hello) -> Result<(), (Refusal, String)> {
         if !(hello.proto_min <= PROTO && PROTO <= hello.proto_max) {
             return Err((Refusal::UnsupportedProtocol, "1.0..1.0".into()));
         }
-        if !(hello.database.is_empty() || hello.database == c.database) {
+        if !(hello.database.is_empty() || hello.database == self.config.database) {
             return Err((Refusal::UnknownDatabase, hello.database.clone()));
         }
-        if !hello.initial.is_empty() && hello.mechanism == "peer" {
-            return Err((Refusal::Malformed, "peer takes no initial bytes".into()));
+        if !hello.initial.is_empty() && matches!(hello.mechanism.as_str(), "peer" | "certificate") {
+            return Err((
+                Refusal::Malformed,
+                format!("{} takes no initial bytes", hello.mechanism),
+            ));
         }
+        Ok(())
+    }
+
+    /// Returns Ready, carrying the SCRAM server-final message `last`, and the session of `hello`
+    /// once authentication proved role `proven`, or the refusal to answer it with.
+    fn accept(
+        &self,
+        hello: &Hello,
+        proven: &str,
+        last: Vec<u8>,
+    ) -> Result<(Ready, Session<R>), (Refusal, String)> {
+        let c = &self.config;
         let authority = c.db.role_authority();
-        let failed = || (Refusal::AuthFailed, String::new());
-        let role = match (hello.mechanism.as_str(), user) {
-            ("peer", Some(user)) => authority
-                .peer_role(listener, user)
-                .map_err(|e| refusal(&e))?,
-            _ => None,
-        };
-        if role.as_deref() != Some(hello.role.as_str()) {
+        if proven != hello.role {
             return Err(failed());
         }
         let session = authority.session(&hello.role).map_err(|e| match e {
@@ -373,7 +432,7 @@ impl<R: Runtime> Wire<R> {
             connection: session.id(),
             server: c.release.clone(),
             edition,
-            last: Vec::new(),
+            last,
             lease_until: binding.as_ref().and_then(|b| b.binding().lease_until),
             stream_idle: micros(stream_idle),
             txn_limit: limits.transaction.map(micros),

@@ -137,6 +137,9 @@ fn failure(e: &Error) -> String {
             )
         }
         Error::Closed => "the server closed the connection".to_owned(),
+        Error::Tls(why) => format!("the connection's TLS failed: {why}"),
+        Error::Scram(why) => format!("the server did not prove the password: {why:?}"),
+        Error::NoPassword => "a password mechanism needs a password".to_owned(),
         Error::TimedOut => "the server did not answer".to_owned(),
         Error::Io(e) => format!("the connection failed: {e:?}"),
         Error::Malformed(e) => format!("the server's reply is malformed: {e}"),

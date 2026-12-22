@@ -1,6 +1,7 @@
 //! What a request through a client fails with.
 
 use adtb_sys::runtime::IoError;
+use adtb_wire::scram;
 use adtb_wire::wire::{self, Kind, Limits, Reader, Refused};
 
 /// The constructor ids of the prelude sum `Error` and of `RetryReason`'s `Serialization`.
@@ -76,6 +77,12 @@ pub enum Error {
     Unexpected { stream: u32, kind: Kind },
     /// The server refused the handshake.
     Handshake(Refused),
+    /// The TLS session failed: the server's certificate is not trusted, or a record is bad.
+    Tls(String),
+    /// The server's SCRAM messages do not prove it holds the role's verifier.
+    Scram(scram::Failure),
+    /// A SCRAM mechanism was asked for without a password.
+    NoPassword,
     /// The server answered the request with Error.
     Server(Failure),
 }

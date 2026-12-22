@@ -35,8 +35,8 @@ pub use api::{
     restore_in, restore_report_in,
 };
 pub use api::{
-    Binding, CallDescriptor, CallKind, Completion, Format, Layout, Observation, Pins, ResultBatch,
-    RoleBinding, Task, TaskOptions, TxnLimits,
+    Binding, CallDescriptor, CallKind, Completion, Credential, Format, Layout, Observation, Pins,
+    ResultBatch, RoleBinding, Task, TaskOptions, TxnLimits,
 };
 pub use api::{BundleDef, Callable, CtorRelation, Key, Pending, Rows, typed};
 #[cfg(target_os = "linux")]

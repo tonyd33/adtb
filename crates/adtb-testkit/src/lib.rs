@@ -9,6 +9,7 @@ pub mod admission;
 #[cfg(feature = "sim")]
 pub mod backends;
 pub mod cases;
+pub mod certs;
 #[cfg(feature = "sim")]
 pub mod common;
 pub mod corpus;

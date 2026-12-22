@@ -10,8 +10,10 @@ publish.workspace = true
 adtb.workspace = true
 adtb-sys.workspace = true
 adtb-wire.workspace = true
+rustls.workspace = true
 
 [dev-dependencies]
+adtb-testkit.workspace = true
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 
 [lints]

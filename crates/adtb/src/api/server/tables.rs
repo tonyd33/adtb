@@ -14,6 +14,7 @@ use crate::catalog::{
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};
+use adtb_wire::scram::Verifier;
 
 use super::super::cause::Broken;
 use super::super::{Entered, Error, TxnId};
@@ -275,7 +276,7 @@ impl<'s> Tables<'s> {
             .collect())
     }
 
-    fn find_role<R: Runtime>(
+    pub(super) fn find_role<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         tx: &Txn,
@@ -404,6 +405,58 @@ impl<'s> Tables<'s> {
             .filter(|(c, _)| c.role == role.0)
             .map(|(_, v)| v)
             .collect())
+    }
+
+    /// Returns the verifier of role `role`, `None` when it has none.
+    pub(super) fn verifier_of<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        role: RoleId,
+    ) -> Result<Option<Verifier>, Error> {
+        let codec = Codec::<CredentialRow>::new(self.schema);
+        let rows = self.typed(e, tx, &codec)?.into_iter();
+        Ok(rows
+            .map(|(c, _)| c)
+            .find(|c| c.role == role.0)
+            .map(|c| c.verifier))
+    }
+
+    /// Insert the row of id `id` holding role `role`'s verifier `v`.
+    pub(super) fn add_credential(
+        &self,
+        changes: &mut Changes,
+        id: i64,
+        role: RoleId,
+        v: &Verifier,
+    ) -> Result<(), Error> {
+        let codec = Codec::<CredentialRow>::new(self.schema);
+        let iterations = i32::try_from(v.iterations)
+            .map_err(|_| Error::invalid("a verifier's iteration count passes I32"))?;
+        let (c, fields) = codec.encode(
+            k::CREDENTIAL,
+            [
+                (CREDENTIAL_ID, Val::Int(id)),
+                (CREDENTIAL_ROLE, Val::Int(role.0)),
+                (CREDENTIAL_SALT, Val::Bytes(Arc::from(v.salt.as_slice()))),
+                (CREDENTIAL_ITERATIONS, Val::Int(i64::from(iterations))),
+                (CREDENTIAL_STORED, Val::Bytes(Arc::from(&v.stored_key[..]))),
+                (CREDENTIAL_SERVER, Val::Bytes(Arc::from(&v.server_key[..]))),
+            ],
+        );
+        changes.insert(self.credentials, Val::ctor(c, fields));
+        Ok(())
+    }
+
+    /// Returns a new id of `catalog::credentials`.
+    pub(super) fn next_credential_id<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+    ) -> Result<i64, Error> {
+        let codec = Codec::<CredentialRow>::new(self.schema);
+        let highest = self.typed(e, tx, &codec)?.iter().map(|(c, _)| c.id).max();
+        self.drawn(e, self.credentials, highest)
     }
 
     pub(super) fn remove_peer_mappings<R: Runtime>(
@@ -607,10 +660,12 @@ pub(super) fn service(schema: &Schema, name: &str) -> Val {
     )
 }
 
-/// A row of `catalog::credentials`, read for its role.
+/// A row of `catalog::credentials`: role `role`'s SCRAM verifier.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct CredentialRow {
+    id: i64,
     role: i64,
+    pub(super) verifier: Verifier,
 }
 
 const CREDENTIAL: Fields = ctor_fields(
@@ -624,7 +679,12 @@ const CREDENTIAL: Fields = ctor_fields(
         "server_key",
     ],
 );
+const CREDENTIAL_ID: Field = field(CREDENTIAL, "id");
 const CREDENTIAL_ROLE: Field = field(CREDENTIAL, "role");
+const CREDENTIAL_SALT: Field = field(CREDENTIAL, "salt");
+const CREDENTIAL_ITERATIONS: Field = field(CREDENTIAL, "iterations");
+const CREDENTIAL_STORED: Field = field(CREDENTIAL, "stored_key");
+const CREDENTIAL_SERVER: Field = field(CREDENTIAL, "server_key");
 
 impl Relation for relation::Credentials {
     type Row = CredentialRow;
@@ -633,8 +693,17 @@ impl Relation for relation::Credentials {
 impl Decode for CredentialRow {
     type Relation = relation::Credentials;
     const CTORS: &'static [Ctor<CredentialRow>] = &[Ctor::new(CREDENTIAL, |r| {
+        let key = |f| -> Result<[u8; 32], Rot> { r.bytes(f)?.try_into().map_err(|_| r.bad(f)) };
         Ok(CredentialRow {
+            id: r.int(CREDENTIAL_ID)?,
             role: r.int(CREDENTIAL_ROLE)?,
+            verifier: Verifier {
+                salt: r.bytes(CREDENTIAL_SALT)?.to_vec(),
+                iterations: u32::try_from(r.int32(CREDENTIAL_ITERATIONS)?)
+                    .map_err(|_| r.bad(CREDENTIAL_ITERATIONS))?,
+                stored_key: key(CREDENTIAL_STORED)?,
+                server_key: key(CREDENTIAL_SERVER)?,
+            },
         })
     })];
 }

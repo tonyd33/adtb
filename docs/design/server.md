@@ -136,13 +136,16 @@ with no running call holds its socket, its buffers and one `Recv` in
 flight, as [../spec/wire.md §1.4](../spec/wire.md#14-server-scheduling)
 requires. Built: a connection's buffers, bounds, `Recv`, `Send` and
 end, the listener, the reaper's handshake limit and stream idle wakes,
-the shutdown order, and over them the wire protocol's preface, Hello
-with peer authentication and binding, Ready, Call and CallText with
+the shutdown order, TLS on a TCP listener, and over them the wire
+protocol's preface, Hello with peer, certificate and SCRAM-SHA-256
+authentication and binding, AuthChallenge and AuthResponse, Ready, Call and CallText with
 their ResultType, Rows, End and Error, Begin with its TxnOpened, Commit,
 Rollback and a Call or CallText naming a transaction over the registry
 of §3.3, Credit, Cancel, Ping, Goodbye,
-the stream idle limit and `Retry { Shutdown }`. Not built: TLS, SCRAM
-and certificate authentication, Append, AppendData and AppendEnd,
+the stream idle limit and `Retry { Shutdown }`. Not built: the `Login`
+audit row of an attempt, a listener's configured set of mechanisms
+(each transport accepts every mechanism wire.md allows on it), Append,
+AppendData and AppendEnd,
 answered `Fatal { Malformed }` as the feature `arrow` not granted,
 Subscribe and FeedAck, answered `Fatal { Malformed }` as the feature
 `feeds` not granted, request numbers,
@@ -194,7 +197,13 @@ A connection relies on nothing of the runtime but the order, short
 counts, end of stream, credentials and errors of runtime.md §2.1, the
 routing of its completions in §2.2 and, under test, the network of
 runtime.md §5.1. TLS is a transform of the connection's bytes between
-its frames and its socket ops, and changes no op.
+its frames and its socket ops, and changes no op. No byte reaches the
+protocol before the TLS handshake completes. A client certificate is
+taken in the handshake whatever its issuer, its possession of the key
+checked; whether a trusted authority issued it, and that it is valid
+at the moment the handshake completed, is judged only when a Hello
+names `certificate`, so an untrusted or expired certificate answers
+`AuthFailed` as every other failure does.
 
 A server's connections attach to the scheduler it was made with. A
 scheduler a compaction's switch shuts down names the scheduler of the
@@ -349,7 +358,18 @@ characters, or `None` when no rule matches; `map_peer` appends a rule
 with the listener's next ordinal as the embedded owner. The server
 compares the mapped role with the Hello's and issues the session; any
 mismatch, a missing rule or role and an unknown user answer one
-`AuthFailed`.
+`AuthFailed`. A certificate maps by the same rules, its subject the
+text a pattern matches.
+
+`RoleAuthority::set_password(role, password)` replaces the role's
+credential with the SCRAM-SHA-256 verifier of the password under a
+fresh salt, as the embedded owner, refusing a role that does not exist.
+`RoleAuthority::verifier(role)` returns the role's stored verifier, or,
+for a role that does not exist or has none, a decoy that no password
+matches and that is the same for every attempt as that role while the
+database is open. The server runs the exchange against either alike
+and answers a decoy's with `AuthFailed` after the client's proof, as a
+wrong password's.
 
 `RoleAuthority::principal` derives Service from the authenticated role
 when no assertion is supplied. An assertion requires the current

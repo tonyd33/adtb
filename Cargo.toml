@@ -28,6 +28,10 @@ adtb-store = { path = "crates/adtb-store" }
 adtb-sys = { path = "crates/adtb-sys" }
 adtb-testkit = { path = "crates/adtb-testkit" }
 adtb-wire = { path = "crates/adtb-wire" }
+hmac = { version = "0.12.1", default-features = false }
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+sha2 = { version = "0.10.9", default-features = false }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
 [profile.dev.package.syn]

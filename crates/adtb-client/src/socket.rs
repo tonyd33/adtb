@@ -1,17 +1,20 @@
 //! One connected socket of a client: its sends, and the frames it receives within a wait.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io::{Read, Write};
 use std::time::Duration;
 
 use adtb_sys::runtime::{
-    Addr, AlignedBuf, Completion, Done, Io, IoError, Op, Runtime, SocketId, Ticket,
+    Addr, AlignedBuf, Completion, Done, Instant, Io, IoError, Op, Runtime, SocketId, Ticket,
 };
 use adtb_wire::wire::{
     Chunks, Decoder, Direction, Frame, HANDSHAKE_FRAME, Kind, Message, MessageLimits, Ready,
     Reassembler, StreamId,
 };
+use rustls::ClientConnection;
 
 use crate::error::Error;
+use crate::tls::Tls;
 
 /// The bytes one `Recv` asks for.
 const RECV: usize = 16 << 10;
@@ -31,16 +34,22 @@ pub(crate) struct Socket<R: Runtime> {
     inbox: VecDeque<Message>,
     /// How long it waits for the server's next bytes.
     wait: Duration,
+    /// The TLS session its bytes pass through, none without TLS.
+    tls: Option<Box<ClientConnection>>,
+    /// The bytes received and not yet decoded, after TLS.
+    plain: Vec<u8>,
 }
 
 impl<R: Runtime> Socket<R> {
-    /// Returns a socket connected to `addr` that decodes frames of at most `max_frame` bytes and
-    /// waits at most `wait` for the server's next bytes.
+    /// Returns a socket connected to `addr`, through a completed TLS handshake when `tls` is
+    /// given, that decodes frames of at most `max_frame` bytes and waits at most `wait` for the
+    /// server's next bytes.
     pub(crate) fn connect(
         rt: &R,
         addr: &Addr,
         max_frame: u32,
         wait: Duration,
+        tls: Option<&Tls>,
     ) -> Result<Socket<R>, Error> {
         let mut io = rt.io();
         let t = io.submit(Op::Connect { addr: addr.clone() });
@@ -56,7 +65,8 @@ impl<R: Runtime> Socket<R> {
             Ok(other) => panic!("a Connect completes as Connected, not {other:?}"),
             Err(e) => return Err(Error::Io(e)),
         };
-        Ok(Socket {
+        let session = tls.map(Tls::connection).transpose().map_err(Error::Tls)?;
+        let mut s = Socket {
             rt: rt.clone(),
             io,
             socket,
@@ -71,7 +81,51 @@ impl<R: Runtime> Socket<R> {
             }),
             inbox: VecDeque::new(),
             wait,
-        })
+            tls: session.map(Box::new),
+            plain: Vec::new(),
+        };
+        if s.tls.is_some()
+            && let Err(e) = s.handshake()
+        {
+            // The handshake's failure is the answer; the socket is released either way.
+            let _closed = s.close();
+            return Err(e);
+        }
+        Ok(s)
+    }
+
+    /// Run the TLS handshake to its end.
+    fn handshake(&mut self) -> Result<(), Error> {
+        let by = self.rt.now() + self.wait;
+        loop {
+            self.flush()?;
+            if self.tls.as_ref().is_none_or(|c| !c.is_handshaking()) {
+                return Ok(());
+            }
+            self.pull(by)?;
+        }
+    }
+
+    /// Returns the `tls-server-end-point` binding data of its TLS session, empty without one.
+    pub(crate) fn binding(&self) -> Vec<u8> {
+        let leaf = self
+            .tls
+            .as_ref()
+            .and_then(|c| c.peer_certificates()?.first());
+        leaf.and_then(|c| adtb_wire::cert::end_point(c))
+            .unwrap_or_default()
+    }
+
+    /// Send the records its TLS session has to send.
+    fn flush(&mut self) -> Result<(), Error> {
+        let mut raw = Vec::new();
+        if let Some(c) = &mut self.tls {
+            while c.wants_write() {
+                c.write_tls(&mut raw)
+                    .map_err(|e| Error::Tls(e.to_string()))?;
+            }
+        }
+        self.put(&raw)
     }
 
     /// Send frames within the largest frame `ready` admits from now on.
@@ -98,6 +152,17 @@ impl<R: Runtime> Socket<R> {
     }
 
     pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let Some(c) = &mut self.tls else {
+            return self.put(bytes);
+        };
+        c.writer()
+            .write_all(bytes)
+            .map_err(|e| Error::Tls(e.to_string()))?;
+        self.flush()
+    }
+
+    /// Send `bytes` on the socket as they are.
+    fn put(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let mut at = 0;
         while at < bytes.len() {
             let t = self.io.submit(Op::Send {
@@ -137,51 +202,88 @@ impl<R: Runtime> Socket<R> {
     /// Returns the frames that arrive next, waiting at most `d` for one.
     ///
     /// Errors: `TimedOut` when none arrived within `d`, `Closed` once the server has closed,
-    /// `Io` when the connection fails, and `Malformed` for bytes that are no frame.
+    /// `Io` when the connection fails, `Tls` when its TLS session fails, and `Malformed` for
+    /// bytes that are no frame.
     fn frames(&mut self, d: Duration) -> Result<Vec<Frame>, Error> {
         let by = self.rt.now() + d;
         loop {
-            if self.ended {
-                return Err(Error::Closed);
+            let mut input = &self.plain[..];
+            let mut out = Vec::new();
+            while let Some(f) = self.decoder.next(&mut input)? {
+                out.push(f);
             }
-            if self.rt.now() >= by {
-                return Err(Error::TimedOut);
+            self.plain.clear();
+            if !out.is_empty() {
+                return Ok(out);
             }
-            let recv = self.io.submit(Op::Recv {
-                socket: self.socket,
-                buf: AlignedBuf::zeroed(RECV),
-            });
-            let timer = self.io.submit(Op::Timer { at: by });
-            let mut c = self.wait(&[recv, timer])?;
-            if c.ticket == timer {
-                let cancel = self.io.submit(Op::Cancel { target: recv });
-                let first = self.wait(&[recv, cancel])?;
-                let second = self.wait(&[recv, cancel])?;
-                c = if first.ticket == recv { first } else { second };
-            } else {
-                self.stale.push(timer);
+            self.pull(by)?;
+        }
+    }
+
+    /// Receive once, waiting until `by` at most, into its undecoded bytes.
+    fn pull(&mut self, by: Instant) -> Result<(), Error> {
+        if self.ended {
+            return Err(Error::Closed);
+        }
+        if self.rt.now() >= by {
+            return Err(Error::TimedOut);
+        }
+        let recv = self.io.submit(Op::Recv {
+            socket: self.socket,
+            buf: AlignedBuf::zeroed(RECV),
+        });
+        let timer = self.io.submit(Op::Timer { at: by });
+        let mut c = self.wait(&[recv, timer])?;
+        if c.ticket == timer {
+            let cancel = self.io.submit(Op::Cancel { target: recv });
+            let first = self.wait(&[recv, cancel])?;
+            let second = self.wait(&[recv, cancel])?;
+            c = if first.ticket == recv { first } else { second };
+        } else {
+            self.stale.push(timer);
+        }
+        match c.result {
+            Err(IoError::Canceled) => Ok(()),
+            Ok(Done::Received(0)) => {
+                self.ended = true;
+                Ok(())
             }
-            match c.result {
-                Err(IoError::Canceled) => continue,
-                Ok(Done::Received(0)) => self.ended = true,
-                Err(e) => {
-                    self.ended = true;
-                    return Err(Error::Io(e));
-                }
-                Ok(Done::Received(n)) => {
-                    let buf = c.buf.expect("a Recv returns its buffer");
-                    let mut input = &buf[..n];
-                    let mut out = Vec::new();
-                    while let Some(f) = self.decoder.next(&mut input)? {
-                        out.push(f);
+            Err(e) => {
+                self.ended = true;
+                Err(Error::Io(e))
+            }
+            Ok(Done::Received(n)) => {
+                let buf = c.buf.expect("a Recv returns its buffer");
+                self.take(&buf[..n])
+            }
+            Ok(other) => panic!("a Recv completes as Received, not {other:?}"),
+        }
+    }
+
+    /// Take the received bytes `bytes`, through its TLS session when it has one.
+    fn take(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
+        let Some(c) = &mut self.tls else {
+            self.plain.extend_from_slice(bytes);
+            return Ok(());
+        };
+        let failed = |e: &dyn std::fmt::Display| Error::Tls(e.to_string());
+        let mut chunk = [0; 4096];
+        while !bytes.is_empty() && !self.ended {
+            c.read_tls(&mut bytes).map_err(|e| failed(&e))?;
+            c.process_new_packets().map_err(|e| failed(&e))?;
+            loop {
+                match c.reader().read(&mut chunk) {
+                    Ok(0) => {
+                        self.ended = true;
+                        break;
                     }
-                    if !out.is_empty() {
-                        return Ok(out);
-                    }
+                    Ok(n) => self.plain.extend_from_slice(&chunk[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(failed(&e)),
                 }
-                Ok(other) => panic!("a Recv completes as Received, not {other:?}"),
             }
         }
+        self.flush()
     }
 
     /// Returns the next message on `stream`, receiving while none is in the inbox. An Error on
