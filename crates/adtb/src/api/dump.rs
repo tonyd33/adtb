@@ -1388,7 +1388,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
     ) -> Result<DumpManifest, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
         let at = (root.as_deref(), target.as_str());
-        let refused = |e| Refusal::own(self.refused_at((path, at.0), e));
+        let refused = |e| Refusal::own(self.refused_at((path, at.0, at.1), e));
         let w = storage::DumpWriter::begin(&self.rt, at, phrase).map_err(refused)?;
         let mut sink = Writing { w, refused };
         let (envelope, snapshot) = self.copy_into(id, tx, (secured, Some(grant)), &mut sink)?;

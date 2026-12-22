@@ -292,7 +292,7 @@ fn a_dump_path_outside_the_export_roots_or_existing_is_refused() {
         }
         api::task(&rt, &ops(&db), DUMP).unwrap();
         let in_process = db.query_text(DUMP, &[], &CallOptions::default()).map(drop);
-        let reason = "the backup target `data/out/d` holds files";
+        let reason = "the backup target `out/d` holds files";
         let occupied = Error::Rejected {
             reason: RejectReason::Invalid {
                 detail: reason.to_owned(),

@@ -524,15 +524,24 @@ impl<R: Runtime> Entered<'_, R> {
             Err(BackupError::Quarantined) => Err(self
                 .refusal()
                 .unwrap_or_else(|| refused(BackupError::Quarantined))),
-            Err(e) => Err(self.refused_at((path, root.as_deref()), e)),
+            Err(e) => Err(self.refused_at((path, root.as_deref(), &target), e)),
         }
     }
 
-    /// Returns the refusal of `e`, met writing to `path` from `root`, naming each file by its path
-    /// joined to the root: one leaving the export roots, as the path passes a symbolic link below
-    /// them, is refused as outside them.
-    pub(super) fn refused_at(&self, (path, root): (&str, Option<&str>), e: BackupError) -> Error {
-        let named = |at: String| root.map_or_else(|| at.clone(), |r| format!("{r}/{at}"));
+    /// Returns the refusal of `e`, met writing to `path`, resolved as `target` from `root`. Name
+    /// the target as `path`, and each other file by its path joined to the root: one leaving the
+    /// export roots, as the path passes a symbolic link below them, is refused as outside them.
+    pub(super) fn refused_at(
+        &self,
+        (path, root, target): (&str, Option<&str>, &str),
+        e: BackupError,
+    ) -> Error {
+        let named = |at: String| {
+            if std::path::Path::new(&at) == std::path::Path::new(target) {
+                return path.to_owned();
+            }
+            root.map_or_else(|| at.clone(), |r| format!("{r}/{at}"))
+        };
         match e {
             BackupError::Io {
                 error: crate::runtime::IoError::Outside,
