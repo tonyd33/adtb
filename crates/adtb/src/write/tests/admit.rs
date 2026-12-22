@@ -11,7 +11,7 @@ use adtb_testkit::seeds::{assert_reached, sweep};
 
 use crate::steps::Step;
 use crate::test_world::write_path::WritePath;
-use crate::write::{Error, Rejection};
+use crate::write::{Error, Recorded, Rejection};
 
 /// The value limit the search's database lowers to, in place of 2^31 - 1.
 const VALUE_LIMIT: usize = 6000;
@@ -232,7 +232,10 @@ impl Case<'_> {
         let out = db.statement(&tx, &terms, item, &[], 0).map(drop);
         let writes = self.writes.load(Ordering::SeqCst);
         match out {
-            Ok(()) => drop(db.commit(tx).expect("an admitted statement commits")),
+            Ok(()) => drop(
+                db.commit(tx, Recorded::Planted)
+                    .expect("an admitted statement commits"),
+            ),
             Err(_) => db.abort(tx).expect("an abort"),
         }
         (out, writes)

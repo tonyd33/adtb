@@ -51,6 +51,8 @@ fn seeded() -> Seeded {
     let mut pages = None;
     finished(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).unwrap();
+        // The role's commit gives the heap of `Commit` rows its first page before the users'.
+        db.role_authority().create_role("web").unwrap();
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         let t = db.testing();
         let first = |relation, ctor| t.pages(t.heap(relation, ctor).unwrap()).unwrap()[0];

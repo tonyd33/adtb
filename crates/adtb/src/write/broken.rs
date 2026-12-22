@@ -51,6 +51,8 @@ pub enum Broken {
     },
     KeyNotFields(String),
     ReadOnly,
+    /// A commit's `Commit` row of `catalog::audit` breaks what the statement in place holds.
+    CommitRow(&'static str),
     /// A read the serializer does not know wrote, committed or asked for its safety.
     Untracked,
     ScanPathNotText,
@@ -273,6 +275,7 @@ impl fmt::Display for Broken {
             ),
             Broken::KeyNotFields(relation) => write!(f, "the key of {relation} is fields"),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
+            Broken::CommitRow(holds) => f.write_str(holds),
             Broken::Untracked => f.write_str("an untracked read runs no write and has no safety"),
             Broken::ScanPathNotText => f.write_str("a file scan's path is a Text"),
             Broken::RowsNotSet(v) => write!(f, "a write's rows are a set, found {v:?}"),

@@ -32,6 +32,7 @@ mod restore;
 mod rot;
 mod schema;
 mod session;
+mod stamping;
 mod stats;
 mod stream;
 mod vacuums;
@@ -87,7 +88,7 @@ pub(crate) use compacting::Busy;
 pub(crate) use compacting::KEPT_LIMIT;
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
-pub(crate) use finish::either;
+pub(crate) use finish::{Recorded, either};
 pub(crate) use grant::{Ask, Share};
 pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
 use holders::Tag;
@@ -226,6 +227,7 @@ pub(crate) struct Txn {
     written: RefCell<quarantine::Touched>,
     /// What its statements that succeeded changed, for a compaction's catch-up.
     copied: RefCell<compacting::TxnChanges>,
+    stamping: RefCell<stamping::Stamping>,
     /// How `sys::conflicts` names it, once its caller names it.
     tag: Cell<Option<Tag>>,
     /// The tally of the call its statements run for, which counts the rows they read.

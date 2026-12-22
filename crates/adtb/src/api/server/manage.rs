@@ -12,8 +12,9 @@ use crate::runtime::Runtime;
 use crate::write::Txn;
 
 use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
+use super::session::text_hash;
 use super::store::Changes;
-use super::tables::{self, PeerRow, Role, Tables};
+use super::tables::{self, CallOrigin, CommitBy, PeerRow, Role, Tables};
 use super::{RoleAuthority, denied, role_name, store};
 
 /// One statement of roles or peer mappings.
@@ -221,7 +222,14 @@ impl<R: Runtime> RoleAuthority<R> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
         let _writer = m.excludes_registrations().then(|| e.deployed.write(&e.rt));
-        let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
+        let caller = tables::service(e.schema(), OWNER_ROLE);
+        let origin = CallOrigin::AdHoc(text_hash(""));
+        let commit = CommitBy {
+            role: OWNER_ROLE,
+            caller: &caller,
+            origin: &origin,
+        };
+        let ((), at, attempts) = store::run_committed(e, &commit, &mut |e, tx, id, changes| {
             m.apply(e, (tx, id), changes, OWNER_ROLE)
         })?;
         Ok((at, attempts))

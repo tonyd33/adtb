@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb_lang::types::RelId;
+use adtb_store::storage::Position;
 use adtb_sys::lock::Lock;
 
 use crate::exec::{Footprint, Val};
 use crate::runtime::Runtime;
 
 use super::admit::Admitted;
+use super::stamping::Placed;
 use super::{Database, Error, Txn};
 
 /// A row a statement inserted, `true`, or deleted, `false`.
@@ -140,6 +142,30 @@ impl TxnChanges {
             (Some(rows), Some(held)) => held.append(rows),
             (Some(rows), None) => self.rows = Some(rows),
             (None, _) => self.untracked |= wrote,
+        }
+    }
+
+    /// Put `at` in the position field of the `Commit` row `placed` names, which the statement
+    /// kept with its position all ones.
+    pub(super) fn stamped(&mut self, placed: &Placed, at: Position) {
+        let Some(held) = self.rows.as_mut() else {
+            return;
+        };
+        let position = Val::ctor(
+            0,
+            vec![
+                Val::Int(at.epoch.cast_signed()),
+                Val::Int(at.lsn.get().cast_signed()),
+            ],
+        );
+        for (r, v, inserted) in &mut held.rows {
+            if let (true, Val::Ctor(c, fields)) = (*inserted && *r == placed.rel, &*v)
+                && *c == placed.ctor
+            {
+                let mut fields = fields.to_vec();
+                fields[placed.field] = position.clone();
+                *v = Val::ctor(*c, fields);
+            }
         }
     }
 }

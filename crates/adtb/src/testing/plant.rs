@@ -1,7 +1,7 @@
 use crate::catalog::{Catalog, Unbegun};
 use crate::key::{Entry, Tid, Value};
 use crate::runtime::Runtime;
-use crate::write;
+use crate::write::{self, Recorded};
 use adtb_store::storage::{Damage, PageError, PageKind, Pid, Quarantine};
 
 use super::{Failed, Object, Testing};
@@ -219,7 +219,10 @@ impl<R: Runtime> Testing<'_, R> {
         let xid = tx.xid().expect("a read-write transaction has an id");
         let tids = rows.iter().map(|row| heap.insert(pager, xid, row));
         match tids.collect::<Result<Vec<_>, _>>() {
-            Ok(tids) => w.commit(tx).map(|_| tids).map_err(Failed::Write),
+            Ok(tids) => w
+                .commit(tx, Recorded::AuditOnly)
+                .map(|_| tids)
+                .map_err(Failed::Write),
             Err(e) => Err(w
                 .abandon(tx, || Failed::from(e), Failed::Write)
                 .unwrap_or_else(|failed| failed)),

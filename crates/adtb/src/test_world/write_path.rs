@@ -21,7 +21,7 @@ use adtb_testkit::load::{self, Files, Made, Running, Session, convert};
 use crate::catalog::Catalog;
 use crate::exec::{self, Budget, Scheduler};
 use crate::runtime::Runtime;
-use crate::write::{self, Setup, Txn};
+use crate::write::{self, Recorded, Setup, Txn};
 use adtb_store::storage::Pager;
 
 /// A write path over the engine's catalog of a file of the simulator, outside a database.
@@ -292,7 +292,9 @@ impl<R: Runtime> Session for WritePath<R> {
     }
 
     fn commit(&self, tx: Txn) {
-        self.db().commit(tx).expect("a load commits");
+        self.db()
+            .commit(tx, Recorded::Planted)
+            .expect("a load commits");
     }
 
     fn rollback(&self, tx: Txn) {

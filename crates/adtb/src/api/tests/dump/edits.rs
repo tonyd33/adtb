@@ -25,12 +25,15 @@ const LINE_EDITS: [LineEdit; 7] = [
     LineEdit::Copy,
 ];
 
-/// Returns `line` with the number of its first key raised by 7.
+/// How far a rekeyed row's key moves: past every key a dump of these tests holds.
+const REKEY: u64 = 1 << 20;
+
+/// Returns `line` with the number of its first key raised by [`REKEY`].
 fn rekeyed(line: &str) -> Option<String> {
     let at = line.find(".key(")? + ".key(".len();
     let end = at + line[at..].find(')')?;
     let key: u64 = line[at..end].parse().ok()?;
-    Some(format!("{}{}{}", &line[..at], key + 7, &line[end..]))
+    Some(format!("{}{}{}", &line[..at], key + REKEY, &line[end..]))
 }
 
 /// Returns `line` with its first text value lengthened by one character.

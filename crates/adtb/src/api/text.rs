@@ -27,7 +27,7 @@ use super::cause::Broken;
 use super::command::{self, Within};
 use super::error::Error;
 use super::registered::{Over, Past};
-use super::server::Holds;
+use super::server::{CallOrigin, Holds};
 use super::stated::{self, Placing};
 
 /// The rows one item of ad hoc text returned, with their type.
@@ -146,6 +146,8 @@ pub(super) struct Prepared {
     /// Whether it is ad hoc text, which plans, or a registered call, which runs what its
     /// callable holds.
     origin: write::Origin,
+    /// What the `Commit` row of its commit names as its origin.
+    pub audit: CallOrigin,
 }
 
 /// Why ad hoc items do not run.
@@ -358,18 +360,19 @@ impl Prepared {
             tally: None,
             pasts: past.programs(),
             origin: write::Origin::AdHoc,
+            audit: CallOrigin::AdHoc(*blake3::hash(parsed.text.as_bytes()).as_bytes()),
         })
     }
 
     /// Returns the body `items` of a registered query or transaction over `compiled` and
-    /// `terms`, each variable of `params` bound, run for `caller`; `writes` and `retry` as the
-    /// fields of [`Prepared`] state them.
+    /// `terms`, each variable of `params` bound, run for `caller`; `writes`, `retry` and `audit`
+    /// as the fields of [`Prepared`] state them.
     pub(super) fn called(
         (compiled, terms): (Compiled, Arc<Terms>),
         items: Normal,
         params: Vec<(Var, Val)>,
         caller: Val,
-        (writes, retry): (bool, Option<u64>),
+        (writes, retry, audit): (bool, Option<u64>, CallOrigin),
     ) -> Prepared {
         Prepared {
             compiled,
@@ -387,6 +390,7 @@ impl Prepared {
             tally: None,
             pasts: Vec::new(),
             origin: write::Origin::AdHoc,
+            audit,
         }
     }
 

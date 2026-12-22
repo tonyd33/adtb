@@ -24,7 +24,8 @@ const COUNTER: &str = "insert counters { id: 1, n: 0 }";
 const UPDATE: &str = "update c in counters where c.id == 1 set Counter { c with n: 1 }";
 
 /// The boundaries the first writer's update reaches run alone. A commit refused reaches two
-/// more, its scans of the two heaps of `cells`.
+/// more, its scans of the two heaps of `cells`, and a commit or a call then its insert of its
+/// `Commit` row.
 const UPDATED: [Step; 6] = [
     Step::VersionRead,
     Step::VersionRead,
@@ -341,7 +342,15 @@ fn judged((end, write): (End, Write), pair: (usize, usize), r: &Ran) -> Vec<Stri
     expect("the ends by drop", r.ends_by_drop == drops, &r.ends_by_drop);
     let none = (BTreeSet::new(), 0, BTreeSet::new(), BTreeSet::new());
     let ids = r.first.into_iter().chain(r.beside).collect::<BTreeSet<_>>();
-    let one = (ids.clone(), ids.len(), ids, BTreeSet::new());
+    // At the insert of the `Commit` row of a refused commit, the cell writer has committed and
+    // the serializer still tracks it.
+    let inserted = end == End::CommitRefused && pair.0 > UPDATED.len() + 2;
+    let one = (
+        ids.clone(),
+        ids.len() + usize::from(inserted),
+        ids,
+        BTreeSet::new(),
+    );
     expect("what is held at the stop", r.at_stop == one, &r.at_stop);
     expect("what is held", r.holding == none, &r.holding);
     expect("verify", r.verified.is_empty(), &r.verified);
@@ -373,6 +382,9 @@ fn a_writer_waiting_on_one_ended_at_each_boundary_proceeds_or_fails_as_its_end_d
                 let mut expected = UPDATED.to_vec();
                 if end == End::CommitRefused {
                     expected.extend([Step::ScanRead; 2]);
+                }
+                if matches!(end, End::Commit | End::CommitRefused | End::UnwindCall) {
+                    expected.push(Step::WriteInserted);
                 }
                 assert_eq!(expected, stops, "{end:?} {write:?}: the first's stops");
                 if !profile::every_case() {

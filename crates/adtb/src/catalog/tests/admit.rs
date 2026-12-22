@@ -191,7 +191,10 @@ fn run(w: &WritePath<SimRuntime>, text: &str) -> Result<(), write::Error> {
     let tx = db.begin().expect("a transaction begins");
     let out = db.statement(&tx, &terms, item, &[], 0).map(drop);
     match out {
-        Ok(()) => drop(db.commit(tx).expect("an admitted statement commits")),
+        Ok(()) => drop(
+            db.commit(tx, write::Recorded::Planted)
+                .expect("an admitted statement commits"),
+        ),
         Err(_) => db.abort(tx).expect("an abort"),
     }
     out

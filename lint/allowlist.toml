@@ -477,7 +477,7 @@
 "crates/adtb-store/src/storage/evidence.rs" = 5
 "crates/adtb-store/src/storage/evidence_reads.rs" = 3
 "crates/adtb-store/src/storage/header.rs" = 2
-"crates/adtb-store/src/storage/log.rs" = 3
+"crates/adtb-store/src/storage/log.rs" = 2
 "crates/adtb-store/src/storage/mod.rs" = 12
 "crates/adtb-store/src/storage/order.rs" = 2
 "crates/adtb-store/src/storage/page.rs" = 2

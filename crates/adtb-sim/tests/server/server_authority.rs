@@ -322,9 +322,9 @@ fn a_crash_cannot_separate_a_capability_mutation_from_its_audit_record() {
             );
             assert_eq!(
                 if grants == ["0"] {
-                    vec!["1"]
-                } else {
                     vec!["2"]
+                } else {
+                    vec!["4"]
                 },
                 audit,
                 "seed={seed} event={event}"
@@ -582,7 +582,7 @@ fn a_crash_cannot_separate_a_call_grant_from_its_audit_record() {
             let db = at_log(&rt, AT_2);
             let granted = call_rows(&db).len();
             assert_eq!(
-                audited + granted,
+                audited + 2 * granted,
                 audits(&db),
                 "seed={seed} event={event}: the row and its audit go together"
             );

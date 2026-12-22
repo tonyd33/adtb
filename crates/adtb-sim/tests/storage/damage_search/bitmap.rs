@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use adtb::CallOptions;
 use adtb::testing::{Damage, PageError, PageKind, Pid, Plant, Unread, page};
+use adtb::{CallOptions, TxnCallOptions, TxnOptions};
 use adtb_sim::{Config, Sim};
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, sweep};
@@ -81,10 +81,14 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
         let mut v = 0;
         while t.probe().appended().get() < at + 3 * SEGMENT {
             v += 1;
-            let id = 1 + i64::from(v % 4);
-            let update = statement(&Op::Update(Rel::Users, vec![id]), id, v);
-            db.query_text(&update, &[], &CallOptions::default())
-                .expect("an update within its pages");
+            // Each commit appends a `Commit` row: few commits keep the audit heap in its pages.
+            let mut tx = db.begin(&TxnOptions::default()).expect("a transaction");
+            for id in 1..=4 {
+                let update = statement(&Op::Update(Rel::Users, vec![id]), id, v);
+                tx.query_text(&update, &[], &TxnCallOptions::default())
+                    .expect("an update within its pages");
+            }
+            tx.commit(None).expect("the updates commit");
         }
         t.flush();
         t.checkpoint();

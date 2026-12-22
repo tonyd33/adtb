@@ -34,6 +34,7 @@ mod quarantine;
 mod record;
 mod recovery;
 mod refusal;
+mod stamp;
 mod verify;
 
 #[cfg(test)]
@@ -100,6 +101,7 @@ pub use quarantine::{HeldBy, MarkFailure, Quarantine, Release, Stopped};
 #[cfg(any(test, feature = "testing"))]
 pub use record::Edit;
 pub use record::{Malformed, Reader};
+pub use stamp::{Body, LoggedCommit, POSITION_LEN, Stamp};
 #[cfg(any(test, feature = "testing"))]
 pub use verify::Verification;
 pub use verify::{Finding, RetainedLog, Unread};

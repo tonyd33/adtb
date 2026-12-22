@@ -40,6 +40,8 @@ const READS: u64 = 3;
 
 /// The pages the pool holds changed when the last verify began.
 static CHANGED: Mutex<BTreeSet<Pid>> = Mutex::new(BTreeSet::new());
+/// The pages of the heap of `users` in the file [`seeded`] returns.
+static USERS: Mutex<BTreeSet<Pid>> = Mutex::new(BTreeSet::new());
 
 /// A call a client makes that reads a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,7 +129,8 @@ fn insert(id: i64) -> String {
     format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#)
 }
 
-/// Returns a file of 40 users, closed cleanly, with a backup of it in [`ARCHIVE`].
+/// Returns a file of 40 users, closed cleanly, with a backup of it in [`ARCHIVE`], keeping the
+/// pages of the heap of `users` in [`USERS`].
 fn seeded() -> Files {
     let mut sim = Sim::new(SEED, Config::default());
     process::run(&mut sim, |rt| {
@@ -136,6 +139,9 @@ fn seeded() -> Files {
             api::results(&db, &insert(id));
         }
         api::results(&db, &format!("backup to \"{ARCHIVE}\""));
+        let t = db.testing();
+        let heap = t.heap("app::users", "User").unwrap();
+        *USERS.lock().unwrap() = t.owned(heap).unwrap().into_iter().collect();
         db.close().unwrap();
     });
     sim.files()
@@ -374,6 +380,8 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                 .collect()
         };
         let walk = of_pages(&|p| entry == Entry::Backup && walk_reads(kind_of(&files, p)));
+        let users = USERS.lock().unwrap().clone();
+        let past = of_pages(&|p| entry == Entry::Backup && users.contains(&p));
         let dirty = CHANGED.lock().unwrap().clone();
         let of_dirty = of_pages(&|p| entry == Entry::Verify && dirty.contains(&p));
         let picked = |most: u64| -> BTreeSet<usize> {
@@ -382,6 +390,7 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
             } else {
                 (spread(&every, most).into_iter())
                     .chain(spread(&walk, most))
+                    .chain(spread(&past, most))
                     .chain(spread(&of_dirty, most))
                     .collect()
             }

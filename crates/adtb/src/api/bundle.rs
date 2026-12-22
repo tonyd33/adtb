@@ -1343,7 +1343,7 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
         if let Err(err) = e.deployment.insert(&e.pager, e.db.txns(), w, &facts) {
             return Err(e.db.abandoned(tx, err.into()));
         }
-        e.db.commit(tx)?;
+        e.db.commit(tx, write::Recorded::Deployment)?;
         self.change(|s| s.deployed.record(&facts));
         for mut row in due {
             row.latched = true;

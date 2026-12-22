@@ -30,7 +30,7 @@ use super::gate::Readmission;
 use super::manage::Manage;
 use super::result::{Completion, Layout};
 use super::store::Changes;
-use super::tables::{CallOrigin, CallRow};
+use super::tables::{CallOrigin, CallRow, CommitBy};
 use super::task::{Out, Request, Shared, TaskOptions, stopped};
 use super::transaction::Claim;
 use crate::api::expiry::Lent;
@@ -1011,22 +1011,32 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Commit `tx`, the transaction `id`. On a failure, returns `Ok` with the commit's failure
-    /// once the abort is recorded, else `Err` with the abort record's failure, which no request
-    /// of the call's owner replaces.
+    /// Commit `tx`, the transaction `id`, its `Commit` row naming the role call's role and
+    /// origin, or the schema owner and the text's origin for a call of no role. On a failure,
+    /// returns `Ok` with the commit's failure once the abort is recorded, else `Err` with the
+    /// abort record's failure, which no request of the call's owner replaces.
     fn commit_ending(
         &self,
         e: &Entered<'_, R>,
         id: TxnId,
         tx: Txn,
     ) -> Result<adtb_store::storage::Position, Result<Error, Error>> {
-        e.db.commit_ending(tx).map_err(|ended| match ended {
-            Ok(err) => Ok(e.write_error(id, err)),
-            Err(record) => {
-                self.unrecorded.set(true);
-                Err(e.write_error(id, record))
-            }
-        })
+        let p = self.admitted.prepared();
+        let (role, origin) = match &self.role_call {
+            Some(call) => (call.role.as_str(), &call.origin),
+            None => (OWNER_ROLE, &p.audit),
+        };
+        let by = CommitBy {
+            role,
+            caller: p.caller(),
+            origin,
+        };
+        e.commit_by((id, tx), &by, self.grant.as_ref())
+            .inspect_err(|ended| {
+                if ended.is_err() {
+                    self.unrecorded.set(true);
+                }
+            })
     }
 
     /// Form batches while capacity remains, then wait for more or end the output. On a failure,

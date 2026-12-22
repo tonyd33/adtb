@@ -184,7 +184,7 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the options the new file opens with while the job builds it: no create, no
-    /// registration, no metrics and no log archive.
+    /// registration, no metrics and no log archive. The job stops its background work once open.
     fn compacting_options(&self) -> OpenOptions {
         OpenOptions {
             create: None,
@@ -302,6 +302,11 @@ impl<R: Runtime> Engine<R> {
         .map_err(Ended::before)?;
         let q = Database::open_in(self.rt.clone(), &work.into, &Log::default(), &options)
             .map_err(Ended::before)?;
+        // The new file's own replans would write plans the catch-up copies from this file.
+        {
+            use super::super::entered::Enters;
+            q.engine.call().map_err(Ended::before)?.background.stop();
+        }
         let mut passes = 0;
         let caught = self.settle_passes(mapping, &q, job, &mut passes);
         if let Err(e) = caught {
@@ -384,7 +389,7 @@ impl<R: Runtime> Engine<R> {
             .map(|(_, gone, added)| gone.as_ref().map_or(0, BTreeSet::len) + added.len())
             .sum();
         if !swaps.is_empty() || !facts.is_empty() {
-            qe.swap_rows_of(swaps, &facts)?;
+            qe.swap_rows_of(swaps, &facts, write::Recorded::Compaction)?;
         }
         if last {
             for r in generated(schema, true) {

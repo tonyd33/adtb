@@ -7,7 +7,7 @@ use crate::mvcc::{Snapshot, Transactions, Writers, Xid};
 use crate::runtime::Runtime;
 use crate::storage::Holder;
 use crate::storage::{
-    Bitmapped, Damage, LogFinding, Lsn, PageError, Pager, Pid, Position, Quarantine,
+    Bitmapped, Damage, LogFinding, LoggedCommit, Lsn, PageError, Pager, Pid, Position, Quarantine,
 };
 
 /// The damage recorded and not cleared at one instant.
@@ -98,10 +98,10 @@ impl<'a, R: Runtime> Probe<'a, R> {
         self.pager.logged_damage()
     }
 
-    /// Returns the transaction of every commit record in the retained log, none when its
-    /// segments cannot be listed or opened.
-    pub fn logged_commits(self) -> BTreeSet<u64> {
-        self.pager.logged_commits()
+    /// Returns every commit record in the retained log with the stamps its batch logged before
+    /// it, as [`Pager::logged_commit_records`] does.
+    pub fn logged_commits(self) -> Vec<LoggedCommit> {
+        self.pager.logged_commit_records()
     }
 
     /// Returns each safe snapshot marker in the retained log, in log order, after writing the

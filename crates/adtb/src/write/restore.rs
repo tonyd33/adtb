@@ -21,7 +21,7 @@ use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
 use super::violation::{Violations, Violator, refuse, violate, violate_key};
-use super::{Broken, Database, Error, Rows, Stop, Txn};
+use super::{Broken, Database, Error, Recorded, Rows, Stop, Txn};
 
 /// The bytes of rows, by [`Val::size`], past which a restore commits the rows it holds.
 const WRITTEN: usize = 64 << 10;
@@ -111,7 +111,7 @@ impl<R: Runtime> Restoring<'_, R> {
             .and_then(|set| self.insert(&stmt, &tx, &set));
         drop(stmt);
         match written {
-            Ok(()) => self.db.commit(tx).map(drop),
+            Ok(()) => self.db.commit(tx, Recorded::Restore).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }

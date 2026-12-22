@@ -234,22 +234,9 @@ impl<R: Runtime> Pager<R> {
     /// Returns the transaction of every commit record in the retained log, none when its segments
     /// cannot be listed or opened and none of a batch whose records do not decode.
     pub fn logged_commits(&self) -> BTreeSet<u64> {
-        let loaded = self.load_log();
-        let mut commits = BTreeSet::new();
-        let Ok((_pin, mut img)) = loaded else {
-            return commits;
-        };
-        let block = img.block();
-        if let Some(first) = img.first_batch() {
-            scan(&mut img, first, Mode::Verify, |batch, _| {
-                for (_, record) in batch.records(block).map_while(Result::ok) {
-                    if let Record::Commit { xid, .. } = record {
-                        commits.insert(xid);
-                    }
-                }
-            });
-        }
-        commits
+        (self.logged_commit_records().into_iter())
+            .map(|c| c.xid)
+            .collect()
     }
 
     /// Returns each damage record in the retained log, in log order, none when its segments cannot

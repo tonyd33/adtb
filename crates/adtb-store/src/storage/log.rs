@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-#[cfg(any(test, feature = "testing"))]
 use std::time::SystemTime;
 
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
@@ -11,6 +10,7 @@ use super::driver::{Driver, Failed};
 use super::page::blank;
 use super::pager::{ArchiveHook, PageError, Pager};
 use super::record::Record;
+use super::stamp::{Stamp, Stamped};
 use super::{Lsn, Pid, Position};
 
 /// The redo log's appender: the batch being filled, behind the log lock.
@@ -114,6 +114,14 @@ impl Log {
     /// Returns the LSN the next appended record gets.
     pub(crate) fn next_lsn(&self) -> Lsn {
         data_lsn(self.start, self.pending.len(), self.block)
+    }
+
+    /// Returns the position of a record appended after `bytes` more bytes of records.
+    pub(crate) fn position_after(&self, bytes: usize) -> Position {
+        Position {
+            epoch: self.epoch,
+            lsn: data_lsn(self.start, self.pending.len() + bytes, self.block),
+        }
     }
 
     /// Returns the LSN below which every record is forced.
@@ -811,6 +819,18 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
+    pub(super) fn close_files(&self) {
+        self.io(|d| {
+            self.segments().lock(self.rt()).close(d);
+            d.close(self.data());
+        });
+    }
+
+    /// Returns the wall-clock time of the runtime the pager runs on.
+    pub fn wall(&self) -> SystemTime {
+        self.rt().wall()
+    }
+
     /// Bound what [`Pager::recycle_log`] removes by what `hook` says the archive holds.
     pub fn set_archive(&self, hook: ArchiveHook) {
         *self.archive_hook().lock(self.rt()) = Some(hook);
@@ -842,12 +862,18 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Commit as [`Pager::commit`] does, the commit record recording `wall_nanos` and the schema
-    /// version a migration of the transaction brought the database to.
+    /// version a migration of the transaction brought the database to, and each of `stamps`
+    /// holding the position of the commit record, logged in the same batch before it. Latch the
+    /// pages of `stamps` before those of `pids`.
+    ///
+    /// Panics:
+    /// - A page of `stamps` does not hold the version transaction `xid` inserted at its TID, or
+    ///   is a page of `pids` or of another stamp.
     pub fn commit_at<F>(
         &self,
         xid: u64,
         (wall_nanos, migrated): (u64, Option<u64>),
-        pids: &[Pid],
+        (pids, stamps): (&[Pid], &[Stamp]),
         f: F,
     ) -> Result<Lsn, PageError>
     where
@@ -858,7 +884,28 @@ impl<R: Runtime> Pager<R> {
             wall_nanos,
             migrated,
         };
-        self.resolve(commit, pids, f)
+        if stamps.is_empty() {
+            return self.resolve(commit, pids, f);
+        }
+        let stamp_pids: Vec<Pid> = stamps.iter().map(Stamp::pid).collect();
+        assert!(
+            stamp_pids.iter().all(|p| !pids.contains(p)),
+            "a stamped page is changed beside its stamp"
+        );
+        // A heap's writer latches its page, then reads statuses from commit log pages.
+        self.with_latched(&stamp_pids, |pager, stamped| {
+            let mut stamped: Vec<Stamped<'_, '_, R>> = (stamped.iter_mut())
+                .zip(stamps)
+                .map(|(g, s)| {
+                    let at = s.offset(g, xid);
+                    (&mut **g, at)
+                })
+                .collect();
+            pager.with_latched(pids, |pager, plain| {
+                let edits = edits_by(plain.iter().map(|g| &***g), f);
+                pager.apply_freeing(plain, edits, None, (&mut stamped, Some(commit)))
+            })
+        })?
     }
 
     /// Change `pids` through `f` and log the abort record of transaction `xid`, as

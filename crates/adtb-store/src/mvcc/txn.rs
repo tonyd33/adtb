@@ -12,13 +12,17 @@ use adtb_sys::lock::{Lock, Ranked, RwLock};
 use crate::btree;
 use crate::faults::{self, Step};
 use crate::runtime::Runtime;
-use crate::storage::{Damage, Lsn, PageError, Pager, Pid, Position};
+use crate::storage::{Damage, Lsn, PageError, Pager, Pid, Position, Stamp};
 
 use super::past::{Commit, Marker, Past};
 use super::{
     CommitLog, Error, Holds, Label, Scope, Serializer, Snapshot, SnapshotId, Standing, Status,
     StatusError, Waits, Writers, Xid,
 };
+
+/// The pages a commit changes in the batch of its commit record, the stamps it fills, and the
+/// change it makes to those pages, which takes them in order.
+type Also<'a, F> = (&'a [Pid], &'a [Stamp], F);
 
 /// The number of ids one xid allocation record reserves.
 pub(crate) const RESERVATION: u64 = 1024;
@@ -442,7 +446,7 @@ impl<R: Runtime> Transactions<R> {
             None,
             |_| Ok(()),
             |_| {},
-            (&[pid], |p: &mut [&mut [u8]]| also(&mut *p[0])),
+            (&[pid], &[], |p: &mut [&mut [u8]]| also(&mut *p[0])),
         )
         .map_err(either)
     }
@@ -456,8 +460,15 @@ impl<R: Runtime> Transactions<R> {
         pids: &[Pid],
         also: impl FnOnce(&mut [&mut [u8]]),
     ) -> Result<Committed<'_>, Error> {
-        self.commit_also(pager, Some(begun), None, |_| Ok(()), |_| {}, (pids, also))
-            .map_err(either)
+        self.commit_also(
+            pager,
+            Some(begun),
+            None,
+            |_| Ok(()),
+            |_| {},
+            (pids, &[], also),
+        )
+        .map_err(either)
     }
 
     /// Commit a transaction: a writer by `begun`, a reader by `begun` of `None`, whose snapshot
@@ -480,7 +491,29 @@ impl<R: Runtime> Transactions<R> {
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
-        self.commit_also(pager, begun, read, check, then, (&[], |_| {}))
+        self.commit_also(pager, begun, read, check, then, (&[], &[], |_| {}))
+    }
+
+    /// Commit the writer of `begun` as [`Transactions::commit_with`] does, each of `stamps`
+    /// holding the position of its commit record.
+    ///
+    /// Postconditions:
+    /// - On success the commit record and every stamp lie in one log batch, and each stamp's
+    ///   field holds the epoch of the log and the LSN of the commit record.
+    /// - On failure nothing is stamped and the transaction is aborted, as `commit_with` fails.
+    ///
+    /// Panics:
+    /// - A stamp's page does not hold, at its TID, a version the transaction inserted, or two
+    ///   stamps lie on one page.
+    pub fn commit_stamped<E: From<Error>>(
+        &self,
+        pager: &Pager<R>,
+        (begun, read): (Begun, Option<Lsn>),
+        stamps: &[Stamp],
+        check: impl FnOnce(&mut Serializer) -> Result<(), E>,
+        then: impl FnOnce(&mut Serializer),
+    ) -> Result<Committed<'_>, Result<E, E>> {
+        self.commit_also(pager, Some(begun), read, check, then, (&[], stamps, |_| {}))
     }
 
     /// Commit as [`Transactions::commit_with`] does, a writer's commit record logged in one batch
@@ -493,7 +526,7 @@ impl<R: Runtime> Transactions<R> {
         read: Option<Lsn>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
-        also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
+        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Committed<'_>, Result<E, E>> {
         let mut ser = self.ser.lock(&self.rt);
         let checked = check(&mut ser);
@@ -527,7 +560,7 @@ impl<R: Runtime> Transactions<R> {
         pager: &Pager<R>,
         x: Xid,
         checked: Result<(), E>,
-        also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
+        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Result<E, E>> {
         let ended = self.conclude(
             x,
@@ -574,14 +607,15 @@ impl<R: Runtime> Transactions<R> {
         st: &mut State,
         pager: &Pager<R>,
         x: Xid,
-        also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
+        (pids, stamps, also): Also<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Error> {
         let migrated = st.migrating.get(&x).copied();
         let time = (nanos(self.rt.wall()) / 1000 * 1000).max(st.last_time);
         if let Some(past) = self.history.get() {
             past.record_commit(pager, x, time).map_err(Error::History)?;
         }
-        let committed = (self.clog.read(&self.rt)).commit_at(pager, x, (time, migrated), also);
+        let committed =
+            (self.clog.read(&self.rt)).commit_at(pager, x, (time, migrated), (pids, also), stamps);
         let lsn = self.checked(committed)?;
         st.last_commit = Some(lsn);
         st.last_time = time;

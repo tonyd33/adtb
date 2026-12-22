@@ -685,6 +685,25 @@ impl Layout {
         })
     }
 
+    /// Returns the offset in the fixed part of field `field` when it is a record of two `I64`
+    /// fields, placed whole at its offset, the first first.
+    pub(crate) fn position_at(&self, field: usize) -> Option<usize> {
+        let fields = match self.fields.get(field)? {
+            FieldType::Record(fs) => fs,
+            FieldType::Sum(cs) if cs.len() == 1 => &cs[0].fields,
+            FieldType::Scalar(_) | FieldType::Sum(_) => return None,
+        };
+        let i64s = [
+            FieldType::Scalar(Scalar::I64),
+            FieldType::Scalar(Scalar::I64),
+        ];
+        let (_, offsets) = record_fixed(fields)?;
+        match self.places[field] {
+            Place::Fixed { at, size: 16 } if *fields == i64s && offsets == [0, 8] => Some(at),
+            Place::Fixed { .. } | Place::Split { .. } | Place::Var { .. } => None,
+        }
+    }
+
     /// Returns whether every field lies in the fixed part.
     #[cfg_attr(
         not(any(test, feature = "testing")),

@@ -78,7 +78,7 @@ impl<R: Runtime> RoleAuthority<R> {
         listener: &str,
         presented: Presented<'_>,
     ) -> Result<Option<String>, Error> {
-        self.access(false, |e, tx, id, _| {
+        self.access((false, None), |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let rules = t.peer_rules(e, tx, listener)?;
             let rule = rules.into_iter().find(|p| presented.matched_by(&p.pattern));

@@ -771,19 +771,30 @@ fn the_descriptors_are_those_of_the_pin() {
 }
 
 #[test]
-#[ignore = "a `Commit` row, its commit position and its change set in a wire encoding, which the engine writes once the server milestone builds it"]
 fn a_registered_commit_writes_its_commit_row() {
     once(321, |rt| {
         let f = at(&rt, LOG);
         f.register("owner", &bundle("web-1.0", LOG, APP));
         f.grant("owner", "grant call web-1.0 to web");
         let web = f.bind("web", "web-1.0").expect("binds");
-        f.call(&web, "add", vec![Value::text("a")]).expect("add");
+        let add = ordinal(&web, "add");
+        let task = web
+            .submit(add, vec![Value::text("a")], TaskOptions::default())
+            .expect("submits");
+        let (_, done) = finish(&rt, &task).expect("add");
+        let Completion::Committed { position: at, .. } = done else {
+            panic!("add commits: {done:?}");
+        };
         let rows = query(
             &f.db,
-            "from a in catalog::audit.Commit where a.role == \"web\" select a.origin",
+            "from a in catalog::audit.Commit where a.role == \"web\" select { origin: a.origin, position: a.position }",
         );
-        assert_eq!(1, rows.len(), "{rows:?}");
+        let origin = format!("Registered {{ bundle: \"web-1.0\", query: {add} }}");
+        let position = format!("Position {{ epoch: {}, lsn: {} }}", at.epoch, at.lsn);
+        assert_eq!(
+            vec![format!("{{ origin: {origin}, position: {position} }}")],
+            rows
+        );
     });
 }
 

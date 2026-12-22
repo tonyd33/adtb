@@ -850,7 +850,8 @@ impl<R: Runtime> Engine<R> {
         Ok(rows(schema, elem, vec![row]))
     }
 
-    /// Replace the rows `old` names of `rel` by `rows`, in a transaction of its own.
+    /// Replace the rows `old` names of `rel` by `rows`, in a transaction of its own of the
+    /// engine's deployment state.
     pub(super) fn swap_rows(
         &self,
         schema: &Committed,
@@ -860,7 +861,7 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<(), write::Error> {
         let tx = self.db.begin()?;
         match self.swap_rows_in(&tx, schema, rel, old, rows) {
-            Ok(()) => self.db.commit(tx).map(drop),
+            Ok(()) => self.db.commit(tx, write::Recorded::Deployment).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }

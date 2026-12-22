@@ -323,7 +323,8 @@ fn hold_log_forces(rt: &SimRuntime, e: &Elems) {
 /// Seeds of the targeted durability test.
 const DURABILITY_SEEDS: Range<u64> = 0..4;
 
-/// A writer appends to key 1 and writes the log. Every later force of the log is held, and once
+/// A writer commits an append to key 2, which reserves the numbers of the `Commit` rows of the
+/// audit, then appends to key 1 and writes the log. Every later force of the log is held, and once
 /// a reader has committed an empty read the writer commits, so its commit is visible and never
 /// durable; readers read it meanwhile, and the process crashes. A recovered process then appends
 /// to key 1 again and reads it. Returns the history, the crash loop's result and how many
@@ -355,6 +356,12 @@ fn unflushed_reads(seed: u64) -> (Vec<iso::Txn>, Crashes<Reopen>, usize) {
             r.crash_after_setup(
                 Box::new(elems),
                 Box::new(|rt, e| {
+                    let warm = book(&b).begin();
+                    let mut tx = e.begin(Kind::ReadWrite).unwrap();
+                    let elem = book(&b).elem(warm);
+                    e.append(&mut tx, 2, elem).unwrap();
+                    book(&b).txn(warm).ops.push(Op::Append { key: 2, elem });
+                    commit(tx, warm, Kind::ReadWrite, &b, &l);
                     let id = book(&b).begin();
                     let mut tx = e.begin(Kind::ReadWrite).unwrap();
                     let elem = book(&b).elem(id);

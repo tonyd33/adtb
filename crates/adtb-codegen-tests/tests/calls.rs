@@ -33,6 +33,8 @@ fn open(rt: &SimRuntime) -> Database<SimRuntime> {
         .expect("the generated bundle file registers");
     let opts = OpenOptions {
         registrations: vec![reg],
+        // No background vacuum, so no replan commits between a test's calls.
+        testing: adtb::testing::Knobs::without_background_vacuum(),
         ..options(4)
     };
     Database::open_in(rt.clone(), "shop.adt", &log(), &opts).expect("the database opens")

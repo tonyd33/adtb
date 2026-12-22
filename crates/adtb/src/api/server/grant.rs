@@ -21,8 +21,9 @@ use super::super::bundle::{Callable, Row, Stored};
 use super::super::cause::Broken;
 use super::super::registered::{self, Checked, Lacking, Over};
 use super::super::{Engine, Entered, Error, OWNER_ID};
+use super::session::text_hash;
 use super::store::{self, Changes};
-use super::tables::{self, Given, Grant, Tables};
+use super::tables::{self, CallOrigin, CommitBy, Given, Grant, Tables};
 use super::{
     Capability, RoleAuthority, RoleSession, denied, diagnosed, give_capability, require, role_name,
 };
@@ -533,7 +534,14 @@ impl<R: Runtime> RoleAuthority<R> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &e.call()?;
         let _writer = e.deployed.write(&e.rt);
-        store::run(e, true, &mut |e, tx, id, changes| {
+        let caller = tables::service(e.schema(), &session.name);
+        let origin = CallOrigin::AdHoc(text_hash(text));
+        let commit = CommitBy {
+            role: &session.name,
+            caller: &caller,
+            origin: &origin,
+        };
+        store::run(e, (true, Some(&commit)), &mut |e, tx, id, changes| {
             self.grant_in(e, tx, id, changes, (session, &statement, &grantee, text))
         })
     }

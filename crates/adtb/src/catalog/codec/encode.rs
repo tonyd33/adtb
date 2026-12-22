@@ -403,6 +403,21 @@ impl<T: Decode> Codec<T> {
         )
     }
 
+    /// Returns the position of the constructor whose field `f` is, and the declared position of
+    /// `f` in its rows.
+    ///
+    /// Precondition: the codec lists the constructor of `f`, with `f` among its fields.
+    pub(crate) fn place(&self, f: Field) -> (u32, usize) {
+        let shape = self.shape_of(f);
+        let at = (self.ctors.iter())
+            .position(|s| std::ptr::eq(s, shape))
+            .expect("the shape is one of the codec's");
+        (
+            u32::try_from(at).expect("a constructor position fits 32 bits"),
+            shape.listed.position(f),
+        )
+    }
+
     /// Returns the position of constructor `id` in the type of sum field `s`.
     ///
     /// Precondition: a constructor of the codec lists `s`, and `s` lists `id`.

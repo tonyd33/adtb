@@ -128,6 +128,11 @@ impl Touched {
     pub(super) fn wrote(&self) -> bool {
         !self.writes.is_empty()
     }
+
+    /// Returns whether a write stored a row of a relation other than `rel`.
+    pub(super) fn wrote_besides(&self, rel: RelId) -> bool {
+        self.writes.iter().any(|(r, _)| *r != rel)
+    }
 }
 
 /// Returns the type of the elements of a set of type `ty`.

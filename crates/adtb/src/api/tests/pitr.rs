@@ -24,6 +24,8 @@ const FILE: &str = "src.adt";
 const TARGET: &str = "bk";
 const DEST: &str = "store";
 const SEGMENT: u64 = 1 << 14;
+/// A log block that holds more than one commit with its `Commit` row.
+const LOG_BLOCK: u32 = 4096;
 const COMMITS: usize = 10;
 const PADS: i64 = 12;
 const APP: &str = r"module app
@@ -53,9 +55,11 @@ fn first(n: usize) -> Log {
 }
 
 fn source_options() -> OpenOptions {
+    let mut testing = Knobs::default().with_segment_size(SEGMENT);
+    testing.log_block = Some(LOG_BLOCK);
     OpenOptions {
         log_archive: Some(DEST.into()),
-        testing: Knobs::default().with_segment_size(SEGMENT),
+        testing,
         ..open::options(2)
     }
 }
@@ -192,9 +196,9 @@ fn write(db: &Database<SimRuntime>, rt: &SimRuntime, writer: i64, acked: &Mutex<
 }
 
 /// Run the source of seed `seed`: users 0 to 3, a backup, users 4 and 5, an incremental backup,
-/// users 6 and 7 and another, then the commits of [`write`] of two writers at once. A reopen
-/// applies migration 2, then come the commits of a fourth writer; another applies migration 3,
-/// then come those of a third writer alone. When the seed is even, every file the archive would
+/// users 6 and 7 and another, then the commits of [`write`] of writers 0, 1, 4 and 5 at once. A
+/// reopen applies migration 2, then come the commits of writer 3; another applies migration 3,
+/// then come those of writer 2 alone. When the seed is even, every file the archive would
 /// create fails from then on and the source crashes among those commits. A last reopen, its
 /// archive working, pads the log and closes, archiving every complete segment.
 fn source(seed: u64) -> Run {
@@ -217,7 +221,8 @@ fn source(seed: u64) -> Run {
                 api::results(&db, &format!("backup to \"{TARGET}\" incremental"));
             }
         }
-        let writers: Vec<_> = (0..2)
+        let writers: Vec<_> = [0, 1, 4, 5]
+            .into_iter()
             .map(|w| {
                 let (db, runtime, shared) = (db.clone(), rt.clone(), shared.clone());
                 rt.spawn("writer", move || write(&db, &runtime, w, &shared))

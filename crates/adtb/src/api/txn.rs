@@ -6,15 +6,16 @@ use adtb_lang::types::Ty;
 
 use crate::exec::{self, Priority, Val};
 use crate::runtime::Runtime;
-use crate::write::{Bounds, Local, Txn, Writing};
+use crate::write::{self, Bounds, Local, Txn, Writing};
 
 use super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::entered::{Enters, Handle};
 use super::error::{FatalReason, RejectReason};
 use super::expiry::{Expiry, Lent, Slot, Took};
+use super::server::{CallOrigin, CommitBy};
 use super::stop::{CancelToken, Stops};
 use super::text::{DynRows, Prepared};
-use super::{Database, Durability, Entered, Error, Position, TxnId};
+use super::{Database, Durability, Entered, Error, OWNER_ROLE, Position, TxnId};
 
 /// The options of an interactive transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -273,7 +274,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     fn take(&mut self, e: &Entered<'_, R>) -> Result<Lent<R>, Error> {
         let failed = match self.slot.take(e.rt.now()) {
             Took::Open(tx) => return Ok(Lent::new(&self.slot, tx)),
-            Took::Expired(tx, cause) => crate::write::either(e.abandon(self.id, *tx, || cause)),
+            Took::Expired(tx, cause) => write::either(e.abandon(self.id, *tx, || cause)),
             Took::Ended(cause) => cause,
             Took::Closed => unreachable!("a transaction is closed only as it is consumed"),
         };
@@ -442,9 +443,15 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         let e = &self.engine.call()?;
         let tx = self.take(e)?.consume();
         self.writing = None;
-        e.db.commit(*tx)
+        let origin = CallOrigin::AdHoc(*blake3::hash(b"").as_bytes());
+        let by = CommitBy {
+            role: OWNER_ROLE,
+            caller: &self.caller,
+            origin: &origin,
+        };
+        (e.commit_by((self.id, *tx), &by, None))
             .map(Position::from)
-            .map_err(|err| e.write_error(self.id, err))
+            .map_err(write::either)
     }
 
     /// Roll the transaction back. A transaction of a closed database ended uncommitted when it
@@ -484,7 +491,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     fn end(&mut self, e: &Entered<'_, R>, tx: Box<Txn>, cause: Error) -> Error {
         self.slot.ended(cause.clone());
         self.writing = None;
-        crate::write::either(e.abandon(self.id, *tx, || cause))
+        write::either(e.abandon(self.id, *tx, || cause))
     }
 }
 

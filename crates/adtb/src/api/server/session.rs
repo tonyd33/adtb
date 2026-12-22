@@ -6,14 +6,15 @@ use adtb_wire::wire::{self, Type};
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
-use crate::write::Txn;
+use crate::write::{self, Recorded, Txn, either};
+use adtb_store::storage::Position;
 
 use super::super::bundle::BundleWriter;
 use super::super::wire::from_wire;
 use super::super::{Entered, Error, RejectReason, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
-use super::tables::{CallOrigin, CallRow, RoleId, Tables, service};
+use super::tables::{CallOrigin, CallRow, CommitBy, RoleId, Tables, service};
 use super::{Capability, RoleAuthority, require};
 
 #[derive(Clone, Debug)]
@@ -74,7 +75,7 @@ impl<R: Runtime> RoleAuthority<R> {
         session: &RoleSession<R>,
         assertion: Option<&Val>,
     ) -> Result<Val, Error> {
-        self.access(false, |e, tx, id, _| {
+        self.access((false, None), |e, tx, id, _| {
             self.derive(
                 session,
                 &Tables::new(e.schema(), id, None),
@@ -136,7 +137,16 @@ impl<R: Runtime> BundleWriter<'_, R> {
         (who, bundle): ((&str, &Val), &str),
         grant: Option<&Arc<Grant>>,
     ) -> Result<(), Error> {
-        store::run_under(e, true, grant, &mut |e, _, id, changes| {
+        let origin = CallOrigin::Registered {
+            bundle: bundle.to_owned(),
+            query: 0,
+        };
+        let by = CommitBy {
+            role: who.0,
+            caller: who.1,
+            origin: &origin,
+        };
+        store::run_under(e, (true, Some(&by)), grant, &mut |e, _, id, changes| {
             changes.delete(bundles, old.clone());
             changes.insert(bundles, new.clone());
             Tables::new(e.schema(), id, grant).audit_retire(e, changes, who, bundle)
@@ -168,6 +178,60 @@ impl<R: Runtime> Entered<'_, R> {
             .map_err(|error| self.write_error(id, error))
     }
 
+    /// Commit `tx`, the transaction `id`, its `Commit` row stating `by` charged to `grant`.
+    /// Returns its commit position.
+    ///
+    /// On a failure, returns `Ok` with the commit's failure once the abort is recorded, else
+    /// `Err` with the abort record's failure.
+    pub(in super::super) fn commit_by(
+        &self,
+        (id, tx): (TxnId, Txn),
+        by: &CommitBy<'_>,
+        grant: Option<&Arc<Grant>>,
+    ) -> Result<Position, Result<Error, Error>> {
+        let mut insert = match self.commit_insert(id, by, grant) {
+            Ok(insert) => insert,
+            Err(err) => return Err(self.abandon(id, tx, || err)),
+        };
+        (self.db.commit_ending(tx, Recorded::By(&mut insert))).map_err(|ended| match ended {
+            Ok(err) => Ok(self.write_error(id, err)),
+            Err(record) => Err(self.write_error(id, record)),
+        })
+    }
+
+    /// Commit `tx`, the transaction `id`, as [`Entered::commit_by`] does for `Some`, and for
+    /// `None` as a commit that stores audit rows alone.
+    pub(super) fn commit_as(
+        &self,
+        (id, tx): (TxnId, Txn),
+        by: Option<&CommitBy<'_>>,
+        grant: Option<&Arc<Grant>>,
+    ) -> Result<Position, Error> {
+        match by {
+            Some(by) => self.commit_by((id, tx), by, grant).map_err(either),
+            None => (self.db.commit(tx, Recorded::AuditOnly)).map_err(|e| self.write_error(id, e)),
+        }
+    }
+
+    /// Returns the insert of the `Commit` row `by` states, by a statement of the transaction
+    /// `id`, charged to `grant`.
+    pub(super) fn commit_insert<'a>(
+        &'a self,
+        id: TxnId,
+        by: &'a CommitBy<'_>,
+        grant: Option<&'a Arc<Grant>>,
+    ) -> Result<impl FnMut(&Txn) -> Result<(), write::Error> + 'a, Error> {
+        let t = Tables::new(self.schema(), id, grant);
+        let principal = t.printed(by.caller, self.schema().principal)?;
+        let audit = t.audit_relation();
+        Ok(move |tx: &Txn| {
+            let seq = self.db.deployment_id(audit, 1)?;
+            let mut changes = Changes::default();
+            changes.insert(audit, t.commit_row(self, seq, by, &principal));
+            changes.apply(self, tx, grant)
+        })
+    }
+
     /// Returns the next audit sequence number, drawn outside any transaction that adds a row so
     /// that concurrent calls do not conflict over it.
     pub(super) fn audit_seq(&self) -> Result<i64, Error> {
@@ -194,7 +258,7 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<(), Error> {
         self.audit_unless_marked(|| {
             let seq = self.audit_seq()?;
-            store::run_under(self, true, grant, &mut |e, _, id, changes| {
+            store::run_under(self, (true, None), grant, &mut |e, _, id, changes| {
                 let t = Tables::new(e.schema(), id, grant);
                 changes.insert(t.audit_relation(), t.call_row(e, seq, call)?);
                 Ok(())
@@ -228,7 +292,7 @@ impl<R: Runtime> Entered<'_, R> {
         grant: Option<&Arc<Grant>>,
     ) -> Result<(), Error> {
         self.audit_unless_marked(|| {
-            store::run_under(self, true, grant, &mut |e, _, id, changes| {
+            store::run_under(self, (true, None), grant, &mut |e, _, id, changes| {
                 Tables::new(e.schema(), id, grant).audit_denied(e, changes, role, caller, origin)
             })
         })

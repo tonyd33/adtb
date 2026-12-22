@@ -17,7 +17,7 @@ use crate::plan::IndexId;
 use crate::plan::Node;
 use crate::runtime::Runtime;
 
-use super::{Bounds, Broken, Database, Error, Text, Txn};
+use super::{Bounds, Broken, Database, Error, Recorded, Text, Txn, either};
 
 /// The plan and program of one term of a statement.
 #[derive(Debug)]
@@ -285,16 +285,22 @@ impl<R: Runtime> Database<R> {
         }
     }
 
-    /// Commit `tx`, begun at place `since` by [`Database::begin_ordered`], and once it commits
-    /// pass `install` the hold on what calls run and the commit's place, held across both.
+    /// Commit `tx`, begun at place `since` by [`Database::begin_ordered`], recorded as `recorded`
+    /// says, and once it commits pass `install` the hold on what calls run and the commit's
+    /// place, held across both.
     ///
     /// Fail with a serialization failure on `catalog::plans`, abandoning `tx`, when another
     /// commit through this method came after `since`.
     pub(crate) fn commit_holding(
         &self,
         (tx, since): (Txn, Replan),
+        recorded: Recorded<'_>,
         install: impl FnOnce(&Holding<'_, R>, Replan),
     ) -> Result<(), Error> {
+        let placed = match self.commit_row(&tx, recorded) {
+            Ok(placed) => placed,
+            Err(e) => return Err(self.abandoned(tx, e)),
+        };
         let mut h = self.calls_held();
         if let Some((at, by)) = h.order.committed
             && at > since
@@ -305,7 +311,7 @@ impl<R: Runtime> Database<R> {
             return Err(self.abandoned(tx, conflict.into()));
         }
         let by = tx.xid();
-        self.commit(tx)?;
+        self.commit_stamped(tx, placed).map_err(either)?;
         let at = h.order.take();
         #[cfg(any(test, feature = "testing"))]
         if at.0 > since.0 + 1 {

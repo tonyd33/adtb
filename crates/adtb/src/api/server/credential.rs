@@ -37,7 +37,7 @@ impl<R: Runtime> RoleAuthority<R> {
     /// Returns what a SCRAM exchange as role `role` is checked against. Read the decoy key for
     /// every role, so a file whose decoy key does not read fails alike for each.
     pub fn verifier(&self, role: &str) -> Result<Credential, Error> {
-        self.access(false, |e, tx, id, _| {
+        self.access((false, None), |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let key = t.decoy_key(e, tx)?;
             let stored = match t.find_role(e, tx, role)? {
@@ -57,7 +57,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
         e.audit_unless_marked(|| {
-            store::run(e, true, &mut |e, _, id, changes| {
+            store::run(e, (true, None), &mut |e, _, id, changes| {
                 Tables::new(e.schema(), id, None).audit_login(e, changes, login)
             })
         })

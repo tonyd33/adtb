@@ -67,6 +67,10 @@ pub mod create {
 pub struct Knobs {
     no_background_vacuum: bool,
     segment_size: Option<u64>,
+    /// The log block of a file the open creates, in bytes: a power of two of at least 512
+    /// dividing the segment size. An open of an existing file keeps the block it was created
+    /// with.
+    pub(crate) log_block: Option<u32>,
     checkpoint_every: Option<u64>,
     sweep_lag: Option<u64>,
     limits: Option<Limits>,
@@ -199,6 +203,7 @@ impl Knobs {
     ) -> adtb_store::storage::Options {
         adtb_store::storage::Options {
             segment_size: self.segment_size.unwrap_or(defaults.segment_size),
+            log_block: self.log_block.unwrap_or(defaults.log_block),
             checkpoint_every: self.checkpoint_every.unwrap_or(defaults.checkpoint_every),
             ..defaults
         }

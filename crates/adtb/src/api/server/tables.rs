@@ -8,11 +8,11 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
-    CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN,
-    Decode, Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD,
-    LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION,
-    RETIRE_BUNDLE, RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, ctor_fields, engine_relation,
-    field, relation,
+    CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN,
+    COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, Field, Fields, GRANT_HEAD,
+    GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
+    REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD, Relation,
+    RoleGrant, RoleRow, Rot, ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -598,7 +598,7 @@ impl<'s> Tables<'s> {
             (k::AUDIT_LOGIN, LOGIN_HEAD),
             (login.role, &principal),
             fields,
-        )?;
+        );
         changes.insert(self.audit, row);
         Ok(())
     }
@@ -677,13 +677,34 @@ impl<'s> Tables<'s> {
             (CALL_OUTCOME, e.sums.outcome(call.failed)),
         ];
         let principal = self.printed(call.caller, self.schema.principal)?;
-        self.event_row(
+        Ok(self.event_row(
             e,
             seq,
             (k::AUDIT_CALL, CALL_HEAD),
             (call.role, &principal),
             fields,
-        )
+        ))
+    }
+
+    /// Returns the `Commit` row numbered `seq` of `by`, whose caller prints as `principal`, its
+    /// position all ones.
+    pub(super) fn commit_row<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        seq: i64,
+        by: &CommitBy<'_>,
+        principal: &str,
+    ) -> Val {
+        let fields = vec![
+            (
+                COMMIT_POSITION,
+                Val::ctor(0, vec![Val::Int(-1), Val::Int(-1)]),
+            ),
+            (COMMIT_ORIGIN, e.sums.origin(by.origin)),
+            (COMMIT_CHANGES, Val::Bytes(Arc::from(&[][..]))),
+        ];
+        let ctor = (k::AUDIT_COMMIT, COMMIT_HEAD);
+        self.event_row(e, seq, ctor, (by.role, principal), fields)
     }
 
     fn audit_row<R: Runtime>(
@@ -696,7 +717,7 @@ impl<'s> Tables<'s> {
     ) -> Result<(), Error> {
         let principal = self.printed(who.1, self.schema.principal)?;
         let seq = e.audit_seq()?;
-        let row = self.event_row(e, seq, ctor, (who.0, &principal), event)?;
+        let row = self.event_row(e, seq, ctor, (who.0, &principal), event);
         changes.insert(self.audit, row);
         Ok(())
     }
@@ -708,7 +729,7 @@ impl<'s> Tables<'s> {
         (ctor, head): (CatCtorId, Head),
         (role, principal): (&str, &str),
         event: Vec<(Field, Val)>,
-    ) -> Result<Val, Error> {
+    ) -> Val {
         let mut fields = vec![
             (head.seq, Val::Int(seq)),
             (head.at, Val::Instant(e.clock())),
@@ -717,11 +738,11 @@ impl<'s> Tables<'s> {
         ];
         fields.extend(event);
         let (c, fields) = e.audit.encode(ctor, fields);
-        Ok(Val::ctor(c, fields))
+        Val::ctor(c, fields)
     }
 
     /// Returns the canonical text of `principal`, a value of type `def`.
-    fn printed(&self, principal: &Val, def: TypeId) -> Result<String, Error> {
+    pub(super) fn printed(&self, principal: &Val, def: TypeId) -> Result<String, Error> {
         let ty = Ty::Data {
             def,
             args: Vec::new(),
@@ -756,6 +777,13 @@ pub struct Login<'l> {
     pub source: &'l str,
     pub listener: &'l str,
     pub failed: Option<&'l Error>,
+}
+
+/// A commit as its `Commit` audit row states it: the role and caller it ran for and what ran.
+pub(in super::super) struct CommitBy<'c> {
+    pub(in super::super) role: &'c str,
+    pub(in super::super) caller: &'c Val,
+    pub(in super::super) origin: &'c CallOrigin,
 }
 
 /// A call as its `Call` audit row states it, `failed` its error unless it succeeded.

@@ -365,6 +365,7 @@ impl<R: Runtime> Stmt<'_, R> {
             .insert_pruning(&self.db.pager, xid, &row, &mut judge)
             .record(room, heap, heap)?;
         drop(undo);
+        self.tx.inserted(heap, h, tid)?;
         self.db.session.steps.at(Step::WriteInserted);
         self.inserted_into(heap)?;
         Ok(Written {

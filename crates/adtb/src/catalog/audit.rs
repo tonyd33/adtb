@@ -111,7 +111,6 @@ pub(crate) const RETIRE_HEAD: Head = head(RETIRE);
 const SCHEMA_OP_HEAD: Head = head(SCHEMA_OP);
 pub(crate) const CALL_HEAD: Head = head(CALL);
 pub(crate) const DENIED_HEAD: Head = head(DENIED);
-const COMMIT_HEAD: Head = head(COMMIT);
 const TRUNCATE_HEAD: Head = head(TRUNCATE);
 
 pub(crate) const LOGIN_SOURCE: Field = field(LOGIN, "source");
@@ -125,6 +124,10 @@ pub(crate) const CALL_ORIGIN: Field = field(CALL, "origin");
 pub(crate) const CALL_ARGS: Field = field(CALL, "args");
 pub(crate) const CALL_OUTCOME: Field = field(CALL, "outcome");
 pub(crate) const DENIED_ORIGIN: Field = field(DENIED, "origin");
+pub(crate) const COMMIT_HEAD: Head = head(COMMIT);
+pub(crate) const COMMIT_POSITION: Field = field(COMMIT, "position");
+pub(crate) const COMMIT_ORIGIN: Field = field(COMMIT, "origin");
+pub(crate) const COMMIT_CHANGES: Field = field(COMMIT, "changes");
 
 impl Relation for relation::Audit {
     type Row = AuditRow;

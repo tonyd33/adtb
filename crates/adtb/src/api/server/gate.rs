@@ -493,7 +493,7 @@ impl<R: Runtime> RoleAuthority<R> {
         assertion: Option<&Val>,
     ) -> Result<Val, Error> {
         let bundle = registered.name();
-        let observed = self.access(false, |e, tx, id, _| {
+        let observed = self.access((false, None), |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let principal = self.derive(session, &t, e, tx, assertion)?;
             let stored = e.deployed.read(&e.rt);

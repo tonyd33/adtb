@@ -1,12 +1,14 @@
+use std::ops::Deref;
+
 use crate::key::{Tid, Value};
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::storage::{Pager, Pid};
+use crate::storage::{Pager, Pid, Stamp};
 
-use super::super::page::HeapPageMut;
+use super::super::page::{HeapPage, HeapPageMut, Owned, Slot};
 use super::super::row::Pointer;
 use super::super::stage::Stage;
-use super::super::version::{Flags, Header};
+use super::super::version::{Flags, HEADER_LEN, Header};
 use super::super::write::{Failed, HeapWrite, Rank, Took};
 use super::super::{Abandons, Error, Refused};
 use super::{Heap, Judge, tid, version_bytes};
@@ -99,6 +101,45 @@ impl Heap {
             self.refused(pager, pid).map_err(gone)?;
         }
     }
+}
+
+impl Heap {
+    /// Returns the stamp of field `field` of the version at `tid`, which its inserter's commit
+    /// fills with its position, `None` when the field is no `Position` the row's fixed part holds.
+    ///
+    /// Precondition: the caller's running transaction inserted the version at `tid`.
+    pub fn stamp(&self, tid: Tid, field: usize) -> Option<Stamp> {
+        let at = self.layout.position_at(field)?;
+        Some(Stamp::new(tid, at, inserted_body))
+    }
+}
+
+/// A page's bytes and their owner.
+struct Raw<'a>(&'a [u8], u32);
+
+impl Deref for Raw<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0
+    }
+}
+
+impl Owned for Raw<'_> {
+    fn owner(&self) -> u32 {
+        self.1
+    }
+}
+
+/// Returns the offset in `page`, owned by `owner`, of the body of the version in `slot`, `None`
+/// unless the page is a heap page whose slot holds a version `xid` inserted.
+fn inserted_body(page: &[u8], owner: u32, slot: u16, xid: u64) -> Option<usize> {
+    let raw = Raw(page, owner);
+    let Slot::Normal { at, .. } = HeapPage::any(&raw)?.get(usize::from(slot)) else {
+        return None;
+    };
+    let header = Header::read(&page[at.clone()]);
+    (header.writers.inserter().get() == xid).then_some(at.start + HEADER_LEN)
 }
 
 /// Put `version` on the staged copy of `pid`, a listed page of the heap's row format the stage

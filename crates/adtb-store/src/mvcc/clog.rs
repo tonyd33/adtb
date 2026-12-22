@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::runtime::Runtime;
 use crate::storage::{
     Damage, FIRST_EDITABLE, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid, Resolutions, Shape,
-    StaleCopy, Unsettled, flags, format, header_edit, kind, kind_fault, lsn,
+    StaleCopy, Stamp, Unsettled, flags, format, header_edit, kind, kind_fault, lsn,
 };
 
 use super::{Status, StatusError, Xid};
@@ -785,17 +785,18 @@ impl CommitLog {
     /// Commit `x` as [`CommitLog::commit`] does, its commit record recording `time`, in
     /// nanoseconds since the Unix epoch, with the schema version its migration brought the
     /// database to, and the pages `also` names changed through its function
-    /// in the same batch.
+    /// in the same batch, and each of `stamps` holding the commit's position.
     pub(super) fn commit_at<R: Runtime>(
         &self,
         pager: &Pager<R>,
         x: Xid,
         time: (u64, Option<u64>),
         (pids, f): (&[Pid], impl FnOnce(&mut [&mut [u8]])),
+        stamps: &[Stamp],
     ) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
         let pages: Vec<Pid> = std::iter::once(pid).chain(pids.iter().copied()).collect();
-        pager.commit_at(x.get(), time, &pages, |p| {
+        pager.commit_at(x.get(), time, (&pages, stamps), |p| {
             set_status(p[0], i, Status::Committed);
             f(&mut p[1..]);
         })

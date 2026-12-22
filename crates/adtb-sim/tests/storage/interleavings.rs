@@ -94,11 +94,11 @@ impl Write {
 const WRITES: [Write; 3] = [Write::Update, Write::Insert, Write::Delete];
 
 impl Racer {
-    /// Returns the boundaries it reaches run alone, `None` for a racer whose run depends on
-    /// whether the damage is mapped.
+    /// Returns the boundaries it reaches run alone, a writer's last its insert of its `Commit`
+    /// row, `None` for a racer whose run depends on whether the damage is mapped.
     fn boundaries(self) -> Option<Vec<Step>> {
         Some(match self {
-            Racer::Append => vec![Step::VersionRead, Step::WriteInserted],
+            Racer::Append => vec![Step::VersionRead, Step::WriteInserted, Step::WriteInserted],
             Racer::Update => vec![
                 Step::VersionRead,
                 Step::VersionRead,
@@ -106,6 +106,7 @@ impl Racer {
                 Step::WriteChanged(Change::Update { heap_only: true }),
                 Step::WriteChecked,
                 Step::VersionRead,
+                Step::WriteInserted,
             ],
             Racer::Read => vec![Step::VersionRead],
             Racer::Checkpoint => vec![
@@ -420,8 +421,14 @@ fn judged(case: Case, pair: (usize, usize), stopped: bool, r: &Ran) -> Vec<Strin
         }
     };
     let maps = matches!(case.racer, Racer::Mapper | Racer::Commit);
+    // A writer stopped at the insert of its `Commit` row has ended its statement's call, whose
+    // end mapped the damage.
+    let committing = case.first == First::Racer
+        && stopped
+        && matches!(case.racer, Racer::Append | Racer::Update)
+        && case.racer.boundaries().is_some_and(|b| pair.1 == b.len());
     if case.first == First::Mapper || stopped {
-        let mapped = if r.mapper.blocked() && maps {
+        let mapped = if r.mapper.blocked() && maps || committing {
             vec![]
         } else {
             case.mapper.boundaries()

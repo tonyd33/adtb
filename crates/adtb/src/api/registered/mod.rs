@@ -37,6 +37,7 @@ use super::entered::{Entered, Enters, Handle, WeakHandle};
 use super::error::{Error, RejectReason};
 use super::pinned;
 use super::reads::Reads;
+use super::server::CallOrigin;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
@@ -1309,12 +1310,16 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> (Pre
         .filter_map(|(x, (ty, v))| x.map(|x| (x, carried(ty, v))))
         .collect();
     params.extend(unit.map(|u| (u, Val::record(Vec::new()))));
+    let origin = CallOrigin::Registered {
+        bundle: checked.name().to_owned(),
+        query: i32::try_from(entry.row.ordinal).unwrap_or(i32::MAX),
+    };
     let p = Prepared::called(
         (compiled.clone(), terms.clone()),
         Normal::call(body, checked.header.as_ref()),
         params,
         caller,
-        (entry.writes, entry.retry),
+        (entry.writes, entry.retry, origin),
     )
     .with_pasts(entry.served.as_ref().map_or(&checked.pasts, |s| &s.pasts));
     (p, body)

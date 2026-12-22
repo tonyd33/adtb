@@ -26,7 +26,7 @@ use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
-use super::tables::{CallOrigin, RoleId, service};
+use super::tables::{CallOrigin, CommitBy, RoleId, service};
 use super::task::{Shared, State, Task, TaskOptions, refusal, served, stopped, submit};
 
 /// Whose a transaction is: the role that began it, and the registration and versions it was
@@ -101,7 +101,11 @@ pub(super) struct Open<R: Runtime> {
     rank: Option<u8>,
     claims: Lock<Claims>,
     held: Lock<Held>,
+    by: By,
 }
+
+/// The role, caller and origin a transaction's `Commit` row names.
+type By = (String, Val, CallOrigin);
 
 /// The requests holding a transaction's claim, in the order they were received.
 #[derive(Default)]
@@ -303,6 +307,8 @@ enum Act<R: Runtime> {
 struct Begin {
     key: Key,
     session: u64,
+    /// The role, caller and origin its `Commit` row names.
+    by: By,
     opts: TxnOptions,
     class: Priority,
     deferring: Option<Deferring>,
@@ -475,6 +481,7 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
         rank: b.opts.priority,
         claims: Lock::new(Claims::default()),
         held: Lock::new(Held::default()),
+        by: b.by.clone(),
     });
     let registry = &e.activity.registry;
     registry.open.lock(&registry.rt).insert(id, open);
@@ -490,9 +497,13 @@ fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<C
         let taken = open.take(e);
         e.activity.registry.forget(open.id);
         let tx = taken?.consume();
-        let at =
-            e.db.commit(*tx)
-                .map_err(|err| e.write_error(open.id, err))?;
+        let (role, caller, origin) = &open.by;
+        let by = CommitBy {
+            role,
+            caller,
+            origin,
+        };
+        let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
         return Ok(Completion::Committed {
             position: Position::from(at),
             attempts: 1,
@@ -568,6 +579,7 @@ impl<R: Runtime> Through<'_, R> {
         let begin = Begin {
             key: self.key(),
             session: self.session.live.id(),
+            by: (self.session.name.clone(), caller, origin),
             opts: opts.clone(),
             class: entry.priority,
             deferring: None,

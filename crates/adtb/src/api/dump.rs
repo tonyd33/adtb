@@ -1326,14 +1326,19 @@ impl<'e, R: Runtime> Entered<'e, R> {
     /// Precondition: each relation is one no migration writes.
     fn replace_rows(&self, rows: Rows, facts: &[Fact]) -> Result<(), Error> {
         let swaps = rows.into_iter().map(|(r, rows)| (r, None, rows)).collect();
-        self.swap_rows_of(swaps, facts)
+        self.swap_rows_of(swaps, facts, write::Recorded::Restore)
     }
 
     /// Replace the rows of each relation of `swaps`, those it names or every one for `None`, by
-    /// its rows and write `facts`, as one statement of one transaction.
+    /// its rows and write `facts`, as one statement of one transaction recorded as `recorded` says.
     ///
     /// Precondition: each relation is one no migration writes.
-    pub(super) fn swap_rows_of(&self, swaps: Swaps, facts: &[Fact]) -> Result<(), Error> {
+    pub(super) fn swap_rows_of(
+        &self,
+        swaps: Swaps,
+        facts: &[Fact],
+        recorded: write::Recorded<'_>,
+    ) -> Result<(), Error> {
         let mut terms = Terms::default();
         let mut params = Vec::new();
         let mut changes = Vec::new();
@@ -1390,7 +1395,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
                 facts.map_err(write::Error::from)
             });
         match written {
-            Ok(()) => self.db.commit(tx).map(drop).map_err(failed),
+            Ok(()) => self.db.commit(tx, recorded).map(drop).map_err(failed),
             Err(e) => Err(failed(self.db.abandoned(tx, e))),
         }
     }

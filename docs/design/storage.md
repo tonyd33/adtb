@@ -585,6 +585,18 @@ A retag, a split or any multi-page change is several page records in
 one transaction. A caller may rely on it being atomic: its versions
 become visible only through its commit record.
 
+A commit may stamp fields of versions its transaction inserted with the
+commit position: 16 bytes, the epoch then the LSN of its commit record,
+each a little-endian `i64`. Each stamp is a page change record logged
+in the batch of the commit record, after any full-page image the page
+owes (§5.2), and the commit record follows the last stamp with no other
+record between. Redo replays a stamp as any page change, so after
+recovery a stamped field holds the position of the commit record that
+made its version visible, and a stamp of a commit whose batch was not
+forced is lost with that commit. The write layer stamps the `position`
+field of the `Commit` row of `catalog::audit`
+([audit.md](audit.md)).
+
 ### 5.2 Full-page images
 
 Invariant: the change that dirties a clean frame, the change that sets

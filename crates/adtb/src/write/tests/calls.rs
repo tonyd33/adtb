@@ -158,7 +158,7 @@ impl<R: Runtime> Items<R> {
     fn read(&self, src: &str) -> Val {
         let tx = self.db.begin_read(false).unwrap();
         let mut out = self.run(&tx, src, Bounds::default()).unwrap();
-        self.db.commit(tx).unwrap();
+        self.db.commit(tx, write::Recorded::Planted).unwrap();
         out.remove(0).result
     }
 
@@ -227,7 +227,7 @@ impl<R: Runtime> Resumable for Write<R> {
             match items.run(tx, self.src, bounds) {
                 Ok(_) => {
                     let tx = self.tx.take().expect("a write has its transaction");
-                    items.db.commit(tx).unwrap();
+                    items.db.commit(tx, write::Recorded::Planted).unwrap();
                     self.log.push(Event::Done(self.name));
                     return Step::Done;
                 }
@@ -284,7 +284,7 @@ impl<R: Runtime> Resumable for Finish<R> {
     fn run(&mut self, _: &Waker) -> Step {
         let tx = self.tx.take().expect("a finish runs once");
         if self.commit {
-            self.items.db.commit(tx).unwrap();
+            self.items.db.commit(tx, write::Recorded::Planted).unwrap();
         } else {
             self.items.db.abort(tx).unwrap();
         }
@@ -455,7 +455,7 @@ fn a_waiting_write_stops_at_its_deadline<R: Holds>(rt: &R) {
             || events == [stopped],
         "a waiting or a queued call stops at its deadline: {events:?}"
     );
-    items.db.commit(t0).unwrap();
+    items.db.commit(t0, write::Recorded::Planted).unwrap();
     pool.admit(plain(1), Box::new(write("next", BUMP, &items, &log)))
         .unwrap();
     log.until(|es| es.contains(&Event::Done("next")));
@@ -573,7 +573,7 @@ fn a_rerun_within_the_limit_finishes() {
             .run(&tx, INSERT_THEN_BUMP, rerun)
             .unwrap_or_else(|f| panic!("the rerun fails: {f:?}"));
         assert_eq!(2, ran.len());
-        items.db.commit(tx).unwrap();
+        items.db.commit(tx, write::Recorded::Planted).unwrap();
         assert_eq!(ints(&[1, 6]), items.values());
     });
 }
@@ -641,7 +641,7 @@ fn blocking<R: Runtime>(mut w: Write<R>) {
             .expect("a blocking write is given its transaction");
     match w.items.run(&tx, w.src, w.bounds.clone()) {
         Ok(_) => {
-            w.items.db.commit(tx).unwrap();
+            w.items.db.commit(tx, write::Recorded::Planted).unwrap();
             w.log.push(Event::Done(w.name));
         }
         Err(Failed { error, .. }) => {
@@ -682,7 +682,7 @@ impl Resumable for Defer {
             let tx = self.tx.take().expect("a deferral holds its transaction");
             match db.defer(tx).unwrap() {
                 Deferral::Safe(tx) => {
-                    db.commit(tx).unwrap();
+                    db.commit(tx, write::Recorded::Planted).unwrap();
                     self.log.push(Event::Done("defer"));
                     return Step::Done;
                 }
@@ -732,7 +732,7 @@ fn a_deferrable_read_waits_suspended_for_a_safe_snapshot() {
         pool.admit(plain(1), note("other", &log)).unwrap();
         log.until(|es| es.contains(&Event::Done("other")));
         assert!(!log.has(&Event::Done("defer")));
-        items.db.commit(writer).unwrap();
+        items.db.commit(writer, write::Recorded::Planted).unwrap();
         log.until(|es| es.contains(&Event::Done("defer")));
         pool.shutdown();
     });

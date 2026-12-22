@@ -178,7 +178,11 @@ pub(super) fn snapshot_copy<R: Runtime, T>(
 ) -> Result<T, Error> {
     let built = e.copy(id, &tx).map_err(Refusal::into_error).and_then(build);
     match built {
-        Ok(t) => e.db.commit(tx).map(|_| t).map_err(|w| e.write_error(id, w)),
+        Ok(t) => {
+            e.db.commit(tx, crate::write::Recorded::Compaction)
+                .map(|_| t)
+                .map_err(|w| e.write_error(id, w))
+        }
         Err(failed) => Err(crate::write::either(e.db.abandon(
             tx,
             || failed,

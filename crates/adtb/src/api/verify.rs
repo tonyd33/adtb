@@ -856,7 +856,9 @@ impl<R: Runtime> Verifier<R> {
                 .abandon(tx, || catalog::detail(&e), |r| self.db.detail(&r));
             return Err(write::either(reply));
         }
-        self.db.commit(tx).map(drop).map_err(|e| self.db.detail(&e))
+        (self.db.commit(tx, write::Recorded::Repair))
+            .map(drop)
+            .map_err(|e| self.db.detail(&e))
     }
 }
 

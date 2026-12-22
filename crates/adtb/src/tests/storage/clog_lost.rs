@@ -589,6 +589,7 @@ fn a_lost_write_of_each_page_an_insert_changes_is_refused_on_read_and_reported_b
         ("counters", 1),
         ("heap", 2),
         ("index", 1),
+        ("other", 3),
         ("root", 1),
         ("roots", 2),
         ("status", 1),

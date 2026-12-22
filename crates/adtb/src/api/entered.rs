@@ -10,10 +10,13 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Local, Txn};
 
 use super::admitted::Admitted;
+use super::server::CommitBy;
 use super::stated::Hashes;
 use super::statements::Failure;
 use super::text::{DynRows, Prepared};
-use super::{CallOptions, Committed, Engine, Error, Position, RejectReason, TxnId, cause};
+use super::{
+    CallOptions, Committed, Engine, Error, OWNER_ROLE, Position, RejectReason, TxnId, cause,
+};
 
 /// An engine held open for one call, the call's mapping point. Dropping it ends the call: it
 /// maps the damage recorded and not yet mapped, whatever the call returned.
@@ -416,6 +419,7 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<(Vec<DynRows>, Position), Failure> {
         let p = admitted.prepared();
         let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline.clone());
+        let grant = bounds.grant.clone();
         let past_commands = |error| Failure::new(error, true, !p.commands().is_empty());
         let rows = self
             .statements(id, &tx, admitted, &mut Local::default(), bounds)
@@ -431,7 +435,14 @@ impl<R: Runtime> Entered<'_, R> {
         let failed = |e| past_commands(self.write_error(id, e));
         match rows {
             Ok(rows) => {
-                let at = self.db.commit(tx).map_err(failed)?;
+                let role = (p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
+                let by = CommitBy {
+                    role,
+                    caller: p.caller(),
+                    origin: &p.audit,
+                };
+                let at = (self.commit_by((id, tx), &by, grant.as_ref()))
+                    .map_err(|e| past_commands(write::either(e)))?;
                 Ok((rows, Position::from(at)))
             }
             Err(f) => Err(write::either(self.db.abandon(tx, || f, failed))),

@@ -117,6 +117,7 @@ impl<R: Runtime> Session<R> {
             taken: hold.taken(),
             written: RefCell::default(),
             copied: RefCell::default(),
+            stamping: RefCell::default(),
             tag: Cell::new(None),
             tally: RefCell::default(),
             held: Held {

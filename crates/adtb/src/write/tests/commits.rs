@@ -226,7 +226,7 @@ fn run_txn_with(
             }
         }
     }
-    match db.commit(tx) {
+    match db.commit(tx, write::Recorded::Planted) {
         Ok(_) => Ok(result),
         Err(e) => Err(format!("{:?}", engine_error(schema, &e))),
     }
@@ -565,7 +565,7 @@ fn gate_workload(rt: &SimRuntime, f: &Fixture, seen: &Arc<std::sync::Mutex<GateS
                         db.abort(tx).expect("an abort");
                         continue;
                     }
-                    let Ok(at) = db.commit(tx) else {
+                    let Ok(at) = db.commit(tx, write::Recorded::Planted) else {
                         continue;
                     };
                     let span = (start, rt2.recorded());

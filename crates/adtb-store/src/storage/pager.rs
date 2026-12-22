@@ -1,6 +1,6 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use adtb_sys::pages::{self, PageMemory, PageState};
 
@@ -19,6 +19,7 @@ use super::page::{self, FIRST_EDITABLE, HEADER_LEN};
 use super::pagetable::{DirtyTable, Logged};
 use super::quarantine::Marks;
 use super::record::{Edit, MapRoot, Record};
+use super::stamp::{self, Stamped};
 use super::{Lsn, Pid, Position};
 use adtb_sys::{fatal::Stop, lock::Lock};
 
@@ -215,6 +216,26 @@ impl<'a, R: Runtime> Append<'a, R> {
         m.evidence.logged_page(&self.witness, pid, lsn, met);
         map.changed(pid, lsn);
         lsn
+    }
+
+    /// Returns whether the next change of the page under `g` logs a full image.
+    ///
+    /// Panics:
+    /// - `g` holds a blank or overwritten frame.
+    pub(super) fn owes_image(&self, g: &PageExclusive<'_, R>) -> bool {
+        let last = self.log.log.last_checkpoint();
+        match g.kind {
+            Kind::Latched => {
+                self.meta.table.record_kind(&self.witness, g.pid(), last) == Logged::Image
+            }
+            Kind::Restored { .. } => true,
+            Kind::Blank { .. } | Kind::Overwriting => panic!("a stamp targets a page read in"),
+        }
+    }
+
+    /// Returns the position of a record appended after `bytes` more bytes of records.
+    pub(super) fn position_after(&self, bytes: usize) -> Position {
+        self.log.log.position_after(bytes)
     }
 
     /// Drop the damage recorded of each page of `pids`, which the batch frees, logging each free
@@ -1392,19 +1413,23 @@ impl<R: Runtime> Pager<R> {
         edits: Vec<Vec<Edit>>,
         tail: Option<Record>,
     ) -> Lsn {
-        self.apply_freeing(guards, edits, None, tail)
+        self.apply_freeing(guards, edits, None, (&mut [], tail))
     }
 
     /// Apply as [`Pager::apply`] does, for the allocation `new` when given: each page it
     /// allocates is no longer blank and its record starts a chain, and the damage recorded of
-    /// each page it frees is dropped, logged in the batch before `tail`. Then force the log when
-    /// the records it holds unforced reach `log::UNFORCED_BOUND`.
+    /// each page it frees is dropped, logged in the batch before `tail`, then each of `stamps`
+    /// as `stamp::log` logs it. Then force the log when the records it holds unforced reach
+    /// `log::UNFORCED_BOUND`.
+    ///
+    /// Panics:
+    /// - A stamp is logged and the LSN of `tail` is not the one it holds.
     pub(super) fn apply_freeing(
         &self,
         guards: &mut [&mut PageExclusive<'_, R>],
         edits: Vec<Vec<Edit>>,
         new: Option<&Reservation<'_, R>>,
-        tail: Option<Record>,
+        (stamps, tail): (&mut [Stamped<'_, '_, R>], Option<Record>),
     ) -> Lsn {
         let allocated: Vec<Pid> = new.map(|n| n.allocated().collect()).unwrap_or_default();
         let freed = new.map_or(&[][..], Reservation::freed);
@@ -1428,6 +1453,7 @@ impl<R: Runtime> Pager<R> {
         if !freed.is_empty() {
             last = append.free(freed).unwrap_or(last);
         }
+        let stamped = (!stamps.is_empty()).then(|| stamp::log(&mut append, stamps));
         let lsn = match tail {
             Some(Record::MapRoot { root, height }) => {
                 let lsn = guards
@@ -1443,6 +1469,7 @@ impl<R: Runtime> Pager<R> {
             Some(record) => append.record(&record),
             None => last,
         };
+        assert!(stamped.is_none_or(|at| at == lsn), "a stamp's commit LSN");
         let full = append.log.log.unforced_full();
         drop(append);
         if full {
@@ -1468,17 +1495,5 @@ impl<R: Runtime> Pager<R> {
     /// Returns whether [`Pager::close`] has begun.
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
-    }
-
-    pub(super) fn close_files(&self) {
-        self.io(|d| {
-            self.segments.lock(&self.rt).close(d);
-            d.close(self.data);
-        });
-    }
-
-    /// Returns the wall-clock time of the runtime the pager runs on.
-    pub fn wall(&self) -> SystemTime {
-        self.rt.wall()
     }
 }

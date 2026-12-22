@@ -1,0 +1,108 @@
+//! The `Commit` row of `catalog::audit` a commit writes, and the stamp of its position.
+
+use adtb_lang::ids::engine_rel;
+use adtb_lang::types::RelId;
+use adtb_store::storage::Stamp;
+
+use crate::catalog::{AuditRow, COMMIT_POSITION, Codec, engine_relation};
+use crate::heap::Heap;
+use crate::key::Tid;
+use crate::plan::HeapId;
+use crate::runtime::Runtime;
+
+use super::finish::Recorded;
+use super::{Broken, Database, Error, Txn};
+
+/// Where a transaction is in inserting the `Commit` row its commit stamps.
+#[derive(Debug, Default)]
+pub(super) enum Stamping {
+    #[default]
+    Off,
+    /// The next insert into heap `heap` is the `Commit` row, its position field `field`.
+    Armed {
+        heap: HeapId,
+        field: usize,
+    },
+    Stamped(Stamp),
+}
+
+/// The `Commit` row a commit inserted: the stamp of its position, and where the row keeps the
+/// position as a value, at field `field` of constructor `ctor` of relation `rel`.
+#[derive(Debug)]
+pub(super) struct Placed {
+    pub(super) stamp: Stamp,
+    pub(super) rel: RelId,
+    pub(super) ctor: u32,
+    pub(super) field: usize,
+}
+
+impl Txn {
+    /// Take the stamp of the version at `tid` that a statement inserted into `h`, the heap
+    /// `heap`, when it is the `Commit` row the transaction's commit inserts.
+    ///
+    /// Fail with `Broken` when the heap stores no `Position` in that field, or a second row is
+    /// inserted into it while the commit inserts its row.
+    pub(super) fn inserted(&self, heap: HeapId, h: &Heap, tid: Tid) -> Result<(), Error> {
+        let mut stamping = self.stamping.borrow_mut();
+        match *stamping {
+            Stamping::Armed { heap: armed, field } if armed == heap => {
+                let stamp = h.stamp(tid, field).ok_or(Broken::CommitRow(
+                    "the heap of `Commit` stores its position in its fixed part",
+                ))?;
+                *stamping = Stamping::Stamped(stamp);
+                Ok(())
+            }
+            Stamping::Stamped(_) => {
+                Err(Broken::CommitRow("a commit inserts one `Commit` row").into())
+            }
+            Stamping::Off | Stamping::Armed { .. } => Ok(()),
+        }
+    }
+}
+
+impl<R: Runtime> Database<R> {
+    /// Insert the `Commit` row of `tx` as `recorded` says, when a statement of `tx` stored a row
+    /// outside `catalog::audit`. Returns where the row keeps its position, `None` when no row is
+    /// due.
+    ///
+    /// Fail with the failure of the insert, and with `Broken` when it inserted no `Commit` row or
+    /// `recorded` says the commit stores audit rows alone and it stored another.
+    pub(super) fn commit_row(
+        &self,
+        tx: &Txn,
+        recorded: Recorded<'_>,
+    ) -> Result<Option<Placed>, Error> {
+        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let besides = tx.written.borrow().wrote_besides(audit);
+        let insert = match recorded {
+            Recorded::By(insert) if besides => insert,
+            Recorded::AuditOnly if besides => {
+                let holds = "a commit of audit rows alone stores no other row";
+                return Err(Broken::CommitRow(holds).into());
+            }
+            _ => return Ok(None),
+        };
+        let (ctor, field) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_POSITION);
+        let heap = (self.rels.get(&audit))
+            .and_then(|r| r.ctors.get(ctor as usize))
+            .ok_or(Broken::CommitRow(
+                "the catalog describes `catalog::audit.Commit`",
+            ))?
+            .heap;
+        *tx.stamping.borrow_mut() = Stamping::Armed { heap, field };
+        let inserted = insert(tx);
+        let stamping = tx.stamping.take();
+        inserted?;
+        match stamping {
+            Stamping::Stamped(stamp) => Ok(Some(Placed {
+                stamp,
+                rel: audit,
+                ctor,
+                field,
+            })),
+            Stamping::Off | Stamping::Armed { .. } => {
+                Err(Broken::CommitRow("a commit inserts its `Commit` row").into())
+            }
+        }
+    }
+}
