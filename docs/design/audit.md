@@ -1,0 +1,339 @@
+# Audit and ledger
+
+The contract between the engine's audit writer (`adtb`: the catalog's
+codec of `catalog::audit` and the server's writers of its rows) and the
+store (`adtb-store`: `Transactions` and `Pager`) and heaps (`adtb-heap`)
+for the commit position a `Commit` row holds, and the engine's own rules
+for the ledger's blocks and the `Truncate` row.
+
+Status: proposed. §2.5, §3 and §4 state the contract this note
+recommends; the lead rules on them and on the questions of §6 before
+any of it is built. A statement about current code names its file and
+line at main 88972889.
+
+## 1. What the spec requires
+
+From [security.md §8.2](../spec/security.md#82-the-audit-relation):
+
+> `Commit   { position: Position, origin: Origin, changes: Bytes }`
+
+> `position` is the commit position
+
+> The audit rows of a transaction that commits, its `Commit` row
+> included, are written inside that transaction's commit.
+
+> No role may insert, update or delete rows of `catalog::audit`
+
+From [security.md §8.3](../spec/security.md#83-ledger):
+
+> Each committed transaction contributes an entry: the BLAKE3-256 hash
+> of the wire encoding of the audit rows its commit wrote, its `Commit`
+> row, which holds the commit position and the change set, included.
+
+> A block closes after 1024 commits or 1 second, whichever comes first,
+> and on clean shutdown. Its hash is the BLAKE3-256 of the previous
+> block's hash, the block number, the first and last commit position,
+> and the Merkle root of its entries in commit order.
+
+> Verifying recomputes the chain from the file and its log archive and
+> compares it with a digest kept elsewhere
+
+> Tamper evidence detects a change to history before the last exported
+> digest; it does not prevent one.
+
+From [transactions.md §8](../spec/transactions.md#8-commit-positions):
+a commit position is `Position = { epoch: I64, lsn: I64 }`, "its place
+in the primary's log", and "each stays below 2^63".
+
+From [interop.md §6.2](../spec/interop.md#62-what-a-restore-preserves):
+a restore preserves "equal relations, row for row" and "the audit
+relation with its ledger, whose head digest is unchanged", while
+"commit history and retained old versions" are not dumped and "no
+position of the dumped database is a position of a commit of the
+restored one".
+
+From [storage.md §5.1](storage.md#51-records): the commit record's
+"position is the commit position". From
+[mvcc.md §4.2](mvcc.md#42-the-commit-log): "Commit positions are not in
+the commit log; for the time-travel window a separate map gives them
+(§10.3)". From [mvcc.md §4.1](mvcc.md#41-transaction-ids): "Transaction
+ids are 64 bits and never wrap, so versions are never frozen."
+
+## 2. The commit position of a `Commit` row
+
+### 2.1 The difficulty in current code
+
+Every commit, a catalog transaction's included, goes through
+`Transactions::commit_also` (`crates/adtb-store/src/mvcc/txn.rs:489`),
+which records the commit through `CommitLog::commit_at`
+(`crates/adtb-store/src/mvcc/clog.rs:789`) and `Pager::commit_at`
+(`crates/adtb-store/src/storage/log.rs:846`). The pages a commit changes
+in its batch are edited by a closure whose edits are taken before the
+log's append lock (`crates/adtb-store/src/storage/log.rs:878`), and the
+commit record is appended after the page records under that lock
+(`crates/adtb-store/src/storage/pager.rs:1419`). The commit record's LSN
+is a function of the bytes appended before it
+(`crates/adtb-store/src/storage/block.rs:35`). So no closure the engine
+passes today can know the LSN of its own commit record.
+
+A page change record's length depends only on its edits' lengths, but
+a full-page image's length depends on the page's longest run of zero
+bytes (`crates/adtb-store/src/storage/record.rs:284` to `:307`), and
+whether a change logs an image is the dirty table's choice
+(`crates/adtb-store/src/storage/pager.rs:195`). So writing the position
+into a page record logged before the commit record is circular unless
+that record has a fixed length.
+
+The data write path returns the position as the pager's position of the
+commit record (`crates/adtb/src/write/finish.rs:49`). Audit sequence
+numbers are drawn from a sequence outside the writing transaction
+(`crates/adtb/src/api/server/session.rs:196`,
+`crates/adtb/src/write/mod.rs:1270`), so `seq` order is not commit order
+and an aborted writer leaves a gap.
+
+### 2.2 Option A: the store stamps the position in the commit batch
+
+The engine inserts the `Commit` row with `position` holding a
+placeholder and hands the store a stamp target naming that field. A
+`Position` record is fixed width, 16 bytes in the row's fixed part
+([mvcc.md §12.2](mvcc.md#122-row-body)), at a TID that stays valid
+while in-page compaction moves the tuple
+([mvcc.md §2](mvcc.md#2-tids)). Under the append lock the pager logs the
+commit's other page records, then for each target any full-page image
+its page owes, unstamped, then one page change record of one 16-byte
+edit per target, whose length is fixed, then the commit record, at the
+LSN it computed before writing the targets.
+
+| Concern | Option A |
+| --- | --- |
+| Redo | The stamp is a page change record in the commit's batch; recovery replays it as any page record ([storage.md §7](storage.md#7-recovery)). A crash keeps the stamp and the commit record or neither, by the batch rule [mvcc.md §4.2](mvcc.md#42-the-commit-log) already states for `commit_changing`. |
+| Commit log truncation | Not read: the position is a stored value. |
+| Vacuum freeze | None exists; if one were added, not read. |
+| Dump and restore | The row is dumped and restored as a value, position included, so the row and the ledger's hashes are unchanged. |
+| Compaction | Copied as a value; the new file's header names the old epochs, so the position lies on its history ([storage.md §10.5](storage.md#105-compaction)). |
+| Replica | Physical replay carries the stamp with the page. |
+| Point-in-time restore | The stamp precedes its commit record, so a cut after a commit record keeps it. |
+| Ledger hash | The entry hashes the row as stored, position included. |
+| Commit path cost | Under the serializer and append locks: one more latch, one 16-byte change record per target (two per commit with §3.2), and at most one full-page image per target, only when a checkpoint wrote the page out since the row's insert. |
+| Owner | The store owns the stamp and its equality with the commit record's LSN; the heap owns locating the field; the engine owns asking for it. |
+
+### 2.3 Option B: the row holds its xid and a read resolves the position
+
+The row's position is not stored; a read of `position` looks up the
+row's inserter xid in a map from xid to commit position.
+
+| Concern | Option B |
+| --- | --- |
+| Redo | One map entry per commit, logged in the commit's batch, as the record of the window is today (`crates/adtb-store/src/mvcc/txn.rs:582`). |
+| Commit log truncation | The commit log holds no position ([mvcc.md §4.2](mvcc.md#42-the-commit-log)); the only map is the time-travel window's, present only when retention is enabled and pruned with the window ([mvcc.md §10.3](mvcc.md#103-history-heaps-and-reads-of-the-past)). B needs a new map kept as long as any audit row of the xid exists, unbounded until `archive audit`. |
+| Vacuum freeze | Versions are never frozen, so the inserter xid stays; B depends on that staying true. |
+| Dump and restore | Fails: the restored row's inserter is the restore's transaction, whose position is on the new epoch. The dump must write the resolved position and the restore must store it, so restored rows need A's stored field anyway: two representations. |
+| Compaction | Fails as dump and restore does: versions are rewritten by the copy's transactions. |
+| Replica | Holds if the map is pages; a replica serving reads must keep the map whole. |
+| Point-in-time restore | Holds while the map entry precedes the commit record. |
+| Ledger hash | The seal must resolve every position through the map; the map is then part of what the ledger trusts. |
+| Commit path cost | One map entry per commit, near A's; every read of `catalog::audit` joins the map, so the executor needs a computed column for one catalog relation. |
+| Owner | Split: the store keeps the map, the executor resolves the column, the catalog states which field is computed. |
+
+### 2.4 Recommendation
+
+Option A. Option B fails dump and restore and compaction, which the
+spec requires to keep rows and the head digest unchanged, and its map
+grows without a bound the store owns.
+
+### 2.5 Contract
+
+Invariant: every committed `Commit` row holds, in `position`, the epoch
+of the log and the LSN of its transaction's commit record. No row a
+snapshot sees holds the placeholder.
+
+Enforcers:
+
+- Type: `adtb_heap` returns a `Stamp`, naming a row's TID and the
+  offset of a fixed-width `Position` field in its body, only from the
+  insert of such a row, and `Transactions::commit_stamped(pager, begun,
+  stamps)` is the only call taking one. No other code can name a target.
+- Single gate: the write path's commit builds the `Commit` row and calls
+  `commit_stamped` in one function, the only writer of a `Commit` row;
+  `Transactions::commit_with` takes no `Stamp`.
+- Single gate in the store: `Append` writes every stamp target and the commit record
+  in one call, and asserts in every build that the commit record's LSN
+  is the one it stamped.
+- Search: §5.1.
+
+Preconditions on the engine:
+
+- The `Commit` row is inserted after the transaction's last statement
+  and before its commit, with `position` all ones (an `I64` of -1 in
+  both fields, never a position since each stays below 2^63).
+- The transaction reads no `Commit` row it wrote.
+- No thread holds a heap page latch while it waits for the serializer
+  lock, since the stamp latches the row's page under it.
+
+Postconditions of `Transactions::commit_stamped`:
+
+- On success the commit record and every stamp lie in one batch, and
+  each target holds the position the call returns.
+- On failure nothing is stamped and the transaction is aborted, as
+  `commit_with` fails.
+
+### 2.6 Cases A does not hold by itself
+
+- A logical change record of `catalog::audit` would be formed before the
+  stamp ([storage.md §5.1](storage.md#51-records)). Recommended: a feed
+  never names `catalog::audit` (§6, Q5).
+- Online compaction keeps the rows a statement inserted, with the
+  commit's LSN ([storage.md §10.5](storage.md#105-compaction)); the
+  kept `Commit` row holds the placeholder. Compaction fills `position`
+  of each kept `Commit` row from the commit LSN it keeps, and `verify` of
+  the new file reports a placeholder as damage.
+- A placeholder found in a committed row by `verify` is damage, named
+  by its relation; it is never read as a position.
+
+## 3. Ledger blocks
+
+### 3.1 Entries
+
+An entry is one committed transaction that wrote at least one row of
+`catalog::audit` (§6, Q1): its commit position and the `seq` of each row
+it wrote. Its hash is the BLAKE3-256 of the wire encoding of those rows
+in `seq` order (§6, Q2).
+
+### 3.2 Descriptors
+
+Each such commit appends a descriptor to the ledger's open block: the
+position, stamped by §2.5 as a second target, and the list of `seq`
+values, written through `commit_changing_pages`
+(`crates/adtb-store/src/mvcc/txn.rs:452`) in the same batch. A
+descriptor exists exactly when its commit does, so an audit row that no
+descriptor names is an edit, not a gap of an aborted writer.
+
+### 3.3 Blocks and sealing
+
+A block is a run of consecutive descriptors in commit order, numbered
+from 0. The ledger worker seals the open block when it holds 1024
+descriptors or its first descriptor is 1 second old; a clean close seals
+it before the closed record. Sealing reads the rows each descriptor
+names, computes each entry hash, the Merkle root over them in commit
+order and the block hash
+`BLAKE3-256(previous hash, number, first position, last position, root)`,
+and writes the seal: the number, the count of descriptors, the entry
+hashes, the root and the hash, as a logged page change. Block 0's
+previous hash is 32 zero bytes. A crash before a seal is durable leaves
+its descriptors open; the next open seals them. A digest is exported
+only for a block whose seal is durable, so a boundary no durable seal
+holds was never exported.
+
+### 3.4 Where boundaries are kept
+
+The ledger is pages the catalog names in its root page and lists in its
+inventory, not a relation. Each seal stores its boundaries, so they
+never depend on the clock or on xids at verify. A dump writes the seals
+and open descriptors in its `audit` entry and a restore writes them back
+as they are, so the head digest is unchanged; compaction copies them in
+its quiescent step; a physical replica replays their page records.
+
+### 3.5 What verify detects
+
+`adtb ledger verify FILE --digest D` rehashes every entry whose rows are
+present, checks each against the seal's stored entry hash, recomputes
+each root and block hash, follows the chain and compares the block D
+names with D.
+
+| Edit | Detected by |
+| --- | --- |
+| A byte of a row in a sealed entry | entry hash differs from the seal's |
+| A row deleted | a descriptor names a `seq` with no row above the archived prefix |
+| A row inserted | a row no descriptor names |
+| A descriptor's `seq` list or position | entry hash or block hash differs |
+| A stored entry hash | root differs |
+| A seal's root, hash or count, a block removed or reordered | the next block's previous hash, or D |
+| Rows, entries and seals rewritten consistently | D, for every block at or before D's |
+
+Not detected: an edit of a block after the last exported digest, or of
+open descriptors, as security.md §8.3 states.
+
+## 4. The `Truncate` row
+
+`archive audit through n to "path"` archives and removes every row of
+`catalog::audit` whose `seq` is at most `n`.
+
+Preconditions, each refused before anything is written:
+
+- every row with `seq` at most `n` belongs to an entry of a block at or
+  before the last block whose digest was exported;
+- no entry holds rows on both sides of `n` (§6, Q3).
+
+The archive file holds the removed rows and the seals of every block
+whose entries are all archived, the last of them block `A`; those seals
+leave the file with the rows. The command's transaction writes one
+`Truncate` row, `through` = `n` and `digest` the head digest of block
+`A`, and that row is ledgered as any.
+
+`verify` starts the chain at the latest `Truncate` row's digest, so
+block `A + 1`'s previous hash must equal it. An entry of a later block
+whose rows are archived counts by its stored hash. A row with `seq` at
+most `through` still present is a finding. Given the archive files, it
+rehashes their rows and seals and checks their chain ends at the
+anchor.
+
+## 5. Tests
+
+### 5.1 Positions over commits and crashes
+
+A crash loop (`adtb_testkit::crash::crash_loop`) whose workload commits
+in process and over server sessions on several threads, with failed and
+denied calls and checkpoints drawn often enough that audit pages are
+written out between insert and commit. Expected values come from
+outside the stamp: the client's ledger of returned positions, and the
+commit records read from the retained log by xid. After each recovery:
+
+- each acknowledged commit has one `Commit` row whose position equals
+  the one returned;
+- each `Commit` row's position is the LSN of its inserter's commit
+  record;
+- no row holds the placeholder;
+- each commit has one descriptor, and every row a descriptor names.
+
+Floors in every profile: 64 acknowledged commits checked, 2 crashes
+landing after a stamp was appended and before its batch was forced, 2
+stamps taking the image path, and 2 batches holding two stamped
+commits. Then a dump and restore and an offline compaction of the last
+reopened file each keep every row and the head digest.
+
+### 5.2 Ledger edits
+
+A database with at least three sealed blocks and an open one, a digest
+exported at the last sealed block, then each edit of §3.5 applied to a
+copy of the file with page checksums resealed, as one with access to
+the file would. `verify` must report the finding naming the block the
+test edited; the unedited copy must pass. Floor: each edit kind once
+per seed and each audit constructor's row edit once, over at least
+three seeds.
+
+### 5.3 Truncate
+
+Archive at a block boundary and in the middle of a block; `verify`
+passes without and with the archive, fails on an edited archive with
+it, and the two refusals of §4 are asserted by reason. Floor: per seed,
+one truncation that archives a whole block and one that leaves a block
+partly archived.
+
+## 6. Questions for the lead
+
+- Q1. Which commits write a `Commit` row and an entry? Recommended: a
+  `Commit` row for each commit whose change set holds a row outside
+  `catalog::audit`, a migration's included; an entry for each commit
+  writing an audit row; internal commits writing none contribute no
+  entry, amending §8.3's "Each committed transaction".
+- Q2. The hash inputs: rows within an entry in `seq` order; old rows
+  encoded at the catalog version their seal records; RFC 6962 Merkle
+  hashing with BLAKE3; integers as little-endian `u64`. Recommended as
+  stated, written into security.md §8.3.
+- Q3. `archive audit` through an `n` that splits an entry. Recommended:
+  refused, naming the greatest `n` below it that splits none.
+- Q4. "from the file and its log archive": the log holds pages, not
+  change sets. Recommended: "from the file and its audit archives".
+- Q5. May a feed name `catalog::audit`? Recommended: no.
+- Q6. `digest: Bytes` of `Truncate`. Recommended: the head digest of the
+  last block whole in the archive.

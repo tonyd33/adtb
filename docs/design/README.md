@@ -94,6 +94,7 @@ draws it.
 | Constraint and view maintenance | constraint and view compiler | transactions | [maintenance.md](maintenance.md) | `adtb::write`: `CheckPlan` |
 | Staged schema changes | evolution | catalog, planner | [schema-change.md](schema-change.md) | `adtb_lang::evolve`: `State`; `adtb::catalog`: `Rewrite` |
 | Log stream and replicas | primary | replicas, embedded replicas, backups | [replication.md](replication.md) | `adtb`: `Database`; `adtb_store::storage`: `Pager` |
+| Commit positions of audit rows, the ledger | store, `adtb` | `adtb` | [audit.md](audit.md) | proposed: `adtb_store::mvcc`: `Transactions::commit_stamped` |
 | Calls as tasks | `adtb` | `adtb-server`, planned for milestone 10 | [server.md](server.md) | `adtb`: `RoleAuthority`, `RoleSession`, `RoleBinding`, `Task` |
 | Typed bundles | `adtb` | generated code | [server.md §4.5](server.md#45-typed-bundles) | `adtb::typed`: `BundleDef`, `Callable` |
 | Histories and anomalies | test harnesses | `adtb-testkit` | [runtime.md §6](runtime.md#6-isolation-histories) | `adtb_testkit::isolation`: `check`, `run`, `Scenario` |
@@ -210,6 +211,7 @@ relation identities : Identity
 - [replication.md](replication.md): the log stream, safe snapshot markers, vacuum feedback, epochs, logical records and backups.
 - [server.md](server.md): how `adtb-server` drives the engine.
 - [oracle.md](oracle.md): the reference interpreter's contract with the test harness and the conformance runner.
+- [audit.md](audit.md): the commit position a `Commit` audit row holds, the ledger's blocks and the `Truncate` row; proposed.
 - [verify.md](verify.md): the structural `verify` of a whole file, the inventory its caller supplies, the mend pass after an unclean shutdown, the `verify` command under writers, and the rows of volatile relations kept in the file.
 
 ## 8. Notes for the implementation

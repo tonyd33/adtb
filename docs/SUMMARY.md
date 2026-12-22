@@ -61,4 +61,5 @@
   - [Server](design/server.md)
   - [Oracle](design/oracle.md)
   - [Structural verification](design/verify.md)
+  - [Audit and ledger](design/audit.md)
   - [Test surface](design/testing.md)
