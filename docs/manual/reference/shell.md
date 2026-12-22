@@ -23,11 +23,13 @@ relation pets : Pet key name
 
 | Flag | Meaning |
 | --- | --- |
-| `FILE` | The database file to open, or a server's address `adt:///PATH` to connect to (see [Serving a database](#serving-a-database)). Exactly one is required. |
+| `FILE` | The database file to open, or a server's address, `adt:///PATH` or `adt://HOST:PORT`, to connect to (see [Serving a database](#serving-a-database)). Exactly one is required. |
 | `--create` | Create `FILE` when it does not exist. Without it, a missing file is an error. |
 | `--schema FILE` | The next migration of the database's log. Repeat it once per migration, in order. The first may be a schema file instead of a migration file. |
 | `-c TEXT` | Run `TEXT` and exit. Without it the shell reads texts from standard input. |
 | `--role ROLE` | The role to connect to a server as; required with an address, refused with a file. |
+| `--tls-ca FILE` | The PEM certificates of the authorities trusted to issue a server's certificate; required with a TCP address, refused with a file. |
+| `--password-file PATH` | Prove the role's password, the one the file `PATH` holds, or standard input when `PATH` is `-`, less one trailing line feed; refused with a file. Without it the shell reads the password from the environment variable `ADTB_PASSWORD`. |
 | `-h`, `--help` | Print the usage and the flags, and exit. |
 
 Flags may come before or after `FILE`. An unknown flag, a missing
@@ -395,6 +397,23 @@ value of the prelude sum `Error`:
 ```text
 $ adtb adt:///run/shelter/db.sock --role owner -c 'insert pets.Cat { name: 1, lives: 9 }'
 Rejected { reason: Invalid { detail: "expected Text, found I64" } }
+```
+
+A TCP address, `adt://HOST:PORT`, connects over TLS: the server's
+certificate must be issued for `HOST` by an authority of `--tls-ca`,
+and the shell proves the role's password bound to the TLS session,
+`SCRAM-SHA-256-PLUS`. The password comes from `--password-file` or,
+without it, from `ADTB_PASSWORD`; the shell never prints it, and over
+TCP it needs one. With a password, a Unix socket address proves it
+too, by `SCRAM-SHA-256`, in place of the OS user. `HOST` is a DNS name
+or an IP address, an IPv6 one in brackets, a missing `:PORT` is
+7433, and a path after it, `/NAME`, names the database the server must
+serve:
+
+```text
+$ ADTB_PASSWORD=pencil adtb adt://127.0.0.1:41853 --role owner \
+    --tls-ca ca.pem -c 'from p in pets select p.name'
+"tom"
 ```
 
 An address takes no `--create` or `--schema`, and without `--role` the

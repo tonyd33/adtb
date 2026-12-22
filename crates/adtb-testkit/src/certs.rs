@@ -28,8 +28,8 @@ pub struct Profile<'a> {
     /// Its subject's attributes in order, each a type of `CN`, `O` and `OU` and a value; a type
     /// written with a leading `+` joins the relative name of the attribute before it.
     pub subject: &'a [(&'a str, &'a str)],
-    /// The DNS name a server's certificate is for.
-    pub dns: Option<&'a str>,
+    /// The server a server's certificate is for: an IP address, or else a DNS name.
+    pub server: Option<&'a str>,
     pub not_before: SystemTime,
     pub not_after: SystemTime,
 }
@@ -148,8 +148,13 @@ fn sign(
         vec![0x01, 0x01, 0xff],
         tlv(0x04, &basic),
     ])];
-    if let Some(dns) = profile.dns {
-        let names = seq(&[tlv(0x82, dns.as_bytes())]);
+    if let Some(server) = profile.server {
+        let name = match server.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(ip)) => tlv(0x87, &ip.octets()),
+            Ok(std::net::IpAddr::V6(ip)) => tlv(0x87, &ip.octets()),
+            Err(_) => tlv(0x82, server.as_bytes()),
+        };
+        let names = seq(&[name]);
         extensions.push(seq(&[
             vec![0x06, 0x03, 0x55, 0x1d, 0x11],
             tlv(0x04, &names),
@@ -179,7 +184,7 @@ impl Cert {
         let (not_before, not_after) = always();
         let profile = Profile {
             subject: &[("CN", cn)],
-            dns: None,
+            server: None,
             not_before,
             not_after,
         };

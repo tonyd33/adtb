@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 
@@ -49,6 +50,20 @@ impl Tls {
             config: Arc::new(config),
             name,
         })
+    }
+
+    /// Returns the TLS of a connection to the server named `name` as [`Tls::new`] does, with no
+    /// client certificate, trusting the authorities whose PEM certificates `roots` holds.
+    ///
+    /// Errors: why `roots` holds no certificate or does not read, or why the name does not load.
+    pub fn from_pem(roots: &[u8], name: &str) -> Result<Tls, String> {
+        let roots = CertificateDer::pem_slice_iter(roots)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("the authorities do not read as PEM certificates: {e}"))?;
+        if roots.is_empty() {
+            return Err("the authorities hold no PEM certificate".to_owned());
+        }
+        Tls::new(&roots, name, None)
     }
 
     pub(crate) fn connection(&self) -> Result<ClientConnection, String> {

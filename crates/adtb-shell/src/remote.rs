@@ -1,11 +1,13 @@
-//! Run texts on a server through one connection, as a role it maps the shell's OS user to.
+//! Run texts on a server through one connection, as a role it maps the shell's OS user to or
+//! whose password the shell proves.
 
 use std::io;
+use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use adtb::runtime::Addr;
-use adtb_client::{Client, Error, Options};
+use adtb_client::{Client, Error, Options, Password, Tls};
 use adtb_sys::os::{Backend as Io, OsRuntime};
 use adtb_wire::scram::Failure;
 use adtb_wire::wire::{Begin, CallOptions, Commit};
@@ -13,23 +15,80 @@ use adtb_wire::wire::{Begin, CallOptions, Commit};
 use crate::printed::printed;
 use crate::session::Backend;
 
-/// What starts the address of a server's Unix socket, before the socket's absolute path.
+/// What starts the address of a server.
 const SCHEME: &str = "adt://";
+
+/// The port of a TCP address that names none.
+const PORT: u16 = 7433;
+
+/// The environment variable holding the password a server's address is connected with.
+pub(crate) const PASSWORD_VAR: &str = "ADTB_PASSWORD";
 
 /// How long the shell waits for a server's next bytes.
 const WAIT: Duration = Duration::from_secs(24 * 3600);
 
-/// Returns the address `file` names when it is a server's, `adt:///PATH`, or why it names none
-/// the shell connects to; `None` when `file` is a database file.
-pub(crate) fn address(file: &Path) -> Option<Result<Addr, String>> {
+/// A server's address.
+#[derive(Debug)]
+pub(crate) enum Address {
+    /// A Unix socket at an absolute path.
+    Unix(PathBuf),
+    /// A TCP host, a DNS name or an IP address, its port and the database it names, empty for
+    /// the listener's default.
+    Tcp {
+        host: String,
+        port: u16,
+        database: String,
+    },
+}
+
+/// Returns the address `file` names when it is a server's, `adt:///PATH` or
+/// `adt://HOST[:PORT][/DATABASE]`, or why it names none; `None` when `file` is a database file.
+pub(crate) fn address(file: &Path) -> Option<Result<Address, String>> {
     let rest = file.to_str()?.strip_prefix(SCHEME)?;
-    if !rest.starts_with('/') {
-        return Some(Err(format!(
-            "{}: the shell connects only to a Unix socket, adt:///PATH",
-            file.display()
-        )));
+    if rest.starts_with('/') {
+        return Some(Ok(Address::Unix(PathBuf::from(rest))));
     }
-    Some(Ok(Addr::Unix(PathBuf::from(rest))))
+    let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
+    let tcp = host_port(authority).map(|(host, port)| Address::Tcp {
+        host: host.to_owned(),
+        port,
+        database: database.to_owned(),
+    });
+    Some(tcp.map_err(|why| format!("{}: {why}", file.display())))
+}
+
+/// Returns the host and port `authority` names, `HOST`, `HOST:PORT`, `[V6]` or `[V6]:PORT`, the
+/// port [`PORT`] when it names none.
+fn host_port(authority: &str) -> Result<(&str, u16), String> {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((host, "")) => (host, None),
+            Some((host, rest)) => match rest.strip_prefix(':') {
+                Some(port) => (host, Some(port)),
+                None => return Err(format!("{rest} follows an IPv6 host")),
+            },
+            None => return Err("an IPv6 host ends with ]".to_owned()),
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    if host.is_empty() {
+        return Err("the address names no host".to_owned());
+    }
+    let port = match port {
+        Some(p) => p.parse().map_err(|_| format!("{p} is no port"))?,
+        None => PORT,
+    };
+    Ok((host, port))
+}
+
+/// How the shell proves its role: a password, and the PEM certificates of the authorities it
+/// trusts to issue a TCP server's certificate.
+pub(crate) struct Proof<'a> {
+    pub(crate) password: Option<&'a str>,
+    pub(crate) roots: Option<&'a [u8]>,
 }
 
 /// A connection to a server and the interactive transaction a `\begin` opened through it.
@@ -39,18 +98,67 @@ pub(crate) struct Remote {
 }
 
 impl Remote {
-    /// Connect to the server at `addr` as `role` by peer authentication. Returns the connection,
-    /// or why it was not made.
-    pub(crate) fn connect(addr: &Addr, role: &str) -> Result<Remote, String> {
+    /// Connect to the server at `address` as `role`: on a Unix socket by SCRAM when `proof`
+    /// holds a password and by peer authentication otherwise, over TCP by SCRAM bound to a TLS
+    /// session with a server whose certificate for the host an authority of `proof` issued,
+    /// trying each address the host resolves to in turn. Returns the connection, or why it was
+    /// not made.
+    pub(crate) fn connect(
+        address: &Address,
+        role: &str,
+        proof: &Proof<'_>,
+    ) -> Result<Remote, String> {
         let dir = std::env::current_dir().map_err(|e| e.to_string())?;
         let rt = OsRuntime::new(dir, Io::Pool { threads: 1 });
-        let options = Options {
+        let mut options = Options {
             client_name: format!("adtb {}", env!("CARGO_PKG_VERSION")),
             wait: WAIT,
+            password: proof.password.map(|p| Password(p.to_owned())),
             ..Options::peer(role, None)
         };
-        let client = Client::connect(&rt, addr, &options).map_err(|e| failure(&e))?;
-        Ok(Remote { client, txn: None })
+        let (host, port) = match address {
+            Address::Unix(path) => {
+                if proof.roots.is_some() {
+                    return Err("--tls-ca trusts a server only over TCP".to_owned());
+                }
+                if proof.password.is_some() {
+                    "SCRAM-SHA-256".clone_into(&mut options.mechanism);
+                }
+                let at = Addr::Unix(path.clone());
+                let client = Client::connect(&rt, &at, &options).map_err(|e| failure(&e))?;
+                return Ok(Remote { client, txn: None });
+            }
+            Address::Tcp {
+                host,
+                port,
+                database,
+            } => {
+                database.clone_into(&mut options.database);
+                (host, *port)
+            }
+        };
+        let roots = proof.roots.ok_or(
+            "a TCP address needs --tls-ca FILE, the authorities trusted to issue the server's \
+             certificate",
+        )?;
+        if proof.password.is_none() {
+            return Err(format!(
+                "a TCP address needs a password: --password-file PATH or {PASSWORD_VAR}"
+            ));
+        }
+        "SCRAM-SHA-256-PLUS".clone_into(&mut options.mechanism);
+        options.tls = Some(Tls::from_pem(roots, host).map_err(|e| format!("--tls-ca: {e}"))?);
+        let resolved = (host.as_str(), port).to_socket_addrs();
+        let resolved = resolved.map_err(|e| format!("{host} does not resolve: {e}"))?;
+        let mut last = format!("{host} resolves to no address");
+        for addr in resolved {
+            match Client::connect(&rt, &Addr::Tcp(addr), &options) {
+                Ok(client) => return Ok(Remote { client, txn: None }),
+                Err(Error::Io(e)) => last = failure(&Error::Io(e)),
+                Err(e) => return Err(failure(&e)),
+            }
+        }
+        Err(last)
     }
 
     /// End the connection with Goodbye.

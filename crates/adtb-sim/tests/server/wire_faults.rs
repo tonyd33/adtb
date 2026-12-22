@@ -514,7 +514,7 @@ fn transport(tls: bool) -> (client::Options, Option<Tls>) {
     let ca = Cert::authority("adtb test authority");
     let server = ca.issue(&Profile {
         subject: &[("CN", "db.test")],
-        dns: Some("db.test"),
+        server: Some("db.test"),
         not_before,
         not_after,
     });

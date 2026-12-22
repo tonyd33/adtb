@@ -52,7 +52,7 @@ fn a_handshake_completes_only_for_a_client_offering_alpn_adt() {
     let ca = Cert::authority("adtb test authority");
     let server = ca.issue(&Profile {
         subject: &[("CN", "db.test")],
-        dns: Some("db.test"),
+        server: Some("db.test"),
         not_before,
         not_after,
     });

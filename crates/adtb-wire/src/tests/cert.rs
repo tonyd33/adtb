@@ -9,7 +9,7 @@ fn issued(subject: &[(&str, &str)]) -> Cert {
     let (not_before, not_after) = always();
     Cert::authority("adtb test authority").issue(&Profile {
         subject,
-        dns: None,
+        server: None,
         not_before,
         not_after,
     })

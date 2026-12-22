@@ -84,11 +84,25 @@ fn drained(mut from: impl Read) -> Vec<u8> {
     bytes
 }
 
+/// The environment variable the shell reads a server's password from.
+pub(crate) const PASSWORD_VAR: &str = "ADTB_PASSWORD";
+
 /// Returns the output of the shell run with `args`, reading `stdin`, which must exit within
 /// [`PATIENCE`].
 pub(crate) fn shell(args: &[&str], stdin: &str) -> Output {
+    shell_with(args, None, stdin)
+}
+
+/// Returns the output of the shell run as [`shell`] runs it, with [`PASSWORD_VAR`] holding
+/// `password` when given and unset otherwise.
+pub(crate) fn shell_with(args: &[&str], password: Option<&str>, stdin: &str) -> Output {
+    let mut command = Command::new(ADTB);
+    command.env_remove(PASSWORD_VAR);
+    if let Some(password) = password {
+        command.env(PASSWORD_VAR, password);
+    }
     let mut child = Owned(
-        Command::new(ADTB)
+        command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

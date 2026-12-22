@@ -44,13 +44,13 @@ impl Certs {
         let across_attributes = [("CN", "evil"), ("+OU", "x.web.internal")];
         let profile = |subject| Profile {
             subject,
-            dns: None,
+            server: None,
             not_before,
             not_after,
         };
         let ca = Cert::authority("adtb test authority");
         let server = ca.issue(&Profile {
-            dns: Some("db.test"),
+            server: Some("db.test"),
             ..profile(&server_cn)
         });
         let stranger = Cert::authority("adtb test authority");

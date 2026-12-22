@@ -66,6 +66,21 @@ struct Args {
         help = "the role to connect as when FILE is a server's address"
     )]
     role: Option<String>,
+    #[arg(
+        long = "tls-ca",
+        value_name = "FILE",
+        help = "the PEM certificates of the authorities trusted to issue the certificate of the \
+                server whose TCP address FILE is"
+    )]
+    tls_ca: Option<PathBuf>,
+    #[arg(
+        long = "password-file",
+        value_name = "PATH",
+        help = "prove the role's password, the one the file PATH holds, or standard input to its \
+                end when PATH is -, less one trailing line feed; without it, the one \
+                ADTB_PASSWORD holds"
+    )]
+    password_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -343,10 +358,14 @@ fn report(message: &str) {
 }
 
 /// Returns why the flags of `args` do not go together: a server's address needs `--role` and
-/// takes no `--create` or `--schema`, and a file takes no `--role`.
+/// takes no `--create` or `--schema`, and a file takes no `--role`, `--tls-ca` or
+/// `--password-file`.
 fn flags_agree(args: &Args) -> Result<(), String> {
     let address = args.file.as_deref().and_then(remote::address).is_some();
     match (address, &args.role) {
+        (false, _) if args.tls_ca.is_some() || args.password_file.is_some() => {
+            Err("--tls-ca and --password-file take a server's address".to_owned())
+        }
         (true, _) if args.create || !args.log.is_empty() => {
             Err("--create and --schema take a database file, not a server's address".to_owned())
         }
@@ -362,8 +381,21 @@ fn shell(args: &Args) -> Result<bool, String> {
     let file = args.file.as_ref().ok_or("no FILE")?;
     if let Some(at) = remote::address(file) {
         let role = args.role.as_deref().expect("an address comes with a role");
-        let backend =
-            remote::Remote::connect(&at?, role).map_err(|e| format!("{}: {e}", file.display()))?;
+        let at = at?;
+        let password = match passphrase("--password-file", args.password_file.as_deref())? {
+            Some(password) => Some(password),
+            None => password_var()?,
+        };
+        let read = |path: &Path| {
+            std::fs::read(path).map_err(|e| format!("--tls-ca {}: {e}", path.display()))
+        };
+        let roots = args.tls_ca.as_deref().map(read).transpose()?;
+        let proof = remote::Proof {
+            password: password.as_deref().map(String::as_str),
+            roots: roots.as_deref(),
+        };
+        let backend = remote::Remote::connect(&at, role, &proof)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         let mut session = Session::new(backend, io::stdout(), io::stderr());
         let ok = session_ran(&mut session, args.text.as_deref())?;
         session.into_backend().close();
@@ -551,6 +583,22 @@ fn passphrase(flag: &str, path: Option<&Path>) -> Result<Option<Zeroizing<String
         return Err(failed(&"the passphrase is empty"));
     }
     Ok(Some(text))
+}
+
+/// Returns the password the environment variable [`remote::PASSWORD_VAR`] holds, none when it is
+/// unset, or why it holds none.
+///
+/// Postconditions:
+/// - The buffer it returns is zeroed when dropped.
+fn password_var() -> Result<Option<Zeroizing<String>>, String> {
+    match std::env::var(remote::PASSWORD_VAR) {
+        Ok(text) if text.is_empty() => Err(format!("{} is empty", remote::PASSWORD_VAR)),
+        Ok(text) => Ok(Some(Zeroizing::new(text))),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(format!("{} is not UTF-8 text", remote::PASSWORD_VAR))
+        }
+    }
 }
 
 /// Returns the instant that the RFC 3339 `text` writes, in microseconds since the Unix epoch.

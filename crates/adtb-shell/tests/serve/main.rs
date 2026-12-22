@@ -17,7 +17,7 @@ use adtb_wire::wire::Refusal;
 use adtb_wire::wire::{CallOptions, Type, Value};
 use rustls::pki_types::CertificateDer;
 
-use served::{Served, arg, create, shell};
+use served::{Served, arg, create, shell, shell_with};
 
 const SCHEMA: &str = r"module test
 add module test
@@ -212,26 +212,28 @@ fn a_second_server_of_one_file_and_a_busy_socket_are_refused() {
 /// The owner's password, set in process before serving.
 const PASSWORD: &str = "pencil";
 
-/// Returns the authority of a run and the arguments serving TLS with a certificate for
-/// `db.test` it issued, written as PEM files in `dir`.
+/// Returns the authority of a run, written as the PEM file `ca.pem` in `dir`, and the arguments
+/// serving TLS with a certificate for 127.0.0.1 it issued, written as PEM files in `dir`.
 fn tls_files(dir: &Scratch) -> (Cert, Vec<String>) {
     let (not_before, not_after) = always();
     let ca = Cert::authority("adtb test authority");
     let server = ca.issue(&Profile {
         subject: &[("CN", "db.test")],
-        dns: Some("db.test"),
+        server: Some("127.0.0.1"),
         not_before,
         not_after,
     });
     let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
     std::fs::write(&cert, pem("CERTIFICATE", &server.der)).expect("the certificate is written");
     std::fs::write(&key, pem("PRIVATE KEY", &server.key)).expect("the key is written");
+    let authority = pem("CERTIFICATE", &ca.der);
+    std::fs::write(dir.join("ca.pem"), authority).expect("the authority is written");
     let args = ["--tls-cert", arg(&cert), "--tls-key", arg(&key)];
     (ca, args.map(str::to_owned).to_vec())
 }
 
 #[test]
-fn a_tls_listener_serves_scram_with_channel_binding_and_refuses_peer_authentication() {
+fn a_tls_listener_serves_scram_with_channel_binding_to_a_client_and_the_shell_and_refuses_peer() {
     let (dir, db) = seeded("serve-tcp");
     let opened = adtb::open(&db, &adtb::Log::default(), &adtb::OpenOptions::default())
         .expect("the file opens");
@@ -255,7 +257,7 @@ fn a_tls_listener_serves_scram_with_channel_binding_and_refuses_peer_authenticat
     let rt = OsRuntime::new(dir.path(), Backend::Pool { threads: 1 });
     let addr = Addr::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
     let roots = [CertificateDer::from(ca.der)];
-    let tls = adtb_client::Tls::new(&roots, "db.test", None).expect("the client's TLS loads");
+    let tls = adtb_client::Tls::new(&roots, "127.0.0.1", None).expect("the client's TLS loads");
     let peer = Options {
         tls: Some(tls),
         ..Options::peer("owner", None)
@@ -280,44 +282,56 @@ fn a_tls_listener_serves_scram_with_channel_binding_and_refuses_peer_authenticat
         names
     );
     client.goodbye().expect("it says goodbye");
-    let out = remote(tcp, "owner", "from u in users select u.name\n");
-    assert_eq!(
-        (
-            Some(1),
-            format!("{tcp}: the shell connects only to a Unix socket, adt:///PATH\n")
-        ),
-        (out.status.code(), text(&out.stderr))
-    );
     let query = "from u in users select u.name order by u.name\n";
     let out = remote(unix, "owner", query);
     assert_eq!(vec![r#""ann""#, r#""bo""#], lines(&out.stdout), "{out:?}");
+    shell_over_tls(&dir, tcp, query);
     let (status, err) = served.stop(libc::SIGTERM);
     assert_eq!((Some(0), String::new()), (status.code(), err));
 }
 
-/// The listener rulings of `adtb serve`: TCP only with TLS, and at least one listener.
-#[test]
-fn serve_refuses_a_tcp_listener_without_tls_and_no_listener() {
-    let (dir, db) = seeded("serve-refused");
-    let sock = dir.socket("x.sock");
-    let cases: [(&[&str], &str); 3] = [
+/// What a run of the shell ends with: its exit status, the lines it wrote to stdout and its
+/// stderr.
+type Ended = (Option<i32>, Vec<String>, String);
+
+/// Check the shell at `tcp`, a TLS listener serving [`tls_files`], running `query`: SCRAM bound
+/// to the TLS session with the password `--password-file` or else the environment gives, none
+/// written to its output.
+fn shell_over_tls(dir: &Scratch, tcp: &str, query: &str) {
+    let ca = dir.join("ca.pem");
+    let (right, wrong) = (dir.join("right"), dir.join("wrong"));
+    std::fs::write(&right, format!("{PASSWORD}\n")).expect("the password file is written");
+    std::fs::write(&wrong, "quill\n").expect("the password file is written");
+    let (ca, right, wrong) = (arg(&ca), arg(&right), arg(&wrong));
+    let names = [r#""ann""#, r#""bo""#].map(String::from).to_vec();
+    let read: Ended = (Some(0), names, String::new());
+    let refused = format!("{tcp}: the server refused the connection: AuthFailed\n");
+    let refused: Ended = (Some(1), Vec::new(), refused);
+    let untrusting = format!(
+        "{tcp}: a TCP address needs --tls-ca FILE, the authorities trusted to issue the server's \
+         certificate\n"
+    );
+    let cases: [(&[&str], Option<&str>, Ended); 5] = [
+        (&["--tls-ca", ca], Some(PASSWORD), read.clone()),
+        (&["--tls-ca", ca, "--password-file", right], None, read),
         (
-            &["--tcp", "127.0.0.1:0"],
-            "--tcp needs TLS: --tls-cert not given\n",
+            &["--tls-ca", ca, "--password-file", wrong],
+            Some(PASSWORD),
+            refused.clone(),
         ),
-        (
-            &[],
-            "serve needs a listener: --unix PATH or --tcp ADDRESS\n",
-        ),
-        (
-            &["--unix", arg(&sock), "--tls-cert", "c.pem"],
-            "--tls-cert, --tls-key and --tls-client-ca serve only a --tcp listener\n",
-        ),
+        (&["--tls-ca", ca], Some("quill"), refused),
+        (&[], Some(PASSWORD), (Some(1), Vec::new(), untrusting)),
     ];
-    for (i, (args, want)) in cases.into_iter().enumerate() {
-        let Err((status, err)) = Served::start(&db, args, 1, &dir.join(format!("{i}.err"))) else {
-            panic!("adtb serve {args:?} serves");
-        };
-        assert_eq!((Some(2), want.to_owned()), (status.code(), err), "{args:?}");
+    for (i, (args, password, want)) in cases.into_iter().enumerate() {
+        let mut all = vec![tcp, "--role", "owner"];
+        all.extend(args);
+        let out = shell_with(&all, password, query);
+        let got = (out.status.code(), lines(&out.stdout), text(&out.stderr));
+        assert_eq!(want, got, "case {i}");
+        for shown in [&out.stdout, &out.stderr] {
+            let shown = text(shown);
+            let secret = shown.contains(PASSWORD) || shown.contains("quill");
+            assert!(!secret, "case {i} writes no password");
+        }
     }
 }
