@@ -362,7 +362,7 @@ pub fn run(
                         };
                         let (verdict, tally) = verdict(case, options);
                         if let Some((t, listing)) = tally {
-                            counts.lock().expect("the counts lock").add(&t, listing);
+                            counts.lock().expect("the counts lock").add(&t, &listing);
                         }
                         if options.fail_fast && matches!(verdict, Verdict::Failed(_)) {
                             stop.store(true, Ordering::Relaxed);
@@ -407,8 +407,8 @@ pub fn run(
     Ok(report)
 }
 
-/// What a case's parity found, and the listing it passes by when one.
-type Paritied = Option<(Tally, Option<parity::Listed>)>;
+/// What a case's parity found, and the differences listed that it passes by.
+type Paritied = Option<(Tally, Vec<parity::Listed>)>;
 
 /// Run `case` and return its verdict, writing the rows of its differences when `options` asks
 /// for an update, with its parity for a parity run.

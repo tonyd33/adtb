@@ -1,0 +1,729 @@
+# Each case whose parity does not compare every operation of its two runs, with how far it does:
+# `in process only: WHY` for a case not run both ways, `up to line N: KIND` for one whose
+# comparison stops at line N, at a step or a result of KIND no run past is comparable. A case
+# passes only while its parity reaches as listed here, and a case not listed only while it
+# compares every operation.
+scripts/admission/a-migration-past-its-spend-building-incremental-checks-is-refused.test: in process only: no step has a wire form
+scripts/admission/constraint-calls-a-nondeterministic-host-fn.test: in process only: no step has a wire form
+scripts/admission/constraint-reads-a-dead-volatile-relation.test: in process only: no step has a wire form
+scripts/admission/constraint-reads-caller-through-a-fn.test: in process only: no step has a wire form
+scripts/admission/deleted-read-of-a-constructor-under-not-is-refused.test: in process only: no step has a wire form
+scripts/admission/domain-dereferences-a-key.test: in process only: no step has a wire form
+scripts/admission/domain-reads-a-relation.test: in process only: no step has a wire form
+scripts/admission/dropping-an-index-a-constraint-needs-is-refused.test: in process only: no step has a wire form
+scripts/admission/exclusion-over-a-range-needs-an-interval-index.test: in process only: no step has a wire form
+scripts/admission/index-expression-derefs.test: in process only: no step has a wire form
+scripts/admission/join-on-a-field-no-index-leads-with-names-it.test: in process only: no step has a wire form
+scripts/admission/join-on-a-field-one-constructor-lacks-an-index-names-the-set.test: in process only: no step has a wire form
+scripts/admission/only-unbounded-relations-are-named.test: in process only: no step has a wire form
+scripts/admission/read-no-field-connects-is-refused.test: in process only: no step has a wire form
+scripts/admission/recursion-is-outside-the-bound.test: in process only: no step has a wire form
+scripts/admission/refused-relation-reports-only-its-refusal.test: in process only: no step has a wire form
+scripts/admission/refused-type-or-function-reports-only-its-refusal.test: in process only: no step has a wire form
+scripts/admission/transition-read-in-an-if-condition-is-refused.test: in process only: no step has a wire form
+scripts/admission/transition-read-inside-an-aggregate-is-refused.test: in process only: no step has a wire form
+scripts/admission/transition-read-under-negation-is-refused.test: in process only: no step has a wire form
+scripts/admission/type-nesting-past-the-wire-depth-is-refused.test: in process only: no step has a wire form
+scripts/api/arrow-columns-follow-the-wire-mapping.test: in process only: no step has a wire form
+scripts/api/differing-log-diverges.test: in process only: no step has a wire form
+scripts/api/generated-key-exhaustion-survives-a-crash.test: up to line 21: after a Crash step
+scripts/api/lower-floors-and-explicit-keys-never-rewind-a-counter.test: up to line 38: after a Crash step
+scripts/api/refused-first-migration-fails-open.test: in process only: no step has a wire form
+scripts/api/set-index-element-does-not-run.test: in process only: no step has a wire form
+scripts/authority/a-field-named-alone-is-a-header-field-or-one-every-constructor-declares.test: in process only: no step has a wire form
+scripts/authority/a-merge-is-refused-while-a-source-is-granted-alone.test: in process only: no step has a wire form
+scripts/authority/a-merge-is-refused-while-its-sources-are-granted-different-fields.test: in process only: no step has a wire form
+scripts/authority/a-merge-refusal-is-stated-once-for-each-role-relation-privilege-and-product.test: in process only: no step has a wire form
+scripts/authority/a-nest-is-refused-while-its-sources-are-granted-in-part.test: in process only: no step has a wire form
+scripts/authority/a-nest-of-one-source-is-refused-while-it-is-granted-in-part.test: in process only: no step has a wire form
+scripts/authority/an-empty-revoke-refuses-the-migration-naming-it-in-every-form.test: in process only: no step has a wire form
+scripts/authority/call-grants/a-family-row-overlaps-a-whole-bundle-of-its-family-declaring-the-query.test: in process only: no step has a wire form
+scripts/authority/call-grants/a-refusal-prints-a-target-as-text.test: in process only: no step has a wire form
+scripts/authority/call-grants/a-regrant-closing-a-cycle-is-refused.test: in process only: no step has a wire form
+scripts/authority/call-grants/an-absent-grantee-is-invalid-for-a-role-that-may-grant-and-denied-otherwise.test: in process only: no step has a wire form
+scripts/authority/call-grants/the-bundle-owner-the-family-owner-and-an-option-holder-grant.test: in process only: no step has a wire form
+scripts/authority/operator-grant-as-deployment-revoke.test: in process only: no step has a wire form
+scripts/authority/operator-log-mentions-prevent-dropping-the-role-even-after-revoke.test: in process only: no step has a wire form
+scripts/bundles/a-lost-write-under-a-pending-unique-is-met-by-a-migration-and-freed-at-the-settling-open.test: up to line 25: after a Fault step
+scripts/bundles/a-pin-holding-a-dropped-check-or-unique-names-it-by-kind.test: in process only: no step has a wire form
+scripts/bundles/ad-hoc-priority.test: in process only: no step has a wire form
+scripts/bundles/another-lease-different-content.test: in process only: no step has a wire form
+scripts/bundles/cannot-build-type-outside-write.test: in process only: no step has a wire form
+scripts/bundles/default-folds-by-changed-aggregate-refused.test: in process only: no step has a wire form
+scripts/bundles/deprecate-inserted-constructor-refused.test: in process only: no step has a wire form
+scripts/bundles/deprecate-of-a-constructor-no-bundle-writes-applies.test: in process only: no step has a wire form
+scripts/bundles/different-content-refused.test: in process only: no step has a wire form
+scripts/bundles/disable-inserted-constructor-refused.test: in process only: no step has a wire form
+scripts/bundles/drop-of-read-field-refused.test: in process only: no step has a wire form
+scripts/bundles/drop-of-returned-constructor-field-refused.test: in process only: no step has a wire form
+scripts/bundles/enable-beside-a-reader-ranging-each-constructor-apart.test: in process only: no step has a wire form
+scripts/bundles/enable-held-by-read-key-refused.test: in process only: no step has a wire form
+scripts/bundles/enable-refused-while-a-function-reaches-it-in-dead-code.test: in process only: no step has a wire form
+scripts/bundles/enable-refused-while-a-reference-admits-it.test: in process only: no step has a wire form
+scripts/bundles/expired-untranslatable-registered-again.test: in process only: no step has a wire form
+scripts/bundles/fails-to-check-at-pin.test: in process only: no step has a wire form
+scripts/bundles/hiding-nested-field-scan-blocks-enable.test: in process only: no step has a wire form
+scripts/bundles/hiding-nested-field-scan-stale-at-registration.test: in process only: no step has a wire form
+scripts/bundles/host-default-at-other-code-refused.test: in process only: no step has a wire form
+scripts/bundles/host-default-of-changed-code.test: in process only: no step has a wire form
+scripts/bundles/host-fill-of-changed-code.test: in process only: no step has a wire form
+scripts/bundles/host-redefine-refused-calls-b.test: in process only: no step has a wire form
+scripts/bundles/host-redefine-refused-reads-b.test: in process only: no step has a wire form
+scripts/bundles/host-redefine-refused-reads-v2.test: in process only: no step has a wire form
+scripts/bundles/host-redefine-refused-writes-b.test: in process only: no step has a wire form
+scripts/bundles/host-redefine-refuses-a-bundle-with-no-entries-by-name.test: in process only: no step has a wire form
+scripts/bundles/host-revert-of-a-redefine-under-a-live-pin-refused.test: in process only: no step has a wire form
+scripts/bundles/live-before-open-blocks-enable.test: in process only: no step has a wire form
+scripts/bundles/migration-unresolvable-for-live-bundle.test: in process only: no step has a wire form
+scripts/bundles/newtype-over-declared-sum-refused.test: in process only: no step has a wire form
+scripts/bundles/no-header.test: in process only: no step has a wire form
+scripts/bundles/parameter-type-gained-field-refused.test: in process only: no step has a wire form
+scripts/bundles/past-reader-registered-after-migration.test: in process only: no step has a wire form
+scripts/bundles/pending-check-drop-name-readded-as-constraint.test: in process only: no step has a wire form
+scripts/bundles/pending-drop-rechecked-against-later-operators.test: in process only: no step has a wire form
+scripts/bundles/pinned-before-drop-of-read-field.test: in process only: no step has a wire form
+scripts/bundles/pinned-before-removed-taken-constructor.test: in process only: no step has a wire form
+scripts/bundles/pinned-catalog-version.test: in process only: no step has a wire form
+scripts/bundles/pinned-hash-differs.test: in process only: no step has a wire form
+scripts/bundles/pinned-past-the-log.test: in process only: no step has a wire form
+scripts/bundles/relaxing-rekey-dropping-its-old-key-field-refused-while-a-reader-holds-it.test: in process only: no step has a wire form
+scripts/bundles/removed-constructor-cannot-write.test: in process only: no step has a wire form
+scripts/bundles/revert-disabling-refused-while-a-bundle-writes-the-constructor.test: in process only: no step has a wire form
+scripts/bundles/revert-enabling-refused-while-a-reader-pinned-before-reads-it-plain.test: in process only: no step has a wire form
+scripts/bundles/revert-enabling-refused-while-a-reader-pinned-before-reads-it-renamed.test: in process only: no step has a wire form
+scripts/bundles/split-held-inside-whole-row-refused.test: in process only: no step has a wire form
+scripts/bundles/stale-field-reaching-value-constructor.test: in process only: no step has a wire form
+scripts/bundles/stale-through-reference.test: in process only: no step has a wire form
+scripts/bundles/stale-whole-read.test: in process only: no step has a wire form
+scripts/bundles/superseded-untranslatable-registered-again.test: in process only: no step has a wire form
+scripts/bundles/tag-in-default-of-removed-constructor-refused.test: in process only: no step has a wire form
+scripts/bundles/tag-in-fill-of-removed-constructor-refused.test: in process only: no step has a wire form
+scripts/bundles/tag-of-removed-constructor-refused.test: in process only: no step has a wire form
+scripts/bundles/try-reads-tier-stale.test: in process only: no step has a wire form
+scripts/bundles/try-returns-whole-stale.test: in process only: no step has a wire form
+scripts/bundles/unknown-edition.test: in process only: no step has a wire form
+scripts/bundles/upsert-old-field-read-stale-value-constructor.test: in process only: no step has a wire form
+scripts/bundles/upsert-old-matched-past-constructor-stale.test: in process only: no step has a wire form
+scripts/bundles/upsert-old-new-constructors-own-field-stale.test: in process only: no step has a wire form
+scripts/bundles/upsert-old-past-constructor-lacking-field-stale.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-for-over-two-generators-selecting-one.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-function-value-in-dead-code.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-keyed-merge-of-one-relation.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-row-compared-in-dead-code.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-row-never-returned.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-a-row-passed-to-a-function-that-ignores-it.test: in process only: no step has a wire form
+scripts/bundles/value-enable-beside-whole-rows-of-a-constructor-without-the-field.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-match-in-a-function-value-never-applied.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-match-in-an-argument-a-function-ignores.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-match-in-an-unused-let.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-reader-of-a-field-renamed-since.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-a-function-value-is-applied-to.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-accumulated-by-a-fixpoint.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-compared-in-a-function-a-user-aggregate-calls.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-compared-in-an-unused-let.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-merged-by-a-union.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-row-merged-in-a-set-literal.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-a-settled-pattern-of-the-one-constructor.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-readers-of-fields-reaching-the-type.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-by-the-key-of-a-relation-ranged-over.test: in process only: no step has a wire form
+scripts/bundles/value-enable-held-only-by-the-constructor-field-read.test: in process only: no step has a wire form
+scripts/bundles/whole-rows-read-every-field.test: in process only: no step has a wire form
+scripts/catalog/created-catalog-describes-every-engine-relation.test: in process only: no step has a wire form
+scripts/catalog/grants/database-quarantined-whole-reads-its-log-grants.test: up to line 5: after a Mark step
+scripts/catalog/grants/empty-revoke-refuses-the-open.test: in process only: no step has a wire form
+scripts/catalog/grants/operator-grant-to-the-owner-with-option-refused.test: in process only: no step has a wire form
+scripts/catalog/log-rows-survive-a-crash-after-the-migration-commits.test: up to line 4: after a Crash step
+scripts/catalog/migrated-catalog-reopens-to-the-same-structures.test: in process only: no step has a wire form
+scripts/catalog/migration-after-a-reopen-takes-fresh-heap-ids.test: in process only: no step has a wire form
+scripts/catalog/migrations-row-missing-is-a-verify-finding.test: in process only: no step has a wire form
+scripts/catalog/retag-payload-of-a-type-no-relation-holds-is-checked.test: in process only: no step has a wire form
+scripts/catalog/rows/domain-forms-refused.test: in process only: no step has a wire form
+scripts/catalog/rows/index-elements-refused.test: in process only: no step has a wire form
+scripts/catalog/rows/migration-row-with-a-short-hash-or-a-negative-version-refuses-the-open.test: in process only: no step has a wire form
+scripts/catalog/rows/negative-count-setting-refuses-the-open-naming-the-setting.test: in process only: no step has a wire form
+scripts/catalog/stored-hash-unlike-the-logs-is-a-verify-finding-and-the-hash-read.test: in process only: no step has a wire form
+scripts/catalog/validation-past-its-fixpoint-rounds-refuses-the-migration-for-its-rounds.test: in process only: no step has a wire form
+scripts/checker/a-backlink-desugars-to-a-filtered-comprehension.test: in process only: no step has a wire form
+scripts/checker/a-bare-constructor-is-nullary.test: in process only: no step has a wire form
+scripts/checker/a-binder-in-a-disjunction-with-a-negation-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-binder-under-and-and-or-is-positive.test: in process only: no step has a wire form
+scripts/checker/a-block-sees-its-lets-and-returns-unit-without-return.test: in process only: no step has a wire form
+scripts/checker/a-body-is-checked-against-its-result.test: in process only: no step has a wire form
+scripts/checker/a-bounded-fix-is-total.test: in process only: no step has a wire form
+scripts/checker/a-case-of-a-constructor-selects-its-arm.test: in process only: no step has a wire form
+scripts/checker/a-comprehension-is-nested-for-if-singleton.test: in process only: no step has a wire form
+scripts/checker/a-constructor-application-gives-every-field.test: in process only: no step has a wire form
+scripts/checker/a-constructor-application-synthesizes-its-row-type.test: in process only: no step has a wire form
+scripts/checker/a-constructor-binder-has-the-row-type.test: in process only: no step has a wire form
+scripts/checker/a-constructor-operand-takes-the-other-operand-type.test: in process only: no step has a wire form
+scripts/checker/a-constructor-pattern-resolves-against-the-scrutinee.test: in process only: no step has a wire form
+scripts/checker/a-cursor-record-matches-the-keys-by-field-name-order.test: in process only: no step has a wire form
+scripts/checker/a-declared-call-keeps-its-arguments.test: in process only: no step has a wire form
+scripts/checker/a-declared-type-never-holds-an-anonymous-sum.test: in process only: no step has a wire form
+scripts/checker/a-default-expression-is-elaborated-into-the-row.test: in process only: no step has a wire form
+scripts/checker/a-delete-names-rows-of-one-relation.test: in process only: no step has a wire form
+scripts/checker/a-false-guard-falls-through-to-the-next-arm.test: in process only: no step has a wire form
+scripts/checker/a-field-of-a-record-reduces-when-the-other-fields-are-total.test: in process only: no step has a wire form
+scripts/checker/a-file-scan-is-the-source-of-rejects.test: in process only: no step has a wire form
+scripts/checker/a-fix-applying-arithmetic-to-its-own-elements-is-partial.test: in process only: no step has a wire form
+scripts/checker/a-fix-binder-joins-anonymous-sums-across-its-union-operands.test: in process only: no step has a wire form
+scripts/checker/a-function-chosen-by-a-condition-is-applied-in-each-branch.test: in process only: no step has a wire form
+scripts/checker/a-function-is-one-lam-per-parameter.test: in process only: no step has a wire form
+scripts/checker/a-function-named-without-a-call-is-nested-lams-over-its-call.test: in process only: no step has a wire form
+scripts/checker/a-generated-field-may-be-given.test: in process only: no step has a wire form
+scripts/checker/a-generator-over-a-comprehension-flattens.test: in process only: no step has a wire form
+scripts/checker/a-generator-over-a-union-splits.test: in process only: no step has a wire form
+scripts/checker/a-generic-call-is-inlined-at-its-type-arguments.test: in process only: no step has a wire form
+scripts/checker/a-generic-constructor-arm-takes-its-arguments-from-the-other-arms.test: in process only: no step has a wire form
+scripts/checker/a-group-desugars-to-group-over-binder-records.test: in process only: no step has a wire form
+scripts/checker/a-group-is-passed-as-a-set.test: in process only: no step has a wire form
+scripts/checker/a-lambda-applied-to-literals-reduces.test: in process only: no step has a wire form
+scripts/checker/a-lambda-of-several-parameters-is-nested-lams.test: in process only: no step has a wire form
+scripts/checker/a-let-bound-to-a-match-over-a-key-is-a-snapshot-row.test: in process only: no step has a wire form
+scripts/checker/a-let-bound-write-is-a-let-then-its-change.test: in process only: no step has a wire form
+scripts/checker/a-let-on-an-upsert-binds-one-row-of-the-joined-type.test: in process only: no step has a wire form
+scripts/checker/a-let-on-an-upsert-that-can-delete-its-row-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-let-on-an-upsert-that-can-keep-old-binds-at-its-type-too.test: in process only: no step has a wire form
+scripts/checker/a-let-on-an-upsert-whose-branch-can-cascade-into-its-row-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-literal-against-a-decimal-keeps-its-own-scale.test: in process only: no step has a wire form
+scripts/checker/a-match-in-a-fix-body-stays-positive.test: in process only: no step has a wire form
+scripts/checker/a-match-names-every-constructor.test: in process only: no step has a wire form
+scripts/checker/a-match-on-a-constructor-set-cases-over-the-set.test: in process only: no step has a wire form
+scripts/checker/a-match-on-a-key-derefs-it.test: in process only: no step has a wire form
+scripts/checker/a-match-on-a-relation-row-is-a-case-per-constructor.test: in process only: no step has a wire form
+scripts/checker/a-match-on-a-tag.test: in process only: no step has a wire form
+scripts/checker/a-match-over-a-constructor-set-covers-the-set.test: in process only: no step has a wire form
+scripts/checker/a-name-before-its-temp-declaration-is-a-parameter.test: in process only: no step has a wire form
+scripts/checker/a-negation-reached-through-an-inlined-function-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-negation-through-a-predicate-argument-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-nested-insert-in-a-block-let-and-return.test: in process only: no step has a wire form
+scripts/checker/a-nested-insert-is-evaluated-once-per-statement.test: in process only: no step has a wire form
+scripts/checker/a-nested-insert-is-inserted-beside-its-write.test: in process only: no step has a wire form
+scripts/checker/a-nested-insert-under-a-write-branch-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-nested-pattern-cases-on-the-field.test: in process only: no step has a wire form
+scripts/checker/a-newtype-is-built-by-a-call.test: in process only: no step has a wire form
+scripts/checker/a-parameter-in-no-field-relates-any-instantiations.test: in process only: no step has a wire form
+scripts/checker/a-partial-argument-is-bound-once-before-the-body.test: in process only: no step has a wire form
+scripts/checker/a-path-to-a-sum-is-matched.test: in process only: no step has a wire form
+scripts/checker/a-predicate-parameter-is-inlined-into-the-comprehension.test: in process only: no step has a wire form
+scripts/checker/a-prelude-type-before-a-brace-takes-a-record-argument.test: in process only: no step has a wire form
+scripts/checker/a-principal-in-any-constructor-order-checks.test: in process only: no step has a wire form
+scripts/checker/a-principal-is-declared-once.test: in process only: no step has a wire form
+scripts/checker/a-principal-without-the-required-constructors-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-read-only-block-never-writes.test: in process only: no step has a wire form
+scripts/checker/a-record-literal-against-a-row-type-constructs-it.test: in process only: no step has a wire form
+scripts/checker/a-reference-selects-constructors-or-a-named-set.test: in process only: no step has a wire form
+scripts/checker/a-registered-transaction-keeps-volatile-reads-out-of-its-writes.test: in process only: no step has a wire form
+scripts/checker/a-relation-of-no-element-type-is-refused-for-that-alone.test: in process only: no step has a wire form
+scripts/checker/a-repeated-alternative-is-unreachable.test: in process only: no step has a wire form
+scripts/checker/a-result-sum-is-matched-exhaustively.test: in process only: no step has a wire form
+scripts/checker/a-result-sum-selection-has-a-row-type.test: in process only: no step has a wire form
+scripts/checker/a-retag-keeps-the-key-and-header-and-fills-own-fields.test: in process only: no step has a wire form
+scripts/checker/a-scalar-match-ends-with-a-wildcard-or-binder.test: in process only: no step has a wire form
+scripts/checker/a-scalar-match-is-a-chain-without-case.test: in process only: no step has a wire form
+scripts/checker/a-self-keyed-type-belongs-to-one-relation.test: in process only: no step has a wire form
+scripts/checker/a-single-row-goes-into-one-constructor.test: in process only: no step has a wire form
+scripts/checker/a-temp-relation-is-in-scope-after-its-declaration.test: in process only: no step has a wire form
+scripts/checker/a-temp-relation-of-a-sum-of-several-constructors-declares-its-key.test: in process only: no step has a wire form
+scripts/checker/a-temp-relation-takes-a-name-no-relation-variable-has.test: in process only: no step has a wire form
+scripts/checker/a-text-escape-names-a-scalar-and-a-bad-one-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-total-argument-to-a-function-argument-is-substituted.test: in process only: no step has a wire form
+scripts/checker/a-transact-option-is-given-once.test: in process only: no step has a wire form
+scripts/checker/a-type-argument-both-ways-in-the-result-is-fixed-by-its-bounds.test: in process only: no step has a wire form
+scripts/checker/a-user-defined-aggregate-takes-exactly-one-parameter.test: in process only: no step has a wire form
+scripts/checker/a-value-built-elsewhere-gives-every-field.test: in process only: no step has a wire form
+scripts/checker/a-view-is-a-lam-over-unit.test: in process only: no step has a wire form
+scripts/checker/a-volatile-read-may-be-returned.test: in process only: no step has a wire form
+scripts/checker/a-volatile-read-never-reaches-a-write.test: in process only: no step has a wire form
+scripts/checker/a-write-checks-alike-ad-hoc-and-registered.test: in process only: no step has a wire form
+scripts/checker/a-write-inside-a-query-is-refused.test: in process only: no step has a wire form
+scripts/checker/a-write-match-is-exhaustive.test: in process only: no step has a wire form
+scripts/checker/a-write-or-pattern-binds-each-name-once.test: in process only: no step has a wire form
+scripts/checker/a-written-type-meets-arms-at-a-wider-field.test: in process only: no step has a wire form
+scripts/checker/adhoc-anonymous-constructors-take-their-index-in-the-joined-sum.test: in process only: no step has a wire form
+scripts/checker/adhoc-text-takes-the-key-of-a-view-row.test: in process only: no step has a wire form
+scripts/checker/adhoc-wildcards-cover-the-remaining-constructors.test: in process only: no step has a wire form
+scripts/checker/aggregate-types.test: in process only: no step has a wire form
+scripts/checker/aggregates-over-a-group-are-nonempty.test: in process only: no step has a wire form
+scripts/checker/aggregating-a-binder-inside-its-own-fix-is-refused.test: in process only: no step has a wire form
+scripts/checker/ambiguous-constructors-are-qualified.test: in process only: no step has a wire form
+scripts/checker/an-aggregate-is-an-aggregate-node.test: in process only: no step has a wire form
+scripts/checker/an-aggregate-over-a-group-has-a-nonempty-source.test: in process only: no step has a wire form
+scripts/checker/an-alternative-covered-by-an-earlier-arm-is-unreachable.test: in process only: no step has a wire form
+scripts/checker/an-anonymous-constructor-is-only-checked.test: in process only: no step has a wire form
+scripts/checker/an-identifier-is-ascii-and-starts-with-a-letter.test: in process only: no step has a wire form
+scripts/checker/an-index-field-through-a-value-level-constructor-names-its-path.test: in process only: no step has a wire form
+scripts/checker/an-index-path-names-a-constructor-of-a-sum-field.test: in process only: no step has a wire form
+scripts/checker/an-insert-fills-a-generated-key.test: in process only: no step has a wire form
+scripts/checker/an-insert-gives-every-field-it-has-no-default-for.test: in process only: no step has a wire form
+scripts/checker/an-insert-into-a-constructor-relation-fills-its-header-key.test: in process only: no step has a wire form
+scripts/checker/an-insert-into-a-constructor-set-refuses-another-constructor.test: in process only: no step has a wire form
+scripts/checker/an-or-pattern-shares-its-body.test: in process only: no step has a wire form
+scripts/checker/an-outer-fix-may-be-negated-in-an-inner-one.test: in process only: no step has a wire form
+scripts/checker/an-unstratified-computed-field-is-refused.test: in process only: no step has a wire form
+scripts/checker/an-unstratified-constraint-is-refused.test: in process only: no step has a wire form
+scripts/checker/an-unstratified-registered-query-is-refused.test: in process only: no step has a wire form
+scripts/checker/an-unstratified-registered-transaction-is-refused.test: in process only: no step has a wire form
+scripts/checker/an-update-never-gives-a-key-field.test: in process only: no step has a wire form
+scripts/checker/an-update-ranges-over-rows-of-one-relation.test: in process only: no step has a wire form
+scripts/checker/an-update-replaces-rows-by-a-function-of-each.test: in process only: no step has a wire form
+scripts/checker/an-update-through-a-function-normalises-its-row-function.test: in process only: no step has a wire form
+scripts/checker/an-updated-own-field-without-default-is-given.test: in process only: no step has a wire form
+scripts/checker/an-upsert-else-branch-may-delete-old-without-let.test: in process only: no step has a wire form
+scripts/checker/an-upsert-names-a-declared-key-or-unique.test: in process only: no step has a wire form
+scripts/checker/an-upsert-target-lies-within-the-unique.test: in process only: no step has a wire form
+scripts/checker/and-or-not-are-ifs.test: in process only: no step has a wire form
+scripts/checker/anonymous-sum-constructors-are-numbered-in-name-order.test: in process only: no step has a wire form
+scripts/checker/anonymous-sums-are-equal-up-to-order.test: in process only: no step has a wire form
+scripts/checker/another-languages-type-name-suggests-the-prelude-type.test: in process only: no step has a wire form
+scripts/checker/applying-a-function-value-nests-apps.test: in process only: no step has a wire form
+scripts/checker/arithmetic-has-one-numeric-type.test: in process only: no step has a wire form
+scripts/checker/arms-with-no-least-type-are-refused.test: in process only: no step has a wire form
+scripts/checker/avg-over-merged-values-behind-a-function-argument-is-refused.test: in process only: no step has a wire form
+scripts/checker/backlinks-are-sets.test: in process only: no step has a wire form
+scripts/checker/backlinks-name-a-field-of-the-relation.test: in process only: no step has a wire form
+scripts/checker/binders-scope-over-later-clauses.test: in process only: no step has a wire form
+scripts/checker/catalog-relations-are-not-in-scope-unqualified.test: in process only: no step has a wire form
+scripts/checker/checked-operators-return-option.test: in process only: no step has a wire form
+scripts/checker/checks-see-the-row-fields.test: in process only: no step has a wire form
+scripts/checker/collate-takes-a-known-versioned-name.test: in process only: no step has a wire form
+scripts/checker/commands-naming-relations-check.test: in process only: no step has a wire form
+scripts/checker/commands-over-the-catalog-take-its-keys.test: in process only: no step has a wire form
+scripts/checker/commands-with-expressions-check.test: in process only: no step has a wire form
+scripts/checker/commands-with-nothing-to-resolve-check.test: in process only: no step has a wire form
+scripts/checker/comparisons-meet-at-the-join.test: in process only: no step has a wire form
+scripts/checker/compound-writes.test: in process only: no step has a wire form
+scripts/checker/constraint-and-check-bodies-may-be-partial.test: in process only: no step has a wire form
+scripts/checker/constraints-are-set-queries.test: in process only: no step has a wire form
+scripts/checker/constructor-arms-meet-at-their-selection.test: in process only: no step has a wire form
+scripts/checker/constructor-fields-pair-with-their-written-names.test: in process only: no step has a wire form
+scripts/checker/constructor-names-resolve-against-the-expected-type.test: in process only: no step has a wire form
+scripts/checker/constructor-relations-are-relations.test: in process only: no step has a wire form
+scripts/checker/constructor-rows-are-subtypes-of-their-sum.test: in process only: no step has a wire form
+scripts/checker/constructors-of-one-sum-compare-at-their-join.test: in process only: no step has a wire form
+scripts/checker/declared-type-parameters-are-covariant.test: in process only: no step has a wire form
+scripts/checker/defaults-are-per-constructor.test: in process only: no step has a wire form
+scripts/checker/defaults-name-fields-and-generators.test: in process only: no step has a wire form
+scripts/checker/defaults-reach-the-select-of-an-insert-query-and-its-match-arms.test: in process only: no step has a wire form
+scripts/checker/delete-actions-are-checked-with-the-schema.test: in process only: no step has a wire form
+scripts/checker/deployment-grants-and-revokes-check.test: in process only: no step has a wire form
+scripts/checker/different-sums-have-no-join.test: in process only: no step has a wire form
+scripts/checker/distinct-types-are-unrelated.test: in process only: no step has a wire form
+scripts/checker/duplicate-names-are-refused.test: in process only: no step has a wire form
+scripts/checker/each-literal-form-takes-its-type.test: in process only: no step has a wire form
+scripts/checker/empty-union-context-does-not-guess-types-or-allow-incompatible-operands.test: in process only: no step has a wire form
+scripts/checker/engine-constructors-resolve-by-expected-type.test: in process only: no step has a wire form
+scripts/checker/engine-names-are-reached-only-qualified.test: in process only: no step has a wire form
+scripts/checker/engine-only-relation-forms-name-both-refusals.test: in process only: no step has a wire form
+scripts/checker/exists-tests-emptiness.test: in process only: no step has a wire form
+scripts/checker/explain-analyze-of-a-write-is-held-to-the-rules-of-writes.test: in process only: no step has a wire form
+scripts/checker/explain-checks-its-statement.test: in process only: no step has a wire form
+scripts/checker/expression-aliases-preserve-write-proposal-taint.test: in process only: no step has a wire form
+scripts/checker/field-access-follows-the-type.test: in process only: no step has a wire form
+scripts/checker/fields-have-named-types.test: in process only: no step has a wire form
+scripts/checker/file-scans-occur-only-in-ad-hoc-text-and-load-sources.test: in process only: no step has a wire form
+scripts/checker/file-scans-read-at-the-declared-row-type.test: in process only: no step has a wire form
+scripts/checker/fix-binder-types-come-from-a-select-that-reads-no-binder.test: in process only: no step has a wire form
+scripts/checker/fix-binder-types-come-from-base-operands.test: in process only: no step has a wire form
+scripts/checker/fix-binder-types-widen-across-iterations.test: in process only: no step has a wire form
+scripts/checker/fix-binders-are-mutually-visible.test: in process only: no step has a wire form
+scripts/checker/fix-is-a-kernel-fix.test: in process only: no step has a wire form
+scripts/checker/fix-preserves-empty-recursive-arms-and-body-unions.test: in process only: no step has a wire form
+scripts/checker/fix-preserves-identity-filtered-aliases-and-mutual-origins.test: in process only: no step has a wire form
+scripts/checker/fix-rejects-mixed-constructed-and-unanchored-rows.test: in process only: no step has a wire form
+scripts/checker/fix-rejects-rows-proposed-by-writes.test: in process only: no step has a wire form
+scripts/checker/fractional-literals.test: in process only: no step has a wire form
+scripts/checker/functions-and-views.test: in process only: no step has a wire form
+scripts/checker/functions-do-not-recurse.test: in process only: no step has a wire form
+scripts/checker/functions-take-nominal-types.test: in process only: no step has a wire form
+scripts/checker/generators-see-earlier-binders.test: in process only: no step has a wire form
+scripts/checker/generic-joins-of-lower-bounds.test: in process only: no step has a wire form
+scripts/checker/generics-solve-from-arguments.test: in process only: no step has a wire form
+scripts/checker/generics-solve-from-the-expected-result.test: in process only: no step has a wire form
+scripts/checker/grant-targets-resolve.test: in process only: no step has a wire form
+scripts/checker/grants-on-engine-relations-are-deployment-state.test: in process only: no step has a wire form
+scripts/checker/group-hides-earlier-binders.test: in process only: no step has a wire form
+scripts/checker/group-into-binds-key-and-set.test: in process only: no step has a wire form
+scripts/checker/group-is-never-a-written-type.test: in process only: no step has a wire form
+scripts/checker/guarded-arms-count-for-nothing.test: in process only: no step has a wire form
+scripts/checker/higher-order-functions-take-lambdas.test: in process only: no step has a wire form
+scripts/checker/if-is-a-match-on-bool.test: in process only: no step has a wire form
+scripts/checker/index-element-a-set-is-not-run-yet.test: in process only: no step has a wire form
+scripts/checker/index-element-without-a-key-form.test: in process only: no step has a wire form
+scripts/checker/inserts-from-a-query-take-records-or-constructor-values.test: in process only: no step has a wire form
+scripts/checker/integer-literals-take-the-expected-type.test: in process only: no step has a wire form
+scripts/checker/interval-index-last-element-is-a-span-of-an-ordered-type.test: in process only: no step has a wire form
+scripts/checker/joins-compare-a-reference-with-a-key.test: in process only: no step has a wire form
+scripts/checker/key-calls-follow-a-relation.test: in process only: no step has a wire form
+scripts/checker/key-is-refused-elsewhere.test: in process only: no step has a wire form
+scripts/checker/key-of-a-row-whose-relation-is-known.test: in process only: no step has a wire form
+scripts/checker/key-of-a-value-with-a-self-key-field.test: in process only: no step has a wire form
+scripts/checker/key-of-a-write-takes-a-single-row-insert.test: in process only: no step has a wire form
+scripts/checker/key-values-are-built-by-r-key.test: in process only: no step has a wire form
+scripts/checker/lambdas-are-curried.test: in process only: no step has a wire form
+scripts/checker/let-binds-four-forms.test: in process only: no step has a wire form
+scripts/checker/let-types-of-the-four-forms.test: in process only: no step has a wire form
+scripts/checker/listing-every-constructor-is-the-sum.test: in process only: no step has a wire form
+scripts/checker/literal-operands-take-the-other-operand-type.test: in process only: no step has a wire form
+scripts/checker/literal-patterns-take-the-scrutinee-type.test: in process only: no step has a wire form
+scripts/checker/match-arms-bind-their-patterns.test: in process only: no step has a wire form
+scripts/checker/match-arms-join-by-constructor-set.test: in process only: no step has a wire form
+scripts/checker/match-arms-join-to-the-signature.test: in process only: no step has a wire form
+scripts/checker/match-is-an-expression-anywhere.test: in process only: no step has a wire form
+scripts/checker/match-scrutinees-are-values.test: in process only: no step has a wire form
+scripts/checker/matches-takes-a-valid-constant-pattern.test: in process only: no step has a wire form
+scripts/checker/modules-qualify-names.test: in process only: no step has a wire form
+scripts/checker/named-set-patterns.test: in process only: no step has a wire form
+scripts/checker/named-sets-list-constructors-consistently.test: in process only: no step has a wire form
+scripts/checker/narrower-keys-widen.test: in process only: no step has a wire form
+scripts/checker/navigation-desugars-to-deref.test: in process only: no step has a wire form
+scripts/checker/navigation-follows-a-reference.test: in process only: no step has a wire form
+scripts/checker/negating-a-binder-inside-its-own-fix-is-refused.test: in process only: no step has a wire form
+scripts/checker/negating-a-binder-of-the-same-stratum-is-refused.test: in process only: no step has a wire form
+scripts/checker/negating-a-complete-fix-outside-it-is-accepted.test: in process only: no step has a wire form
+scripts/checker/nested-patterns-do-not-follow-references.test: in process only: no step has a wire form
+scripts/checker/nested-patterns.test: in process only: no step has a wire form
+scripts/checker/nested-results-hold-sets.test: in process only: no step has a wire form
+scripts/checker/nested-wildcards-at-a-discriminated-position.test: in process only: no step has a wire form
+scripts/checker/newtype-calls.test: in process only: no step has a wire form
+scripts/checker/newtypes-are-over-base-types.test: in process only: no step has a wire form
+scripts/checker/no-literal-checks-against-a-key.test: in process only: no step has a wire form
+scripts/checker/no-user-module-takes-an-engine-module-name.test: in process only: no step has a wire form
+scripts/checker/num-bounds.test: in process only: no step has a wire form
+scripts/checker/old-has-the-row-type-of-the-conflict-scope.test: in process only: no step has a wire form
+scripts/checker/on-delete-actions.test: in process only: no step has a wire form
+scripts/checker/one-call-site-of-a-volatile-host-function-bound-by-let-stays-one-call.test: in process only: no step has a wire form
+scripts/checker/operator-grants-are-refused-in-adhoc-text.test: in process only: no step has a wire form
+scripts/checker/option-matches.test: in process only: no step has a wire form
+scripts/checker/optional-filters-match-option-parameters.test: in process only: no step has a wire form
+scripts/checker/or-binders-over-result-sums-get-the-row-type.test: in process only: no step has a wire form
+scripts/checker/or-patterns-bind-the-join-of-their-alternatives.test: in process only: no step has a wire form
+scripts/checker/or-patterns-whose-binders-have-no-join-are-refused.test: in process only: no step has a wire form
+scripts/checker/ord-bounds.test: in process only: no step has a wire form
+scripts/checker/order-by-on-the-outermost-query.test: in process only: no step has a wire form
+scripts/checker/ordered-graphs-sharing-instantiations-check-without-expanding-each-path.test: in process only: no step has a wire form
+scripts/checker/ordered-recursive-declarations-are-refused-without-unfolding-arguments.test: in process only: no step has a wire form
+scripts/checker/ordered-types-have-ordered-fields.test: in process only: no step has a wire form
+scripts/checker/parameters-and-caller.test: in process only: no step has a wire form
+scripts/checker/partial-constructor-sets-join-to-their-union.test: in process only: no step has a wire form
+scripts/checker/peer-statements-check.test: in process only: no step has a wire form
+scripts/checker/prelude-overloads-resolve-by-argument-types.test: in process only: no step has a wire form
+scripts/checker/record-arms-join-only-when-equal.test: in process only: no step has a wire form
+scripts/checker/record-patterns.test: in process only: no step has a wire form
+scripts/checker/references-are-direct-fields-of-element-types.test: in process only: no step has a wire form
+scripts/checker/registered-bodies-inline-schema-functions.test: in process only: no step has a wire form
+scripts/checker/registered-transactions.test: in process only: no step has a wire form
+scripts/checker/reindex-refuses-an-index-that-is-not-declared.test: in process only: no step has a wire form
+scripts/checker/reindex-still-type-checks-its-fields-and-scope.test: in process only: no step has a wire form
+scripts/checker/reindex-with-no-in-is-refused-unless-one-index-has-those-fields.test: in process only: no step has a wire form
+scripts/checker/reject-appears-only-in-an-insert-source.test: in process only: no step has a wire form
+scripts/checker/rejects-go-into-a-rejected-row-relation.test: in process only: no step has a wire form
+scripts/checker/rejects-need-a-single-source-generator.test: in process only: no step has a wire form
+scripts/checker/relation-element-types.test: in process only: no step has a wire form
+scripts/checker/relations-need-one-valid-key.test: in process only: no step has a wire form
+scripts/checker/reserved-and-prelude-names-are-refused.test: in process only: no step has a wire form
+scripts/checker/result-sums-are-checked-against-the-signature.test: in process only: no step has a wire form
+scripts/checker/role-statements-check.test: in process only: no step has a wire form
+scripts/checker/rows-read-from-the-snapshot-are-snapshot-rows.test: in process only: no step has a wire form
+scripts/checker/set-constructor-selection.test: in process only: no step has a wire form
+scripts/checker/set-setting-takes-the-payload-of-its-constructor.test: in process only: no step has a wire form
+scripts/checker/sets-and-functions-are-variant.test: in process only: no step has a wire form
+scripts/checker/shared-fields-of-a-constructor-set-are-reached.test: in process only: no step has a wire form
+scripts/checker/signatures-are-written-and-bodies-inferred.test: in process only: no step has a wire form
+scripts/checker/snapshot-aliases-remain-writable.test: in process only: no step has a wire form
+scripts/checker/spans-need-an-ordered-argument.test: in process only: no step has a wire form
+scripts/checker/stores-name-parameterless-functions.test: in process only: no step has a wire form
+scripts/checker/sum-over-a-group-is-accepted.test: in process only: no step has a wire form
+scripts/checker/sum-over-a-key-preserving-comprehension-is-accepted.test: in process only: no step has a wire form
+scripts/checker/sum-over-merged-values-in-a-multi-generator-aggregate-is-refused.test: in process only: no step has a wire form
+scripts/checker/sum-over-merged-values-is-refused.test: in process only: no step has a wire form
+scripts/checker/sum-over-rows-behind-a-function-argument-is-accepted.test: in process only: no step has a wire form
+scripts/checker/sum-over-values-merged-behind-a-function-argument-is-refused.test: in process only: no step has a wire form
+scripts/checker/sum-ranges-over-a-set-literal-and-a-view-of-rows.test: in process only: no step has a wire form
+scripts/checker/sum-refuses-a-projection.test: in process only: no step has a wire form
+scripts/checker/temp-relations-check.test: in process only: no step has a wire form
+scripts/checker/text-and-booleans.test: in process only: no step has a wire form
+scripts/checker/text-literals-elaborate-to-nfc.test: in process only: no step has a wire form
+scripts/checker/text-patterns-compare-in-nfc.test: in process only: no step has a wire form
+scripts/checker/the-new-value-is-a-value-of-the-relations-sum.test: in process only: no step has a wire form
+scripts/checker/the-spec-mutual-recursion-is-accepted.test: in process only: no step has a wire form
+scripts/checker/the-spec-reachability-fix-is-accepted.test: in process only: no step has a wire form
+scripts/checker/top-is-a-set-at-any-depth.test: in process only: no step has a wire form
+scripts/checker/top-keys-see-the-operand-select.test: in process only: no step has a wire form
+scripts/checker/transact-options-are-carried.test: in process only: no step has a wire form
+scripts/checker/try-of-a-reject-is-partial.test: in process only: no step has a wire form
+scripts/checker/try-returns-a-result.test: in process only: no step has a wire form
+scripts/checker/two-call-sites-of-a-volatile-host-function-stay-two-calls.test: in process only: no step has a wire form
+scripts/checker/type-parameters-take-the-declared-bounds.test: in process only: no step has a wire form
+scripts/checker/unknown-names-and-functions.test: in process only: no step has a wire form
+scripts/checker/unreachable-arms-are-refused.test: in process only: no step has a wire form
+scripts/checker/update-and-delete-name-snapshot-rows.test: in process only: no step has a wire form
+scripts/checker/update-forms-of-the-spec.test: in process only: no step has a wire form
+scripts/checker/update-match-arms-join-declared-row-types.test: in process only: no step has a wire form
+scripts/checker/update-x-where-p-updates-when-p-holds-and-p-reads-the-row.test: in process only: no step has a wire form
+scripts/checker/upsert-rows-join-declared-row-types.test: in process only: no step has a wire form
+scripts/checker/upsert-snapshot-and-proposed-binders-keep-their-write-rules.test: in process only: no step has a wire form
+scripts/checker/upserts-of-the-spec.test: in process only: no step has a wire form
+scripts/checker/user-defined-aggregate-parts-are-typed.test: in process only: no step has a wire form
+scripts/checker/user-defined-aggregates-check.test: in process only: no step has a wire form
+scripts/checker/value-types-are-not-recursive.test: in process only: no step has a wire form
+scripts/checker/where-takes-a-bool.test: in process only: no step has a wire form
+scripts/checker/widening-conversions-are-total-and-narrowing-ones-partial.test: in process only: no step has a wire form
+scripts/checker/wildcards-do-not-match-a-sum.test: in process only: no step has a wire form
+scripts/checker/with-copies-only-what-the-old-value-has.test: in process only: no step has a wire form
+scripts/checker/writes-are-checked.test: in process only: no step has a wire form
+scripts/commands/every-command-in-a-transaction-invalid.test: up to line 19: after a stop by key step
+scripts/dump/backup-copying-a-rotted-page-lists-it-and-its-proof-fails.test: up to line 5: after a Fault step
+scripts/dump/damaged-commit-log-fails-the-dump-that-meets-it.test: up to line 7: after a Fault step
+scripts/dump/damaged-heap-page-fails-dump-of-file-quarantined-whole.test: up to line 7: after a Mark step
+scripts/dump/deployment-row-that-does-not-decode-fails-the-dump-as-storage.test: up to line 10: after a Raw step
+scripts/dump/engine-recycles-only-the-segments-its-archive-holds.test: up to line 42: after a Fail step
+scripts/dump/failed-read-of-a-backup-is-a-storage-failure-and-changes-nothing.test: up to line 31: after a Fail step
+scripts/dump/failing-archive-shows-in-sys-archive-and-verify-until-a-pass-catches-up.test: up to line 10: after a Fail step
+scripts/dump/lost-catalog-write-refuses-dump-of-file-quarantined-whole.test: up to line 9: after a Fault step
+scripts/dump/lost-status-write-refuses-dump-of-file-quarantined-whole.test: up to line 10: after a Fault step
+scripts/dump/quarantined-heap-fails-dump-quarantined-index-does-not.test: up to line 5: after a Mark step
+scripts/dump/quarantined-whole-dumps-and-restores-every-row.test: up to line 5: after a Mark step
+scripts/dump/segment-size-off-the-log-block-is-refused.test: in process only: no step has a wire form
+scripts/dump/unreadable-catalog-refuses-the-dump.test: up to line 5: after a Fault step
+scripts/execution/activity/terminate-session-fails-its-calls-and-ends-it.test: up to line 17: after a stop by key step
+scripts/faults/aborts/failed-commit-takes-its-id-out-of-running-and-counts-its-abort-unwritten.test: up to line 25: after a Fault step
+scripts/faults/aborts/failing-write-whose-abort-record-fails-returns-the-records-failure-and-counts-it.test: up to line 14: after a Fault step
+scripts/faults/aborts/rollback-whose-abort-record-fails-returns-the-records-failure-open-or-expired.test: up to line 18: after a Fault step
+scripts/faults/aborts/transaction-ended-by-a-failure-its-abort-cannot-record-answers-later-calls-with-it.test: up to line 16: after a Fault step
+scripts/faults/call-after-a-crash-binds-in-the-reopened-database.test: up to line 13: after a Crash step
+scripts/faults/call-crashed-before-its-commit-leaves-nothing.test: up to line 6: after a Crash step
+scripts/faults/clog/damaged-commit-log-root-is-a-damage-row.test: up to line 11: after a Fault step
+scripts/faults/clog/damaged-commit-log-root-quarantines-the-database.test: up to line 13: after a Fault step
+scripts/faults/clog/damaged-status-page-quarantines-the-database.test: up to line 13: after a Fault step
+scripts/faults/commit-whose-abort-record-meets-a-damaged-commit-log-fails.test: up to line 17: after a Fault step
+scripts/faults/dump-crashed-before-publishing-leaves-no-dump.test: up to line 5: after a Crash step
+scripts/faults/dump-meeting-damage-ends-its-transaction.test: up to line 12: after a Fault step
+scripts/faults/marked/backup-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
+scripts/faults/marked/call-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
+scripts/faults/marked/damage-a-migration-meets-is-marked-by-its-open.test: up to line 17: after a Fault step
+scripts/faults/marked/damaged-history-heap-page-marks-its-constructors-heap.test: up to line 7: after a Fault step
+scripts/faults/marked/damaged-history-key-index-page-marks-the-key-index.test: up to line 7: after a Fault step
+scripts/faults/marked/diverged-log-refused-and-empty-log-opens-under-a-flipped-status-page.test: up to line 13: after a Fault step
+scripts/faults/marked/diverged-log-refused-under-damaged-mark.test: up to line 18: after a Fault step
+scripts/faults/marked/downgrade-refused-under-damaged-mark.test: up to line 17: after a Fault step
+scripts/faults/marked/dump-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
+scripts/faults/marked/host-functions-bound-under-damaged-mark.test: up to line 19: after a Fault step
+scripts/faults/marked/lease-renewal-meeting-damage-of-the-bundles-heap-is-refused-naming-the-database.test: up to line 10: after a Fault step
+scripts/faults/marked/migration-dropping-a-marked-index-takes-its-mark.test: up to line 6: after a Mark step
+scripts/faults/marked/migration-meeting-damage-of-the-catalog-is-refused-naming-the-database.test: up to line 13: after a Fault step
+scripts/faults/marked/migration-meeting-damage-refused-with-the-quarantine.test: up to line 22: after a Fault step
+scripts/faults/marked/migration-reading-a-marked-constructor-relation-is-refused.test: up to line 20: after a Mark step
+scripts/faults/marked/migration-validation-meeting-an-orphan-entry-is-refused-naming-the-index-it-marks.test: up to line 11: after a Edit step
+scripts/faults/marked/open-reading-a-missing-migrations-row-is-corrupt.test: in process only: no step has a wire form
+scripts/faults/marked/past-log-refused-under-damaged-mark.test: up to line 12: after a Fault step
+scripts/faults/marked/past-log-refused-under-planted-mark.test: up to line 12: after a Mark step
+scripts/faults/marked/print-schema-reading-a-marked-migrations-relation-is-quarantined.test: up to line 5: after a Mark step
+scripts/faults/marked/print-schema-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
+scripts/faults/marked/setting-change-committing-over-recorded-damage-of-a-catalog-heap-is-refused-naming-the-database.test: up to line 14: after a Fault step
+scripts/faults/marked/supersession-committing-over-recorded-damage-of-a-catalog-heap-is-refused-naming-the-database.test: up to line 11: after a Fault step
+scripts/faults/pages/a-schema-change-frees-no-leaf-only-a-downlink-reaches.test: up to line 10: after a Edit step
+scripts/faults/pages/backup-meeting-a-damaged-migrations-heap-quarantines-the-database.test: up to line 7: after a Fault step
+scripts/faults/pages/delete-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/entry-naming-an-empty-slot-named-by-the-page-it-names.test: up to line 5: after a Edit step
+scripts/faults/pages/insert-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/key-read-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/large-value-read-meeting-a-store-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/large-value-write-meeting-a-store-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/read-meeting-an-unreserved-deleter-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/pages/read-meeting-an-unreserved-inserter-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/pages/read-walking-a-retag-into-an-unreserved-deleter-refuses-its-page.test: up to line 12: after a Edit step
+scripts/faults/pages/root-naming-no-map-is-a-fault.test: up to line 5: after a Edit step
+scripts/faults/pages/scan-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/scan-refuses-a-leaf-naming-its-page-twice.test: up to line 5: after a Edit step
+scripts/faults/pages/scoped-verify-meeting-an-orphan-in-another-relations-index-marks-it.test: up to line 18: after a Edit step
+scripts/faults/pages/unique-probe-meeting-a-page-of-another-row-format-refuses-it.test: up to line 6: after a Edit step
+scripts/faults/pages/unique-probe-meeting-an-unreserved-deleter-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/pages/update-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/update-meeting-an-unreserved-deleter-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/pages/vacuum-meeting-a-chunk-of-an-unreserved-writer-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/pages/vacuum-meeting-a-page-of-another-row-format-refuses-it.test: up to line 5: after a Edit step
+scripts/faults/pages/vacuum-meeting-an-unreserved-deleter-refuses-its-page.test: up to line 5: after a Edit step
+scripts/faults/quarantine/bad-catalog-page-marks-the-database.test: up to line 5: after a Fault step
+scripts/faults/quarantine/call-meeting-damage-ends-its-transaction-and-one-refused-by-its-mark-does-not.test: up to line 29: after a Fault step
+scripts/faults/quarantine/commit-after-a-mark-on-an-index-covering-its-write-is-refused-and-leaves-nothing.test: up to line 10: after a Mark step
+scripts/faults/quarantine/commit-of-a-write-after-the-database-is-marked-is-refused.test: up to line 16: after a Mark step
+scripts/faults/quarantine/commit-writing-nothing-a-mark-stops-runs.test: up to line 9: after a Mark step
+scripts/faults/quarantine/constraint-check-reads-what-its-query-reads.test: up to line 5: after a Fault step
+scripts/faults/quarantine/damage-no-read-met-before-a-crash-is-found-again.test: up to line 5: after a Fault step
+scripts/faults/quarantine/damaged-commit-log-page-marks-the-database-and-verify-runs.test: up to line 5: after a Fault step
+scripts/faults/quarantine/damaged-constructor-page-stops-only-the-calls-that-read-it.test: up to line 5: after a Fault step
+scripts/faults/quarantine/damaged-index-page-costs-only-plans-and-stops-writes-it-covers.test: up to line 5: after a Fault step
+scripts/faults/quarantine/damaged-large-value-page-marks-only-its-constructor.test: up to line 13: after a Fault step
+scripts/faults/quarantine/delete-reads-no-target-of-its-row.test: up to line 8: after a Mark step
+scripts/faults/quarantine/delete-reads-the-referrers.test: up to line 8: after a Fault step
+scripts/faults/quarantine/every-gate-path-refuses-a-call-over-a-marked-constructor.test: up to line 5: after a Mark step
+scripts/faults/quarantine/fallback-finds-a-large-row-and-an-open-transactions-own-row.test: up to line 9: after a Mark step
+scripts/faults/quarantine/fallback-gives-the-same-rows-after-updates-retags-and-deletes.test: up to line 10: after a Mark step
+scripts/faults/quarantine/file-with-a-damaged-catalog-page-opens-for-verify.test: up to line 5: after a Fault step
+scripts/faults/quarantine/findings-name-each-mark-made-or-lifted-in-session.test: up to line 10: after a Mark step
+scripts/faults/quarantine/history-heap-page-verify-finds-damaged-marks-its-constructor.test: up to line 14: after a Fault step
+scripts/faults/quarantine/history-key-index-page-verify-finds-damaged-marks-the-key-index.test: up to line 31: after a Fault step
+scripts/faults/quarantine/index-mark-fails-a-write-it-covers-with-no-page-damaged.test: up to line 5: after a Mark step
+scripts/faults/quarantine/insert-of-a-key-an-orphan-entry-names-marks-the-key-index.test: up to line 10: after a Edit step
+scripts/faults/quarantine/key-lookup-runs-from-the-heaps-while-its-key-index-is-quarantined.test: up to line 5: after a Fault step
+scripts/faults/quarantine/mark-fails-a-call-before-it-reads-anything.test: up to line 8: after a Mark step
+scripts/faults/quarantine/mark-fails-a-call-of-an-open-transaction-and-leaves-it-open.test: up to line 29: after a Mark step
+scripts/faults/quarantine/mark-of-a-discovering-call-survives-a-crash.test: up to line 5: after a Fault step
+scripts/faults/quarantine/marked-database-refuses-a-newer-log-and-a-registration-needing-it.test: up to line 5: after a Mark step
+scripts/faults/quarantine/orphan-entry-fails-the-call-that-finds-it-and-ends-its-transaction.test: up to line 12: after a Edit step
+scripts/faults/quarantine/page-no-relation-holds-damaged-opens-for-verify-only.test: up to line 27: after a Fault step
+scripts/faults/quarantine/plan-over-a-quarantined-index-is-replanned-with-the-same-rows.test: up to line 26: after a Fault step
+scripts/faults/quarantine/read-of-the-past-fails-on-a-damaged-history-heap-without-the-history-key-index.test: up to line 33: after a Fault step
+scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: up to line 42: after a Fault step
+scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: up to line 35: after a Fault step
+scripts/faults/quarantine/reference-check-reads-the-target.test: up to line 4: after a Fault step
+scripts/faults/quarantine/reference-mark-fails-a-write-naming-only-the-referrer.test: up to line 5: after a Mark step
+scripts/faults/quarantine/registered-call-fails-whichever-arm-its-arguments-reach.test: up to line 6: after a Fault step
+scripts/faults/quarantine/statement-that-failed-leaves-no-write-for-the-commit-to-refuse.test: up to line 10: after a Mark step
+scripts/faults/quarantine/vacuum-moving-a-version-onto-a-damaged-history-page-marks-its-constructor.test: up to line 18: after a Fault step
+scripts/faults/quarantine/vacuum-of-a-marked-constructor-is-refused.test: up to line 5: after a Mark step
+scripts/faults/quarantine/vacuum-of-a-relation-with-a-marked-index-is-refused.test: up to line 5: after a Mark step
+scripts/faults/quarantine/vacuum-whose-gather-meets-a-damaged-page-marks-its-constructor.test: up to line 26: after a Fault step
+scripts/faults/quarantine/verify-checksum-finding-marks-what-holds-the-page.test: up to line 5: after a Fault step
+scripts/faults/quarantine/verify-of-a-marked-database-still-runs.test: up to line 5: after a Mark step
+scripts/faults/quarantine/verify-of-an-unread-catalog-says-what-it-did-not-check.test: up to line 6: after a Fault step
+scripts/faults/quarantine/walk-stopped-by-damage-marks-its-heap.test: up to line 4: after a Fault step
+scripts/faults/quarantine/write-to-a-sum-reads-its-key-over-every-constructor.test: up to line 5: after a Fault step
+scripts/faults/roots/damaged-roots-heap-marks-the-database-at-open-and-nothing-once-running.test: up to line 13: after a Fault step
+scripts/faults/roots/roots-row-that-does-not-decode-fails-every-open-as-corrupt.test: in process only: no step has a wire form
+scripts/faults/torn-page-write-recovered-from-the-log.test: up to line 10: after a Fault step
+scripts/faults/unique-probe-meeting-a-damaged-commit-log-fails.test: up to line 21: after a Fault step
+scripts/faults/verify/constraint-meeting-an-orphan-entry-is-a-structure-finding.test: up to line 19: after a Edit step
+scripts/faults/verify/directory-page-that-lost-the-write-freeing-a-page-is-refused-on-its-first-read.test: up to line 19: after a Fault step
+scripts/faults/verify/findings-of-a-removed-relation-go-at-the-next-run-and-ids-stay-monotonic.test: up to line 17: after a Edit step
+scripts/faults/verify/flipped-page-is-a-checksum-finding.test: up to line 4: after a Fault step
+scripts/faults/verify/heap-page-that-lost-a-write-is-refused-on-its-first-read-and-marks-its-heap.test: up to line 7: after a Fault step
+scripts/faults/verify/leaked-page-is-a-structure-finding-only-where-no-writer-can-exist.test: up to line 5: after a Edit step
+scripts/faults/verify/lost-write-is-a-stale-page-finding.test: up to line 6: after a Fault step
+scripts/faults/verify/verify-r-keeps-a-damaged-page-a-constraint-of-r-read.test: up to line 21: after a Fault step
+scripts/faults/verify/verify-r-reports-only-the-pages-and-constraints-of-r.test: up to line 4: after a Fault step
+scripts/faults/write-meeting-a-damaged-commit-log-fails.test: up to line 21: after a Fault step
+scripts/oplog/a-field-a-relation-declares-two-defaults-for-is-refused.test: in process only: no step has a wire form
+scripts/oplog/a-fill-gives-a-key-of-a-selection-its-migration-adds-only-after-the-fill.test: in process only: no step has a wire form
+scripts/oplog/a-fill-is-typed-and-reads-only-its-row.test: in process only: no step has a wire form
+scripts/oplog/a-late-selection-needs-the-type-added-in-the-same-migration.test: in process only: no step has a wire form
+scripts/oplog/a-late-selection-that-never-resolves-is-refused-when-the-migration-ends.test: in process only: no step has a wire form
+scripts/oplog/a-match-without-the-new-arm-fails-the-recheck.test: in process only: no step has a wire form
+scripts/oplog/a-merge-carrying-a-checked-field-into-different-fields-is-refused.test: in process only: no step has a wire form
+scripts/oplog/a-merge-needs-one-discriminator.test: in process only: no step has a wire form
+scripts/oplog/a-merge-of-a-deprecated-and-a-declared-or-enabled-source-is-refused.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-check-matching-on-the-merged-constructors.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-check-over-a-merged-and-a-kept-constructor.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-check-whose-field-goes-to-different-fields.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-check-whose-field-the-routing-computes.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-check-whose-reads-cannot-be-judged.test: in process only: no step has a wire form
+scripts/oplog/a-merge-refuses-a-partial-set-and-a-deprecated-source.test: in process only: no step has a wire form
+scripts/oplog/a-name-outside-a-key-type-types-against-the-operators-before-it.test: in process only: no step has a wire form
+scripts/oplog/a-nest-is-refused-while-an-index-reaches-a-field-through-several-nested-constructors.test: in process only: no step has a wire form
+scripts/oplog/a-refusal-repeating-a-failure-an-earlier-operator-left-names-that-operator.test: in process only: no step has a wire form
+scripts/oplog/a-refused-migration-lists-every-failure.test: in process only: no step has a wire form
+scripts/oplog/a-relation-holds-each-index-once.test: in process only: no step has a wire form
+scripts/oplog/a-rename-is-refused-when-the-new-name-is-taken.test: in process only: no step has a wire form
+scripts/oplog/a-revert-applies-once-a-later-revert-undid-its-dependant.test: in process only: no step has a wire form
+scripts/oplog/a-revert-is-refused-naming-a-dependant-through-a-rename-of-the-type.test: in process only: no step has a wire form
+scripts/oplog/a-revert-is-refused-when-a-revert-of-a-revert-created-its-constructor-again.test: in process only: no step has a wire form
+scripts/oplog/a-revert-is-refused-while-a-later-grant-lists-a-field-it-added.test: in process only: no step has a wire form
+scripts/oplog/a-revert-is-refused-while-a-revert-of-a-revert-applies-its-dependant-again.test: in process only: no step has a wire form
+scripts/oplog/a-split-is-refused-when-an-index-over-several-constructors-names-a-field-a-product-does-not-keep.test: in process only: no step has a wire form
+scripts/oplog/a-split-routing-is-checked-exhaustive-and-typed.test: in process only: no step has a wire form
+scripts/oplog/a-split-whose-pattern-binds-inside-a-field-has-no-inverse.test: in process only: no step has a wire form
+scripts/oplog/a-split-whose-pattern-wildcards-an-uncarried-field-has-no-inverse.test: in process only: no step has a wire form
+scripts/oplog/add-constructor-refuses-what-it-cannot-add.test: in process only: no step has a wire form
+scripts/oplog/alter-field-is-refused-on-a-field-that-is-not-a-reference.test: in process only: no step has a wire form
+scripts/oplog/an-added-declaration-must-check.test: in process only: no step has a wire form
+scripts/oplog/an-arm-targets-exactly-one-match.test: in process only: no step has a wire form
+scripts/oplog/an-operand-naming-a-later-function-refused.test: in process only: no step has a wire form
+scripts/oplog/an-operator-making-two-uniques-one-is-refused-naming-the-held-one.test: in process only: no step has a wire form
+scripts/oplog/an-unnest-refuses-a-default-on-the-field-it-takes-apart.test: in process only: no step has a wire form
+scripts/oplog/arm-clause-diverges.test: in process only: no step has a wire form
+scripts/oplog/carried-field-order-diverges.test: in process only: no step has a wire form
+scripts/oplog/field-operators-refuse-what-is-not-there.test: in process only: no step has a wire form
+scripts/oplog/layout-only-difference-same-hash.test: in process only: no step has a wire form
+scripts/oplog/merging-into-a-renamed-field-a-set-clause-names-is-refused-naming-it.test: in process only: no step has a wire form
+scripts/oplog/modules-are-added-and-dropped-empty.test: in process only: no step has a wire form
+scripts/oplog/only-a-key-type-names-a-relation-a-later-operator-adds.test: in process only: no step has a wire form
+scripts/oplog/operator-naming-a-held-declaration-refused.test: in process only: no step has a wire form
+scripts/oplog/readded-field-under-a-set-index-refused.test: in process only: no step has a wire form
+scripts/oplog/reading-through-a-key-of-a-relation-a-later-operator-adds-is-refused-and-holding-one-is-not.test: in process only: no step has a wire form
+scripts/oplog/recheck-repeating-an-operator-refusal-reported.test: in process only: no step has a wire form
+scripts/oplog/rekey-key-held-not-carried.test: in process only: no step has a wire form
+scripts/oplog/rekey-own-field-held-not-carried.test: in process only: no step has a wire form
+scripts/oplog/rekey-to-no-field-then-add-it-refused.test: in process only: no step has a wire form
+scripts/oplog/rekey-to-no-field-then-drop-refused.test: in process only: no step has a wire form
+scripts/oplog/remove-is-refused-while-a-reference-or-a-set-needs-the-constructor.test: in process only: no step has a wire form
+scripts/oplog/remove-leaves-functions-that-name-it-to-the-recheck.test: in process only: no step has a wire form
+scripts/oplog/rename-captured-by-a-local-binder-refused.test: in process only: no step has a wire form
+scripts/oplog/revert-is-refused-for-a-dependant-or-an-unknown-migration.test: in process only: no step has a wire form
+scripts/oplog/revert-of-a-grant-on-a-later-dropped-relation-refused.test: in process only: no step has a wire form
+scripts/oplog/revert-of-a-lossy-split-is-refused.test: in process only: no step has a wire form
+scripts/oplog/revert-of-a-revoke-on-a-later-dropped-relation-refused.test: in process only: no step has a wire form
+scripts/oplog/revert-of-a-split-is-refused-while-a-later-check-names-a-product.test: in process only: no step has a wire form
+scripts/oplog/revert-of-a-split-with-a-product-no-arm-reaches-is-refused-naming-it.test: in process only: no step has a wire form
+scripts/oplog/revert-unlogged-migration.test: in process only: no step has a wire form
+scripts/oplog/scope-naming-a-set-in-a-list-or-before-it-refused.test: in process only: no step has a wire form
+scripts/oplog/unique-of-a-declared-name-refused.test: in process only: no step has a wire form
+scripts/oplog/unnest-of-a-prelude-sum-refused.test: in process only: no step has a wire form
+scripts/oplog/unresolved-migration-diverges.test: in process only: no step has a wire form
+scripts/past/bundle-pinning-a-host-function-dropped-since-refused.test: in process only: no step has a wire form
+scripts/past/history-survives-a-crash-and-reopen.test: up to line 12: after a Crash step
+scripts/past/quiescent-commit-survives-a-crash-before-any-history-read.test: up to line 22: after a Crash step
+scripts/past/registered-block-pin-hash-differs-refused.test: in process only: no step has a wire form
+scripts/past/registered-block-pinned-past-database-version-refused.test: in process only: no step has a wire form
+scripts/plans/check-refuses-a-fixpoint.test: in process only: no step has a wire form
+scripts/plans/check-refuses-a-read-no-index-reaches.test: in process only: no step has a wire form
+scripts/plans/check-runs-on-the-constructor-relation-and-part-it-reads.test: in process only: no step has a wire form
+scripts/plans/condition-on-a-branching-argument-is-checked-through-probes.test: in process only: no step has a wire form
+scripts/plans/constraint-over-both-constructors-has-a-check-per-constructor.test: in process only: no step has a wire form
+scripts/plans/lookup-of-a-quarantined-key-index-reads-the-heaps.test: up to line 9: after a Mark step
+scripts/registered/asserted-anonymous.test: in process only: no step has a wire form
+scripts/registered/asserted-end-user.test: in process only: no step has a wire form
+scripts/registered/bundle-function.test: in process only: no step has a wire form
+scripts/registered/called-by-ordinal.test: in process only: no step has a wire form
+scripts/registered/fails-to-check.test: in process only: no step has a wire form
+scripts/registered/function-belongs-to-its-registration.test: in process only: no step has a wire form
+scripts/registered/function-named-as-schema-function.test: in process only: no step has a wire form
+scripts/registered/imported-function-by-ordinal.test: in process only: no step has a wire form
+scripts/registered/imports-a-module-it-names.test: in process only: no step has a wire form
+scripts/registered/misses-a-constructor.test: in process only: no step has a wire form
+scripts/registered/owner-without-assertion.test: in process only: no step has a wire form
+scripts/registered/read-only-refuses-a-transaction.test: in process only: no step has a wire form
+scripts/registered/registered-transaction-in-transaction.test: in process only: no step has a wire form
+scripts/registered/rolled-back-transaction.test: in process only: no step has a wire form
+scripts/registered/service-assertion-denied.test: in process only: no step has a wire form
+scripts/registered/survives-an-unread-migration.test: in process only: no step has a wire form
+scripts/registered/transaction-asserted-principal.test: in process only: no step has a wire form
+scripts/registered/two-calls-of-one-name.test: in process only: no step has a wire form
+scripts/registered/two-registrations-of-one-name.test: in process only: no step has a wire form
+scripts/registered/wrong-argument-count.test: in process only: no step has a wire form
+scripts/registration/a-grant-with-grant-option-of-the-registering-role-covers-what-its-target-holds-now.test: in process only: no step has a wire form
+scripts/registration/binding/credentials-only-by-the-owner.test: in process only: no step has a wire form
+scripts/registration/binding/expired-releases-a-system-revoke.test: in process only: no step has a wire form
+scripts/registration/binding/file-scan-needs-read-files.test: in process only: no step has a wire form
+scripts/registration/binding/migration-grants-no-system-write.test: in process only: no step has a wire form
+scripts/registration/binding/nothing-gets-one-denial.test: in process only: no step has a wire form
+scripts/registration/binding/reopen-reports-a-lost-grant.test: in process only: no step has a wire form
+scripts/registration/binding/revoke-leaving-what-bundles-use.test: in process only: no step has a wire form
+scripts/registration/binding/revoke-looks-at-the-revoked-role.test: in process only: no step has a wire form
+scripts/registration/binding/second-grantor-keeps-a-bundle.test: in process only: no step has a wire form
+scripts/registration/binding/system-constructor-grant.test: in process only: no step has a wire form
+scripts/registration/binding/system-grant-cycle-refused.test: in process only: no step has a wire form
+scripts/registration/binding/system-option-gives-no-grant.test: in process only: no step has a wire form
+scripts/registration/binding/whole-bundle-option-closes-no-cycle.test: in process only: no step has a wire form
+scripts/registration/command-at-other-host-code.test: in process only: no step has a wire form
+scripts/registration/expired-releases-a-revoke.test: in process only: no step has a wire form
+scripts/registration/imported-function-needs-no-grant.test: in process only: no step has a wire form
+scripts/registration/monitor-stands-for-a-system-read.test: in process only: no step has a wire form
+scripts/registration/new-constructor-followed-needs-its-header-fields.test: in process only: no step has a wire form
+scripts/registration/new-constructor-followed-only-for-its-key-needs-no-other-field.test: in process only: no step has a wire form
+scripts/registration/option-removal-blocks.test: in process only: no step has a wire form
+scripts/registration/unpresented-bundle-holds-host-code.test: in process only: no step has a wire form
+scripts/roles/adhoc/a-relation-it-cannot-read-and-one-that-does-not-exist-answer-the-same.test: up to line 137: after a stop by key step
+scripts/roles/commands/holder-no-checker-reply-inside-a-command.test: up to line 55: after a stop by key step
+scripts/roles/drop-of-an-unknown-role-names-it.test: in process only: no step has a wire form
+scripts/roles/module-named-nothing-in.test: up to line 14: after a stop by key step

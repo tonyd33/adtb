@@ -1104,7 +1104,7 @@ fn wire_parity(
         let before = process.observed.len();
         process.observed.retain(|o| o.line < line);
         if process.observed.len() < before {
-            cut_at = unformed(&steps[i], steps).map(|k| format!("after a {k} step"));
+            cut_at = unformed(&steps[i], steps).map(|k| (line, format!("after a {k} step")));
         }
     }
     let last = steps.iter().rposition(|s| unformed(s, steps).is_none());

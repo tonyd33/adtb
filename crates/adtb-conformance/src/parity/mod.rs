@@ -209,8 +209,9 @@ pub struct Tally {
     pub differences: Vec<(usize, String)>,
     /// Why the case did not run both ways, when it did not.
     pub alone: Option<String>,
-    /// The kind of operation the comparison stopped at, as no run past it is comparable.
-    pub cut: Option<String>,
+    /// The line the comparison stopped at, as no run past it is comparable, and the kind of
+    /// operation there.
+    pub cut: Option<(usize, String)>,
 }
 
 impl Tally {
@@ -248,9 +249,9 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
                 if let Outcome::Done { items, .. } = &p.outcome
                     && items.iter().any(|i| i.unread.is_some())
                 {
-                    t.cut = Some(format!(
-                        "{}: a result with no wire encoding in process",
-                        p.op
+                    t.cut = Some((
+                        p.line,
+                        format!("{}: a result with no wire encoding in process", p.op),
                     ));
                     break;
                 }

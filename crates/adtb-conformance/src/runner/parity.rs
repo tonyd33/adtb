@@ -1,7 +1,7 @@
 //! The parity of each case, its run on the engine compared with a run through the client: the
-//! cases listed as known to differ, and the counts over a run.
+//! differences listed as known and the cases listed as compared short, and the counts over a run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -12,10 +12,16 @@ use crate::parity::{Message, Tally};
 
 use super::{Case, shown};
 
-/// Each case whose runs differ, by section: a defect, or a difference a ruling makes.
+/// Each difference of a case's runs, by section: a defect, or a difference a ruling makes.
 const DIFFERS: &str = include_str!("../../parity-differs.txt");
 
-static LIST: LazyLock<Result<Vec<Listed>, String>> = LazyLock::new(read_list);
+/// Each case whose parity does not compare every operation of both runs, with how far it does.
+const REACH: &str = include_str!("../../parity-reach.txt");
+
+/// How far the parity of a case that `parity-reach.txt` does not list compares.
+const EVERY: &str = "every operation";
+
+static LISTS: LazyLock<Result<Lists, String>> = LazyLock::new(read_lists);
 
 /// Returns `t` as JSON.
 pub(super) fn encode(t: &Tally) -> Json {
@@ -42,17 +48,21 @@ pub(super) fn decode(all: &Json) -> Option<Tally> {
                 .find(|x| Some(x.name()) == m.as_str())
         })
         .collect::<Option<_>>()?;
-    let differences = (all["differences"].as_array()?.iter())
-        .map(|d| {
-            let line = usize::try_from(d.get(0)?.as_u64()?).ok()?;
-            Some((line, d.get(1)?.as_str()?.to_owned()))
-        })
-        .collect::<Option<_>>()?;
-    let text = |v: &Json| match v {
-        Json::Null => Some(None),
-        a => a.as_str().map(|a| Some(a.to_owned())),
+    let lined = |d: &Json| {
+        let line = usize::try_from(d.get(0)?.as_u64()?).ok()?;
+        Some((line, d.get(1)?.as_str()?.to_owned()))
     };
-    let (alone, cut) = (text(&all["alone"])?, text(&all["cut"])?);
+    let differences = (all["differences"].as_array()?.iter())
+        .map(lined)
+        .collect::<Option<_>>()?;
+    let alone = match &all["alone"] {
+        Json::Null => None,
+        a => Some(a.as_str()?.to_owned()),
+    };
+    let cut = match &all["cut"] {
+        Json::Null => None,
+        c => Some(lined(c)?),
+    };
     Some(Tally {
         both: all["both"].as_bool()?,
         compared: usize::try_from(all["compared"].as_u64()?).ok()?,
@@ -64,27 +74,49 @@ pub(super) fn decode(all: &Json) -> Option<Tally> {
     })
 }
 
-/// A case `parity-differs.txt` lists: the first difference its parity finds, and the ruling
-/// that makes that difference expected, none for a defect.
+/// One difference `parity-differs.txt` lists: its case, the line and message the parity states
+/// it with, and the ruling that makes it expected, none for a defect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
-    pub(super) case: &'static str,
-    pub(super) first: &'static str,
-    pub(super) ruling: Option<&'static str>,
+    case: &'static str,
+    line: usize,
+    message: &'static str,
+    ruling: Option<&'static str>,
 }
 
-/// Returns each case `parity-differs.txt` lists, or the first line it cannot read.
+/// What the two lists hold.
+struct Lists {
+    differs: Vec<Listed>,
+    /// How far the parity of each case it names compares.
+    reach: BTreeMap<&'static str, &'static str>,
+}
+
+fn read_lists() -> Result<Lists, String> {
+    Ok(Lists {
+        differs: read_differs()?,
+        reach: read_reach()?,
+    })
+}
+
+/// Returns each line of `text`, the file `name`, that is neither blank nor a comment starting
+/// `#`, with what to say of it when it does not read.
+fn entries(
+    name: &'static str,
+    text: &'static str,
+) -> impl Iterator<Item = (&'static str, impl Fn(&str) -> String)> {
+    (text.lines().enumerate())
+        .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(move |(n, line)| (line, move |why: &str| format!("{name}:{}: {why}", n + 1)))
+}
+
+/// Returns each difference `parity-differs.txt` lists, or the first line it cannot read.
 ///
 /// A line is blank, a comment starting `#`, a section head `[defects]` or `[ruling: REASON]`, or
-/// `CASE: first differs at line N: MESSAGE` in a section.
-fn read_list() -> Result<Vec<Listed>, String> {
+/// `CASE: differs at line N: MESSAGE` in a section.
+fn read_differs() -> Result<Vec<Listed>, String> {
     let mut section: Option<Option<&'static str>> = None;
     let mut out: Vec<Listed> = Vec::new();
-    for (n, line) in DIFFERS.lines().enumerate() {
-        let unread = |why: &str| format!("parity-differs.txt:{}: {why}", n + 1);
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
+    for (line, unread) in entries("parity-differs.txt", DIFFERS) {
         if line == "[defects]" {
             section = Some(None);
             continue;
@@ -97,78 +129,120 @@ fn read_list() -> Result<Vec<Listed>, String> {
             continue;
         }
         let Some(ruling) = section else {
-            return Err(unread("a case outside a section"));
+            return Err(unread("a difference outside a section"));
         };
-        let Some((case, first)) = line.split_once(": ") else {
-            return Err(unread("no `CASE: DIFFERENCE`"));
+        let Some((case, rest)) = line.split_once(": differs at line ") else {
+            return Err(unread("no `CASE: differs at line N: MESSAGE`"));
         };
-        if !first.starts_with("first differs at line ") {
-            return Err(unread(
-                "a difference not stated as `first differs at line N: ...`",
-            ));
-        }
-        if out.iter().any(|l| l.case == case) {
-            return Err(unread("a case listed twice"));
-        }
+        let Some((at, message)) = rest.split_once(": ") else {
+            return Err(unread("no message after the line"));
+        };
+        let Ok(at) = at.parse() else {
+            return Err(unread("a line that is no number"));
+        };
         out.push(Listed {
             case,
-            first,
+            line: at,
+            message,
             ruling,
         });
     }
     Ok(out)
 }
 
-/// Returns each case `parity-differs.txt` lists, or the first line it cannot read.
-pub(super) fn list() -> Result<&'static [Listed], &'static str> {
-    LIST.as_deref().map_err(String::as_str)
+/// Returns how far the parity of each case `parity-reach.txt` lists compares, or the first line
+/// it cannot read.
+///
+/// A line is blank, a comment starting `#`, or `CASE: in process only: WHY` or
+/// `CASE: up to line N: KIND`.
+fn read_reach() -> Result<BTreeMap<&'static str, &'static str>, String> {
+    let mut out = BTreeMap::new();
+    for (line, unread) in entries("parity-reach.txt", REACH) {
+        let Some((case, reach)) = line.split_once(": ") else {
+            return Err(unread("no `CASE: REACH`"));
+        };
+        if !(reach.starts_with("in process only: ") || reach.starts_with("up to line ")) {
+            return Err(unread(
+                "a reach not stated as `in process only: WHY` or `up to line N: KIND`",
+            ));
+        }
+        if out.insert(case, reach).is_some() {
+            return Err(unread("a case listed twice"));
+        }
+    }
+    Ok(out)
 }
 
-/// Returns the name of each case `parity-differs.txt` lists, as the runner names a case, or the
-/// first line it cannot read.
-pub fn listed_cases() -> Result<Vec<&'static str>, &'static str> {
-    Ok(list()?.iter().map(|l| l.case).collect())
+fn lists() -> Result<&'static Lists, &'static str> {
+    LISTS.as_ref().map_err(String::as_str)
 }
 
-/// Returns what `parity-differs.txt` lists for case `at`, `None` when it does not list it or
-/// does not read.
-fn listed(at: &str) -> Option<Listed> {
-    list().ok()?.iter().find(|l| l.case == at).copied()
+/// Returns the name of each case `parity-differs.txt` or `parity-reach.txt` lists, as the runner
+/// names a case, or the first line they cannot read.
+pub fn listed_cases() -> Result<BTreeSet<&'static str>, &'static str> {
+    let l = lists()?;
+    let differ = l.differs.iter().map(|d| d.case);
+    Ok(differ.chain(l.reach.keys().copied()).collect())
 }
 
-/// Returns the first difference of `t` as `parity-differs.txt` states it.
-fn first(t: &Tally) -> Option<String> {
-    (t.differences.first()).map(|(line, m)| format!("first differs at line {line}: {m}"))
+/// Returns how far the parity `t` compares, as `parity-reach.txt` states it, `None` for every
+/// operation.
+fn reach(t: &Tally) -> Option<String> {
+    match (&t.alone, &t.cut) {
+        (Some(why), _) => Some(format!("in process only: {why}")),
+        (None, Some((line, kind))) => Some(format!("up to line {line}: {kind}")),
+        (None, None) => None,
+    }
 }
 
 /// Returns the differences of `t`, the parity of `case`, as the runner reports them, with the
-/// listing the case passes by.
+/// differences listed for it when they are those `t` found.
 ///
-/// A case `parity-differs.txt` lists passes only while its first difference is the one listed.
-pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Option<Listed>) {
+/// A case `parity-differs.txt` lists passes only while its differences are exactly those
+/// listed, and every case only while its parity compares as far as `parity-reach.txt` states.
+pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
     let at = shown(&case.root, &case.path);
-    if let Some(l) = listed(&at) {
-        return match first(t) {
-            Some(got) if got == l.first => (Vec::new(), Some(l)),
-            Some(got) => {
-                let head = format!("{at}:0: parity: the first difference is not the one listed");
-                let mut f = Found::at(None, head);
-                f.values = Some((l.first.to_owned(), got));
-                (vec![f], None)
-            }
-            None => {
-                let m = format!("{at}:0: parity: agrees, but is listed as differing");
-                (vec![Found::at(None, m)], None)
-            }
-        };
+    let lists = lists().ok();
+    let listed: Vec<Listed> = (lists.iter().flat_map(|l| &l.differs))
+        .filter(|l| l.case == at)
+        .copied()
+        .collect();
+    let mut out = Vec::new();
+    let mut passes = Vec::new();
+    if listed.is_empty() {
+        out.extend(t.differences.iter().map(|(line, m)| {
+            Found::at(
+                (*line > 0).then_some(*line),
+                format!("{at}:{line}: parity: {m}"),
+            )
+        }));
+    } else {
+        let shown = |line: usize, m: &str| format!("differs at line {line}: {m}");
+        let mut want: Vec<String> = listed.iter().map(|l| shown(l.line, l.message)).collect();
+        let mut got: Vec<String> = (t.differences.iter()).map(|(l, m)| shown(*l, m)).collect();
+        want.sort();
+        got.sort();
+        if want == got {
+            passes = listed;
+        } else {
+            let head = format!("{at}:0: parity: the differences are not those listed");
+            let mut f = Found::at(None, head);
+            f.rows = Some((want, got));
+            out.push(f);
+        }
     }
-    let each = (t.differences.iter()).map(|(line, m)| {
-        Found::at(
-            (*line > 0).then_some(*line),
-            format!("{at}:{line}: parity: {m}"),
-        )
-    });
-    (each.collect(), None)
+    let want = lists.and_then(|l| l.reach.get(at.as_str()).copied());
+    let got = reach(t);
+    if want != got.as_deref() {
+        let head = format!("{at}:0: parity: the comparison does not reach as listed");
+        let mut f = Found::at(None, head);
+        f.values = Some((
+            want.unwrap_or(EVERY).to_owned(),
+            got.unwrap_or_else(|| EVERY.to_owned()),
+        ));
+        out.push(f);
+    }
+    (out, passes)
 }
 
 /// What a parity run counted over its cases.
@@ -184,26 +258,27 @@ pub struct Counts {
     pub alone: BTreeMap<String, usize>,
     /// The cases whose comparison stopped at an operation no run past is comparable, by its kind.
     pub cut: BTreeMap<String, usize>,
-    /// The cases that differ as listed as defects.
+    /// The cases that differ as listed with a difference listed as a defect.
     pub defects: usize,
-    /// The cases that differ as listed by a ruling, by its reason.
+    /// The cases that differ as listed with a difference listed by a ruling, by its reason.
     pub ruled: BTreeMap<&'static str, usize>,
 }
 
 impl Counts {
-    /// Add case `t`, which passes as `listing` when one.
-    pub(super) fn add(&mut self, t: &Tally, listing: Option<Listed>) {
+    /// Add case `t`, which passes by the differences `listed`.
+    pub(super) fn add(&mut self, t: &Tally, listed: &[Listed]) {
         self.cases += 1;
         self.both += usize::from(t.both);
         self.all.add(t);
         if let Some(why) = &t.alone {
             *self.alone.entry(why.clone()).or_default() += 1;
         }
-        if let Some(kind) = &t.cut {
+        if let Some((_, kind)) = &t.cut {
             *self.cut.entry(kind.clone()).or_default() += 1;
         }
-        if let Some(l) = listing {
-            match l.ruling {
+        let sections: BTreeSet<Option<&'static str>> = listed.iter().map(|l| l.ruling).collect();
+        for s in sections {
+            match s {
                 Some(r) => *self.ruled.entry(r).or_default() += 1,
                 None => self.defects += 1,
             }
@@ -262,7 +337,7 @@ pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
         ruled,
     );
     let mut problems = Vec::new();
-    if let Err(e) = list() {
+    if let Err(e) = lists() {
         problems.push(format!("parity: {e}"));
     }
     let formed = c.cases - c.alone.values().sum::<usize>();
@@ -277,4 +352,80 @@ pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
         }
     }
     (out, problems)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::runner::Format;
+
+    const CASE: &str = "scripts/execution/ssi/a-doomed-transaction-fails-its-next-statement.test";
+
+    fn case() -> Case {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../adtb-sim/scripts");
+        let path = root.join(CASE.trim_start_matches("scripts/"));
+        Case {
+            format: Format::Scripts,
+            root,
+            path,
+            name: String::new(),
+        }
+    }
+
+    fn heads(found: &[Found]) -> Vec<&str> {
+        found.iter().map(|f| f.head.as_str()).collect()
+    }
+
+    /// A listed case passes with exactly its listed differences and reach, and fails on any
+    /// difference added, dropped or changed and on a comparison cut short or run in process only.
+    #[test]
+    fn a_listed_case_fails_on_any_change_of_its_differences_or_its_reach() {
+        let listed: Vec<(usize, String)> = (lists().expect("the lists read").differs.iter())
+            .filter(|l| l.case == CASE)
+            .map(|l| (l.line, l.message.to_owned()))
+            .collect();
+        assert!(
+            listed.len() > 1,
+            "{CASE} is listed with several differences"
+        );
+        let tally = |differences: Vec<(usize, String)>| Tally {
+            both: true,
+            differences,
+            ..Tally::default()
+        };
+        let (got, passes) = found(&case(), &tally(listed.clone()));
+        assert_eq!(
+            (Vec::<&str>::new(), listed.len()),
+            (heads(&got), passes.len())
+        );
+        let differs = format!("{CASE}:0: parity: the differences are not those listed");
+        let mut added = listed.clone();
+        added.push((50, "Commit: completes later".into()));
+        let mut changed = listed.clone();
+        changed[0].1.push('!');
+        for d in [added, listed[1..].to_vec(), changed] {
+            let (got, passes) = found(&case(), &tally(d.clone()));
+            assert_eq!(
+                (vec![differs.as_str()], 0),
+                (heads(&got), passes.len()),
+                "{d:?}"
+            );
+        }
+        let reach = format!("{CASE}:0: parity: the comparison does not reach as listed");
+        let cut = Tally {
+            cut: Some((40, "after a Fault step".into())),
+            ..tally(listed)
+        };
+        let alone = Tally {
+            both: false,
+            alone: Some("no step has a wire form".into()),
+            ..Tally::default()
+        };
+        for t in [cut, alone] {
+            let (got, _) = found(&case(), &t);
+            assert!(heads(&got).contains(&reach.as_str()), "{t:?}");
+        }
+    }
 }
