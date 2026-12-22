@@ -17,9 +17,9 @@ mod result;
 mod session;
 mod store;
 mod tables;
-pub(super) use tables::DecoyRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};
+pub(super) use tables::{DecoyRow, owner_principal};
 mod task;
 #[cfg(test)]
 mod tests;

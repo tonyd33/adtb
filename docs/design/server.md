@@ -760,9 +760,11 @@ bundle writes its `Retire` row in the transaction that retires it, and each
 registration through `RoleAuthority::register` or `register bundle` its
 `Register` row, naming the registering role and the version the bundle pins,
 in the transaction that registers it. A bundle an open registers writes none.
-`Grant` rows name the role that issued the change. Calls through the
-synchronous facade write no `Call` row, and `SchemaOp` and `Commit` rows are
-not written.
+Each migration an open or `apply migrations` appends to the log writes one
+`SchemaOp` row per operator, naming the schema owner and the version it
+produces, in the migration's transaction; a restore replaying the log writes
+none. `Grant` rows name the role that issued the change. Calls through the
+synchronous facade write no `Call` row, and `Commit` rows are not written.
 
 `RoleAuthority::login` writes the `Login` row of one authentication attempt
 in a system transaction of its own: the role the Hello names, its mechanism

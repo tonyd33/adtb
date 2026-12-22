@@ -39,13 +39,13 @@ as web grant error Denied { detail: "role `web` lacks `schema`" }
 query rowsort
   from a in catalog::audit.Grant select { seq: a.seq, role: a.role, principal: a.principal, statement: a.statement }
 ----
-{ seq: audit.key(1), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
-{ seq: audit.key(2), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role ann" }
-{ seq: audit.key(3), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant adhoc to web" }
-{ seq: audit.key(5), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
-{ seq: audit.key(7), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web with grant option" }
-{ seq: audit.key(8), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
-{ seq: audit.key(9), role: "web", principal: "Service { name: \"web\" }", statement: "grant assert to ann" }
+{ seq: audit.key(65), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+{ seq: audit.key(66), role: "owner", principal: "Service { name: \"owner\" }", statement: "create role ann" }
+{ seq: audit.key(67), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant adhoc to web" }
+{ seq: audit.key(69), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
+{ seq: audit.key(71), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web with grant option" }
+{ seq: audit.key(72), role: "owner", principal: "Service { name: \"owner\" }", statement: "grant assert to web" }
+{ seq: audit.key(73), role: "web", principal: "Service { name: \"web\" }", statement: "grant assert to ann" }
 
 query
   from m in catalog::migrations select { version: m.version, hash: m.hash }

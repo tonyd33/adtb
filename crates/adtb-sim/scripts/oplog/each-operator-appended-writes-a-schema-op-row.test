@@ -1,0 +1,32 @@
+# Each operator a migration appends to the log writes one `SchemaOp` row in the migration's
+# transaction, with the version the migration produces, the schema owner as the role and its
+# service as the principal. A refused migration writes none, and an open that appends nothing
+# writes none. The first migration adds module `shop` before its two declarations.
+seed 11
+schema
+  module shop
+  type Customer = { id: Key customers, name: Text }
+  relation customers : Customer key id generate sequence
+
+migrate
+  module shop
+  add field Customer.vip: Bool fill false
+  add type Note = { id: Key notes, body: Text }
+  add relation notes : Note key id generate sequence
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field Customer.vip: Bool fill false", detail: "`Customer` already has a field `vip`" } } }
+  module shop
+  add field Customer.vip: Bool fill false
+
+reopen
+
+query rowsort
+  from a in catalog::audit.SchemaOp select { role: a.role, who: a.principal, version: a.version }
+----
+{ role: "owner", who: "Service { name: \"owner\" }", version: 1 }
+{ role: "owner", who: "Service { name: \"owner\" }", version: 2 }
+
+query
+  { one: count(a for a in (from a in catalog::audit.SchemaOp where a.version == 1 select a)), two: count(a for a in (from a in catalog::audit.SchemaOp where a.version == 2 select a)) }
+----
+{ one: 3, two: 3 }

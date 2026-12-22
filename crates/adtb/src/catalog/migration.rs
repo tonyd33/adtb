@@ -24,6 +24,7 @@ use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::admit::{self, Indexing};
+use super::audit::Author;
 use super::grants::{Dormant, Grantees};
 use super::history::{Rebuilding, key_indexes};
 use super::hosts::classify;
@@ -68,13 +69,28 @@ impl Catalog {
     /// Postcondition: [`Catalog::open`] after a crash finds either the whole migration or
     /// nothing of it, and no page of the structures the migration replaced or created but did not
     /// commit.
+    ///
+    /// Write, in the migration's transaction, one `SchemaOp` row of `catalog::audit` per
+    /// operator, naming `author`.
+    pub(crate) fn migrate_by<R: Runtime>(
+        &mut self,
+        (pager, txns): (&Pager<R>, &Transactions<R>),
+        text: &str,
+        author: Author<'_>,
+    ) -> Result<(), Error> {
+        self.migrate_with(pager, txns, text, Grantees::Refuse, (true, Some(author)))
+            .map(|_| ())
+    }
+
+    /// Apply `text` as [`Catalog::migrate_by`] does, writing no row of `catalog::audit`.
+    #[cfg(test)]
     pub(crate) fn migrate<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<(), Error> {
-        self.migrate_with(pager, txns, text, Grantees::Refuse, true)
+        self.migrate_with(pager, txns, text, Grantees::Refuse, (true, None))
             .map(|_| ())
     }
 
@@ -89,7 +105,7 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<Vec<Dormant>, Error> {
-        self.migrate_with(pager, txns, text, Grantees::Dormant, false)
+        self.migrate_with(pager, txns, text, Grantees::Dormant, (false, None))
     }
 
     /// Replay `text` as [`Catalog::replay`] does, a grant of `held`, by grantee, privilege and
@@ -112,11 +128,11 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
         grantees: Grantees,
-        new: bool,
+        (new, author): (bool, Option<Author<'_>>),
     ) -> Result<Vec<Dormant>, Error> {
         let change = Change::begin(pager, txns, Scope::Every)?.mark(self.root)?;
         let before = (self.source.grants.clone(), self.sequences);
-        let applied = self.apply(&change, text, grantees, new);
+        let applied = self.apply(&change, text, grantees, (new, author));
         let (c, dormant) = match applied {
             Ok(applied) => applied,
             Err(e) => {
@@ -156,7 +172,7 @@ impl Catalog {
         change: &Change<'_, R>,
         text: &str,
         grantees: Grantees,
-        new: bool,
+        (new, author): (bool, Option<Author<'_>>),
     ) -> Result<(Catalog, Vec<Dormant>), Error> {
         let m = change.writes();
         let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
@@ -202,8 +218,12 @@ impl Catalog {
             changed,
             normal,
         };
-        let (c, written) =
+        let (mut c, written) =
             self.mapped(m, (&file, text, &stepped), prepared, &rewritten, readers)?;
+        if let Some(author) = author {
+            let at = micros(m.pager.wall());
+            c.record_schema_ops(m, (author, at), file.operators.len())?;
+        }
         change.reserve(self, c.next_heap)?;
         dormant.extend(written);
         Ok((c, dormant))

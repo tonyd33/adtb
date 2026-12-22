@@ -19,6 +19,8 @@ command
 ----
 { job: jobs.key(2) }
 
+advance 1s
+
 query rowsort
   from f in sys::verify_findings.Structure select f
 ----

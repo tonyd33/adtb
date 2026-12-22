@@ -11,7 +11,12 @@ query rowsort
 query rowsort
   catalog::audit
 ----
-Grant { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+Grant { seq: audit.key(65), at: t2, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+SchemaOp { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(2), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(3), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(4), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(5), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
 
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "a grant names role `ghost`, which does not exist" } } }
   module shop
@@ -27,7 +32,12 @@ query rowsort
 query rowsort
   catalog::audit
 ----
-Grant { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+Grant { seq: audit.key(65), at: t2, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
+SchemaOp { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(2), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(3), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(4), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(5), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
 
 query
   count(m for m in catalog::migrations)

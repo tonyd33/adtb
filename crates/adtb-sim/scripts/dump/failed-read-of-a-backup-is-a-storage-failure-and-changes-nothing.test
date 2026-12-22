@@ -68,7 +68,7 @@ reopen
 
 fail read copy.adt-log*
 
-fatal Storage { detail: "`log block at 270336`: the device refused the operation" }
+fatal Storage { detail: "`log block at 271872`: the device refused the operation" }
   restore from "bk" to "copy.adt"
 
 heal

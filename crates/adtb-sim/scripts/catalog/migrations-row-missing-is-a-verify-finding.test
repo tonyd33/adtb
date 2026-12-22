@@ -5,4 +5,4 @@ restamp migration 1 none
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.014464Z, where: "catalog::migrations version 1: no row, the log hashes c327acd7b723ab417360fba7e80f9009110470710588e73dbd59da844d0c0712" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015166Z, where: "catalog::migrations version 1: no row, the log hashes c327acd7b723ab417360fba7e80f9009110470710588e73dbd59da844d0c0712" }

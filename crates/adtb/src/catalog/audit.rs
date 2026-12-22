@@ -1,8 +1,15 @@
-//! The codec of `catalog::audit`.
+//! The codec of `catalog::audit`, and the `SchemaOp` rows a migration writes to it.
 
 use adtb_lang::ids::engine_ctor as k;
 
-use super::{Ctor, Decode, Field, Fields, Relation, ctor_fields, field, relation};
+use crate::key::Value;
+use crate::runtime::Runtime;
+use crate::sequence::{CounterError, Sequences};
+
+use super::{
+    Catalog, Codec, Ctor, Decode, Error, Field, Fields, Migrating, Relation, ctor_fields, field,
+    relation,
+};
 
 /// A row of `catalog::audit`, its codec encoding the rows the engine writes.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -172,6 +179,81 @@ impl Decode for AuditRow {
             })
         }),
     ];
+}
+
+const SCHEMA_OP_VERSION: Field = field(SCHEMA_OP, "version");
+
+/// The role that appended a migration to the log and the canonical text of its principal, as the
+/// migration's `SchemaOp` rows state them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Author<'a> {
+    pub(crate) role: &'a str,
+    pub(crate) principal: &'a str,
+}
+
+impl Codec<AuditRow> {
+    /// Returns the position of `SchemaOp` and the stored row numbered `seq`, written at `at`, of
+    /// an operator `author` appended producing `version`.
+    pub(crate) fn schema_op(
+        &self,
+        seq: i64,
+        at: i64,
+        author: Author<'_>,
+        version: i64,
+    ) -> (u32, Vec<Value>) {
+        let head = SCHEMA_OP_HEAD;
+        self.encode(
+            k::AUDIT_SCHEMA_OP,
+            [
+                (head.seq, Value::I64(seq)),
+                (head.at, Value::Instant(at)),
+                (head.role, Value::Text(author.role.to_owned())),
+                (head.principal, Value::Text(author.principal.to_owned())),
+                (SCHEMA_OP_VERSION, Value::I64(version)),
+            ],
+        )
+    }
+}
+
+impl Catalog {
+    /// Write, as `m.x`, one `SchemaOp` row of `catalog::audit` at `at` for each of the `count`
+    /// operators `author` appended producing this catalog's version, each numbered by a draw from
+    /// the page of id counters, allocating it when the catalog has none.
+    pub(super) fn record_schema_ops<R: Runtime>(
+        &mut self,
+        m: &Migrating<'_, R>,
+        (author, at): (Author<'_>, i64),
+        count: usize,
+    ) -> Result<(), Error> {
+        let codec = Codec::<AuditRow>::new(self.schema());
+        let version = i64::try_from(self.source.version())
+            .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?;
+        let page = match self.sequences() {
+            Some(page) => page,
+            None => {
+                let page = self.counter_page(m.pager)?;
+                self.sequences = page;
+                page
+            }
+        };
+        let mut counters = Sequences::open(m.pager, page)?;
+        for _ in 0..count {
+            let seq = counters
+                .draw(m.pager, codec.relation().0, 1)
+                .map_err(|e| match e {
+                    CounterError::Exhausted => Error::Refused(vec![
+                        "the sequence numbers of catalog::audit are spent".to_owned(),
+                    ]),
+                    e
+                    @ (CounterError::Page(_) | CounterError::Index(_) | CounterError::Full(_)) => {
+                        e.into()
+                    }
+                })?;
+            let (c, row) = codec.schema_op(seq, at, author, version);
+            self.insert(m, codec.relation(), c, &row)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

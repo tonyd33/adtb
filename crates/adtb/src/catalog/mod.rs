@@ -75,7 +75,7 @@ use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine
 
 pub(crate) use crate::exec::OrderKeys;
 pub(crate) use audit::{
-    AuditRow, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, DENIED_HEAD, DENIED_ORIGIN,
+    AuditRow, Author, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, DENIED_HEAD, DENIED_ORIGIN,
     GRANT_HEAD, GRANT_STATEMENT, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
     REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD,
 };

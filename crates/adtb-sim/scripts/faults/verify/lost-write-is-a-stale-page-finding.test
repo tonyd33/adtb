@@ -13,4 +13,4 @@ reopen
 command rowsort
   verify
 ----
-StalePage { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::users User is stale: it holds LSN 297247, not the 301112 the log expects" }
+StalePage { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::users User is stale: it holds LSN 298783, not the 302648 the log expects" }

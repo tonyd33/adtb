@@ -76,7 +76,12 @@ pub(super) fn migrate<'p, R: Runtime>(
         let applied = if let Some(held) = replay {
             catalog.replay_holding((pager, txns), text, held).map(drop)
         } else {
-            catalog.migrate(pager, txns, text)
+            let principal = super::server::owner_principal(catalog.schema()).map_err(refused)?;
+            let author = catalog::Author {
+                role: super::OWNER_ROLE,
+                principal: &principal,
+            };
+            catalog.migrate_by((pager, txns), text, author)
         };
         applied.map_err(|e| match e {
             catalog::Error::Refused(why) => refused(Error::schema_refused(

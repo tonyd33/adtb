@@ -21,7 +21,7 @@ use crate::write::{self, Txn};
 use adtb_wire::scram::Verifier;
 
 use super::super::cause::Broken;
-use super::super::{Entered, Error, TxnId};
+use super::super::{Entered, Error, OWNER_ROLE, TxnId};
 use super::store::Changes;
 use super::{Capability, denied};
 
@@ -773,6 +773,12 @@ pub(super) fn service(schema: &Schema, name: &str) -> Val {
         schema.engine_ctors().service().index(),
         vec![Val::text(name)],
     )
+}
+
+/// Returns the canonical text of the schema owner's principal, the `Service` of its role.
+pub(in crate::api) fn owner_principal(schema: &Schema) -> Result<String, Error> {
+    let t = Tables::new(schema, TxnId::NONE, None);
+    t.printed(&service(schema, OWNER_ROLE), schema.principal)
 }
 
 /// A row of `catalog::credentials`: role `role`'s SCRAM verifier.

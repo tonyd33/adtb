@@ -16,8 +16,8 @@ scribble history large app::notes Note
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.017033Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
-Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.017033Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.017432Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.017432Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
 
 mark database
 
@@ -25,6 +25,6 @@ reopen
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(4), run: RunId(3), at: 2026-01-01T00:00:00.822067Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
-Structure { id: verify_findings.key(5), run: RunId(3), at: 2026-01-01T00:00:00.822067Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
-Structure { id: verify_findings.key(6), run: RunId(3), at: 2026-01-01T00:00:00.822067Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Structure { id: verify_findings.key(4), run: RunId(3), at: 2026-01-01T00:00:00.814217Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
+Structure { id: verify_findings.key(5), run: RunId(3), at: 2026-01-01T00:00:00.814217Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: 2026-01-01T00:00:00.814217Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
