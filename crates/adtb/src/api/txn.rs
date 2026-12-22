@@ -118,8 +118,7 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     /// The deadline and statement limit of every call of the transaction.
     deadline: Option<SystemTime>,
     limit: Option<Duration>,
-    /// The version the transaction's first statement runs at, once one has been admitted.
-    runs_at: Option<RunsAt>,
+    versions: Versions,
 }
 
 /// The schema version a statement of an interactive transaction runs at.
@@ -129,6 +128,25 @@ pub(super) enum RunsAt {
     Snapshot,
     /// A registered call, at the schema version its registration pins.
     Pinned(u64),
+}
+
+/// The version an interactive transaction's statements run at, fixed by the first admitted.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Versions(Option<RunsAt>);
+
+impl Versions {
+    /// Admit a statement running at `at`, fixing the transaction's version unless an earlier
+    /// statement fixed it.
+    ///
+    /// Errors:
+    /// - `MixedVersions` when an earlier statement runs at another version.
+    pub(super) fn admit(&mut self, at: RunsAt) -> Result<(), Error> {
+        if self.0.is_some_and(|fixed| fixed != at) {
+            return Err(Error::rejected(RejectReason::MixedVersions));
+        }
+        self.0 = Some(at);
+        Ok(())
+    }
 }
 
 /// A call's failure, and whether it ends the transaction.
@@ -211,7 +229,7 @@ impl<R: Runtime> Database<R> {
             local: Local::default(),
             deadline: opts.deadline,
             limit: opts.limit,
-            runs_at: None,
+            versions: Versions::default(),
         })
     }
 
@@ -346,8 +364,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     /// before beginning execution.
     ///
     /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
-    /// from that of the first statement admitted. A statement refused before its grant is admitted
-    /// fixes no version.
+    /// from that of the first statement admitted, once its grant is admitted. A statement refused
+    /// before then fixes no version.
     pub(super) fn run(
         &mut self,
         e: &Entered<'_, R>,
@@ -357,9 +375,6 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         on_ready: impl FnOnce(),
     ) -> Result<Evaluated<Vec<DynRows>>, Error> {
         let lent = self.take(e)?;
-        if self.runs_at.is_some_and(|fixed| fixed != at) {
-            return Err(Error::rejected(RejectReason::MixedVersions));
-        }
         match self.run_taken(e, lent.txn(), (admitted, at), opts, on_ready) {
             Ok(rows) => Ok(rows),
             Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
@@ -406,7 +421,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 ends: expired(&error),
                 error,
             })?;
-        self.runs_at = Some(at);
+        self.versions.admit(at).map_err(Failed::kept)?;
         on_ready();
         let ran = e.statements(self.id, tx, admitted, &mut self.local, bounds);
         self.slot.rest(e.rt.now());

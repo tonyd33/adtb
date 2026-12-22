@@ -21,7 +21,7 @@ use super::super::command::outside_transaction;
 use super::super::expiry::{Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
-use super::super::txn::{RunsAt, TxnOptions, expired};
+use super::super::txn::{RunsAt, TxnOptions, Versions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
 use super::call::Work;
@@ -105,8 +105,7 @@ struct Claims {
 /// What a transaction's calls share besides the transaction.
 #[derive(Default)]
 struct Held {
-    /// The version its first call ran at.
-    runs_at: Option<RunsAt>,
+    versions: Versions,
     local: Local,
     /// The schema the last text call that ended without failing was checked against, holding
     /// the temp relations declared so far.
@@ -195,17 +194,9 @@ impl<R: Runtime> Open<R> {
         }
     }
 
-    /// Fix the version the transaction's calls run at to `at`, unless an earlier call fixed it.
-    ///
-    /// Errors:
-    /// - `MixedVersions` when an earlier call ran at another version.
+    /// Admit a call running at `at` as [`Versions::admit`] does.
     pub(super) fn runs_at(&self, at: RunsAt) -> Result<(), Error> {
-        let mut h = self.held.lock(&self.rt);
-        if h.runs_at.is_some_and(|fixed| fixed != at) {
-            return Err(Error::rejected(RejectReason::MixedVersions));
-        }
-        h.runs_at = Some(at);
-        Ok(())
+        self.held.lock(&self.rt).versions.admit(at)
     }
 
     /// Returns the schema holding the temp relations the transaction's calls declared, `None`
