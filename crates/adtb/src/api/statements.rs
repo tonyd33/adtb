@@ -94,14 +94,16 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run the items of `admitted` as [`statements`](Engine::statements) does, except that a
     /// statement suspending on a transaction wait halts with `Blocked`. A command after the first,
-    /// and an item after a command, polls with its stops instead.
+    /// and an item after a command, polls with its stops instead. Once every item and command
+    /// has run, ask `ended` whether their effects stand: on `false` take them back and fail
+    /// with `Cancelled`.
     pub(super) fn resumable(
         &self,
         id: TxnId,
         tx: &Txn,
         admitted: &Admitted,
         local: &mut Local,
-        bounds: Bounds,
+        (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
     ) -> Result<Vec<DynRows>, Halted> {
         let p = admitted.prepared();
         let query = p.tally().and_then(|t| t.key().0);
@@ -156,6 +158,9 @@ impl<R: Runtime> Entered<'_, R> {
                         ran.push((at, self.command(Running { tx, p }, c, local, bounds)?));
                     }
                 }
+            }
+            if at == p.roots().len() && !ended() {
+                return Err(Halt::Failed(exec::Error::Cancelled.into()));
             }
             Ok(())
         };
@@ -215,7 +220,7 @@ impl<R: Runtime> Entered<'_, R> {
             suspend: false,
             ..bounds
         };
-        self.resumable(id, tx, admitted, local, bounds)
+        self.resumable(id, tx, admitted, local, (bounds, &mut || true))
             .map_err(|f| match f {
                 Halted::Blocked { .. } => {
                     unreachable!("a run with `suspend: false` never suspends")

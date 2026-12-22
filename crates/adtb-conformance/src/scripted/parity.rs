@@ -408,14 +408,12 @@ fn wire_call(
         }
         encoded => {
             let encoded = encoded.and_then(Result::ok).unwrap_or_default();
-            let sent = c
-                .send_call(u64::from(ordinal), encoded, opts)
-                .and_then(|s| {
-                    if step.cancelled {
-                        c.cancel(s)?;
-                    }
-                    c.reply(s)
-                });
+            let sent = if step.cancelled {
+                c.send_call_cancelled(u64::from(ordinal), encoded, opts)
+            } else {
+                c.send_call(u64::from(ordinal), encoded, opts)
+            };
+            let sent = sent.and_then(|s| c.reply(s));
             replied(sent, ty.as_ref())
         }
     };

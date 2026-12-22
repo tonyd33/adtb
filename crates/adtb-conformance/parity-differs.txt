@@ -15,12 +15,6 @@ scripts/bundles/refused-arguments-do-not-renew.test: differs at line 20: CallTex
 scripts/bundles/refused-arity-does-not-renew.test: differs at line 18: CallText: result 1: rows [instant#0] in process, [instant#1] over the wire
 scripts/registration/binding/call-renews-when-served.test: differs at line 18: CallText: result 1: rows [instant#0] in process, [instant#1] over the wire
 scripts/registration/binding/call-renews-when-served.test: differs at line 26: CallText: result 1: rows [instant#0] in process, [instant#1] over the wire
-# Cancel does not stop a running statement: the call runs to its end, past the client's wait, and past the transaction's time limit, so the transaction's later requests are answered TransactionExpired
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 22: CallText: refused Rejected { reason: Cancelled } in process, not run: the request fails: TimedOut over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 25: Call: 1 results in process, refused Rejected reason 82 (3252404b4c000000000001) over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 29: CallText: refused Rejected { reason: MixedVersions } in process, refused Rejected reason 82 (3252404b4c000000000001) over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 32: Rollback: 0 results in process, refused Rejected reason 82 (3252404b4c000000000001) over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 36: Call: refused Rejected { reason: Cancelled } in process, 1 results over the wire
 # the registered calls over the wire are not counted under the plan the calls in process are
 scripts/bundles/query-statistics-count-each-registered-call-under-its-current-plan.test: differs at line 27: CallText: result 1: rows [(Text("tiered"), 5(Int(1)), Int(2), Int(3), Int(0), Int(0))] in process, [(Text("tiered"), 5(Int(1)), Int(2), Int(0), Int(0), Int(0))] over the wire
 scripts/bundles/query-statistics-count-each-registered-call-under-its-current-plan.test: differs at line 42: CallText: result 1: rows [(Text("tiered"), 5(Int(1)), Int(2), Int(3)), (Text("tiered"), 5(Int(2)), Int(1), Int(1))] in process, [(Text("tiered"), 5(Int(1)), Int(2), Int(0)), (Text("tiered"), 5(Int(2)), Int(1), Int(0))] over the wire

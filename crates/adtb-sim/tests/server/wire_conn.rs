@@ -334,14 +334,7 @@ impl Client {
     }
 
     fn message(&mut self, stream: u32, kind: Kind, body: &[u8]) {
-        let chunks = Chunks::new(StreamId(stream), kind, body, Direction::Client, 1 << 14)
-            .expect("the client's message frames");
-        let mut bytes = Vec::new();
-        for f in chunks {
-            let head = (f.header.encode(Direction::Client, 1 << 14)).expect("the header encodes");
-            bytes.extend_from_slice(&head);
-            bytes.extend_from_slice(&f.body);
-        }
+        let bytes = framed(stream, kind, body);
         self.send(&bytes);
     }
 
@@ -409,6 +402,19 @@ impl Client {
         });
         assert_eq!(Ok(Done::Closed), self.wait(&[t]).result);
     }
+}
+
+/// Returns the frames of message `body` of `kind` on `stream`.
+fn framed(stream: u32, kind: Kind, body: &[u8]) -> Vec<u8> {
+    let chunks = Chunks::new(StreamId(stream), kind, body, Direction::Client, 1 << 14)
+        .expect("the client's message frames");
+    let mut bytes = Vec::new();
+    for f in chunks {
+        let head = (f.header.encode(Direction::Client, 1 << 14)).expect("the header encodes");
+        bytes.extend_from_slice(&head);
+        bytes.extend_from_slice(&f.body);
+    }
+    bytes
 }
 
 fn name(i: usize) -> String {

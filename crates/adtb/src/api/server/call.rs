@@ -656,7 +656,8 @@ impl<R: Runtime> Call<R> {
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
-            match e.resumable(id, &tx, &self.admitted, &mut Local::default(), bounds) {
+            let local = &mut Local::default();
+            match e.resumable(id, &tx, &self.admitted, local, (bounds, &mut || true)) {
                 Ok(rows) => return self.commit(e, w, id, tx, rows),
                 Err(Halted::Blocked { on, rerun }) => {
                     w.rerun = Some(rerun);
@@ -728,7 +729,7 @@ impl<R: Runtime> Call<R> {
                 &tx,
                 &self.admitted,
                 &mut Local::default(),
-                bounds,
+                (bounds, &mut || true),
             ) {
                 Ok(rows) => {
                     return match self.whole(e, rows) {
@@ -814,8 +815,17 @@ impl<R: Runtime> Call<R> {
         };
         let limit = bounds.limit;
         let id = open.id();
-        let ran =
-            open.with_local(|local| e.resumable(id, lent.txn(), &self.admitted, local, bounds));
+        // The statements' end and a request of the owner are ordered under the task's lock:
+        // a request recorded first takes the call's effects back, one after leaves them.
+        let mut ended = || {
+            self.shared.defer(|s| {
+                s.provisional = s.request.is_none();
+                (s.provisional, [None, None])
+            })
+        };
+        let ran = open.with_local(|local| {
+            e.resumable(id, lent.txn(), &self.admitted, local, (bounds, &mut ended))
+        });
         match ran {
             Ok(rows) => {
                 open.rest();
@@ -827,7 +837,6 @@ impl<R: Runtime> Call<R> {
                 let results = self.whole(e, rows)?;
                 self.audit(e, None)?;
                 self.shared.defer(|s| {
-                    s.provisional = true;
                     s.settle(Completion::Provisional { snapshot });
                     ((), [s.observer.take(), None])
                 });

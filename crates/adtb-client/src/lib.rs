@@ -191,8 +191,17 @@ impl<R: Runtime> Client<R> {
 
     /// Open a stream with request `body` of `kind`. Returns the stream's id.
     pub fn request(&mut self, kind: Kind, body: &[u8]) -> Result<u32, Error> {
+        self.open(kind, body, false)
+    }
+
+    /// Open a stream with request `body` of `kind`, with Cancel on it in the same write when
+    /// `cancel`. Returns the stream's id.
+    fn open(&mut self, kind: Kind, body: &[u8], cancel: bool) -> Result<u32, Error> {
         self.last += 1;
-        let bytes = self.socket.framed(self.last, kind, body);
+        let mut bytes = self.socket.framed(self.last, kind, body);
+        if cancel {
+            bytes.extend(self.socket.framed(self.last, Kind::Cancel, &[]));
+        }
         self.socket.send(&bytes)?;
         Ok(self.last)
     }
@@ -205,6 +214,28 @@ impl<R: Runtime> Client<R> {
         args: Vec<u8>,
         options: CallOptions,
     ) -> Result<u32, Error> {
+        let body = self.call_body(ordinal, args, options)?;
+        self.open(Kind::Call, &body, false)
+    }
+
+    /// Send Call as [`send_call`](Client::send_call) does, and Cancel on its stream in the same
+    /// write. Returns the stream's id.
+    pub fn send_call_cancelled(
+        &mut self,
+        ordinal: u64,
+        args: Vec<u8>,
+        options: CallOptions,
+    ) -> Result<u32, Error> {
+        let body = self.call_body(ordinal, args, options)?;
+        self.open(Kind::Call, &body, true)
+    }
+
+    fn call_body(
+        &self,
+        ordinal: u64,
+        args: Vec<u8>,
+        options: CallOptions,
+    ) -> Result<Vec<u8>, Error> {
         let call = Call {
             ordinal,
             format: Format::Rows,
@@ -212,7 +243,7 @@ impl<R: Runtime> Client<R> {
             args,
             options,
         };
-        self.request(Kind::Call, &call.write()?)
+        Ok(call.write()?)
     }
 
     /// Send CallText of `text` with `params`. Returns the stream's id.
@@ -222,6 +253,28 @@ impl<R: Runtime> Client<R> {
         params: Vec<Param>,
         options: CallOptions,
     ) -> Result<u32, Error> {
+        let body = self.text_body(text, params, options)?;
+        self.open(Kind::CallText, &body, false)
+    }
+
+    /// Send CallText as [`send_text`](Client::send_text) does, and Cancel on its stream in the
+    /// same write. Returns the stream's id.
+    pub fn send_text_cancelled(
+        &mut self,
+        text: &str,
+        params: Vec<Param>,
+        options: CallOptions,
+    ) -> Result<u32, Error> {
+        let body = self.text_body(text, params, options)?;
+        self.open(Kind::CallText, &body, true)
+    }
+
+    fn text_body(
+        &self,
+        text: &str,
+        params: Vec<Param>,
+        options: CallOptions,
+    ) -> Result<Vec<u8>, Error> {
         let call = CallText {
             text: text.to_owned(),
             format: Format::Rows,
@@ -229,7 +282,7 @@ impl<R: Runtime> Client<R> {
             params,
             options,
         };
-        self.request(Kind::CallText, &call.write()?)
+        Ok(call.write()?)
     }
 
     /// Call `ordinal` of the bound bundle with `args` and wait for the reply.

@@ -12,6 +12,9 @@ const TRANSACTION_EXPIRED: u64 = 82;
 const TRANSACTION_BUSY: u64 = 83;
 /// The id of the prelude's `True`.
 const TRUE: u64 = 2;
+/// The points a Cancel arrives at past its call: in the call's write, then after each step.
+const CANCEL_POINTS: u32 = 24;
+const CANCEL_STEP: Duration = Duration::from_micros(3);
 
 /// Returns the id of the transaction a Begin with `b` on `stream` opens.
 #[track_caller]
@@ -438,6 +441,73 @@ fn cancel_leaves_begin_commit_and_rollback_their_replies_and_a_call_inside_its_r
             vec!["late".to_owned()],
             got,
             "only the ended call's write is kept"
+        );
+        c.close();
+        Vec::new()
+    });
+}
+
+/// A call inside a transaction with Cancel arriving at each point from the same write as the
+/// call to past its end answers `Cancelled` and leaves nothing, or answers End and keeps its
+/// write; the transaction goes on either way.
+#[test]
+fn a_call_cancelled_at_any_point_keeps_its_write_only_when_it_ends() {
+    served(37, 0, |rt, addr| {
+        let (mut c, _) = ready(rt, addr, None);
+        let t = begin(&mut c, 1, &Begin::default());
+        let text_in = |text: &str| {
+            let call = CallText {
+                text: text.into(),
+                format: wire::Format::Rows,
+                credit: CREDIT,
+                params: Vec::new(),
+                options: inside(t),
+            };
+            call.write().expect("the CallText encodes")
+        };
+        let (mut cancelled, mut ended) = ([0, 0], 0);
+        for at in 0..CANCEL_POINTS {
+            let s = 3 + 4 * at;
+            let name = format!("at {at}");
+            let call = text_in(&format!(
+                "insert shop::customers {{ name: \"{name}\" }}\nfrom c in shop::customers select c.name"
+            ));
+            if at == 0 {
+                let mut both = framed(s, Kind::CallText, &call);
+                both.extend(framed(s, Kind::Cancel, &[]));
+                c.send(&both);
+            } else {
+                c.message(s, Kind::CallText, &call);
+                stop::nap(rt, CANCEL_STEP * (at - 1));
+                c.message(s, Kind::Cancel, &[]);
+            }
+            let (_, last) = until_final(&mut c, s);
+            let kept = match last.kind {
+                Kind::Error => {
+                    assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "at {at}");
+                    cancelled[usize::from(at > 0)] += 1;
+                    false
+                }
+                _ => {
+                    end_of(&last);
+                    ended += 1;
+                    true
+                }
+            };
+            let read =
+                format!("from c in shop::customers where c.name == \"{name}\" select c.name");
+            c.message(s + 2, Kind::CallText, &text_in(&read));
+            let (data, last) = until_final(&mut c, s + 2);
+            end_of(&last);
+            let got: Vec<String> = (data[1..].iter())
+                .flat_map(|m| texts(rows_of(m, &Type::Text)))
+                .collect();
+            let want = if kept { vec![name] } else { Vec::new() };
+            assert_eq!(want, got, "at {at}");
+        }
+        assert!(
+            cancelled[0] == 1 && cancelled[1] >= 2 && ended >= 2,
+            "cancelled in the call's write and in a later one {cancelled:?}, ended {ended}"
         );
         c.close();
         Vec::new()

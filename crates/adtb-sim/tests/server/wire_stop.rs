@@ -43,7 +43,7 @@ fn served_db(
 }
 
 /// Sleep `d` of the simulated clock.
-fn nap(rt: &SimRuntime, d: Duration) {
+pub(super) fn nap(rt: &SimRuntime, d: Duration) {
     let mut io = rt.io();
     io.submit(Op::Timer { at: rt.now() + d });
     while io.poll().is_none() {

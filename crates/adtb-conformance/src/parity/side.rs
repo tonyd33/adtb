@@ -65,12 +65,12 @@ impl Ops<'_> {
                             txn: Some(id),
                             ..wire::CallOptions::default()
                         };
-                        let sent = c.send_text(body, Vec::new(), opts).and_then(|s| {
-                            if cancelled {
-                                c.cancel(s)?;
-                            }
-                            c.reply(s)
-                        });
+                        let sent = if cancelled {
+                            c.send_text_cancelled(body, Vec::new(), opts)
+                        } else {
+                            c.send_text(body, Vec::new(), opts)
+                        };
+                        let sent = sent.and_then(|s| c.reply(s));
                         replied(sent, None)
                     }
                 }
