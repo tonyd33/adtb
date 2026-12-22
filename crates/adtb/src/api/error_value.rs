@@ -293,6 +293,27 @@ impl Error {
         Ok(out.into_bytes())
     }
 
+    /// Returns the value of the prelude sum `Error` that `encoded` holds, as
+    /// [`Error::encoded`] writes one, in the textual syntax on one line, or why it does not read
+    /// as one.
+    pub fn print_encoded(encoded: &[u8]) -> Result<String, String> {
+        let (schema, _, form) = &*PRELUDE;
+        let ty = data(schema.prelude().error());
+        let w =
+            super::wire::result_type(schema, &ty).expect("the prelude's `Error` has a wire type");
+        let limits = wire::Limits {
+            bytes: encoded.len(),
+            items: encoded.len().saturating_add(1),
+        };
+        let mut r = wire::Reader::new(encoded, limits);
+        let v = wire::decode(&w, &mut r)
+            .and_then(|v| r.finish().map(|()| v))
+            .map_err(|e| format!("the error does not decode: {e}"))?;
+        let v = super::wire::from_wire(schema, &ty, &w, &v)
+            .ok_or("the error is not a value of the prelude's `Error`")?;
+        print(&v, form).map_err(|e| e.to_string())
+    }
+
     /// Returns the error as its value of the prelude sum `Error` of `sums`.
     pub(super) fn prelude_value(&self, sums: &Sums) -> Val {
         sums.part(self.part(), &data(sums.prelude.error()))

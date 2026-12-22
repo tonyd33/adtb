@@ -442,7 +442,7 @@ impl<R: Runtime> Scheduler<R> {
         self.threads.contains(&thread)
     }
 
-    #[cfg(test)]
+    /// Returns the runtime its workers run on.
     pub fn runtime(&self) -> &R {
         &self.rt
     }

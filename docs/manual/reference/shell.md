@@ -23,10 +23,11 @@ relation pets : Pet key name
 
 | Flag | Meaning |
 | --- | --- |
-| `FILE` | The database file to open. Exactly one is required. |
+| `FILE` | The database file to open, or a server's address `adt:///PATH` to connect to (see [Serving a database](#serving-a-database)). Exactly one is required. |
 | `--create` | Create `FILE` when it does not exist. Without it, a missing file is an error. |
 | `--schema FILE` | The next migration of the database's log. Repeat it once per migration, in order. The first may be a schema file instead of a migration file. |
 | `-c TEXT` | Run `TEXT` and exit. Without it the shell reads texts from standard input. |
+| `--role ROLE` | The role to connect to a server as; required with an address, refused with a file. |
 | `-h`, `--help` | Print the usage and the flags, and exit. |
 
 Flags may come before or after `FILE`. An unknown flag, a missing
@@ -352,6 +353,80 @@ $ adtb shelter.db -c 'compact into "shelter.next.db"'
 An incremental backup continues a chain only of the file it started
 on: after a compaction, start a new chain with a full backup.
 
+## Serving a database
+
+`adtb serve FILE` opens `FILE` as the one process that holds it and
+serves it to clients until it receives SIGTERM or SIGINT. Each
+`--unix PATH` listens on a Unix socket at `PATH`, as the listener named
+`local`, and each `--tcp ADDRESS` on TCP at `ADDRESS`, as the listener
+named `tcp`; at least one is required. `--pool SIZE` sets the buffer
+pool's size, such as `512MiB` or `8GiB`. Once every listener listens,
+it prints a line for each:
+
+```text
+$ adtb serve shelter.db --unix /run/shelter/db.sock --tcp 127.0.0.1:0
+listening on adt:///run/shelter/db.sock
+listening on adt://127.0.0.1:41853
+```
+
+A client on a Unix socket authenticates by its OS user: the listener's
+peer mapping, the rows of `catalog::peer_mappings` for the listener
+`local`, names the role the user connects as. This release serves TCP
+only on a loopback address and without TLS, so it accepts no
+authentication there and refuses every connection with `AuthFailed`.
+
+On SIGTERM or SIGINT the server stops listening, answers each request
+that arrives with `Retry { Shutdown }`, sends the replies of calls
+still running for up to 5 seconds, closes each connection and then the
+file, and exits with 0.
+
+Give the shell a server's address, `adt:///PATH`, in place of `FILE`
+and `--role ROLE` to run texts through the server as `ROLE`. The
+prompt, scripts and backslash commands work as on a file; an
+interactive transaction is the server's, and a failure prints as its
+value of the prelude sum `Error`:
+
+```text
+$ adtb adt:///run/shelter/db.sock --role owner -c 'insert pets.Cat { name: 1, lives: 9 }'
+Rejected { reason: Invalid { detail: "expected Text, found I64" } }
+```
+
+An address takes no `--create` or `--schema`, and without `--role` the
+shell exits with 2:
+
+<!-- exit 2 -->
+```console
+$ adtb adt:///run/shelter/db.sock -c 'from p in pets select p'
+a server's address needs --role, the role to connect as
+```
+
+`adtb serve` exits with 2, saying why, when it does not start serving:
+when an argument is wrong, when `FILE` does not open, as when it is
+missing or another process holds it, and when a listener does not
+listen, as when another server listens at its address:
+
+<!-- exit 2 2 2 -->
+```console
+$ adtb serve shelter.db
+error: the following required arguments were not provided:
+  --unix <PATH>
+
+Usage: adtb serve --unix <PATH> <FILE>
+
+For more information, try '--help'.
+$ adtb serve missing.db --unix app.sock
+missing.db: the file does not exist
+$ adtb serve shelter.db --tcp 0.0.0.0:7433
+--tcp 0.0.0.0:7433: only a loopback address is served, since TCP has no TLS yet
+```
+
+```text
+$ adtb serve other.db --unix /run/shelter/db.sock
+--unix /run/shelter/db.sock: the address is in use
+$ adtb serve shelter.db --unix /run/shelter/second.sock
+shelter.db: the file is locked by another process
+```
+
 ## Other tools
 
 `adtb explain FILE TEXT` prints the plan of a query, a write or a
@@ -375,15 +450,6 @@ on the database with the migration files `MIGRATION`, each named by its
 number, such as `0003-age.adt`, and prints a row of
 `catalog::migrations` for each version it produced.
 
-`adtb serve FILE` is part of the specification and refused by this
-release. Open a file from one process.
-
-<!-- exit 2 -->
-```console
-$ adtb serve shelter.db --pool 8GiB
-`serve` does not run in this engine yet
-```
-
 ## Exit status
 
 | Status | When |
@@ -394,6 +460,8 @@ $ adtb serve shelter.db --pool 8GiB
 | 2 | `adtb verify FILE` could not run: the file refuses to open, or another process holds it. |
 | 1 | `adtb explain`, `adtb upgrade` or `adtb migrate` ran a text that failed. |
 | 2 | `adtb compact`, `adtb register` or `adtb serve` was refused or could not run. |
+| 0 | `adtb serve` stopped on SIGTERM or SIGINT. |
+| 1 | The shell could not connect to a server, or the server refused the connection. |
 | 2 | The arguments were wrong. |
 
 `adtb verify FILE` opens `FILE` as the one process holding it and checks

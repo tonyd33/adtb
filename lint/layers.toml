@@ -121,9 +121,12 @@
   "server",
 ]
 "adtb-shell" = [
+  "printed",
   "schema",
   "session",
   "text",
+  "remote",
+  "serve",
 ]
 "adtb-store" = [
   "key",

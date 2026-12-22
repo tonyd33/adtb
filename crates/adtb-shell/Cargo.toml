@@ -14,13 +14,18 @@ path = "src/main.rs"
 clap.workspace = true
 jiff = { version = "0.2.38", default-features = false, features = ["std"] }
 adtb.workspace = true
+adtb-client.workspace = true
 adtb-lang.workspace = true
+adtb-server.workspace = true
+adtb-sys.workspace = true
+adtb-wire.workspace = true
 zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 adtb = { workspace = true, features = ["testing"] }
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 adtb-testkit.workspace = true
+libc = "0.2.186"
 
 [lints]
 workspace = true

@@ -1,6 +1,9 @@
 //! Run the `adtb` shell: parse its flags, open or create the file and read texts.
 
+mod printed;
+mod remote;
 mod schema;
+mod serve;
 mod session;
 mod text;
 
@@ -14,7 +17,7 @@ use adtb_lang::types::{Base, Ty};
 use clap::{Parser, Subcommand};
 use zeroize::Zeroizing;
 
-use session::{Command, Session};
+use session::{Backend, Command, Local, Session};
 use text::Shape;
 
 const PROMPT: &str = "adtb> ";
@@ -25,15 +28,20 @@ const CONTINUE: &str = "  ... ";
     name = "adtb",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
-    about = "Open the database FILE and run ad hoc text against it: TEXT when -c gives one, \
-             else the texts read from stdin, with a prompt on a terminal.",
+    about = "Open the database FILE, or connect to the server whose address FILE is, and run \
+             ad hoc text against it: TEXT when -c gives one, else the texts read from stdin, \
+             with a prompt on a terminal.",
     after_help = "At the prompt, \\help lists the shell's commands.",
     args_override_self = true
 )]
 struct Args {
     #[command(subcommand)]
     tool: Option<Tool>,
-    #[arg(value_name = "FILE", required = true, help = "the database file")]
+    #[arg(
+        value_name = "FILE",
+        required = true,
+        help = "the database file, or adt:///PATH for a server's Unix socket at PATH"
+    )]
     file: Option<PathBuf>,
     #[arg(long, help = "create FILE when it does not exist")]
     create: bool,
@@ -52,6 +60,12 @@ struct Args {
         help = "run TEXT and exit"
     )]
     text: Option<String>,
+    #[arg(
+        long,
+        value_name = "ROLE",
+        help = "the role to connect as when FILE is a server's address"
+    )]
+    role: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -186,12 +200,25 @@ enum Tool {
         )]
         finalize: bool,
     },
-    /// Serve the database FILE to clients over the network.
+    /// Serve the database FILE to clients until SIGTERM or SIGINT.
     Serve {
         #[arg(value_name = "FILE", help = "the database file")]
         file: PathBuf,
         #[arg(long, value_name = "SIZE", help = "the buffer pool's size")]
         pool: Option<String>,
+        #[arg(
+            long,
+            value_name = "PATH",
+            required_unless_present = "tcp",
+            help = "listen on a Unix socket at PATH, as the listener `local`"
+        )]
+        unix: Vec<PathBuf>,
+        #[arg(
+            long,
+            value_name = "ADDRESS",
+            help = "listen on TCP at the loopback ADDRESS, as the listener `tcp`"
+        )]
+        tcp: Vec<std::net::SocketAddr>,
     },
     /// Register the bundle file BUNDLE with the database FILE.
     Register {
@@ -251,7 +278,12 @@ fn main() -> ExitCode {
             Tool::Compact { file, into } => compacted(file, into),
             Tool::Explain { file, text } => ran(file, &format!("explain {text}")),
             Tool::Upgrade { file, .. } => ran(file, "finalize upgrade"),
-            Tool::Serve { .. } => Err("`serve` does not run in this engine yet".to_owned()),
+            Tool::Serve {
+                file,
+                pool,
+                unix,
+                tcp,
+            } => serve::served(file, pool.as_deref(), serve::Listeners { unix, tcp }),
             Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
                 .and_then(|path| ran(file, &format!("register bundle {path}"))),
             Tool::Migrate { file, migrations } => {
@@ -266,6 +298,10 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    if let Err(why) = flags_agree(&args) {
+        report(&why);
+        return ExitCode::from(2);
     }
     match shell(&args) {
         Ok(true) => ExitCode::SUCCESS,
@@ -283,28 +319,61 @@ fn report(message: &str) {
     }
 }
 
-/// Open the database `args` names and run its text, its script or its session. Returns
-/// whether every text succeeded, or why the shell could not run.
+/// Returns why the flags of `args` do not go together: a server's address needs `--role` and
+/// takes no `--create` or `--schema`, and a file takes no `--role`.
+fn flags_agree(args: &Args) -> Result<(), String> {
+    let address = args.file.as_deref().and_then(remote::address).is_some();
+    match (address, &args.role) {
+        (true, _) if args.create || !args.log.is_empty() => {
+            Err("--create and --schema take a database file, not a server's address".to_owned())
+        }
+        (true, None) => Err("a server's address needs --role, the role to connect as".to_owned()),
+        (false, Some(_)) => Err("--role names a role only with a server's address".to_owned()),
+        _ => Ok(()),
+    }
+}
+
+/// Open the database `args` names, or connect to the server it names, and run its text, its
+/// script or its session. Returns whether every text succeeded, or why the shell could not run.
 fn shell(args: &Args) -> Result<bool, String> {
     let file = args.file.as_ref().ok_or("no FILE")?;
+    if let Some(at) = remote::address(file) {
+        let role = args.role.as_deref().expect("an address comes with a role");
+        let backend =
+            remote::Remote::connect(&at?, role).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut session = Session::new(backend, io::stdout(), io::stderr());
+        let ok = session_ran(&mut session, args.text.as_deref())?;
+        session.into_backend().close();
+        return Ok(ok);
+    }
     let log = log(&args.log)?;
     let options = OpenOptions {
         create: args.create.then(CreateOptions::default),
         ..OpenOptions::default()
     };
     let db = adtb::open(file, &log, &options).map_err(|e| format!("{}: {e}", file.display()))?;
-    let interactive = args.text.is_none() && io::stdin().is_terminal();
-    let mut session = Session::new(&db, io::stdout(), io::stderr());
-    let ran = match &args.text {
-        Some(text) => session.run(text),
-        None => read(&mut session, io::stdin().lock(), interactive),
-    };
-    let ran = ran.and_then(|()| session.finish());
-    let ok = !session.failed() || interactive;
+    let mut session = Session::new(Local::new(&db), io::stdout(), io::stderr());
+    let ok = session_ran(&mut session, args.text.as_deref())?;
     drop(session);
-    ran.map_err(|e| e.to_string())?;
     db.close().map_err(|e| e.to_string())?;
     Ok(ok)
+}
+
+/// Run `text`, or the texts read from stdin when `None`, then roll back a transaction left
+/// open. Returns whether every text succeeded, or at a prompt true, or why reading or writing
+/// failed.
+fn session_ran<B: Backend>(
+    session: &mut Session<B, io::Stdout, io::Stderr>,
+    text: Option<&str>,
+) -> Result<bool, String> {
+    let interactive = text.is_none() && io::stdin().is_terminal();
+    let ran = match text {
+        Some(text) => session.run(text),
+        None => read(session, io::stdin().lock(), interactive),
+    };
+    ran.and_then(|()| session.finish())
+        .map_err(|e| e.to_string())?;
+    Ok(!session.failed() || interactive)
 }
 
 /// Write the database `file` into the new database file `into`. Returns true, or why it could not
@@ -320,7 +389,7 @@ fn compacted(file: &Path, into: &Path) -> Result<bool, String> {
 fn ran(file: &Path, text: &str) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
-    let mut session = Session::new(&db, io::stdout(), io::stderr());
+    let mut session = Session::new(Local::new(&db), io::stdout(), io::stderr());
     session.run(text).map_err(|e| failed(&e))?;
     let ok = !session.failed();
     drop(session);
@@ -520,8 +589,8 @@ fn log(paths: &[PathBuf]) -> Result<Log, String> {
 
 /// Read `input` a line at a time, running each text and each command, prompting on stdout
 /// when `interactive`.
-fn read<O: Write, E: Write>(
-    session: &mut Session<'_, O, E>,
+fn read<B: Backend, O: Write, E: Write>(
+    session: &mut Session<B, O, E>,
     input: impl BufRead,
     interactive: bool,
 ) -> io::Result<()> {
@@ -579,8 +648,8 @@ fn ends_before(pending: &str, next: Option<&str>) -> bool {
 }
 
 /// Run the text `pending` holds, unless it has no token, and empty it.
-fn flush<O: Write, E: Write>(
-    session: &mut Session<'_, O, E>,
+fn flush<B: Backend, O: Write, E: Write>(
+    session: &mut Session<B, O, E>,
     pending: &mut String,
 ) -> io::Result<()> {
     let text = std::mem::take(pending);

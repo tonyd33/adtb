@@ -68,6 +68,21 @@ impl Named {
         }
     }
 
+    /// Returns `fields`, given in the order written, held sorted by name and printed in the
+    /// order given.
+    pub fn written(fields: Vec<(String, Form)>) -> Named {
+        let mut held: Vec<usize> = (0..fields.len()).collect();
+        held.sort_by(|&a, &b| fields[a].0.cmp(&fields[b].0));
+        let mut printed = vec![0; fields.len()];
+        for (at, &w) in held.iter().enumerate() {
+            printed[w] = at;
+        }
+        Named {
+            fields: held.iter().map(|&w| fields[w].clone()).collect(),
+            printed,
+        }
+    }
+
     /// Returns the fields, each with its position in the order a value holds them, in the order
     /// they print in.
     pub fn printed(&self) -> impl Iterator<Item = (usize, &(String, Form))> {

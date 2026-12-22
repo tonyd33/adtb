@@ -40,21 +40,107 @@ impl Command {
     }
 }
 
-/// An open database, the interactive transaction a `\begin` opened on it, and where results
-/// and errors go.
-pub(crate) struct Session<'db, O, E> {
+/// Where texts run: a database opened in process, or a server through a connection.
+pub(crate) trait Backend {
+    /// Run `text` in the open transaction, or as a transaction of its own when none is open,
+    /// handing each row of its results to `line` in the textual syntax. Returns the failure of
+    /// the text, or of printing a row, as its message.
+    fn run(
+        &mut self,
+        text: &str,
+        line: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<Result<(), String>>;
+    /// Returns whether a transaction is open.
+    fn open(&self) -> bool;
+    /// Open a transaction.
+    ///
+    /// Preconditions: none is open.
+    fn begin(&mut self) -> Result<(), String>;
+    /// Commit the open transaction, which is no longer open whatever the outcome.
+    ///
+    /// Preconditions: one is open.
+    fn commit(&mut self) -> Result<(), String>;
+    /// Roll back the open transaction, which is no longer open whatever the outcome.
+    ///
+    /// Preconditions: one is open.
+    fn rollback(&mut self) -> Result<(), String>;
+}
+
+/// A database opened in process and the interactive transaction a `\begin` opened on it.
+pub(crate) struct Local<'db> {
     db: &'db Database,
     txn: Option<AdHocTransaction<'db>>,
+}
+
+impl<'db> Local<'db> {
+    pub(crate) fn new(db: &'db Database) -> Local<'db> {
+        Local { db, txn: None }
+    }
+}
+
+impl Backend for Local<'_> {
+    fn run(
+        &mut self,
+        text: &str,
+        line: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<Result<(), String>> {
+        let ran = match &mut self.txn {
+            Some(t) => t.query_text(text, &[], &TxnCallOptions::default()),
+            None => (self.db.query_text(text, &[], &CallOptions::default())).map(|r| r.items),
+        };
+        let results = match ran {
+            Ok(results) => results,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        for rows in results {
+            let form = rows.form().clone();
+            for row in rows {
+                let printed = match row {
+                    Ok(v) => print(&v, &form),
+                    Err(e) => return Ok(Err(e.to_string())),
+                };
+                match printed {
+                    Ok(printed) => line(&printed)?,
+                    Err(e) => return Ok(Err(e.to_string())),
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    fn open(&self) -> bool {
+        self.txn.is_some()
+    }
+
+    fn begin(&mut self) -> Result<(), String> {
+        let t = self.db.begin(&TxnOptions::default());
+        self.txn = Some(t.map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    fn commit(&mut self) -> Result<(), String> {
+        let t = self.txn.take().expect("a transaction is open to commit");
+        t.commit(None).map(drop).map_err(|e| e.to_string())
+    }
+
+    fn rollback(&mut self) -> Result<(), String> {
+        let t = self.txn.take().expect("a transaction is open to roll back");
+        t.rollback().map_err(|e| e.to_string())
+    }
+}
+
+/// Where texts run and where their results and errors go.
+pub(crate) struct Session<B, O, E> {
+    backend: B,
     out: O,
     err: E,
     failed: bool,
 }
 
-impl<'db, O: Write, E: Write> Session<'db, O, E> {
-    pub(crate) fn new(db: &'db Database, out: O, err: E) -> Session<'db, O, E> {
+impl<B: Backend, O: Write, E: Write> Session<B, O, E> {
+    pub(crate) fn new(backend: B, out: O, err: E) -> Session<B, O, E> {
         Session {
-            db,
-            txn: None,
+            backend,
             out,
             err,
             failed: false,
@@ -71,58 +157,37 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
         &mut self.out
     }
 
+    /// Returns where texts run.
+    pub(crate) fn into_backend(self) -> B {
+        self.backend
+    }
+
     /// Run `text` in the open transaction, or as a transaction of its own when none is open,
     /// and print each row of its results on a line.
     pub(crate) fn run(&mut self, text: &str) -> io::Result<()> {
-        let ran = match &mut self.txn {
-            Some(t) => t.query_text(text, &[], &TxnCallOptions::default()),
-            None => (self.db.query_text(text, &[], &CallOptions::default())).map(|r| r.items),
-        };
-        let results = match ran {
-            Ok(results) => results,
-            Err(e) => return self.fail(e),
-        };
-        for rows in results {
-            let form = rows.form().clone();
-            for row in rows {
-                let printed = match row {
-                    Ok(v) => print(&v, &form),
-                    Err(e) => return self.fail(e),
-                };
-                match printed {
-                    Ok(line) => writeln!(self.out, "{line}")?,
-                    Err(e) => return self.fail(e),
-                }
-            }
+        let out = &mut self.out;
+        if let Err(e) = self.backend.run(text, &mut |l| writeln!(out, "{l}"))? {
+            return self.fail(e);
         }
         self.out.flush()
     }
 
     /// Act on `c`. Returns whether the shell reads on.
     pub(crate) fn command(&mut self, c: Command) -> io::Result<bool> {
-        let done = match (c, self.txn.take()) {
-            (Command::Help, txn) => {
-                self.txn = txn;
+        let open = self.backend.open();
+        let done = match c {
+            Command::Help => {
                 writeln!(self.out, "{HELP}")?;
                 return Ok(true);
             }
-            (Command::Quit, txn) => {
-                self.txn = txn;
-                return Ok(false);
+            Command::Quit => return Ok(false),
+            Command::Begin if open => Err("a transaction is already open".to_owned()),
+            Command::Commit | Command::Rollback if !open => {
+                Err("no transaction is open".to_owned())
             }
-            (Command::Begin, Some(t)) => {
-                self.txn = Some(t);
-                return self.fail("a transaction is already open").map(|()| true);
-            }
-            (Command::Commit | Command::Rollback, None) => {
-                return self.fail("no transaction is open").map(|()| true);
-            }
-            (Command::Begin, None) => self
-                .db
-                .begin(&TxnOptions::default())
-                .map(|t| self.txn = Some(t)),
-            (Command::Commit, Some(t)) => t.commit(None).map(drop),
-            (Command::Rollback, Some(t)) => t.rollback(),
+            Command::Begin => self.backend.begin(),
+            Command::Commit => self.backend.commit(),
+            Command::Rollback => self.backend.rollback(),
         };
         if let Err(e) = done {
             self.fail(e)?;
@@ -132,12 +197,13 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
 
     /// Roll back the open transaction, if any, saying so.
     pub(crate) fn finish(&mut self) -> io::Result<()> {
-        match self.txn.take() {
-            None => Ok(()),
-            Some(t) => {
-                writeln!(self.err, "the open transaction is rolled back")?;
-                t.rollback().or_else(|e| self.fail(e))
-            }
+        if !self.backend.open() {
+            return Ok(());
+        }
+        writeln!(self.err, "the open transaction is rolled back")?;
+        match self.backend.rollback() {
+            Ok(()) => Ok(()),
+            Err(e) => self.fail(e),
         }
     }
 

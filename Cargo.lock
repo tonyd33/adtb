@@ -162,10 +162,15 @@ name = "adtb-shell"
 version = "0.1.0"
 dependencies = [
  "adtb",
+ "adtb-client",
  "adtb-lang",
+ "adtb-server",
+ "adtb-sys",
  "adtb-testkit",
+ "adtb-wire",
  "clap",
  "jiff",
+ "libc",
  "zeroize",
 ]
 

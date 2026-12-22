@@ -2,6 +2,7 @@
 
 A command-line shell over the in-process API: it opens a database file and
 runs ad hoc text against it, printing each result row in the textual syntax.
+It also serves a file to clients, and runs text through a server as a client.
 
 Build it with `cargo build -p adtb-shell`; the binary is `target/debug/adtb`.
 
@@ -9,6 +10,8 @@ Build it with `cargo build -p adtb-shell`; the binary is `target/debug/adtb`.
 adtb FILE                              open an existing database
 adtb --create --schema SCHEMA FILE     create it, applying SCHEMA as the first migration
 adtb FILE -c TEXT                      run one text and exit
+adtb serve FILE --unix PATH            serve FILE until SIGTERM or SIGINT
+adtb adt:///PATH --role ROLE           connect to the server at the Unix socket PATH
 ```
 
 At a terminal the shell prompts and runs each text once the parser accepts
