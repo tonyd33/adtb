@@ -21,6 +21,12 @@
 //!
 //! A call refused at its bundle in process agrees with the Hello of the fresh connection it goes
 //! over refused for the same reason, which carries no field.
+//!
+//! Limits:
+//! - Both runs encode rows with `api::wire::to_wire`, so a defect of the value encoder makes the
+//!   same bytes on both sides and the parity cannot see it.
+//! - The wire run maps every peer to the role its OS user names, so it never sends a peer its
+//!   peer mapping refuses.
 
 #[cfg(feature = "scripts")]
 mod canon;
