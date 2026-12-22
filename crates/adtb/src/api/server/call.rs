@@ -1125,6 +1125,7 @@ impl<R: Runtime> Call<R> {
                             .collect::<Result<Vec<_>, _>>()?,
                         Work::Text => fresh,
                     };
+                    let mut added = 0;
                     for v in fresh {
                         if !s.sent.contains(&v) {
                             s.held
@@ -1132,7 +1133,11 @@ impl<R: Runtime> Call<R> {
                                 .map_err(|err| e.write_error(id, err.into()))?;
                             s.sent.insert(v.clone());
                             s.pending.push_back(v);
+                            added += 1;
                         }
+                    }
+                    if let Some(t) = self.admitted.prepared().tally() {
+                        t.returned(added);
                     }
                 }
                 let n = s.pending.len().min(BATCH_ROWS);
