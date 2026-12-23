@@ -387,8 +387,10 @@ for flags in subsets(rewrites): assert run(q, D, flags) == run(q, D, none)
 
 Coverage-guided fuzzing drives the parser and the type checker with
 arbitrary bytes. Every input is either accepted or refused with a typed
-error; none crashes. Fuzzing of the wire decoder under the same rule is
-planned under milestone 10.
+error; none crashes. The bytes a client sends a server, and the bodies
+of the messages a server sends the Rust client, are searched under the
+same rule in the simulator, by drawn mutations with a floor on each
+decoder reached and no coverage guidance.
 
 ### 5.7 Schema operator laws
 

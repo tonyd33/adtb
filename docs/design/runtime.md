@@ -1055,9 +1055,9 @@ Histories come from two places:
 
 - Simulated clients inside the simulator run registered transactions;
   a cycle comes with the seed that produced it.
-- Planned for milestone 10: real server processes are killed, paused
-  and restarted while clients drive them over the wire protocol, which
-  finds what the simulation does not model.
+- Real server processes are killed, paused and restarted while clients
+  drive them over the wire protocol, which finds what the simulation
+  does not model.
 
 ### 7.5 Memory model
 

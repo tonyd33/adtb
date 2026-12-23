@@ -63,13 +63,17 @@ tests live in it:
 | `adtb-heap` | Heaps of row versions, their history and vacuum, structural verification ([mvcc.md](mvcc.md), [verify.md](verify.md)); its `testing` feature adds the component test world | `adtb-store`, `adtb-lang`, `adtb-sys`; its unit tests as `adtb-store`'s |
 | `adtb-exec` | Physical plans, batches and the executor ([execution.md](execution.md)) | `adtb-heap`, `adtb-store`, `adtb-lang`, `adtb-sys`, the collation, segmentation, case mapping and zone tables; its unit tests as `adtb-store`'s |
 | `adtb` | The engine: catalog, write path, constraint and view maintenance, the in-process API; it re-exports what callers name of the crates below it | `adtb-exec`, `adtb-heap`, `adtb-store`, `adtb-lang`, `adtb-file`, `adtb-sys`, `adtb-wire`; `testing` only the `scripts` feature of `adtb-conformance` and the tests of `adtb-sim`, `adtb-testkit` and `adtb-shell` enable, and it exists in its own unit tests, turning on the `testing` feature of each crate below; its unit tests run over `adtb-sim` and `adtb-testkit` |
-| `adtb-sim` | Simulated storage, clock, randomness and scheduler, fault injection ([runtime.md §5](runtime.md#5-simulated-storage)), and the tests that run the engine over them; a simulated network is planned for milestone 10; only tests and the `adtb-conformance` runner depend on it | `adtb-sys`; its tests `adtb` |
+| `adtb-sim` | Simulated storage, clock, randomness and scheduler, fault injection ([runtime.md §5](runtime.md#5-simulated-storage)), a simulated network ([runtime.md §5.1](runtime.md#51-simulated-network)), and the tests that run the engine and the server over them; only tests and the `adtb-conformance` runner depend on it | `adtb-sys`; its tests `adtb`, `adtb-server`, `adtb-client` and `adtb-wire` |
 | `adtb-testkit` | The helpers the tests share that name no engine type: fixtures, generators and sweep sizes, crash loop, failure searches, byte damage ([testing.md §5](testing.md#5-harness)), and the isolation checker over list-append histories with its scripted anomaly scenarios ([runtime.md §6](runtime.md#6-isolation-histories)); only tests depend on it, `adtb`'s unit tests among them, and it never depends on `adtb` | `adtb-sim`, `adtb-sys`, `adtb-lang`, `adtb-reference`, `adtb-script` |
 | `adtb-simkit` | The helpers the simulator's test binaries share that name the engine; only tests and the `adtb-conformance` runner depend on it | `adtb`, `adtb-sim`, `adtb-lang`, `adtb-reference`, `adtb-testkit` |
 | `adtb-script` | The reader of conformance files and engine scripts: directives, bodies and rows, the conformance directive table, and the walk of a corpus directory; only tests and the `adtb-conformance` runner depend on it | standard library |
 | `adtb-conformance` | The snapshot runner: the conformance files of the script format of [../spec/conformance.md](../spec/conformance.md) on the reference and the engine, the engine scripts of `crates/adtb-sim/scripts/` on the engine under its `scripts` feature, and the probe of one text; the suite itself is `conformance/` at the root, one directory per spec part | `adtb-lang`, `adtb-reference`, `adtb-script`, `adtb`, `adtb-sim`; under `scripts` `adtb` with `testing` and `adtb-simkit` |
-| `adtb-wire` | The frames, primitives, message reassembly and value codec of the wire protocol of [../spec/wire.md](../spec/wire.md): types as result descriptors, values encoded and decoded at them; the server, its clients and the engine's wire encodings depend on it, and it depends on no engine crate | Unicode normalisation |
-| `adtb-server` | The connection of the wire protocol over `adtb` ([server.md](server.md)), planned for milestone 10; it holds no code yet | none |
+| `adtb-wire` | The frames, primitives, message reassembly, message bodies and value codec of the wire protocol of [../spec/wire.md](../spec/wire.md): types as result descriptors, values encoded and decoded at them; both sides of SCRAM-SHA-256, and what the server and its clients read of a certificate; the server, its clients and the engine's wire encodings depend on it, and it depends on no engine crate | `hmac`, `pbkdf2`, `sha2`, Unicode normalisation |
+| `adtb-server` | The server of the wire protocol over `adtb` ([server.md](server.md)): its listeners, its connections on the engine's workers, TLS and authentication | `adtb`, `adtb-sys`, `adtb-wire`, `rustls` |
+| `adtb-client` | The Rust client of the wire protocol over the runtime's socket ops: TLS, the handshake, calls, transactions and request numbers | `adtb-sys`, `adtb-wire`, `rustls` |
+| `adtb-shell` | The `adtb` binary: the shell over a file or a server, `adtb serve`, `adtb describe`, and the commands over a file, `verify`, `backup`, `ledger` and `audit` among them | `adtb`, `adtb-client`, `adtb-lang`, `adtb-server`, `adtb-sys`, `adtb-wire`, `clap`, `jiff`, `zeroize` |
+| `adtb-heap-cap` | The allocator that aborts a test process past its cap of live heap; only tests link it, through the `test-heap-cap` feature | `libc` |
+| `adtb-tree-sitter` | The editor grammar of `tools/tree-sitter-adtb`, compiled, and the tests that compare it with `adtb-lang` | `tree-sitter-language`, a C compiler at build time; its tests `adtb-lang`, `adtb-script` and `adtb-testkit` |
 | `adtb-codegen` | Rust code generation from a migration log and bundle files ([kernel.md §8](kernel.md#8-code-generators)) | `adtb-lang` |
 | `adtb-codegen-tests` | The code generated from fixture schemas and bundles, compiled and called over the simulator, and the Rust examples of the user manual, each run as a test; one build script writes both | `adtb`, `adtb-codegen` at build time |
 
@@ -94,10 +98,10 @@ draws it.
 | Constraint and view maintenance | constraint and view compiler | transactions | [maintenance.md](maintenance.md) | `adtb::write`: `CheckPlan` |
 | Staged schema changes | evolution | catalog, planner | [schema-change.md](schema-change.md) | `adtb_lang::evolve`: `State`; `adtb::catalog`: `Rewrite` |
 | Log stream and replicas | primary | replicas, embedded replicas, backups | [replication.md](replication.md) | `adtb`: `Database`; `adtb_store::storage`: `Pager` |
-| Commit positions of audit rows, the ledger | store, `adtb` | `adtb` | [audit.md](audit.md) | proposed: `adtb_store::mvcc`: `Transactions::commit_stamped` |
-| Calls as tasks | `adtb` | `adtb-server`, planned for milestone 10 | [server.md](server.md) | `adtb`: `RoleAuthority`, `RoleSession`, `RoleBinding`, `Task` |
+| Commit positions of audit rows, the ledger | store, `adtb` | `adtb` | [audit.md](audit.md) | `adtb_store::mvcc`: `Transactions::commit_stamped` |
+| Calls as tasks | `adtb` | `adtb-server` | [server.md](server.md) | `adtb`: `RoleAuthority`, `RoleSession`, `RoleBinding`, `Task` |
 | Typed bundles | `adtb` | generated code | [server.md §4.5](server.md#45-typed-bundles) | `adtb::typed`: `BundleDef`, `Callable` |
-| Descriptors and corpus traces | `adtb describe`, `adtb-conformance` | the TypeScript and Python SDKs | [sdk.md](sdk.md) | planned: `adtb describe`, `cargo conformance --parity --export`, `--compare` |
+| Descriptors and corpus traces | `adtb describe`, `adtb-conformance` | the TypeScript and Python SDKs | [sdk.md](sdk.md) | `adtb describe`, `cargo conformance --parity --export`, `--compare` |
 | Histories and anomalies | test harnesses | `adtb-testkit` | [runtime.md §6](runtime.md#6-isolation-histories) | `adtb_testkit::isolation`: `check`, `run`, `Scenario` |
 | The test oracle | `adtb-reference` | test harness, `adtb-conformance` | [oracle.md](oracle.md) | `adtb_reference`: `Interpreter`, `Value` |
 | Engine observations for tests | `adtb` under the `testing` feature | the tests of `adtb-sim`, `adtb-testkit` and `adtb-shell` | [testing.md](testing.md) | `adtb::testing`: `Testing`, `Probe` |
@@ -213,7 +217,7 @@ relation identities : Identity
 - [server.md](server.md): how `adtb-server` drives the engine.
 - [sdk.md](sdk.md): the descriptor `adtb describe` writes for generators, the corpus traces the SDKs replay and how they are compared, and the SDKs' toolchains, layout and checks.
 - [oracle.md](oracle.md): the reference interpreter's contract with the test harness and the conformance runner.
-- [audit.md](audit.md): the commit position a `Commit` audit row holds, the ledger's blocks and the `Truncate` row; proposed.
+- [audit.md](audit.md): the commit position a `Commit` audit row holds, the ledger's blocks and the `Truncate` row.
 - [verify.md](verify.md): the structural `verify` of a whole file, the inventory its caller supplies, the mend pass after an unclean shutdown, the `verify` command under writers, and the rows of volatile relations kept in the file.
 
 ## 8. Notes for the implementation

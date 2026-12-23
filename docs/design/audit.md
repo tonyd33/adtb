@@ -13,7 +13,7 @@ current code in §2.1 describes it as it stood at main 88972889.
 
 From [security.md §8.2](../spec/security.md#82-the-audit-relation):
 
-> `Commit   { position: Position, origin: Origin, changes: Bytes }`
+> `| Commit   { position: Position, origin: Origin, changes: Bytes }`
 
 > `position` is the commit position
 
@@ -24,18 +24,15 @@ From [security.md §8.2](../spec/security.md#82-the-audit-relation):
 
 From [security.md §8.3](../spec/security.md#83-ledger):
 
-> Each committed transaction contributes an entry: the BLAKE3-256 hash
-> of the wire encoding of the audit rows its commit wrote, its `Commit`
-> row, which holds the commit position and the hash of the change set,
-> included.
+> Each commit that writes rows of `catalog::audit` contributes an
+> entry, and a commit writing none contributes none.
 
-> A block closes after 1024 commits or 1 second, whichever comes first,
-> and on clean shutdown. Its hash is the BLAKE3-256 of the previous
-> block's hash, the block number, the first and last commit position,
-> and the Merkle root of its entries in commit order.
+> A block holds the entries of consecutive commits in commit order, at
+> most 1024, and closes within 1 second of its first entry's commit and
+> on clean shutdown.
 
-> Verifying recomputes the chain from the file and its log archive and
-> compares it with a digest kept elsewhere
+> Verifying recomputes the chain from the file and its audit archives
+> and compares it with a digest kept elsewhere
 
 > Tamper evidence detects a change to history before the last exported
 > digest; it does not prevent one.
@@ -143,7 +140,9 @@ Enforcers:
 - Lint, the zero row `stamp_mints`: a `Stamp`, naming a row's TID and
   the offset of a fixed-width `Position` field in its body, is minted
   only by inserting a `Commit` row through the write path's audit
-  writer or a migration's catalog transaction, and committed only
+  writer or a migration's catalog transaction, a descriptor of the
+  ledger (§3.2), or the record of a request in `catalog::requests`
+  ([server.md §3](server.md#3-request-ids-and-binding)), and committed only
   through the engine's commit of a statement's transaction or the
   catalog transaction's commit. The type alone does not hold this: the
   store and the heap mint a `Stamp` for any TID.
@@ -180,24 +179,24 @@ Postconditions of `Transactions::commit_stamped`:
 ### 2.6 Cases A does not hold by itself
 
 - A logical change record of `catalog::audit` would be formed before the
-  stamp ([storage.md §5.1](storage.md#51-records)). Recommended: a feed
-  never names `catalog::audit` (§6, Q5).
+  stamp ([storage.md §5.1](storage.md#51-records)), so a feed never
+  names `catalog::audit` (§6).
 - Online compaction keeps the rows a statement inserted, with the
   commit's LSN ([storage.md §10.5](storage.md#105-compaction)); the
   kept `Commit` row holds the placeholder. Compaction fills `position`
-  of each kept `Commit` row from the commit LSN it keeps, and `verify` of
-  the new file reports a placeholder as damage.
-- A placeholder found in a committed row by `verify` is damage, named
-  by its relation; it is never read as a position.
+  of each kept `Commit` row from the commit LSN it keeps.
+- A placeholder left in a committed `Commit` row is a finding of
+  `adtb ledger verify`, as any position that is not the one its
+  descriptor holds (§3.5).
 
 ## 3. Ledger blocks
 
 ### 3.1 Entries
 
 An entry is one committed transaction that wrote at least one row of
-`catalog::audit` (§6, Q1): its commit position and the `seq` of each row
+`catalog::audit` (§6): its commit position and the `seq` of each row
 it wrote. Its hash is the BLAKE3-256 of the wire encoding of those rows
-in `seq` order (§6, Q2).
+in `seq` order (§6).
 
 ### 3.2 Descriptors
 
@@ -259,7 +258,9 @@ never depend on the clock or on xids at verify. A dump writes the seals
 and open descriptors in its `audit` entry and a restore writes them back
 as they are, so the head digest is unchanged; compaction copies them in
 its quiescent step, each descriptor and seal the new file lacks by
-position and number, while the new file runs no sealer; a physical
+position and number, and removes from the new file each an archive has
+removed from the source since the copy, while the new file runs no
+sealer; a physical
 replica replays their page records. A dump's open descriptors stay
 open in the restored file, whose sealer seals them. A seal the source
 makes after the quiescent step's copy and before the switch is not
@@ -313,7 +314,7 @@ own that holds off the sealer.
 Preconditions, each refused as `Invalid` before anything is written:
 
 - some row with `seq` at most `n` is left;
-- no entry holds rows on both sides of `n` (§6, Q3); the refusal names
+- no entry holds rows on both sides of `n` (§6); the refusal names
   the greatest number below `n` that splits none;
 - every row with `seq` at most `n` lies in an entry of a sealed block;
 - that block is numbered at most the block of the digest the latest
@@ -352,21 +353,27 @@ anchor names is in them with the anchor's digest.
 
 ### 5.1 Positions over commits and crashes
 
-A crash loop (`adtb_testkit::crash::crash_loop`) whose workload commits
-in process and over server sessions on several threads, with failed and
-denied calls and checkpoints drawn often enough that audit pages are
-written out between insert and commit. Expected values come from
-outside the stamp: the client's ledger of returned positions, and the
-commit records read from the retained log by xid. After each recovery:
+Rounds on one file, each crashed at a drawn instant, of four writers
+that commit on threads of their own: two in process, one by the text of
+a role session and one by the registered call of a bound one. After each
+commit the session writers send a call that fails on a key and one of a
+role that may not run it, and pages are flushed and checkpoints taken
+beside them, so audit pages are written out between insert and commit.
+Expected values come from outside the stamp: the writers' ledger of
+returned positions, and the commit records read from the retained log.
+After each recovery:
 
 - each acknowledged commit has one `Commit` row whose position equals
   the one returned;
-- each `Commit` row's position is the LSN of its inserter's commit
-  record;
-- no row holds the placeholder;
-- each commit has one descriptor, and every row a descriptor names.
+- each `Commit` row's position is the LSN of a commit record whose batch
+  stamped the row and its descriptor with it, so no row holds the
+  placeholder;
+- each commit has one descriptor, and every row a descriptor names;
+- each user row has one `Commit` row, so a failed or denied call has
+  none, and each such call answered has its `Call` or `Denied` row.
 
-Floors in every profile: 64 acknowledged commits checked, 2 crashes
+Floors in every profile: 64 acknowledged commits checked, 32 of them
+over sessions, 16 failed and 16 denied calls answered, 2 crashes
 landing after a stamp was appended and before its batch was forced, 2
 stamps taking the image path, and 2 batches holding two stamped
 commits. Then a dump and restore and an offline compaction of the last
@@ -392,21 +399,18 @@ it, and the two refusals of §4 are asserted by reason. Floor: per seed,
 one truncation that archives a whole block and one that leaves a block
 partly archived.
 
-## 6. Questions for the lead
+## 6. Rulings of the design
 
-- Q1. Which commits write a `Commit` row and an entry? Recommended: a
-  `Commit` row for each commit that stores a row of a user relation, a
-  migration's included; an entry for each commit
-  writing an audit row; internal commits writing none contribute no
-  entry, amending §8.3's "Each committed transaction".
-- Q2. The hash inputs: rows within an entry in `seq` order; old rows
-  encoded at the catalog version their seal records; RFC 6962 Merkle
-  hashing with BLAKE3; integers as little-endian `u64`. Recommended as
-  stated, written into security.md §8.3.
-- Q3. `archive audit` through an `n` that splits an entry. Recommended:
-  refused, naming the greatest `n` below it that splits none.
-- Q4. "from the file and its log archive": the log holds pages, not
-  change sets. Recommended: "from the file and its audit archives".
-- Q5. May a feed name `catalog::audit`? Recommended: no.
-- Q6. `digest: Bytes` of `Truncate`. Recommended: the head digest of the
-  last block whole in the archive.
+- A `Commit` row is written for each commit that stores a row of a user
+  relation, a migration's included, and an entry for each commit writing
+  an audit row; an internal commit writing none contributes no entry.
+- An entry hashes its rows in `seq` order, old rows encoded at the
+  catalog version their seal records; the root is the Merkle tree hash of
+  RFC 6962 with BLAKE3-256, integers as little-endian `u64`.
+- `archive audit` through an `n` that splits an entry is refused, naming
+  the greatest number below it that splits none.
+- The chain is recomputed from the file and its audit archives, since the
+  log holds pages and no change sets.
+- No feed names `catalog::audit`.
+- The `digest` of a `Truncate` row is the head digest of the last block
+  whose seal has left the file.

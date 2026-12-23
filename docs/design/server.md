@@ -13,10 +13,10 @@ the same scheduler that runs the engine's own pipelines.
 they return implement §1.1, §1.2, §3.1 and §3.2, and the cancellation,
 completion and notification of §1.3 for calls outside an interactive
 transaction. The interactive transaction registry of §3.3 and the parts
-of §1.3 that name it exist as §5.1 states; the connection side of §1.3
-and the connections of §1.4 are planned for milestone 10 (§5.2). This boundary is separate from the synchronous
-embedded-owner entry points of §4; those remain usable with their
-existing meaning. The names in the operation tables describe
+of §1.3 that name it exist as §5.1 states; `adtb-server` implements the
+connection side of §1.3 and the connections of §1.4. This boundary is
+separate from the synchronous embedded-owner entry points of §4; those
+remain usable with their existing meaning. The names in the operation tables describe
 ownership, not public Rust methods.
 
 ### 1.1 Submission and ownership
@@ -56,25 +56,31 @@ None of these handles keeps a closed database usable.
 
 Admission and grant accounting follow
 [../spec/catalog.md §8](../spec/catalog.md#8-resource-control).
-A task waiting for a lock, transaction, I/O, safe snapshot or capacity
-must not occupy the worker needed to satisfy that dependency. Such
-waits retain no page latch. Queue limits and deadlines apply while a
+A task waiting for its memory grant, a transaction, a safe snapshot,
+the earlier requests of its interactive transaction or capacity holds no
+worker; one waiting for I/O or for its commit to be durable keeps its
+worker, which neither needs. Such waits retain no page latch. Queue limits and deadlines apply while a
 call is queued, as well as while executing where applicable. Owned
 queued arguments and task metadata count against admission bounds;
 a queue entry limit alone does not bound their storage.
 
-The server owns compression, frame splitting, wire credit and its
-encoding buffers. It must reserve those buffers and stop supplying
-production capacity when downstream space is exhausted. Already
-handed-out engine batches and server buffers remain charged to their
-respective bounds. The engine stops producing at the bounded handoff;
-materializing the complete read result before that handoff does not
-satisfy the contract. A read snapshot stays held until its result is
-drained or abandoned, including while wire credit is exhausted.
+The server owns frame splitting, wire credit and its encoding buffers.
+It supplies a stream's task at most 64 KiB of capacity at a time, no
+more than the stream's credit, and only while the stream holds no result
+data it has not framed. A batch stays charged to the call's grant until
+the server releases it, which it does once it has encoded the batch; the
+encoded rows are charged to nothing and bounded by that one supply and
+the batch that passes it. The engine forms batches while capacity
+remains and stops at the first that uses it up, so a batch may pass the
+capacity left by its own size. It evaluates one set-valued query a unit
+at a time as capacity comes where it can, and forms every other result
+whole before its first batch, charged to the call's grant (§5.1). A read
+snapshot stays held until its result is drained or abandoned, including
+while wire credit is exhausted.
 
 No result of a self-contained write reaches the server before commit.
-Attempt-local output is charged to the grant, spilled or refused under
-the existing resource limits; a failed retry publishes none of it.
+Attempt-local output is charged to the grant and refused past it; a
+failed retry publishes none of it.
 Committed output can then drain without holding the write transaction
 open. Completion identifies the pinned result layout and distinguishes
 a self-contained read's snapshot position, a committed write's position
@@ -175,8 +181,8 @@ Postconditions of a connection:
   stream in turn. It encodes a stream's result data only within the
   stream's wire credit, splitting a message larger than it and taking
   the credit as it encodes each frame, and supplies the stream's task
-  capacity only as far as that credit and the buffer's room allow, so a
-  stream without credit or a peer that does not read stops production at
+  capacity as §1.2 states, only once the data it holds is framed, which
+  needs that credit and the buffer's room, so a stream without credit or a peer that does not read stops production at
   the engine's bounded handoff (§1.2). It acknowledges a result's drain
   once the `Send` of its last bytes has completed. A stream that ends
   inside a message drops the rest of it.
@@ -238,9 +244,10 @@ A server shuts down in this order:
 3. Each connection shuts its socket, waits for the ops in flight on it
    and closes it.
 4. It stops the reaper.
-5. It closes its databases, whose workers return, each with no op in
-   flight on its queue. No connection step runs after its database's
-   workers have stopped, since each connection closed in step 3.
+5. It shuts its scheduler down, whose workers return, each with no op in
+   flight on its queue. No connection step runs after the workers have
+   stopped, since each connection closed in step 3. The database stays
+   open, and whoever opened it closes it after: `adtb serve` does.
 
 Dropping a server runs this shutdown. A database that closes while
 connections are attached to its workers ends each of them as steps 2
@@ -410,7 +417,8 @@ under another handle.
 ### 3.2 Checked binding
 
 Binding takes a role session, bundle name, expected schema position
-and hash, and expected catalog position and hash when supplied. The
+and hash, and expected catalog position when supplied; the server drops
+the catalog hash a Hello states, since the catalog has none. The
 engine returns an opaque binding and immutable descriptors for the
 bundle's edition, callable ordinals, argument/result types and stable
 constructor identifiers. The server uses those descriptors for wire
@@ -425,8 +433,9 @@ Postconditions:
   denied bind writes no renewal. Renewal retains §4's throttling,
   concurrency and failure behavior; renewal eligibility and returned
   descriptors refer to the same validated bundle identity.
-- Binding metadata includes the effective edition, lease expiry and
-  engine-owned idle/transaction limits needed for Ready. Protocol,
+- Binding metadata includes the effective edition and lease expiry;
+  Ready takes the idle and transaction limits from
+  `RoleAuthority::txn_limits`. Protocol,
   transport limits and authentication-final bytes belong to the
   server. Values cross the wire through the codec of `adtb-wire`, which
   the engine shares: `Error::encoded` returns an Error body's bytes,
@@ -578,17 +587,18 @@ Postconditions:
 - `Database::open` runs on the runtime `OsRuntime::on_host` returns:
   `Backend::Uring` where `OsRuntime::try_new` admits it, else `Backend::Pool`
   ([runtime.md §2](runtime.md#2-io-interface)).
-- An open with `options.create` that creates the file and then fails
-  removes the file and its log, and leaves nothing behind; an open of
-  a file that existed removes nothing.
+- An open with `options.create` builds a new database in a reserved
+  directory beside it and publishes it under its name once it is open.
+  One that fails before then removes what it made; an open of a file
+  that existed removes nothing of it.
 - Open checks `options.host_fns` against the schema before its first
   migration, and again once its migrations apply: a supplied function
   the schema declares with a host body at another determinism, at a
   type no batch column holds, or at another version fails open with
   `HostFnMismatch`, unless a migration open applies redefines it at the
   supplied version; a declared host function with no body that a
-  constraint, check, domain, default, computed field, index or stored
-  view reaches fails open with `HostFnMissing`.
+  constraint, check, domain, default, computed field, retag, index,
+  stored view or aggregate reaches fails open with `HostFnMissing`.
 - `sys::process_options` holds one row per open-time setting, fixed
   until the database closes.
 
@@ -638,7 +648,8 @@ Postconditions:
   sum of two or more constructors, else one `value` column.
 - `push` refuses a batch with `SchemaMismatch`, staging nothing, unless
   its fields are those of `schema()`, in order and at their types, less
-  fields a key generator or a default fills.
+  fields a key generator or a default fills, and each value lies in the
+  domain of its field's type.
 - `commit` fails, inserting nothing, as an insert of the staged rows
   fails, and is not rerun. Dropping a `Load` discards what it staged.
 
@@ -676,10 +687,11 @@ through the entry points of §4.2 and §4.3.
 | `rows`, `value`, `committed`, `rows_in_txn`, `value_in_txn`, `pending` | a set-valued result as `Rows<T, E>` with its `snapshot()`, a result that is no set as `Evaluated<T>` outside a transaction and `T` inside one, a registered transaction's as `Committed<T>` or `Pending<T>` |
 | `ctor_parts`, `ctor_fields`, `record_fields`, `next`, `of_ctor`, `of_record` | a value's parts and a value from parts, through `Textual` ([kernel.md §9](kernel.md#9-textual-syntax)) |
 
-Host types: an integer type is `i8` to `i64`, `Text` is `String`,
+Host types: an integer type is `i8` to `i64`, a float `f32` or `f64`,
+`Text` is `String`,
 `Bool` is `bool`, `Option a` is `Option<A>`, `Set a` is `Vec<A>`, a
-record with no fields is `()`, `Uuid`, `Bytes`, `Decimal<S>` and the
-time types are `adtb::typed`'s. A declared type is a generated struct
+record with no fields is `()`, `Uuid`, `Bytes`, `SortKey`, `Decimal<S>`
+and the time types are `adtb::typed`'s. A declared type is a generated struct
 or enum, a `Tag` of a declared sum an enum of its constructors in name
 order, and an anonymous record or sum one named after the callable
 and field it occurs in.
@@ -713,11 +725,12 @@ materializes DynRows and ArrowStream and uses owner authority. The
 role administration, capability checks and principal derivation of
 §3.1 are implemented, as are call and family grants, checked binding,
 and role-backed ad hoc reads and writes checked against the role's
-grants on constructor sets and fields. Authentication and complete
-audit recording remain unimplemented.
+grants on constructor sets and fields, authentication by peer,
+certificate and SCRAM-SHA-256 in `adtb-server`, and the audit rows
+below.
 Checked registration through a role session, durable family ownership
-and the definer recheck at migration are implemented; the `register
-bundle` command and `BlockingMigration` notices are not.
+the definer recheck at migration and the `register bundle` command are
+implemented; `BlockingMigration` notices are not.
 The implemented authority provider is not an execution authorization
 boundary for the existing owner facade.
 
@@ -733,10 +746,11 @@ callable by ordinal with no rebind. A submit answers `UnknownQuery` for
 an ordinal past the bundle's callables before authority, and every
 refused call of a binding has one `Denied` detail. The task
 checks authority and lifecycle once more on leaving the queue, not per
-attempt. `Binding` omits the idle and transaction limits, which no
-setting holds yet, and compares a catalog pin by position, since the
-catalog has no version hashes. A descriptor's types name schema ids,
-with no constructor identifiers until the wire conversion exists.
+attempt. A bind compares a catalog pin by position, since the
+catalog has no version hashes. A descriptor's types name schema ids; the
+wire types of a call's arguments and results, which hold the constructor
+ids, are derived from them at the binding's schema by the conversion of
+`crates/adtb/src/api/wire.rs`.
 `RoleSession::submit_text` runs the text of a role holding `adhoc` when
 the role's grants cover what its queries and writes read and write and
 it holds what each command requires: a capability, bundle ownership,
@@ -778,7 +792,9 @@ Each migration an open or `apply migrations` appends to the log writes one
 `SchemaOp` row per operator, naming the schema owner and the version it
 produces, in the migration's transaction; a restore replaying the log writes
 none. `Grant` rows name the role that issued the change. Calls through the
-synchronous facade write no `Call` row, and `Commit` rows are not written.
+synchronous facade write no `Call` row. Each commit that stores a row of a
+user relation, the facade's and a migration's included, writes one `Commit`
+row in its transaction ([audit.md §2.5](audit.md#25-contract)).
 
 `RoleAuthority::login` writes the `Login` row of one authentication attempt
 in a system transaction of its own: the role the Hello names, its mechanism
@@ -830,8 +846,8 @@ failed. A call states no
 assertion, position to read after or rerun count: each is refused with
 `Invalid`. Text runs at the snapshot's version and a registered call at
 its pinned version, and a transaction refuses the second with
-`MixedVersions`. Each call is checked against the schema alone, so a
-temp relation one call declares is unknown to the next, and a commit is
+`MixedVersions`. A temp relation a text call that ended without failing
+declares is known to the transaction's later text calls. A commit is
 `local` whatever durability it names. The scheduler
 admits resumable calls within bounded queue entries and bytes, orders
 them by priority class, then the call's priority within the class,
@@ -858,17 +874,12 @@ shared api exports and scheduler signatures at a time.
 | Slice | Ownership and acceptance |
 | --- | --- |
 | Authority and binding | `crates/adtb/src/api/server/{mod,session,binding}.rs`, `api/mod.rs` exports, catalog role/grant providers and simulator API tests. Verify authenticated role vs assertion, immutable pinned layouts, version/hash refusal, revoke/retire/expiry after bind, and no renewal on rejected arguments or denied operations. |
-| Resumable engine work | `crates/adtb/src/exec/sched.rs`, executor handoff modules, `mvcc/wait.rs`, runtime readiness providers and simulator/real-thread tests. Verify bounded admission/priority, queued cancellation/deadline, lost-wakeup races and a queued commit making progress when every other call awaits a transaction. |
+| Resumable engine work | `crates/adtb-exec/src/exec/sched.rs`, executor handoff modules, `crates/adtb-store/src/mvcc/wait.rs`, runtime readiness providers and simulator/real-thread tests. Verify bounded admission/priority, queued cancellation/deadline, lost-wakeup races and a queued commit making progress when every other call awaits a transaction. |
 | Result/task ownership | `crates/adtb/src/api/server/{task,result}.rs` and executor batch handoff, preserving `api/{text,arrow,typed}.rs` facades. Verify slow readers stop actual production within grants, snapshots remain held through encoded-but-unsent data until drain/drop, transferred batches stay charged, no failed-attempt rows escape, and cancel/commit/idle races retain the correct outcome. |
 | Interactive registry | `crates/adtb/src/api/server/transaction.rs`, `api/txn.rs` integration and simulator tests after task and authority APIs land. Verify same-role/binding reconnection, wrong-authority hiding, busy/FIFO behavior, call rollback vs serialization abort, limits and disconnect. |
-| Transport consumer | `crates/adtb-server/src/connection/` and Unix transport modules after providers land. Verify actual peer authentication, wire credit/compression accounting and disconnect/cancel parity against provider tests. |
+| Transport consumer | `crates/adtb-server/src/conn/`, `link.rs`, `server.rs` and `tls.rs`. Verify actual peer authentication, wire credit/compression accounting and disconnect/cancel parity against provider tests. |
 
-The authority and binding, resumable engine work, result/task ownership
-and interactive registry slices exist; the transport consumer does not.
-
-A first Unix development milestone uses an explicitly provisioned
-current-version bundle and zero optional client request ids. It still
-requires real role/grant checks, cancellation and bounded result
-production. Durable request replay, complete protocol parity and TCP
-TLS/authentication remain separate work; omitting their implementation
-does not weaken their eventual contracts.
+Every slice exists, and with them request replay (§3), the comparison of
+each conformance case over the wire with the one in process, and TLS
+with SCRAM and certificate authentication on TCP. What the transport
+does not serve yet is the list of §1.4.
