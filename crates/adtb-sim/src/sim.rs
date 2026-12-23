@@ -18,7 +18,7 @@ use adtb_sys::runtime::{
 use crate::Trace;
 use crate::disk::{Ctx, Disk, InFlight, Ino, Recording, check_geometry, from_root};
 use crate::net::{Net, Queues, Ran};
-use crate::plan::{Count, Injected, Match, Numbered, OpLog, Plan, Planner, injection};
+use crate::plan::{Count, Injected, Match, Numbered, OpLog, Plan, Planner, Timing, injection};
 use crate::rng::Rng;
 
 const WALL_ORIGIN: Duration = Duration::from_secs(1_767_225_600);
@@ -1420,7 +1420,7 @@ impl Io for SimIo {
         let thread = st.threads[st.current].name.clone();
         drop(st);
         let mut decision = lock(&self.rt.shared.plan).decide(&op, path.as_deref(), &thread);
-        let (injected, hold) = injection(decision.take_action(), op.kind());
+        let (injected, timing) = injection(decision.take_action(), op.kind());
         if let (Some(injected), Op::Write { buf, .. }) = (&injected, &op) {
             injected.fits(buf.len(), unit);
         }
@@ -1441,6 +1441,10 @@ impl Io for SimIo {
                 now + st.sched.between(nanos(lo), nanos(hi))
             }
             _ => now,
+        };
+        let due = match timing {
+            Timing::Late(late) => due + nanos(late),
+            Timing::Drawn | Timing::Never => due,
         };
         trace!(
             st.trace,
@@ -1473,7 +1477,7 @@ impl Io for SimIo {
             injected,
             logged,
         };
-        if hold {
+        if timing == Timing::Never {
             trace!(st.trace, "  held");
             st.held.push(event);
         } else {

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use adtb_sys::runtime::{Instant, IoError, Op, OpKind, Ticket};
 
@@ -243,6 +244,8 @@ pub enum Action {
     Run(Box<dyn FnOnce() + Send>),
     /// Never complete the op.
     Hold,
+    /// Complete the op this much later than its latency.
+    Slow(Duration),
     /// Run the closure on the submitting thread, then complete the write as written; a crash
     /// before a force of it lands only the atomic units whose flag in the mask is set, the mask's
     /// first flag for the write's first unit. A unit past the mask's end does not land.
@@ -267,6 +270,7 @@ impl Action {
             Action::Lose => Planned::Lose,
             Action::Run(_) => Planned::Run,
             Action::Hold => Planned::Hold,
+            Action::Slow(_) => Planned::Slow,
             Action::Tear(..) => Planned::Tear,
             Action::Flip(_) => Planned::Flip,
             Action::Short(_) => Planned::Short,
@@ -278,6 +282,7 @@ impl Action {
             Action::Fail(error) => Action::Fail(*error),
             Action::Lose => Action::Lose,
             Action::Hold => Action::Hold,
+            Action::Slow(late) => Action::Slow(*late),
             Action::Flip(at) => Action::Flip(*at),
             Action::Short(most) => Action::Short(*most),
             Action::Run(_) | Action::Tear(..) => unreachable!("a run or a tear acts once"),
@@ -298,6 +303,7 @@ pub enum Planned {
     Lose,
     Run,
     Hold,
+    Slow,
     Tear,
     Flip,
     Short,
@@ -792,44 +798,55 @@ impl Injected {
     }
 }
 
-/// Returns what `action`, planned for an op of `kind`, injects, and whether it holds the op.
-pub(crate) fn injection(action: Option<Action>, kind: OpKind) -> (Option<Injected>, bool) {
+/// When an op completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Timing {
+    /// After the latency the run draws.
+    Drawn,
+    /// This much after the latency the run draws.
+    Late(Duration),
+    Never,
+}
+
+/// Returns what `action`, planned for an op of `kind`, injects, and when the op completes.
+pub(crate) fn injection(action: Option<Action>, kind: OpKind) -> (Option<Injected>, Timing) {
     match action {
-        None => (None, false),
+        None => (None, Timing::Drawn),
         Some(Action::Run(body)) => {
             body();
-            (None, false)
+            (None, Timing::Drawn)
         }
-        Some(Action::Fail(error)) => (Some(Injected::Fail(error)), false),
+        Some(Action::Fail(error)) => (Some(Injected::Fail(error)), Timing::Drawn),
         Some(Action::Lose) => {
             assert!(
                 kind == OpKind::Write,
                 "only a write can be lost, not a {kind:?}"
             );
-            (Some(Injected::Lose), false)
+            (Some(Injected::Lose), Timing::Drawn)
         }
-        Some(Action::Hold) => (None, true),
+        Some(Action::Hold) => (None, Timing::Never),
+        Some(Action::Slow(late)) => (None, Timing::Late(late)),
         Some(Action::Tear(mask, body)) => {
             body();
             assert!(
                 kind == OpKind::Write,
                 "only a write can be torn, not a {kind:?}"
             );
-            (Some(Injected::Tear(mask)), false)
+            (Some(Injected::Tear(mask)), Timing::Drawn)
         }
         Some(Action::Flip(at)) => {
             assert!(
                 kind == OpKind::Write,
                 "only a write can be flipped, not a {kind:?}"
             );
-            (Some(Injected::Flip(at)), false)
+            (Some(Injected::Flip(at)), Timing::Drawn)
         }
         Some(Action::Short(most)) => {
             assert!(
                 matches!(kind, OpKind::Recv | OpKind::Send) && most > 0,
                 "only a Recv or a Send is shortened, to a byte or more, not a {kind:?} to {most}"
             );
-            (Some(Injected::Short(most)), false)
+            (Some(Injected::Short(most)), Timing::Drawn)
         }
     }
 }
