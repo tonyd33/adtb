@@ -49,6 +49,7 @@ const BUNDLE: &str = "web-1.0";
 const IDLE: Duration = Duration::from_millis(40);
 const MAX_STREAMS: u32 = 3;
 const CREDIT: u64 = 16384;
+const WORKERS: usize = 2;
 
 fn version_hash() -> [u8; 32] {
     let mut source = adtb_lang::evolve::Source::default();
@@ -157,7 +158,7 @@ fn served_with(
                 &rt,
                 "wire.adt",
                 &Log::new(log.iter().copied()),
-                &open::options(2),
+                &open::options(WORKERS),
             )
         };
         let db = at(&LOG[..1]);
@@ -1289,3 +1290,6 @@ mod credit;
 
 #[path = "wire_peer.rs"]
 mod peer;
+
+#[path = "wire_waits.rs"]
+mod waits;
