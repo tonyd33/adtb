@@ -127,6 +127,7 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     let suite = workspace.target.join("test.txt");
     std::fs::write(&suite, "xtask check: the suite did not run\n")
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
+    sdk::clear(workspace)?;
     let fetched = fetch(workspace);
     let mut rows = format!(
         "fetch\t{}\t{:.1}\n",
@@ -225,7 +226,10 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
                 ran.took.as_secs_f64()
             ));
             if ran.stage == Stage::Clippy && !ran.passed() {
-                launch.stop()?;
+                launch.stop(&BUILT, "clippy failed")?;
+            }
+            if ran.stage == Stage::Tests && !ran.passed() {
+                launch.stop(&[Stage::Sdk], "the suite did not pass")?;
             }
             if let (Stage::Tests, Outcome::Stopped(why)) = (ran.stage, &ran.outcome) {
                 mark_stopped(&workspace.target.join("test.txt"), why)?;
@@ -335,7 +339,8 @@ pub(crate) fn stage(
             })
             .and_then(|()| sdk::build(workspace)),
         Stage::Sdk => sdk::run(workspace),
-        Stage::Tests => test::run_built(workspace, &threads),
+        Stage::Tests => test::run_built(workspace, &threads, &sdk::traces(workspace))
+            .and_then(|()| sdk::tell_suite_passed(workspace)),
         Stage::Loom => loom(workspace, name),
         Stage::Miri => miri(workspace, name),
         Stage::Deny => step::run(name, &mut workspace.deny(&["--offline", "check"])),
@@ -367,7 +372,8 @@ struct Launch {
 #[derive(Default)]
 struct Children {
     running: Vec<(Stage, Pidfd)>,
-    stopped: bool,
+    /// The stages to start no more, each with why.
+    stopped: Vec<(Stage, &'static str)>,
     killed: Vec<Stage>,
     /// The signal that interrupted the check, after which no stage starts.
     interrupted: Option<libc::c_int>,
@@ -381,17 +387,25 @@ struct Ran {
     outcome: Outcome,
 }
 
+impl Children {
+    /// Returns why `stage` was stopped first, when it was.
+    fn stop_of(&self, stage: Stage) -> Option<&'static str> {
+        let named = self.stopped.iter().find(|(stopped, _)| *stopped == stage);
+        named.map(|(_, why)| *why)
+    }
+}
+
 enum Outcome {
     Exited(ExitStatus),
-    /// Killed after clippy failed or the check was interrupted, as it says.
+    /// Killed after clippy failed, the suite did not pass or the check was interrupted, as it says.
     Stopped(&'static str),
     /// Did not start, or could not be waited for.
     Lost(String),
 }
 
 impl Launch {
-    /// Run `stage` in a process of its own with `args`, its output in its log. Returns `None` for
-    /// the build, the tests or the damage search after clippy failed.
+    /// Run `stage` in a process of its own with `args`, its output in its log. Returns `None` for a
+    /// stage `stop` named and, once the check is interrupted, for each.
     #[expect(
         clippy::disallowed_methods,
         reason = "goes if the check stops reporting each stage's wall time"
@@ -436,7 +450,7 @@ impl Launch {
         command.process_group(0);
         signals::unblocked(&mut command);
         let mut children = self.children();
-        if (BUILT.contains(&stage) && children.stopped) || children.interrupted.is_some() {
+        if children.stop_of(stage).is_some() || children.interrupted.is_some() {
             return Ok(None);
         }
         let mut child = command
@@ -464,7 +478,7 @@ impl Launch {
             children.running.retain(|(running, _)| *running != stage);
             let why = match children.interrupted {
                 Some(_) => "the check was interrupted",
-                None => "clippy failed",
+                None => children.stop_of(stage).unwrap_or("the check stopped it"),
             };
             (children.killed.contains(&stage), why)
         };
@@ -476,13 +490,13 @@ impl Launch {
         }
     }
 
-    /// Kill the build, the tests and the damage search with every process under them and start none,
-    /// then print any process under the check that is still running and is no stage.
-    fn stop(&self) -> Result<(), String> {
+    /// Kill each of `stages` with every process under it and start none, for `why`, then print any
+    /// process under the check that is still running and is no stage.
+    fn stop(&self, stages: &[Stage], why: &'static str) -> Result<(), String> {
         let mut children = self.children();
-        children.stopped = true;
+        (children.stopped).extend(stages.iter().map(|stage| (*stage, why)));
         let mut killed = Vec::new();
-        for (stage, held) in children.running.iter().filter(|(s, _)| BUILT.contains(s)) {
+        for (stage, held) in children.running.iter().filter(|(s, _)| stages.contains(s)) {
             killed.push(*stage);
             let left = tree::kill(held).map_err(|e| format!("xtask check: stopping: {e}"))?;
             for pid in left {

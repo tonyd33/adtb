@@ -41,11 +41,18 @@ pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String
 }
 
 /// Run the test binaries `build` last built with `cargo nextest run --no-fail-fast ARGS`, building
-/// none, as `run` does.
-pub(crate) fn run_built(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
+/// none, as `run` does, the parity tests writing each case's trace under `traces`.
+pub(crate) fn run_built(
+    workspace: &Workspace,
+    args: &[OsString],
+    traces: &Path,
+) -> Result<(), String> {
     let (out, mut log) = create_log(workspace)?;
     let mut nextest = reuse(workspace);
-    nextest.arg("--no-fail-fast").args(args);
+    nextest
+        .arg("--no-fail-fast")
+        .args(args)
+        .env(listing::PARITY_TRACES, traces);
     record(workspace, nextest, &out, &mut log)
 }
 

@@ -227,9 +227,10 @@ what it observed, and Rust compares.
 cargo conformance --parity --export DIR [selection]
 ```
 
-For each selected case the parity runs as it does without `--export`.
-Each case that has an operation with a wire form gets a directory under
-`DIR` named by its path, holding:
+For each selected case the parity runs as it does without `--export`,
+and that one run gives both the case's verdict and its trace. Each case
+that has an operation with a wire form gets a directory under `DIR`
+named by its path, holding:
 
 - `trace.json`: the operations of the wire run, each as the Rust
   client made it, paired with the outcome the run in process observed;
@@ -246,12 +247,30 @@ case passes only while the export leaves it out as
 `crates/adtb-conformance/export-unexported.txt` lists it, with the kind
 of step, so a case newly left out fails it.
 
+A case's directory is written under `DIR/.partial` and renamed to its
+place once the case passed, and the export removes what an earlier one
+left of a case before it runs it. So a trace in place is whole, and is
+of a case that passed in the last export that selected it.
+
+The parity tests of the suite are such an export of every case when
+`ADTB_PARITY_TRACES` names a directory by an absolute path; unset, they
+write no trace. `cargo xtask check` alone sets it.
+
+The cases a selection exports are known without running them: each case
+of the corpora but those `export-unexported.txt` lists and those
+`crates/adtb-conformance/parity-reach.txt` lists as run in process only,
+two lists the parity holds exact. A replay and a comparison take the
+same selection, by default every case, and require the trace of each of
+those cases by name.
+
 ### 3.2 Setup and cut
 
 A case's steps up to its first operation with a wire form are its
 setup. The export runs the setup in process on a simulator whose wall
-clock starts at the time of the export, closes the database and writes
-its file as `setup.adtb`. A setup step of a kind outside a listed set
+clock starts a minute before the export, closes the database and writes
+its file as `setup.adtb`. The simulated clock can run ahead of the
+host's, so a case whose setup ends past the host's clock fails: a server
+started on a setup in place reads a time after each one it holds. A setup step of a kind outside a listed set
 (schema, roles, grants, registrations, reopens and seeds) leaves the
 case unexported, counted by that kind: a knob, a host function, a
 planted fault or a clock step changes what the server does in ways
@@ -281,7 +300,9 @@ expects of each SDK as it does of the Rust client.
 A trace is one JSON object: `format` `adtb-trace`, a `version` integer
 read as §1.4 reads a descriptor's, the case's path, the client id its
 Hello states, the role passwords (below), the cut line and kind or
-`null`, the steps left out by kind, and `ops`. An operation names its
+`null`, the steps left out by kind, `typed`, the calls of the wire run
+whose result type the export checked against their bundle's descriptor
+(§1.1), and `ops`. An operation names its
 line, its connection (role, and bundle or `null` for an ad hoc
 session), and one of:
 
@@ -329,7 +350,7 @@ cannot make an operation records why and goes on to the next trace.
 ### 3.4 Comparison
 
 ```text
-cargo conformance --parity --compare DIR --observed LANG
+cargo conformance --parity --compare DIR --observed LANG [selection]
 ```
 
 reads each trace and its `observed-LANG.json` and compares them with
@@ -338,7 +359,9 @@ a multiset unless ordered; refusals by their value's bytes; completion
 positions and positions in refusals by rank among the commit positions
 the operations reported; generated keys, instants and transaction ids
 by rank, as the parity's canonical form states; attempts where the
-in-process run states them. It also compares each row's value JSON and
+in-process run states them. The traces in place must be those of the
+cases selected (§3.1): it fails naming each one missing and each one
+that is of no such case. It also compares each row's value JSON and
 each error's class and reason name with the trace's, and each call's
 argument bytes as the client sent them with the trace's. A trace with
 no observed file fails it. A case passes when its differences are
@@ -369,7 +392,8 @@ selected, fails when one is 0. It also prints the traces replayed, the
 operations made and the servers it started and reaped, and fails when
 these differ. The comparison prints the same counts from the observed
 files, with the operations compared, and fails on a message no
-observed file sent.
+observed file sent, and when calls were sent and the traces' `typed`
+counts are all 0.
 
 ### 3.6 End-to-end tests
 
@@ -461,16 +485,24 @@ sdk/python/
 ```
 
 `cargo xtask check` gains a stage `sdk`. It builds nothing: the build
-stage builds the `adtb` binary and `adtb-conformance` with the
-`scripts` feature into the test profile with the test binaries, and
-the stage starts once the build has passed, beside the suite. It runs
-the export into `target/sdk/traces`, then for each SDK at once its type
-check, its unit and end-to-end tests and its corpus runner, then the
-comparison for each, and fails when any fails. It fails too when an
-edition descriptor under `sdk/` differs from `adtb describe --edition`.
-On fewer than 8 cores, and in CI, it runs after the damage profile.
-Its wall time is not measured yet; the target is under the suite's, so
-on 8 or more cores the check takes no longer.
+stage builds the `adtb` binary and `adtb-conformance` with the `scripts`
+feature into the test profile with the test binaries, and the stage
+starts once the build has passed, beside the suite. It exports nothing
+itself: the suite's parity tests write the traces into
+`target/sdk/traces` (§3.1), so one run of a case gives its verdict and
+its trace. The tests of the runner run the few cases they name once
+more, and write no trace the stage reads. The Rust replayer takes each
+trace as it is put in place, and once the suite passed, never before, it
+ends, failing on each case whose trace is not there: one the suite
+skipped, filtered out or never ran included. Beside it, for each SDK at
+once, run its type check and its unit and end-to-end tests; a corpus
+runner of an SDK takes the traces as the Rust one does. Then comes the
+comparison for each. The stage fails when any fails, and when an edition
+descriptor under `sdk/` differs from `adtb describe --edition`. The
+check removes `target/sdk` before any stage starts, so nothing an
+earlier check left satisfies this one, and when the suite does not pass
+it kills the stage, or does not start it, and reports so. On fewer than
+8 cores, and in CI, the stage runs after the damage profile.
 
 The other stages read SDK sources so:
 

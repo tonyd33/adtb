@@ -1,9 +1,9 @@
-//! The `sdk` stage: the conformance corpus exported as traces and replayed through the Rust client
-//! against `adtb serve`, then compared with the runs in process; and the TypeScript SDK's edition
-//! descriptors, type check and tests.
+//! The `sdk` stage: the traces the suite's parity tests write of the conformance corpus, replayed
+//! through the Rust client against `adtb serve`, then compared with the runs in process; and the
+//! TypeScript SDK's edition descriptors, type check and tests.
 
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Instant;
@@ -34,30 +34,67 @@ pub(crate) fn build(workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-/// Export every case of the corpus as a trace under `sdk/traces` in the target directory. Replay
-/// each through the Rust client and compare what it observed with the run in process, and beside
-/// that check the TypeScript SDK. Each step is a process group of its own that is killed once the
-/// step ends. Remove the traces once every step passes. Fails when a step fails, its floor
-/// included.
+/// Returns the directory the stage keeps its files in.
+fn home(workspace: &Workspace) -> PathBuf {
+    workspace.target.join("sdk")
+}
+
+/// Returns the directory the suite writes each parity case's trace under.
+pub(crate) fn traces(workspace: &Workspace) -> PathBuf {
+    home(workspace).join("traces")
+}
+
+/// Returns the file whose presence says that the suite passed, and so that no trace comes any
+/// more.
+fn suite_passed(workspace: &Workspace) -> PathBuf {
+    home(workspace).join("suite-passed")
+}
+
+/// Remove the traces of an earlier check and its word that the suite passed. Call it before any
+/// stage starts.
+pub(crate) fn clear(workspace: &Workspace) -> Result<(), String> {
+    let home = home(workspace);
+    match std::fs::remove_dir_all(&home) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{STEP}: removing {}: {e}", home.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Tell the stage that the suite passed. Call it once every test of the suite has.
+pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
+    let told = suite_passed(workspace);
+    std::fs::create_dir_all(home(workspace))
+        .and_then(|()| std::fs::write(&told, ""))
+        .map_err(|e| format!("{STEP}: writing {}: {e}", told.display()))
+}
+
+/// Replay each trace the suite writes through the Rust client as the suite puts it in place, until
+/// the suite passed, and compare what each observed with the run in process. Beside that check the
+/// TypeScript SDK. Each step is a process group of its own that is killed once the step ends.
+/// Remove the traces once every step passes. Fails when a step fails, its floor included, and when
+/// the suite left out the trace of a case.
+///
+/// Preconditions:
+/// - Whoever runs the suite kills this stage when the suite does not pass, since the replay waits.
 pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     let runner = workspace.target.join("debug").join("adtb-conformance");
-    let traces = workspace.target.join("sdk").join("traces");
-    if traces.exists() {
-        std::fs::remove_dir_all(&traces)
-            .map_err(|e| format!("{STEP}: removing {}: {e}", traces.display()))?;
-    }
-    let dir = traces
-        .to_str()
-        .ok_or(format!("{STEP}: a target path that is no UTF-8"))?;
+    let traces = traces(workspace);
+    let passed = suite_passed(workspace);
+    let [dir, passed] = [&traces, &passed].map(|path| path.to_str());
+    let (Some(dir), Some(passed)) = (dir, passed) else {
+        return Err(format!("{STEP}: a target path that is no UTF-8"));
+    };
     let corpus = |args: &[&str]| {
         let mut command = Command::new(&runner);
         command.args(args).current_dir(&workspace.root);
         grouped(command)
     };
-    corpus(&["--parity", "--export", dir])?;
+    corpus(&["certs", dir])?;
     let (rust, typescript) = thread::scope(|s| {
         let typescript = s.spawn(|| typescript(workspace, &traces));
-        let rust = corpus(&["--parity", "--replay", dir])
+        let rust = corpus(&["--parity", "--replay", dir, "--until", passed])
             .and_then(|()| corpus(&["--parity", "--compare", dir, "--observed", "rust"]));
         let typescript = (typescript.join())
             .unwrap_or_else(|_| Err(format!("{STEP}: the TypeScript checks panicked")));
@@ -67,8 +104,7 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
         (Err(rust), Err(typescript)) => return Err(format!("{rust}\n{typescript}")),
         (rust, typescript) => rust.and(typescript)?,
     }
-    std::fs::remove_dir_all(&traces)
-        .map_err(|e| format!("{STEP}: removing {}: {e}", traces.display()))
+    clear(workspace)
 }
 
 /// Check the TypeScript SDK: its edition descriptors against `adtb describe`, its types, its unit

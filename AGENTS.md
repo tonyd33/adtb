@@ -61,12 +61,15 @@ For a fresh clone, host prerequisites and optional editor setup, read
   a new test-support crate so. Then it lints each member so marked alone, without test targets, so
   a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries, the conformance runner and the
   `adtb` binary; the suite, the damage profile and the `sdk` stage run them and build nothing, so
-  no build runs in the target while a test runs. The `sdk` stage exports every conformance case
-  as a trace under `target/sdk/traces`, replays the traces through the Rust client against
+  no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
+  also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
+  differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
+  appears through the Rust client against
   `adtb serve` children, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
-  not list, on a message of the parity table no replay sent and on a call whose result type
-  differs from its bundle descriptor's. Beside the replay it checks `sdk/typescript`: that each
+  not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
+  left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
+  start it. Beside the replay it checks `sdk/typescript`: that each
   edition descriptor is what `adtb describe --edition` writes, its types with `tsc`, and its unit
   tests and its end-to-end tests against `adtb serve` with `node --test`. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.

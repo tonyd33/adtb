@@ -100,12 +100,14 @@ impl Workspace {
         deny
     }
 
-    /// Returns a command of `program` that builds into this workspace's target directory.
+    /// Returns a command of `program` that builds into this workspace's target directory and
+    /// writes no traces.
     pub(crate) fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());
         command
             .env("CARGO_TARGET_DIR", &self.target)
-            .env(listing::UNDER_XTASK, "1");
+            .env(listing::UNDER_XTASK, "1")
+            .env_remove(listing::PARITY_TRACES);
         command
     }
 }
