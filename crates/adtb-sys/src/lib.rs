@@ -15,3 +15,4 @@ pub mod pages;
 pub mod panics;
 pub mod runtime;
 mod sync;
+pub mod worker;

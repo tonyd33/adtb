@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
@@ -9,29 +8,11 @@ use std::task::{Wake, Waker};
 use adtb_store::daemon::{self, Daemon, Poke, Role, Running};
 use adtb_sys::fatal::contain;
 use adtb_sys::lock::{Lock, Ranked};
-use adtb_sys::pages;
+use adtb_sys::{pages, worker};
 
 use super::links::{Connection, Linked, Links};
 use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
-
-thread_local! {
-    /// The calling worker's hand-on of the completions on its queue, set for the worker's life.
-    static HAND_ON: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
-}
-
-/// Hand each completion on the calling worker's queue to the connection that submitted it, and
-/// wake an idle worker to run each connection that became ready. Does nothing off a worker or
-/// when the queue holds no completion, and then neither waits nor yields.
-pub(super) fn hand_on() {
-    HAND_ON
-        .try_with(|h| {
-            if let Some(f) = &*h.borrow() {
-                f();
-            }
-        })
-        .unwrap_or(());
-}
 
 /// Work a worker runs to completion.
 #[cfg_attr(
@@ -382,7 +363,7 @@ impl<R: Runtime> Scheduler<R> {
                             inner3.unpark_idle(&rt3);
                         }
                     });
-                    HAND_ON.with(|h| *h.borrow_mut() = Some(on));
+                    worker::begin(on);
                     work(&rt2, &inner, &links, i);
                 })
             })

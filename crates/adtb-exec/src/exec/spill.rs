@@ -39,7 +39,7 @@ impl Stop {
     /// `now` reaches it. On a scheduler's worker, first hand the completions on its queue to
     /// their connections.
     pub fn check(&self, now: Instant) -> Result<(), Error> {
-        super::sched::hand_on();
+        adtb_sys::worker::hand_on();
         if self.cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }

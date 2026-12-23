@@ -153,6 +153,7 @@
   "buf",
   "crc32c",
   "fatal",
+  "worker",
   "panics",
   "gated",
   "runtime",

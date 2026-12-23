@@ -154,6 +154,7 @@ impl<R: Runtime> Slot<R> {
             }
             h.waiting.push(self.rt.current());
             drop(h);
+            adtb_sys::worker::hand_on();
             self.rt.park();
         }
     }

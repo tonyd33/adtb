@@ -1209,7 +1209,10 @@ impl<R: Runtime> Pager<R> {
             }
             match self.mem.state(pid.get()).0 {
                 PageState::Evicted => drop(self.resident(pid)?),
-                _ => self.rt.yield_now(),
+                _ => {
+                    adtb_sys::worker::hand_on();
+                    self.rt.yield_now();
+                }
             }
         }
     }
@@ -1366,6 +1369,7 @@ impl<R: Runtime> Pager<R> {
                         self.pool_frames,
                         self.stall_after
                     );
+                    adtb_sys::worker::hand_on();
                     self.rt.yield_now();
                 }
             }

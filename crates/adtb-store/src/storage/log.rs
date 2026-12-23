@@ -794,6 +794,7 @@ impl<R: Runtime> Pager<R> {
                 return;
             }
             let Some(mut segments) = self.segments().try_lock() else {
+                adtb_sys::worker::hand_on();
                 self.rt().yield_now();
                 continue;
             };

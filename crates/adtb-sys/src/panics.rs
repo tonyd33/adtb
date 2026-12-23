@@ -51,14 +51,16 @@ impl Drop for Inside {
 #[must_use]
 pub struct Outside {
     inside: usize,
+    worker: bool,
     _thread: PhantomData<*const ()>,
 }
 
 /// Mark the calling thread as running the embedder's code until the mark drops: a panic there
-/// unwinds.
+/// unwinds, and a call it makes may park the thread.
 pub fn outside() -> Outside {
     Outside {
         inside: INSIDE.with(|n| n.replace(0)),
+        worker: crate::worker::mark(false),
         _thread: PhantomData,
     }
 }
@@ -66,6 +68,7 @@ pub fn outside() -> Outside {
 impl Drop for Outside {
     fn drop(&mut self) {
         INSIDE.with(|n| n.set(self.inside));
+        crate::worker::mark(self.worker);
     }
 }
 

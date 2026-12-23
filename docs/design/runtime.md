@@ -456,8 +456,20 @@ Postconditions of the scheduler:
   of the statement's spill file, a worker hands each completion on its
   queue to its connection and wakes an idle worker for each connection
   made ready. A stop check that finds its queue empty, by `ready`,
-  which neither blocks nor yields, does nothing more. A worker blocked on storage I/O inside a step
-  ([server.md §5.1](server.md#51-implementation-status)) delays the completions on its queue by as long.
+  which neither blocks nor yields, does nothing more.
+- A worker that waits inside a step for storage I/O or for a commit to be
+  durable, its own or another thread's, hands on the completions on its
+  queue in the same way before each park and each spin of the wait
+  (`adtb_sys::worker::hand_on`). Handing on runs no connection step and
+  no call on the waiting stack: it puts each completion in its
+  connection's inbox, marks the connection ready and unparks the idle
+  workers. A connection made ready while no worker is idle runs once one
+  ends its step.
+- A step parks its worker for nothing else. Work that must wait for a
+  transaction, a lock's holder or time registers its waker and returns
+  waiting; a wait that parks its thread takes an `OwnThread`, whose
+  constructor panics on a worker. `HeldWait` lists the waits that may
+  still hold a worker ([server.md §5.1](server.md#51-implementation-status)).
 - A step that raises a fatal I/O failure ends its connection, not its
   worker: the connection's later steps enter the engine no more, end it
   and close its socket once no op it submitted is in flight. A step that returns holding a page
@@ -671,6 +683,7 @@ Match::any() | Match::kind(k) | Match::kinds(ks) | Match::any_of(ms)
   .creating()                    // an open that creates
   .except(m)
 Action::Fail(IoError) | Action::Lose | Action::Run(closure) | Action::Hold
+  | Action::Slow(later)          // completes the op this much later
   | Action::Tear(mask, closure) | Action::Flip(index)
 rt.arm(ops: Match); rt.disarm() -> u64
 sim.numbered(), rt.numbered() -> Numbered { kinds, struck, armed_at }

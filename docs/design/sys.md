@@ -165,6 +165,20 @@ Invariants:
 - Off Linux, `below.root()` fails with `ErrorKind::Unsupported`, naming
   the platform, so no confined op runs.
 
+`worker` keeps a scheduler's worker from parking for anything but the
+device:
+
+```text
+worker::begin(on)                 // the calling thread is a worker for life; hand_on runs `on`
+worker::hand_on()                 // hand on the completions on the worker's queue; nothing off a worker
+OwnThread::current() -> OwnThread // the leave to park; panics on a worker outside the embedder's code
+OwnThread::held_by(HeldWait) -> OwnThread   // the leave of a listed wait, on any thread
+```
+
+A wait that parks its thread takes an `OwnThread`, which is not `Send`, so
+a call that moves between workers cannot keep one. Of the waits a step
+reaches, only that for the device parks without it.
+
 `crc32c::update(register, bytes) -> u32` advances a CRC-32C (Castagnoli,
 reflected polynomial `0x82F63B78`) register over `bytes`, starting from
 `!0`, the caller inverting the last value. Its result depends only on

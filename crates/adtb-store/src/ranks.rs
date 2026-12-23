@@ -49,13 +49,14 @@ ranks! {
     SEQUENCES, Sequences = 9, "the sequences lock";
     TASK_QUEUE, TaskQueue = 10, "the task queue lock";
     CALLS, Calls = 11, "the calls lock";
-    IDLE, Idle = 12, "the idle workers lock";
     /// The lock of the transactions' running ids, snapshots and holds.
-    STATE, State = 13, "the transaction state lock";
+    STATE, State = 12, "the transaction state lock";
     /// The lock of a scheduler's connections, taken under the task queue and calls locks.
-    CONN_TABLE, ConnTable = 14, "the connection table lock";
+    CONN_TABLE, ConnTable = 13, "the connection table lock";
     /// The lock of one worker's socket op queue and the connection that submitted each op.
-    WORKER_QUEUE, WorkerQueue = 15, "a worker's queue lock";
+    WORKER_QUEUE, WorkerQueue = 14, "a worker's queue lock";
+    /// Taken wherever a worker hands on completions, so under any other lock.
+    IDLE, Idle = 15, "the idle workers lock";
 }
 
 /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch or

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use adtb_sys::fatal::{Stop, fail, fatal};
 use adtb_sys::lock::Lock;
+use adtb_sys::worker;
 
 use crate::runtime::{
     AlignedBuf, Completion, Done, FatalIo, FileId, Io, IoError, Op, Runtime, ThreadId, Ticket,
@@ -153,6 +154,8 @@ impl<R: Runtime> Driver<R> {
         self.io.submit(op)
     }
 
+    /// Block until `ticket` completes. A scheduler's worker hands on the completions on its own
+    /// queue meanwhile, running none of the connections they wake.
     fn wait(&mut self, ticket: Ticket) -> Completion {
         loop {
             if let Some(c) = self.ready.remove(&ticket) {
@@ -162,7 +165,10 @@ impl<R: Runtime> Driver<R> {
                 Some(c) => {
                     self.ready.insert(c.ticket, c);
                 }
-                None => self.rt.park(),
+                None => {
+                    worker::hand_on();
+                    self.rt.park();
+                }
             }
         }
     }
