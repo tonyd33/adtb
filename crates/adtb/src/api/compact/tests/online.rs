@@ -928,3 +928,103 @@ fn a_switch_ends_while_the_metrics_callback_calls_the_database() {
         db.close().unwrap();
     });
 }
+
+/// Returns the ledger of `db`, its descriptors in position order and its seals in number order.
+fn ledger_of(db: &Database<SimRuntime>) -> crate::catalog::LedgerRead {
+    let w = db.tested_db();
+    let tx = w.begin_untracked().expect("an untracked read begins");
+    let mut seen = w.ledger_seen(&tx).expect("the ledger reads");
+    w.end_untracked(tx);
+    seen.descriptors.sort_by_key(|d| d.position);
+    seen.seals.sort_by_key(|s| s.number);
+    seen
+}
+
+/// Returns the `seq` of each row of `catalog::audit` of `db`.
+fn audit_seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
+    (printed(db, "from a in catalog::audit select a.seq").iter())
+        .map(|r| {
+            let n = r.trim_start_matches("audit.key(").trim_end_matches(')');
+            n.parse()
+                .unwrap_or_else(|_| panic!("a key prints as audit.key(N): {r}"))
+        })
+        .collect()
+}
+
+/// Contract: what `archive audit` removes while a compaction runs, after its copy, the rows of
+/// `catalog::audit`, the seal of each block it empties and the descriptors that block counts, is
+/// not in the file the database switched to, and every seal and row it left is.
+#[test]
+fn an_archive_during_a_compaction_removes_its_blocks_and_rows_from_the_new_file() {
+    let dir = adtb_testkit::scratch::Scratch::new("compact", "archive");
+    let archive = dir.path().join("a.txt");
+    let mut sim = Sim::new(10, Config::default());
+    process::run(&mut sim, move |rt| {
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        for block in 0..3 {
+            for i in 0..3 {
+                run(
+                    &db,
+                    &format!("insert entries {{ id: {}, by: 0 }}", block * 10 + i),
+                )
+                .unwrap();
+            }
+            nap(&rt, Duration::from_millis(1100));
+        }
+        printed(&db, "ledger digest");
+        printed(&db, &format!(r#"compact into "{COPY}""#));
+        let open_txn = db.begin(&crate::TxnOptions::default()).unwrap();
+        await_phase(&rt, &db, "waiting for calls");
+        let before = ledger_of(&db);
+        let first = &before.seals[0];
+        let gone: Vec<_> = (before.descriptors.iter())
+            .filter(|d| first.first <= d.position && d.position <= first.last)
+            .cloned()
+            .collect();
+        let n = gone.iter().flat_map(|d| d.seqs.clone()).max().unwrap();
+        printed(
+            &db,
+            &format!(
+                "archive audit through {n} to {:?}",
+                archive.display().to_string()
+            ),
+        );
+        let left = ledger_of(&db);
+        let rows = audit_seqs(&db);
+        assert!(
+            !left.seals.contains(first) && rows.iter().all(|&s| s > n),
+            "the archive removed block {} and the rows through {n}",
+            first.number
+        );
+        let old = file_id_at(&rt, FILE).unwrap();
+        open_txn.commit(None).unwrap();
+        wait_jobs(&rt, &db);
+        assert_ne!(old, file_id_at(&rt, FILE).unwrap(), "switched");
+        let now = ledger_of(&db);
+        assert!(
+            (now.seals.iter()).all(|s| s.number != first.number),
+            "block {} left the new file: {:?}",
+            first.number,
+            now.seals
+        );
+        assert!(
+            gone.iter().all(|d| !now.descriptors.contains(d)),
+            "the descriptors of block {} left the new file",
+            first.number
+        );
+        for s in &left.seals {
+            assert!(
+                now.seals.contains(s),
+                "the new file keeps block {}",
+                s.number
+            );
+        }
+        let kept = audit_seqs(&db);
+        assert!(kept.is_superset(&rows), "the new file keeps every row left");
+        assert!(
+            kept.iter().all(|&s| s > n),
+            "no row through {n} is in the new file"
+        );
+        db.close().unwrap();
+    });
+}
