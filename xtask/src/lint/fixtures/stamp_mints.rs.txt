@@ -1,0 +1,11 @@
+fn a() { let s = Stamp::new(tid, 0, body); }
+fn b() { let s = storage::Stamp::new(tid, 0, body); }
+fn c() { let f = Stamp::new; }
+fn d() { let s = heap.stamp(tid, field); }
+fn e() { txns.commit_stamped(pager, begun, &stamps, check, then); }
+fn g() { Transactions::commit_stamped(&txns, pager, begun, &stamps, check, then); }
+use adtb_store::storage::Stamp as Mark;
+fn h() { let s = p.stamp; }
+fn i() { let s = Stamp { tid, field, body }; }
+fn j() { let s = host.stamped(); }
+fn k() { let s = Other::new(tid); }

@@ -771,3 +771,19 @@ within = "testing"
 kind = "ratchet"
 why = "A `testing` feature gate lends a crate's internals to other crates' tests, so a change inside the crate breaks tests outside it, and the surface those tests see differs from the one users see; each gate counts, and each item a gated module declares `pub` or re-exports."
 fix = "Test the item where it lives, under `cfg(test)`, or through the crate's public API; a gate stays only for an item another crate's test support must reach. Moving a gated item into a gated module, or re-exporting it from one, does not count: the module's item counts in the gate's place. A gate spelled through another feature that enables `testing`, or written inside a macro, does not count."
+
+[[rule]]
+query = "stamp-mints.tql"
+include = ["crates/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "crates/adtb-heap/src/heap/handle/put.rs",
+  "crates/adtb/src/write/finish.rs",
+  "crates/adtb/src/write/stamping.rs",
+]
+
+[rule.rows.stamp_mints]
+kind = "zero"
+why = "A stamp names 16 bytes of a version that a commit overwrites with its position, so a stamp minted or committed outside the commit path can overwrite a field that holds no `Commit` row's position."
+fix = "Mint a stamp only by inserting a `Commit` row through `write::Recorded::By`, and commit it only through `Database::commit_ending`; a wrapper of another name does not count."

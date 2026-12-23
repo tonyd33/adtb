@@ -751,6 +751,14 @@ fn a_host_path_through_fs_in_place_in_a_use_or_macro_an_extern_std_or_a_path_met
 }
 
 #[test]
+fn a_stamp_mint_or_a_stamped_commit_by_path_value_method_or_rename_is_a_site() {
+    assert_eq!(
+        sites_of("stamp-mints.tql", "stamp_mints", "stamp_mints.rs.txt"),
+        lines_of("stamp_mints.rs.txt", &[1, 2, 3, 4, 5, 6, 7])
+    );
+}
+
+#[test]
 fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_is_a_site() {
     assert_eq!(
         sites_of("from-raw.tql", "from_raw", "fromraw.rs.txt"),

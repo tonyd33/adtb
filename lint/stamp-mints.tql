@@ -1,0 +1,27 @@
+-- stamp_mints: each naming of the mint of a commit stamp or of a commit taking stamps: a path
+-- ending in `Stamp::new`, called or passed as a value, a method call of `stamp` or
+-- `commit_stamped`, a path naming the last, or a `use .. as` rename of `Stamp` or of one of the
+-- two. Not seen: a call through a function of
+-- another name that wraps one, a path naming `stamp`, which a module of that name shares, and a
+-- path written in a macro's arguments.
+
+paths = do {
+  p <- descendants_of_kind :scoped_identifier;
+  guard $ text p ~ r"((^|::|<)\s*Stamp\s*>?\s*::\s*new|::\s*commit_stamped)$";
+  return p;
+};
+
+methods = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  guard $ has (#field | keep (\n -> text n ~ r"^(stamp|commit_stamped)$")) f;
+  return c;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)(Stamp|stamp|commit_stamped)\s+as\s";
+  return u;
+};
+
+main = paths `alt` methods `alt` renames | arr range;

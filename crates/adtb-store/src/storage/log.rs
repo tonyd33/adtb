@@ -869,7 +869,7 @@ impl<R: Runtime> Pager<R> {
     /// Panics:
     /// - A page of `stamps` does not hold the version transaction `xid` inserted at its TID, or
     ///   is a page of `pids` or of another stamp.
-    pub fn commit_at<F>(
+    pub(crate) fn commit_at<F>(
         &self,
         xid: u64,
         (wall_nanos, migrated): (u64, Option<u64>),
