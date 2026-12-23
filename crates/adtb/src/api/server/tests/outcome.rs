@@ -703,7 +703,7 @@ fn preludes() -> [Schema; 2] {
 fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_its_fields() {
     let [shipped, reversed] = preludes();
     let ids = ids();
-    assert_eq!(74, ids.len());
+    assert_eq!(75, ids.len());
     let mut fields_moved = 0;
     for id in ids {
         let (def, at) = position(&shipped, id);
@@ -770,6 +770,10 @@ fn each_origin_and_outcome_has_its_value_under_the_shipped_and_the_reversed_prel
             (
                 CallOrigin::AdHoc([0xab; 32]),
                 &*format!("AdHoc {{ text: 0x{} }}", "ab".repeat(32)),
+            ),
+            (
+                CallOrigin::Migration { version: 3 },
+                "Migration { version: 3 }",
             ),
         ];
         for (call, want) in origins {

@@ -77,7 +77,8 @@ impl<R: Runtime> Database<R> {
         let txns = &self.session.txns;
         let committed = match (begun, &placed) {
             (Some(begun), Some(p)) => {
-                txns.commit_stamped(&self.pager, (begun, upto), &[p.stamp], check, then)
+                let stamps = (&[p.stamp][..], &[][..], |_: &mut [&mut [u8]]| {});
+                txns.commit_stamped(&self.pager, (begun, upto), stamps, check, then)
             }
             (begun, _) => txns.commit_with(&self.pager, begun, upto, check, then),
         };

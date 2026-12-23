@@ -156,6 +156,7 @@ type Origin = Registered  { bundle: Text, query: I32 }
             | Function    { name: Text }
             | AdHoc       { text: Bytes }
             | Interactive
+            | Migration   { version: I64 }
 type Outcome = Succeeded | Failed { error: Error }
 ```
 

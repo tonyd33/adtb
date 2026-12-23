@@ -451,26 +451,6 @@ impl<R: Runtime> Transactions<R> {
         .map_err(either)
     }
 
-    /// Commit the transaction of `begun` as [`Transactions::commit_changing`] does, changing the
-    /// pages `pids` through `also`, which takes them in that order.
-    pub fn commit_changing_pages(
-        &self,
-        pager: &Pager<R>,
-        begun: Begun,
-        pids: &[Pid],
-        also: impl FnOnce(&mut [&mut [u8]]),
-    ) -> Result<Committed<'_>, Error> {
-        self.commit_also(
-            pager,
-            Some(begun),
-            None,
-            |_| Ok(()),
-            |_| {},
-            (pids, &[], also),
-        )
-        .map_err(either)
-    }
-
     /// Commit a transaction: a writer by `begun`, a reader by `begun` of `None`, whose snapshot
     /// reads the commits up to `read`. Under the serializer's lock, run `check`, then record the
     /// writer's commit with its time when history is kept, publish its position, and run `then`.
@@ -495,25 +475,28 @@ impl<R: Runtime> Transactions<R> {
     }
 
     /// Commit the writer of `begun` as [`Transactions::commit_with`] does, each of `stamps`
-    /// holding the position of its commit record.
+    /// holding the position of its commit record, and the pages `pids` changed through `also`,
+    /// which takes them in that order.
     ///
     /// Postconditions:
-    /// - On success the commit record and every stamp lie in one log batch, and each stamp's
-    ///   field holds the epoch of the log and the LSN of the commit record.
-    /// - On failure nothing is stamped and the transaction is aborted, as `commit_with` fails.
+    /// - On success the commit record, every stamp and the change of `also` lie in one log
+    ///   batch, and each stamp's field holds the epoch of the log and the LSN of the commit
+    ///   record.
+    /// - On failure nothing is stamped or changed and the transaction is aborted, as
+    ///   `commit_with` fails.
     ///
     /// Panics:
     /// - A stamp's page does not hold, at its TID, a version the transaction inserted, or two
-    ///   stamps lie on one page.
+    ///   stamps lie on one page, or a stamp lies on a page of `pids`.
     pub fn commit_stamped<E: From<Error>>(
         &self,
         pager: &Pager<R>,
         (begun, read): (Begun, Option<Lsn>),
-        stamps: &[Stamp],
+        (stamps, pids, also): (&[Stamp], &[Pid], impl FnOnce(&mut [&mut [u8]])),
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
-        self.commit_also(pager, Some(begun), read, check, then, (&[], stamps, |_| {}))
+        self.commit_also(pager, Some(begun), read, check, then, (pids, stamps, also))
     }
 
     /// Commit as [`Transactions::commit_with`] does, a writer's commit record logged in one batch

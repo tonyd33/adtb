@@ -1,14 +1,23 @@
-//! The codec of `catalog::audit`, and the `SchemaOp` rows a migration writes to it.
+//! The codec of `catalog::audit`, and the `SchemaOp` and `Commit` rows a migration writes to it.
 
-use adtb_lang::ids::engine_ctor as k;
+use std::collections::BTreeSet;
 
+use adtb_lang::ids::{CatRelId, engine_ctor as k};
+use adtb_lang::schema::Schema;
+use adtb_lang::types::RelId;
+use adtb_store::storage::Stamp;
+
+use crate::exec::{self, Val};
 use crate::key::Value;
 use crate::runtime::Runtime;
 use crate::sequence::{CounterError, Sequences};
 
+use super::hosts::classify;
+use super::ids::relation as relation_of;
+use super::read::Snapshot;
 use super::{
-    Catalog, Codec, Ctor, Decode, Error, Field, Fields, Migrating, Relation, ctor_fields, field,
-    relation,
+    Broken, Catalog, Codec, Ctor, Decode, Error, Field, Fields, Migrating, Relation, ctor_fields,
+    field, relation,
 };
 
 /// A row of `catalog::audit`, its codec encoding the rows the engine writes.
@@ -187,12 +196,36 @@ impl Decode for AuditRow {
 const SCHEMA_OP_VERSION: Field = field(SCHEMA_OP, "version");
 
 /// The role that appended a migration to the log and the canonical text of its principal, as the
-/// migration's `SchemaOp` rows state them.
-#[derive(Clone, Copy, Debug)]
+/// migration's `SchemaOp` rows state them, and the builder of its `Commit` row.
+#[derive(Clone, Copy)]
 pub(crate) struct Author<'a> {
     pub(crate) role: &'a str,
     pub(crate) principal: &'a str,
+    pub(crate) commit: CommitRow<'a>,
 }
+
+/// A migration's rewrite of the rows of user relations: each row it deletes, of `before`, the
+/// schema it migrates from, and each it inserts, of `after`, the schema it produces, with the
+/// relation it is a row of.
+pub(crate) struct Rewritten<'a> {
+    pub(crate) before: &'a Schema,
+    pub(crate) deleted: Vec<(RelId, Val)>,
+    pub(crate) after: &'a Schema,
+    pub(crate) inserted: Vec<(RelId, Val)>,
+}
+
+/// What a migration's `Commit` row states beside its change set: its number, the time it is
+/// written, and the schema version the migration produces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Numbered {
+    pub(crate) seq: i64,
+    pub(crate) at: i64,
+    pub(crate) version: i64,
+}
+
+/// Returns the `Commit` row of `catalog::audit` of a migration rewriting rows as its first
+/// argument states, a row of its `after` schema whose position is all ones, or why it has none.
+pub(crate) type CommitRow<'a> = &'a dyn Fn(&Rewritten<'_>, Numbered) -> Result<Val, String>;
 
 impl Codec<AuditRow> {
     /// Returns the position of `SchemaOp` and the stored row numbered `seq`, written at `at`, of
@@ -219,18 +252,12 @@ impl Codec<AuditRow> {
 }
 
 impl Catalog {
-    /// Write, as `m.x`, one `SchemaOp` row of `catalog::audit` at `at` for each of the `count`
-    /// operators `author` appended producing this catalog's version, each numbered by a draw from
-    /// the page of id counters, allocating it when the catalog has none.
-    pub(super) fn record_schema_ops<R: Runtime>(
+    /// Returns the page of id counters, which numbers the rows of `catalog::audit`, allocating it
+    /// when the catalog has none.
+    pub(super) fn audit_counters<R: Runtime>(
         &mut self,
         m: &Migrating<'_, R>,
-        (author, at): (Author<'_>, i64),
-        count: usize,
-    ) -> Result<(), Error> {
-        let codec = Codec::<AuditRow>::new(self.schema());
-        let version = i64::try_from(self.source.version())
-            .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?;
+    ) -> Result<Sequences, Error> {
         let page = match self.sequences() {
             Some(page) => page,
             None => {
@@ -239,19 +266,124 @@ impl Catalog {
                 page
             }
         };
-        let mut counters = Sequences::open(m.pager, page)?;
+        Ok(Sequences::open(m.pager, page)?)
+    }
+
+    /// Returns the next number of a row of `catalog::audit`, drawn from `counters`.
+    fn audit_seq<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        counters: &mut Sequences,
+    ) -> Result<i64, Error> {
+        let relation = Codec::<AuditRow>::new(self.schema()).relation();
+        counters.draw(m.pager, relation.0, 1).map_err(|e| match e {
+            CounterError::Exhausted => Error::Refused(vec![
+                "the sequence numbers of catalog::audit are spent".to_owned(),
+            ]),
+            e @ (CounterError::Page(_) | CounterError::Index(_) | CounterError::Full(_)) => {
+                e.into()
+            }
+        })
+    }
+
+    /// Write, as `m.x`, the `Commit` row of a migration from `before`, this catalog's source,
+    /// that `author` appended producing this catalog's version, written at `at`, when it rewrites
+    /// a row of a user relation, the relations `rewritten` names, its position all ones. Returns
+    /// the stamp of its position, `None` when it rewrites no such row.
+    ///
+    /// Precondition: this catalog holds what the migration wrote, readable at `m`'s snapshot
+    /// with its writes, and `before` holds the rows before it.
+    pub(super) fn record_commit<R: Runtime>(
+        &mut self,
+        (m, counters): (&Migrating<'_, R>, &mut Sequences),
+        (before, rewritten): (&Catalog, &BTreeSet<CatRelId>),
+        (author, at): (Author<'_>, i64),
+    ) -> Result<Option<Stamp>, Error> {
+        let deleted = before.user_rows(&Snapshot::of(m), rewritten)?;
+        let inserted = self.user_rows(&Snapshot::writing(m), rewritten)?;
+        if deleted.is_empty() && inserted.is_empty() {
+            return Ok(None);
+        }
+        let numbered = Numbered {
+            seq: self.audit_seq(m, counters)?,
+            at,
+            version: i64::try_from(self.source.version())
+                .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?,
+        };
+        let rewrite = Rewritten {
+            before: before.schema(),
+            deleted,
+            after: self.schema(),
+            inserted,
+        };
+        let row = (author.commit)(&rewrite, numbered).map_err(Broken::MigrationCommit)?;
+        let codec = Codec::<AuditRow>::new(self.schema());
+        let (ctor, field) = codec.place(COMMIT_POSITION);
+        let Val::Ctor(c, fields) = &row else {
+            return Err(
+                Broken::MigrationCommit(format!("the row is no constructor: {row}")).into(),
+            );
+        };
+        if *c != ctor {
+            return Err(
+                Broken::MigrationCommit(format!("the row is no `Commit` row: {row}")).into(),
+            );
+        }
+        let stored = exec::row(self.schema(), codec.relation(), ctor)
+            .iter()
+            .zip(fields.iter())
+            .map(|((_, t), v)| exec::to_stored(&exec::field_type(self.schema(), t), v))
+            .collect::<Result<Vec<Value>, _>>()
+            .map_err(|e| classify("a migration's `Commit` row", e, Broken::Converted))?;
+        let tid = self.insert_one(m, codec.relation(), ctor, &stored)?;
+        let stamp = (self.heap(codec.relation(), ctor).stamp(tid, field)).ok_or_else(|| {
+            Broken::MigrationCommit("its heap stores no position in its fixed part".to_owned())
+        })?;
+        Ok(Some(stamp))
+    }
+
+    /// Returns each row of the user relations `rewritten` names that `at` sees, with its
+    /// relation.
+    fn user_rows<R: Runtime>(
+        &self,
+        at: &Snapshot<'_, R>,
+        rewritten: &BTreeSet<CatRelId>,
+    ) -> Result<Vec<(RelId, Val)>, Error> {
+        let schema = self.schema();
+        let mut out = Vec::new();
+        for &rid in rewritten {
+            let Some(r) = relation_of(schema, rid) else {
+                continue;
+            };
+            if schema.module(schema.relation(r).module).engine {
+                continue;
+            }
+            for (c, row) in self.rows(at, r)? {
+                let convs: Vec<_> = (exec::row(schema, r, c).iter())
+                    .map(|(_, t)| exec::conv(schema, t))
+                    .collect();
+                let fields = exec::from_stored_row(&convs, &row)
+                    .map_err(|e| classify("a migrated row", e, Broken::Converted))?;
+                out.push((r, Val::ctor(c, fields)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Write, as `m.x`, one `SchemaOp` row of `catalog::audit` at `at` for each of the `count`
+    /// operators `author` appended producing this catalog's version, each numbered by a draw from
+    /// `counters`.
+    pub(super) fn record_schema_ops<R: Runtime>(
+        &mut self,
+        (m, counters): (&Migrating<'_, R>, &mut Sequences),
+        (author, at): (Author<'_>, i64),
+        count: usize,
+    ) -> Result<(), Error> {
+        let codec = Codec::<AuditRow>::new(self.schema());
+        let version = i64::try_from(self.source.version())
+            .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?;
         for _ in 0..count {
-            let seq = counters
-                .draw(m.pager, codec.relation().0, 1)
-                .map_err(|e| match e {
-                    CounterError::Exhausted => Error::Refused(vec![
-                        "the sequence numbers of catalog::audit are spent".to_owned(),
-                    ]),
-                    e
-                    @ (CounterError::Page(_) | CounterError::Index(_) | CounterError::Full(_)) => {
-                        e.into()
-                    }
-                })?;
+            let seq = self.audit_seq(m, counters)?;
             let (c, row) = codec.schema_op(seq, at, author, version);
             self.insert(m, codec.relation(), c, &row)?;
         }

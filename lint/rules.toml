@@ -779,6 +779,8 @@ exclude = [
   "**/tests.rs",
   "**/tests/**",
   "crates/adtb-heap/src/heap/handle/put.rs",
+  "crates/adtb/src/catalog/audit.rs",
+  "crates/adtb/src/catalog/transaction.rs",
   "crates/adtb/src/write/finish.rs",
   "crates/adtb/src/write/stamping.rs",
 ]
@@ -786,4 +788,4 @@ exclude = [
 [rule.rows.stamp_mints]
 kind = "zero"
 why = "A stamp names 16 bytes of a version that a commit overwrites with its position, so a stamp minted or committed outside the commit path can overwrite a field that holds no `Commit` row's position."
-fix = "Mint a stamp only by inserting a `Commit` row through `write::Recorded::By`, and commit it only through `Database::commit_ending`; a wrapper of another name does not count."
+fix = "Mint a stamp only by inserting a `Commit` row through `write::Recorded::By` or a migration's `Catalog::record_commit`, and commit it only through `Database::commit_ending` or the catalog's `Change::commit_naming`; a wrapper of another name does not count."

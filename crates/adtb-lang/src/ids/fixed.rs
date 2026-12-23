@@ -70,6 +70,7 @@ pub const TYPES: &[FixedType] = &[
             ("Function", 43),
             ("AdHoc", 44),
             ("Interactive", 485),
+            ("Migration", 486),
         ],
     ),
     (
@@ -642,6 +643,7 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "Operator", "AddField"), "owner"),
     (fixed_ctor("catalog", "Decoy", "Decoy"), "key"),
     (fixed_ctor("catalog", "AuditEvent", "Login"), "listener"),
+    (fixed_ctor("prelude", "Origin", "Migration"), "version"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1277,6 +1279,7 @@ pub mod engine_ctor {
             ORIGIN_FUNCTION "Function",
             ORIGIN_AD_HOC "AdHoc",
             ORIGIN_INTERACTIVE "Interactive",
+            ORIGIN_MIGRATION "Migration",
         }
         "prelude" "Outcome" { OUTCOME_SUCCEEDED "Succeeded", OUTCOME_FAILED "Failed" }
         "sys" "Finding" {

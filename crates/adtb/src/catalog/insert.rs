@@ -1,6 +1,6 @@
 use adtb_lang::types::RelId;
 
-use crate::key::{Entry, Value};
+use crate::key::{Entry, Tid, Value};
 use crate::runtime::Runtime;
 
 use super::admit::Admitted;
@@ -33,6 +33,23 @@ impl Catalog {
         self.insert_all(m, &self.admitted(m.pager, r, c, [row.to_vec()])?)
     }
 
+    /// Insert `row` of constructor `c` into relation `r` as `m.x`, with an entry in every index
+    /// over `c`, once [`Catalog::admitted`] admits it. Returns the TID of its version.
+    pub(super) fn insert_one<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        r: RelId,
+        c: u32,
+        row: &[Value],
+    ) -> Result<Tid, Error> {
+        let admitted = self.admitted(m.pager, r, c, [row.to_vec()])?;
+        let mut at = None;
+        for rows in admitted.rows().values().flat_map(|ctors| ctors.values()) {
+            self.insert_ctor(m, (r, c), rows, &mut |tid| at = Some(tid))?;
+        }
+        Ok(at.expect("an admitted row is inserted"))
+    }
+
     /// Insert `rows` as `m.x`, each constructor relation's in order, with an entry in every index
     /// over its constructor.
     ///
@@ -48,7 +65,7 @@ impl Catalog {
                 relation(self.schema(), rid).expect("admitted rows are of the catalog's relations");
             for (&cid, rows) in ctors {
                 let c = ctor_index(self.schema(), r, cid).expect("a constructor of the relation");
-                self.insert_ctor(m, r, c, rows)?;
+                self.insert_ctor(m, (r, c), rows, &mut |_| {})?;
             }
         }
         Ok(())
@@ -103,12 +120,14 @@ impl Catalog {
         Ok(())
     }
 
+    /// Insert `rows` of constructor `c` of relation `r` as `m.x`, with an entry in every index
+    /// over `c`, passing the TID of each version to `placed`.
     fn insert_ctor<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
-        r: RelId,
-        c: u32,
+        (r, c): (RelId, u32),
         rows: &[Vec<Value>],
+        placed: &mut dyn FnMut(Tid),
     ) -> Result<(), Error> {
         let pager = m.pager;
         let ctor = stored(ctor_id(self.schema(), r, c));
@@ -122,6 +141,7 @@ impl Catalog {
             Ok(Keyed { row, entries })
         });
         m.insert_all(self.heap(r, c), keyed, |k, tid| {
+            placed(tid);
             for (index, key) in k.entries {
                 let fresh = index.insert(pager, &Entry { key, ctor, tid })?;
                 assert!(fresh, "a new row's entry is not in its index yet");

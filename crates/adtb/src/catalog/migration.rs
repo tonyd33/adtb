@@ -21,7 +21,7 @@ use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
 use crate::plan::{HeapId, repr};
 use crate::runtime::Runtime;
-use adtb_store::storage::Pager;
+use adtb_store::storage::{Pager, Stamp};
 
 use super::admit::{self, Indexing};
 use super::audit::Author;
@@ -71,7 +71,8 @@ impl Catalog {
     /// commit.
     ///
     /// Write, in the migration's transaction, one `SchemaOp` row of `catalog::audit` per
-    /// operator, naming `author`.
+    /// operator, naming `author`, and, when it rewrites a row of a user relation, its `Commit` row,
+    /// which its commit stamps with its position.
     pub(crate) fn migrate_by<R: Runtime>(
         &mut self,
         (pager, txns): (&Pager<R>, &Transactions<R>),
@@ -133,7 +134,7 @@ impl Catalog {
         let change = Change::begin(pager, txns, Scope::Every)?.mark(self.root)?;
         let before = (self.source.grants.clone(), self.sequences);
         let applied = self.apply(&change, text, grantees, (new, author));
-        let (c, dormant) = match applied {
+        let (c, dormant, stamp) = match applied {
             Ok(applied) => applied,
             Err(e) => {
                 (self.source.grants, self.sequences) = before;
@@ -151,7 +152,8 @@ impl Catalog {
                 return Err(change.fail(self, self.structures().refusal(mark)));
             }
         };
-        let landed = match change.commit_naming(self.root, |r| r.sequences = sequences, release) {
+        let named = (self.root, release, stamp.as_slice());
+        let landed = match change.commit_naming(named, |r| r.sequences = sequences) {
             Ok(landed) => landed,
             Err(e) => {
                 (self.source.grants, self.sequences) = before;
@@ -163,17 +165,18 @@ impl Catalog {
         Ok(dormant)
     }
 
-    /// Returns the catalog `text` migrates this one to in the transaction of `change`, and each
-    /// dormant row it writes. First give each grant of the source with no row its row, and
-    /// allocate the page of id counters when a grant needs an id and the catalog has none: the
-    /// change commits both or neither with the migration.
+    /// Returns the catalog `text` migrates this one to in the transaction of `change`, each
+    /// dormant row it writes, and the stamp of its `Commit` row when it writes one. First give
+    /// each grant of the source with no row its row, and allocate the page of id counters when a
+    /// grant needs an id and the catalog has none: the change commits both or neither with the
+    /// migration.
     fn apply<R: Runtime>(
         &mut self,
         change: &Change<'_, R>,
         text: &str,
         grantees: Grantees,
         (new, author): (bool, Option<Author<'_>>),
-    ) -> Result<(Catalog, Vec<Dormant>), Error> {
+    ) -> Result<(Catalog, Vec<Dormant>, Option<Stamp>), Error> {
         let m = change.writes();
         let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
         if unrecorded && self.sequences().is_none() {
@@ -220,13 +223,17 @@ impl Catalog {
         };
         let (mut c, written) =
             self.mapped(m, (&file, text, &stepped), prepared, &rewritten, readers)?;
+        let mut stamp = None;
         if let Some(author) = author {
             let at = micros(m.pager.wall());
-            c.record_schema_ops(m, (author, at), file.operators.len())?;
+            let mut counters = c.audit_counters(m)?;
+            let numbering = (m, &mut counters);
+            c.record_schema_ops(numbering, (author, at), file.operators.len())?;
+            stamp = c.record_commit((m, &mut counters), (self, &rewritten), (author, at))?;
         }
         change.reserve(self, c.next_heap)?;
         dormant.extend(written);
-        Ok((c, dormant))
+        Ok((c, dormant, stamp))
     }
 
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when

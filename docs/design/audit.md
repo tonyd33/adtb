@@ -145,12 +145,16 @@ Enforcers:
 - Lint, the zero row `stamp_mints`: a `Stamp`, naming a row's TID and
   the offset of a fixed-width `Position` field in its body, is minted
   only by inserting a `Commit` row through the write path's audit
-  writer, and committed only through the engine's commit of a
-  statement's transaction. The type alone does not hold this: the
+  writer or a migration's catalog transaction, and committed only
+  through the engine's commit of a statement's transaction or the
+  catalog transaction's commit. The type alone does not hold this: the
   store and the heap mint a `Stamp` for any TID.
-- Single gate: the write path's commit builds the `Commit` row and calls
-  `commit_stamped` in one function, the only writer of a `Commit` row;
-  `Transactions::commit_with` takes no `Stamp`.
+- Two gates: the write path's commit builds the `Commit` row and calls
+  `commit_stamped` in one function, and a migration that rewrites rows
+  of a user relation inserts its `Commit` row in its catalog
+  transaction, whose commit passes the stamp to `commit_stamped`; no
+  other code writes a `Commit` row. `Transactions::commit_with` takes
+  no `Stamp`.
 - Single gate in the store: `Append` writes every stamp target and the commit record
   in one call, and asserts in every build that the commit record's LSN
   is the one it stamped.

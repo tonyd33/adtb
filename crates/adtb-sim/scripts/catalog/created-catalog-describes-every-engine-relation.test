@@ -236,7 +236,7 @@ prelude::Fault order DivisionByZero < ArithmeticOverflow < OutOfRange < NotFinit
 prelude::Limit order Time < Memory < Rounds
 prelude::Notice order LeaseExpiring < ShuttingDown < ConstructorEnabled < BundleRetired < BlockingMigration < UpgradeRequired
 prelude::Option order None < Some
-prelude::Origin order Registered < Function < AdHoc < Interactive
+prelude::Origin order Registered < Function < AdHoc < Interactive < Migration
 prelude::Outcome order Succeeded < Failed
 prelude::Overflow order Clamp < Reject
 prelude::Principal order EndUser < Service < Anonymous

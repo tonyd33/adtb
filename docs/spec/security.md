@@ -862,6 +862,7 @@ type Origin = Registered  { bundle: Text, query: I32 }
             | Function    { name: Text }
             | AdHoc       { text: Bytes }
             | Interactive
+            | Migration   { version: I64 }
 type Outcome = Succeeded | Failed { error: Error }
 ```
 
@@ -875,9 +876,10 @@ its bundle, or 0 for a refused binding, `name` a schema function called
 directly, and `text` the BLAKE3-256 hash of ad hoc text. The `origin`
 of a `Commit` row is `Registered` only for the commit of one call of a
 registered query or transaction, `AdHoc` only for the commit of one ad
-hoc text, and `Interactive` for the commit of a transaction its client
+hoc text, `Interactive` for the commit of a transaction its client
 began and committed, its statements sent one at a time, in process or
-over a session. `args`
+over a session, and `Migration` for the commit of a migration, `version`
+the schema version it produces. `args`
 is the BLAKE3-256 hash of the call's arguments in the wire encoding at
 the bundle's pinned version ([wire.md](wire.md#4-value-encoding)). For
 ad hoc text, `args` hashes one line `name=value` per parameter, the
@@ -895,7 +897,9 @@ a FeedChanges message ([wire.md](wire.md#93-feed-messages)): each
 constructor relation of a user relation the commit changed, in order of
 relation variable id and then constructor tag, with its rows inserted
 and its rows deleted, each list in ascending order of the rows'
-encodings. A query may read `changes` only under the column rule for
+encodings. The change set of a migration holds the rows it deletes
+encoded at the version it migrates from, and the rows it inserts at the
+version it produces. A query may read `changes` only under the column rule for
 catalog relations: with `read` on every constructor set and field the
 change set covers ([catalog.md](catalog.md#14-visibility)). `outcome` is
 `Succeeded`, or `Failed` with the error value returned

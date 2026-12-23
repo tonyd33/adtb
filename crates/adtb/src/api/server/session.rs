@@ -4,13 +4,20 @@ use crate::api::entered::{Enters, WeakHandle};
 use adtb_lang::types::{Base, Fields, RelId, Ty};
 use adtb_wire::wire::{self, Type};
 
+use adtb_lang::ids::engine_ctor as k;
+
+use crate::catalog::{
+    AuditRow, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN, COMMIT_POSITION, Codec, Numbered,
+    Rewritten,
+};
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Broken, Recorded, Txn};
 use adtb_store::storage::Position;
 
 use super::super::bundle::BundleWriter;
-use super::super::wire::{change_set, from_wire};
+use super::super::error_value::Sums;
+use super::super::wire::{change_set, from_wire, migration_change_set};
 use super::super::{Entered, Error, RejectReason, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
@@ -319,4 +326,40 @@ fn param_ty(w: &Type) -> Option<Ty> {
         | Type::Key { .. }
         | Type::Newtype { .. } => return None,
     }))
+}
+
+/// Returns the `Commit` row of a migration rewriting rows as `rewrite` states, numbered as `n`,
+/// stating `role` and `principal`: a row of `catalog::audit` at the schema the migration
+/// produces, its position all ones and its `changes` the digest of the migration's change set.
+/// Returns why when a row has no wire encoding.
+pub(in crate::api) fn migration_commit_row(
+    rewrite: &Rewritten<'_>,
+    n: Numbered,
+    (role, principal): (&str, &str),
+) -> Result<Val, String> {
+    let set = migration_change_set(
+        (rewrite.before, &rewrite.deleted),
+        (rewrite.after, &rewrite.inserted),
+    )
+    .map_err(|e| e.to_string())?;
+    let digest = blake3::hash(&set);
+    let origin = CallOrigin::Migration { version: n.version };
+    let head = COMMIT_HEAD;
+    let fields = vec![
+        (head.seq, Val::Int(n.seq)),
+        (head.at, Val::Instant(n.at)),
+        (head.role, Val::text(role)),
+        (head.principal, Val::text(principal)),
+        (
+            COMMIT_POSITION,
+            Val::ctor(0, vec![Val::Int(-1), Val::Int(-1)]),
+        ),
+        (COMMIT_ORIGIN, Sums::new(rewrite.after).origin(&origin)),
+        (
+            COMMIT_CHANGES,
+            Val::Bytes(Arc::from(&digest.as_bytes()[..])),
+        ),
+    ];
+    let (c, fields) = Codec::<AuditRow>::new(rewrite.after).encode(k::AUDIT_COMMIT, fields);
+    Ok(Val::ctor(c, fields))
 }

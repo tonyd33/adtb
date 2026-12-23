@@ -61,6 +61,10 @@ pub enum Broken {
     Admission(delta::Broken),
     /// A change of the catalog ended while its root page records this other change in progress.
     ChangeMoved(Changing),
+    /// A migration's `Commit` row is not built or stored as it states; why.
+    MigrationCommit(String),
+    /// Converting a migrated row to or from its stored form breaks a guarantee of the executor.
+    Converted(exec::Broken),
     /// A grant row id is drawn with no page of id counters named.
     NoSequences,
     /// A mark a read or change of the catalog meets is of no structure the catalog holds.
@@ -181,7 +185,10 @@ impl fmt::Display for Broken {
                 e.reason()
             ),
             Broken::Plan(b) => write!(f, "a broken invariant: {b}"),
-            Broken::IndexKey(b) | Broken::Validation(b) => write!(f, "{b}"),
+            Broken::IndexKey(b) | Broken::Validation(b) | Broken::Converted(b) => {
+                write!(f, "{b}")
+            }
+            Broken::MigrationCommit(why) => write!(f, "a migration's `Commit` row: {why}"),
             Broken::Map(b) => write!(f, "a data map fails: {b}"),
             Broken::NotASet(v) => write!(f, "a constraint returns a set, found {v:?}"),
             Broken::NotSetTyped(t) => write!(f, "a constraint is typed as a set, found {t:?}"),

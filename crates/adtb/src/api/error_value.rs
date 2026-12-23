@@ -84,6 +84,7 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::ORIGIN_FUNCTION, &["name"]),
     ctor_fields(k::ORIGIN_AD_HOC, &["text"]),
     ctor_fields(k::ORIGIN_INTERACTIVE, &[]),
+    ctor_fields(k::ORIGIN_MIGRATION, &["version"]),
     ctor_fields(k::OUTCOME_FAILED, &["error"]),
     ctor_fields(k::RETRY_FENCED, &[]),
     ctor_fields(k::RETRY_SHUTDOWN, &[]),
@@ -205,6 +206,9 @@ impl Sums {
             CallOrigin::Function { name } => ctor!(k::ORIGIN_FUNCTION, "name": Part::Text(name)),
             CallOrigin::AdHoc(text) => ctor!(k::ORIGIN_AD_HOC, "text": Part::Bytes(text)),
             CallOrigin::Interactive => ctor!(k::ORIGIN_INTERACTIVE),
+            CallOrigin::Migration { version } => {
+                ctor!(k::ORIGIN_MIGRATION, "version": Part::Int(*version))
+            }
         };
         self.whole(part, self.prelude.origin())
     }

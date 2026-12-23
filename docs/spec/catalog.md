@@ -1150,7 +1150,7 @@ Prelude:
 | 33 | `Uuid` | 34 (one constructor) |
 | 35 | `Span` | 36 (one constructor) |
 | 37 | `Principal`, the default only | 38 `EndUser`, 39 `Service`, 40 `Anonymous` |
-| 41 | `Origin` | 42 `Registered`, 43 `Function`, 44 `AdHoc` |
+| 41 | `Origin` | 42 `Registered`, 43 `Function`, 44 `AdHoc`, 485 `Interactive`, 486 `Migration` |
 | 45 | `Outcome` | 46 `Succeeded`, 47 `Failed` |
 | 48 | `Error` | 49 `Retry`, 50 `Rejected`, 51 `Fatal` |
 | 52 | `TxnId` | 53 (one constructor) |
@@ -1319,7 +1319,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 485 to 1023 are unassigned.
+to 309 and from 487 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1341,8 +1341,9 @@ ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `ArchiveState` its fields `destination`, `archived`, `lag` and
 `failure` at ids 576 to 579, `Setting.QueryStatsLimit` its field
 `shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
-or the constructor of a field, at id 581, `Decoy` its field `key` at id 582, and
-`AuditEvent.Login` its field `listener` at id 583.
+or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
+`AuditEvent.Login` its field `listener` at id 583, and `Origin.Migration` its field
+`version` at id 584.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;

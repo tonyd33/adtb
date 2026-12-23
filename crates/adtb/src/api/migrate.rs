@@ -17,6 +17,7 @@ use adtb_store::storage::Pageless;
 use adtb_store::storage::{MarkFailure, Opening, Pager, Quarantine};
 
 use super::cause::{Broken, Failure, corrupt};
+use super::server::migration_commit_row;
 use super::text::parse_new;
 use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
@@ -77,9 +78,13 @@ pub(super) fn migrate<'p, R: Runtime>(
             catalog.replay_holding((pager, txns), text, held).map(drop)
         } else {
             let principal = super::server::owner_principal(catalog.schema()).map_err(refused)?;
+            let commit = |rewrite: &catalog::Rewritten<'_>, n| {
+                migration_commit_row(rewrite, n, (super::OWNER_ROLE, &principal))
+            };
             let author = catalog::Author {
                 role: super::OWNER_ROLE,
                 principal: &principal,
+                commit: &commit,
             };
             catalog.migrate_by((pager, txns), text, author)
         };

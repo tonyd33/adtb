@@ -770,6 +770,8 @@ pub(in super::super) enum CallOrigin {
     /// The commit of a transaction its client ran statement by statement, in process or over a
     /// session.
     Interactive,
+    /// The commit of a migration producing schema version `version`.
+    Migration { version: i64 },
 }
 
 /// An authentication attempt as its `Login` audit row states it: the role the Hello names, the

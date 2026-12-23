@@ -2,10 +2,10 @@
 //! its mark on the catalog root, and its commit or abandon.
 
 use crate::faults;
-use crate::mvcc::{Begun, Committed, Scope, Transactions};
+use crate::mvcc::{self, Begun, Committed, Scope, Transactions};
 use crate::runtime::Runtime;
 use crate::write::RebuildTurn;
-use adtb_store::storage::{Lsn, Pager, Pid, Release};
+use adtb_store::storage::{Lsn, Pager, Pid, Release, Stamp};
 
 use super::root::{self, Changing, Root};
 use super::{Catalog, Error, Migrating, update_root};
@@ -112,20 +112,19 @@ impl<'a, R: Runtime> Change<'a, R> {
         self.m.txns.migrating(&self.begun, version);
     }
 
-    /// Release the snapshot and commit, changing the catalog root page `root` through `also` and
-    /// removing the marks of `release` in the log batch of the commit record. Returns the commit,
-    /// its mark still recorded.
+    /// Release the snapshot and commit, changing the catalog root page `root` through `also`,
+    /// removing the marks of `release`, and stamping each of `stamps` with the commit's position,
+    /// in the log batch of the commit record. Returns the commit, its mark still recorded.
     ///
-    /// Precondition: the transaction drops each heap and index `release` names, or builds it
-    /// again whole.
+    /// Preconditions: the transaction drops each heap and index `release` names, or builds it
+    /// again whole; it inserted the version each of `stamps` names, and no two lie on one page.
     ///
-    /// Fail as [`Transactions::commit`] does, the transaction aborted, its mark and every mark of
-    /// `release` kept.
+    /// Fail as [`Transactions::commit`] does, the transaction aborted, nothing stamped, its mark
+    /// and every mark of `release` kept.
     pub(super) fn commit_naming(
         self,
-        root: Pid,
+        (root, release, stamps): (Pid, Option<Release>, &[Stamp]),
         also: impl FnOnce(&mut Root),
-        release: Option<Release>,
     ) -> Result<Landed<'a>, Error> {
         let Change { begun, m, mark } = self;
         let (pager, txns) = (m.pager, m.txns);
@@ -135,19 +134,28 @@ impl<'a, R: Runtime> Change<'a, R> {
             also(&mut named);
             named.write(p);
         };
-        let Some(release) = release else {
-            let committed = txns.commit_changing(pager, begun, root, name)?;
-            return Ok(Landed { committed, mark });
-        };
-        let pids = [root, release.page()];
-        let committed = txns.commit_changing_pages(pager, begun, &pids, |p| {
+        let pids: Vec<Pid> = std::iter::once(root)
+            .chain(release.as_ref().map(Release::page))
+            .collect();
+        let change = |p: &mut [&mut [u8]]| {
             name(&mut *p[0]);
-            pager.release_on(&release, &mut *p[1]);
-        });
+            if let Some(release) = &release {
+                pager.release_on(release, &mut *p[1]);
+            }
+        };
+        let committed = txns.commit_stamped(
+            pager,
+            (begun, None),
+            (stamps, &pids, change),
+            |_| Ok::<(), mvcc::Error>(()),
+            |_| {},
+        );
         match committed {
             Ok(committed) => Ok(Landed { committed, mark }),
-            Err(e) => {
-                pager.unrelease(&release);
+            Err(Ok(e) | Err(e)) => {
+                if let Some(release) = &release {
+                    pager.unrelease(release);
+                }
                 Err(e.into())
             }
         }

@@ -44,6 +44,7 @@ use crate::runtime::Runtime;
 use super::{Database, Entered, Error, OWNER_ID, OWNER_ROLE, RejectReason, TxnId};
 use grant::Calls;
 use manage::Manage;
+pub(super) use session::migration_commit_row;
 use store::Changes;
 pub(super) use tables::{CallOrigin, CommitBy};
 use tables::{Given, Grant, Tables};
