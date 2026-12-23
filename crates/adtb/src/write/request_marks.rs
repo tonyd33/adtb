@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f, engine_rel};
+use adtb_lang::schema::ctor;
 
-use crate::catalog::engine_relation;
+use crate::catalog::{self, engine_relation};
 use crate::exec::Val;
 use crate::runtime::Runtime;
 
-use super::{Broken, Database, EngineRow, Error};
+use super::{Database, EngineRow, Error, Rot};
 
 const REQUEST: [CatFieldId; 7] = [
     f::REQUEST_CLIENT,
@@ -33,8 +34,8 @@ impl<R: Runtime> Database<R> {
     /// row without a reply, else 0, and how many of its rows hold a reply. Keys follow the
     /// clients' order from 1.
     ///
-    /// Fail with `Broken` naming a row of `catalog::requests` whose client or number is not of
-    /// its type.
+    /// Fail with `Corrupt` naming a row of `catalog::requests` whose client, number or reply is
+    /// not of its type.
     pub(super) fn request_marks(&self) -> Result<BTreeSet<Val>, Error> {
         let request = EngineRow::new(&self.schema, k::REQUEST, REQUEST)?;
         let mark = EngineRow::new(&self.schema, k::REQUEST_MARK, MARK)?;
@@ -42,28 +43,7 @@ impl<R: Runtime> Database<R> {
         let tx = self.begin_untracked()?;
         let rows = self.relation_rows(&tx, rel, None);
         self.end_untracked(tx);
-        let mut clients: BTreeMap<Vec<u8>, (i64, i64)> = BTreeMap::new();
-        for row in rows? {
-            let unread = || {
-                Error::from(Broken::EngineCtor {
-                    ctor: k::REQUEST,
-                    detail: "holds a row whose client or number is not of its type".into(),
-                })
-            };
-            let (Some(Val::Bytes(client)), Some(Val::Int(number)), Some(reply)) = (
-                request.get(&row, 0),
-                request.get(&row, 1),
-                request.get(&row, 6),
-            ) else {
-                return Err(unread());
-            };
-            let (low, recorded) = clients.entry(client.to_vec()).or_default();
-            if *reply == Val::none() {
-                *low = (*low).max(number.saturating_add(1));
-            } else {
-                *recorded += 1;
-            }
-        }
+        let clients = marks(&request, &rows?)?;
         Ok((1..)
             .zip(clients)
             .map(|(id, (client, (low, recorded)))| {
@@ -78,3 +58,40 @@ impl<R: Runtime> Database<R> {
             .collect())
     }
 }
+
+/// Returns, for each client `rows` of `catalog::requests` hold, its low-water mark and how many
+/// of its rows hold a reply.
+///
+/// Fail with `Corrupt` naming the first row whose client, number or reply is not of its type.
+fn marks(request: &EngineRow<7>, rows: &[Val]) -> Result<BTreeMap<Vec<u8>, (i64, i64)>, Rot> {
+    let mut clients: BTreeMap<Vec<u8>, (i64, i64)> = BTreeMap::new();
+    for row in rows {
+        let replied = |reply: &Val| match reply {
+            Val::Ctor(c, fields) if *c == ctor::SOME => {
+                matches!(fields.as_ref(), [Val::Bytes(_)]).then_some(true)
+            }
+            reply => (*reply == Val::none()).then_some(false),
+        };
+        let (Some(Val::Bytes(client)), Some(Val::Int(number)), Some(replied)) = (
+            request.get(row, 0),
+            request.get(row, 1),
+            request.get(row, 6).and_then(replied),
+        ) else {
+            return Err(Rot::Catalog(catalog::Rot::CatalogRow {
+                row: "catalog::requests".into(),
+                detail: format!("is {row}, whose client, number or reply is not of its type"),
+            }));
+        };
+        let (low, recorded) = clients.entry(client.to_vec()).or_default();
+        if replied {
+            *recorded += 1;
+        } else {
+            *low = (*low).max(number.saturating_add(1));
+        }
+    }
+    Ok(clients)
+}
+
+#[cfg(test)]
+#[path = "tests/request_marks.rs"]
+mod tests;
