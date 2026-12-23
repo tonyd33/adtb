@@ -14,6 +14,7 @@ mod command;
 mod compact;
 #[cfg(test)]
 pub(crate) use compact::{CAUGHT_WHILE_WAITING, OUTPACED};
+mod describe;
 mod dump;
 mod entered;
 mod error;
@@ -98,6 +99,9 @@ pub use backup::{prove, restore, restore_decrypted};
 #[cfg(target_os = "linux")]
 pub use compact::compact;
 pub use compact::{CompactError, compact_in};
+pub use describe::{
+    DESCRIPTOR_FORMATS, EDITIONS, bundle_descriptor, edition_descriptor, wire_type,
+};
 pub use error::{
     ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, Report, RetryReason,
 };

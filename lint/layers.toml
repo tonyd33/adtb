@@ -128,6 +128,7 @@
   "server",
 ]
 "adtb-shell" = [
+  "describe",
   "ledger",
   "printed",
   "schema",

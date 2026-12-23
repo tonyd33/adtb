@@ -1,5 +1,6 @@
 //! Run the `adtb` shell: parse its flags, open or create the file and read texts.
 
+mod describe;
 mod ledger;
 mod printed;
 mod remote;
@@ -263,6 +264,9 @@ enum Tool {
         #[arg(value_name = "MIGRATION", required = true, help = "a migration file")]
         migrations: Vec<PathBuf>,
     },
+    /// Write the descriptor a client generator reads: of the bundle file BUNDLE checked over the
+    /// migration log of DIR, or with --edition of an edition alone.
+    Describe(describe::Args),
     /// Export or verify the head digest of the ledger of `catalog::audit`.
     #[command(subcommand)]
     Ledger(ledger::Tool),
@@ -353,6 +357,7 @@ fn main() -> ExitCode {
             Tool::Migrate { file, migrations } => {
                 quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}")))
             }
+            Tool::Describe(args) => describe::described(args),
             Tool::Ledger(tool) => ledger::run(tool),
             Tool::Audit(AuditTool::Archive { file, through, to }) => {
                 quoted(std::slice::from_ref(to)).and_then(|path| {

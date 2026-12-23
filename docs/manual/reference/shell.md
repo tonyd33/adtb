@@ -523,6 +523,18 @@ on the database with the migration files `MIGRATION`, each named by its
 number, such as `0003-age.adt`, and prints a row of
 `catalog::migrations` for each version it produced.
 
+`adtb describe --log DIR BUNDLE` writes the descriptor a client SDK's
+generator reads in place of the schema language: the bundle file
+`BUNDLE` checked at the version it pins of the migration log in `DIR`
+(each `.adt` file, in file name order), with each callable's ordinal
+and the wire form of each type it takes and returns, as JSON.
+`adtb describe --edition EDITION` writes the descriptor of an edition
+alone. `--out FILE` writes to `FILE` in place of standard output, and
+`--format N` asks for descriptor format `N`. It writes nothing and
+exits with 2 when the log does not replay, the bundle does not check,
+a type has no wire form, the bundle's pinned hash is not the log's, or
+the edition or format is not one it writes.
+
 ## Exit status
 
 | Status | When |
@@ -532,7 +544,7 @@ number, such as `0003-age.adt`, and prints a row of
 | 1 | `adtb verify FILE` found something. |
 | 2 | `adtb verify FILE` could not run: the file refuses to open, or another process holds it. |
 | 1 | `adtb explain`, `adtb upgrade` or `adtb migrate` ran a text that failed. |
-| 2 | `adtb compact`, `adtb register` or `adtb serve` was refused or could not run. |
+| 2 | `adtb compact`, `adtb describe`, `adtb register` or `adtb serve` was refused or could not run. |
 | 1 | `adtb ledger digest` or `adtb audit archive` was refused. |
 | 2 | `adtb ledger digest` or `adtb audit archive` could not open the file. |
 | 1 | `adtb ledger verify` found something. |
