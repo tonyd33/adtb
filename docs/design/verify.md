@@ -167,7 +167,10 @@ finds what it left.
 
 `verify` and `verify r` take a read-only transaction that waits for a
 safe snapshot, since a constraint read at another snapshot may see a
-state no serial order holds. Neither runs in an open transaction or in
+state no serial order holds. A call that suspends
+([server.md §5.1](server.md#51-implementation-status)) waits for that
+snapshot before its run starts and shows in `sys::calls`; any other
+waits within its run, whose row of `sys::jobs` says so. Neither runs in an open transaction or in
 text that writes: the refusal is `command::outside_transaction`, shared
 with `vacuum` and `reindex`, so a run never waits on its own caller.
 Two runs may overlap, each with its own `sys::jobs` row and run number;

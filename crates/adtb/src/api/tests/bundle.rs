@@ -67,7 +67,9 @@ fn the_bundle_writer_waited_for_at_or_under_a_higher_rank_panics() {
         for held in &ranks[at..] {
             let _held = held.rank().hold();
             want.push(crate::ranks::broken(writer.name(), held.name()));
-            got.push(crate::ranks::order_broken(|| drop(stored.write(&rt))));
+            got.push(crate::ranks::order_broken(|| {
+                drop(stored.write(&rt, OwnThread::current()));
+            }));
         }
         adtb_testkit::profile::assert_reached("a rank at or above the writer's", got.len(), 1);
         assert_eq!(want, got);

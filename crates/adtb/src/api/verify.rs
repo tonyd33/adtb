@@ -11,6 +11,7 @@ use adtb_lang::ids::{
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Denier, Field, Fields, IdField, KeptField, KeptRow,
@@ -22,7 +23,7 @@ use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::verify::{self, Depth, Owner};
-use crate::write::{self, Found, HoldWait, VerifyScope};
+use crate::write::{self, Found, HoldWait, OnWait, VerifyScope};
 use adtb_store::storage::{Damage, PageError, Pager, Pid};
 
 use super::cause::{Corruption, Failure};
@@ -954,7 +955,7 @@ impl<R: Runtime> Engine<R> {
         scope: VerifyScope,
         holding: bool,
         waiting: HoldWait<'_>,
-        job: &Job<'_, R>,
+        (job, safe): (&Job<'_, R>, Option<&write::Txn>),
         orphaned: &mut BTreeSet<u32>,
     ) -> Result<BTreeSet<Found>, write::Error> {
         let held = if holding {
@@ -963,8 +964,13 @@ impl<R: Runtime> Engine<R> {
             None
         };
         let mut found = BTreeSet::new();
-        let checked =
-            self.snapshot_checks(scope, (held.as_ref(), waiting), job, &mut found, orphaned);
+        let checked = self.snapshot_checks(
+            scope,
+            (held.as_ref(), waiting),
+            (job, safe),
+            &mut found,
+            orphaned,
+        );
         let damage = match checked {
             Ok(()) => return Ok(found),
             Err(e) => self.commit_log_damage(&e).ok_or(e)?,
@@ -981,19 +987,19 @@ impl<R: Runtime> Engine<R> {
         Ok(found)
     }
 
-    /// Run the checks of `scope` over one safe snapshot into `found`, and add to `orphaned` the
+    /// Run the checks of `scope` over one safe snapshot, that of `safe` when given, into `found`, and add to `orphaned` the
     /// owner of each index a constraint's run met an entry naming no version in.
     fn snapshot_checks(
         &self,
         scope: VerifyScope,
         (held, waiting): (Option<&write::VacuumHold<'_, R>>, HoldWait<'_>),
-        job: &Job<'_, R>,
+        (job, safe): (&Job<'_, R>, Option<&write::Txn>),
         found: &mut BTreeSet<Found>,
         orphaned: &mut BTreeSet<u32>,
     ) -> Result<(), write::Error> {
         let holding = held.is_some();
         job.phase("waiting for a safe snapshot", 0.0);
-        let snapshot = self.db.begin_verify()?;
+        let snapshot = self.db.begin_verify(safe, &waiting.stop(self.rt.now()))?;
         let tx = snapshot.txn();
         job.phase("pages", 0.1);
         found.extend(self.db.check_pages(scope)?);
@@ -1140,7 +1146,7 @@ impl<R: Runtime> Entered<'_, R> {
         schema: &Schema,
         scope: VerifyScope,
         holding: bool,
-        waiting: HoldWait<'_>,
+        (waiting, safe): (HoldWait<'_>, Option<&write::Txn>),
     ) -> Result<DynRows, write::Error> {
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
         let run = self.verifier.next_run();
@@ -1157,7 +1163,7 @@ impl<R: Runtime> Entered<'_, R> {
             started,
         };
         let mut orphaned = BTreeSet::new();
-        let mut found = self.verify_checks(scope, holding, waiting, &job, &mut orphaned)?;
+        let mut found = self.verify_checks(scope, holding, waiting, (&job, safe), &mut orphaned)?;
         if self.db.admit_database().is_ok() {
             found.extend(self.mapping().findings(&found));
             for owner in orphaned {
@@ -1199,7 +1205,8 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// Precondition: no other call runs on this database while it runs.
     pub(super) fn verified_holding(&self, schema: &Schema) -> Result<DynRows, write::Error> {
-        self.verify_run(schema, VerifyScope::Database, true, HoldWait::unbounded())
+        let alone = HoldWait::unbounded(OwnThread::held_by(HeldWait::PrivateDatabase));
+        self.verify_run(schema, VerifyScope::Database, true, (alone, None))
     }
 
     /// Run `verify` as [`Entered::verified_holding`] does, for the proof of a backup. Fail with
@@ -1215,16 +1222,25 @@ impl<R: Runtime> Entered<'_, R> {
             .map_err(|e| self.write_error(TxnId::NONE, e))
     }
 
-    /// Run `verify` over `rel`, or the whole database. Returns the rows it wrote.
+    /// Run `verify` over `rel`, or the whole database, at the snapshot of `safe` when given.
+    /// Returns the rows it wrote.
+    ///
+    /// Fail with `Blocked`, checking nothing, for a call that suspends and gives no `safe`.
     pub(super) fn verified(
         &self,
         schema: &Schema,
         rel: Option<RelId>,
-        waiting: HoldWait<'_>,
+        (waiting, safe): (HoldWait<'_>, Option<&write::Txn>),
     ) -> Result<DynRows, write::Error> {
         write::outside_writer()?;
+        if let (OnWait::Suspend(rerun), None) = (waiting.stop(self.rt.now()).wait, safe) {
+            return Err(write::Error::Blocked {
+                on: write::Awaited::SafeSnapshot,
+                rerun,
+            });
+        }
         let scope = rel.map_or(VerifyScope::Database, VerifyScope::Relation);
-        self.verify_run(schema, scope, false, waiting)
+        self.verify_run(schema, scope, false, (waiting, safe))
     }
 }
 

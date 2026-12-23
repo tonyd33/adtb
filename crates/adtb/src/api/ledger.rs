@@ -515,10 +515,10 @@ impl<R: Runtime> Sealer<R> {
     /// Precondition: `into` runs no sealer, and its ledger is this one's as of a snapshot.
     pub(super) fn copy_into(&self, into: &Entered<'_, R>) -> Result<(), write::Error> {
         let _sealing = self.sealing.lock(&self.rt);
-        let tx = self.db.begin_read(false)?;
+        let tx = self.db.begin_read()?;
         let here = self.db.ledger_seen(&tx);
         let here = self.db.abort_returning(tx, here)?;
-        let qtx = into.db.begin_read(false)?;
+        let qtx = into.db.begin_read()?;
         let there = into.db.ledger_seen(&qtx);
         let there = into.db.abort_returning(qtx, there)?;
         let positions: BTreeSet<At> = there.descriptors.iter().map(|d| d.position).collect();

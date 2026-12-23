@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use adtb_store::daemon::{Role, Work};
+use adtb_sys::worker::OwnThread;
 
 use crate::Database;
 use crate::btree;
@@ -387,7 +388,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let db = self.db.tested_db();
         let rel =
             (db.rel_named(relation)).unwrap_or_else(|| panic!("no relation is named {relation}"));
-        Ok(db.vacuum(rel, write::HoldWait::unbounded())?.report)
+        Ok(db
+            .vacuum(rel, write::HoldWait::unbounded(OwnThread::current()))?
+            .report)
     }
 
     /// Returns how many times a call asked a background vacuum to give up the vacuum lock.

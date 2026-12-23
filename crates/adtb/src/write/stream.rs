@@ -1,13 +1,14 @@
 //! A read-only statement whose result is produced a unit at a time.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use adtb_lang::kernel::Terms;
 
 use crate::exec;
 use crate::runtime::{Instant, Runtime};
 
-use super::{Bounds, Database, Error, Leave, Stop, Text, Txn, fresh, input};
+use super::{Bounds, Database, Error, Leave, OnWait, Stop, Text, Txn, fresh, input};
 
 /// What [`Database::produce`] made of a query.
 #[derive(Debug)]
@@ -23,7 +24,8 @@ pub(crate) enum Produced<R: Runtime> {
 pub(crate) struct Production<R: Runtime> {
     units: exec::Production<R>,
     rt: R,
-    bounds: Bounds,
+    limit: Option<Duration>,
+    deadline: Option<exec::Deadline>,
     /// Where the statement limit counts from: the start, later by every pause between units.
     since: Instant,
     /// When the last unit ended.
@@ -36,8 +38,8 @@ impl<R: Runtime> Production<R> {
     pub(crate) fn next(&mut self, out: &mut Vec<exec::Val>) -> Result<bool, Error> {
         let now = self.rt.now();
         self.since = self.since + now.saturating_since(self.paused);
-        let stop = Stop::of(&self.bounds, Some(self.since), None);
-        let more = self.units.next(stop.deadline, out);
+        let deadline = Stop::earlier(self.limit, self.deadline.clone(), Some(self.since));
+        let more = self.units.next(deadline, out);
         self.paused = self.rt.now();
         Ok(more?)
     }
@@ -100,7 +102,7 @@ impl<R: Runtime> Database<R> {
             fix_rounds: bounds.fix_rounds.unwrap_or(self.options.fix_rounds),
             ..self.options
         };
-        let stop = Stop::of(bounds, Some(started), None);
+        let stop = Stop::of(bounds, Some(started), OnWait::UNMET);
         let mut call = self.call(&self.store(tx), options, &stop, &self.grant_of(tx, bounds)?)?;
         if let Some(tally) = tx.tally() {
             let heaps = program.reads().heaps.iter().copied();
@@ -119,7 +121,8 @@ impl<R: Runtime> Database<R> {
             exec::Produced::Stream(units) => Produced::Stream(Production {
                 units,
                 rt: self.rt.clone(),
-                bounds: bounds.clone(),
+                limit: bounds.limit,
+                deadline: bounds.deadline.clone(),
                 since: started,
                 paused: self.rt.now(),
             }),

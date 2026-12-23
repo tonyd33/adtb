@@ -58,7 +58,7 @@ fn a_drop_while_panicking_or_once_closed_releases_records_nothing_and_counts() {
     at(3, |db| {
         let w = db.begin().expect("a writer begins");
         let x = w.xid().expect("a writer has an id");
-        let r = db.begin_read(false).expect("a reader begins");
+        let r = db.begin_read().expect("a reader begins");
         let logged = db.pager().appended();
         drop_panicking(w);
         drop_panicking(r);
@@ -68,7 +68,7 @@ fn a_drop_while_panicking_or_once_closed_releases_records_nothing_and_counts() {
         assert_eq!(1, db.txns().unrecorded_aborts());
         assert_eq!(2, db.take_ends_by_drop());
         let w = db.begin().expect("a writer begins");
-        let r = db.begin_read(false).expect("a reader begins");
+        let r = db.begin_read().expect("a reader begins");
         db.pager().close();
         let files = db.pager().rt().files();
         drop(w);

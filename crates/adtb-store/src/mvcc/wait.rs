@@ -256,18 +256,30 @@ impl<R: Runtime> Waits<R> {
         }
     }
 
-    /// Block until `on` has ended, as a waiter with no xid.
-    pub fn wait_as_reader(&self, on: Xid) {
+    /// Wait until `on` has ended, as a waiter with no xid, running `pause` between looks. Fail
+    /// with the failure of `pause`, which withdraws the wait.
+    ///
+    /// Preconditions: `pause` parks the calling thread, returning when it is unparked, as it is
+    /// once `on` has ended.
+    pub fn wait_as_reader<E>(
+        &self,
+        on: Xid,
+        mut pause: impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
         let waker = Waker::from(Arc::new(Unpark {
             rt: self.rt.clone(),
             thread: self.rt.current(),
         }));
         if self.watch_as_reader(on, &waker) == Watch::Ended {
-            return;
+            return Ok(());
         }
         while self.state.lock(&self.rt).running.contains(&on) {
-            self.rt.park();
+            if let Err(e) = pause() {
+                self.withdraw(None, on, &waker);
+                return Err(e);
+            }
         }
+        Ok(())
     }
 
     /// Wait as `me` until `on` has ended, running `pause` between looks. Fail as

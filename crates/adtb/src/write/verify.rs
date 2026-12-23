@@ -23,7 +23,7 @@ use adtb_store::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 
 use super::restore::Keyed;
 use super::schema::{Indexed, Rel};
-use super::{Database, Error, HoldWait, Txn, VacuumHold};
+use super::{Database, Error, HoldWait, Stop, Txn, VacuumHold};
 
 /// What one run of `verify` covers, and so what it replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,11 +169,13 @@ impl Found {
     }
 }
 
-/// The transaction of a run of `verify`. Aborts it when dropped, a panic included.
+/// The transaction of a run of `verify`. Aborts one it began when dropped, a panic included.
 #[derive(Debug)]
 pub(crate) struct VerifySnapshot<'d, R: Runtime> {
     db: &'d Database<R>,
-    tx: Option<Txn>,
+    /// The transaction it reads at in place of one it began.
+    lent: Option<&'d Txn>,
+    own: Option<Txn>,
 }
 
 impl<R: Runtime> VerifySnapshot<'_, R> {
@@ -181,9 +183,7 @@ impl<R: Runtime> VerifySnapshot<'_, R> {
     ///
     /// Panic if the snapshot has been dropped, which a borrow forbids.
     pub(crate) fn txn(&self) -> &Txn {
-        self.tx
-            .as_ref()
-            .expect("a snapshot holds its transaction until dropped")
+        (self.lent.or(self.own.as_ref())).expect("a snapshot holds its transaction until dropped")
     }
 
     /// Returns the store reading the whole database at the safe snapshot.
@@ -196,8 +196,8 @@ impl<R: Runtime> VerifySnapshot<'_, R> {
 
 impl<R: Runtime> Drop for VerifySnapshot<'_, R> {
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            self.db.abort(tx).ok();
+        if let Some(tx) = self.own.take() {
+            self.db.end_read(tx);
         }
     }
 }
@@ -209,13 +209,22 @@ type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
 type Keys = BTreeMap<Val, BTreeSet<u32>>;
 
 impl<R: Runtime> Database<R> {
-    /// Begin the read-only transaction of a run of `verify`, waiting until its snapshot is safe.
-    /// Fail as [`super::outside_writer`] does on a thread holding a read-write transaction.
-    pub(crate) fn begin_verify(&self) -> Result<VerifySnapshot<'_, R>, Error> {
-        let tx = self.begin_read(true)?;
+    /// Returns the transaction of a run of `verify`: `safe`, whose snapshot is safe, else one it
+    /// begins, waiting as [`Database::begin_safe`] does until its snapshot is safe. Fail as
+    /// [`super::outside_writer`] does on a thread holding a read-write transaction.
+    pub(crate) fn begin_verify<'d>(
+        &'d self,
+        safe: Option<&'d Txn>,
+        stop: &Stop,
+    ) -> Result<VerifySnapshot<'d, R>, Error> {
+        let own = match safe {
+            Some(_) => None,
+            None => Some(self.begin_safe(stop)?),
+        };
         Ok(VerifySnapshot {
             db: self,
-            tx: Some(tx),
+            lent: safe,
+            own,
         })
     }
 

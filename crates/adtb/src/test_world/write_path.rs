@@ -275,7 +275,7 @@ impl<R: Runtime> Session for WritePath<R> {
     }
 
     fn hold(&self) -> Txn {
-        self.db().begin_read(false).expect("a reader begins")
+        self.db().begin_read().expect("a reader begins")
     }
 
     fn run(&self, tx: &mut Txn, text: &str, params: &[(&str, Ty, Value)]) {

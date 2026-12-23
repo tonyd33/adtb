@@ -11,7 +11,7 @@ use crate::{catalog, delta};
 
 use adtb_store::storage::Quarantine;
 
-use super::{Error, Rejection};
+use super::{Awaited, Error, Rejection};
 
 /// A guarantee of the checker, the planner or the write path that does not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,9 +203,15 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
             format!("transaction {txn} conflicts with a concurrent one")
         }
         Error::Closed => "the engine is closed".to_owned(),
-        Error::Blocked { on, .. } => {
-            format!("the statement waits for transaction {}", on.xid().get())
-        }
+        Error::Blocked { on, .. } => match on {
+            Awaited::Writer { xid, .. } => {
+                format!("the statement waits for transaction {}", xid.get())
+            }
+            Awaited::Gate(gate) => {
+                format!("the statement waits for transaction {}", gate.xid().get())
+            }
+            Awaited::SafeSnapshot => "the statement waits for a safe snapshot".to_owned(),
+        },
     }
 }
 

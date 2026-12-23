@@ -18,7 +18,7 @@ use adtb_store::storage::Pid;
 use super::admit::Admitted;
 use super::eval::Stmt;
 use super::violation::{Violations, Violator, shared, violate, violate_key};
-use super::{Awaited, Broken, Error};
+use super::{Awaited, Broken, Error, OnWait};
 
 /// Returns the write error of heap error `e`, met taking back a version's change.
 fn undo_failure(e: heap::Error) -> Error {
@@ -165,19 +165,22 @@ impl<R: Runtime> Stmt<'_, R> {
     /// `Blocked` when the statement suspends instead. Fail with `Closed` once the engine closes,
     /// else with what stops the statement.
     fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
-        if let Some(rerun) = self.stop.suspend {
-            return Err(Error::Blocked {
-                on: Awaited::Writer { xid: on, heap },
-                rerun,
-            });
-        }
+        let own = match self.stop.wait {
+            OnWait::Park(own) => own,
+            OnWait::Suspend(rerun) => {
+                return Err(Error::Blocked {
+                    on: Awaited::Writer { xid: on, heap },
+                    rerun,
+                });
+            }
+        };
         self.db
             .session
             .waits()
             .wait_pausing(xid, on, heap, || -> Result<(), Error> {
                 self.db.rebuild_stopped().map_err(|_| Error::Closed)?;
                 self.stopped()?;
-                self.db.pause_a_poll();
+                self.db.pause_a_poll(own);
                 Ok(())
             })
     }
@@ -188,14 +191,17 @@ impl<R: Runtime> Stmt<'_, R> {
         let _waiting = self.db.waiting();
         while let Some(holder) = self.db.writes_held_by(rels.clone()) {
             self.db.rebuild_stopped()?;
-            if let Some(rerun) = self.stop.suspend {
-                return Err(Error::Blocked {
-                    on: Awaited::Gate(crate::mvcc::Gate::Offline),
-                    rerun,
-                });
-            }
+            let own = match self.stop.wait {
+                OnWait::Park(own) => own,
+                OnWait::Suspend(rerun) => {
+                    return Err(Error::Blocked {
+                        on: Awaited::Gate(crate::mvcc::Gate::Offline),
+                        rerun,
+                    });
+                }
+            };
             self.stopped()?;
-            self.db.pause_for_rebuild(holder);
+            self.db.pause_for_rebuild(holder, own);
         }
         Ok(())
     }

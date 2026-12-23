@@ -5,10 +5,11 @@ use std::sync::Arc;
 use adtb_store::daemon::Role;
 use adtb_sys::gated::{Gated, GatedWeak};
 use adtb_sys::panics::Inside;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::catalog::{self, VersionHash};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, Txn};
+use crate::write::{self, Bounds, Local, OnWait, Txn};
 
 use super::admitted::Admitted;
 use super::server::CommitBy;
@@ -290,9 +291,7 @@ impl<R: Runtime> Engine<R> {
     /// from a thread inside no other waits while a compaction waits to switch.
     fn held(&self) -> Result<Entered<'_, R>, Error> {
         if Depth::outermost() {
-            while self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
-                self.rt.yield_waiting();
-            }
+            self.wait_for_switch(OwnThread::held_by(HeldWait::SwitchGate));
         }
         let open = self.open.read(&self.rt);
         if *open {
@@ -305,6 +304,13 @@ impl<R: Runtime> Engine<R> {
             })
         } else {
             Err(Error::closed())
+        }
+    }
+
+    /// Hold the thread `own` while a compaction waits to switch.
+    fn wait_for_switch(&self, _own: OwnThread) {
+        while self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
+            self.rt.yield_waiting();
         }
     }
 
@@ -390,8 +396,18 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Begin read-only transaction `id` of the program's calls in process.
-    pub(super) fn begin_read(&self, id: TxnId, deferrable: bool) -> Result<Txn, Error> {
-        let tx = (self.db.begin_read(deferrable)).map_err(|e| self.write_error(id, e))?;
+    pub(super) fn begin_read(&self, id: TxnId) -> Result<Txn, Error> {
+        self.named_read(id, self.db.begin_read())
+    }
+
+    /// Begin deferrable read-only transaction `id` as [`Entered::begin_read`] does, parking the
+    /// thread as [`write::Database::begin_safe`] does.
+    pub(super) fn begin_safe(&self, id: TxnId, stop: &write::Stop) -> Result<Txn, Error> {
+        self.named_read(id, self.db.begin_safe(stop))
+    }
+
+    fn named_read(&self, id: TxnId, tx: Result<Txn, write::Error>) -> Result<Txn, Error> {
+        let tx = tx.map_err(|e| self.write_error(id, e))?;
         self.db.tag(&tx, id.get(), self.process.id(), false);
         Ok(tx)
     }
@@ -401,10 +417,11 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the run of `verify` that `p` is, when `p` is nothing else and the commit log's
-    /// damage refuses every transaction.
+    /// damage refuses every transaction, parking the thread `own` at a wait.
     pub(super) fn verify_without_transaction(
         &self,
         p: &Prepared,
+        own: OwnThread,
     ) -> Option<Result<DynRows, Error>> {
         self.pager.whole_cause()?;
         let ([], [c]) = (p.items(), p.commands()) else {
@@ -414,7 +431,7 @@ impl<R: Runtime> Entered<'_, R> {
             return None;
         };
         Some(
-            self.verified(p.schema(), rel, write::HoldWait::unbounded())
+            self.verified(p.schema(), rel, (write::HoldWait::unbounded(own), None))
                 .map_err(|e| self.write_error(TxnId::NONE, e)),
         )
     }
@@ -490,9 +507,11 @@ impl<R: Runtime> Entered<'_, R> {
         let stops = opts.stops();
         stops.check(&self.rt)?;
         self.reads_after(opts.after)?;
-        let bounds = self.granted(admitted, None, stops.bounds(self, opts.fix_rounds))?;
+        let own = OwnThread::current();
+        let bounds = stops.bounds(self, opts.fix_rounds, OnWait::Park(own));
+        let bounds = self.granted(admitted, None, bounds)?;
         on_ready();
-        if let Some(rows) = self.verify_without_transaction(p) {
+        if let Some(rows) = self.verify_without_transaction(p, own) {
             return rows.map(|rows| Committed {
                 value: vec![rows],
                 position: Position::from(self.pager.position(self.pager.durable())),
@@ -501,7 +520,12 @@ impl<R: Runtime> Entered<'_, R> {
         }
         if !p.writes {
             let id = self.txn_id();
-            let tx = self.begin_read(id, p.deferrable)?;
+            let tx = if p.deferrable {
+                let stop = write::Stop::of(&bounds, Some(self.rt.now()), OnWait::Park(own));
+                self.begin_safe(id, &stop)?
+            } else {
+                self.begin_read(id)?
+            };
             return self
                 .run(id, tx, admitted, bounds)
                 .map(|(value, position)| Committed {

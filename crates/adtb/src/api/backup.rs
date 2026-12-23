@@ -492,7 +492,7 @@ impl<R: Runtime> Entered<'_, R> {
             return Err(refusal);
         }
         let (root, target) = self.rooted(path, bounds)?;
-        let stop = Stop::of(bounds, Some(self.rt.now()), None);
+        let stop = Stop::of(bounds, Some(self.rt.now()), write::OnWait::UNMET);
         let mut stopped = None;
         let mut visit = |_: storage::Pid, _: &mut [u8]| match stop.check(self.rt.now()) {
             Ok(()) => true,
@@ -602,7 +602,7 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
-        let Running { tx, p } = run;
+        let Running { tx, p, .. } = run;
         match c {
             Command::Backup { path, incremental } => Some(
                 self.backup_to((path, *incremental), p, bounds)
@@ -682,7 +682,7 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: &Bounds,
     ) -> Result<RestorePoint, Refusal> {
-        let Running { tx, p } = run;
+        let Running { tx, p, .. } = run;
         use adtb_lang::check::RestorePoint as Named;
         let term = match point {
             Named::BeforeVersion(version) => return Ok(RestorePoint::Version(*version)),

@@ -1,6 +1,7 @@
 //! The command `dump`, and the restore of a dump into a new database file.
 
 use adtb_lang::capability::RootKind;
+use adtb_sys::worker::{HeldWait, OwnThread};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1399,7 +1400,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
                 &tx,
                 text,
                 &mut Local::default(),
-                Bounds::default(),
+                Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
             )
             .map_err(|f| f.error)
             .and_then(|_| {
@@ -1443,7 +1444,10 @@ impl<'e, R: Runtime> Entered<'e, R> {
     ) -> Result<Copy<'s, 'e, R>, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
         let failed = |e| self.met(id, e);
-        let grant = self.db.grant_of(tx, &Bounds::default()).map_err(failed)?;
+        let grant = self
+            .db
+            .grant_of(tx, &Bounds::parking(OwnThread::current()))
+            .map_err(failed)?;
         let mut entries = Vec::new();
         let (envelope, snapshot) = self.copy_into(id, tx, (true, None), &mut entries)?;
         let schema = self.schema();

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use adtb_lang::types::RelId;
 use adtb_sys::lock::HeldRank;
+use adtb_sys::worker::OwnThread;
 
 use crate::btree::{self, BTree};
 use crate::btree::{BuildError, LatchedTree, Merged, RunEntry, retire};
@@ -31,7 +32,7 @@ use crate::vacuum::{Busy, Holder, Vacuuming};
 use adtb_store::storage::{self, Damage, Lsn, Pid, Quarantine};
 
 use super::schema::{Indexed, Rel};
-use super::{Bounds, Broken, Database, Error, Mapping, Rerun, Stop, Txn};
+use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Rerun, Stop, Txn};
 use crate::catalog::Retained;
 
 /// One index to rebuild, how, and who follows it.
@@ -61,7 +62,7 @@ pub(super) const GATE_POLL: Duration = Duration::from_millis(5);
 /// What stops a call that waits for the vacuum lock.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HoldWait<'b> {
-    bounds: Option<&'b Bounds>,
+    bounds: Result<&'b Bounds, OwnThread>,
     /// The position among the call's items of the command that waits.
     at: usize,
 }
@@ -70,23 +71,24 @@ impl<'b> HoldWait<'b> {
     /// Returns the wait of the command at `at`, stopped by `bounds`.
     pub(crate) fn of(bounds: &'b Bounds, at: usize) -> HoldWait<'b> {
         HoldWait {
-            bounds: Some(bounds),
+            bounds: Ok(bounds),
             at,
         }
     }
 
-    /// Returns a wait only a close stops.
-    pub(crate) fn unbounded() -> HoldWait<'static> {
+    /// Returns a wait of the thread `own` that only a close stops.
+    pub(crate) fn unbounded(own: OwnThread) -> HoldWait<'static> {
         HoldWait {
-            bounds: None,
+            bounds: Err(own),
             at: 0,
         }
     }
 
     /// Returns what stops the wait, from `now`.
-    pub(super) fn stop(&self, now: Instant) -> Stop {
-        let Some(bounds) = self.bounds else {
-            return Stop::default();
+    pub(crate) fn stop(&self, now: Instant) -> Stop {
+        let bounds = match self.bounds {
+            Ok(bounds) => bounds,
+            Err(own) => return Stop::parking(own),
         };
         let rerun = match bounds.rerun {
             Some(r) if self.at <= r.through => r,
@@ -99,7 +101,10 @@ impl<'b> HoldWait<'b> {
         Stop::of(
             bounds,
             limited.then_some(rerun.since),
-            bounds.suspend.then_some(rerun),
+            match bounds.wait {
+                OnWait::Suspend(()) => OnWait::Suspend(rerun),
+                OnWait::Park(own) => OnWait::Park(own),
+            },
         )
     }
 }
@@ -414,10 +419,11 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn holding_off_vacuum(&self) -> VacuumHold<'_, R> {
         ranks::VACUUM.check();
         let _waiting = self.waiting();
+        let own = OwnThread::current();
         loop {
             match self.try_hold_vacuum() {
                 Ok(hold) => return hold,
-                Err(holder) => self.pause_for_rebuild(holder),
+                Err(holder) => self.pause_for_rebuild(holder, own),
             }
         }
     }
@@ -483,14 +489,17 @@ impl<R: Runtime> Database<R> {
                 Err(holder) => holder,
             };
             self.rebuild_stopped()?;
-            if let Some(rerun) = stop.suspend {
-                return Err(Error::Blocked {
-                    on: super::Awaited::Gate(Gate::VacuumHolder),
-                    rerun,
-                });
-            }
+            let own = match stop.wait {
+                OnWait::Park(own) => own,
+                OnWait::Suspend(rerun) => {
+                    return Err(Error::Blocked {
+                        on: super::Awaited::Gate(Gate::VacuumHolder),
+                        rerun,
+                    });
+                }
+            };
             stop.check(self.rt.now())?;
-            self.pause_for_rebuild(holder);
+            self.pause_for_rebuild(holder, own);
         }
     }
 
@@ -505,7 +514,7 @@ impl<R: Runtime> Database<R> {
         self.admit_grant(
             exec::Priority::Background,
             (self.rt.now(), None),
-            &Stop::default(),
+            &Stop::parking(OwnThread::current()),
         )
         .map_err(|e| match e {
             Error::Exec(exec::Error::Cancelled) => None,
@@ -557,14 +566,14 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Count a wait for a rebuild, record the calling thread as waiting on a hold of `holder`,
-    /// and block it until `GATE_POLL` has passed.
+    /// and block it, `own`, until `GATE_POLL` has passed.
     ///
     /// Precondition: the caller holds what [`Database::waiting`] returned for the whole wait.
-    pub(super) fn pause_for_rebuild(&self, holder: ThreadId) {
+    pub(super) fn pause_for_rebuild(&self, holder: ThreadId, own: OwnThread) {
         self.rebuild_waits.fetch_add(1, Ordering::Relaxed);
         let me = self.rt.current();
         self.waiting.lock(&self.rt).insert(me, holder);
-        self.pause_a_poll();
+        self.pause_a_poll(own);
     }
 
     /// Returns whether a thread waits on a hold of `holder` or on a transaction begun on it.
@@ -574,13 +583,13 @@ impl<R: Runtime> Database<R> {
         gated || self.session.waits().watched_on(holder)
     }
 
-    /// Block the calling thread until `GATE_POLL` has passed.
-    pub(super) fn pause_a_poll(&self) {
-        self.nap(&mut self.rt.io(), GATE_POLL);
+    /// Block the calling thread, `own`, until `GATE_POLL` has passed.
+    pub(super) fn pause_a_poll(&self, own: OwnThread) {
+        self.nap(&mut self.rt.io(), GATE_POLL, own);
     }
 
-    /// Block the calling thread until `d` has passed, waiting on `io`.
-    pub(super) fn nap(&self, io: &mut R::Io, d: Duration) {
+    /// Block the calling thread, `own`, until `d` has passed, waiting on `io`.
+    pub(super) fn nap(&self, io: &mut R::Io, d: Duration, _own: OwnThread) {
         io.submit(Op::Timer {
             at: self.rt.now() + d,
         });

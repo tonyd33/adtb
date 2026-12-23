@@ -13,6 +13,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin,
@@ -1163,8 +1164,8 @@ impl StoredLock {
         self.stored.lock(rt).clone()
     }
 
-    /// Returns the writer lock, waiting while another holds it.
-    pub(super) fn write<R: Runtime>(&self, rt: &R) -> RankedGuard<'_, ()> {
+    /// Returns the writer lock, holding the thread `_own` while another has it.
+    pub(super) fn write<R: Runtime>(&self, rt: &R, _own: OwnThread) -> RankedGuard<'_, ()> {
         self.writer.lock(rt)
     }
 }
@@ -1174,7 +1175,7 @@ impl<R: Runtime> Engine<R> {
     pub(super) fn bundle_writer(&self) -> BundleWriter<'_, R> {
         BundleWriter {
             engine: self,
-            _held: self.deployed.write(&self.rt),
+            _held: (self.deployed).write(&self.rt, OwnThread::held_by(HeldWait::BundleWriter)),
         }
     }
 

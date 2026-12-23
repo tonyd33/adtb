@@ -3,10 +3,11 @@ use std::time::{Duration, SystemTime};
 
 use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
+use adtb_sys::worker::OwnThread;
 
 use crate::exec::{self, Priority, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, Txn, Writing};
+use crate::write::{self, Bounds, Local, OnWait, Txn, Writing};
 
 use super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::entered::{Enters, Handle};
@@ -212,10 +213,14 @@ impl<R: Runtime> Database<R> {
         } else {
             Expiry::default()
         };
-        let tx = if opts.read_only {
-            e.begin_read(id, opts.deferrable)?
-        } else {
-            e.begin(id)?
+        let tx = match (opts.read_only, opts.deferrable) {
+            (true, true) => {
+                let own = OwnThread::current();
+                let bounds = txn.bounds(e, None, OnWait::Park(own));
+                e.begin_safe(id, &write::Stop::of(&bounds, None, OnWait::Park(own)))?
+            }
+            (true, false) => e.begin_read(id)?,
+            (false, _) => e.begin(id)?,
         };
         e.db.tag(&tx, id.get(), e.process.id(), true);
         let slot = Slot::new(e.rt.clone(), id, tx, expiry, &e.reaper);
@@ -404,7 +409,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             limit: self.limit,
         });
         stops.check(&e.rt).map_err(Failed::kept)?;
-        let bounds = stops.bounds(e, opts.fix_rounds);
+        let bounds = stops.bounds(e, opts.fix_rounds, OnWait::Park(OwnThread::current()));
         let expires = self.slot.ends().map(|(at, limit)| exec::Deadline {
             at,
             error: exec::Error::TransactionExpired(limit),

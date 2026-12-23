@@ -302,7 +302,7 @@ Postconditions of a rebuild, for subsystems reading or writing the index:
   at the lock, its stops and the close every few milliseconds. A close refuses a
   suspended call with `Closed` and any other with `Cancelled`. A command takes
   effect once: a suspended call runs again from its first command, which has
-  taken no effect.
+  taken no effect, a `verify` at the safe snapshot it already waited for.
 - A fatal I/O error during a rebuild stops its database and ends the
   rebuild's thread, writing nothing more, and is no failed rebuild. A
   rebuild left unsure whether its swap took frees neither tree: the catalog

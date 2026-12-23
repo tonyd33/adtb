@@ -12,9 +12,8 @@ use adtb_sys::lock::Lock;
 
 use crate::api::entered::{Enters, Handle, WeakHandle};
 use crate::exec::{self, Entry, Priority, Refused, Resumable, Step, Stopped, Val};
-use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
-use crate::write::{Deferral, Local, Txn, either};
+use crate::write::{Local, Txn, either};
 
 use super::super::admitted::{CALL_BYTES, Queued};
 use super::super::command::outside_transaction;
@@ -24,6 +23,7 @@ use super::super::text::Prepared;
 use super::super::txn::{RunsAt, TxnOptions, Versions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
+use super::deferring::Deferring;
 use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
@@ -321,13 +321,6 @@ struct Begin {
     deferring: Option<Deferring>,
 }
 
-/// A deferrable read waiting for its snapshot to be safe.
-struct Deferring {
-    id: TxnId,
-    tx: Txn,
-    watched: Option<(Xid, Waker)>,
-}
-
 /// A Begin, Commit or Rollback run as a task, which no request of its owner stops.
 struct Control<R: Runtime> {
     engine: WeakHandle<R>,
@@ -386,15 +379,13 @@ impl<R: Runtime> Control<R> {
             return;
         };
         let e = handle.enter();
-        if let Some((on, waker)) = &d.watched {
-            e.db.withdraw(None, *on, waker);
-        }
+        let (id, tx) = d.withdrawn(&e);
         if let Some(e) = handle.try_serve() {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "permanent: a Begin stopped before it answered leaves no transaction"
             )]
-            let aborted = e.abort(d.id, d.tx);
+            let aborted = e.abort(id, tx);
             if let Err(err) = aborted {
                 self.settle(Completion::Failed(err));
             }
@@ -439,7 +430,7 @@ fn begin<R: Runtime>(
     b: &mut Begin,
     waker: &Waker,
 ) -> Result<Option<Completion>, Error> {
-    let deferring = match b.deferring.take() {
+    let d = match b.deferring.take() {
         Some(d) => d,
         None => {
             let id = e.txn_id();
@@ -454,37 +445,20 @@ fn begin<R: Runtime>(
             e.reads_after(b.opts.after)?;
             if !b.opts.deferrable {
                 let tx = match b.opts.read_only {
-                    true => e.begin_read(id, false)?,
+                    true => e.begin_read(id)?,
                     false => e.begin(id)?,
                 };
                 return Ok(Some(opened(e, b, id, tx)));
             }
-            let tx = e.db.begin_deferrable();
-            let tx = tx.map_err(|err| e.write_error(id, err))?;
-            Deferring {
-                id,
-                tx,
-                watched: None,
-            }
+            Deferring::begin(e, id)?
         }
     };
-    let Deferring { id, mut tx, .. } = deferring;
-    loop {
-        match e.db.defer(tx).map_err(|err| e.write_error(id, err))? {
-            Deferral::Safe(safe) => return Ok(Some(opened(e, b, id, safe))),
-            Deferral::Wait { tx: waiting, on } => match e.db.watch_as_reader(on, waker) {
-                Watch::Ended => tx = waiting,
-                Watch::Pending => {
-                    b.deferring = Some(Deferring {
-                        id,
-                        tx: waiting,
-                        watched: Some((on, waker.clone())),
-                    });
-                    return Ok(None);
-                }
-            },
-        }
+    let d = d.poll(e, waker)?;
+    if d.safe {
+        return Ok(Some(opened(e, b, d.id, d.tx)));
     }
+    b.deferring = Some(d);
+    Ok(None)
 }
 
 /// Add `tx`, the transaction `id` that `b` began, to the registry under the file's transaction

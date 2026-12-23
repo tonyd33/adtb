@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::btree::BTree;
 use crate::catalog::{Catalog, Denial, Denier, Within};
@@ -64,7 +65,7 @@ impl<R: Runtime> Restoring<'_, R> {
             .admit_grant(
                 crate::exec::Priority::AdHoc,
                 (db.rt.now(), None),
-                &Stop::default(),
+                &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
             )
             .map_err(&failed)?;
         let spill = crate::exec::Spill::new(
@@ -157,12 +158,12 @@ impl<R: Runtime> Restoring<'_, R> {
             }
         }
         let mut viol = Violations::new(&unbounded());
-        let tx = db.begin_read(false)?;
+        let tx = db.begin_read()?;
         let checked = db
             .admit_grant(
                 crate::exec::Priority::AdHoc,
                 (tx.began(), None),
-                &Stop::default(),
+                &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
             )
             .map(|grant| Stmt::reader(db, &tx, grant))
             .and_then(|stmt| {
@@ -198,13 +199,13 @@ impl<R: Runtime> Restoring<'_, R> {
         let grant = db.admit_grant(
             crate::exec::Priority::Background,
             (db.rt.now(), None),
-            &Stop::default(),
+            &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
         )?;
         let scan = Scan::new(db, &db.rels[&rel], (id, ix), grant)?;
         let stop = || false;
         let owner = db.bindings.indexes()[&id].index.tree().owner();
         let build = |unique, made: &mut Vec<Pid>| {
-            let tx = db.begin_read(false)?;
+            let tx = db.begin_read()?;
             let runs = scan.runs(None, Some(&tx));
             let runs = db.abort_returning(tx, runs)?;
             BTree::bulk(

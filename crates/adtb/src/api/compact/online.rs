@@ -384,7 +384,7 @@ impl<R: Runtime> Engine<R> {
         let (changes, tx) = self.db.take_changes().map_err(failed)?;
         let facts = if last {
             let here = self.db.deployed(&tx, &self.deployment);
-            let there = qe.db.begin_read(false).and_then(|qtx| {
+            let there = qe.db.begin_read().and_then(|qtx| {
                 let read = qe.db.deployed(&qtx, &qe.deployment).map_err(Into::into);
                 qe.db.abort_returning(qtx, read)
             });

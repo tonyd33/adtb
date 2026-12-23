@@ -3,6 +3,7 @@
 mod activity;
 mod admit;
 mod apply;
+mod bounds;
 mod broken;
 mod change;
 mod check;
@@ -60,6 +61,7 @@ use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Committed;
 use adtb_lang::types::RelId;
 use adtb_sys::lock::{Lock, Ranked};
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::btree::{IndexLatch, IndexTrees};
 use crate::catalog::{IndexSpec, Retained, Structures};
@@ -81,6 +83,7 @@ use adtb_store::storage::{self, Pager, Position};
 pub(crate) use adtb_lang::schema::Stage;
 
 pub(crate) use activity::Activity;
+pub(crate) use bounds::{Bounds, OnWait, Stop};
 pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
@@ -409,32 +412,6 @@ pub(crate) enum Stopped<E> {
     Refused(E),
 }
 
-/// What bounds the statements of one call, past the database's own bounds.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Bounds {
-    /// The rounds a fixpoint may take, else the database's limit.
-    pub fix_rounds: Option<usize>,
-    /// How long each statement may run, from its start, or from [`Bounds::rerun`].
-    pub limit: Option<Duration>,
-    /// Set to stop the statements with `Cancelled`.
-    pub cancel: Option<Arc<AtomicBool>>,
-    /// The instant of the runtime's clock at which the statements stop, and the failure they
-    /// stop with: `DeadlineExceeded`, or `TransactionExpired` at the transaction limit of the
-    /// interactive transaction they run in.
-    pub deadline: Option<exec::Deadline>,
-    /// Fail with `Blocked` at a wait for another transaction, instead of holding the thread.
-    pub suspend: bool,
-    /// The first item that holds its worker at a wait although `suspend` is set.
-    pub polls_from: Option<usize>,
-    /// The `rerun` of the `Blocked` failure of an earlier run of the same statements.
-    pub rerun: Option<Rerun>,
-    /// The grant every execution of the statements takes its memory from, else one admitted
-    /// for the run.
-    pub grant: Option<Arc<exec::Grant>>,
-    /// Read files only within the file roots.
-    pub confined: bool,
-}
-
 /// Where the statement limit of a rerun of suspended statements starts.
 ///
 /// A rerun runs the statements before the latest one an earlier run reached without the limit,
@@ -493,55 +470,6 @@ impl Vacuumed {
     /// relation.
     pub(crate) fn gathered(&self) -> bool {
         self.gathered
-    }
-}
-
-/// What stops one statement's executions early.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Stop {
-    /// Set to stop them with `Cancelled`.
-    pub cancel: Arc<AtomicBool>,
-    pub deadline: Option<exec::Deadline>,
-    /// Fail with `Blocked`, carrying this, at a wait for another transaction, instead of
-    /// holding the thread.
-    pub suspend: Option<Rerun>,
-    /// Read files only within the file roots.
-    pub confined: bool,
-}
-
-impl Stop {
-    /// Fail with what stops the statement at `now`, if it is stopped.
-    pub(crate) fn check(&self, now: Instant) -> Result<(), exec::Error> {
-        self.halt().check(now)
-    }
-
-    /// Returns what stops the statement's executions and their spill files.
-    pub(crate) fn halt(&self) -> exec::Stop {
-        exec::Stop {
-            cancel: self.cancel.clone(),
-            deadline: self.deadline.clone(),
-        }
-    }
-
-    /// Returns what stops a statement under `bounds`, its statement limit counted from `since`
-    /// and unlimited without it, failing with `Blocked` carrying `suspend` at a wait. Of the
-    /// statement limit and the deadline passing at once, the statement limit stops it.
-    pub(crate) fn of(bounds: &Bounds, since: Option<Instant>, suspend: Option<Rerun>) -> Stop {
-        let limit = since
-            .zip(bounds.limit)
-            .map(|(since, after)| exec::Deadline {
-                at: since + after,
-                error: exec::Error::StatementLimit(exec::Exceeded::Time { after }),
-            });
-        Stop {
-            cancel: bounds.cancel.clone().unwrap_or_default(),
-            deadline: [limit, bounds.deadline.clone()]
-                .into_iter()
-                .flatten()
-                .min_by_key(|d| d.at),
-            suspend,
-            confined: bounds.confined,
-        }
     }
 }
 
@@ -772,8 +700,10 @@ impl<R: Runtime> Database<R> {
     ) -> Result<Self, Error> {
         self.latches = latches(&self.bindings, Some(&retained));
         self.retained = Some(Arc::new(retained));
-        self.hold_vacuum(HoldWait::unbounded())?
-            .set_retention(window)?;
+        self.hold_vacuum(HoldWait::unbounded(OwnThread::held_by(
+            HeldWait::PrivateDatabase,
+        )))?
+        .set_retention(window)?;
         Ok(self)
     }
 
@@ -842,26 +772,40 @@ impl<R: Runtime> Database<R> {
         drop(tx.end());
     }
 
-    /// Begin a read-only transaction. A `deferrable` one waits until its snapshot is safe,
-    /// taking a new snapshot each time one is found unsafe, and then never fails with a
-    /// serialization failure.
-    pub(crate) fn begin_read(&self, deferrable: bool) -> Result<Txn, Error> {
-        if deferrable {
-            outside_writer()?;
-        }
-        let mut tx = self.session.begin_reader(deferrable)?;
-        if !deferrable {
-            return Ok(tx);
-        }
+    /// Begin a read-only transaction.
+    pub(crate) fn begin_read(&self) -> Result<Txn, Error> {
+        self.session.begin_reader(false)
+    }
+
+    /// Begin a read-only transaction once its snapshot is safe, taking a new snapshot each time
+    /// one is found unsafe. It never fails with a serialization failure.
+    ///
+    /// Park the calling thread until then, or fail with what stops the call, and with `Cancelled`
+    /// once the engine closes.
+    pub(crate) fn begin_safe(&self, stop: &Stop) -> Result<Txn, Error> {
+        outside_writer()?;
+        let mut tx = self.begin_deferrable()?;
+        let mut io = None;
+        let own = stop.wait.leave(HeldWait::LaterCommand);
         loop {
             match self.defer(tx)? {
                 Deferral::Safe(t) => return Ok(t),
                 Deferral::Wait { tx: t, on } => {
-                    self.session.waits().wait_as_reader(on);
+                    let pause = || self.stopped_or_nap(stop, vacuums::NAP, &mut io, own);
+                    if let Err(e) = self.session.waits().wait_as_reader(on, pause) {
+                        self.end_read(t);
+                        return Err(e);
+                    }
                     tx = t;
                 }
             }
         }
+    }
+
+    /// End the read-only transaction `tx`, whose reads are over: a failure of its end changes
+    /// nothing they returned.
+    pub(crate) fn end_read(&self, tx: Txn) {
+        self.abort(tx).ok();
     }
 
     /// Begin a deferrable read-only transaction, its snapshot not yet known to be safe.
@@ -929,7 +873,13 @@ impl<R: Runtime> Database<R> {
             caller: None,
         };
         let local = &mut Local::default();
-        match self.statements(Leave::system(), tx, text, local, Bounds::default()) {
+        match self.statements(
+            Leave::system(),
+            tx,
+            text,
+            local,
+            Bounds::parking(OwnThread::current()),
+        ) {
             Ok(mut done) => Ok(done.remove(0)),
             Err(f) => Err(f.error),
         }
@@ -1112,7 +1062,17 @@ impl<R: Runtime> Database<R> {
     /// Returns the operators of term `t` of `text` as a statement of `tx` would run it.
     pub(crate) fn explain(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<Node, Error> {
         let explained = self
-            .stmt(tx, text, t, 0, (&Bounds::default(), None), self.rt.now())?
+            .stmt(
+                tx,
+                text,
+                t,
+                0,
+                (
+                    &Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
+                    None,
+                ),
+                self.rt.now(),
+            )?
             .explain();
         tx.noted(explained)
     }
@@ -1132,7 +1092,7 @@ impl<R: Runtime> Database<R> {
     /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with
     /// `Cancelled` once another caller waits for the lock. Returns `None` if one holds it.
     pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<Vacuumed>, Error> {
-        let stop = Stop::default();
+        let stop = Stop::parking(OwnThread::current());
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
             return Ok(None);
         };
@@ -1180,7 +1140,12 @@ impl<R: Runtime> Database<R> {
         let stop = Stop::of(
             bounds,
             limited.then_some(rerun.since),
-            (bounds.suspend && bounds.polls_from.is_none_or(|from| item < from)).then_some(rerun),
+            match bounds.wait {
+                OnWait::Suspend(()) if bounds.polls_from.is_none_or(|from| item < from) => {
+                    OnWait::Suspend(rerun)
+                }
+                wait => OnWait::Park(wait.leave(HeldWait::LaterCommand)),
+            },
         );
         let grant = self.grant_of(tx, bounds)?;
         let rows = rows.cloned().unwrap_or_else(|| grant.clone());
@@ -1216,8 +1181,11 @@ impl<R: Runtime> Database<R> {
     /// Returns every row of every relation variable the catalog describes, as `tx` reads them.
     #[cfg(test)]
     pub(crate) fn rows(&self, tx: &Txn) -> Result<Rows, Error> {
-        let grant =
-            self.admit_grant(exec::Priority::AdHoc, (tx.began(), None), &Stop::default())?;
+        let grant = self.admit_grant(
+            exec::Priority::AdHoc,
+            (tx.began(), None),
+            &Stop::parking(OwnThread::current()),
+        )?;
         let s = eval::Stmt::reader(self, tx, grant);
         let mut out = Rows::new();
         for rel in self.rels.keys() {

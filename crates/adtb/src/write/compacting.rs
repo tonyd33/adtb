@@ -351,7 +351,7 @@ impl<R: Runtime> Database<R> {
     /// whose snapshot holds exactly those commits, with no commit between the two.
     pub(crate) fn take_changes(&self) -> Result<(Changes, Txn), Error> {
         let _gate = self.stats.commit_pause(&self.rt);
-        let tx = self.begin_read(false)?;
+        let tx = self.begin_read()?;
         let mut state = self.kept.state.lock(&self.rt);
         let taken = state.changes.as_mut().map(std::mem::take);
         Ok((taken.unwrap_or_default(), tx))

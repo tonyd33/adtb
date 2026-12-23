@@ -164,7 +164,7 @@ fn copied<R: Runtime, T>(
 ) -> Result<T, Error> {
     let e = source.engine.call()?;
     let id = e.txn_id();
-    let tx = e.begin_read(id, false)?;
+    let tx = e.begin_read(id)?;
     snapshot_copy(&e, id, tx, build)
 }
 

@@ -263,7 +263,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             caller: None,
             tally: None,
             options: db.options,
-            stop: super::Stop::default(),
+            stop: super::Stop::unwaiting(),
             spill: exec::Spill::new(
                 db.pager.drives(),
                 grant.clone(),

@@ -1,6 +1,7 @@
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Build, Terms};
 use adtb_lang::types::{RelId, Ty};
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use std::sync::Arc;
 
@@ -65,7 +66,7 @@ impl Changes {
         };
         let bounds = Bounds {
             grant: grant.cloned(),
-            ..Bounds::default()
+            ..Bounds::parking(OwnThread::held_by(HeldWait::AuditGrant))
         };
         e.db.statements(Leave::system(), tx, text, &mut Local::default(), bounds)
             .map(|_| ())
@@ -92,7 +93,7 @@ pub(super) fn run_under<R: Runtime, T>(
         let tx = if write {
             e.begin(id)?
         } else {
-            e.begin_read(id, false)?
+            e.begin_read(id)?
         };
         Ok((tx, ()))
     };

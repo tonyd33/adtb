@@ -4,10 +4,11 @@ use std::task::Waker;
 
 use crate::exec::{self, Budget, Declined, Entry, Priority, Quota, Requested};
 use crate::runtime::{Instant, Runtime};
+use adtb_sys::worker::HeldWait;
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 
-use super::{Bounds, Database, Error, Stop, Txn};
+use super::{Bounds, Database, Error, OnWait, Stop, Txn};
 
 /// What a call asks of the query memory budget besides its place in the queue: the budget a
 /// bundle states for its calls, when the call is a bundle's.
@@ -138,7 +139,8 @@ impl<R: Runtime> Database<R> {
         match &bounds.grant {
             Some(g) => Ok(g.clone()),
             None => {
-                let stop = Stop::of(bounds, None, None);
+                let own = bounds.wait.leave(HeldWait::InnerGrant);
+                let stop = Stop::of(bounds, None, OnWait::Park(own));
                 self.admit_grant(Priority::AdHoc, (tx.began(), tx.xid()), &stop)
             }
         }
@@ -183,6 +185,7 @@ impl<R: Runtime> Database<R> {
             waits.queued(x);
             Queued { waits, me: x }
         });
+        let own = stop.wait.leave(HeldWait::InnerGrant);
         loop {
             if let Some(g) = ticket.poll(Waker::noop()) {
                 return Ok(g);
@@ -192,7 +195,7 @@ impl<R: Runtime> Database<R> {
             }
             self.rebuild_stopped()?;
             stop.check(self.rt.now())?;
-            self.pause_a_poll();
+            self.pause_a_poll(own);
         }
     }
 

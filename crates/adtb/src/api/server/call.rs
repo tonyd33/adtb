@@ -15,8 +15,10 @@ use crate::exec::{
 };
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
+use adtb_sys::worker::{HeldWait, OwnThread};
+
 use crate::write::{
-    self, Awaited, Deferral, Local, Outcome, Produced, Production, Rerun, Text, Txn, either,
+    self, Awaited, Local, OnWait, Outcome, Produced, Production, Rerun, Text, Txn, either,
 };
 
 use super::super::admitted::Admitted;
@@ -24,8 +26,11 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
-use super::super::{Closes, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId};
+use super::super::{
+    Closes, Engine, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId,
+};
 use super::activity::{Facts, Live, Wait};
+use super::deferring::Deferring;
 use super::gate::Readmission;
 use super::manage::Issued;
 use super::requests::{self, Admission};
@@ -99,14 +104,6 @@ impl<R: Runtime> Phase<R> {
             _ => None,
         }
     }
-}
-
-/// A deferrable read waiting for its snapshot to be safe.
-struct Deferring {
-    id: TxnId,
-    tx: Txn,
-    /// The transaction the waker is registered on.
-    watched: Option<(Xid, Waker)>,
 }
 
 /// A write's attempt in progress.
@@ -185,6 +182,8 @@ pub(super) struct Call<R: Runtime> {
     ticket: Option<Ticket>,
     grant: Option<Arc<Grant>>,
     phase: Phase<R>,
+    /// The read whose safe snapshot a `verify` of the call reads at, begun once one waits for it.
+    safe: Option<Deferring>,
     /// Set once an abort record of the call's transaction failed: that failure is then the
     /// call's reply, and no request of its owner replaces it.
     unrecorded: Cell<bool>,
@@ -239,6 +238,7 @@ impl<R: Runtime> Call<R> {
             ticket: None,
             grant: None,
             phase: Phase::Start,
+            safe: None,
             unrecorded: Cell::new(false),
             violated: None,
             txn,
@@ -345,6 +345,9 @@ impl<R: Runtime> Call<R> {
                 Phase::Drain(tx) => self.drain(e, tx, waker)?,
                 Phase::Over => Then::Step(Step::Done),
             };
+            if !self.phase.runs_statements() {
+                self.end_safe(e);
+            }
             if let Then::Step(s) = then {
                 if self.phase.runs_statements() {
                     self.give_back_grant();
@@ -458,7 +461,9 @@ impl<R: Runtime> Call<R> {
         {
             return Err(marked);
         }
-        if let Some(rows) = e.verify_without_transaction(p) {
+        if let Some(rows) =
+            e.verify_without_transaction(p, OwnThread::held_by(HeldWait::DamagedVerify))
+        {
             self.phase = Phase::Output(Output {
                 results: self.whole(e, vec![rows?])?,
                 announced: false,
@@ -476,21 +481,14 @@ impl<R: Runtime> Call<R> {
                 ..Writing::default()
             })
         } else if p.deferrable {
-            let id = e.txn_id();
-            let tx =
-                e.db.begin_deferrable()
-                    .map_err(|err| e.write_error(id, err))?;
-            self.tag(e, id, &tx);
-            Phase::Deferring(Deferring {
-                id,
-                tx,
-                watched: None,
-            })
+            let d = Deferring::begin(e, e.txn_id())?;
+            self.tag(e, d.id, &d.tx);
+            Phase::Deferring(d)
         } else if p.commands().iter().any(|c| holds_off_vacuum(&c.command)) {
             Phase::Commanding(Commanding::default())
         } else {
             let id = e.txn_id();
-            let tx = e.begin_read(id, false)?;
+            let tx = e.begin_read(id)?;
             self.tag(e, id, &tx);
             Phase::Output(self.read(e, id, tx)?)
         };
@@ -528,30 +526,67 @@ impl<R: Runtime> Call<R> {
         Ok(Some(Then::Next))
     }
 
-    /// Wait, without the worker, until the deferrable read's snapshot is safe, then begin its
-    /// output.
+    /// Wait, without the worker, until the deferrable read's snapshot is safe, for at most the
+    /// statement limit, then begin its output.
     fn defer(&mut self, e: &Entered<'_, R>, d: Deferring, waker: &Waker) -> Result<Then, Error> {
-        let Deferring { id, mut tx, .. } = d;
-        loop {
-            match e.db.defer(tx).map_err(|err| e.write_error(id, err))? {
-                Deferral::Safe(safe) => {
-                    self.phase = Phase::Output(self.read(e, id, safe)?);
-                    return Ok(Then::Next);
-                }
-                Deferral::Wait { tx: waiting, on } => match e.db.watch_as_reader(on, waker) {
-                    Watch::Ended => tx = waiting,
-                    Watch::Pending => {
-                        self.phase = Phase::Deferring(Deferring {
-                            id,
-                            tx: waiting,
-                            watched: Some((on, waker.clone())),
-                        });
-                        self.shared.waits(Wait::SafeSnapshot);
-                        return Ok(Then::Step(Step::Wait));
-                    }
-                },
-            }
+        let d = d.poll(e, waker)?;
+        if d.safe {
+            self.phase = Phase::Output(self.read(e, d.id, d.tx)?);
+            return Ok(Then::Next);
         }
+        let (id, until) = (d.id, self.limit.map(|after| (after, d.since + after)));
+        self.phase = Phase::Deferring(d);
+        self.shared.waits(Wait::SafeSnapshot);
+        match until {
+            Some((after, at)) if at <= e.rt.now() => {
+                let limit = exec::Error::StatementLimit(Exceeded::Time { after });
+                Err(e.write_error(id, limit.into()))
+            }
+            Some((_, at)) => Ok(Then::Step(Step::WaitUntil(at))),
+            None => Ok(Then::Step(Step::Wait)),
+        }
+    }
+
+    /// Register `waker` with what `on` names, for the transaction `id`, whose xid is `me`. Returns
+    /// whether the wait has ended, and the transaction the waker is registered on for the phase
+    /// to withdraw.
+    fn watch(
+        &mut self,
+        e: &Entered<'_, R>,
+        (id, me, on): (TxnId, Option<Xid>, Awaited),
+        waker: &Waker,
+    ) -> Result<(Watch, Option<(Xid, Waker)>), Error> {
+        let (watch, xid) = match on {
+            Awaited::Writer { xid, heap } => {
+                let watch = e.db.watch(me, (xid, heap), waker);
+                (watch.map_err(|f| e.write_error(id, f.into()))?, xid)
+            }
+            Awaited::Gate(gate) => (e.db.watch_gate(me, gate, waker), gate.xid()),
+            Awaited::SafeSnapshot => {
+                let d = match self.safe.take() {
+                    Some(d) => d,
+                    None => Deferring::begin(e, e.txn_id())?,
+                };
+                let d = self.safe.insert(d.poll(e, waker)?);
+                let watch = if d.safe { Watch::Ended } else { Watch::Pending };
+                return Ok((watch, None));
+            }
+        };
+        let watched = (watch == Watch::Pending).then(|| (xid, waker.clone()));
+        Ok((watch, watched))
+    }
+
+    /// End the read a `verify` of the call reads at.
+    fn end_safe(&mut self, e: &Engine<R>) {
+        if let Some(d) = self.safe.take() {
+            let (_, tx) = d.withdrawn(e);
+            e.db.end_read(tx);
+        }
+    }
+
+    /// Returns the transaction whose snapshot is safe for a `verify` of the call to read at.
+    fn safe(&self) -> Option<&Txn> {
+        self.safe.as_ref().filter(|d| d.safe).map(|d| &d.tx)
     }
 
     fn bounds(&self, e: &Entered<'_, R>) -> write::Bounds {
@@ -559,7 +594,7 @@ impl<R: Runtime> Call<R> {
             grant: self.grant.clone(),
             confined: true,
             limit: self.limit,
-            ..self.opts.call.stops().bounds(e, self.opts.call.fix_rounds)
+            ..(self.opts.call.stops()).bounds(e, self.opts.call.fix_rounds, OnWait::Suspend(()))
         }
     }
 
@@ -693,20 +728,27 @@ impl<R: Runtime> Call<R> {
             };
             w.watched = None;
             let bounds = write::Bounds {
-                suspend: true,
                 rerun: w.rerun,
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
             let local = &mut Local::default();
-            match e.resumable(id, &tx, &self.admitted, local, (bounds, &mut || true)) {
+            match e.resumable(
+                id,
+                (&tx, None),
+                &self.admitted,
+                local,
+                (bounds, &mut || true),
+            ) {
                 Ok(rows) => {
                     let Work::Manage(issued) = &self.work else {
                         return self.commit(e, w, id, tx, rows);
                     };
                     let m = &issued.statement;
-                    let _writer =
-                        (m.excludes_registrations(&issued.by)).then(|| e.deployed.write(&e.rt));
+                    let _writer = (m.excludes_registrations(&issued.by)).then(|| {
+                        e.deployed
+                            .write(&e.rt, OwnThread::held_by(HeldWait::BundleWriter))
+                    });
                     let mut changes = Changes::default();
                     let applied = m
                         .apply(e, (&tx, id), &mut changes, &issued.by)
@@ -734,15 +776,11 @@ impl<R: Runtime> Call<R> {
                             }));
                         return Err(either(self.abandon(e, id, tx, || e.write_error(id, limit))));
                     }
-                    let watched = match on {
-                        Awaited::Writer { xid, heap } => e.db.watch(tx.xid(), (xid, heap), waker),
-                        Awaited::Gate(gate) => Ok(e.db.watch_gate(tx.xid(), gate, waker)),
-                    };
-                    match watched {
-                        Ok(Watch::Ended) => w.tx = Some((id, tx)),
-                        Ok(Watch::Pending) => {
+                    match self.watch(e, (id, tx.xid(), on), waker) {
+                        Ok((Watch::Ended, _)) => w.tx = Some((id, tx)),
+                        Ok((Watch::Pending, watched)) => {
                             self.shared.waits(awaited(e, on));
-                            w.watched = Some((on.xid(), waker.clone()));
+                            w.watched = watched;
                             w.tx = Some((id, tx));
                             let step = match until {
                                 Some((_, at)) => Step::WaitUntil(at),
@@ -752,7 +790,7 @@ impl<R: Runtime> Call<R> {
                             return Ok(Then::Step(step));
                         }
                         Err(f) => {
-                            let err = self.abandon(e, id, tx, || e.write_error(id, f.into()))?;
+                            let err = self.abandon(e, id, tx, || f)?;
                             self.retry(&mut w, err, false)?;
                         }
                     }
@@ -779,17 +817,16 @@ impl<R: Runtime> Call<R> {
             self.opts.call.stops().check(&e.rt)?;
             c.watched = None;
             let bounds = write::Bounds {
-                suspend: true,
                 rerun: c.rerun,
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
             let id = e.txn_id();
-            let tx = e.begin_read(id, false)?;
+            let tx = e.begin_read(id)?;
             self.tag(e, id, &tx);
             let (on, rerun) = match e.resumable(
                 id,
-                &tx,
+                (&tx, self.safe()),
                 &self.admitted,
                 &mut Local::default(),
                 (bounds, &mut || true),
@@ -829,9 +866,9 @@ impl<R: Runtime> Call<R> {
                     write::Error::from(exec::Error::StatementLimit(Exceeded::Time { after }));
                 return Err(e.write_error(id, limit));
             }
-            if e.db.watch_as_reader(on.xid(), waker) == Watch::Pending {
+            if let (Watch::Pending, watched) = self.watch(e, (id, None, on), waker)? {
                 self.shared.waits(awaited(e, on));
-                c.watched = Some((on.xid(), waker.clone()));
+                c.watched = watched;
                 self.phase = Phase::Commanding(c);
                 return Ok(Then::Step(match until {
                     Some((_, at)) => Step::WaitUntil(at),
@@ -868,7 +905,6 @@ impl<R: Runtime> Call<R> {
         let expires = open.expires();
         let ends = expires.as_ref().map(|d| d.at);
         let bounds = write::Bounds {
-            suspend: true,
             rerun: i.rerun,
             deadline: [bounds.deadline.clone(), expires]
                 .into_iter()
@@ -887,7 +923,13 @@ impl<R: Runtime> Call<R> {
             })
         };
         let ran = open.with_local(|local| {
-            e.resumable(id, lent.txn(), &self.admitted, local, (bounds, &mut ended))
+            e.resumable(
+                id,
+                (lent.txn(), None),
+                &self.admitted,
+                local,
+                (bounds, &mut ended),
+            )
         });
         match ran {
             Ok(rows) => {
@@ -921,25 +963,21 @@ impl<R: Runtime> Call<R> {
                     return Err(e.write_error(id, write::Error::from(limit)));
                 }
                 let tx = lent.txn();
-                let watched = match on {
-                    Awaited::Writer { xid, heap } => e.db.watch(tx.xid(), (xid, heap), waker),
-                    Awaited::Gate(gate) => Ok(e.db.watch_gate(tx.xid(), gate, waker)),
-                };
-                match watched {
-                    Ok(Watch::Ended) => {
+                match self.watch(e, (id, tx.xid(), on), waker) {
+                    Ok((Watch::Ended, _)) => {
                         i.lent = Some(lent);
                         self.phase = Phase::InTxn(i);
                         Ok(Then::Next)
                     }
-                    Ok(Watch::Pending) => {
+                    Ok((Watch::Pending, watched)) => {
                         self.shared.waits(awaited(e, on));
-                        i.watched = Some((on.xid(), waker.clone()));
+                        i.watched = watched;
                         i.lent = Some(lent);
                         self.phase = Phase::InTxn(i);
                         let at = until.map(|(_, at)| at).into_iter().chain(ends).min();
                         Ok(Then::Step(at.map_or(Step::Wait, Step::WaitUntil)))
                     }
-                    Err(f) => Err(open.end(e, lent, e.write_error(id, f.into()))),
+                    Err(f) => Err(open.end(e, lent, f)),
                 }
             }
             Err(Halted::Failed(f)) => {
@@ -1317,13 +1355,9 @@ impl<R: Runtime> Call<R> {
             return;
         };
         let e = handle.enter();
+        self.end_safe(&e);
         let tx = match phase {
-            Phase::Deferring(d) => {
-                if let Some((on, waker)) = &d.watched {
-                    e.db.withdraw(None, *on, waker);
-                }
-                Some((d.id, d.tx))
-            }
+            Phase::Deferring(d) => Some(d.withdrawn(&e)),
             Phase::Writing(w) => {
                 if let (Some((_, tx)), Some((on, waker))) = (&w.tx, &w.watched) {
                     e.db.withdraw(tx.xid(), *on, waker);
@@ -1456,6 +1490,7 @@ fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
             },
         )),
         Awaited::Gate(gate) => Wait::Gate(gate),
+        Awaited::SafeSnapshot => Wait::SafeSnapshot,
     }
 }
 

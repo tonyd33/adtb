@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_lang::types::RelId;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::exec::{Priority, Val};
 use crate::plan::IndexId;
@@ -44,7 +45,11 @@ pub(super) fn write<R: Runtime, E>(
     })?;
     let db = restoring.db;
     let grant = db
-        .admit_grant(Priority::AdHoc, (db.rt.now(), None), &Stop::default())
+        .admit_grant(
+            Priority::AdHoc,
+            (db.rt.now(), None),
+            &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
+        )
         .map_err(&failed)?;
     restoring
         .write(&grant, BTreeMap::from([(rc, all)]))

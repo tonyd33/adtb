@@ -10,6 +10,7 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
 use adtb_lang::schema::Committed;
 use adtb_sys::lock::{Lock, RankedGuard};
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::exec;
 use crate::mvcc::{Conflict, On, Xid};
@@ -205,7 +206,17 @@ impl<R: Runtime> Database<R> {
     /// Returns the operators of term `t` of `text` as a statement of `tx` would run it, and the
     /// plan and program of each term of the statement, or the error planning it fails with.
     pub(crate) fn hold(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<(Node, HeldTerms), Error> {
-        let mut s = self.stmt(tx, text, t, 0, (&Bounds::default(), None), self.rt.now())?;
+        let mut s = self.stmt(
+            tx,
+            text,
+            t,
+            0,
+            (
+                &Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
+                None,
+            ),
+            self.rt.now(),
+        )?;
         s.hold_plans();
         let node = tx.noted(s.explain())?;
         let mut terms: Vec<Tm> = s.sources().collect();

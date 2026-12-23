@@ -9,7 +9,9 @@ use std::time::Duration;
 use crate::exec::{self, Exceeded, Priority, Resumable, Scheduler, Step, Stopped, Val};
 use crate::mvcc::{Cause, Watch, Xid};
 use crate::runtime::{FatalIo, Runtime, Threads};
-use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, Text, Txn};
+use adtb_sys::worker::{HeldWait, OwnThread};
+
+use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, OnWait, Text, Txn};
 use crate::{CallOptions, CreateOptions, Log as SchemaLog, OpenOptions, Registration};
 use crate::{TxnCallOptions, TxnOptions, Value};
 use adtb_lang::check::check_adhoc;
@@ -151,19 +153,29 @@ impl<R: Runtime> Items<R> {
     }
 
     fn bump(&self, tx: &Txn) {
-        self.run(tx, BUMP, Bounds::default()).unwrap();
+        self.run(tx, BUMP, Bounds::parking(OwnThread::current()))
+            .unwrap();
     }
 
     /// Returns the set `src` reads in a transaction of its own.
     fn read(&self, src: &str) -> Val {
-        let tx = self.db.begin_read(false).unwrap();
-        let mut out = self.run(&tx, src, Bounds::default()).unwrap();
+        let tx = self.db.begin_read().unwrap();
+        let mut out = self
+            .run(&tx, src, Bounds::parking(OwnThread::current()))
+            .unwrap();
         self.db.commit(tx, write::Recorded::Planted).unwrap();
         out.remove(0).result
     }
 
     fn values(&self) -> Val {
         self.read(READ)
+    }
+}
+
+fn suspending() -> Bounds {
+    Bounds {
+        wait: OnWait::Suspend(()),
+        ..Bounds::parking(OwnThread::held_by(HeldWait::LaterCommand))
     }
 }
 
@@ -177,7 +189,8 @@ struct Write<R: Runtime> {
     name: &'static str,
     items: Arc<Items<R>>,
     src: &'static str,
-    bounds: Bounds,
+    limit: Option<Duration>,
+    rerun: Option<write::Rerun>,
     /// The transaction, begun at the first step when `None`.
     tx: Option<Txn>,
     /// The transaction the waker is registered on, with the waker.
@@ -195,7 +208,8 @@ fn write<R: Runtime>(
         name,
         items: items.clone(),
         src,
-        bounds: Bounds::default(),
+        limit: None,
+        rerun: None,
         tx: None,
         watched: None,
         log: log.clone(),
@@ -221,8 +235,9 @@ impl<R: Runtime> Resumable for Write<R> {
             .get_or_insert_with(|| items.db.begin().expect("a transaction"));
         loop {
             let bounds = Bounds {
-                suspend: true,
-                ..self.bounds.clone()
+                limit: self.limit,
+                rerun: self.rerun,
+                ..suspending()
             };
             match items.run(tx, self.src, bounds) {
                 Ok(_) => {
@@ -235,17 +250,20 @@ impl<R: Runtime> Resumable for Write<R> {
                     error: write::Error::Blocked { on, rerun },
                     ..
                 }) => {
-                    self.bounds.rerun = Some(rerun);
-                    let watched = match on {
+                    self.rerun = Some(rerun);
+                    let (watched, on) = match on {
                         Awaited::Writer { xid, heap } => {
-                            items.db.watch(tx.xid(), (xid, heap), waker)
+                            (items.db.watch(tx.xid(), (xid, heap), waker), xid)
                         }
-                        Awaited::Gate(gate) => Ok(items.db.watch_gate(tx.xid(), gate, waker)),
+                        Awaited::Gate(gate) => {
+                            (Ok(items.db.watch_gate(tx.xid(), gate, waker)), gate.xid())
+                        }
+                        Awaited::SafeSnapshot => panic!("a write waits for no safe snapshot"),
                     };
                     match watched {
                         Ok(Watch::Ended) => {}
                         Ok(Watch::Pending) => {
-                            self.watched = Some((on.xid(), waker.clone()));
+                            self.watched = Some((on, waker.clone()));
                             self.log.push(Event::Waiting(self.name));
                             return Step::Wait;
                         }
@@ -480,7 +498,7 @@ fn a_rerun_keeps_the_statement_limit_of_its_first_run() {
         items.bump(&t0);
         let after = Duration::from_millis(30);
         let mut w = write("limited", BUMP, &items, &log);
-        w.bounds.limit = Some(after);
+        w.limit = Some(after);
         pool.admit(plain(0), Box::new(w)).unwrap();
         log.until(|es| es.contains(&Event::Waiting("limited")));
         sleep(rt, after * 2);
@@ -513,8 +531,7 @@ fn a_rerun_limits_only_the_statement_that_suspended() {
         let tx = items.db.begin().unwrap();
         let bounds = Bounds {
             limit: Some(after),
-            suspend: true,
-            ..Bounds::default()
+            ..suspending()
         };
         let Err(Failed {
             item: 1,
@@ -553,8 +570,7 @@ fn a_rerun_within_the_limit_finishes() {
         let tx = items.db.begin().unwrap();
         let bounds = Bounds {
             limit: Some(after),
-            suspend: true,
-            ..Bounds::default()
+            ..suspending()
         };
         let Err(Failed {
             error: write::Error::Blocked { rerun, .. },
@@ -584,9 +600,13 @@ fn a_deadlock_fails_the_second_waiter<R: Holds>(rt: &R, suspend: bool, settle: D
     let items = items(rt, TWO);
     let log = Log::new(rt);
     let t1 = items.db.begin().unwrap();
-    items.run(&t1, BUMP_FIRST, Bounds::default()).unwrap();
+    items
+        .run(&t1, BUMP_FIRST, Bounds::parking(OwnThread::current()))
+        .unwrap();
     let t2 = items.db.begin().unwrap();
-    items.run(&t2, BUMP_SECOND, Bounds::default()).unwrap();
+    items
+        .run(&t2, BUMP_SECOND, Bounds::parking(OwnThread::current()))
+        .unwrap();
     let mut first = write("first", BUMP_SECOND, &items, &log);
     first.tx = Some(t1);
     let mut second = write("second", BUMP_FIRST, &items, &log);
@@ -639,7 +659,10 @@ fn blocking<R: Runtime>(mut w: Write<R>) {
     let tx =
         w.tx.take()
             .expect("a blocking write is given its transaction");
-    match w.items.run(&tx, w.src, w.bounds.clone()) {
+    match w
+        .items
+        .run(&tx, w.src, Bounds::parking(OwnThread::current()))
+    {
         Ok(_) => {
             w.items.db.commit(tx, write::Recorded::Planted).unwrap();
             w.log.push(Event::Done(w.name));
@@ -816,7 +839,7 @@ fn readied(rt: &SimRuntime, n: usize) -> Vec<(usize, usize)> {
     let got = (p.items.iter())
         .map(|&t| {
             let (bytes, allocations) = (adtb_heap_cap::charged(), adtb_heap_cap::allocations());
-            let stop = (write::Stop::default(), unbounded(), unbounded());
+            let stop = (write::Stop::unwaiting(), unbounded(), unbounded());
             let stmt = super::super::eval::Stmt::new(&db, &tx, text, t, db.options, stop)
                 .unwrap_or_else(|e| panic!("statement {t:?} is ready: {e:?}"));
             let got = (

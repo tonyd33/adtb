@@ -1,6 +1,7 @@
 //! The commands of ad hoc text run in process, from their checked terms.
 
 use adtb_lang::capability::RootKind;
+use adtb_sys::worker::{HeldWait, OwnThread};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -346,6 +347,8 @@ pub(super) fn holds_off_vacuum(c: &Command) -> bool {
 pub(super) struct Running<'a> {
     pub(super) tx: &'a Txn,
     pub(super) p: &'a Prepared,
+    /// A transaction whose snapshot is safe, which a `verify` that suspends reads at.
+    pub(super) safe: Option<&'a Txn>,
 }
 
 /// Where a command would run inside a transaction.
@@ -497,7 +500,7 @@ impl<R: Runtime> Engine<R> {
     /// Returns the value of `t`, a term of the text of `run` reading no relation.
     pub(super) fn value_of(
         &self,
-        Running { tx, p }: Running<'_>,
+        Running { tx, p, .. }: Running<'_>,
         t: Tm,
         local: &mut Local,
         bounds: Bounds,
@@ -770,7 +773,7 @@ impl<R: Runtime> Engine<R> {
     /// of the engine reads yet is refused.
     fn set_setting(
         &self,
-        Running { tx, p }: Running<'_>,
+        Running { tx, p, .. }: Running<'_>,
         (setting, value): (u32, Tm),
         local: &mut Local,
         bounds: Bounds,
@@ -913,7 +916,7 @@ impl<R: Runtime> Engine<R> {
             tx,
             text,
             &mut Local::default(),
-            Bounds::default(),
+            Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
         );
         ran.map(drop).map_err(|f| f.error)
     }
@@ -944,7 +947,7 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
-        let Running { tx, p } = run;
+        let Running { tx, p, safe } = run;
         let schema = p.schema();
         match c {
             Command::Explain { analyze, target } => {
@@ -992,7 +995,7 @@ impl<R: Runtime> Entered<'_, R> {
             }
             Command::Vacuum(rel) => self.vacuumed(schema, *rel, HoldWait::of(&bounds, at)),
             Command::Verify(rel) => {
-                let found = self.verified(schema, *rel, HoldWait::of(&bounds, at))?;
+                let found = self.verified(schema, *rel, (HoldWait::of(&bounds, at), safe))?;
                 if let Some(issuer) = &p.issuer {
                     self.refuse_witnesses(schema, issuer, &found)?;
                 }

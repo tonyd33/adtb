@@ -130,23 +130,8 @@ pub enum Awaited {
         heap: u32,
     },
     Gate(Gate),
-}
-
-impl Awaited {
-    /// Returns the id the wait is on.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn xid(self) -> Xid {
-        match self {
-            Awaited::Writer { xid, .. } => xid,
-            Awaited::Gate(g) => g.xid(),
-        }
-    }
+    /// A snapshot no read-write transaction can make unsafe, for a `verify` to read.
+    SafeSnapshot,
 }
 
 impl From<PageError> for Error {

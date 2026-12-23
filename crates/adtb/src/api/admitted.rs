@@ -5,7 +5,8 @@ use std::time::SystemTime;
 
 use crate::exec::{self, Entry, Priority};
 use crate::runtime::Runtime;
-use crate::write::{Ask, Bounds, Leave, Stop, Txn};
+use crate::write::{Ask, Bounds, Leave, OnWait, Stop, Txn};
+use adtb_sys::worker::HeldWait;
 
 use super::server::Judged;
 use super::text::{Issuer, Prepared};
@@ -166,7 +167,11 @@ impl<R: Runtime> Entered<'_, R> {
         if bounds.grant.is_some() {
             return Ok(bounds);
         }
-        let stop = Stop::of(&bounds, None, None);
+        let stop = Stop::of(
+            &bounds,
+            None,
+            OnWait::Park(bounds.wait.leave(HeldWait::InnerGrant)),
+        );
         let entry = Entry {
             start: tx.map_or(admitted.entry.start, Txn::began),
             ..admitted.entry

@@ -7,6 +7,7 @@ mod archive;
 mod binding;
 mod call;
 mod credential;
+mod deferring;
 mod gate;
 pub(in crate::api) use gate::Judged;
 mod grant;
@@ -30,6 +31,7 @@ mod tests;
 mod transaction;
 
 use crate::api::entered::{Enters, WeakHandle};
+use adtb_sys::worker::{HeldWait, OwnThread};
 use std::collections::BTreeSet;
 
 use super::text::Prepared;
@@ -225,7 +227,9 @@ impl<R: Runtime> RoleAuthority<R> {
         let statement = revoke_statement(text)?;
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
-        let _writer = engine.deployed.write(&engine.rt);
+        let _writer = engine
+            .deployed
+            .write(&engine.rt, OwnThread::held_by(HeldWait::BundleWriter));
         store::run(engine, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             allowed(e, tx, &t)?;

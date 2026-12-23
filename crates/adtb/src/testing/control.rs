@@ -12,6 +12,7 @@ use adtb_store::storage::{
     Pid, Unread, Verification,
 };
 use adtb_store::storage::{Holder, Phase};
+use adtb_sys::worker::OwnThread;
 
 use super::{Failed, Object, Probe, Testing};
 
@@ -205,12 +206,19 @@ impl<'a, R: Runtime> Testing<'a, R> {
             return Err(Failed::Absent(index));
         };
         let rel = w.relation_of_index(id).ok_or(Failed::Absent(index))?;
-        let snapshot = w.begin_verify().map_err(Failed::Write)?;
+        let snapshot = w
+            .begin_verify(None, &write::Stop::parking(OwnThread::current()))
+            .map_err(Failed::Write)?;
         began();
         let mut found = Vec::new();
         let scope = VerifyScope::Relation(rel);
-        w.check_indexes(snapshot.txn(), scope, HoldWait::unbounded(), &mut found)
-            .map_err(Failed::Write)?;
+        w.check_indexes(
+            snapshot.txn(),
+            scope,
+            HoldWait::unbounded(OwnThread::current()),
+            &mut found,
+        )
+        .map_err(Failed::Write)?;
         Ok(found)
     }
 
@@ -229,7 +237,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
             return Err(Failed::NotKey(index));
         };
         let routes = w.key_routes(id).ok_or(Failed::NotKey(index))?;
-        let snapshot = w.begin_verify().map_err(Failed::Write)?;
+        let snapshot = w
+            .begin_verify(None, &write::Stop::parking(OwnThread::current()))
+            .map_err(Failed::Write)?;
         let store = snapshot.store();
         let grant = exec::Budget::new(grant)
             .admit(grant)

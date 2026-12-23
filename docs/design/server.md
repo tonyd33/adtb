@@ -59,7 +59,9 @@ Admission and grant accounting follow
 A task waiting for its memory grant, a transaction, a safe snapshot,
 the earlier requests of its interactive transaction or capacity holds no
 worker; one waiting for I/O or for its commit to be durable keeps its
-worker, which neither needs. Such waits retain no page latch. Queue limits and deadlines apply while a
+worker, which neither needs and which hands on the completions it
+receives meanwhile ([runtime.md §2.2](runtime.md#22-the-worker-loop)).
+Such waits retain no page latch. Queue limits and deadlines apply while a
 call is queued, as well as while executing where applicable. Owned
 queued arguments and task metadata count against admission bounds;
 a queue entry limit alone does not bound their storage.
@@ -857,12 +859,29 @@ never admissible. It stops a queued, ready or
 waiting call on cancellation, deadline or shutdown, and never starts or
 resumes a call past its deadline. A submit refused, or a task stopped,
 because the database closes fails with `Retry { Shutdown }`, never with
-`Closed`. A transaction wait, including
-a deferrable read's wait for a safe snapshot, can suspend its call and
-release the worker, and a call waiting with a statement limit is woken
-when the limit runs out; the synchronous facade still parks its thread.
-I/O waits, commit's wait for durability among them, still block, and
-the memory grant does not yet decide when the queue's head runs. The synchronous facade must retain
+`Closed`. A transaction wait, and the wait
+of a deferrable read, a deferrable Begin or a `verify` for a safe
+snapshot, suspends its call, which holds no worker and no memory grant
+meanwhile; the synchronous facade parks its thread. Cancel, a
+disconnect and a shutdown stop a waiting call; a shutdown stops a
+waiting Begin too, which the others leave to run (§1.3). A call waiting with a statement limit is
+woken when the limit runs out: a statement's wait counts toward its
+limit, and a deferrable read, which waits before its statement starts,
+waits at most the limit and then has the whole of it. A `verify` keeps
+the safe snapshot it waited for when it then waits for the vacuum lock.
+I/O waits, commit's wait for durability among them, block their worker,
+which hands on the completions it receives.
+
+These waits still hold a worker, or a connection's step, one variant of
+`adtb_sys::worker::HeldWait` each: whatever a command or item after the
+first command of a text waits for; the sleep between the steps of a
+paced vacuum; the memory grant of a statement a command runs beside its
+call's, and of an audit row; a compaction or `apply migrations`
+switching the engine; another write of the deployed bundles; and the
+vacuum lock of a `verify` of a database quarantined whole. A database an open, a restore or a proof holds alone may be
+waited for on any thread, since no other call holds anything of it.
+
+The memory grant does not yet decide when the queue's head runs. The synchronous facade must retain
 its public behavior while the providers are added.
 
 ### 5.2 Provider-first slices

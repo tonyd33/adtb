@@ -4,6 +4,7 @@
 use adtb_lang::ast::{AdhocItem, ExprKind, PeerStmt, RoleStmt};
 use adtb_lang::evolve::target_covers;
 use adtb_lang::types::{Base, Ty};
+use adtb_sys::worker::{HeldWait, OwnThread};
 use adtb_wire::scram::{ITERATIONS, SALT, Verifier};
 
 use crate::api::entered::Enters;
@@ -336,7 +337,10 @@ impl<R: Runtime> RoleAuthority<R> {
     pub(super) fn manage_as_owner(&self, m: &Manage) -> Result<(Position, u32), Error> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
-        let _writer = (m.excludes_registrations(OWNER_ROLE)).then(|| e.deployed.write(&e.rt));
+        let _writer = (m.excludes_registrations(OWNER_ROLE)).then(|| {
+            e.deployed
+                .write(&e.rt, OwnThread::held_by(HeldWait::BundleWriter))
+        });
         let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
             m.apply(e, (tx, id), changes, OWNER_ROLE)
         })?;

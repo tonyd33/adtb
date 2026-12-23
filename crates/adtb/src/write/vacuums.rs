@@ -6,6 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_lang::types::RelId;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use adtb_store::daemon::Poke;
 use adtb_sys::lock::Lock;
@@ -21,7 +22,7 @@ use crate::vacuum::{self, Pacer, Phase, Progress, Step};
 use super::{Database, EngineRow, Error, Stop, VacuumHold, Vacuumed};
 
 /// The longest a vacuum sleeps before it looks again at what stops it.
-const NAP: Duration = Duration::from_millis(100);
+pub(super) const NAP: Duration = Duration::from_millis(100);
 
 /// One constructor relation of the running vacuum.
 #[derive(Debug)]
@@ -113,7 +114,7 @@ impl<R: Runtime> Database<R> {
             .pacer
             .charge(&self.rt, *began)
             .map(|gap| self.rt.now() + gap);
-        let slept = self.sleep_until(stop, until, io);
+        let slept = self.sleep_until(stop, until, io, stop.wait.leave(HeldWait::VacuumPace));
         *began = self.rt.now();
         slept
     }
@@ -123,21 +124,36 @@ impl<R: Runtime> Database<R> {
         stop: &Stop,
         until: Option<Instant>,
         io: &mut Option<R::Io>,
+        own: OwnThread,
     ) -> Result<(), Error> {
         loop {
-            self.rebuild_stopped()?;
-            stop.check(self.rt.now())?;
             let left = until.map_or(NAP, |at| at.saturating_since(self.rt.now()));
             if left.is_zero() {
-                return Ok(());
+                self.rebuild_stopped()?;
+                return Ok(stop.check(self.rt.now())?);
             }
-            let io = io.get_or_insert_with(|| self.rt.io());
-            io.submit(Op::Timer {
-                at: self.rt.now() + left.min(NAP),
-            });
-            self.rt.park();
-            while io.poll().is_some() {}
+            self.stopped_or_nap(stop, left, io, own)?;
         }
+    }
+
+    /// Fail with what stops the call, and with `Cancelled` once the engine closes; else park the
+    /// thread `own` until it is unparked, or `most` or `NAP` has passed, waiting on `io`.
+    pub(super) fn stopped_or_nap(
+        &self,
+        stop: &Stop,
+        most: Duration,
+        io: &mut Option<R::Io>,
+        _own: OwnThread,
+    ) -> Result<(), Error> {
+        self.rebuild_stopped()?;
+        stop.check(self.rt.now())?;
+        let io = io.get_or_insert_with(|| self.rt.io());
+        io.submit(Op::Timer {
+            at: self.rt.now() + most.min(NAP),
+        });
+        self.rt.park();
+        while io.poll().is_some() {}
+        Ok(())
     }
 
     fn show_vacuum(&self, relation: u64, ctors: &[(CtorId, u32)]) -> ShownVacuum<'_, R> {

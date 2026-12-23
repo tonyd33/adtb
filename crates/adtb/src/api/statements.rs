@@ -1,6 +1,7 @@
 use crate::exec;
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Halt, Local, Stopped, Text, Txn};
+use crate::write::{self, Bounds, Halt, Local, OnWait, Stopped, Text, Txn};
+use adtb_sys::worker::HeldWait;
 
 use super::admitted::Admitted;
 use super::command::Running;
@@ -96,16 +97,17 @@ impl<R: Runtime> Entered<'_, R> {
     /// statement suspending on a transaction wait halts with `Blocked`. A command after the first,
     /// and an item after a command, polls with its stops instead. Once every item and command
     /// has run, ask `ended` whether their effects stand: on `false` take them back and fail
-    /// with `Cancelled`.
+    /// with `Cancelled`. A `verify` that suspends reads at the snapshot of `safe`.
     pub(super) fn resumable(
         &self,
         id: TxnId,
-        tx: &Txn,
+        (tx, safe): (&Txn, Option<&Txn>),
         admitted: &Admitted,
         local: &mut Local,
         (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
     ) -> Result<Vec<DynRows>, Halted> {
         let p = admitted.prepared();
+        let run = Running { tx, p, safe };
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
         tx.count_in(p.tally().cloned());
@@ -126,14 +128,12 @@ impl<R: Runtime> Entered<'_, R> {
         let mut between = |at: usize, local: &mut Local| -> Result<(), Halt<Refusal>> {
             let commands = p.commands().iter().enumerate();
             for (nth, c) in commands.filter(|(_, c)| c.at == at) {
-                let run = self
+                let done = self
                     .deployment_command(&c.command, p, (bounds.grant.as_ref(), bounds.confined))
                     .map(|done| done.map_err(Refusal::own))
-                    .or_else(|| {
-                        self.file_command(id, Running { tx, p }, &c.command, local, &bounds)
-                    })
+                    .or_else(|| self.file_command(id, run, &c.command, local, &bounds))
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));
-                match run {
+                match done {
                     Some(Ok(rows)) => ran.push((at, rows)),
                     Some(Err(e)) => return Err(Halt::Refused(e)),
                     None => {
@@ -150,12 +150,12 @@ impl<R: Runtime> Entered<'_, R> {
                             bounds.clone()
                         } else {
                             Bounds {
-                                suspend: false,
+                                wait: OnWait::Park(bounds.wait.leave(HeldWait::LaterCommand)),
                                 rerun: None,
                                 ..bounds.clone()
                             }
                         };
-                        ran.push((at, self.command(Running { tx, p }, c, local, bounds)?));
+                        ran.push((at, self.command(run, c, local, bounds)?));
                     }
                 }
             }
@@ -208,6 +208,8 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run the items of `admitted` as statements of `tx`, the transaction `id`, over `local`. Returns
     /// the rows of each item that yields a result, or the failure.
+    ///
+    /// Precondition: `bounds` parks at a wait, or the items only read.
     pub(super) fn statements(
         &self,
         id: TxnId,
@@ -216,14 +218,10 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<Vec<DynRows>, Failure> {
-        let bounds = Bounds {
-            suspend: false,
-            ..bounds
-        };
-        self.resumable(id, tx, admitted, local, (bounds, &mut || true))
+        self.resumable(id, (tx, None), admitted, local, (bounds, &mut || true))
             .map_err(|f| match f {
                 Halted::Blocked { .. } => {
-                    unreachable!("a run with `suspend: false` never suspends")
+                    unreachable!("a run that parks, or only reads, never suspends")
                 }
                 Halted::Failed(failure) => failure,
             })

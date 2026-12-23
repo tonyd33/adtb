@@ -78,7 +78,7 @@ impl<R: Runtime> Database<R> {
 impl<R: Runtime> Entered<'_, R> {
     /// Returns the rows of `catalog::audit` and the ledger, read at one snapshot.
     fn gathered(&self) -> Result<Gathered, Error> {
-        let tx = self.begin_read(TxnId::NONE, false)?;
+        let tx = self.begin_read(TxnId::NONE)?;
         let audit = crate::catalog::engine_relation(self.schema(), engine_rel::AUDIT);
         let read = (self.db.relation_rows(&tx, audit, None))
             .and_then(|rows| Ok((rows, self.db.ledger_seen(&tx)?)));

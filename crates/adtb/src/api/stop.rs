@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::exec;
 use crate::runtime::Runtime;
-use crate::write::Bounds;
+use crate::write::{Bounds, OnWait};
 
 use super::Entered;
 use super::error::{Error, RejectReason};
@@ -103,11 +103,12 @@ impl<'a> Stops<'a> {
 
     /// Returns the bounds of the call's statements in `e`, each fixpoint bounded by
     /// `fix_rounds`, and each statement by the file setting `StatementLimit` when the stops
-    /// state no limit.
+    /// state no limit, doing what `wait` says at a wait.
     pub(super) fn bounds<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         fix_rounds: Option<usize>,
+        wait: OnWait<()>,
     ) -> Bounds {
         let rt = &e.rt;
         let deadline = self.deadline.map(|d| {
@@ -122,7 +123,7 @@ impl<'a> Stops<'a> {
             limit: self.limit.or_else(|| e.settings.lock(rt).statement()),
             cancel: self.cancel.map(|t| t.0.cancelled.clone()),
             deadline,
-            suspend: false,
+            wait,
             polls_from: None,
             rerun: None,
             grant: None,
