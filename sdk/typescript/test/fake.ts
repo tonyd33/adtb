@@ -58,11 +58,11 @@ export const TXN = hex("2a 00 00 00 00 00 00 00");
 /**
  * Run `run` with a client of a server that answers the Hello with `hello` and each frame after it
  * with what `answer` returns for it, and return every frame the client sent. An `answer` of null closes the
- * connection.
+ * connection. `run` is also given what settles once a client closed the first connection.
  */
 export async function against(
   answer: (asked: Asked) => Uint8Array | null,
-  run: (client: () => Promise<Client>) => Promise<void>,
+  run: (client: () => Promise<Client>, closed: Promise<void>) => Promise<void>,
   hello: Uint8Array | ((asked: Asked) => Uint8Array) = frame(0x41, 0, ready()),
   options: Partial<ClientOptions> = {},
 ): Promise<Asked[]> {
@@ -70,11 +70,14 @@ export async function against(
   const path = join(directory, "s");
   const asked: Asked[] = [];
   const sockets: Socket[] = [];
+  let gone = (): void => {};
+  const closed = new Promise<void>((resolve) => (gone = resolve));
   const server = createServer((socket) => {
     sockets.push(socket);
     let held: Uint8Array = new Uint8Array();
     let greeted = false;
     socket.on("error", () => {});
+    socket.on("close", gone);
     socket.on("data", (chunk) => {
       held = concat([held, chunk]);
       if (!greeted) {
@@ -109,11 +112,11 @@ export async function against(
       });
       clients.push(made);
       return made;
-    });
+    }, closed);
   } finally {
     for (const c of clients) c.close();
     for (const s of sockets) s.destroy();
-    await new Promise<void>((closed) => server.close(closed));
+    await new Promise<void>((stopped) => server.close(stopped));
     removed(directory);
   }
   return asked;

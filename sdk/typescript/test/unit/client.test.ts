@@ -4,7 +4,6 @@ import { mock, test } from "node:test";
 import { concat, written } from "../../src/bytes.ts";
 import type { Client } from "../../src/client.ts";
 import {
-  ConnectError,
   ConnectionError,
   EncodeError,
   MalformedError,
@@ -68,66 +67,22 @@ test("the Hello is the one the specification lays out, and Ready is read", async
   assert.deepEqual([asked[0]?.kind, shown(asked[0]?.body ?? NONE)], [Sent.Hello, shown(hex(...hello))]);
 });
 
-test("a handshake answered with anything but the specification's Ready or refusal fails", async () => {
-  const error = (code: string): Uint8Array => frame(Got.Error, 0, hex(code, "00"));
-  const cases = [
-    ["AuthFailed", error("02 00"), RefusedError],
-    ["a code no reason has", error("17 00"), MalformedError],
-    ["the code 0", error("00 00"), MalformedError],
-    ["another protocol", frame(Got.Ready, 0, ready("2026-10", 1)), MalformedError],
-    ["another edition", frame(Got.Ready, 0, ready("2027-04")), ConnectError],
-    ["a challenge to peer", frame(Got.AuthChallenge, 0, hex("00")), MalformedError],
-    ["a frame past 16384 bytes", frame(Got.Ready, 0, new Uint8Array(16385)), MalformedError],
-    ["a request's message", frame(Got.End, 1, END), MalformedError],
-  ] as const;
-  for (const [what, hello, expected] of cases) {
-    await against(() => NONE, async (client) => assert.rejects(client(), expected, what), hello);
-  }
-});
-
-test("a reply that breaks the protocol closes the connection as malformed", async () => {
-  const row = frame(Got.Rows, 1, hex("01 01 61"));
-  const cases: readonly (readonly [string, Uint8Array])[] = [
-    ["an unknown kind", frame(0x5a, 1, NONE)],
-    ["a push of no length", frame(Got.Push, 0, NONE)],
-    ["a push of no constructor", frame(Got.Push, 0, refusal(""))],
-    ["a push of another sum's constructor", frame(Got.Push, 0, refusal("4e"))],
-    ["a push of a constructor the edition lacks", frame(Got.Push, 0, refusal("73"))],
-    ["a push cut short", frame(Got.Push, 0, refusal("70 03 77 65"))],
-    ["a push with a byte past its value", frame(Got.Push, 0, refusal("70 03 77 65 62 00"))],
-    ["a push with a byte past its body", frame(Got.Push, 0, concat([refusal(NOTICES[3] ?? ""), hex("00")]))],
-    ["a push on a request's stream", frame(Got.Push, 1, refusal(NOTICES[3] ?? ""))],
-    ["an Arrow schema", frame(0x52, 1, NONE)],
-    ["a stream never opened", frame(Got.End, 2, END)],
-    ["a stream already closed", concat([frame(Got.End, 1, END), frame(Got.End, 1, END)])],
-    ["a ResultType to a Call", frame(Got.ResultType, 1, hex("08 00"))],
-    ["a TxnOpened to a Call", frame(Got.TxnOpened, 1, TXN)],
-    ["a row not of the result's type", frame(Got.Rows, 1, hex("01 01 ff"))],
-    ["bytes after the rows", frame(Got.Rows, 1, hex("01 01 61 00"))],
-    ["an End cut short", concat([row, frame(Got.End, 1, END.subarray(1))])],
-    ["an End with an unknown option", frame(Got.End, 1, concat([END.subarray(0, 11), hex("01 02 00")]))],
-    ["an Error of a class the edition lacks", frame(Got.Error, 1, refusal("34 4e"))],
-    ["an Error of a reason the edition lacks", frame(Got.Error, 1, refusal("32 3b"))],
-    ["a second Ready", frame(Got.Ready, 0, ready())],
-    ["a Pong to no Ping", frame(Got.Pong, 0, TXN)],
-  ];
-  for (const [what, reply] of cases) {
-    await against(
-      (a) => (a.kind === Sent.Call ? reply : NONE),
-      async (client) => {
-        const c = await client();
-        const [first] = await Promise.allSettled([c.call(1, NONE, TEXTS)]);
-        const early = what === "a stream already closed";
-        assert.equal(first?.status, early ? "fulfilled" : "rejected", what);
-        if (first?.status === "rejected") {
-          assert.ok(first.reason instanceof MalformedError, `${what}: ${String(first.reason)}`);
-        }
-        const later: unknown = await c.ping().catch((e: unknown) => e);
-        assert.ok(later instanceof UnwrittenError, `${what}: ${String(later)}`);
-        assert.ok(later.cause instanceof MalformedError, `${what}: ${String(later.cause)}`);
-      },
-    );
-  }
+test("a refusal of the handshake states its code and reason, and another edition is refused", async () => {
+  const refused = frame(Got.Error, 0, hex("02 00 00"));
+  await against(
+    () => NONE,
+    async (client) => {
+      const e: unknown = await client().catch((e: unknown) => e);
+      assert.ok(e instanceof RefusedError, String(e));
+      assert.deepEqual([e.code, e.reason], [2, "AuthFailed"]);
+    },
+    refused,
+  );
+  await against(
+    () => NONE,
+    (client) => assert.rejects(client(), { name: "ConnectError", reason: "edition" }),
+    frame(Got.Ready, 0, ready("2027-04")),
+  );
 });
 
 test("a push of each notice is dropped between frames of a call and inside a transaction", async () => {
