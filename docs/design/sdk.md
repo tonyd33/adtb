@@ -229,7 +229,10 @@ Each case that has an operation with a wire form gets a directory under
 for `127.0.0.1`, and a client certificate and key, as PEM files, for
 the end-to-end tests (§3.6). The export prints, for the selection, the
 cases exported, the operations exported, and the cases not exported
-and the cases cut short, each by the kind of step that stopped them.
+and the cases cut short, each by the kind of step that stopped them. A
+case passes only while the export leaves it out as
+`crates/adtb-conformance/export-unexported.txt` lists it, with the kind
+of step, so a case newly left out fails it.
 
 ### 3.2 Setup and cut
 

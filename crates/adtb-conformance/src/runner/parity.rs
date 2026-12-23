@@ -22,6 +22,9 @@ const SERVE_DIFFERS: &str = include_str!("../../serve-differs.txt");
 /// Each case whose parity does not compare every operation of both runs, with how far it does.
 const REACH: &str = include_str!("../../parity-reach.txt");
 
+/// Each case `--export` leaves out of the traces, with why.
+const UNEXPORTED: &str = include_str!("../../export-unexported.txt");
+
 /// How far the parity of a case that `parity-reach.txt` does not list compares.
 const EVERY: &str = "every operation";
 
@@ -126,6 +129,8 @@ struct Lists {
     serve: Vec<Listed>,
     /// How far the parity of each case it names compares.
     reach: BTreeMap<&'static str, &'static str>,
+    /// Why `--export` leaves out each case it names.
+    unexported: BTreeMap<&'static str, &'static str>,
 }
 
 fn read_lists() -> Result<Lists, String> {
@@ -146,6 +151,7 @@ fn read_lists() -> Result<Lists, String> {
         differs: read_differs("parity-differs.txt", DIFFERS)?,
         serve,
         reach: read_reach()?,
+        unexported: read_unexported()?,
     })
 }
 
@@ -243,6 +249,23 @@ fn read_reach() -> Result<BTreeMap<&'static str, &'static str>, String> {
     Ok(out)
 }
 
+/// Returns why `--export` leaves out each case `export-unexported.txt` lists, or the first line
+/// it cannot read.
+///
+/// A line is blank, a comment starting `#`, or `CASE: WHY`.
+fn read_unexported() -> Result<BTreeMap<&'static str, &'static str>, String> {
+    let mut out = BTreeMap::new();
+    for (line, unread) in entries("export-unexported.txt", UNEXPORTED) {
+        let Some((case, why)) = line.split_once(": ") else {
+            return Err(unread("no `CASE: WHY`"));
+        };
+        if out.insert(case, why).is_some() {
+            return Err(unread("a case listed twice"));
+        }
+    }
+    Ok(out)
+}
+
 fn lists() -> Result<&'static Lists, &'static str> {
     LISTS.as_ref().map_err(String::as_str)
 }
@@ -321,12 +344,14 @@ pub(crate) fn serve_questions() -> Result<BTreeSet<&'static str>, &'static str> 
         .collect())
 }
 
-/// Returns the name of each case `parity-differs.txt` or `parity-reach.txt` lists, as the runner
-/// names a case, or the first line they cannot read.
+/// Returns the name of each case `parity-differs.txt`, `serve-differs.txt`, `parity-reach.txt`
+/// or `export-unexported.txt` lists, as the runner names a case, or the first line they cannot
+/// read.
 pub fn listed_cases() -> Result<BTreeSet<&'static str>, &'static str> {
     let l = lists()?;
     let differ = l.differs.iter().chain(&l.serve).map(|d| d.case);
-    Ok(differ.chain(l.reach.keys().copied()).collect())
+    let named = l.reach.keys().chain(l.unexported.keys()).copied();
+    Ok(differ.chain(named).collect())
 }
 
 /// Returns how far the parity `t` compares, as `parity-reach.txt` states it, `None` for every
@@ -343,7 +368,8 @@ fn reach(t: &Tally) -> Option<String> {
 /// differences listed for it when they are those `t` found.
 ///
 /// A case `parity-differs.txt` lists passes only while its differences are exactly those
-/// listed, and every case only while its parity compares as far as `parity-reach.txt` states.
+/// listed, every case only while its parity compares as far as `parity-reach.txt` states, and
+/// with `--export` only while the export leaves it out as `export-unexported.txt` states.
 pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
     let at = shown(&case.root, &case.path);
     let lists = lists().ok();
@@ -372,6 +398,20 @@ pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
             let head = format!("{at}:0: parity: the differences are not those listed");
             let mut f = Found::at(None, head);
             f.rows = Some((want, got));
+            out.push(f);
+        }
+    }
+    if let Some(export) = &t.export {
+        let want = lists.and_then(|l| l.unexported.get(at.as_str()).copied());
+        let got = match export {
+            Export::Unexported(why) => Some(why.as_str()),
+            Export::Traced { .. } | Export::Failed(_) => None,
+        };
+        if want != got {
+            let head = format!("{at}:0: export: the case is not left out as listed");
+            let mut f = Found::at(None, head);
+            let shown = |why: Option<&str>| why.unwrap_or("exported").to_owned();
+            f.values = Some((shown(want), shown(got)));
             out.push(f);
         }
     }

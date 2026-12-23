@@ -381,9 +381,6 @@ impl Conns<'_> {
     fn connect(&mut self, key: &(String, Option<String>), bind: &Json) -> Outcome {
         self.open.remove(key);
         self.failed.remove(key);
-        if bind.is_object() {
-            self.sent.insert(Message::HelloBinding);
-        }
         let role = &key.0;
         if !self.proven.contains(role) {
             if let Err(why) = self.password_set(role) {
@@ -405,7 +402,11 @@ impl Conns<'_> {
                 catalog: None,
             }
         });
-        match Client::connect(&self.rt, &self.addr, &self.options(role, binding)) {
+        let connected = Client::connect(&self.rt, &self.addr, &self.options(role, binding));
+        if bind.is_object() && matches!(connected, Ok(_) | Err(ClientError::Handshake(_))) {
+            self.sent.insert(Message::HelloBinding);
+        }
+        match connected {
             Ok(c) => {
                 self.open.insert(key.clone(), c);
                 Outcome::Bound
@@ -465,7 +466,6 @@ impl Conns<'_> {
                 None => return Outcome::Unrun(format!("no transaction `{name}` is open")),
             },
         };
-        self.count(op, txn.is_some());
         let result = self.result_type(at, &key, op);
         let Some(c) = self.open.get_mut(&key) else {
             return (self.failed.get(&key).cloned())
@@ -477,6 +477,7 @@ impl Conns<'_> {
             ..wire::CallOptions::default()
         };
         let cancel = op["cancel"] == true;
+        let sent = &mut self.sent;
         match op["op"].as_str() {
             Some("begin") => {
                 let begin = wire::Begin {
@@ -484,7 +485,11 @@ impl Conns<'_> {
                     deferrable: op["deferrable"] == true,
                     ..wire::Begin::default()
                 };
-                match c.begin(&begin) {
+                let begun = c.begin(&begin);
+                if answered(&begun) {
+                    counted(sent, op, false);
+                }
+                match begun {
                     Ok(id) => {
                         let name = op["txn"].as_str().unwrap_or_default().to_owned();
                         self.txns.insert(name, (id, key));
@@ -496,38 +501,28 @@ impl Conns<'_> {
             Some("call") => {
                 let args = op["args"].as_str().and_then(unhex).unwrap_or_default();
                 let ordinal = op["ordinal"].as_u64().unwrap_or_default();
-                let sent = if cancel {
+                let stream = if cancel {
                     c.send_call_cancelled(ordinal, args, opts)
                 } else {
                     c.send_call(ordinal, args, opts)
                 };
-                replied(sent.and_then(|s| c.reply(s)), result.as_ref())
+                if stream.is_ok() {
+                    counted(sent, op, txn.is_some());
+                }
+                replied(stream.and_then(|s| c.reply(s)), result.as_ref())
             }
             _ => {
                 let text = op["text"].as_str().unwrap_or_default();
-                let sent = if cancel {
+                let stream = if cancel {
                     c.send_text_cancelled(text, Vec::new(), opts)
                 } else {
                     c.send_text(text, Vec::new(), opts)
                 };
-                replied(sent.and_then(|s| c.reply(s)), None)
+                if stream.is_ok() {
+                    counted(sent, op, txn.is_some());
+                }
+                replied(stream.and_then(|s| c.reply(s)), None)
             }
-        }
-    }
-
-    /// Count the messages request `op` sends, `in_txn` when it names an open transaction.
-    fn count(&mut self, op: &Json, in_txn: bool) {
-        let m = match (op["op"].as_str(), in_txn, op["bundle"].is_string()) {
-            (Some("call"), false, _) => Message::Call,
-            (Some("call"), true, _) => Message::CallInTxn,
-            (Some("begin"), _, true) => Message::Begin,
-            (Some("begin"), _, false) => Message::BeginAdHoc,
-            (_, false, _) => Message::CallText,
-            (_, true, _) => Message::CallTextInTxn,
-        };
-        self.sent.insert(m);
-        if op["cancel"] == true {
-            self.sent.insert(Message::Cancel);
         }
     }
 
@@ -552,11 +547,6 @@ impl Conns<'_> {
     fn ended(&mut self, op: &Json) -> Outcome {
         let name = op["txn"].as_str().unwrap_or_default();
         let commit = op["op"] == "commit";
-        self.sent.insert(if commit {
-            Message::Commit
-        } else {
-            Message::Rollback
-        });
         let Some((txn, key)) = self.txns.remove(name) else {
             return Outcome::Unrun(format!("no transaction `{name}` is open"));
         };
@@ -573,9 +563,39 @@ impl Conns<'_> {
         } else {
             c.rollback(txn)
         };
+        if answered(&end) {
+            self.sent.insert(if commit {
+                Message::Commit
+            } else {
+                Message::Rollback
+            });
+        }
         match end {
             Ok(end) => ended(Vec::new(), &end),
             Err(e) => replied(Err(e), None),
         }
     }
 }
+
+/// Count in `sent` the messages request `op` sent, `in_txn` when it names an open transaction.
+fn counted(sent: &mut BTreeSet<Message>, op: &Json, in_txn: bool) {
+    let m = match (op["op"].as_str(), in_txn, op["bundle"].is_string()) {
+        (Some("call"), false, _) => Message::Call,
+        (Some("call"), true, _) => Message::CallInTxn,
+        (Some("begin"), _, true) => Message::Begin,
+        (Some("begin"), _, false) => Message::BeginAdHoc,
+        (_, false, _) => Message::CallText,
+        (_, true, _) => Message::CallTextInTxn,
+    };
+    sent.insert(m);
+    if op["cancel"] == true {
+        sent.insert(Message::Cancel);
+    }
+}
+
+/// Returns whether the server answered the request `got` is the outcome of, and so the client
+/// wrote it: a failure the server did not send leaves that unknown.
+fn answered<T>(got: &Result<T, ClientError>) -> bool {
+    matches!(got, Ok(_) | Err(ClientError::Server(_)))
+}
+
