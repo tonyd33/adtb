@@ -181,7 +181,9 @@ Error `Overloaded` on that stream (§8).
 | 0x59 | FeedChanges | server | feed | | §9.3 |
 
 A kind not in this table, or one sent in the wrong direction or on the
-wrong stream, is malformed. Kinds 0x07 to 0x0F, 0x1A to 0x3F, 0x44 to
+wrong stream, is malformed, and so is a kind the server sends on a
+stream whose request is not answered with it. Its first frame breaks the
+rule, whether or not it has `MORE` set. Kinds 0x07 to 0x0F, 0x1A to 0x3F, 0x44 to
 0x4F and 0x5A to 0x7F are reserved for later protocol versions; kinds
 0x80 to 0xFF are never assigned.
 
@@ -208,15 +210,15 @@ Rulings: net/concurrency/multiplexed, net/concurrency/hol/chunked
 -> 1 Call login_key ...
 ```
 
-A connection is: preface, Hello, zero or more AuthChallenge and
-AuthResponse rounds, then Ready or Error on stream 0. Before Ready the
+A connection is: preface, Hello, at most one round of AuthChallenge and
+AuthResponse, then Ready or Error on stream 0. Before Ready the
 client must send nothing but AuthResponse; after Ready it may open
 streams. An Error on stream 0 is followed by the server closing the
 connection.
 
 Each listener has a handshake limit, an open-time setting of the server
 process ([catalog.md](catalog.md#10-configuration)), 10 seconds by
-default. The limit covers the preface, the Hello and every
+default. The limit covers the preface, the Hello and the
 AuthChallenge and AuthResponse round: the server closes a connection
 that it has neither answered with Ready nor refused within the limit of
 accepting it, without a reply.
@@ -296,7 +298,9 @@ does not assign may fail to authenticate, since the NFKC form of such a
 character can differ between versions. Setting such a password is not
 refused.
 
-AuthChallenge and AuthResponse each carry one `bytes` field. When the
+AuthChallenge and AuthResponse each carry one `bytes` field. A SCRAM
+exchange has exactly one round of them, and the other mechanisms none: a
+second AuthChallenge is malformed. When the
 mapped or verified role differs from the Hello `role`, or the role does
 not exist, or the proof is wrong, the server answers Error `AuthFailed`
 with no detail that tells these cases apart, and records the attempt in
@@ -672,7 +676,8 @@ A stream with no credit holds its call: the call waits, and its
 snapshot stays held.
 
 On an Append stream the server grants credit to the client for
-AppendData bodies, by the same rules in the other direction (§7.3).
+AppendData bodies, by the same rules in the other direction (§7.3). A
+Credit from the server on a stream with no open Append is malformed.
 
 ### 5.6 End
 
@@ -683,6 +688,10 @@ AppendData bodies, by the same rules in the other direction (§7.3).
 | `commit` | `opt position` | The commit position, for a call that committed |
 | `snapshot` | `opt position` | The position of the snapshot a call that only read was evaluated at |
 | options | `list option` | Key 1 `incomplete` (empty): the call committed, or its statements in an interactive transaction ended, but its result rows were not all sent (§5.7, §5.8) |
+
+An End whose `rows` is not the number of result elements of the whole
+messages sent before it on its stream, or whose `attempts` is 0, is
+malformed.
 
 Positions are shown in examples as `epoch/lsn`, as `3/7741`.
 
