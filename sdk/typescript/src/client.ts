@@ -184,7 +184,7 @@ export class Client {
     if (plus && "unix" in o.address) {
       throw new ConnectError("unbindable", "a Unix socket has no channel to bind");
     }
-    const connection = await Connection.open(o.address, timeoutMs);
+    const connection = await Connection.open(o.address, timeoutMs, maxFrame);
     try {
       const channel = plus ? connection.endPoint() : undefined;
       if (plus && channel === undefined) {
@@ -208,7 +208,7 @@ export class Client {
       if (ready.edition !== known.name) {
         throw new ConnectError("edition", `the server serves the edition ${ready.edition}`);
       }
-      connection.ready(ready.maxFrame, maxFrame, known);
+      connection.ready(ready.maxFrame, known);
       return new Client(connection, ready, known, credit, Buffer.from(clientId).toString("hex"));
     } catch (e) {
       connection.close();

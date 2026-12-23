@@ -586,6 +586,26 @@ test("a server that goes on with the handshake before the client answers is malf
   );
 });
 
+test("a frame as large as the Hello accepts is taken in the write that holds Ready", async () => {
+  const push = (size: number): Uint8Array => {
+    const text = written((w) => w.text("x".repeat(size)));
+    return frame(Got.Push, 0, written((w) => w.bytes(concat([hex("70"), text]))));
+  };
+  await against(
+    (a) => frame(Got.Pong, 0, a.body),
+    async (client) => (await client()).ping(),
+    concat([frame(Got.Ready, 0, ready()), push(20_000), push(60_000)]),
+  );
+  await against(
+    (a) => frame(Got.Pong, 0, a.body),
+    async (client) => {
+      const later: unknown = await (await client()).ping().catch((e: unknown) => e);
+      assert.ok(later instanceof UnwrittenError && later.cause instanceof MalformedError);
+    },
+    concat([frame(Got.Ready, 0, ready()), push(70_000)]),
+  );
+});
+
 test("a TCP address without TLS, or without authorities, is refused before any connection", async () => {
   const { Client: C } = await import("../../src/client.ts");
   const auth = { mechanism: "SCRAM-SHA-256", password: "p" } as const;

@@ -139,12 +139,14 @@ export class Connection {
   #control: Control | undefined;
   #goodbye: Waiter<void> | undefined;
   #largestSent = HANDSHAKE_FRAME;
+  readonly #accepted: number;
   #last = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #ended: AdtbError | undefined;
 
-  private constructor(socket: Socket, timeoutMs: number) {
+  private constructor(socket: Socket, timeoutMs: number, accepted: number) {
     this.#socket = socket;
+    this.#accepted = accepted;
     this.#timeoutMs = timeoutMs;
     const closed = (): void => {
       this.#end(new ConnectionError("closed", "the server closed the connection"));
@@ -157,9 +159,12 @@ export class Connection {
     socket.on("close", closed);
   }
 
-  /** Connect to `address` and send nothing. It ends once no byte arrives for `timeoutMs`. */
-  static async open(address: Address, timeoutMs: number): Promise<Connection> {
-    return new Connection(await dialled(address, timeoutMs), timeoutMs);
+  /**
+   * Connect to `address` and send nothing. It ends once no byte arrives for `timeoutMs`, and
+   * accepts frames of at most `accepted` bytes from Ready on.
+   */
+  static async open(address: Address, timeoutMs: number, accepted: number): Promise<Connection> {
+    return new Connection(await dialled(address, timeoutMs), timeoutMs, accepted);
   }
 
   /** Returns the `tls-server-end-point` data of the server's certificate, if it has any. */
@@ -198,12 +203,11 @@ export class Connection {
   }
 
   /**
-   * End the handshake: send frames of at most `sent` bytes, accept ones of at most `accepted`,
-   * and read the server's own messages on stream 0 with `control`.
+   * End the handshake: send frames of at most `sent` bytes, and read the server's own messages
+   * on stream 0 with `control`.
    */
-  ready(sent: number, accepted: number, control: Control): void {
+  ready(sent: number, control: Control): void {
     this.#largestSent = sent;
-    this.#frames.most = accepted;
     this.#control = control;
     const early = this.#handshake;
     this.#handshake = [];
@@ -324,7 +328,11 @@ export class Connection {
       if (this.#handshake.length > 0 && !this.#greeted) {
         throw new MalformedError("the server goes on with the handshake before the client answers");
       }
-      this.#greeted ||= m.kind === Got.Ready;
+      if (m.kind === Got.Ready) {
+        this.#greeted = true;
+        // The frames of the same read may already be as large as the Hello accepts.
+        this.#frames.most = this.#accepted;
+      }
       const taker = this.#taker;
       this.#taker = undefined;
       if (taker === undefined) this.#handshake.push(m);
