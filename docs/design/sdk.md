@@ -146,6 +146,8 @@ Each SDK's client implements, for protocol 1.0:
   stated last one, and a write or Commit carrying one held as a request
   the caller sends again unchanged while its failure leaves its outcome
   unknown, as `adtb_client::Request` and `Error::is_unsettled` are.
+- An Error on stream 0 after Ready ends the connection: each request
+  open then fails with an outcome unknown, the Error its cause.
 - Errors as typed values: the class (`Retry`, `Rejected`, `Fatal`),
   the reason's constructor name and its fields read by the edition
   descriptor, and the value's bytes. A refusal before Ready maps its
@@ -193,9 +195,15 @@ Host types:
 | `Key r.S` | a branded type over the key value's host type | a generated class per relation holding the key value |
 | A newtype | a branded type over the wrapped type's host type | `typing.NewType` of the wrapped type's host type |
 
-`Bool` and `Option` are the sums whose constructor ids are the
-descriptor's `prelude.bool` and `prelude.option`. A set's encoder
-writes its elements in ascending order of their encodings, each once.
+`Bool` and `Option` are the sums with a name whose constructor ids are
+all among the descriptor's `prelude.bool` or `prelude.option`: an
+anonymous sum numbers its constructors from 1, as the prelude does, and
+the type of ad hoc text's result may list one constructor of them alone,
+as that of `True` does. `T or null` holds for a `T` that `null` is no
+value of: an `Option` of `()`, as of an `Option`, is `Some<T>` or `null`,
+through any newtype or key. A set's encoder writes its elements in
+ascending order of their encodings, each once. The dynamic values of
+ad hoc results (§2.1) are the host values of this table.
 
 The generator refuses, writing nothing, a descriptor it does not
 accept (§1.4), two items that take one name in the target language,
@@ -378,9 +386,7 @@ of §4.3, §4.4 and §5.3, and the exchange of RFC 7677 §3 that
 Node.js and Python come from the nixpkgs that `devenv.lock` pins, added
 to `packages` in `devenv.nix`; CI loads the same dev shell through
 `.github/actions/setup`, so it runs the same versions with no other
-step. The attributes are `nodejs_24` and `python313` when the pinned
-nixpkgs has them; the first TypeScript round verifies this and states
-what it found.
+step. The attributes are `nodejs_24` and `python313`.
 
 Each SDK's library and generator use the language's standard library
 alone:
@@ -408,20 +414,31 @@ checks, fetched through nix like every other tool and pinned by
 No `package.json` or Python project file declares a dependency, and
 the repository stage fails on one that does (§5).
 
-Unverified, each to verify before the first SDK round lands:
+Node.js's types are no part of `typescript`, and nixpkgs has no package
+of them, so the TypeScript SDK declares the parts of Node's API it uses
+in `types/node.d.ts`, by hand from Node's documentation.
 
-- That the pinned nixpkgs has `nodejs_24`, `python313`, `typescript`
-  and `python313Packages.mypy`, and their versions: `devenv shell --
-  node --version` and the like after adding them. [U]
-- That the Node release strips types without a flag and that `tsc`
-  offers `erasableSyntaxOnly`, so generated TypeScript runs unbuilt and
-  is checked to need no transform. [U]
-- That Node's ICU build normalizes NFKC, and that `node:tls` and
-  Python's `ssl` give the peer certificate's DER, ALPN and a TLS 1.3
-  minimum; neither exposes `tls-server-end-point` data for TLS 1.3, so
+What the dev shell holds, verified on 2026-12-23:
+
+| Package | Version | Licence, from its nixpkgs `meta.license` |
+| --- | --- | --- |
+| `nodejs_24` | 24.21.0, ICU 78.3, Unicode 17 | MIT |
+| `python313` | 3.13.15, Unicode 15.1 | Python-2.0 (PSF) |
+| `typescript` | 7.0.2 | Apache-2.0 |
+| `python313Packages.mypy` | 2.1.0 | MIT |
+
+- Node runs TypeScript with its types stripped, without a flag and
+  without a warning, and `tsc` has `erasableSyntaxOnly`, which refuses
+  the syntax that needs a transform.
+- `String.prototype.normalize` and `unicodedata.normalize` give NFKC.
+  Each normalizes by its own Unicode version, and the server by
+  another, so a password holding a code point one of them does not
+  assign may normalize apart, and the server then answers `AuthFailed`.
+- `node:tls` gives the server certificate's DER, the ALPN protocol
+  chosen and a TLS 1.3 minimum, and Python's `ssl` the same. Neither
+  gives `tls-server-end-point` data (`ssl` names `tls-unique` alone), so
   each SDK reads the signature algorithm from the DER as
-  `adtb_wire::cert` does. [U]
-- The licences above, from each package's nixpkgs `meta.license`. [U]
+  `adtb_wire::cert` does.
 
 ## 5. Layout and checks
 
@@ -453,12 +470,14 @@ on 8 or more cores the check takes no longer.
 
 The other stages read SDK sources so:
 
-- repo: the stage reads every tracked file and so `sdk/AGENTS.md`;
-  it gains the checks that no SDK manifest declares a dependency and
-  that no file under `sdk/` holds an em dash.
+- repo: the stage reads every tracked file and so `sdk/AGENTS.md`. It
+  fails on a `package.json` under `sdk/` with a key other than those it
+  lists, none of which names a package, on another manifest or a lock
+  file by the names it lists, on an installed package and on a file
+  there holding an em dash.
 - size: counts Rust only. A source under `sdk/` past 1500 lines fails
   the repo stage, as a production source under `crates/` past it fails
-  its own.
+  its own; an edition descriptor is no source.
 - lint: the TQL rules read Rust; the comment rules of the SDKs are
   held by review under `sdk/AGENTS.md`.
 - deny, shear and layers: Rust only; §4 replaces the dependency policy.
