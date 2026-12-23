@@ -8,8 +8,8 @@ for the ledger's blocks and the `Truncate` row.
 
 Status: proposed. §2.5, §3 and §4 state the contract this note
 recommends; the lead rules on them and on the questions of §6 before
-any of it is built. A statement about current code names its file and
-line at main 88972889.
+any of it is built. A statement about current code describes it as it
+stood at main 88972889.
 
 ## 1. What the spec requires
 
@@ -64,33 +64,25 @@ ids are 64 bits and never wrap, so versions are never frozen."
 
 ### 2.1 The difficulty in current code
 
-Every commit, a catalog transaction's included, goes through
-`Transactions::commit_also` (`crates/adtb-store/src/mvcc/txn.rs:489`),
-which records the commit through `CommitLog::commit_at`
-(`crates/adtb-store/src/mvcc/clog.rs:789`) and `Pager::commit_at`
-(`crates/adtb-store/src/storage/log.rs:846`). The pages a commit changes
-in its batch are edited by a closure whose edits are taken before the
-log's append lock (`crates/adtb-store/src/storage/log.rs:878`), and the
-commit record is appended after the page records under that lock
-(`crates/adtb-store/src/storage/pager.rs:1419`). The commit record's LSN
-is a function of the bytes appended before it
-(`crates/adtb-store/src/storage/block.rs:35`). So no closure the engine
-passes today can know the LSN of its own commit record.
+Every commit, a catalog transaction's included, goes through the
+store's commit of a transaction, which records the commit in the
+commit log and in the pager. The pages a commit changes in its batch
+are edited by a closure whose edits are taken before the log's append
+lock, and the commit record is appended after the page records under
+that lock. The commit record's LSN is a function of the bytes appended
+before it. So no closure the engine passes today can know the LSN of
+its own commit record.
 
 A page change record's length depends only on its edits' lengths, but
 a full-page image's length depends on the page's longest run of zero
-bytes (`crates/adtb-store/src/storage/record.rs:284` to `:307`), and
-whether a change logs an image is the dirty table's choice
-(`crates/adtb-store/src/storage/pager.rs:195`). So writing the position
-into a page record logged before the commit record is circular unless
-that record has a fixed length.
+bytes, and whether a change logs an image is the dirty table's choice.
+So writing the position into a page record logged before the commit
+record is circular unless that record has a fixed length.
 
 The data write path returns the position as the pager's position of the
-commit record (`crates/adtb/src/write/finish.rs:49`). Audit sequence
-numbers are drawn from a sequence outside the writing transaction
-(`crates/adtb/src/api/server/session.rs:196`,
-`crates/adtb/src/write/mod.rs:1270`), so `seq` order is not commit order
-and an aborted writer leaves a gap.
+commit record. Audit sequence numbers are drawn from a sequence outside
+the writing transaction, so `seq` order is not commit order and an
+aborted writer leaves a gap.
 
 ### 2.2 Option A: the store stamps the position in the commit batch
 
@@ -125,7 +117,7 @@ row's inserter xid in a map from xid to commit position.
 
 | Concern | Option B |
 | --- | --- |
-| Redo | One map entry per commit, logged in the commit's batch, as the record of the window is today (`crates/adtb-store/src/mvcc/txn.rs:582`). |
+| Redo | One map entry per commit, logged in the commit's batch, as the record of the window is today. |
 | Commit log truncation | The commit log holds no position ([mvcc.md §4.2](mvcc.md#42-the-commit-log)); the only map is the time-travel window's, present only when retention is enabled and pruned with the window ([mvcc.md §10.3](mvcc.md#103-history-heaps-and-reads-of-the-past)). B needs a new map kept as long as any audit row of the xid exists, unbounded until `archive audit`. |
 | Vacuum freeze | Versions are never frozen, so the inserter xid stays; B depends on that staying true. |
 | Dump and restore | Fails: the restored row's inserter is the restore's transaction, whose position is on the new epoch. The dump must write the resolved position and the restore must store it, so restored rows need A's stored field anyway: two representations. |
@@ -150,10 +142,12 @@ snapshot sees holds the placeholder.
 
 Enforcers:
 
-- Type: `adtb_heap` returns a `Stamp`, naming a row's TID and the
-  offset of a fixed-width `Position` field in its body, only from the
-  insert of such a row, and `Transactions::commit_stamped(pager, begun,
-  stamps)` is the only call taking one. No other code can name a target.
+- Lint, the zero row `stamp_mints`: a `Stamp`, naming a row's TID and
+  the offset of a fixed-width `Position` field in its body, is minted
+  only by inserting a `Commit` row through the write path's audit
+  writer, and committed only through the engine's commit of a
+  statement's transaction. The type alone does not hold this: the
+  store and the heap mint a `Stamp` for any TID.
 - Single gate: the write path's commit builds the `Commit` row and calls
   `commit_stamped` in one function, the only writer of a `Commit` row;
   `Transactions::commit_with` takes no `Stamp`.
@@ -207,8 +201,8 @@ in `seq` order (§6, Q2).
 
 Each such commit appends a descriptor to the ledger's open block: the
 position, stamped by §2.5 as a second target, and the list of `seq`
-values, written through `commit_changing_pages`
-(`crates/adtb-store/src/mvcc/txn.rs:452`) in the same batch. A
+values, written through the store's commit that changes pages in the
+same batch. A
 descriptor exists exactly when its commit does, so an audit row that no
 descriptor names is an edit, not a gap of an aborted writer.
 
@@ -326,8 +320,8 @@ partly archived.
 ## 6. Questions for the lead
 
 - Q1. Which commits write a `Commit` row and an entry? Recommended: a
-  `Commit` row for each commit whose change set holds a row outside
-  `catalog::audit`, a migration's included; an entry for each commit
+  `Commit` row for each commit that stores a row of a user relation, a
+  migration's included; an entry for each commit
   writing an audit row; internal commits writing none contribute no
   entry, amending §8.3's "Each committed transaction".
 - Q2. The hash inputs: rows within an entry in `seq` order; old rows
