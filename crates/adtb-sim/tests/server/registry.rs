@@ -8,6 +8,7 @@
 //! the transaction and a Rollback of a transaction the engine ended succeeds.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::task::Waker;
 use std::time::Duration;
 
@@ -174,11 +175,12 @@ enum Answer {
 }
 
 /// A request of a transaction, received and not yet answered.
+#[derive(Clone)]
 struct Req {
     conn: usize,
     kind: Kind,
     /// The task, `None` once its connection was lost.
-    task: Option<Task<SimRuntime>>,
+    task: Option<Arc<Task<SimRuntime>>>,
     /// Set once the request is a read holding the transaction until released.
     holding: Option<i64>,
 }
@@ -195,6 +197,7 @@ enum Slot {
 }
 
 /// A transaction as the model holds it.
+#[derive(Clone)]
 struct Txn {
     id: TxnId,
     whose: Whose,
@@ -217,8 +220,149 @@ struct Txn {
 }
 
 impl Txn {
+    fn new(id: TxnId, whose: Whose, row: i64, seen: i64) -> Txn {
+        Txn {
+            id,
+            whose,
+            row,
+            seen,
+            wrote: false,
+            slot: Slot::Open,
+            listed: true,
+            read: false,
+            touched: false,
+            stale: false,
+            at: None,
+            owner: None,
+            queue: VecDeque::new(),
+        }
+    }
+
     fn same_key(&self, whose: Whose) -> bool {
         self.whose == whose
+    }
+
+    /// Returns how the registry answers a request of `kind` from connection `conn` of `whose`, or
+    /// `None` when it queues the request.
+    fn refused(
+        &mut self,
+        (conn, whose): (usize, Whose),
+        kind: Kind,
+        r: &mut Reached,
+    ) -> Option<Error> {
+        if !self.listed {
+            r.unknown_ended += 1;
+            return Some(unknown());
+        }
+        if !self.same_key(whose) {
+            if self.whose.role() != whose.role() {
+                r.unknown_role += 1;
+            } else {
+                r.unknown_binding += 1;
+            }
+            if self.slot == Slot::Expired {
+                r.expired_hidden += 1;
+            }
+            return Some(unknown());
+        }
+        match (self.slot, kind) {
+            (Slot::Expired | Slot::Aborted, Kind::Rollback) | (Slot::Open | Slot::Ended, _) => {}
+            (Slot::Expired, _) => {
+                self.listed &= kind != Kind::Commit;
+                r.expired_submit += 1;
+                return Some(expired());
+            }
+            (Slot::Aborted, _) => {
+                self.listed &= kind != Kind::Commit;
+                r.unknown_ended += 1;
+                return Some(unknown());
+            }
+        }
+        if !self.queue.is_empty() && self.owner != Some(conn) {
+            r.busy += 1;
+            return Some(busy());
+        }
+        if !self.queue.is_empty() {
+            r.queued += 1;
+        }
+        None
+    }
+
+    /// Returns the answer of the request of `kind` at the head of the queue, applying it, its
+    /// commit to `committed`.
+    fn applied(
+        &mut self,
+        kind: Kind,
+        committed: &mut BTreeMap<i64, i64>,
+        r: &mut Reached,
+    ) -> Answer {
+        match (self.slot, kind) {
+            (Slot::Ended, _) => return Answer::Failed(unknown()),
+            (slot @ (Slot::Expired | Slot::Aborted), Kind::Rollback) => {
+                self.slot = Slot::Ended;
+                self.listed = false;
+                r.ended_rolled_back[usize::from(slot == Slot::Aborted)] += 1;
+                return Answer::RolledBack;
+            }
+            (Slot::Expired, _) => {
+                self.listed &= kind != Kind::Commit;
+                r.expired_queued += 1;
+                return Answer::Failed(expired());
+            }
+            (Slot::Aborted, _) => {
+                self.listed &= kind != Kind::Commit;
+                return Answer::Failed(unknown());
+            }
+            (Slot::Open, _) => {}
+        }
+        let at = match kind {
+            Kind::Commit => {
+                self.slot = Slot::Ended;
+                self.listed = false;
+                if self.wrote {
+                    committed.insert(self.row, self.seen);
+                }
+                r.committed += 1;
+                return Answer::Committed;
+            }
+            Kind::Rollback => {
+                self.slot = Slot::Ended;
+                self.listed = false;
+                r.rolled_back += 1;
+                return Answer::RolledBack;
+            }
+            Kind::Reg => At::Reg,
+            Kind::Write | Kind::Fail | Kind::Hold => At::Text,
+        };
+        if self.at.is_some_and(|fixed| fixed != at) {
+            r.mixed += 1;
+            return Answer::Failed(Error::Rejected {
+                reason: RejectReason::MixedVersions,
+            });
+        }
+        self.at = Some(at);
+        if matches!(kind, Kind::Hold | Kind::Reg) {
+            self.read = true;
+            return Answer::Provisional(Some(self.seen));
+        }
+        self.touched = true;
+        if self.stale {
+            self.slot = Slot::Aborted;
+            r.serialization += 1;
+            return Answer::Failed(Error::Retry {
+                reason: RetryReason::Serialization {
+                    txn: self.id,
+                    on: ConflictOn::Relation("app::a.Item".to_owned()),
+                },
+            });
+        }
+        if kind == Kind::Fail {
+            r.taken_back += 1;
+            return Answer::Failed(duplicate(self.row));
+        }
+        self.seen += 1;
+        self.wrote = true;
+        Answer::Provisional(None)
     }
 }
 
@@ -370,68 +514,18 @@ impl Case<'_> {
             self.txns.iter().all(|t| t.id != id) && id.get() > 0,
             "{what}: a fresh positive id"
         );
-        self.txns.push(Txn {
-            id,
-            whose: CONNS[conn],
-            row,
-            seen: self.committed[&row],
-            wrote: false,
-            slot: Slot::Open,
-            listed: true,
-            read: false,
-            touched: false,
-            stale: false,
-            at: None,
-            owner: None,
-            queue: VecDeque::new(),
-        });
+        let seen = self.committed[&row];
+        self.txns.push(Txn::new(id, CONNS[conn], row, seen));
     }
 
     /// Returns how the registry answers a request of `kind` from `conn` naming the transaction at
     /// `t`, or `None` when it queues the request.
     fn refused(&mut self, conn: usize, t: Option<usize>, kind: Kind) -> Option<Error> {
-        let whose = CONNS[conn];
         let Some(t) = t else {
             self.reached.unknown_never += 1;
             return Some(unknown());
         };
-        let txn = &mut self.txns[t];
-        if !txn.listed {
-            self.reached.unknown_ended += 1;
-            return Some(unknown());
-        }
-        if !txn.same_key(whose) {
-            if txn.whose.role() != whose.role() {
-                self.reached.unknown_role += 1;
-            } else {
-                self.reached.unknown_binding += 1;
-            }
-            if txn.slot == Slot::Expired {
-                self.reached.expired_hidden += 1;
-            }
-            return Some(unknown());
-        }
-        match (txn.slot, kind) {
-            (Slot::Expired | Slot::Aborted, Kind::Rollback) | (Slot::Open | Slot::Ended, _) => {}
-            (Slot::Expired, _) => {
-                txn.listed &= kind != Kind::Commit;
-                self.reached.expired_submit += 1;
-                return Some(expired());
-            }
-            (Slot::Aborted, _) => {
-                txn.listed &= kind != Kind::Commit;
-                self.reached.unknown_ended += 1;
-                return Some(unknown());
-            }
-        }
-        if !txn.queue.is_empty() && txn.owner != Some(conn) {
-            self.reached.busy += 1;
-            return Some(busy());
-        }
-        if !txn.queue.is_empty() {
-            self.reached.queued += 1;
-        }
-        None
+        self.txns[t].refused((conn, CONNS[conn]), kind, &mut self.reached)
     }
 
     fn request(&mut self, rng: &mut Rng) {
@@ -525,7 +619,7 @@ impl Case<'_> {
                 txn.queue.push_back(Req {
                     conn,
                     kind,
-                    task: Some(task),
+                    task: Some(Arc::new(task)),
                     holding: None,
                 });
                 self.settle(t);
@@ -553,79 +647,6 @@ impl Case<'_> {
         }
     }
 
-    /// Returns the answer of the request at the head of transaction `t`'s queue, applying it.
-    fn applied(&mut self, t: usize, kind: Kind) -> Answer {
-        let txn = &mut self.txns[t];
-        let r = &mut self.reached;
-        match (txn.slot, kind) {
-            (Slot::Ended, _) => return Answer::Failed(unknown()),
-            (slot @ (Slot::Expired | Slot::Aborted), Kind::Rollback) => {
-                txn.slot = Slot::Ended;
-                txn.listed = false;
-                r.ended_rolled_back[usize::from(slot == Slot::Aborted)] += 1;
-                return Answer::RolledBack;
-            }
-            (Slot::Expired, _) => {
-                txn.listed &= kind != Kind::Commit;
-                r.expired_queued += 1;
-                return Answer::Failed(expired());
-            }
-            (Slot::Aborted, _) => {
-                txn.listed &= kind != Kind::Commit;
-                return Answer::Failed(unknown());
-            }
-            (Slot::Open, _) => {}
-        }
-        let at = match kind {
-            Kind::Commit => {
-                txn.slot = Slot::Ended;
-                txn.listed = false;
-                if txn.wrote {
-                    self.committed.insert(txn.row, txn.seen);
-                }
-                r.committed += 1;
-                return Answer::Committed;
-            }
-            Kind::Rollback => {
-                txn.slot = Slot::Ended;
-                txn.listed = false;
-                r.rolled_back += 1;
-                return Answer::RolledBack;
-            }
-            Kind::Reg => At::Reg,
-            Kind::Write | Kind::Fail | Kind::Hold => At::Text,
-        };
-        if txn.at.is_some_and(|fixed| fixed != at) {
-            r.mixed += 1;
-            return Answer::Failed(Error::Rejected {
-                reason: RejectReason::MixedVersions,
-            });
-        }
-        txn.at = Some(at);
-        if matches!(kind, Kind::Hold | Kind::Reg) {
-            txn.read = true;
-            return Answer::Provisional(Some(txn.seen));
-        }
-        txn.touched = true;
-        if txn.stale {
-            txn.slot = Slot::Aborted;
-            r.serialization += 1;
-            return Answer::Failed(Error::Retry {
-                reason: RetryReason::Serialization {
-                    txn: txn.id,
-                    on: ConflictOn::Relation("app::a.Item".to_owned()),
-                },
-            });
-        }
-        if kind == Kind::Fail {
-            r.taken_back += 1;
-            return Answer::Failed(duplicate(txn.row));
-        }
-        txn.seen += 1;
-        txn.wrote = true;
-        Answer::Provisional(None)
-    }
-
     /// Answer the requests of transaction `t` in order until one holds it or none is left.
     fn settle(&mut self, t: usize) {
         loop {
@@ -637,7 +658,7 @@ impl Case<'_> {
                 return;
             }
             let kind = head.kind;
-            let want = self.applied(t, kind);
+            let want = self.txns[t].applied(kind, &mut self.committed, &mut self.reached);
             let what = format!("{}: {kind:?} of {:?}", self.what(), self.txns[t].id);
             let mut head = self.txns[t].queue.pop_front().expect("the head");
             if let (Some(task), Kind::Hold, Answer::Provisional(Some(v))) =
@@ -768,7 +789,7 @@ impl Case<'_> {
             self.expire();
         }
         let behind = (self.txns.iter()).any(|t| t.queue.len() > 1 && t.queue[0].holding.is_some());
-        match rng.below(28) {
+        match rng.below(30) {
             0..=2 => self.begin(rng),
             3..=13 => self.request(rng),
             14..=16 => self.release(rng),
@@ -776,7 +797,7 @@ impl Case<'_> {
             19 | 20 | 26 => self.conflict(rng),
             21 | 27 if behind || rng.below(4) == 0 => self.expire(),
             22 | 23 => self.end_behind(rng),
-            24 => self.end_aborted(rng),
+            24 | 28 | 29 => self.end_aborted(rng),
             _ => self.check(),
         }
     }
@@ -1129,3 +1150,6 @@ fn a_resent_commit_returns_its_completion_and_commits_once() {
         rows
     );
 }
+
+#[path = "registry_overlap.rs"]
+mod overlap;
