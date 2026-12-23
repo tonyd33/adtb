@@ -113,6 +113,21 @@ function bounded(n: number, low: number, high: number, what: string): number {
   return n;
 }
 
+/** Returns the password `auth` proves, undefined for a mechanism that proves none. */
+function secret(auth: Auth): string | undefined {
+  switch (auth?.mechanism) {
+    case "peer":
+    case "certificate":
+      return undefined;
+    case "SCRAM-SHA-256":
+    case "SCRAM-SHA-256-PLUS":
+      if (typeof auth.password === "string") return auth.password;
+      throw new ConnectError("options", `${auth.mechanism} needs a password`);
+    default:
+      throw new ConnectError("options", "the mechanism is unknown");
+  }
+}
+
 /** Returns the edition `o` asks for, refusing one this client has no descriptor of. */
 function asked(o: ClientOptions): Edition {
   if (o.binding !== undefined && o.edition !== undefined) {
@@ -163,6 +178,7 @@ export class Client {
     const timeoutMs = bounded(o.timeoutMs ?? 30_000, 1, LONGEST_WAIT, "timeoutMs");
     const clientId = o.clientId ?? new Uint8Array(16);
     if (clientId.length !== 16) throw new ConnectError("options", "a client id is no 16 bytes");
+    const password = secret(o.auth);
     const plus = o.auth.mechanism === "SCRAM-SHA-256-PLUS";
     if (plus && "unix" in o.address) {
       throw new ConnectError("unbindable", "a Unix socket has no channel to bind");
@@ -174,7 +190,7 @@ export class Client {
         const why = "the server's certificate names no hash this client knows";
         throw new ConnectError("unbindable", why);
       }
-      const scram = "password" in o.auth ? new Scram(o.auth.password, channel) : undefined;
+      const scram = password === undefined ? undefined : new Scram(password, channel);
       const hello = writeHello({
         maxFrame,
         clientId,

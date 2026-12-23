@@ -538,6 +538,34 @@ test("Ping waits for its own Pong and Goodbye for the server to close", async ()
   assert.deepEqual(asked.map((a) => a.kind), [Sent.Hello, Sent.Ping, Sent.Ping, Sent.Goodbye]);
 });
 
+test("SCRAM without a password, or an unknown mechanism, is refused before any connection", async () => {
+  let refused = 0;
+  const auths: readonly unknown[] = [
+    ...["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"].flatMap((mechanism) => [
+      { mechanism },
+      { mechanism, password: undefined },
+      { mechanism, password: NONE },
+    ]),
+    ...["scram-sha-256", "SCRAM-SHA-512", "", undefined].flatMap((mechanism) => [
+      { mechanism },
+      { mechanism, password: "p" },
+    ]),
+    "peer",
+    null,
+  ];
+  for (const auth of auths) {
+    const asked = await against(
+      () => NONE,
+      (client) => assert.rejects(client(), { name: "ConnectError", reason: "options" }),
+      undefined,
+      { auth: auth as never },
+    );
+    assert.deepEqual(asked, []);
+    refused += 1;
+  }
+  assert.equal(refused, 16);
+});
+
 test("a server that sends Ready without proving the password's verifier is refused", async () => {
   for (const final of ["", "v=AAAA", "e=invalid-proof"]) {
     await against(
