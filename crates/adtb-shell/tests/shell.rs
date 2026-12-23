@@ -1230,3 +1230,71 @@ fn hex_bytes(hex: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
         .collect()
 }
+
+/// Contract: `adtb ledger verify` prints nothing and exits 0 against the digest `adtb ledger
+/// digest` printed, with the archive `adtb audit archive` wrote and without it; it prints the
+/// finding and exits 1 against an edited digest, and exits 2 naming a digest file it cannot read.
+#[test]
+fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none() {
+    let (dir, schema, db) = scratch("ledger-verify");
+    create(&schema, &db);
+    let file = db.to_str().unwrap();
+    let digest = || {
+        let out = adtb(&["ledger", "digest", file], "");
+        assert!(out.status.success(), "{out:?}");
+        stdout(&out).concat()
+    };
+    let verify = |line: &str, archives: &[&Path]| {
+        let path = dir.join("digest.txt");
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let mut args = vec!["ledger", "verify", file, "--digest", path.to_str().unwrap()];
+        for a in archives {
+            args.extend(["--archive", a.to_str().unwrap()]);
+        }
+        adtb(&args, "")
+    };
+    let first = digest();
+    let out = verify(&first, &[]);
+    assert_eq!(
+        (Some(0), Vec::<String>::new()),
+        (out.status.code(), stdout(&out)),
+        "{out:?}"
+    );
+    let [(seq, _)] = exports(&db).try_into().unwrap();
+    let second = digest();
+    let archive = dir.join("a.txt");
+    let through = seq.to_string();
+    let args = ["audit", "archive", file, "--through", &through, "--to"];
+    let out = adtb(&[&args[..], &[archive.to_str().unwrap()]].concat(), "");
+    assert!(out.status.success(), "{out:?}");
+    for archives in [&[][..], &[archive.as_path()][..]] {
+        let out = verify(&second, archives);
+        assert_eq!(
+            (Some(0), Vec::<String>::new()),
+            (out.status.code(), stdout(&out)),
+            "{out:?}"
+        );
+    }
+    let (kept, last) = second.split_at(second.len() - 1);
+    let edited = format!("{kept}{}", if last == "0" { "1" } else { "0" });
+    let block = edited.split(' ').nth(1).unwrap();
+    let out = verify(&edited, &[]);
+    assert_eq!(Some(1), out.status.code(), "{out:?}");
+    assert_eq!(
+        vec![format!(
+            "block {block}: its digest differs from the digest given"
+        )],
+        stdout(&out)
+    );
+    let none = dir.join("none.txt");
+    let args = ["ledger", "verify", file, "--digest", none.to_str().unwrap()];
+    let out = adtb(&args, "");
+    assert_eq!(Some(2), out.status.code(), "{out:?}");
+    assert_eq!(
+        format!(
+            "{}: No such file or directory (os error 2)\n",
+            none.display()
+        ),
+        stderr(&out)
+    );
+}

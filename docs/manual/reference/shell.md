@@ -479,6 +479,27 @@ $ adtb audit archive app.adt --through 4000 --to audit-2026-10.txt
 { digest: 0x0b00..., through: 4000 }
 ```
 
+`adtb ledger verify FILE --digest DIGEST` recomputes the ledger of `FILE`
+and compares it with the head digest the file `DIGEST` holds, the line
+`adtb ledger digest` printed. It rehashes each entry whose rows are present
+and checks it against its block's seal, recomputes each block's root and
+hash, follows the chain from block to block and compares the block the
+digest names with the digest. With no `--archive`, the chain starts at the
+block the latest archive removed last. With `--archive PATH`, repeated for
+every archive `adtb audit archive` wrote, it starts at block 0 and checks
+the archived rows and blocks too. It prints one line for each finding,
+naming the block or the row it is about, and nothing when the ledger
+verifies. An edit of a block sealed after the digest's block, or of an
+entry no block holds yet, can go unfound.
+
+```sh
+$ adtb ledger digest app.adt > digest.txt
+$ adtb ledger verify app.adt --digest digest.txt --archive audit-2026-10.txt
+$ adtb ledger verify app.adt --digest digest.txt
+block 14: the entry of the commit at 1/281022 differs from its hash in the seal
+row 4012: no entry names it
+```
+
 ## Other tools
 
 `adtb explain FILE TEXT` prints the plan of a query, a write or a
@@ -514,6 +535,8 @@ number, such as `0003-age.adt`, and prints a row of
 | 2 | `adtb compact`, `adtb register` or `adtb serve` was refused or could not run. |
 | 1 | `adtb ledger digest` or `adtb audit archive` was refused. |
 | 2 | `adtb ledger digest` or `adtb audit archive` could not open the file. |
+| 1 | `adtb ledger verify` found something. |
+| 2 | `adtb ledger verify` could not read the digest or an archive, the digest file holds no digest line, or the file could not be opened. |
 | 0 | `adtb serve` stopped on SIGTERM or SIGINT. |
 | 1 | The shell could not connect to a server, or the server refused the connection. |
 | 2 | The arguments were wrong. |

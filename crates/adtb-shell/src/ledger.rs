@@ -1,4 +1,4 @@
-//! The ledger tools: `adtb ledger digest`.
+//! The ledger tools: `adtb ledger digest` and `adtb ledger verify`.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -14,12 +14,31 @@ pub(crate) enum Tool {
         #[arg(value_name = "FILE", help = "the database file")]
         file: PathBuf,
     },
+    /// Recompute the ledger of the database FILE, with its audit archives, and compare it with
+    /// the head digest DIGEST holds, a line `adtb ledger digest` printed. Print each finding.
+    Verify {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(long, value_name = "DIGEST", help = "a file holding the digest's line")]
+        digest: PathBuf,
+        #[arg(
+            long = "archive",
+            value_name = "ARCHIVE",
+            help = "an archive `adtb audit archive` wrote, each of them or none"
+        )]
+        archives: Vec<PathBuf>,
+    },
 }
 
 /// Run `tool`. Returns whether it succeeded, or why it could not run.
 pub(crate) fn run(tool: &Tool) -> Result<bool, String> {
     match tool {
         Tool::Digest { file } => digest(file),
+        Tool::Verify {
+            file,
+            digest,
+            archives,
+        } => verify(file, digest, archives),
     }
 }
 
@@ -46,6 +65,39 @@ impl Head {
             lsn: u64::from_le_bytes(lsn),
             hash: hash.try_into().ok()?,
         })
+    }
+
+    /// Returns the digest `line` states as [`Head::line`] writes it, `None` when it does not.
+    fn parse(line: &str) -> Option<Head> {
+        let words: Vec<&str> = line.split(' ').collect();
+        let ["block", block, "", "position", at, "", hash] = words.as_slice() else {
+            return None;
+        };
+        let (epoch, lsn) = at.split_once('/')?;
+        if hash.len() != 64 || !hash.is_ascii() {
+            return None;
+        }
+        let mut bytes = [0; 32];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Some(Head {
+            block: block.parse().ok()?,
+            epoch: epoch.parse().ok()?,
+            lsn: lsn.parse().ok()?,
+            hash: bytes,
+        })
+    }
+
+    /// Returns the block number, the epoch and the LSN, each as eight little-endian bytes, then
+    /// the hash.
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for n in [self.block, self.epoch, self.lsn] {
+            out.extend(n.to_le_bytes());
+        }
+        out.extend(self.hash);
+        out
     }
 
     /// Returns its line: `block N  position EPOCH/LSN  HASH`, the hash in lowercase hex.
@@ -87,4 +139,36 @@ fn digest(file: &Path) -> Result<bool, String> {
     closed?;
     writeln!(io::stdout(), "{}", head.line()).map_err(|e| failed(&e))?;
     Ok(true)
+}
+
+/// Run `ledger verify` on the database `file` against the digest the file `digest` holds, with
+/// the archives at `archives`, and print each finding. Returns whether it found nothing, or why
+/// it could not run.
+fn verify(file: &Path, digest: &Path, archives: &[PathBuf]) -> Result<bool, String> {
+    let read =
+        |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+    let stated = read(digest)?;
+    let line = stated.strip_suffix('\n').unwrap_or(&stated);
+    let head = Head::parse(line).ok_or_else(|| {
+        format!(
+            "{}: it holds no line `block N  position EPOCH/LSN  HASH`",
+            digest.display()
+        )
+    })?;
+    let texts = archives
+        .iter()
+        .map(|a| read(a))
+        .collect::<Result<Vec<_>, _>>()?;
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
+    let found = db.verify_ledger(&head.bytes(), &texts);
+    let closed = db.close().map_err(|e| failed(&e));
+    let found = found.map_err(|e| failed(&e))?;
+    closed?;
+    let mut out = io::stdout();
+    for line in &found {
+        writeln!(out, "{line}").map_err(|e| failed(&e))?;
+    }
+    Ok(found.is_empty())
 }
