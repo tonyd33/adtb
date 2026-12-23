@@ -8,9 +8,9 @@ mod value;
 
 pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
 pub use message::{
-    Begin, Bind, Call, CallOptions, CallText, Commit, Durability, End, Format, HANDSHAKE_FRAME,
-    Hello, LEAST_CREDIT, PREFACE, Param, Proto, Ready, Refusal, Refused, auth_body, read_auth,
-    read_credit_increment, read_empty, read_nonce, read_txn, rows_body,
+    Begin, Bind, Call, CallOptions, CallText, ClientMessage, Commit, Durability, End, Format,
+    HANDSHAKE_FRAME, Hello, LEAST_CREDIT, PREFACE, Param, Proto, Ready, Refusal, Refused,
+    auth_body, read_auth, read_nonce, read_txn, rows_body,
 };
 pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};

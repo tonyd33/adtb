@@ -1,3 +1,4 @@
+use super::frame::Kind;
 use super::primitives::{Limits, Position, Reader, Version, Writer};
 use super::value::{Type, Value, decode, encode};
 use super::{Error, Result};
@@ -769,24 +770,78 @@ pub fn read_nonce(body: &[u8]) -> Result<u64> {
     whole(body, Reader::u64)
 }
 
-/// Returns the `u32` increment of a Credit body.
-///
-/// Errors: `Incomplete` and `TrailingBytes`.
-pub fn read_credit_increment(body: &[u8]) -> Result<u32> {
-    whole(body, Reader::u32)
-}
-
-/// Check the body of a message that has none: Cancel, Goodbye.
-///
-/// Errors: `TrailingBytes`.
-pub fn read_empty(body: &[u8]) -> Result<()> {
-    empty(body)
-}
-
 /// Returns the body of a Rows message holding `count` rows already encoded as `rows`.
 pub fn rows_body(count: u64, rows: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.uvarint(count);
     w.fixed(rows);
     w.into_bytes()
+}
+
+/// A message a client sends, its body read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClientMessage {
+    Hello(Box<Hello>),
+    /// The SCRAM client-final message.
+    AuthResponse(Vec<u8>),
+    /// The nonce its Pong repeats.
+    Ping(u64),
+    Cancel,
+    /// The credit it adds to its stream.
+    Credit(u32),
+    Goodbye,
+    Call(Call),
+    CallText(CallText),
+    Begin(Begin),
+    Commit(Commit),
+    /// The transaction it ends.
+    Rollback(u64),
+    /// A message of the feature `feeds`, its body not read.
+    Feeds,
+    /// A message of the feature `arrow`, its body not read.
+    Arrow,
+}
+
+impl ClientMessage {
+    /// Returns the message of `kind` whose whole body is `body`.
+    ///
+    /// Errors: those of the kind's body, `TrailingBytes` for bytes past it, and `WrongDirection`
+    /// for a kind a client does not send.
+    pub fn read(kind: Kind, body: &[u8]) -> Result<ClientMessage> {
+        Ok(match kind {
+            Kind::Hello => ClientMessage::Hello(Box::new(Hello::read(body)?)),
+            Kind::AuthResponse => ClientMessage::AuthResponse(read_auth(body)?),
+            Kind::Ping => ClientMessage::Ping(read_nonce(body)?),
+            Kind::Cancel => {
+                empty(body)?;
+                ClientMessage::Cancel
+            }
+            Kind::Credit => ClientMessage::Credit(whole(body, Reader::u32)?),
+            Kind::Goodbye => {
+                empty(body)?;
+                ClientMessage::Goodbye
+            }
+            Kind::Call => ClientMessage::Call(Call::read(body)?),
+            Kind::CallText => ClientMessage::CallText(CallText::read(body)?),
+            Kind::Begin => ClientMessage::Begin(Begin::read(body)?),
+            Kind::Commit => ClientMessage::Commit(Commit::read(body)?),
+            Kind::Rollback => ClientMessage::Rollback(read_txn(body)?),
+            Kind::Subscribe | Kind::FeedAck => ClientMessage::Feeds,
+            Kind::Append | Kind::AppendData | Kind::AppendEnd => ClientMessage::Arrow,
+            Kind::AuthChallenge
+            | Kind::Ready
+            | Kind::Pong
+            | Kind::Push
+            | Kind::ResultType
+            | Kind::Rows
+            | Kind::ArrowSchema
+            | Kind::ArrowBatch
+            | Kind::End
+            | Kind::Error
+            | Kind::TxnOpened
+            | Kind::FeedSnapshot
+            | Kind::FeedSnapshotEnd
+            | Kind::FeedChanges => return Err(Error::WrongDirection(kind as u8)),
+        })
+    }
 }

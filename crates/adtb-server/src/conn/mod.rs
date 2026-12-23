@@ -15,8 +15,9 @@ use adtb::{
 };
 use adtb_wire::cert::Presented;
 use adtb_wire::wire::{
-    self, Call, CallText, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header, Hello, Kind,
-    Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused, StreamId,
+    self, Call, CallText, ClientMessage, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header,
+    Hello, Kind, Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused,
+    StreamId,
 };
 
 use crate::link::{Origin, Served, Service, Turn};
@@ -42,6 +43,15 @@ pub struct Config<R: Runtime> {
     pub max_streams: u32,
     /// The most bytes of one request message, and of the partial messages buffered at once.
     pub max_message: usize,
+}
+
+/// A message that opens a stream.
+enum Request {
+    Call(Call),
+    CallText(CallText),
+    Begin(wire::Begin),
+    Commit(wire::Commit),
+    Rollback(u64),
 }
 
 /// A connection's session once Ready is sent.
@@ -200,76 +210,85 @@ impl<R: Runtime> Wire<R> {
     }
 
     fn message(&mut self, m: Message, turn: &Turn<'_>) {
-        if matches!(self.phase, Phase::Hello) {
-            if m.kind != Kind::Hello {
-                return self.refuse(Refusal::Malformed, "the first message is not Hello");
+        let read = ClientMessage::read(m.kind, &m.body);
+        match (&self.phase, read) {
+            (Phase::Hello, Ok(ClientMessage::Hello(h))) => self.phase = Phase::Authenticating(h),
+            (Phase::Hello, Ok(_)) => {
+                self.refuse(Refusal::Malformed, "the first message is not Hello");
             }
-            match Hello::read(&m.body) {
-                Ok(h) => self.phase = Phase::Authenticating(Box::new(h)),
-                Err(e) => self.refuse(Refusal::Malformed, &e.to_string()),
-            }
-            return;
-        }
-        if let Phase::Challenged(c) = &self.phase {
-            if m.kind != Kind::AuthResponse {
-                return self.refuse(Refusal::Malformed, "only AuthResponse comes before Ready");
-            }
-            let proven = match wire::read_auth(&m.body) {
-                Ok(last) => c.finish(&last, turn.origin),
-                Err(e) => Err(malformed(e.to_string())),
-            };
-            let hello = c.hello.clone();
-            let proven = proven.map(|last| (hello.role.clone(), last));
-            return self.settle(&hello, turn.origin, proven);
-        }
-        let Phase::Serving(s) = &mut self.phase else {
-            return;
-        };
-        let body = &m.body;
-        let id = m.stream.0;
-        match m.kind {
-            Kind::Ping => match wire::read_nonce(body) {
-                Ok(n) => self
-                    .ctl
-                    .push_back((0, Msg::new(Kind::Pong, n.to_le_bytes().to_vec()))),
-                Err(e) => self.malformed(m.stream, e.to_string()),
-            },
-            Kind::Goodbye => {
-                s.streams.clear();
-                self.phase = Phase::Ended;
-            }
-            Kind::Credit => match wire::read_credit_increment(body) {
-                Ok(n) => {
-                    if let Some(st) = s.streams.get_mut(&id) {
-                        st.credit(n);
+            (Phase::Challenged(c), read) => {
+                let proven = match read {
+                    Ok(ClientMessage::AuthResponse(last)) => c.finish(&last, turn.origin),
+                    Err(e) if m.kind == Kind::AuthResponse => Err(malformed(e.to_string())),
+                    _ => {
+                        let why = "only AuthResponse comes before Ready";
+                        return self.refuse(Refusal::Malformed, why);
                     }
-                }
-                Err(e) => self.malformed(m.stream, e.to_string()),
-            },
-            Kind::Cancel => match wire::read_empty(body) {
-                Ok(()) => {
-                    if let Some(st) = s.streams.get_mut(&id) {
-                        st.stop(Stop::Cancel);
-                    }
-                }
-                Err(e) => self.malformed(m.stream, e.to_string()),
-            },
-            Kind::Hello | Kind::AuthResponse => {
-                self.fail(&malformed("a handshake message after Ready".into()));
+                };
+                let hello = c.hello.clone();
+                let proven = proven.map(|last| (hello.role.clone(), last));
+                self.settle(&hello, turn.origin, proven);
             }
-            _ => self.request(&m, turn),
+            (Phase::Serving(_), Ok(read)) => self.serving(m.stream, read, turn),
+            (_, Err(e)) => self.malformed(m.stream, e.to_string()),
+            (Phase::Preface | Phase::Authenticating(_) | Phase::Ended, Ok(_)) => {}
         }
     }
 
-    /// Open stream `m.stream` with the request `m`, or answer it with its final message.
-    fn request(&mut self, m: &Message, turn: &Turn<'_>) {
+    /// Take the message `m` on `stream` after Ready.
+    fn serving(&mut self, stream: StreamId, m: ClientMessage, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
-        let id = m.stream.0;
+        let request = match m {
+            ClientMessage::Ping(n) => {
+                let pong = Msg::new(Kind::Pong, n.to_le_bytes().to_vec());
+                return self.ctl.push_back((0, pong));
+            }
+            ClientMessage::Goodbye => {
+                s.streams.clear();
+                self.phase = Phase::Ended;
+                return;
+            }
+            ClientMessage::Credit(n) => {
+                if let Some(st) = s.streams.get_mut(&stream.0) {
+                    st.credit(n);
+                }
+                return;
+            }
+            ClientMessage::Cancel => {
+                if let Some(st) = s.streams.get_mut(&stream.0) {
+                    st.stop(Stop::Cancel);
+                }
+                return;
+            }
+            ClientMessage::Hello(_) | ClientMessage::AuthResponse(_) => {
+                return self.malformed(StreamId(0), "a handshake message after Ready".into());
+            }
+            ClientMessage::Feeds => {
+                return self.malformed(stream, "the feature `feeds` was not granted".into());
+            }
+            ClientMessage::Arrow => {
+                return self.malformed(stream, "the feature `arrow` was not granted".into());
+            }
+            ClientMessage::Call(c) => Request::Call(c),
+            ClientMessage::CallText(c) => Request::CallText(c),
+            ClientMessage::Begin(b) => Request::Begin(b),
+            ClientMessage::Commit(c) => Request::Commit(c),
+            ClientMessage::Rollback(txn) => Request::Rollback(txn),
+        };
+        self.request(stream, &request, turn);
+    }
+
+    /// Open `stream` with the request `r`, or answer it with its final message.
+    fn request(&mut self, stream: StreamId, r: &Request, turn: &Turn<'_>) {
+        let Phase::Serving(s) = &mut self.phase else {
+            return;
+        };
+        let id = stream.0;
         if id <= s.highest {
             return self.malformed(
-                m.stream,
+                stream,
                 format!("stream {id} is not above every stream used"),
             );
         }
@@ -288,7 +307,7 @@ impl<R: Runtime> Wire<R> {
         } else {
             self.opening = Some(id);
             let opened = (self.config.db.role_authority().stream_idle_limit())
-                .and_then(|limit| open_stream(s, m, limit));
+                .and_then(|limit| open_stream(s, r, limit));
             self.opening = None;
             opened
         };
@@ -636,12 +655,11 @@ fn frame(
 /// `limit`, or the error to answer it with.
 fn open_stream<R: Runtime>(
     s: &Session<R>,
-    m: &Message,
+    r: &Request,
     limit: Duration,
 ) -> Result<Stream<R>, Error> {
-    match m.kind {
-        Kind::Call => {
-            let call = Call::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+    match r {
+        Request::Call(call) => {
             let Some(binding) = &s.binding else {
                 return Err(rejected(RejectReason::UnknownQuery));
             };
@@ -655,8 +673,7 @@ fn open_stream<R: Runtime>(
             };
             Ok(Stream::new(task, false, call.credit, limit))
         }
-        Kind::CallText => {
-            let text = CallText::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+        Request::CallText(text) => {
             let opts = options(&text.options, text.format, s.client)?;
             let params = s.role.text_params(&text.params)?;
             let named: Vec<_> = (params.iter())
@@ -670,17 +687,15 @@ fn open_stream<R: Runtime>(
             };
             Ok(Stream::new(task, true, text.credit, limit))
         }
-        Kind::Begin => {
-            let begin = wire::Begin::read(&m.body).map_err(|e| malformed(e.to_string()))?;
-            let opts = begin_options(&begin)?;
+        Request::Begin(begin) => {
+            let opts = begin_options(begin)?;
             let task = match &s.binding {
                 Some(b) => b.begin(&opts)?,
                 None => s.role.begin(&opts)?,
             };
             Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
         }
-        Kind::Commit => {
-            let commit = wire::Commit::read(&m.body).map_err(|e| malformed(e.to_string()))?;
+        Request::Commit(commit) => {
             let request = (commit.request)
                 .map(|n| RequestId::new(s.client, n))
                 .transpose()?;
@@ -691,23 +706,13 @@ fn open_stream<R: Runtime>(
             };
             Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
         }
-        Kind::Rollback => {
-            let id = wire::read_txn(&m.body).map_err(|e| malformed(e.to_string()))?;
+        Request::Rollback(id) => {
             let task = match &s.binding {
-                Some(b) => b.rollback(txn(id)?)?,
-                None => s.role.rollback(txn(id)?)?,
+                Some(b) => b.rollback(txn(*id)?)?,
+                None => s.role.rollback(txn(*id)?)?,
             };
             Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
         }
-        Kind::Subscribe | Kind::FeedAck => {
-            Err(malformed("the feature `feeds` was not granted".into()))
-        }
-        Kind::Append | Kind::AppendData | Kind::AppendEnd => {
-            Err(malformed("the feature `arrow` was not granted".into()))
-        }
-        _ => Err(rejected(RejectReason::Denied {
-            detail: format!("this server does not serve {:?} yet", m.kind),
-        })),
     }
 }
 
