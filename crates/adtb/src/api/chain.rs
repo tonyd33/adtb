@@ -1,0 +1,403 @@
+//! `ledger verify`: recompute the chain of the ledger from the rows of `catalog::audit` and the
+//! ledger of a file and of its audit archives, and compare it with an exported head digest.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
+use adtb_lang::ids::engine_rel;
+use adtb_lang::schema::Committed as CommittedSchema;
+
+use crate::catalog::{At, AuditRow, COMMIT_POSITION, Codec, Descriptor, LedgerRead, Seal};
+use crate::exec::Val;
+use crate::runtime::Runtime;
+
+use super::backup::CATALOG_VERSION;
+use super::dump::sections;
+use super::entered::Enters;
+use super::ledger::{
+    Digest, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash,
+};
+use super::{Database, Entered, Error, TxnId};
+
+/// What a verify reads of one file: the rows of `catalog::audit` and the ledger.
+#[derive(Clone, Debug)]
+pub(crate) struct Gathered {
+    pub(crate) rows: Vec<Val>,
+    pub(crate) ledger: LedgerRead,
+}
+
+impl<R: Runtime> Database<R> {
+    /// Recompute the chain of the ledger from this database and the audit archives whose texts
+    /// are `archives`, and compare it with the head digest `digest`, laid out as the `digest` of
+    /// an `Export` row. Returns a line for each finding, none when the ledger verifies.
+    ///
+    /// Given no archive, the chain starts at the digest of the latest `Truncate` row; given any,
+    /// it starts at block 0, so every archive must be given.
+    ///
+    /// Fail with `Invalid` when `digest` holds no head digest.
+    pub fn verify_ledger(&self, digest: &[u8], archives: &[&str]) -> Result<Vec<String>, Error> {
+        let digest = Digest::read(digest).ok_or_else(|| {
+            Error::invalid(
+                "the digest is no head digest: a block number, an epoch and an LSN of eight \
+                 bytes each, then a 32-byte hash",
+            )
+        })?;
+        let e = &self.engine.call()?;
+        let file = e.gathered()?;
+        Ok(findings(e.schema(), &file, archives, &digest))
+    }
+}
+
+#[cfg(test)]
+impl<R: Runtime> Database<R> {
+    /// Returns what a verify of the ledger reads of this database.
+    pub(crate) fn ledger_gathered(&self) -> Gathered {
+        let e = &self.engine.call().expect("the database is open");
+        e.gathered().expect("the ledger reads")
+    }
+
+    /// Returns the findings of a verify of `file` read from this database, with `archives`,
+    /// against `digest`.
+    pub(crate) fn ledger_findings(
+        &self,
+        file: &Gathered,
+        archives: &[&str],
+        digest: &[u8],
+    ) -> Vec<String> {
+        let digest = Digest::read(digest).expect("a head digest");
+        findings(self.tested().schema(), file, archives, &digest)
+    }
+
+    /// Returns the hash of an entry of `rows`, rows of `catalog::audit`, in order.
+    pub(crate) fn ledger_entry_hash(&self, rows: &[&Val]) -> [u8; 32] {
+        rows_hash(self.tested().schema(), rows.iter().copied()).expect("the rows encode")
+    }
+}
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Returns the rows of `catalog::audit` and the ledger, read at one snapshot.
+    fn gathered(&self) -> Result<Gathered, Error> {
+        let tx = self.begin_read(TxnId::NONE, false)?;
+        let audit = crate::catalog::engine_relation(self.schema(), engine_rel::AUDIT);
+        let read = (self.db.relation_rows(&tx, audit, None))
+            .and_then(|rows| Ok((rows, self.db.ledger_seen(&tx)?)));
+        let (rows, ledger) =
+            (self.db.abort_returning(tx, read)).map_err(|w| self.write_error(TxnId::NONE, w))?;
+        Ok(Gathered { rows, ledger })
+    }
+}
+
+fn at(p: At) -> String {
+    format!("{}/{}", p.epoch, p.lsn)
+}
+
+/// Returns the rows and the ledger of the archive `text`, `None` when it does not read as
+/// `archive audit` writes one.
+fn read_archive(schema: &CommittedSchema, text: &str) -> Option<(Vec<Val>, LedgerRead)> {
+    let (documents, ledger) = read_ledger_text(text)?;
+    let (_, rest) = documents.split_once('\n')?;
+    let mut rows = sections(schema, rest, &[engine_rel::AUDIT])?;
+    let (_, rows) = rows.pop_first()?;
+    Some((rows.into_iter().collect(), ledger))
+}
+
+/// The ledger and rows of a file and its archives, joined.
+struct Joined<'v> {
+    rows: BTreeMap<i64, &'v Val>,
+    descriptors: Vec<Descriptor>,
+    seals: Vec<Seal>,
+}
+
+/// Returns `file` and `archives` joined, each finding in `out`: a row two of them hold, a
+/// commit two descriptors describe and a block two seals number differently.
+fn joined<'v>(
+    schema: &CommittedSchema,
+    file: &'v Gathered,
+    archives: &'v [(Vec<Val>, LedgerRead)],
+    out: &mut Vec<String>,
+) -> Joined<'v> {
+    let mut rows = by_seq(schema, &file.rows);
+    let unnumbered = |n: usize, of: &str| format!("{n} rows of {of} hold no sequence number");
+    if rows.len() != file.rows.len() {
+        out.push(unnumbered(file.rows.len() - rows.len(), "the file"));
+    }
+    let mut descriptors: BTreeMap<At, Descriptor> = BTreeMap::new();
+    let mut seals: BTreeMap<u64, Seal> = BTreeMap::new();
+    let ledgers = std::iter::once(&file.ledger).chain(archives.iter().map(|(_, l)| l));
+    for ledger in ledgers {
+        for d in &ledger.descriptors {
+            match descriptors.entry(d.position) {
+                Entry::Occupied(o) if o.get() != d => out.push(format!(
+                    "the commit at {}: two descriptors describe it",
+                    at(d.position)
+                )),
+                Entry::Occupied(_) => {}
+                Entry::Vacant(v) => {
+                    v.insert(d.clone());
+                }
+            }
+        }
+        for s in &ledger.seals {
+            match seals.entry(s.number) {
+                Entry::Occupied(o) if o.get() != s => {
+                    out.push(format!("block {}: two seals number it", s.number));
+                }
+                Entry::Occupied(_) => {}
+                Entry::Vacant(v) => {
+                    v.insert(s.clone());
+                }
+            }
+        }
+    }
+    for (archived, _) in archives {
+        let numbered = by_seq(schema, archived);
+        if numbered.len() != archived.len() {
+            out.push(unnumbered(archived.len() - numbered.len(), "an archive"));
+        }
+        for (seq, row) in numbered {
+            if rows.insert(seq, row).is_some() {
+                out.push(format!(
+                    "row {seq}: two of the file and its archives hold it"
+                ));
+            }
+        }
+    }
+    Joined {
+        rows,
+        descriptors: descriptors.into_values().collect(),
+        seals: seals.into_values().collect(),
+    }
+}
+
+/// Returns the line of each finding of a verify of the ledger of `file`, rows of `catalog::audit`
+/// of `schema` and its ledger, with the archives whose texts are `archives`, against `digest`.
+fn findings(
+    schema: &CommittedSchema,
+    file: &Gathered,
+    archives: &[&str],
+    digest: &Digest,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut read = Vec::new();
+    for (k, text) in archives.iter().enumerate() {
+        match read_archive(schema, text) {
+            Some(archive) => read.push(archive),
+            None => out.push(format!(
+                "archive {}: it does not read as an archive of catalog::audit",
+                k + 1
+            )),
+        }
+    }
+    let truncated = last_truncate(schema, &file.rows);
+    let anchor = match truncated {
+        None | Some((_, [])) => None,
+        Some((_, bytes)) => {
+            let anchor = Digest::read(bytes);
+            if anchor.is_none() {
+                out.push("the latest `Truncate` row holds no head digest".to_owned());
+            }
+            anchor
+        }
+    };
+    let j = joined(schema, file, &read, &mut out);
+    named(&j, &mut out);
+    let start = match anchor {
+        Some(a) if archives.is_empty() => (a.number + 1, a.hash),
+        _ => (0, [0; 32]),
+    };
+    let through = truncated.map(|(t, _)| t).filter(|_| archives.is_empty());
+    walk(schema, &j, (start, through), &mut out);
+    if let Some(a) = anchor.filter(|_| !archives.is_empty()) {
+        let reached = j.seals.iter().find(|s| s.number == a.number);
+        if reached.is_none_or(|s| Digest::of(s) != a) {
+            out.push(format!(
+                "block {}: the latest `Truncate` row holds its digest, which no block of the \
+                 archives has",
+                a.number
+            ));
+        }
+    }
+    digest_found(&j, anchor, digest, &mut out);
+    out
+}
+
+/// Add to `out` each row of `j` no descriptor names and each row two name.
+fn named(j: &Joined<'_>, out: &mut Vec<String>) {
+    let mut names: BTreeMap<i64, At> = BTreeMap::new();
+    for d in &j.descriptors {
+        for &seq in &d.seqs {
+            if let Some(other) = names.insert(seq, d.position) {
+                out.push(format!(
+                    "row {seq}: the commits at {} and {} both name it",
+                    at(other),
+                    at(d.position)
+                ));
+            }
+        }
+    }
+    for seq in j.rows.keys() {
+        if !names.contains_key(seq) {
+            out.push(format!("row {seq}: no entry names it"));
+        }
+    }
+}
+
+/// Add to `out` each finding of the blocks of `j` from `start`, the number and the previous hash
+/// of the first, each entry holding a row numbered at most `through` that is gone counted by its
+/// hash in the seal, and each descriptor before the last sealed position that no block holds.
+fn walk(
+    schema: &CommittedSchema,
+    j: &Joined<'_>,
+    ((mut next, mut previous), through): ((u64, [u8; 32]), Option<i64>),
+    out: &mut Vec<String>,
+) {
+    let mut held = BTreeSet::new();
+    for s in &j.seals {
+        let b = s.number;
+        if b < next {
+            out.push(format!(
+                "block {b}: it lies at or before the block the latest `Truncate` row names"
+            ));
+            continue;
+        }
+        if b > next {
+            out.push(format!("block {next}: it is missing"));
+        }
+        let entries: Vec<&Descriptor> = (j.descriptors.iter())
+            .filter(|d| s.first <= d.position && d.position <= s.last)
+            .collect();
+        held.extend(entries.iter().map(|d| d.position));
+        if entries.len() != s.entries.len() {
+            out.push(format!(
+                "block {b}: it counts {} entries and the ledger holds {} of it",
+                s.entries.len(),
+                entries.len()
+            ));
+        } else if s.version != CATALOG_VERSION {
+            out.push(format!(
+                "block {b}: its rows are encoded at catalog version {}, and this release \
+                 encodes version {CATALOG_VERSION}",
+                s.version
+            ));
+        } else {
+            for (d, stored) in entries.iter().zip(&s.entries) {
+                entry(schema, j, (b, d, stored), through, out);
+            }
+        }
+        let bounds = (entries.first(), entries.last());
+        if let (Some(first), Some(last)) = bounds
+            && (first.position, last.position) != (s.first, s.last)
+        {
+            out.push(format!(
+                "block {b}: it runs from {} to {}, and its entries from {} to {}",
+                at(s.first),
+                at(s.last),
+                at(first.position),
+                at(last.position)
+            ));
+        }
+        if merkle_root(&s.entries) != s.root {
+            out.push(format!(
+                "block {b}: its root differs from the root of its entries' hashes"
+            ));
+        }
+        if block_hash(&previous, b, (s.first, s.last), &s.root) != s.hash {
+            out.push(format!(
+                "block {b}: its hash differs from the hash of its contents and the block before"
+            ));
+        }
+        (next, previous) = (b + 1, s.hash);
+    }
+    let sealed = j.seals.iter().map(|s| s.last).max();
+    for d in &j.descriptors {
+        if sealed.is_some_and(|l| d.position <= l) && !held.contains(&d.position) {
+            out.push(format!(
+                "the commit at {}: its entry lies in no sealed block",
+                at(d.position)
+            ));
+        }
+    }
+}
+
+/// Add to `out` each finding of the entry of `d`, of block `b`, whose hash the seal stores as
+/// `stored`; an entry holding a row numbered at most `through` that is gone counts by `stored`.
+fn entry(
+    schema: &CommittedSchema,
+    j: &Joined<'_>,
+    (b, d, stored): (u64, &Descriptor, &[u8; 32]),
+    through: Option<i64>,
+    out: &mut Vec<String>,
+) {
+    let mut seqs = d.seqs.clone();
+    seqs.sort_unstable();
+    let mut rows = Vec::with_capacity(seqs.len());
+    for seq in seqs {
+        match j.rows.get(&seq) {
+            Some(row) => rows.push(*row),
+            None if through.is_some_and(|t| seq <= t) => return,
+            None => {
+                out.push(format!(
+                    "block {b}: row {seq}, which the commit at {} wrote, is gone",
+                    at(d.position)
+                ));
+                return;
+            }
+        }
+    }
+    let p = at(d.position);
+    match rows_hash(schema, rows.iter().copied()) {
+        None => out.push(format!(
+            "block {b}: a row the commit at {p} wrote has no wire encoding"
+        )),
+        Some(hash) if hash != *stored => out.push(format!(
+            "block {b}: the entry of the commit at {p} differs from its hash in the seal"
+        )),
+        Some(_) => {}
+    }
+    let (ctor, field) = Codec::<AuditRow>::new(schema).place(COMMIT_POSITION);
+    for row in rows {
+        let Val::Ctor(c, fields) = row else { continue };
+        if *c != ctor {
+            continue;
+        }
+        let stamped = match fields.get(field) {
+            Some(Val::Ctor(0, p)) => match p.as_ref() {
+                [Val::Int(e), Val::Int(l)] => u64::try_from(*e)
+                    .ok()
+                    .zip(u64::try_from(*l).ok())
+                    .map(|(epoch, lsn)| At { epoch, lsn }),
+                _ => None,
+            },
+            _ => None,
+        };
+        if stamped != Some(d.position) {
+            out.push(format!(
+                "block {b}: the `Commit` row of the commit at {p} holds another position"
+            ));
+        }
+    }
+}
+
+/// Add to `out` a finding when `digest` is not the head digest of its block in `j`, or of the
+/// latest `Truncate` row, `anchor`, when an archive removed that block.
+fn digest_found(j: &Joined<'_>, anchor: Option<Digest>, digest: &Digest, out: &mut Vec<String>) {
+    let n = digest.number;
+    match j.seals.iter().find(|s| s.number == n) {
+        Some(s) if Digest::of(s) == *digest => {}
+        Some(_) => out.push(format!(
+            "block {n}: its digest differs from the digest given"
+        )),
+        None if anchor == Some(*digest) => {}
+        None if anchor.is_some_and(|a| n == a.number) => {
+            out.push(format!(
+                "block {n}: its digest differs from the digest given"
+            ));
+        }
+        None if anchor.is_some_and(|a| n < a.number) => out.push(format!(
+            "block {n}: an archive removed it, and no archive given holds it"
+        )),
+        None => out.push(format!(
+            "block {n}: the ledger holds no block {n}, which the digest names"
+        )),
+    }
+}

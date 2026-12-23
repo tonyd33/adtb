@@ -136,21 +136,29 @@ fn entry_hash(
     rows: &BTreeMap<i64, &Val>,
     d: &Descriptor,
 ) -> Result<Option<[u8; 32]>, write::Error> {
-    let audit = engine_relation(schema, engine_rel::AUDIT);
-    let mut h = blake3::Hasher::new();
-    for seq in &d.seqs {
-        let row = rows.get(seq).ok_or_else(|| {
+    let named = (d.seqs.iter()).map(|seq| {
+        rows.get(seq).copied().ok_or_else(|| {
             write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
                 row: "the ledger".to_owned(),
                 detail: format!("a descriptor names row {seq} of catalog::audit, which is gone"),
             }))
-        })?;
-        let Ok(encoded) = row_encoding(schema, audit, row) else {
-            return Ok(None);
-        };
-        h.update(&encoded);
+        })
+    });
+    Ok(rows_hash(schema, named.collect::<Result<Vec<_>, _>>()?))
+}
+
+/// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` of
+/// `schema`, one after another; `None` when one has no wire encoding.
+pub(super) fn rows_hash<'v>(
+    schema: &CommittedSchema,
+    rows: impl IntoIterator<Item = &'v Val>,
+) -> Option<[u8; 32]> {
+    let audit = engine_relation(schema, engine_rel::AUDIT);
+    let mut h = blake3::Hasher::new();
+    for row in rows {
+        h.update(&row_encoding(schema, audit, row).ok()?);
     }
-    Ok(Some(*h.finalize().as_bytes()))
+    Some(*h.finalize().as_bytes())
 }
 
 /// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.

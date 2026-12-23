@@ -7,6 +7,9 @@ mod arrows;
 mod backup;
 mod bundle;
 mod cause;
+mod chain;
+#[cfg(test)]
+pub(crate) use chain::Gathered;
 mod command;
 mod compact;
 #[cfg(test)]

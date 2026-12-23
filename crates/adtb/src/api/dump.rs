@@ -207,7 +207,7 @@ pub(super) fn read_sections(
 }
 
 /// Returns the rows of `rest`, once it holds a document for exactly the relations `ids`.
-fn sections(schema: &Schema, rest: &str, ids: &[EngineRel]) -> Option<Rows> {
+pub(super) fn sections(schema: &Schema, rest: &str, ids: &[EngineRel]) -> Option<Rows> {
     let mut sections: Vec<String> = Vec::new();
     for line in rest.split_inclusive('\n') {
         if line.starts_with("data ") {
