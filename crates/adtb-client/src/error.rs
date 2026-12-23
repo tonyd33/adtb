@@ -77,6 +77,8 @@ impl Failure {
 pub enum Error {
     /// A socket op failed: the connect refused or found nothing, or the connection reset.
     Io(IoError),
+    /// A send failed before it wrote any byte of its message.
+    Unwritten(IoError),
     /// The server closed the connection before the reply.
     Closed,
     /// Nothing arrived within the client's wait.
@@ -111,11 +113,24 @@ pub enum Error {
 
 impl Error {
     /// Returns whether a request carrying a number may have committed although the client got no
-    /// reply saying so: every failure but the server's answer, and `Retry { Shutdown }`.
+    /// reply saying so: a failure after the client wrote a byte of it and before the server's
+    /// answer, and `Retry { Shutdown }`.
     pub fn is_unsettled(&self) -> bool {
         match self {
             Error::Server(f) => f.is_shutdown(),
-            _ => true,
+            Error::Unwritten(_)
+            | Error::Handshake(_)
+            | Error::Scram(_)
+            | Error::NoPassword
+            | Error::Plaintext
+            | Error::Unbindable => false,
+            Error::Io(_)
+            | Error::Closed
+            | Error::TimedOut
+            | Error::Malformed(_)
+            | Error::Unexpected { .. }
+            | Error::Tls(_)
+            | Error::Unsettled { .. } => true,
         }
     }
 }

@@ -106,6 +106,9 @@ enum Got {
     /// The connection ended before the answer; `committing` once a request that commits was
     /// sent.
     Lost { committing: bool },
+    /// A transaction's request failed before the client wrote any byte of it, so it commits
+    /// nothing.
+    Unwritten,
     /// An outcome the request cannot have.
     Wrong(String),
 }
@@ -155,7 +158,7 @@ struct Pending {
 
 impl Step {
     fn new(got: Got, names: &[String]) -> Step {
-        let alive = !matches!(got, Got::Lost { .. } | Got::Wrong(_));
+        let alive = !matches!(got, Got::Lost { .. } | Got::Unwritten | Got::Wrong(_));
         Step {
             got,
             names: names.to_vec(),
@@ -275,7 +278,9 @@ fn admitted(f: &client::Failure) -> Option<u64> {
 /// Returns what failure `e` of a request comes to when `allowed` holds the refusals it may have.
 fn failed(e: client::Error, allowed: &[u64], committing: bool) -> Got {
     match e {
-        client::Error::Io(IoError::Reset) | client::Error::Closed => Got::Lost { committing },
+        client::Error::Io(IoError::Reset)
+        | client::Error::Unwritten(IoError::Reset)
+        | client::Error::Closed => Got::Lost { committing },
         client::Error::Server(f) => match admitted(&f) {
             Some(id) if allowed.contains(&id) => Got::Refused(id),
             _ => Got::Wrong(format!("refused {f:?}")),
@@ -490,6 +495,11 @@ fn transact(c: &mut Conn, numbers: &mut client::Numbers, names: &[String]) -> St
             step.attempts = 0;
             step
         }
+        Err(client::Error::Unwritten(IoError::Reset)) => {
+            let mut step = Step::new(Got::Unwritten, names);
+            step.attempts = 0;
+            step
+        }
         Err(e) => {
             let mut step = Step::new(
                 failed(e, &[SERIALIZATION, TRANSACTION_EXPIRED], true),
@@ -622,7 +632,11 @@ fn connect(rt: &SimRuntime, addr: &Addr, opts: &client::Options) -> Result<Conn,
     for _ in 0..64 {
         match Conn::connect(rt, addr, opts) {
             Ok(c) => return Ok(c),
-            Err(client::Error::Io(IoError::Reset) | client::Error::Closed) => {}
+            Err(
+                client::Error::Io(IoError::Reset)
+                | client::Error::Unwritten(IoError::Reset)
+                | client::Error::Closed,
+            ) => {}
             Err(e) => return Err(format!("the handshake fails: {e:?}")),
         }
     }
@@ -919,6 +933,8 @@ struct Reached {
     tls: usize,
     resent: usize,
     found: usize,
+    /// Transactions whose request failed before a byte of it was written.
+    unwritten: usize,
 }
 
 /// Returns how long `parts` cut the network between `from` and `to`.
@@ -1024,7 +1040,8 @@ fn judge_writes(seed: u64, run: &Run, held: &BTreeMap<&str, usize>, reached: &mu
                 assert!(all, "{at}: the committed {:?} is not held", s.names);
                 reached.mid_commit += usize::from(s.found);
             }
-            Got::Refused(_) | Got::Lost { committing: false } => {
+            Got::Refused(_) | Got::Lost { committing: false } | Got::Unwritten => {
+                reached.unwritten += usize::from(s.got == Got::Unwritten);
                 assert!(
                     !present.contains(&true),
                     "{at}: {:?} is held, never committed",
@@ -1101,6 +1118,7 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
             || r.retried < 1
             || r.tls < 1
             || r.found < FOUND
+            || r.unwritten < 1
     };
     profile::draw_until(profile::sweep(0..24), 24..400, &mut |seed| {
         let run = run(seed);
@@ -1137,5 +1155,10 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
         "a resend sent once its request's record committed",
         reached.found,
         FOUND,
+    );
+    profile::assert_reached(
+        "a transaction whose request failed before a byte of it was written",
+        reached.unwritten,
+        1,
     );
 }

@@ -154,7 +154,7 @@ impl Remote {
         for addr in resolved {
             match Client::connect(&rt, &Addr::Tcp(addr), &options) {
                 Ok(client) => return Ok(Remote { client, txn: None }),
-                Err(Error::Io(e)) => last = failure(&Error::Io(e)),
+                Err(e @ (Error::Io(_) | Error::Unwritten(_))) => last = failure(&e),
                 Err(e) => return Err(failure(&e)),
             }
         }
@@ -257,7 +257,7 @@ fn failure(e: &Error) -> String {
             "the server's certificate names no hash its channel binding can use".to_owned()
         }
         Error::TimedOut => "the server did not answer".to_owned(),
-        Error::Io(e) => format!("the connection failed: {e:?}"),
+        Error::Io(e) | Error::Unwritten(e) => format!("the connection failed: {e:?}"),
         Error::Malformed(e) => format!("the server's reply is malformed: {e}"),
         Error::Unexpected { stream, kind } => {
             format!("the server sent {kind:?} on stream {stream}, which does not take it")

@@ -176,6 +176,7 @@ impl<R: Runtime> Socket<R> {
             match self.wait(&[t])?.result {
                 Ok(Done::Sent(n)) => at += n,
                 Ok(other) => panic!("a Send completes as Sent, not {other:?}"),
+                Err(e) if at == 0 => return Err(Error::Unwritten(e)),
                 Err(e) => return Err(Error::Io(e)),
             }
         }
