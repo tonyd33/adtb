@@ -220,10 +220,32 @@ pub(crate) fn password(role: &str) -> String {
 }
 
 #[cfg(feature = "scripts")]
-/// Set each role of `db` its [`password`]. Returns the roles, or why one is not set.
-pub(crate) fn passwords_set<R: adtb::runtime::Runtime>(
+/// Each file setting that bounds by the clock what a client asks for and is by default shorter than
+/// a replay may take, with a value none reaches.
+const CLOCKED: [(&str, &str); 2] = [
+    ("TransactionLimit", "{ limit: None }"),
+    ("StreamIdleLimit", "{ limit: 1d }"),
+];
+
+#[cfg(feature = "scripts")]
+/// Make `db`, which a setup run leaves, ready to serve to a replay of the case whose text is
+/// `said`: set each role its password, and lift each limit of [`CLOCKED`] the case does not name.
+/// Returns the roles, or why it is not ready.
+pub(crate) fn prepared<R: adtb::runtime::Runtime>(
     db: &adtb::Database<R>,
+    said: &str,
 ) -> Result<Vec<String>, String> {
+    for (setting, value) in CLOCKED.iter().filter(|(name, _)| !said.contains(name)) {
+        let text = format!("set setting {setting} = {value}");
+        db.query_text(&text, &[], &adtb::CallOptions::default())
+            .map_err(|e| format!("`{text}` is refused: {}", crate::refusal_text(&e)))?;
+    }
+    passwords_set(db)
+}
+
+#[cfg(feature = "scripts")]
+/// Set each role of `db` its [`password`]. Returns the roles, or why one is not set.
+fn passwords_set<R: adtb::runtime::Runtime>(db: &adtb::Database<R>) -> Result<Vec<String>, String> {
     let roles = "from r in catalog::roles select r.name";
     let named = db
         .query_text(roles, &[], &adtb::CallOptions::default())

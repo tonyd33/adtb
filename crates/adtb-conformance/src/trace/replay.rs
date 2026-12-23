@@ -23,15 +23,15 @@ use crate::parity::{Message, Outcome, ended, replied};
 use super::compare::{TRACE, absent, read, trace};
 use super::json::{self, unhex};
 
-/// How long a server has to print that it listens, and to exit once asked to.
+/// How long a server has to exit once asked to.
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 
 /// How long a worker with no trace to replay waits before it looks for one put in place since.
 const LOOK: Duration = Duration::from_millis(250);
 
-/// How long a client waits for the server's next bytes: a request runs slower beside the other
-/// replays and a check's other stages.
+/// How long a server has to listen and a client waits for its next bytes: each is slower beside
+/// the other replays and a check's other stages.
 const REPLY: Duration = Duration::from_secs(240);
 
 /// What a replay of every trace counted.
@@ -334,6 +334,7 @@ impl<'c> Served<'c> {
         let child = Command::new(adtb)
             .arg("serve")
             .arg(&file)
+            .arg("--only-asked")
             .args(args)
             .arg("--unix")
             .arg(slot.sock.join("s.sock"))
@@ -345,7 +346,7 @@ impl<'c> Served<'c> {
             .map_err(|e| format!("{} does not start: {e}", adtb.display()))?;
         served.child = Some(child);
         lock(counts).started += 1;
-        for _ in 0..WAIT.as_millis() / POLL.as_millis() {
+        for _ in 0..REPLY.as_millis() / POLL.as_millis() {
             let text = fs::read_to_string(&out).unwrap_or_default();
             if let Some(line) = text
                 .lines()
@@ -363,7 +364,7 @@ impl<'c> Served<'c> {
             }
             thread::sleep(POLL);
         }
-        Err(format!("adtb serve does not listen within {WAIT:?}"))
+        Err(format!("adtb serve does not listen within {REPLY:?}"))
     }
 
     /// Stop the server: SIGTERM, a bounded wait, then SIGKILL and a wait. Count it reaped when it

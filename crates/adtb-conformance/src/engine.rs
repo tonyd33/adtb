@@ -28,6 +28,20 @@ pub fn run_engine<R: Runtime>(rt: R, script: &Script) -> Vec<Difference> {
     run_engine_in(rt, script, Path::new(""))
 }
 
+/// Returns the options every run of a conformance file opens its database with, relative paths read
+/// against `dir`. With the `scripts` feature no run has a background vacuum, as no engine script
+/// has.
+pub(crate) fn options(dir: &Path) -> OpenOptions {
+    OpenOptions {
+        create: Some(CreateOptions::default()),
+        fix_rounds: Some(FIX_ROUNDS),
+        file_root: Some(dir.to_path_buf()),
+        #[cfg(feature = "scripts")]
+        testing: adtb::testing::Knobs::without_background_vacuum(),
+        ..OpenOptions::default()
+    }
+}
+
 /// Run `script` as [`run_engine`] does, a file scan reading a relative path against `dir`.
 pub fn run_engine_in<R: Runtime>(rt: R, script: &Script, dir: &Path) -> Vec<Difference> {
     #[cfg(feature = "scripts")]
@@ -43,12 +57,7 @@ pub fn run_engine_in<R: Runtime>(rt: R, script: &Script, dir: &Path) -> Vec<Diff
         }
         directives = rest;
     }
-    let options = OpenOptions {
-        create: Some(CreateOptions::default()),
-        fix_rounds: Some(FIX_ROUNDS),
-        file_root: Some(dir.to_path_buf()),
-        ..OpenOptions::default()
-    };
+    let options = options(dir);
     let db = match Database::open_in(rt, FILE, &log, &options) {
         Ok(db) => db,
         Err(e) => {

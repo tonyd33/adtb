@@ -6,17 +6,16 @@
 use std::path::Path;
 use std::time::Duration;
 
-use adtb::testing::Knobs;
-use adtb::{CreateOptions, Database, Log, OpenOptions, TxnOptions};
+use adtb::{Database, Log, OpenOptions, TxnOptions};
 use adtb_sim::{Config, Outcome as SimOutcome, Sim, SimRuntime};
 
 use crate::engine::{deferrable, last_start, migrations};
 use crate::trace;
-use crate::{Difference, Directive, FIX_ROUNDS, Kind, Script, panic_message};
+use crate::{Difference, Directive, Kind, Script, panic_message};
 
 use super::note::recorded;
 use super::side::{Ops, WireSide};
-use super::{Outcome, Run, Tally, compared, open_settings, passwords_set};
+use super::{Outcome, Run, Tally, compared, open_settings, prepared};
 
 const FILE: &str = "conformance.adt";
 
@@ -86,7 +85,8 @@ fn setup(script: &Script, dir: &Path) -> Run {
             Err(why) => out.stopped = Some(why),
             Ok((db, _)) => {
                 out.database = Some(FILE.to_owned());
-                match passwords_set(&db).and_then(|r| Ok((r, open_settings(&db)?))) {
+                let said = format!("{script:?}");
+                match prepared(&db, &said).and_then(|r| Ok((r, open_settings(&db)?))) {
                     Ok((roles, settings)) => (out.roles, out.settings) = (roles, settings),
                     Err(why) => out.stopped = Some(why),
                 }
@@ -138,14 +138,12 @@ fn opened<'s>(
         log = Log::new(ms);
         directives = rest;
     }
+    let options = crate::engine::options(dir);
     let options = OpenOptions {
-        create: Some(CreateOptions::default()),
-        fix_rounds: Some(FIX_ROUNDS),
-        file_root: Some(dir.to_path_buf()),
         file_roots: vec![".".into()],
         export_roots: vec![".".into()],
-        testing: Knobs::default().with_peers_named(),
-        ..OpenOptions::default()
+        testing: options.testing.clone().with_peers_named(),
+        ..options
     };
     let db = Database::open_in(rt.clone(), FILE, &log, &options)
         .map_err(|e| format!("the database does not open: {e:?}"))?;

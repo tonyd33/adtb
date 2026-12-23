@@ -60,12 +60,12 @@ For a fresh clone, host prerequisites and optional editor setup, read
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
   a new test-support crate so. Then it lints each member so marked alone, without test targets, so
   a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries, the conformance runner and the
-  `adtb` binary; the suite, the damage profile and the `sdk` stage run them and build nothing, so
+  `adtb` binary, as shipped and with `adtb-shell`'s `testing` feature; the suite, the damage profile and the `sdk` stage run them and build nothing, so
   no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
   appears through the Rust client against
-  `adtb serve` children, one at a time per core, and compares what each observed with the run in
+  `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not

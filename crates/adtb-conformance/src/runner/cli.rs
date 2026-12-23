@@ -112,7 +112,8 @@ struct Run {
         long,
         value_name = "FILE",
         requires = "replay",
-        help = "the `adtb` binary to serve with, by default the one beside this program"
+        help = "the `adtb` binary to serve with, built with the `testing` feature of `adtb-shell`; by \
+                default the one beside this program"
     )]
     adtb: Option<PathBuf>,
     #[arg(
@@ -370,9 +371,15 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
                     crate::trace::replay::replay(dir, taken, &a, jobs)
                 })
         }
-        (None, Some(dir), Some(lang)) => {
-            exporting(run).and_then(|cases| crate::trace::compare::compare(dir, &cases, lang))
-        }
+        (None, Some(dir), Some(lang)) => exporting(run).and_then(|cases| {
+            let whole = run.file_name.is_empty() && run.include.is_none();
+            let least = if whole {
+                crate::trace::compare::TYPED
+            } else {
+                0
+            };
+            crate::trace::compare::compare(dir, (&cases, least), lang)
+        }),
         _ => return None,
     };
     Some(ran.and_then(|(shown, problems)| {

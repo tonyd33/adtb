@@ -13,9 +13,23 @@ use crate::workspace::Workspace;
 
 pub(crate) const STEP: &str = "sdk";
 
-/// Build the binaries the stage runs: the conformance runner with its scripts and the `adtb`
-/// binary it serves with, in the test profile.
+/// Build the binaries the stage runs in the test profile: the conformance runner with its scripts,
+/// the `adtb` binary as shipped, and one the replay serves with, which can hold the engine's own
+/// work.
 pub(crate) fn build(workspace: &Workspace) -> Result<(), String> {
+    let mut command = workspace.cargo(&["build"]);
+    command.args(["--profile", "test", "-p", "adtb-shell", "--bin", "adtb"]);
+    step::run("build", command.args(["--features", "testing"]))?;
+    let (built, held) = (workspace.target.join("debug/adtb"), server(workspace));
+    std::fs::create_dir_all(home(workspace))
+        .and_then(|()| std::fs::copy(&built, &held))
+        .map_err(|e| {
+            format!(
+                "build: copying {} to {}: {e}",
+                built.display(),
+                held.display()
+            )
+        })?;
     for (package, features, bin) in [
         (
             "adtb-conformance",
@@ -39,6 +53,11 @@ fn home(workspace: &Workspace) -> PathBuf {
     workspace.target.join("sdk")
 }
 
+/// Returns the `adtb` binary the replay serves with, built with its `testing` feature.
+fn server(workspace: &Workspace) -> PathBuf {
+    home(workspace).join("adtb")
+}
+
 /// Returns the directory the suite writes each parity case's trace under.
 pub(crate) fn traces(workspace: &Workspace) -> PathBuf {
     home(workspace).join("traces")
@@ -50,8 +69,8 @@ fn suite_passed(workspace: &Workspace) -> PathBuf {
     home(workspace).join("suite-passed")
 }
 
-/// Remove the traces of an earlier check and its word that the suite passed. Call it before any
-/// stage starts.
+/// Remove the traces of an earlier check, its word that the suite passed and its server. Call it
+/// before any stage starts.
 pub(crate) fn clear(workspace: &Workspace) -> Result<(), String> {
     let home = home(workspace);
     match std::fs::remove_dir_all(&home) {
@@ -82,8 +101,9 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     let runner = workspace.target.join("debug").join("adtb-conformance");
     let traces = traces(workspace);
     let passed = suite_passed(workspace);
-    let [dir, passed] = [&traces, &passed].map(|path| path.to_str());
-    let (Some(dir), Some(passed)) = (dir, passed) else {
+    let server = server(workspace);
+    let [dir, passed, server] = [&traces, &passed, &server].map(|path| path.to_str());
+    let (Some(dir), Some(passed), Some(server)) = (dir, passed, server) else {
         return Err(format!("{STEP}: a target path that is no UTF-8"));
     };
     let corpus = |args: &[&str]| {
@@ -94,7 +114,10 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     corpus(&["certs", dir])?;
     let (rust, typescript) = thread::scope(|s| {
         let typescript = s.spawn(|| typescript(workspace, &traces));
-        let rust = corpus(&["--parity", "--replay", dir, "--until", passed])
+        let replay = [
+            "--parity", "--replay", dir, "--until", passed, "--adtb", server,
+        ];
+        let rust = corpus(&replay)
             .and_then(|()| corpus(&["--parity", "--compare", dir, "--observed", "rust"]));
         let typescript = (typescript.join())
             .unwrap_or_else(|_| Err(format!("{STEP}: the TypeScript checks panicked")));

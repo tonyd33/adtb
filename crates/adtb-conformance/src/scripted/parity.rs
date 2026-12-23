@@ -21,7 +21,7 @@ use serde_json::{Value as Json, json};
 use crate::parity::side::{OWNER, Ops, WireSide, text_op};
 use crate::parity::{
     Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, open_settings,
-    passwords_set, replied, type_hex,
+    prepared, replied, type_hex,
 };
 
 use super::session::{Differs, arguments, hash};
@@ -35,6 +35,8 @@ pub(super) struct Parity {
     /// The wall clock's origin of a setup run, which sets every role's password at each close
     /// and keeps the files the run leaves.
     pub(super) setup: Option<SystemTime>,
+    /// The text of the whole case, for a setup run.
+    said: String,
 }
 
 /// What a step reads of the script around it.
@@ -67,10 +69,12 @@ enum Form {
 }
 
 impl Parity {
-    /// Returns a setup run on a simulator whose wall clock starts at `at`.
-    pub(super) fn setup(at: SystemTime) -> Parity {
+    /// Returns a setup run of the case whose text is `said`, on a simulator whose wall clock starts
+    /// at `at`.
+    pub(super) fn setup(at: SystemTime, said: String) -> Parity {
         Parity {
             setup: Some(at),
+            said,
             ..Parity::default()
         }
     }
@@ -84,13 +88,13 @@ impl Parity {
         }
     }
 
-    /// End the connections and the server before `db` closes; in a setup run, set each role's
-    /// password first.
+    /// End the connections and the server before `db` closes; in a setup run, make it ready to
+    /// serve to a replay first.
     pub(super) fn closing(&mut self, db: &Database<SimRuntime>) {
         self.wire.leg.closing();
         self.wire.txns.clear();
         if self.setup.is_some() {
-            match passwords_set(db).and_then(|r| Ok((r, open_settings(db)?))) {
+            match prepared(db, &self.said).and_then(|r| Ok((r, open_settings(db)?))) {
                 Ok((roles, settings)) => (self.run.roles, self.run.settings) = (roles, settings),
                 Err(e) => self.run.stopped = Some(e),
             }

@@ -268,7 +268,11 @@ those cases by name.
 A case's steps up to its first operation with a wire form are its
 setup. The export runs the setup in process on a simulator whose wall
 clock starts a minute before the export, closes the database and writes
-its file as `setup.adtb`. The simulated clock can run ahead of the
+its file as `setup.adtb`. In simulated time no limit passes that the
+case does not let pass, so before the close the export lifts each file
+setting whose default a replay could outlast, `TransactionLimit` and
+`StreamIdleLimit`, by `set setting`. A case whose text names one of them
+keeps it as the case leaves it. The simulated clock can run ahead of the
 host's, so a case whose setup ends past the host's clock fails: a server
 started on a setup in place reads a time after each one it holds. A setup step of a kind outside a listed set
 (schema, roles, grants, registrations, reopens and seeds) leaves the
@@ -296,6 +300,21 @@ and carries its listed differences, which the comparison (§3.4)
 expects of each SDK as it does of the Rust client.
 
 ### 3.3 Trace and replay
+
+No timing of the host decides an answer of a replay. A replay serves
+with `adtb serve --only-asked`, a switch of `adtb-shell`'s `testing`
+feature that the shipped binary refuses. The engine then starts no
+thread that works of its own, as the clock passes or once what the calls
+before left makes it due: no background vacuum with its statistics,
+scrub, query window, ledger seal, wait sample or log archiving.
+`Role::work` in `adtb-store` states when each thread the engine starts
+works, so a new one states it too. The runs in process hold the
+background vacuum by the same table; the others work there as the
+simulated clock passes, which an `advance` step moves, and that step
+ends the trace. The switch also puts no limit a replay can reach on a
+connection's handshake and close. Work a statement starts runs as ever.
+A wait of the runner's own, for a server to listen or for a reply, ends
+in a problem of the replay, never in an answer.
 
 A trace is one JSON object: `format` `adtb-trace`, a `version` integer
 read as §1.4 reads a descriptor's, the case's path, the client id its
@@ -335,16 +354,16 @@ its first connection as a role the setup did not hold, the runner sets
 that role's password as the schema owner with `alter role`, whose
 commit no operation reports and so moves no rank (§3.4).
 
-Each SDK's runner, for each trace: copies `setup.adtb`, starts
-`adtb serve` on it (§6), generates the code of each descriptor under
-`bundles/` with its own generator, makes each operation through its
-client and the generated functions, and writes `observed-LANG.json`
-holding, for each operation, its outcome in the form of `expected`,
-with each row's value JSON rendered from the value its decoder
-returned (the generated decoder for a call, the dynamic one for text),
-and the messages its client sent. Before a call, it decodes `args` with
-the generated decoders, checks their rendering against the value JSON
-and passes the decoded values to the generated function. A runner that
+Each SDK's runner, for each trace: copies `setup.adtb`, starts `adtb
+serve --only-asked` on it (§6), generates the code of each descriptor
+under `bundles/` with its own generator, makes each operation through
+its client and the generated functions, and writes `observed-LANG.json`
+holding, for each operation, its outcome in the form of `expected`, with
+each row's value JSON rendered from the value its decoder returned (the
+generated decoder for a call, the dynamic one for text), and the
+messages its client sent. Before a call, it decodes `args` with the
+generated decoders, checks their rendering against the value JSON and
+passes the decoded values to the generated function. A runner that
 cannot make an operation records why and goes on to the next trace.
 
 ### 3.4 Comparison
@@ -392,8 +411,8 @@ selected, fails when one is 0. It also prints the traces replayed, the
 operations made and the servers it started and reaped, and fails when
 these differ. The comparison prints the same counts from the observed
 files, with the operations compared, and fails on a message no
-observed file sent, and when calls were sent and the traces' `typed`
-counts are all 0.
+observed file sent, and, with every case selected, when the traces'
+`typed` counts sum to under 228.
 
 ### 3.6 End-to-end tests
 
@@ -485,7 +504,8 @@ sdk/python/
 ```
 
 `cargo xtask check` gains a stage `sdk`. It builds nothing: the build
-stage builds the `adtb` binary and `adtb-conformance` with the `scripts`
+stage builds the `adtb` binary as shipped, another with its `testing`
+feature for the replays, and `adtb-conformance` with the `scripts`
 feature into the test profile with the test binaries, and the stage
 starts once the build has passed, beside the suite. It exports nothing
 itself: the suite's parity tests write the traces into
