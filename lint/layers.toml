@@ -46,6 +46,7 @@
   "error",
   "notice",
   "tls",
+  "streams",
   "socket",
 ]
 "adtb-lang" = [

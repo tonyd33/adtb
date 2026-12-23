@@ -14,6 +14,17 @@ const FATAL: u64 = 51;
 const SERIALIZATION: u64 = 59;
 const SHUTDOWN: u64 = 481;
 
+/// Returns whether the prelude sum of the reasons of `class` has the constructor id `reason`.
+fn has_reason(class: Class, reason: u64) -> bool {
+    match class {
+        Class::Retry => matches!(reason, 59..=64 | 341 | 481),
+        Class::Rejected => {
+            matches!(reason, 66..=102 | 342..=345 | 372 | 460 | 465 | 467 | 469 | 471 | 474 | 475)
+        }
+        Class::Fatal => matches!(reason, 104..=107),
+    }
+}
+
 /// What a client does about a failure: the constructor of the prelude sum `Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
@@ -36,7 +47,7 @@ impl Failure {
     /// Returns the failure an Error body after Ready holds.
     ///
     /// Errors: those of the primitives, and `InvalidField` for a class tag the prelude's `Error`
-    /// lacks.
+    /// lacks or a reason its class lacks.
     pub fn read(body: &[u8]) -> Result<Failure, wire::Error> {
         let limits = Limits {
             bytes: body.len(),
@@ -53,6 +64,9 @@ impl Failure {
             _ => return Err(wire::Error::InvalidField("class")),
         };
         let reason = v.uvarint()?;
+        if !has_reason(class, reason) {
+            return Err(wire::Error::InvalidField("reason"));
+        }
         Ok(Failure {
             class,
             reason,
@@ -85,7 +99,7 @@ pub enum Error {
     TimedOut,
     /// The server's bytes break the protocol.
     Malformed(wire::Error),
-    /// The server sent a message the request does not take.
+    /// The server sent a message no request takes, which closes the connection.
     Unexpected { stream: u32, kind: Kind },
     /// The server refused the handshake.
     Handshake(Refused),

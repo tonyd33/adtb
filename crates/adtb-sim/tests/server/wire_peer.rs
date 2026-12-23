@@ -429,3 +429,244 @@ fn data_messages_split_at_every_byte_join_and_grant_their_bytes_back() {
     assert_eq!([Ok(vec![results.clone()]), Ok(vec![results])], got);
     assert!(asked.contains(&Kind::Credit), "{asked:?}");
 }
+
+const RESULT_TYPE: u8 = 0x50;
+const PONG: u8 = 0x42;
+
+/// An End that states `incomplete`.
+const CUT: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0];
+
+/// Returns a well-formed body of the message kind `kind`.
+fn body_of(kind: u8) -> Vec<u8> {
+    match kind {
+        READY => ready_body(),
+        PONG | TXN_OPENED => 42u64.to_le_bytes().to_vec(),
+        PUSH => error_body(&notices()[0]),
+        RESULT_TYPE => vec![0x08, 0x00],
+        ROWS => row("ab"),
+        END => ENDED.to_vec(),
+        ERROR => error_body(&reason(REJECTED, CANCELLED, &[])),
+        _ => vec![0],
+    }
+}
+
+/// Send a request of `kind` on stream 1 and wait for its reply. Returns what it failed with.
+fn asked(c: &mut Conn, kind: Kind) -> Option<client::Error> {
+    match kind {
+        Kind::Call => c.call(1, Vec::new(), CallOptions::default()).err(),
+        Kind::CallText => c.call_text("t", Vec::new(), CallOptions::default()).err(),
+        Kind::Begin => c.begin(&Begin::default()).err(),
+        Kind::Commit => {
+            let commit = wire::Commit {
+                txn: 42,
+                request: None,
+                durability: None,
+            };
+            c.commit(&commit).err()
+        }
+        Kind::Rollback => c.rollback(42).err(),
+        kind => panic!("no request of {kind:?}"),
+    }
+}
+
+/// Answer the request on stream 1 with `reply`, and every Ping with its Pong.
+fn replying(reply: Vec<u8>) -> impl FnMut(&Message) -> Vec<u8> {
+    move |m| match (m.kind, m.stream.0) {
+        (Kind::Ping, _) => sent(0, PONG, false, &m.body),
+        (Kind::Credit, _) => Vec::new(),
+        (_, 1) => reply.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// Contract: the client closes the connection on every message kind a request does not take, and
+/// serves on after each it takes.
+#[test]
+fn each_kind_a_request_does_not_take_closes_the_connection() {
+    let control = [0x40, READY, PONG, PUSH];
+    let mut taken = Vec::new();
+    for kind in [
+        Kind::Call,
+        Kind::CallText,
+        Kind::Begin,
+        Kind::Commit,
+        Kind::Rollback,
+    ] {
+        for got in (0x40..=0x43).chain(0x50..=0x59) {
+            let case = format!("{got:#x} to {kind:?}");
+            let reply = [
+                sent(1, got, false, &body_of(got)),
+                sent(
+                    1,
+                    if kind == Kind::Begin { TXN_OPENED } else { END },
+                    false,
+                    &body_of(if kind == Kind::Begin { TXN_OPENED } else { END }),
+                ),
+            ];
+            let last = [END, ERROR, TXN_OPENED].contains(&got);
+            let reply = if last {
+                reply[0].clone()
+            } else {
+                reply.concat()
+            };
+            let ((first, later), _) = against(Vec::new(), replying(reply), move |c| {
+                (asked(c, kind), c.ping())
+            });
+            let takes: &[u8] = match kind {
+                Kind::Call => &[ROWS, END, ERROR],
+                Kind::CallText => &[RESULT_TYPE, END, ERROR],
+                Kind::Begin => &[TXN_OPENED, ERROR],
+                _ => &[END, ERROR],
+            };
+            if takes.contains(&got) {
+                assert_eq!((got == ERROR, Ok(())), (first.is_some(), later), "{case}");
+                taken.push((kind, got));
+                continue;
+            }
+            let named = Kind::try_from(got).expect("a kind of the table");
+            let want = if control.contains(&got) {
+                client::Error::Malformed(wire::Error::WrongStream {
+                    kind: got,
+                    stream: 1,
+                })
+            } else {
+                client::Error::Unexpected {
+                    stream: 1,
+                    kind: named,
+                }
+            };
+            assert_eq!(Some(want), first, "{case}");
+            assert_eq!(
+                Err(client::Error::Unwritten(IoError::Reset)),
+                later,
+                "{case}"
+            );
+        }
+    }
+    assert_eq!(12, taken.len(), "{taken:?}");
+}
+
+#[test]
+fn a_malformed_or_unasked_reply_closes_the_connection() {
+    let ended = sent(1, END, false, &ENDED);
+    let refused = |value: &[u8]| sent(1, ERROR, false, &error_body(value));
+    let cases = [
+        ("an End cut short", sent(1, END, false, &ENDED[1..])),
+        (
+            "an End of an unknown option",
+            sent(1, END, false, &[&ENDED[..11], &[1, 2, 0]].concat()),
+        ),
+        ("an unknown class", refused(&[52, 78])),
+        ("no reason", refused(&[50])),
+        ("a reject reason to Retry", refused(&[49, 78])),
+        ("a retry reason to Rejected", refused(&[50, 59])),
+        ("a reject reason to Fatal", refused(&[51, 78])),
+        ("an id no sum has", refused(&reason(REJECTED, 1023, &[]))),
+        (
+            "an unknown reason on stream 0",
+            sent(0, ERROR, false, &error_body(&[50, 59])),
+        ),
+        (
+            "a ResultType of no kind",
+            sent(1, RESULT_TYPE, false, &[0x7f, 0]),
+        ),
+        ("Rows before a ResultType", sent(1, ROWS, false, &row("a"))),
+        ("a stream never opened", sent(2, END, false, &ENDED)),
+        ("a stream closed", [ended.clone(), ended.clone()].concat()),
+        ("a Pong to no Ping", sent(0, PONG, false, &[0; 8])),
+        ("a second Ready", sent(0, READY, false, &ready_body())),
+        (
+            "an End inside a message",
+            [sent(1, RESULT_TYPE, true, &[0x08]), ended].concat(),
+        ),
+    ];
+    for (case, reply) in cases {
+        let (later, _) = against(Vec::new(), replying(reply), |c| {
+            let first = asked(c, Kind::CallText);
+            (first, c.ping(), c.ping())
+        });
+        let (first, second, third) = later;
+        let answered = case == "a stream closed";
+        assert_eq!(answered, first.is_none(), "{case}: {first:?}");
+        let e = first.or(second.err()).expect("one of them fails");
+        assert!(e.is_unsettled() || answered, "{case}: {e:?}");
+        let unwritten = client::Error::Unwritten(IoError::Reset);
+        assert_eq!(Err(unwritten), third, "{case}: the connection is closed");
+    }
+}
+
+/// Contract: a client reads an Error of every reason its class has in the prelude, and no other.
+#[test]
+fn an_error_reads_exactly_when_the_prelude_gives_its_class_the_reason() {
+    let Ok(prelude) = adtb_lang::schema::build(&[]) else {
+        panic!("the prelude builds");
+    };
+    let error = adtb_lang::types::Ty::Data {
+        def: prelude.prelude().error(),
+        args: Vec::new(),
+        ctors: None,
+    };
+    let Some(Type::Sum { ctors, .. }) = adtb::wire_type(&prelude, &error) else {
+        panic!("`Error` is a sum");
+    };
+    let mut held = std::collections::BTreeSet::new();
+    for c in &ctors {
+        let Type::Sum { ctors: reasons, .. } = &c.fields[0].ty else {
+            panic!("a reason is a sum: {c:?}");
+        };
+        held.extend(reasons.iter().map(|r| (c.tag, r.tag)));
+    }
+    let read = (0..=64u64).flat_map(|class| (0..1024).map(move |r| (class, r)));
+    let got: std::collections::BTreeSet<(u64, u64)> = read
+        .filter(|(class, r)| client::Failure::read(&error_body(&reason(*class, *r, &[]))).is_ok())
+        .collect();
+    assert_eq!(held, got);
+}
+
+/// Contract: an Error, or an End that states `incomplete`, inside a message ends the stream, no
+/// part of that message reaches the caller, and the connection serves the next call.
+#[test]
+fn a_reply_that_ends_inside_a_message_returns_whole_messages_alone() {
+    let refusal = reason(REJECTED, CANCELLED, &[]);
+    let whole = [
+        sent(1, RESULT_TYPE, false, &[0x08, 0x00]),
+        sent(1, ROWS, false, &row("ab")),
+    ]
+    .concat();
+    let long = row("abcd");
+    let described = client::Results {
+        result_type: Some(vec![0x08, 0x00]),
+        rows: vec![row("ab")],
+    };
+    for (cut, part) in [
+        (RESULT_TYPE, &[0x08][..]),
+        (ROWS, &long[..1]),
+        (ROWS, &long[..4]),
+        (ROWS, &long),
+        (ROWS, &[]),
+    ] {
+        for (last, body) in [(ERROR, error_body(&refusal)), (END, CUT.to_vec())] {
+            let case = format!("{last:#x} after {part:?} of {cut:#x}");
+            let reply = [
+                whole.clone(),
+                sent(1, cut, true, part),
+                sent(1, last, false, &body),
+            ];
+            let ((first, later), _) = against(Vec::new(), replying(reply.concat()), |c| {
+                let first = c.call_text("t", Vec::new(), CallOptions::default());
+                (first, c.ping())
+            });
+            assert_eq!(Ok(()), later, "{case}: the connection serves on");
+            match first {
+                Ok(reply) => {
+                    assert_eq!((END, true), (last, reply.end.incomplete), "{case}");
+                    assert_eq!(vec![described.clone()], reply.results, "{case}");
+                }
+                Err(client::Error::Server(f)) => {
+                    assert_eq!((ERROR, &refusal), (last, &f.value), "{case}");
+                }
+                Err(e) => panic!("{case}: {e:?}"),
+            }
+        }
+    }
+}

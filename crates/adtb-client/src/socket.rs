@@ -15,6 +15,7 @@ use rustls::ClientConnection;
 
 use crate::error::{Error, Failure};
 use crate::notice;
+use crate::streams::Streams;
 use crate::tls::Tls;
 
 /// The bytes one `Recv` asks for.
@@ -34,9 +35,11 @@ pub(crate) struct Socket<R: Runtime> {
     closed: bool,
     /// Whether Ready arrived.
     ready: bool,
-    /// The Error on stream 0 the server ended the connection with.
-    refused: Option<Failure>,
+    /// Why the connection ended: an Error on stream 0, or a message that breaks the protocol.
+    failed: Option<Error>,
     messages: Reassembler,
+    /// The requests its messages answer.
+    pub(crate) streams: Streams,
     /// Messages received and not yet taken, in order.
     inbox: VecDeque<Message>,
     /// How long it waits for the server's next bytes.
@@ -83,12 +86,13 @@ impl<R: Runtime> Socket<R> {
             ended: false,
             closed: false,
             ready: false,
-            refused: None,
+            failed: None,
             messages: Reassembler::new(MessageLimits {
                 message_bytes: 1 << 26,
                 buffered_bytes: 1 << 26,
                 partial_streams: 1 << 10,
             }),
+            streams: Streams::default(),
             inbox: VecDeque::new(),
             wait,
             tls: session.map(Box::new),
@@ -305,29 +309,33 @@ impl<R: Runtime> Socket<R> {
 
     /// Returns the next message on `stream`, receiving while none is in the inbox.
     ///
-    /// Errors: `Ended` once an Error on stream 0 after Ready has ended the connection and every
-    /// message before it on `stream` is taken, and those of receiving, of which `Malformed` closes
-    /// the connection.
+    /// Errors: those of receiving. `Ended`, `Malformed` and `Unexpected` close the connection, and
+    /// each is what every stream fails with once the messages received before it are taken.
     pub(crate) fn next(&mut self, stream: u32) -> Result<Message, Error> {
         loop {
             let at = self.inbox.iter().position(|m| m.stream.0 == stream);
             if let Some(i) = at {
                 return Ok(self.inbox.remove(i).expect("the position is in the inbox"));
             }
-            if let Some(f) = &self.refused {
-                return Err(Error::Ended(f.clone()));
+            if let Some(e) = &self.failed {
+                return Err(e.clone());
             }
-            let received = self.receive();
-            if matches!(received, Err(Error::Malformed(_))) || self.refused.is_some() {
-                // What was received is the answer; the socket is released either way.
-                let _closed = self.release();
+            match self.receive() {
+                Err(e @ (Error::Ended(_) | Error::Malformed(_) | Error::Unexpected { .. })) => {
+                    self.failed = Some(e);
+                    // The failure is the answer; the socket is released either way.
+                    let _closed = self.release();
+                }
+                received => received?,
             }
-            received?;
         }
     }
 
     /// Receive the frames that arrive next, granting each data frame's bytes back as credit. Drop
-    /// each Push after Ready and stop at an Error on stream 0 after it.
+    /// each Push after Ready.
+    ///
+    /// Errors: `Ended` for an Error on stream 0 after Ready, those of [`Streams::admit`] for any
+    /// other message after it, and those of receiving frames and joining them.
     fn receive(&mut self) -> Result<(), Error> {
         let frames = self.frames(self.wait)?;
         let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
@@ -345,10 +353,12 @@ impl<R: Runtime> Socket<R> {
             match m.kind {
                 Kind::Push if self.ready => notice::check(&m.body)?,
                 Kind::Error if self.ready && m.stream.0 == 0 => {
-                    self.refused = Some(Failure::read(&m.body)?);
-                    return Ok(());
+                    return Err(Error::Ended(Failure::read(&m.body)?));
                 }
                 kind => {
+                    if self.ready {
+                        self.streams.admit(&m)?;
+                    }
                     self.ready |= kind == Kind::Ready;
                     self.inbox.push_back(m);
                 }

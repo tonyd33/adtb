@@ -11,6 +11,7 @@ mod error;
 mod notice;
 mod request;
 mod socket;
+mod streams;
 mod tls;
 
 use std::time::Duration;
@@ -268,6 +269,7 @@ impl<R: Runtime> Client<R> {
         if cancel {
             bytes.extend(self.socket.framed(self.last, Kind::Cancel, &[]));
         }
+        self.socket.streams.opened(self.last, kind);
         self.socket.send(&bytes)?;
         Ok(self.last)
     }
@@ -550,12 +552,11 @@ impl<R: Runtime> Client<R> {
         let mut w = Writer::new();
         w.u64(nonce);
         let bytes = self.socket.framed(0, Kind::Ping, &w.into_bytes());
+        self.socket.streams.pinged(nonce);
         self.socket.send(&bytes)?;
-        let m = self.socket.next(0)?;
-        match m.kind {
-            Kind::Pong if read_nonce(&m.body)? == nonce => Ok(()),
-            kind => Err(Error::Unexpected { stream: 0, kind }),
-        }
+        // The Pong of an earlier Ping, which failed before it came, may come first.
+        while read_nonce(&self.socket.next(0)?.body)? != nonce {}
+        Ok(())
     }
 
     /// Send Goodbye, wait for the server to close the connection and release the socket.
