@@ -78,6 +78,12 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
         ] {
             t.plant(Plant::Refuse { page, damage }).expect("planted");
         }
+        let commits = || {
+            let heap = t.heap("catalog::audit", "Commit");
+            t.pages(heap.expect("the heap of `Commit`"))
+                .expect("the pages of `Commit`")
+        };
+        let held = commits();
         let mut v = 0;
         while t.probe().appended().get() < at + 3 * SEGMENT {
             v += 1;
@@ -90,6 +96,11 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
             }
             tx.commit(None).expect("the updates commit");
         }
+        assert_eq!(
+            commits(),
+            held,
+            "the `Commit` rows stay within the audit heap's pages"
+        );
         t.flush();
         t.checkpoint();
         t.recycle_log();
