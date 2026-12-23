@@ -59,7 +59,7 @@ A descriptor is one JSON object (RFC 8259) in UTF-8:
 | `format` | The string `adtb-descriptor` |
 | `version` | The descriptor format version, an integer (§1.4) |
 | `edition` | The edition whose prelude sums the bundle's connections receive |
-| `prelude` | An object: `error`, the type of the prelude sum `Error` at the edition; `principal`, the type of the schema's `Principal` (the prelude's default for an edition descriptor); `bool` and `option`, each an object from constructor name to constructor id |
+| `prelude` | An object: `error`, the type of the prelude sum `Error` at the edition; from version 2, `notice`, the type of the prelude sum `Notice` at the edition; `principal`, the type of the schema's `Principal` (the prelude's default for an edition descriptor); `bool` and `option`, each an object from constructor name to constructor id |
 | `bundle` | `null` for an edition descriptor; otherwise an object: `name` (`FAMILY-VERSION`), `pins` (a version), `catalog` (a version or `null`), `calls` (an array) |
 
 A version is an object of `position`, the log position as a decimal
@@ -96,7 +96,7 @@ representation, and its generated codecs and its ad hoc decoder agree.
 The format version is one integer. Any change to the format, a key
 added included, takes the next integer. The tool writes the newest
 version it implements unless `--format N` asks for another it
-implements.
+implements: 1, and 2, which adds `notice` to `prelude`.
 
 A generator and a client accept exactly the format versions they list.
 On a descriptor whose `format` is not `adtb-descriptor`, whose
@@ -148,6 +148,10 @@ Each SDK's client implements, for protocol 1.0:
   unknown, as `adtb_client::Request` and `Error::is_unsettled` are.
 - An Error on stream 0 after Ready ends the connection: each request
   open then fails with an outcome unknown, the Error its cause.
+- A Push after Ready is dropped, whatever requests and transactions are
+  open. Its body must be one value of the edition's `Notice`
+  ([../spec/wire.md §10](../spec/wire.md#10-pushes)); any other closes
+  the connection as malformed.
 - Errors as typed values: the class (`Retry`, `Rejected`, `Fatal`),
   the reason's constructor name and its fields read by the edition
   descriptor, and the value's bytes. A refusal before Ready maps its

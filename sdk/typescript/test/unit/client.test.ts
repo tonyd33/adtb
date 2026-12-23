@@ -31,6 +31,16 @@ const SERIALIZATION = refusal("31 3b 2a 00 00 00 00 00 00 00 00");
 const SHUTDOWN = refusal("31 e1 03");
 const CANCELLED = refusal("32 4e");
 
+/** A value of each constructor of the prelude's `Notice`. */
+const NOTICES: readonly string[] = [
+  "6d 03 77 65 62 01 00 00 00 00 00 00 00",
+  "6e 01 00 00 00 00 00 00 00",
+  "6f 02 73 63 04 47 6f 6c 64",
+  "70 03 77 65 62",
+  "71 03 77 65 62 07 00 00 00 00 00 00 00",
+  "72 03 77 65 62",
+];
+
 test("the Hello is the one the specification lays out, and Ready is read", async () => {
   const asked = await against(
     () => NONE,
@@ -79,7 +89,14 @@ test("a reply that breaks the protocol closes the connection as malformed", asyn
   const row = frame(Got.Rows, 1, hex("01 01 61"));
   const cases: readonly (readonly [string, Uint8Array])[] = [
     ["an unknown kind", frame(0x5a, 1, NONE)],
-    ["a push", frame(0x43, 0, hex("00"))],
+    ["a push of no length", frame(Got.Push, 0, NONE)],
+    ["a push of no constructor", frame(Got.Push, 0, refusal(""))],
+    ["a push of another sum's constructor", frame(Got.Push, 0, refusal("4e"))],
+    ["a push of a constructor the edition lacks", frame(Got.Push, 0, refusal("73"))],
+    ["a push cut short", frame(Got.Push, 0, refusal("70 03 77 65"))],
+    ["a push with a byte past its value", frame(Got.Push, 0, refusal("70 03 77 65 62 00"))],
+    ["a push with a byte past its body", frame(Got.Push, 0, concat([refusal(NOTICES[3] ?? ""), hex("00")]))],
+    ["a push on a request's stream", frame(Got.Push, 1, refusal(NOTICES[3] ?? ""))],
     ["an Arrow schema", frame(0x52, 1, NONE)],
     ["a stream never opened", frame(Got.End, 2, END)],
     ["a stream already closed", concat([frame(Got.End, 1, END), frame(Got.End, 1, END)])],
@@ -111,6 +128,66 @@ test("a reply that breaks the protocol closes the connection as malformed", asyn
       },
     );
   }
+});
+
+test("a push of each notice is dropped between frames of a call and inside a transaction", async () => {
+  const pushes = concat(NOTICES.map((n) => frame(Got.Push, 0, refusal(n))));
+  const asked = await against(
+    (a) => {
+      const replies = new Map<number, Uint8Array>([
+        [Sent.Begin, frame(Got.TxnOpened, a.stream, TXN)],
+        [
+          Sent.Call,
+          concat([
+            frame(Got.Rows, a.stream, hex("01 02 61"), true),
+            pushes,
+            frame(Got.Rows, a.stream, hex("62")),
+            frame(Got.End, a.stream, END),
+          ]),
+        ],
+        [Sent.Commit, frame(Got.End, a.stream, END)],
+        [Sent.Ping, frame(Got.Pong, 0, a.body)],
+      ]);
+      const reply = replies.get(a.kind);
+      return reply === undefined ? NONE : concat([pushes, reply]);
+    },
+    async (client) => {
+      const c = await client();
+      const { value } = await c.transact({ attempts: 1 }, (txn) => c.call(1, NONE, TEXTS, { txn }));
+      assert.deepEqual(value.rows, ["ab"]);
+      await c.ping();
+    },
+    concat([frame(Got.Ready, 0, ready()), pushes]),
+  );
+  assert.deepEqual(
+    asked.map((a) => a.kind).filter((k) => k !== Sent.Credit),
+    [Sent.Hello, Sent.Begin, Sent.Call, Sent.Commit, Sent.Ping],
+  );
+});
+
+test("data messages split at every byte join, whatever streams they alternate with", async () => {
+  const long = "x".repeat(20);
+  const split = (kind: number, body: Uint8Array): Uint8Array =>
+    concat([
+      ...[...body].flatMap((byte) => [1, 2].map((s) => frame(kind, s, Uint8Array.of(byte), true))),
+      ...[1, 2].map((s) => frame(kind, s, NONE)),
+    ]);
+  const rows = concat([hex("01 14"), new TextEncoder().encode(long)]);
+  const asked = await against(
+    (a) => {
+      if (a.kind !== Sent.CallText || a.stream !== 2) return NONE;
+      const ends = [1, 2].map((s) => frame(Got.End, s, END));
+      return concat([split(Got.ResultType, hex("08 00")), split(Got.Rows, rows), ...ends]);
+    },
+    async (client) => {
+      const c = await client();
+      for (const { results } of await Promise.all([c.text("t"), c.text("t")])) {
+        assert.deepEqual(results, [{ type: { kind: "Text" }, ordered: false, rows: [long] }]);
+      }
+    },
+  );
+  const texts = asked.filter((a) => a.kind === Sent.CallText);
+  assert.equal(texts.length, 2);
 });
 
 test("ad hoc text reads each result by its own type, and rows before a type are malformed", async () => {

@@ -6,7 +6,7 @@ import { type SumType, type Type, decimalOf, keyed, textOf, typeOfJson } from ".
 import { Codec, prelude } from "./value.ts";
 
 /** The descriptor format versions this client accepts. */
-export const FORMATS: readonly number[] = [1];
+export const FORMATS: readonly number[] = [2];
 
 const CLASSES: readonly ErrorClass[] = ["Retry", "Rejected", "Fatal"];
 
@@ -18,6 +18,7 @@ export class Edition {
   readonly principal: Type;
   readonly #error: SumType;
   readonly #reasons: ReadonlyMap<ErrorClass, SumType>;
+  readonly #notice: SumType;
 
   /** Reads the descriptor of an edition alone, throwing a DescriptorError for any other text. */
   constructor(text: string) {
@@ -39,7 +40,7 @@ export class Edition {
     }
     if (top["bundle"] !== null) throw new DescriptorError("an edition's descriptor has a bundle");
     this.name = textOf(top["edition"], "edition");
-    const all = keyed(top["prelude"], ["error", "principal", "bool", "option"], "prelude");
+    const all = keyed(top["prelude"], ["error", "notice", "principal", "bool", "option"], "prelude");
     const ids = {
       bool: keyed(all["bool"], ["False", "True"], "bool"),
       option: keyed(all["option"], ["None", "Some"], "option"),
@@ -49,6 +50,9 @@ export class Edition {
     const error = typeOfJson(all["error"]);
     if (error.kind !== "sum") throw new DescriptorError("the prelude's Error is no sum");
     this.#error = error;
+    const notice = typeOfJson(all["notice"]);
+    if (notice.kind !== "sum") throw new DescriptorError("the prelude's Notice is no sum");
+    this.#notice = notice;
     this.#reasons = new Map(CLASSES.map((c) => [c, reasons(error, c)]));
     if (error.ctors.length !== CLASSES.length) {
       throw new DescriptorError("the prelude's Error has a class this client does not know");
@@ -68,6 +72,12 @@ export class Edition {
       const { ctor, fields } = this.codec.variant(reason, r);
       return new ServerError(cls, ctor, fields, value);
     });
+  }
+
+  /** Checks that the body of a Push holds one of the edition's notices. */
+  notice(body: Uint8Array): void {
+    const value = whole(body, (r) => r.bytes());
+    whole(value, (r) => this.codec.variant(this.#notice, r));
   }
 
   #class(r: Reader): [ErrorClass, SumType] {

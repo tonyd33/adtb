@@ -20,9 +20,9 @@ test("a descriptor of another format, version, key or kind is refused", () => {
     "{",
     "null",
     changed('"adtb-descriptor"', '"adtb-trace"'),
-    changed('"version": 1', '"version": 2'),
-    changed('"version": 1', '"version": "1"'),
-    changed('"version": 1', '"version": 1, "added": 0'),
+    changed('"version": 2', '"version": 1'),
+    changed('"version": 2', '"version": "2"'),
+    changed('"version": 2', '"version": 2, "added": 0'),
     changed('"edition": "2026-10",', ""),
     changed('"bundle": null', '"bundle": {}'),
     changed('"kind": "Duration"', '"kind": "Interval"'),
@@ -30,6 +30,7 @@ test("a descriptor of another format, version, key or kind is refused", () => {
     changed('"tag": "59"', '"tag": 59'),
     changed('"tag": "59"', '"tag": "60"'),
     changed('"name": "Fatal"', '"name": "Final"'),
+    changed('"notice": {', '"notices": {'),
     changed('"name": "Shutdown"', '"name": "Closing"'),
   ];
   for (const text of cases) assert.throws(() => new Edition(text), DescriptorError, text.slice(0, 200));

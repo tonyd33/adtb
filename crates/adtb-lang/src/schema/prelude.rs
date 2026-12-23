@@ -42,6 +42,7 @@ prelude_types! {
     position "Position",
     txn_id "TxnId",
     error "Error",
+    notice "Notice",
     reject_reason "RejectReason",
     limit "Limit",
     origin "Origin",

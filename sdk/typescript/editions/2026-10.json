@@ -1,6 +1,6 @@
 {
   "format": "adtb-descriptor",
-  "version": 1,
+  "version": 2,
   "edition": "2026-10",
   "prelude": {
     "error": {
@@ -1006,6 +1006,102 @@
                     ]
                   }
                 ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "notice": {
+      "kind": "sum",
+      "name": "prelude::Notice",
+      "ctors": [
+        {
+          "tag": "109",
+          "name": "LeaseExpiring",
+          "fields": [
+            {
+              "name": "bundle",
+              "type": {
+                "kind": "Text"
+              }
+            },
+            {
+              "name": "at",
+              "type": {
+                "kind": "Instant"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "110",
+          "name": "ShuttingDown",
+          "fields": [
+            {
+              "name": "at",
+              "type": {
+                "kind": "Instant"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "111",
+          "name": "ConstructorEnabled",
+          "fields": [
+            {
+              "name": "relation",
+              "type": {
+                "kind": "Text"
+              }
+            },
+            {
+              "name": "ctor",
+              "type": {
+                "kind": "Text"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "112",
+          "name": "BundleRetired",
+          "fields": [
+            {
+              "name": "bundle",
+              "type": {
+                "kind": "Text"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "113",
+          "name": "BlockingMigration",
+          "fields": [
+            {
+              "name": "bundle",
+              "type": {
+                "kind": "Text"
+              }
+            },
+            {
+              "name": "version",
+              "type": {
+                "kind": "I64"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "114",
+          "name": "UpgradeRequired",
+          "fields": [
+            {
+              "name": "bundle",
+              "type": {
+                "kind": "Text"
               }
             }
           ]

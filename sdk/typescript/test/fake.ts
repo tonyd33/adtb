@@ -14,12 +14,14 @@ export interface Asked {
   readonly body: Uint8Array;
 }
 
-export function frame(kind: number, stream: number, body: Uint8Array): Uint8Array {
+/** Returns a frame, with `more` when another of its message follows. */
+export function frame(kind: number, stream: number, body: Uint8Array, more = false): Uint8Array {
   return written((w) => {
     w.u32(body.length);
     w.u32(stream);
     w.u8(kind);
-    w.fixed(new Uint8Array(3));
+    w.u8(more ? 1 : 0);
+    w.u16(0);
     w.fixed(body);
   });
 }

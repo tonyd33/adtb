@@ -46,6 +46,14 @@ export interface Handler {
   fail(error: AdtbError): void;
 }
 
+/** Reads what the server sends on stream 0 once it is Ready, throwing for a malformed body. */
+export interface Control {
+  /** Returns the error the body of an Error holds. */
+  failure(body: Uint8Array): AdtbError;
+  /** Checks the body of a Push, which the connection drops. */
+  notice(body: Uint8Array): void;
+}
+
 interface Waiter<T> {
   readonly resolve: (value: T) => void;
   readonly reject: (error: AdtbError) => void;
@@ -115,8 +123,8 @@ export class Connection {
   /** The messages of the handshake not yet taken, and what waits for the next. */
   #handshake: Message[] = [];
   #taker: Waiter<Message> | undefined;
-  /** Reads an Error on stream 0, set once the server is Ready. */
-  #failure: ((body: Uint8Array) => AdtbError) | undefined;
+  /** Reads the server's own messages on stream 0, set once it is Ready. */
+  #control: Control | undefined;
   #goodbye: Waiter<void> | undefined;
   #largestSent = HANDSHAKE_FRAME;
   #last = 0;
@@ -180,15 +188,15 @@ export class Connection {
 
   /**
    * End the handshake: send frames of at most `sent` bytes, accept ones of at most `accepted`,
-   * and read an Error on stream 0 with `failure`.
+   * and read the server's own messages on stream 0 with `control`.
    */
-  ready(sent: number, accepted: number, failure: (body: Uint8Array) => AdtbError): void {
+  ready(sent: number, accepted: number, control: Control): void {
     this.#largestSent = sent;
     this.#frames.most = accepted;
-    this.#failure = failure;
+    this.#control = control;
     const early = this.#handshake;
     this.#handshake = [];
-    this.#guarded(() => early.forEach((m) => this.#control(m)));
+    this.#guarded(() => early.forEach((m) => this.#served(m)));
   }
 
   /**
@@ -289,14 +297,14 @@ export class Connection {
   }
 
   #message(m: Message): void {
-    if (m.stream === 0) return this.#control(m);
+    if (m.stream === 0) return this.#served(m);
     if (this.#streams.get(m.stream)?.message(m.kind, m.body) === true) {
       this.#streams.delete(m.stream);
     }
   }
 
-  #control(m: Message): void {
-    if (this.#failure === undefined) {
+  #served(m: Message): void {
+    if (this.#control === undefined) {
       const taker = this.#taker;
       this.#taker = undefined;
       if (taker === undefined) this.#handshake.push(m);
@@ -304,10 +312,11 @@ export class Connection {
       return;
     }
     if (m.kind === Got.Error) {
-      const cause = this.#failure(m.body);
+      const cause = this.#control.failure(m.body);
       const why = `the server ended the connection: ${cause.message}`;
       return this.#end(new ConnectionError("closed", why, { cause }));
     }
+    if (m.kind === Got.Push) return this.#control.notice(m.body);
     const ping = m.kind === Got.Pong ? this.#pings[0] : undefined;
     if (ping === undefined || new Reader(m.body).u64() !== ping.nonce || m.body.length !== 8) {
       throw new MalformedError("the server sent on stream 0 what nothing waits for");

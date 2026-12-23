@@ -48,7 +48,7 @@ test("frames read alike however their bytes are cut", () => {
 
 test("a header is refused by itself for its kind, stream, length, flags or reserved field", () => {
   const streamed = [0x50, 0x51, 0x54, 0x55, 0x56];
-  const control = [0x40, 0x41, 0x42, 0x55];
+  const control = [0x40, 0x41, 0x42, 0x43, 0x55];
   let accepted = 0;
   for (let kind = 0; kind < 256; kind++) {
     for (const stream of [0, 1]) {
@@ -61,7 +61,7 @@ test("a header is refused by itself for its kind, stream, length, flags or reser
       }
     }
   }
-  assert.equal(accepted, 9);
+  assert.equal(accepted, 10);
   for (const header of [
     "01 40 00 00 01 00 00 00 51 00 00 00",
     "00 00 00 00 01 00 00 00 51 02 00 00",

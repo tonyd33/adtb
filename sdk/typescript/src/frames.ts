@@ -21,6 +21,7 @@ export const Got = {
   AuthChallenge: 0x40,
   Ready: 0x41,
   Pong: 0x42,
+  Push: 0x43,
   ResultType: 0x50,
   Rows: 0x51,
   End: 0x54,
@@ -34,7 +35,7 @@ export type GotKind = (typeof Got)[keyof typeof Got];
 const KINDS = Object.values(Got);
 
 /** The kinds sent on stream 0 alone. An Error is sent on any stream, every other on a request's. */
-const CONTROL: readonly GotKind[] = [Got.AuthChallenge, Got.Ready, Got.Pong];
+const CONTROL: readonly GotKind[] = [Got.AuthChallenge, Got.Ready, Got.Pong, Got.Push];
 
 const HEADER = 12;
 const MORE = 1;

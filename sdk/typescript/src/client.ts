@@ -187,7 +187,7 @@ export class Client {
       if (ready.edition !== known.name) {
         throw new ConnectError("edition", `the server serves the edition ${ready.edition}`);
       }
-      connection.ready(ready.maxFrame, maxFrame, (body) => known.failure(body));
+      connection.ready(ready.maxFrame, maxFrame, known);
       return new Client(connection, ready, known, credit, Buffer.from(clientId).toString("hex"));
     } catch (e) {
       connection.close();

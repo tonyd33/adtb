@@ -18,7 +18,10 @@ use super::bundle::EDITION;
 use super::text::parse_new;
 
 /// The descriptor format versions this engine writes, the newest last.
-pub const DESCRIPTOR_FORMATS: [u32; 1] = [1];
+pub const DESCRIPTOR_FORMATS: [u32; 2] = [1, NOTICES];
+
+/// The format that added the prelude's `Notice`.
+const NOTICES: u32 = 2;
 
 /// The editions this engine implements.
 pub const EDITIONS: [&str; 1] = [EDITION];
@@ -172,10 +175,9 @@ fn prelude_schema() -> Result<schema::Committed, String> {
 
 /// Returns the whole descriptor of format `format` around `principal` and `bundle`.
 fn descriptor(format: u32, edition: &str, principal: Json, bundle: Json) -> String {
-    let (error, bool_ids, option_ids) = match prelude_schema() {
+    let (error, notice, bool_ids, option_ids) = match prelude_schema() {
         Ok(p) => {
-            let error =
-                wire_type(&p, &data(p.prelude().error())).map_or(Json::Null, |w| type_json(&w));
+            let sum = |def| wire_type(&p, &data(def)).map_or(Json::Null, |w| type_json(&w));
             let ids = |def: TypeId, ctors: [(&'static str, u32); 2]| {
                 Json::Obj(
                     ctors
@@ -188,7 +190,8 @@ fn descriptor(format: u32, edition: &str, principal: Json, bundle: Json) -> Stri
                 )
             };
             (
-                error,
+                sum(p.prelude().error()),
+                sum(p.prelude().notice()),
                 ids(
                     p.prelude().bool(),
                     [("False", ctor::FALSE), ("True", ctor::TRUE)],
@@ -199,21 +202,22 @@ fn descriptor(format: u32, edition: &str, principal: Json, bundle: Json) -> Stri
                 ),
             )
         }
-        Err(_) => (Json::Null, Json::Null, Json::Null),
+        Err(_) => (Json::Null, Json::Null, Json::Null, Json::Null),
     };
+    let mut prelude = vec![
+        ("error", error),
+        ("principal", principal),
+        ("bool", bool_ids),
+        ("option", option_ids),
+    ];
+    if format >= NOTICES {
+        prelude.insert(1, ("notice", notice));
+    }
     let all = Json::Obj(vec![
         ("format", Json::text("adtb-descriptor")),
         ("version", Json::Num(u64::from(format))),
         ("edition", Json::text(edition)),
-        (
-            "prelude",
-            Json::Obj(vec![
-                ("error", error),
-                ("principal", principal),
-                ("bool", bool_ids),
-                ("option", option_ids),
-            ]),
-        ),
+        ("prelude", Json::Obj(prelude)),
         ("bundle", bundle),
     ]);
     let mut out = String::new();
