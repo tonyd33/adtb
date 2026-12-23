@@ -99,11 +99,13 @@ Postconditions:
 - Latches are taken in one total order: heap pages in page id order,
   then large-value store pages in page id order, then directory pages
   by level, the highest first, and in page id order within a level,
-  then visibility map pages in page id order. No thread holds a latch
-  while it waits for one earlier in the order. Every write to the
-  heap's pages, its store's, its directory's and its map's takes its
-  latches in that order, shared reads made while it holds a latch
-  included.
+  then visibility map pages in page id order, then commit log pages: a
+  commit that stamps heap pages latches them before the commit log
+  pages it changes ([storage.md](storage.md#23-page-access)). No thread
+  holds a latch while it waits for one earlier in the order. Every
+  write to the heap's pages, its store's, its directory's and its map's
+  takes its latches in that order, shared reads made while it holds a
+  latch included.
 
 Rulings: storage/table-per-ctor, storage/sum-scan/merge-append, encoding/native-cost/union-index, engine/in-heap, layout/fill/fsm
 

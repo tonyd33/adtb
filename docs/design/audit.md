@@ -168,7 +168,10 @@ Preconditions on the engine:
   both fields, never a position since each stays below 2^63).
 - The transaction reads no `Commit` row it wrote.
 - No thread holds a heap page latch while it waits for the serializer
-  lock, since the stamp latches the row's page under it.
+  lock or the transactions' state lock, since the stamp latches the
+  row's page under both; and no thread holds a commit log page latch
+  while it waits for a heap page latch, since the stamp latches the
+  row's page before the commit log pages.
 
 Postconditions of `Transactions::commit_stamped`:
 

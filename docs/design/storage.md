@@ -295,7 +295,12 @@ Postconditions:
   They take their latches in page id order.
 - `commit` and `abort` change their pages as `update` does and log the
   commit or abort record of `xid` after the page records; they return
-  the record's LSN.
+  the record's LSN. A `commit` with stamps (§5.1) first latches the
+  stamped heap pages in page id order, then the pages it changes beside
+  them, commit log pages among them, in page id order. A heap's writer
+  holds its page's latch while it reads statuses from commit log pages,
+  so no thread holds a commit log page's latch while it waits for a
+  heap page's.
 - The records of one call are contiguous in the log and in one batch
   (§5.3), so after a crash all of them are replayed or none.
 - A change is durable once `durable()` is past the LSN it returned,
