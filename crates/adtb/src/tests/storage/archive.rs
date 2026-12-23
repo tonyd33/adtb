@@ -11,10 +11,11 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 use adtb_testkit::scratch::Scratch;
 
-use crate::catalog::{Descriptor, Seal};
+use crate::catalog::{At, Descriptor, LedgerRead, Seal};
 use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
-use crate::{CallOptions, Database, Error, Log, OpenOptions, RejectReason};
+use crate::write::Recorded;
+use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions, RejectReason};
 
 const USERS: &str = r"module app
 add module app
@@ -387,5 +388,76 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
             "the next block chains to the hash of the last archived"
         );
         db.close().expect("the database closes");
+    });
+}
+
+/// An entry the sealer cannot seal, here a descriptor naming a row `catalog::audit` lacks, stops
+/// sealing at it: no later block is sealed, `ledger digest` refuses naming the entry and the row
+/// before writing anything, and the close fails naming them.
+#[test]
+fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
+    let mut sim = Sim::new(72, Config::default());
+    finished(&mut sim, move |rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &open::options(2));
+        insert(&db, 1);
+        sleep(&rt, 1100);
+        let (_, sealed) = ledger(&db);
+        let last = sealed.last().expect("the first entries are sealed").last;
+        let forged = Descriptor {
+            position: At {
+                epoch: last.epoch,
+                lsn: last.lsn + 1,
+            },
+            seqs: vec![999_999],
+        };
+        let w = db.tested_db();
+        let tx = w.begin().expect("a transaction begins");
+        let read = LedgerRead {
+            descriptors: vec![forged],
+            seals: Vec::new(),
+        };
+        w.write_ledger(&tx, &read)
+            .expect("the descriptor is written");
+        w.commit(tx, Recorded::EngineOnly)
+            .expect("the descriptor commits");
+        insert(&db, 2);
+        sleep(&rt, 2200);
+        assert_eq!(
+            sealed,
+            ledger(&db).1,
+            "no block is sealed past the forged entry"
+        );
+        let at = format!("{}/{}", last.epoch, last.lsn + 1);
+        let why = format!(
+            "a row of the ledger describing the commit at {at} names row 999999 of \
+             catalog::audit, which is gone"
+        );
+        let exports = || api::query(&db, "count(a for a in catalog::audit.Export)");
+        let storage = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: why.clone(),
+            },
+        };
+        adtb_testkit::refused_as(
+            export(&db),
+            &storage,
+            &format!("fatal: storage failure: {why}"),
+        );
+        assert_eq!(
+            vec!["0".to_owned()],
+            exports(),
+            "the refused export wrote no row"
+        );
+        let closed = format!("the ledger's open block was not sealed: {why}");
+        let storage = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: closed.clone(),
+            },
+        };
+        adtb_testkit::refused_as(
+            db.close(),
+            &storage,
+            &format!("fatal: storage failure: {closed}"),
+        );
     });
 }

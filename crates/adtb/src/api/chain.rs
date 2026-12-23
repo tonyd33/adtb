@@ -70,7 +70,8 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the hash of an entry of `rows`, rows of `catalog::audit`, in order.
     pub(crate) fn ledger_entry_hash(&self, rows: &[&Val]) -> [u8; 32] {
-        rows_hash(self.tested().schema(), rows.iter().copied()).expect("the rows encode")
+        let rows = (0..).zip(rows.iter().copied());
+        rows_hash(self.tested().schema(), rows).expect("the rows encode")
     }
 }
 
@@ -333,7 +334,7 @@ fn entry(
     let mut rows = Vec::with_capacity(seqs.len());
     for seq in seqs {
         match j.rows.get(&seq) {
-            Some(row) => rows.push(*row),
+            Some(row) => rows.push((seq, *row)),
             None if through.is_some_and(|t| seq <= t) => return,
             None => {
                 out.push(format!(
@@ -346,16 +347,16 @@ fn entry(
     }
     let p = at(d.position);
     match rows_hash(schema, rows.iter().copied()) {
-        None => out.push(format!(
+        Err(_) => out.push(format!(
             "block {b}: a row the commit at {p} wrote has no wire encoding"
         )),
-        Some(hash) if hash != *stored => out.push(format!(
+        Ok(hash) if hash != *stored => out.push(format!(
             "block {b}: the entry of the commit at {p} differs from its hash in the seal"
         )),
-        Some(_) => {}
+        Ok(_) => {}
     }
     let (ctor, field) = Codec::<AuditRow>::new(schema).place(COMMIT_POSITION);
-    for row in rows {
+    for (_, row) in rows {
         let Val::Ctor(c, fields) = row else { continue };
         if *c != ctor {
             continue;

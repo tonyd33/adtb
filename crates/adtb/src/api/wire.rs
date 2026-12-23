@@ -293,13 +293,14 @@ fn entries<'v>(
 /// Returns the wire encoding of `v`, a row of relation `r` of `schema`, as a value of the
 /// relation's element type.
 ///
-/// Fail with an internal error naming the relation when the row has no wire encoding.
-pub(in crate::api) fn row_encoding(schema: &Schema, r: RelId, v: &Val) -> Result<Vec<u8>, Error> {
-    let rel = schema.relation(r);
-    let what = format!("a row of {} in an entry of the ledger", rel.name);
+/// Fail with why when the row has no wire encoding.
+pub(in crate::api) fn row_encoding(
+    schema: &Schema,
+    r: RelId,
+    v: &Val,
+) -> Result<Vec<u8>, Unencoded> {
     let mut out = Vec::new();
-    encode(schema, &rel.elem, v, &mut out)
-        .map_err(|why| Error::rejected(unwired(Unwired::Argument(what), why)))?;
+    encode(schema, &schema.relation(r).elem, v, &mut out)?;
     Ok(out)
 }
 

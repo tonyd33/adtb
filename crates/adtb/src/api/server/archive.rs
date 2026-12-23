@@ -13,7 +13,7 @@ use crate::write::{self, Bounds, Local, Recorded, either};
 
 use super::super::command::Running;
 use super::super::dump::{Rows, sections_text};
-use super::super::ledger::{Digest, by_seq, last_export, last_truncate, ledger_text};
+use super::super::ledger::{Digest, by_seq, last_export, last_truncate, ledger_text, unsealable};
 use super::super::statements::Refusal;
 use super::super::text::{DynRows, rows};
 use super::super::{Entered, Error, OWNER_ROLE, TxnId};
@@ -271,7 +271,8 @@ impl<R: Runtime> Entered<'_, R> {
     /// seal is left, and record the export as `by` in an `Export` row, in a transaction of its
     /// own. Returns the command's row.
     ///
-    /// Fail with `Invalid` when there is neither, before anything is written.
+    /// Fail, before anything is written, with `Storage` naming the entry and the row when an
+    /// entry past the head cannot be sealed, and with `Invalid` when there is no head.
     fn export_digest(&self, by: (&str, &Val)) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
@@ -282,21 +283,21 @@ impl<R: Runtime> Entered<'_, R> {
         let done = (|| {
             let t = Tables::new(self.schema(), id, None);
             let ledger = self.db.ledger_seen(&tx).map_err(failed)?;
+            let stored = (self.db)
+                .relation_rows(&tx, t.audit_relation(), None)
+                .map_err(failed)?;
             let head = match ledger.seals.iter().max_by_key(|s| s.number) {
-                Some(last) => Digest::of(last),
-                None => {
-                    let stored = (self.db)
-                        .relation_rows(&tx, t.audit_relation(), None)
-                        .map_err(failed)?;
-                    match last_truncate(self.schema(), &stored) {
-                        None | Some((_, [])) => {
-                            return Err(Error::invalid(
-                                "no block of the ledger is sealed, so it has no digest to export",
-                            ));
-                        }
-                        Some((_, bytes)) => head_digest(bytes, "Truncate")?,
-                    }
-                }
+                Some(last) => Some(Digest::of(last)),
+                None => match last_truncate(self.schema(), &stored) {
+                    None | Some((_, [])) => None,
+                    Some((_, bytes)) => Some(head_digest(bytes, "Truncate")?),
+                },
+            };
+            unsealable(self.schema(), &stored, &ledger, head.map(|h| h.last)).map_err(failed)?;
+            let Some(head) = head else {
+                return Err(Error::invalid(
+                    "no block of the ledger is sealed, so it has no digest to export",
+                ));
             };
             let digest = head.bytes();
             let mut changes = Changes::default();

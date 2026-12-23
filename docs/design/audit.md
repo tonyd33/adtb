@@ -221,7 +221,11 @@ none is open. A wake after which no descriptor was inserted since a
 pass found none open reads nothing. A clean close stops it and seals
 once more before the closed record; a seal that fails there fails the
 close, unless the database is quarantined, and leaves its descriptors
-open. A database opened to write nothing runs no sealer.
+open. A database opened to write nothing runs no sealer. An entry whose
+descriptor names a row that is gone or has no wire encoding is damage
+naming the entry's commit and the row: its block is never sealed, each
+wake fails at it again, the close fails, and `ledger digest` fails with
+it before writing anything.
 
 - A block holds at most 1024 entries. The limit bounds the rows and
   hashes a verify holds for one block.

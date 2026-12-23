@@ -21,7 +21,7 @@ use crate::write::{self, Recorded, Txn};
 use super::backup::CATALOG_VERSION;
 use super::cause::Failure;
 use super::verify::Verifier;
-use super::wire::row_encoding;
+use super::wire::{Unencoded, row_encoding};
 use super::{Entered, Error};
 
 /// The most entries a block holds. It bounds the memory a verify holds for one block.
@@ -122,43 +122,71 @@ enum Sealing {
     Sealed,
     /// No descriptor was open.
     Open,
-    /// A row a descriptor names has no wire encoding.
-    Unencoded,
 }
 
 /// Returns the hash of the entry of `d`: the BLAKE3-256 of the wire encoding of each row it
-/// names, in `seq` order, `rows` holding each row of `catalog::audit` of `schema` by `seq`;
-/// `None` when a row has no wire encoding.
+/// names, in `seq` order, `rows` holding each row of `catalog::audit` of `schema` by `seq`.
 ///
-/// Fail with `Corrupt` when a row it names is not in `rows`.
+/// Fail with `Corrupt` naming the entry's commit position and the row when a row it names is not
+/// in `rows` or has no wire encoding.
 fn entry_hash(
     schema: &CommittedSchema,
     rows: &BTreeMap<i64, &Val>,
     d: &Descriptor,
-) -> Result<Option<[u8; 32]>, write::Error> {
-    let named = (d.seqs.iter()).map(|seq| {
-        rows.get(seq).copied().ok_or_else(|| {
-            write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
-                row: "the ledger".to_owned(),
-                detail: format!("a descriptor names row {seq} of catalog::audit, which is gone"),
-            }))
-        })
+) -> Result<[u8; 32], write::Error> {
+    let at = format!("{}/{}", d.position.epoch, d.position.lsn);
+    let rot = |seq: i64, why: String| {
+        write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
+            row: "the ledger".to_owned(),
+            detail: format!(
+                "describing the commit at {at} names row {seq} of catalog::audit, {why}"
+            ),
+        }))
+    };
+    let named = (d.seqs.iter()).map(|&seq| {
+        let row = rows.get(&seq).copied();
+        row.map(|r| (seq, r))
+            .ok_or_else(|| rot(seq, "which is gone".to_owned()))
     });
-    Ok(rows_hash(schema, named.collect::<Result<Vec<_>, _>>()?))
+    let named = named.collect::<Result<Vec<_>, _>>()?;
+    rows_hash(schema, named)
+        .map_err(|(seq, why)| rot(seq, format!("which has no wire encoding: {why}")))
+}
+
+/// Fail with `Corrupt` as [`entry_hash`] does for the first descriptor of `ledger` past `after`,
+/// in position order, whose entry cannot be sealed, `stored` the rows of `catalog::audit` of
+/// `schema`.
+pub(super) fn unsealable(
+    schema: &CommittedSchema,
+    stored: &[Val],
+    ledger: &LedgerRead,
+    after: Option<At>,
+) -> Result<(), write::Error> {
+    let rows = by_seq(schema, stored);
+    let mut open: Vec<&Descriptor> = (ledger.descriptors.iter())
+        .filter(|d| after.is_none_or(|a| d.position > a))
+        .collect();
+    open.sort_by_key(|d| d.position);
+    for d in open {
+        entry_hash(schema, &rows, d)?;
+    }
+    Ok(())
 }
 
 /// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` of
-/// `schema`, one after another; `None` when one has no wire encoding.
+/// `schema` by `seq`, one after another.
+///
+/// Fail with the `seq` of the first that has no wire encoding, and why.
 pub(super) fn rows_hash<'v>(
     schema: &CommittedSchema,
-    rows: impl IntoIterator<Item = &'v Val>,
-) -> Option<[u8; 32]> {
+    rows: impl IntoIterator<Item = (i64, &'v Val)>,
+) -> Result<[u8; 32], (i64, Unencoded)> {
     let audit = engine_relation(schema, engine_rel::AUDIT);
     let mut h = blake3::Hasher::new();
-    for row in rows {
-        h.update(&row_encoding(schema, audit, row).ok()?);
+    for (seq, row) in rows {
+        h.update(&row_encoding(schema, audit, row).map_err(|why| (seq, why))?);
     }
-    Some(*h.finalize().as_bytes())
+    Ok(*h.finalize().as_bytes())
 }
 
 /// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.
@@ -533,7 +561,7 @@ impl<R: Runtime> Sealer<R> {
         let tx = self.db.begin()?;
         match self.seal_in(&tx) {
             Ok(Sealing::Sealed) => self.db.commit(tx, Recorded::EngineOnly).map(|_| true),
-            Ok(Sealing::Open | Sealing::Unencoded) => self.db.abort_returning(tx, Ok(false)),
+            Ok(Sealing::Open) => self.db.abort_returning(tx, Ok(false)),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }
@@ -570,10 +598,7 @@ impl<R: Runtime> Sealer<R> {
         let rows = by_seq(&self.schema, &stored);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {
-            match entry_hash(&self.schema, &rows, d)? {
-                Some(hash) => entries.push(hash),
-                None => return Ok(Sealing::Unencoded),
-            }
+            entries.push(entry_hash(&self.schema, &rows, d)?);
         }
         let root = merkle_root(&entries);
         let number = anchor.map_or(0, |a| a.number + 1);
@@ -599,7 +624,39 @@ impl<R: Runtime> Sealer<R> {
 
 #[cfg(test)]
 mod tests {
-    use super::merkle_root;
+    use std::collections::BTreeMap;
+
+    use crate::catalog::{At, Descriptor, Rot, engine_schema};
+    use crate::exec::Val;
+    use crate::write;
+
+    use super::{entry_hash, merkle_root};
+
+    /// An entry naming a row with no wire encoding cannot be sealed: the failure is damage naming
+    /// the entry's commit and the row.
+    #[test]
+    fn an_entry_whose_row_has_no_wire_encoding_is_damage_naming_it() {
+        let schema = engine_schema();
+        let row = Val::Int(1);
+        let rows = BTreeMap::from([(5, &row)]);
+        let d = Descriptor {
+            position: At { epoch: 1, lsn: 7 },
+            seqs: vec![5],
+        };
+        let Err(write::Error::Corrupt(write::Rot::Catalog(Rot::CatalogRow { row, detail }))) =
+            entry_hash(&schema, &rows, &d)
+        else {
+            panic!("an entry with a row of no wire encoding is damage");
+        };
+        assert_eq!(
+            ("the ledger", detail.as_str()),
+            (
+                row.as_str(),
+                "describing the commit at 1/7 names row 5 of catalog::audit, which has no wire \
+                 encoding: a value is not of the type"
+            )
+        );
+    }
 
     #[test]
     fn the_merkle_root_is_rfc_6962s_tree_hash() {
