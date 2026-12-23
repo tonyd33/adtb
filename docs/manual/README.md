@@ -84,9 +84,6 @@ specification describes:
   sources, log shipping and embedded replicas.
 - Key rotation: the engine refuses `rotate key` and `destroy key` with
   "does not run in this engine yet".
-- Audit archives: `archive audit` treats a sealed ledger block as one
-  whose digest was exported, and the command line has no
-  `adtb audit archive`.
 - The collation list and request marks: a read of `sys::collations` or
   `sys::request_marks` is refused with "a read of `sys::collations` does
   not run in this engine yet", naming the relation.
@@ -100,8 +97,6 @@ specification describes:
   engine yet".
 - Compacting through a server: `compact into` sent through a session
   is refused as `Invalid` with "`compact into` runs only in process".
-- The audit's `Commit` rows: the engine writes none for a committed
-  change set, so `catalog::audit.Commit` holds no rows.
 - Migration scripts: the engine refuses `script` with "the engine does
   not run a `script` yet".
 - Physical storage and incremental maintenance of stored views: `store`

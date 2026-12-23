@@ -447,6 +447,38 @@ $ adtb serve shelter.db --unix /run/shelter/second.sock
 shelter.db: the file is locked by another process
 ```
 
+## The audit ledger
+
+The engine records logins, grants, registrations, calls and commits as rows
+of `catalog::audit`, and hashes them into a chain of ledger blocks
+([the specification](../../spec/security.md#83-ledger)). A block is sealed
+within a second of its first entry and when the database closes.
+
+`adtb ledger digest FILE` runs the command `ledger digest`: it exports the
+head digest of the last sealed block and records the export as an `Export`
+row of `catalog::audit`. It prints one line, the block number, the block's
+last commit position as `EPOCH/LSN` and the block hash in hex. Keep the line
+outside the database.
+
+```sh
+$ adtb ledger digest app.adt
+block 12  position 1/280415  4f0c9e...
+```
+
+`adtb audit archive FILE --through N --to PATH` runs the command `archive
+audit through N to "PATH"`: it writes the rows of `catalog::audit` numbered
+up to `N`, with the ledger blocks they empty, to the new file `PATH`, removes
+them, and prints the command's row, `through` and the head digest of the last
+block that left. It is refused unless each of those rows lies in a sealed
+block at or before the block of the last exported digest, and when `N` splits
+the rows one commit wrote, naming the greatest number below `N` that splits
+none.
+
+```sh
+$ adtb audit archive app.adt --through 4000 --to audit-2026-10.txt
+{ digest: 0x0b00..., through: 4000 }
+```
+
 ## Other tools
 
 `adtb explain FILE TEXT` prints the plan of a query, a write or a
@@ -480,6 +512,8 @@ number, such as `0003-age.adt`, and prints a row of
 | 2 | `adtb verify FILE` could not run: the file refuses to open, or another process holds it. |
 | 1 | `adtb explain`, `adtb upgrade` or `adtb migrate` ran a text that failed. |
 | 2 | `adtb compact`, `adtb register` or `adtb serve` was refused or could not run. |
+| 1 | `adtb ledger digest` or `adtb audit archive` was refused. |
+| 2 | `adtb ledger digest` or `adtb audit archive` could not open the file. |
 | 0 | `adtb serve` stopped on SIGTERM or SIGINT. |
 | 1 | The shell could not connect to a server, or the server refused the connection. |
 | 2 | The arguments were wrong. |

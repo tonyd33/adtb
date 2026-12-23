@@ -1139,3 +1139,94 @@ fn migrate_runs_the_command_and_prints_a_row_per_version_produced() {
     assert_eq!(vec!["2"], stdout(&versions));
     run(&file, r#"insert notes { body: "kept" }"#);
 }
+
+/// Returns the `seq` and the digest, in lowercase hex, of each `Export` row of `db`.
+fn exports(db: &Path) -> Vec<(i64, String)> {
+    let out = run(
+        db,
+        "from a in catalog::audit.Export select { digest: a.digest, seq: a.seq }",
+    );
+    (stdout(&out).iter())
+        .map(|row| {
+            let (digest, seq) = (row.strip_prefix("{ digest: 0x"))
+                .and_then(|r| r.strip_suffix(") }"))
+                .and_then(|r| r.split_once(", seq: audit.key("))
+                .unwrap_or_else(|| panic!("an `Export` row prints as written: {row}"));
+            (seq.parse().unwrap(), digest.to_owned())
+        })
+        .collect()
+}
+
+/// Returns the head digest a line of `adtb ledger digest` states, as security.md lays out a
+/// `digest`: the block number, the epoch and the LSN as eight little-endian bytes each, then the
+/// hash, in lowercase hex.
+fn stated_digest(line: &str) -> String {
+    let words: Vec<&str> = line.split(' ').collect();
+    let ["block", n, "", "position", at, "", hash] = words.as_slice() else {
+        panic!("`block N  position E/L  HASH`: {line}");
+    };
+    let (epoch, lsn) = at.split_once('/').unwrap();
+    let le = |n: &str| -> String {
+        let n: u64 = n.parse().unwrap();
+        n.to_le_bytes().iter().map(|b| format!("{b:02x}")).collect()
+    };
+    assert_eq!(64, hash.len(), "a hash is 32 bytes: {line}");
+    format!("{}{}{}{hash}", le(n), le(epoch), le(lsn))
+}
+
+/// Contract: `adtb ledger digest` prints the head digest it exports and records in an `Export`
+/// row, and `adtb audit archive` archives through a row of an exported block and refuses one
+/// past it, naming the export, with exit status 1.
+#[test]
+fn ledger_digest_records_what_it_prints_and_audit_archive_reaches_only_that_far() {
+    let (dir, schema, db) = scratch("ledger-digest");
+    create(&schema, &db);
+    let digest = || {
+        let out = adtb(&["ledger", "digest", db.to_str().unwrap()], "");
+        assert!(out.status.success(), "{out:?}");
+        let lines = stdout(&out);
+        let [line] = lines.as_slice() else {
+            panic!("one line: {out:?}")
+        };
+        stated_digest(line)
+    };
+    let first = digest();
+    let [(seq, recorded)] = exports(&db).try_into().unwrap();
+    assert_eq!(first, recorded, "the export records the digest it printed");
+    let path = dir.join("a.txt");
+    let archive = |n: i64| {
+        let through = n.to_string();
+        let args = [
+            "audit",
+            "archive",
+            db.to_str().unwrap(),
+            "--through",
+            &through,
+            "--to",
+        ];
+        adtb(&[&args[..], &[path.to_str().unwrap()]].concat(), "")
+    };
+    let out = archive(seq);
+    assert_eq!(Some(1), out.status.code(), "{out:?}");
+    let block = u64::from_le_bytes(hex_bytes(&first[..16]).try_into().unwrap());
+    assert_eq!(
+        format!(
+            "row {seq} of catalog::audit lies in block {}, past block {block}, whose digest the \
+             last export, row {seq} of catalog::audit, holds\n",
+            block + 1
+        ),
+        stderr(&out)
+    );
+    let second = digest();
+    let out = archive(seq);
+    assert!(out.status.success(), "{out:?}");
+    let exported = exports(&db);
+    assert_eq!(second, exported[exported.len() - 1].1);
+    assert!(path.exists(), "the archive is written");
+}
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}

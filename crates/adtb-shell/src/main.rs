@@ -1,5 +1,6 @@
 //! Run the `adtb` shell: parse its flags, open or create the file and read texts.
 
+mod ledger;
 mod printed;
 mod remote;
 mod schema;
@@ -262,6 +263,31 @@ enum Tool {
         #[arg(value_name = "MIGRATION", required = true, help = "a migration file")]
         migrations: Vec<PathBuf>,
     },
+    /// Export or verify the head digest of the ledger of `catalog::audit`.
+    #[command(subcommand)]
+    Ledger(ledger::Tool),
+    /// Archive a prefix of `catalog::audit`.
+    #[command(subcommand)]
+    Audit(AuditTool),
+}
+
+#[derive(Debug, Subcommand)]
+enum AuditTool {
+    /// Archive the rows of `catalog::audit` of the database FILE through N to the new file PATH,
+    /// with the ledger blocks they empty, then remove them.
+    Archive {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(
+            long,
+            value_name = "N",
+            allow_hyphen_values = true,
+            help = "the last sequence number archived"
+        )]
+        through: i64,
+        #[arg(long = "to", value_name = "PATH", help = "the new archive file")]
+        to: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -326,6 +352,12 @@ fn main() -> ExitCode {
                 .and_then(|path| ran(file, &format!("register bundle {path}"))),
             Tool::Migrate { file, migrations } => {
                 quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}")))
+            }
+            Tool::Ledger(tool) => ledger::run(tool),
+            Tool::Audit(AuditTool::Archive { file, through, to }) => {
+                quoted(std::slice::from_ref(to)).and_then(|path| {
+                    ran(file, &format!("archive audit through {through} to {path}"))
+                })
             }
         };
         return match done {
