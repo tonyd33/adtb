@@ -1,0 +1,34 @@
+# A request number on ad hoc text holding a command or a statement of roles or peer mappings is
+# refused `Invalid` naming the statement, whether the text writes or only reads. The statement
+# does not run, the number records nothing and the connection stays open: a write then sent with
+# the number runs as its first attempt.
+seed 3
+use binding
+
+as owner request 1 error Invalid { detail: "a request number on `create role`" }
+  create role clerk
+
+as owner request 1 error Invalid { detail: "a request number on `map peer`" }
+  map peer "web" on local to owner
+
+as owner request 1 error Invalid { detail: "a request number on `vacuum`" }
+  vacuum customers
+
+as owner request 1 error Invalid { detail: "a request number on `explain`" }
+  explain analyze insert customers { name: "explained" }
+
+query
+  count(r for r in catalog::roles where r.name == "clerk")
+----
+0
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+query
+  from c in customers select c.name
+----
+"one"

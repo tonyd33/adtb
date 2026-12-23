@@ -860,8 +860,11 @@ survive restart and failover
 
 A `request` on a Call of a query that only reads, on a request with
 `txn` other than Commit, or with an all-zero `client_id`, is answered
-with Error `Malformed`. A `request` on a CallText that only reads is
-ignored.
+with Error `Malformed`. A `request` on a CallText that holds a command or
+a statement of roles or peer mappings, whether it writes or only reads,
+is answered with Error `Rejected { Invalid }` naming the statement; the
+statement does not run, the number records nothing and the connection
+stays open. A `request` on any other CallText that only reads is ignored.
 
 ### 6.6 Replicas
 

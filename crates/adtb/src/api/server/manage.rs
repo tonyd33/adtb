@@ -103,6 +103,17 @@ impl Manage {
         }))
     }
 
+    /// Returns the words the statement starts with.
+    pub(super) fn word(&self) -> &'static str {
+        match self {
+            Manage::CreateRole(_) => "create role",
+            Manage::DropRole(_) => "drop role",
+            Manage::Password { .. } => "alter role",
+            Manage::MapPeer { .. } => "map peer",
+            Manage::UnmapPeer { .. } => "unmap peer",
+        }
+    }
+
     /// Returns whether the statement, issued by `by`, runs only while no registration does: a
     /// drop, or any statement of a role but the schema owner.
     pub(super) fn excludes_registrations(&self, by: &str) -> bool {

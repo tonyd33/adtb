@@ -462,7 +462,10 @@ A call that can commit a write may carry a request id: a call of a
 registered transaction, ad hoc text that writes and an append of rows
 ([interop.md](interop.md#4-loading)), each outside an interactive
 transaction, and the commit of an interactive transaction. A request
-id on ad hoc text that only reads is ignored. A request id is needed
+id on ad hoc text that holds a command or a statement of roles or peer
+mappings is refused with `Rejected { reason: Invalid }` naming the
+statement, which does not run; one on any other ad hoc text that only
+reads is ignored. A request id is needed
 only for idempotent retry. It is a client id together with a request
 number; the numbers a client sends with one client id must increase.
 So a request whose number equals a recorded one is a resend and gets

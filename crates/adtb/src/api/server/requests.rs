@@ -18,6 +18,7 @@ use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 
+use super::super::command::word;
 use super::super::error_value::unwired;
 use super::super::text::{DynRows, Prepared, rows};
 use super::super::wire::{Unencoded, Unwired, from_wire, result_type};
@@ -521,9 +522,11 @@ impl<R: Runtime> Entered<'_, R> {
     /// one gate every call carrying one passes. Returns `None` for a call carrying none, and for
     /// ad hoc text that only reads, which ignores it.
     ///
-    /// Fail with `Malformed` for a request id on a call of an interactive transaction `txn`
-    /// claims, on a registered call that only reads, on text that runs a command and on a call
-    /// of no role; otherwise as [`Entered::admit_request`] does.
+    /// Refuse a request id on text holding a command or a statement of roles or peer mappings
+    /// with `Invalid` naming the first such statement, whether the text writes or only reads.
+    /// Fail with `Malformed` for one on a call of an interactive transaction `txn` claims, on a
+    /// registered call that only reads and on a call of no role; otherwise as
+    /// [`Entered::admit_request`] does.
     pub(super) fn admit_call<T>(
         &self,
         p: &Prepared,
@@ -539,14 +542,18 @@ impl<R: Runtime> Entered<'_, R> {
         if txn.is_some() {
             return malformed("a call of an interactive transaction, whose Commit carries it");
         }
+        let statement = match work {
+            Work::Manage(issued) => Some(issued.statement.word()),
+            Work::Text | Work::Registered(_) => p.commands().first().map(|c| word(&c.command)),
+        };
+        if let Some(statement) = statement {
+            return Err(Error::invalid(format!("a request number on `{statement}`")));
+        }
         if !p.writes {
             return match work {
                 Work::Text => Ok(None),
                 Work::Registered(_) | Work::Manage(_) => malformed("a call that only reads"),
             };
-        }
-        if !p.commands().is_empty() || matches!(work, Work::Manage(_)) {
-            return malformed("text that runs a command");
         }
         let Some(call) = call else {
             return malformed("a call of no role");
