@@ -49,6 +49,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2.9.3
 
+      # The cache keeps the directories of target/deny and deletes their files, and git, run in the
+      # emptied advisory database, fetches into this checkout.
+      - name: Remove the emptied advisory database
+        run: rm -rf target/deny
+
       # An action before this step may export CARGO_INCREMENTAL, which `cargo xtask` refuses.
       - name: Check
         run: env -u CARGO_INCREMENTAL cargo xtask check
