@@ -95,14 +95,15 @@ impl Results {
     }
 
     /// Returns each element of its Rows messages, read as values of `ty`.
+    ///
+    /// Errors: those of decoding a value, `TrailingBytes`, and `Limit` for a count more than one
+    /// past the bytes of its message, which a set, holding at most one element of no bytes, never
+    /// states.
     pub fn elements(&self, ty: &Type) -> Result<Vec<Value>, wire::Error> {
         let mut out = Vec::new();
         for body in &self.rows {
             let mut r = wire::Reader::new(body, limits(body));
-            let n = r.uvarint()?;
-            for _ in 0..n {
-                out.push(wire::decode(ty, &mut r)?);
-            }
+            out.extend(r.list(|r| wire::decode(ty, r))?);
             r.finish()?;
         }
         Ok(out)
@@ -208,6 +209,7 @@ impl<R: Runtime> Client<R> {
             edition: None,
         };
         let mut exchange = scram.map(|((c, _), p)| (c, p));
+        let mut challenged = false;
         let mut handshake = || -> Result<Ready, Error> {
             let mut bytes = PREFACE.to_vec();
             bytes.extend(socket.framed(0, Kind::Hello, &hello.write()?));
@@ -215,7 +217,8 @@ impl<R: Runtime> Client<R> {
             loop {
                 let m = socket.next(0)?;
                 match (m.kind, &mut exchange) {
-                    (Kind::AuthChallenge, Some((c, password))) => {
+                    (Kind::AuthChallenge, Some((c, password))) if !challenged => {
+                        challenged = true;
                         let challenge = wire::read_auth(&m.body)?;
                         let last = c.last(password, &challenge, &channel);
                         let body = wire::auth_body(&last.map_err(Error::Scram)?);
