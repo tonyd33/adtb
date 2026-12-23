@@ -59,6 +59,7 @@
   - [Schema changes](design/schema-change.md)
   - [Replication](design/replication.md)
   - [Server](design/server.md)
+  - [Client SDKs](design/sdk.md)
   - [Oracle](design/oracle.md)
   - [Structural verification](design/verify.md)
   - [Audit and ledger](design/audit.md)

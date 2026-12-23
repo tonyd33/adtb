@@ -97,6 +97,7 @@ draws it.
 | Commit positions of audit rows, the ledger | store, `adtb` | `adtb` | [audit.md](audit.md) | proposed: `adtb_store::mvcc`: `Transactions::commit_stamped` |
 | Calls as tasks | `adtb` | `adtb-server`, planned for milestone 10 | [server.md](server.md) | `adtb`: `RoleAuthority`, `RoleSession`, `RoleBinding`, `Task` |
 | Typed bundles | `adtb` | generated code | [server.md §4.5](server.md#45-typed-bundles) | `adtb::typed`: `BundleDef`, `Callable` |
+| Descriptors and corpus traces | `adtb describe`, `adtb-conformance` | the TypeScript and Python SDKs | [sdk.md](sdk.md) | planned: `adtb describe`, `cargo conformance --parity --export`, `--compare` |
 | Histories and anomalies | test harnesses | `adtb-testkit` | [runtime.md §6](runtime.md#6-isolation-histories) | `adtb_testkit::isolation`: `check`, `run`, `Scenario` |
 | The test oracle | `adtb-reference` | test harness, `adtb-conformance` | [oracle.md](oracle.md) | `adtb_reference`: `Interpreter`, `Value` |
 | Engine observations for tests | `adtb` under the `testing` feature | the tests of `adtb-sim`, `adtb-testkit` and `adtb-shell` | [testing.md](testing.md) | `adtb::testing`: `Testing`, `Probe` |
@@ -210,6 +211,7 @@ relation identities : Identity
 - [schema-change.md](schema-change.md): staged schema jobs, constructor and index states, rechecks and host function binding.
 - [replication.md](replication.md): the log stream, safe snapshot markers, vacuum feedback, epochs, logical records and backups.
 - [server.md](server.md): how `adtb-server` drives the engine.
+- [sdk.md](sdk.md): the descriptor `adtb describe` writes for generators, the corpus traces the SDKs replay and how they are compared, and the SDKs' toolchains, layout and checks.
 - [oracle.md](oracle.md): the reference interpreter's contract with the test harness and the conformance runner.
 - [audit.md](audit.md): the commit position a `Commit` audit row holds, the ledger's blocks and the `Truncate` row; proposed.
 - [verify.md](verify.md): the structural `verify` of a whole file, the inventory its caller supplies, the mend pass after an unclean shutdown, the `verify` command under writers, and the rows of volatile relations kept in the file.

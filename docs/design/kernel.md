@@ -837,8 +837,11 @@ in a condition, a comparison or an aggregate key does not count.
 
 ## 8. Code generators
 
-Code generation tools for host languages depend on `adtb-lang` alone.
-They compute type, constructor and relation variable ids and call
+The Rust generator, `adtb-codegen`, depends on `adtb-lang` alone. A
+generator in another language depends only on the descriptor `adtb
+describe` writes ([sdk.md §1](sdk.md#1-the-descriptor)), which holds
+these ids and ordinals and each type's wire form. Generators compute
+type, constructor and relation variable ids and call
 ordinals as [../spec/wire.md §4.3](../spec/wire.md#43-records-and-sums)
 and [§5.1](../spec/wire.md#51-call) assign them, so generated code
 agrees with every database built from the same log.

@@ -1,0 +1,500 @@
+# Client SDKs
+
+The TypeScript and Python SDKs are clients of
+[../spec/wire.md](../spec/wire.md) written in their own languages. This
+file states what the engine side gives them and what each SDK must
+provide: the descriptor a generator reads in place of `adtb-lang`
+(§1), the client and generator each SDK holds (§2), the conformance
+corpus run through each SDK (§3), their toolchains (§4), where they live
+and how the checks treat them (§5), and how their tests own the servers
+they start (§6). Feeds, pushes, Append, Arrow results and compression
+are outside milestone 10 and outside this file; an SDK neither offers
+nor accepts them.
+
+The descriptor format is a contract between `adtb` and the SDKs of this
+repository. It is no promise to generators written elsewhere.
+
+## 1. The descriptor
+
+### 1.1 The tool
+
+```text
+adtb describe --log DIR BUNDLE_FILE [--out FILE]
+adtb describe --edition EDITION [--out FILE]
+```
+
+The first form replays the migration log `DIR` holds (each `.adt` file
+in file name order, as `adtb-codegen --log` reads it), checks the bundle
+file at the version it pins, and writes the bundle's descriptor. The
+second writes the descriptor of an edition alone, which a client of an
+ad hoc session reads.
+
+Postconditions:
+
+- Each ordinal, constructor id, relation name and type in the
+  descriptor is the one a server holding a database built from the same
+  log sends and expects for that bundle: the tool takes the callables
+  from `adtb_lang::signature::bundle`
+  ([kernel.md §8](kernel.md#8-code-generators)) and each type's wire
+  form from the function the server encodes results with, which `adtb`
+  exports, never from a second mapping. The tool is a subcommand of the
+  `adtb` binary. It writes the JSON by hand, with no new dependency.
+- The pinned version's hash is `adtb::version_hash` of the replayed
+  log at the pinned position.
+- The tool refuses, exiting with 2 and naming the cause, where
+  `signature::bundle` refuses, where a parameter or result has no wire
+  type, where the bundle file states a hash other than the one the log
+  gives, where the bundle pins a catalog version without a hash, and
+  where the bundle names an edition the tool does not implement. It
+  writes nothing on a refusal.
+- Its output is a function of its inputs: the same log and bundle give
+  the same bytes.
+
+### 1.2 Format
+
+A descriptor is one JSON object (RFC 8259) in UTF-8:
+
+| Key | Value |
+| --- | --- |
+| `format` | The string `adtb-descriptor` |
+| `version` | The descriptor format version, an integer (§1.4) |
+| `edition` | The edition whose prelude sums the bundle's connections receive |
+| `prelude` | An object: `error`, the type of the prelude sum `Error` at the edition; `principal`, the type of the schema's `Principal` (the prelude's default for an edition descriptor); `bool` and `option`, each an object from constructor name to constructor id |
+| `bundle` | `null` for an edition descriptor; otherwise an object: `name` (`FAMILY-VERSION`), `pins` (a version), `catalog` (a version or `null`), `calls` (an array) |
+
+A version is an object of `position`, the log position as a decimal
+string, and `hash`, 64 lowercase hexadecimal digits. Every integer that
+can exceed 2^53 is a decimal string. A call is an object of `ordinal`
+(an integer), `name`, `kind` (`query`, `txn` or `fn`), `params` (an
+array of objects of `name` and `type`, in declared order) and `result`
+(a type). Calls appear in ordinal order.
+
+### 1.3 Types
+
+A type in a descriptor is the JSON form of the type descriptor of
+[../spec/wire.md §7.2](../spec/wire.md#72-resulttype), one object per
+descriptor, with a key `kind`:
+
+| `kind` | Other keys | §7.2 first byte |
+| --- | --- | --- |
+| `I8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Text`, `Bytes`, `Instant`, `Date`, `Time`, `DateTime`, `ZonedDateTime`, `Duration`, `Period`, `SortKey` | none | 0x01 to 0x11 |
+| `Decimal` | `scale` | 0x07 |
+| `Uuid` | none | 0x12 |
+| `record` | `name` (empty when anonymous), `fields`: array of `name` and `type` | 0x20 |
+| `sum` | `name`, `ctors`: array of `tag` (a decimal string), `name` and `fields` | 0x21 |
+| `set` | `element` | 0x22 |
+| `key` | `relation`, `ctors` (array of decimal strings), `value` | 0x23 |
+| `newtype` | `name`, `inner` | 0x24 |
+
+Invariant: for every type the tool writes, its JSON form and its §7.2
+bytes describe one tree, field for field and tag for tag. An SDK
+therefore decodes a ResultType and reads a descriptor into one
+representation, and its generated codecs and its ad hoc decoder agree.
+
+### 1.4 Versions
+
+The format version is one integer. Any change to the format, a key
+added included, takes the next integer. The tool writes the newest
+version it implements unless `--format N` asks for another it
+implements.
+
+A generator and a client accept exactly the format versions they list.
+On a descriptor whose `format` is not `adtb-descriptor`, whose
+`version` is not listed, that lacks a key its version requires, or that
+holds a key or a `kind` its version does not define, they refuse,
+naming the version found and the versions they accept, and write
+nothing. No reader maps an unknown version, key or kind to a known one.
+
+### 1.5 Editions in an SDK
+
+Each SDK holds the edition descriptor of each edition it implements,
+as written by `adtb describe --edition`, checked in under its tree
+(§5). The client asks for one of them in an ad hoc Hello's `edition`
+option and decodes every Error by the edition Ready names. A Ready
+naming an edition the SDK holds no descriptor for ends the connection
+with an error naming the edition. No SDK names a constructor id of a
+prelude sum in its source; each comes from a descriptor.
+
+## 2. What each SDK provides
+
+### 2.1 Client
+
+Each SDK's client implements, for protocol 1.0:
+
+- Unix socket and TCP with TLS 1.3 and ALPN `adt`, the preface, Hello,
+  the AuthChallenge rounds and Ready, refusing a Ready whose version is
+  outside its offered range.
+- Mechanisms `peer`, `certificate`, `SCRAM-SHA-256` and
+  `SCRAM-SHA-256-PLUS` with `tls-server-end-point` channel binding,
+  computed from the server certificate's DER by the table of
+  `adtb_wire::cert::end_point`. Under `SCRAM-SHA-256-PLUS`, a server
+  certificate whose signature algorithm that table lacks refuses
+  before Hello. SCRAM over TCP
+  without TLS refuses before connecting. A server-final message that
+  does not verify ends the connection.
+- Call, CallText with typed parameters, Begin, Call and CallText with
+  `txn`, Commit, Rollback, Cancel sent in the same write as its request
+  or later, Credit granting back each data frame's bytes, Ping and
+  Goodbye.
+- The retry contract of [../spec/wire.md §6](../spec/wire.md#6-transactions)
+  as `adtb-client` states it: a `transact` that reruns its function in
+  a fresh transaction on `Retry { Serialization }` up to a stated
+  number of attempts, rolls back on any other refusal and never wraps
+  a single call in a retry loop, which the server owns
+  ([server.md §2](server.md#2-retry)).
+- Request numbers under a nonzero client id: numbers drawn above a
+  stated last one, and a write or Commit carrying one held as a request
+  the caller sends again unchanged while its failure leaves its outcome
+  unknown, as `adtb_client::Request` and `Error::is_unsettled` are.
+- Errors as typed values: the class (`Retry`, `Rejected`, `Fatal`),
+  the reason's constructor name and its fields read by the edition
+  descriptor, and the value's bytes. A refusal before Ready maps its
+  code by the table of
+  [../spec/wire.md §3.1](../spec/wire.md#31-sequence), which the
+  protocol fixes; an unknown code is an error naming the code.
+- Ad hoc results as dynamic values: each item's ResultType decoded by
+  §1.3 and its rows by that type.
+
+The client fails closed: an unknown message kind, a message on the
+wrong stream, a tag outside a value's static type
+([../spec/wire.md §4.3](../spec/wire.md#43-records-and-sums)), an
+Error whose class or reason tag the edition lacks and a non-canonical
+encoding each close the connection as malformed.
+
+### 2.2 Generator
+
+Each SDK's generator reads one descriptor (§1) and writes one source
+file in its language holding the bundle's binding (name, pinned
+version, catalog pin and edition, for Hello), a host type per declared
+and anonymous type the calls reach, an encoder and a decoder for each,
+and one typed function per call taking the host values of its
+parameters and returning the host value of its result. It never reads
+a bundle or log file.
+
+Host types:
+
+| Wire type | TypeScript | Python |
+| --- | --- | --- |
+| `I8`, `I16`, `I32` | `number` | `int` |
+| `I64` | `bigint` | `int` |
+| `F32`, `F64` | `number` | `float` |
+| `Decimal s` | the SDK's `Decimal`, a `bigint` unscaled value and its scale | `decimal.Decimal` |
+| `Text` | `string` | `str` |
+| `Bytes`, `SortKey`, `Uuid` | `Uint8Array` | `bytes` |
+| `Instant`, `Date`, `Time`, `DateTime`, `Duration`, `Period`, `ZonedDateTime` | an SDK class holding the wire fields | an SDK class holding the wire fields, with conversions to `datetime` types that fail on a value outside their range |
+| `Bool` | `boolean` | `bool` |
+| `Option T`, `T` no `Option` | `T` or `null` | `T` or `None` |
+| `Option T`, `T` an `Option` | the SDK's `Some<T>` or `null` | the SDK's `Some[T]` or `None` |
+| `Set T` | `readonly T[]` | `list[T]` |
+| `()` | `null` | `None` |
+| A record | a readonly interface | a frozen dataclass |
+| A sum of nullary constructors only | a union of string literals | an `enum.Enum` |
+| Any other sum | a union of readonly interfaces, each with `$ctor` naming its constructor | a union of frozen dataclasses, one per constructor |
+| `Key r.S` | a branded type over the key value's host type | a generated class per relation holding the key value |
+| A newtype | a branded type over the wrapped type's host type | `typing.NewType` of the wrapped type's host type |
+
+`Bool` and `Option` are the sums whose constructor ids are the
+descriptor's `prelude.bool` and `prelude.option`. A set's encoder
+writes its elements in ascending order of their encodings, each once.
+
+The generator refuses, writing nothing, a descriptor it does not
+accept (§1.4), two items that take one name in the target language,
+and a type outside §1.3.
+
+## 3. The corpus through the SDKs
+
+The SDKs run the cases `cargo conformance --parity` runs
+([../spec/wire.md §14](../spec/wire.md#14-parity-with-the-in-process-api)),
+against `adtb serve`, without interpreting the script language. Rust
+exports each case as a trace, each SDK replays the trace and writes
+what it observed, and Rust compares.
+
+### 3.1 Export
+
+```text
+cargo conformance --parity --export DIR [selection]
+```
+
+For each selected case the parity runs as it does without `--export`.
+Each case that has an operation with a wire form gets a directory under
+`DIR` named by its path, holding:
+
+- `trace.json`: the operations of the wire run, each as the Rust
+  client made it, paired with the outcome the run in process observed;
+- `setup.adtb`: the database file the operations start from (§3.2);
+- `bundles/NAME.json`: the descriptor of each bundle an operation binds
+  to, written by the function of §1.1.
+
+`DIR/tls/` holds a certificate authority, a server certificate and key
+for `127.0.0.1`, and a client certificate and key, as PEM files, for
+the end-to-end tests (§3.6). The export prints, for the selection, the
+cases exported, the operations exported, and the cases not exported
+and the cases cut short, each by the kind of step that stopped them.
+
+### 3.2 Setup and cut
+
+A case's steps up to its first operation with a wire form are its
+setup. The export runs the setup in process on a simulator whose wall
+clock starts at the time of the export, closes the database and writes
+its file as `setup.adtb`. A setup step of a kind outside a listed set
+(schema, roles, grants, registrations, reopens and seeds) leaves the
+case unexported, counted by that kind: a knob, a host function, a
+planted fault or a clock step changes what the server does in ways
+`adtb serve` cannot reproduce.
+
+After the setup, a step with no wire form ends the trace, as a step
+acting on the database's pages, I/O or processes ends the parity's
+comparison: the trace holds the operations before it and names the
+step's line and kind. Steps the export lists as changing nothing a
+later operation observes are left out and counted by kind instead.
+An unlisted kind cuts.
+
+A case with no operation with a wire form is not exported; the parity
+already counts it by kind as in process only, and no SDK runs it.
+The first round verifies, before building the export, that the
+simulator's wall origin can be set and that the file it writes opens as
+a real OS file `adtb serve` serves. If either fails, the setup is
+instead a dump of the setup's state, which each runner restores into
+its own directory (§6) and serves.
+
+A case `crates/adtb-conformance/parity-differs.txt` lists is exported
+and carries its listed differences, which the comparison (§3.4)
+expects of each SDK as it does of the Rust client.
+
+### 3.3 Trace and replay
+
+A trace is one JSON object: `format` `adtb-trace`, a `version` integer
+read as §1.4 reads a descriptor's, the case's path, the client id its
+Hello states, the role passwords (below), the cut line and kind or
+`null`, the steps left out by kind, and `ops`. An operation names its
+line, its connection (role, and bundle or `null` for an ad hoc
+session), and one of:
+
+| Operation | Fields | SDK call |
+| --- | --- | --- |
+| `connect` | none | the client's connect, with the generated binding when bound |
+| `call` | call name, ordinal, `args` as wire bytes and as value JSON, `txn` name or `null`, `request` or `null`, `cancel` | the generated function of the call |
+| `text` | text, params (name, type, value JSON), `txn`, `request`, `cancel` | the client's ad hoc call |
+| `begin` | its options, `txn` name | the client's Begin |
+| `commit` | `txn` name, `request`, durability | the client's Commit |
+| `rollback` | `txn` name | the client's Rollback |
+| `close` | none | Goodbye |
+
+Each operation carries `expected`, the in-process outcome in the form
+the parity notes it: result items (ResultType bytes, ordered flag, row
+bytes and row value JSON), completion and attempts; or the Error
+value's bytes with its class and reason name; or a refusal before Ready
+by reason; or bound or opened. A value JSON is the rendering of a wire
+value by its type: integers of at most 32 bits and `Date` as JSON
+numbers; `I64`, decimal unscaled values and the microsecond counts as
+decimal strings; floats as the hexadecimal of their bits;
+`Bytes`, `SortKey` and `Uuid` as lowercase hexadecimal; records as
+objects by field name; a sum's value as an object of `ctor` and
+`fields`; sets as arrays in wire order; keys and newtypes as their
+inner values.
+
+Every role authenticates by `SCRAM-SHA-256` over the Unix socket. The
+export sets each role of the setup's password in `setup.adtb`; before
+its first connection as a role the setup did not hold, the runner sets
+that role's password as the schema owner with `alter role`, whose
+commit no operation reports and so moves no rank (§3.4).
+
+Each SDK's runner, for each trace: copies `setup.adtb`, starts
+`adtb serve` on it (§6), generates the code of each descriptor under
+`bundles/` with its own generator, makes each operation through its
+client and the generated functions, and writes `observed-LANG.json`
+holding, for each operation, its outcome in the form of `expected`,
+with each row's value JSON rendered from the value its decoder
+returned (the generated decoder for a call, the dynamic one for text),
+and the messages its client sent. Before a call, it decodes `args` with
+the generated decoders, checks their rendering against the value JSON
+and passes the decoded values to the generated function. A runner that
+cannot make an operation records why and goes on to the next trace.
+
+### 3.4 Comparison
+
+```text
+cargo conformance --parity --compare DIR --observed LANG
+```
+
+reads each trace and its `observed-LANG.json` and compares them with
+the function `--parity` compares its two runs with: rows by value, as
+a multiset unless ordered; refusals by their value's bytes; completion
+positions and positions in refusals by rank among the commit positions
+the operations reported; generated keys, instants and transaction ids
+by rank, as the parity's canonical form states; attempts where the
+in-process run states them. It also compares each row's value JSON and
+each error's class and reason name with the trace's, and each call's
+argument bytes as the client sent them with the trace's. A trace with
+no observed file fails it. A case passes when its differences are
+those its listed entry states, or none. A difference between
+`adtb serve` and the simulated server the parity runs on goes in a
+list of its own beside `parity-differs.txt`, under the same rules: an
+entry names its cause, a defect or a ruling, and passes only while the
+case differs as listed. A Cancel sent with its request is compared
+exactly; a case whose Cancel loses the race to its call's end against
+`adtb serve` goes in that list.
+
+The SDKs share this one comparison, so the canonical forms and the
+list of cases known to differ have one implementation.
+
+### 3.5 Floor
+
+The floor is the parity's: each message of the milestone 10 parity
+table (Hello binding, Call, CallText, Begin, Call with `txn`, Commit,
+Rollback, Begin in an ad hoc session, CallText with `txn`, Cancel)
+occurs in a case. Each runner counts the messages its client sent,
+where the client writes them, prints each count and, with every trace
+selected, fails when one is 0. It also prints the traces replayed, the
+operations made and the servers it started and reaped, and fails when
+these differ. The comparison prints the same counts from the observed
+files, with the operations compared, and fails on a message no
+observed file sent.
+
+### 3.6 End-to-end tests
+
+Each SDK also runs, against an `adtb serve` it starts with a TCP
+listener on `127.0.0.1:0` and the certificates of `DIR/tls/`, and a
+Unix listener: `SCRAM-SHA-256-PLUS` over TLS, `certificate` with a
+peer mapping of the client certificate's subject, `SCRAM-SHA-256` and
+`peer` over the Unix socket, and a wrong password, an unmapped
+certificate and an unknown role each refused with code 2,
+`AuthFailed`, and nothing else to tell them apart. Expected values come
+from the specification: the refusal codes of
+[../spec/wire.md §3.1](../spec/wire.md#31-sequence), the byte examples
+of §4.3, §4.4 and §5.3, and the exchange of RFC 7677 §3 that
+`adtb-wire`'s tests hold.
+
+## 4. Toolchains and dependencies
+
+Node.js and Python come from the nixpkgs that `devenv.lock` pins, added
+to `packages` in `devenv.nix`; CI loads the same dev shell through
+`.github/actions/setup`, so it runs the same versions with no other
+step. The attributes are `nodejs_24` and `python313` when the pinned
+nixpkgs has them; the first TypeScript round verifies this and states
+what it found.
+
+Each SDK's library and generator use the language's standard library
+alone:
+
+| Need | Node.js | Python |
+| --- | --- | --- |
+| Sockets | `node:net` (Unix socket path) | `socket` (`AF_UNIX`, `AF_INET`) |
+| TLS 1.3, ALPN, client certificates, the server certificate's DER | `node:tls` | `ssl` |
+| SHA-256, SHA-384, SHA-512, HMAC, PBKDF2, random bytes | `node:crypto` | `hashlib`, `hmac`, `secrets` |
+| NFC and NFKC | `String.prototype.normalize` | `unicodedata.normalize` |
+| JSON | `JSON` | `json` |
+| Exact decimals, 64-bit integers | `BigInt` | `int`, `decimal` |
+| Tests | `node:test` | `unittest` |
+| Running TypeScript | Node's type stripping of erasable syntax | n/a |
+
+The third-party packages are the type checkers, used only by the
+checks, fetched through nix like every other tool and pinned by
+`devenv.lock`, never by `npm install` or `pip install`:
+
+| Package | Why | Licence |
+| --- | --- | --- |
+| `typescript` (`tsc`) | Type-check the SDK and the code generated for the corpus' bundles; Node runs TypeScript without checking its types | Apache-2.0 |
+| `mypy` | Type-check the Python SDK and generated code; Python does not check annotations | MIT |
+
+No `package.json` or Python project file declares a dependency, and
+the repository stage fails on one that does (§5).
+
+Unverified, each to verify before the first SDK round lands:
+
+- That the pinned nixpkgs has `nodejs_24`, `python313`, `typescript`
+  and `python313Packages.mypy`, and their versions: `devenv shell --
+  node --version` and the like after adding them. [U]
+- That the Node release strips types without a flag and that `tsc`
+  offers `erasableSyntaxOnly`, so generated TypeScript runs unbuilt and
+  is checked to need no transform. [U]
+- That Node's ICU build normalizes NFKC, and that `node:tls` and
+  Python's `ssl` give the peer certificate's DER, ALPN and a TLS 1.3
+  minimum; neither exposes `tls-server-end-point` data for TLS 1.3, so
+  each SDK reads the signature algorithm from the DER as
+  `adtb_wire::cert` does. [U]
+- The licences above, from each package's nixpkgs `meta.license`. [U]
+
+## 5. Layout and checks
+
+```text
+sdk/AGENTS.md, sdk/CLAUDE.md      working rules for both SDKs
+sdk/typescript/                   package.json (no dependencies), tsconfig.json
+  src/                            client, codec, SCRAM, TLS, errors
+  gen/                            the generator
+  editions/EDITION.json           edition descriptors (§1.5)
+  test/                           unit, end-to-end and the corpus runner
+sdk/python/
+  adtb/                           client, codec, SCRAM, TLS, errors
+  adtb/gen/                       the generator
+  adtb/editions/EDITION.json
+  tests/
+```
+
+`cargo xtask check` gains a stage `sdk`. It builds nothing: the build
+stage builds the `adtb` binary and `adtb-conformance` with the
+`scripts` feature into the test profile with the test binaries, and
+the stage starts once the build has passed, beside the suite. It runs
+the export into `target/sdk/traces`, then for each SDK at once its type
+check, its unit and end-to-end tests and its corpus runner, then the
+comparison for each, and fails when any fails. It fails too when an
+edition descriptor under `sdk/` differs from `adtb describe --edition`.
+On fewer than 8 cores, and in CI, it runs after the damage profile.
+Its wall time is not measured yet; the target is under the suite's, so
+on 8 or more cores the check takes no longer.
+
+The other stages read SDK sources so:
+
+- repo: the stage reads every tracked file and so `sdk/AGENTS.md`;
+  it gains the checks that no SDK manifest declares a dependency and
+  that no file under `sdk/` holds an em dash.
+- size: counts Rust only. A source under `sdk/` past 1500 lines fails
+  the repo stage, as a production source under `crates/` past it fails
+  its own.
+- lint: the TQL rules read Rust; the comment rules of the SDKs are
+  held by review under `sdk/AGENTS.md`.
+- deny, shear and layers: Rust only; §4 replaces the dependency policy.
+
+Generated code goes under `target/` and is never checked in. Publishing
+to npm or PyPI, a built JavaScript bundle, a wheel and a versioned
+package release are outside milestone 10.
+
+## 6. Process safety
+
+Each test that starts `adtb serve` owns it:
+
+- It starts it as its child, in a fresh directory of its own, on a Unix
+  socket in that directory, or on `127.0.0.1:0` with the certificates
+  of `DIR/tls/`, and reads the address from the line the server prints,
+  waiting a bounded time and failing past it.
+- It stops it on every path, a failure, an exception and an interrupt
+  included: SIGTERM, a bounded wait for its exit, then SIGKILL and a
+  wait, so the child is reaped before the test returns. In Node a
+  `finally` per server and a process `exit` handler kill what remains;
+  in Python a `finally`, `atexit` and a SIGTERM handler that raises.
+- It removes its directory once the child is reaped.
+
+The `sdk` stage starts each runner in a process group of its own and
+kills that group when the runner exits, so a server a killed runner
+left is not left running. Each runner counts the servers it started
+and reaped and fails when they differ (§3.5).
+
+## 7. Notes for the implementation
+
+Non-binding.
+
+### 7.1 Rounds
+
+| Round | Contents | Exit test |
+| --- | --- | --- |
+| Descriptor and traces | `adtb describe` over a function `adtb` exports for the server's wire types; the export, the setup file and the comparison of §3; a Rust replayer that runs the traces through `adtb-client` against `adtb serve`; the `sdk` stage; the Node and Python packages in `devenv.nix` | The Rust replayer's observations pass the comparison over the whole corpus with the floor; for every bundle of the corpus, each call's descriptor result type is the one the server's ResultType gives for the same query |
+| TypeScript client | §2.1 in TypeScript; the edition descriptor; unit tests on the specification's examples | §3.6 passes, and every trace with no `call` operation passes the comparison |
+| TypeScript generator and runner | §2.2 and §3.3 in TypeScript; `tsc` over the SDK and the corpus' generated code | Every trace passes the comparison with the floor |
+| Python client | As the TypeScript client | As above |
+| Python generator and runner | As the TypeScript generator | As above |
+
+Each round is about 1500 lines. The two Python rounds may run beside
+the TypeScript rounds once the first round lands. The Rust replayer
+separates a difference between `adtb serve` and the simulated server
+from a defect of an SDK: an SDK round starts from a corpus the Rust
+client already passes against the same server.
