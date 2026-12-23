@@ -285,6 +285,11 @@ answered with Error `AuthFailed`.
 | `certificate` | TCP | The client certificate of the TLS handshake, mapped to a role by the listener's mapping; no AuthChallenge. |
 | `peer` | Unix socket | The OS credentials of the socket peer, mapped to a role by the listener's mapping; no AuthChallenge. |
 
+A password holding a character that the client's version of Unicode
+does not assign may fail to authenticate, since the NFKC form of such a
+character can differ between versions. Setting such a password is not
+refused.
+
 AuthChallenge and AuthResponse each carry one `bytes` field. When the
 mapped or verified role differs from the Hello `role`, or the role does
 not exist, or the proof is wrong, the server answers Error `AuthFailed`
