@@ -37,6 +37,8 @@ pub struct Config {
     /// The chance that a thread offers the processor to another at each switch point it passes
     /// in page memory.
     pub switch_rate: f64,
+    /// The wall clock's reading at simulated time zero.
+    pub wall_origin: SystemTime,
 }
 
 impl Default for Config {
@@ -47,6 +49,7 @@ impl Default for Config {
             latency: (Duration::from_micros(1), Duration::from_micros(500)),
             jitter: Duration::from_micros(1),
             switch_rate: 0.0,
+            wall_origin: SystemTime::UNIX_EPOCH + WALL_ORIGIN,
         }
     }
 }
@@ -1215,7 +1218,8 @@ impl Clock for SimRuntime {
     }
 
     fn wall(&self) -> SystemTime {
-        SystemTime::UNIX_EPOCH + WALL_ORIGIN + Duration::from_nanos(lock(&self.shared.state).now)
+        let state = lock(&self.shared.state);
+        state.config.wall_origin + Duration::from_nanos(state.now)
     }
 }
 
