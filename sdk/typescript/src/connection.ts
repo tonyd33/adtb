@@ -10,6 +10,7 @@ import {
   ConnectionError,
   MalformedError,
   UnwrittenError,
+  codeOf,
 } from "./errors.ts";
 import {
   Frames,
@@ -80,14 +81,23 @@ function tlsSocket(host: string, port: number, tls: TlsOptions): TLSSocket {
 
 /** Returns a socket connected to `address`, its TLS handshake complete within `timeoutMs`. */
 function dialled(address: Address, timeoutMs: number): Promise<Socket> {
+  if (typeof address !== "object" || address === null) {
+    throw new ConnectError("options", "the address is no object");
+  }
   if (!("unix" in address) && address.tls === undefined) {
     throw new ConnectError("plaintext", "a TCP connection needs TLS");
   }
   return new Promise((resolve, reject) => {
     const secure = !("unix" in address);
-    const socket = secure
-      ? tlsSocket(address.host, address.port, address.tls)
-      : connectPlain({ path: address.unix });
+    let socket: Socket;
+    try {
+      socket = secure
+        ? tlsSocket(address.host, address.port, address.tls)
+        : connectPlain({ path: address.unix });
+    } catch (e) {
+      if (e instanceof AdtbError) throw e;
+      throw new ConnectError("options", `the address or its TLS is refused: ${codeOf(e)}`);
+    }
     const failed = (e: ConnectError): void => {
       clearTimeout(timer);
       socket.destroy();
@@ -97,8 +107,8 @@ function dialled(address: Address, timeoutMs: number): Promise<Socket> {
       () => failed(new ConnectError("timeout", `no connection within ${timeoutMs} ms`)),
       timeoutMs,
     );
-    socket.on("error", (cause) => {
-      failed(new ConnectError("transport", `the connection fails: ${cause.message}`, { cause }));
+    socket.on("error", (e) => {
+      failed(new ConnectError("transport", `the connection fails: ${codeOf(e)}`));
     });
     socket.on("close", () => failed(new ConnectError("closed", "the server closed the connection")));
     socket.once(secure ? "secureConnect" : "connect", () => {
@@ -138,9 +148,8 @@ export class Connection {
       this.#end(new ConnectionError("closed", "the server closed the connection"));
     };
     socket.on("data", (chunk) => this.#data(chunk));
-    socket.on("error", (cause) => {
-      const why = `the connection fails: ${cause.message}`;
-      this.#end(new ConnectionError("transport", why, { cause }));
+    socket.on("error", (e) => {
+      this.#end(new ConnectionError("transport", `the connection fails: ${codeOf(e)}`));
     });
     socket.on("end", closed);
     socket.on("close", closed);

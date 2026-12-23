@@ -25,18 +25,16 @@ export class Edition {
     let json: unknown;
     try {
       json = JSON.parse(text);
-    } catch (cause) {
-      throw new DescriptorError(`a descriptor is no JSON: ${String(cause)}`);
+    } catch {
+      throw new DescriptorError("a descriptor is no JSON");
     }
     const version = typeof json === "object" && json !== null && "version" in json && json.version;
     if (typeof version !== "number" || !FORMATS.includes(version)) {
-      throw new DescriptorError(
-        `descriptor version ${String(version)} is not one of ${FORMATS.join(", ")}`,
-      );
+      throw new DescriptorError(`the descriptor's version is not one of ${FORMATS.join(", ")}`);
     }
     const top = keyed(json, ["format", "version", "edition", "prelude", "bundle"], "a descriptor");
     if (top["format"] !== "adtb-descriptor") {
-      throw new DescriptorError(`the format ${String(top["format"])} is not adtb-descriptor`);
+      throw new DescriptorError("the format is not adtb-descriptor");
     }
     if (top["bundle"] !== null) throw new DescriptorError("an edition's descriptor has a bundle");
     this.name = textOf(top["edition"], "edition");

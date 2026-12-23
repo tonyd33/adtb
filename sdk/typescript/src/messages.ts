@@ -1,5 +1,5 @@
 import { type Position, type Version, type Writer, integer, whole, written } from "./bytes.ts";
-import { EncodeError, MalformedError, RefusedError } from "./errors.ts";
+import { EncodeError, MalformedError, RefusedError, located } from "./errors.ts";
 import { HANDSHAKE_FRAME } from "./frames.ts";
 import { type Type, writeType } from "./types.ts";
 import type { Codec, Duration, Instant, Value } from "./value.ts";
@@ -42,15 +42,15 @@ export function writeHello(h: Hello): Uint8Array {
     w.list([], () => {});
     w.u32(h.maxFrame);
     w.fixed(h.clientId);
-    w.text(h.clientName);
-    w.text(h.database);
+    about("clientName", () => w.text(h.clientName));
+    about("database", () => w.text(h.database));
     w.option(h.binding, (b) => {
-      w.text(b.bundle);
+      about("the binding's bundle", () => w.text(b.bundle));
       w.version(b.pins);
       w.option(b.catalog, (v) => w.version(v));
     });
     w.text(h.mechanism);
-    w.text(h.role);
+    about("role", () => w.text(h.role));
     w.bytes(h.initial);
     const { edition } = h;
     w.options(edition === undefined ? [] : [[1, written((v) => v.text(edition))]]);
@@ -182,19 +182,30 @@ export interface CommitOptions {
 
 type Option = readonly [number, Uint8Array];
 
+/** Run `write`, whose EncodeError then says it is about `where`. */
+function about<T>(where: string, write: () => T): T {
+  try {
+    return write();
+  } catch (e) {
+    throw located(e, where);
+  }
+}
+
 /** Returns the option `key` holding `value` as `write` writes it, or none for undefined. */
 function option<T>(
   key: number,
+  name: string,
   value: T | undefined,
   write: (w: Writer, value: T) => void,
 ): Option[] {
-  return value === undefined ? [] : [[key, written((w) => write(w, value))]];
+  if (value === undefined) return [];
+  return [[key, about(`the option ${name}`, () => written((w) => write(w, value)))]];
 }
 
 function durable(key: number, durability: Durability | undefined): Option[] {
-  return option(key, durability, (w, d) => {
+  return option(key, "durability", durability, (w, d) => {
     if (d !== "local" && d !== "quorum") {
-      throw new EncodeError(`the durability ${String(d)} is unknown`);
+      throw new EncodeError("the durability is neither local nor quorum");
     }
     w.u8(d === "quorum" ? 1 : 0);
   });
@@ -208,16 +219,16 @@ function callOptions(o: CallOptions, request: bigint | undefined): Option[] {
     );
   }
   return [
-    ...option(1, o.txn, (w, n) => w.u64(n)),
-    ...option(2, request, (w, n) => w.u64(n)),
-    ...option(3, o.deadline, (w, t) => w.i64(t.micros)),
-    ...option(4, o.trace, (w, t) => w.text(t)),
-    ...option(5, o.assert, (w, p) => w.fixed(p)),
+    ...option(1, "txn", o.txn, (w, n) => w.u64(n)),
+    ...option(2, "request", request, (w, n) => w.u64(n)),
+    ...option(3, "deadline", o.deadline, (w, t) => w.i64(t.micros)),
+    ...option(4, "trace", o.trace, (w, t) => w.text(t)),
+    ...option(5, "assert", o.assert, (w, p) => w.fixed(p)),
     ...durable(6, o.durability),
-    ...option(7, o.after, (w, p) => w.position(p)),
-    ...option(8, o.limit, (w, d) => w.i64(d.micros)),
-    ...option(9, o.priority, (w, n) => w.u8(n)),
-    ...option(10, o.retry, (w, n) => w.uvarint(integer(n, 0, 0xffff_ffff, "retry"))),
+    ...option(7, "after", o.after, (w, p) => w.position(p)),
+    ...option(8, "limit", o.limit, (w, d) => w.i64(d.micros)),
+    ...option(9, "priority", o.priority, (w, n) => w.u8(n)),
+    ...option(10, "retry", o.retry, (w, n) => w.uvarint(integer(n, 0, 0xffff_ffff, "a retry"))),
   ];
 }
 
@@ -253,15 +264,17 @@ export function writeText(
   options: TextOptions,
   request?: bigint,
 ): Uint8Array {
-  if ("retry" in options) throw new EncodeError("ad hoc text takes no retry");
+  if (Object.hasOwn(options, "retry")) throw new EncodeError("ad hoc text takes no retry");
   return written((w) => {
-    w.text(text);
+    about("the text", () => w.text(text));
     w.u8(0);
     w.u64(BigInt(credit));
+    let place = 0;
     w.list(params, (p) => {
-      w.text(p.name);
-      writeType(w, p.type);
-      codec.encode(p.type, p.value, w);
+      about(`the name of the parameter ${place}`, () => w.text(p.name));
+      about(`the type of the parameter ${p.name}`, () => writeType(w, p.type));
+      about(`the parameter ${p.name}`, () => codec.encode(p.type, p.value, w));
+      place += 1;
     });
     w.options(callOptions(options, request));
   });
@@ -271,22 +284,22 @@ export function writeBegin(o: BeginOptions): Uint8Array {
   const flag = (set: boolean | undefined): true | undefined => (set === true ? true : undefined);
   return written((w) =>
     w.options([
-      ...option(1, flag(o.readOnly), () => {}),
-      ...option(2, o.deadline, (v, t) => v.i64(t.micros)),
-      ...option(3, o.assert, (v, p) => v.fixed(p)),
+      ...option(1, "readOnly", flag(o.readOnly), () => {}),
+      ...option(2, "deadline", o.deadline, (v, t) => v.i64(t.micros)),
+      ...option(3, "assert", o.assert, (v, p) => v.fixed(p)),
       ...durable(4, o.durability),
-      ...option(5, o.after, (v, p) => v.position(p)),
-      ...option(6, flag(o.deferrable), () => {}),
-      ...option(7, o.limit, (v, d) => v.i64(d.micros)),
-      ...option(8, o.priority, (v, n) => v.u8(n)),
+      ...option(5, "after", o.after, (v, p) => v.position(p)),
+      ...option(6, "deferrable", flag(o.deferrable), () => {}),
+      ...option(7, "limit", o.limit, (v, d) => v.i64(d.micros)),
+      ...option(8, "priority", o.priority, (v, n) => v.u8(n)),
     ]),
   );
 }
 
 export function writeCommit(txn: bigint, options: CommitOptions, request?: bigint): Uint8Array {
   return written((w) => {
-    w.u64(txn);
-    w.options([...option(1, request, (v, n) => v.u64(n)), ...durable(2, options.durability)]);
+    about("the transaction", () => w.u64(txn));
+    w.options([...option(1, "request", request, (v, n) => v.u64(n)), ...durable(2, options.durability)]);
   });
 }
 

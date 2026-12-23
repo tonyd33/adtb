@@ -15,10 +15,24 @@ export class MalformedError extends AdtbError {
   readonly unsettled = true;
 }
 
-/** A request states a value that is not of its type, or options that exclude each other. */
+/**
+ * A request states a value that is not of its type, or options that exclude each other. It names
+ * the parameter, field or option and holds nothing of the value, which may be a password.
+ */
 export class EncodeError extends AdtbError {
   override readonly name = "EncodeError";
   readonly unsettled = false;
+}
+
+/** Returns `e`, an EncodeError among them saying that it is about `where`. */
+export function located(e: unknown, where: string): unknown {
+  return e instanceof EncodeError ? new EncodeError(`${where}: ${e.message}`) : e;
+}
+
+/** Returns the code of the failure `e` of Node's, whose message can quote what the caller passed. */
+export function codeOf(e: unknown): string {
+  const code = typeof e === "object" && e !== null && "code" in e ? e.code : undefined;
+  return typeof code === "string" ? code : "a failure without a code";
 }
 
 /** A descriptor is not one this client accepts. */

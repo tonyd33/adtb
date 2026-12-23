@@ -1,4 +1,4 @@
-import { type Reader, whole } from "./bytes.ts";
+import { type Reader, whole, wide } from "./bytes.ts";
 import { EncodeError, MalformedError } from "./errors.ts";
 import { Got, type GotKind, type SentKind } from "./frames.ts";
 import { type End, readEnd } from "./end.ts";
@@ -95,12 +95,12 @@ export class Numbers {
    * Preconditions: `last` is at least every number sent before with the client id.
    */
   constructor(last: bigint) {
-    this.#last = last;
+    this.#last = wide(last, 64, false, "the last request number");
   }
 
   draw(): bigint {
-    if (this.#last < 0n || this.#last >= (1n << 64n) - 1n) {
-      throw new EncodeError(`no request number follows ${this.#last}`);
+    if (this.#last === (1n << 64n) - 1n) {
+      throw new EncodeError("every request number is drawn");
     }
     this.#last += 1n;
     return this.#last;

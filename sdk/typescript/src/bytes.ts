@@ -198,7 +198,7 @@ export class Reader {
 /** Returns `n`, refusing one that is no integer from `low` to `high`. */
 export function integer(n: unknown, low: number, high: number, what: string): number {
   if (typeof n !== "number" || !Number.isInteger(n) || n < low || n > high) {
-    throw new EncodeError(`${what} ${String(n)} is no integer from ${low} to ${high}`);
+    throw new EncodeError(`${what} is no integer from ${low} to ${high}`);
   }
   return n;
 }
@@ -207,9 +207,21 @@ export function integer(n: unknown, low: number, high: number, what: string): nu
 export function wide(n: unknown, bits: number, signed: boolean, what: string): bigint {
   const held = typeof n === "bigint" && (signed ? BigInt.asIntN(bits, n) : BigInt.asUintN(bits, n));
   if (held !== n || typeof held !== "bigint") {
-    throw new EncodeError(`${what} ${String(n)} is no bigint of ${bits} bits`);
+    throw new EncodeError(`${what} is no bigint of ${bits} bits`);
   }
   return held;
+}
+
+/** Returns why `text` is no Unicode text in NFC and where it stops being one, if it is none. */
+function unwritable(text: unknown): string | undefined {
+  if (typeof text !== "string") return "a text is no string";
+  const half = text.search(/\p{Surrogate}/u);
+  if (half >= 0) return `a text holds half a surrogate pair at offset ${half}`;
+  const nfc = text.normalize("NFC");
+  if (nfc === text) return undefined;
+  let at = 0;
+  while (text[at] === nfc[at]) at += 1;
+  return `a text is not in NFC at offset ${at}`;
 }
 
 /** Writes the protocol's primitives, throwing an EncodeError for a value that is none. */
@@ -242,6 +254,7 @@ export class Writer {
   }
 
   fixed(bytes: Uint8Array): void {
+    if (!(bytes instanceof Uint8Array)) throw new EncodeError("the bytes are no Uint8Array");
     const at = this.#room(bytes.length);
     this.#bytes.set(bytes, at);
   }
@@ -285,7 +298,7 @@ export class Writer {
   }
 
   uvarint(n: bigint | number): void {
-    let left = wide(BigInt(n), 64, false, "a uvarint");
+    let left = wide(Number.isSafeInteger(n) ? BigInt(n) : n, 64, false, "a uvarint");
     while (left >= 128n) {
       this.u8(Number(left & 127n) | 128);
       left >>= 7n;
@@ -299,9 +312,8 @@ export class Writer {
   }
 
   text(text: string): void {
-    if (typeof text !== "string" || !text.isWellFormed() || text.normalize("NFC") !== text) {
-      throw new EncodeError(`${JSON.stringify(text)} is no Unicode text in NFC`);
-    }
+    const why = unwritable(text);
+    if (why !== undefined) throw new EncodeError(why);
     this.bytes(TO_UTF8.encode(text));
   }
 

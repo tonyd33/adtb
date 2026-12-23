@@ -105,7 +105,7 @@ export interface Committed<T> {
 
 function bounded(n: number, low: number, high: number, what: string): number {
   if (!Number.isInteger(n) || n < low || n > high) {
-    throw new ConnectError("options", `${what} ${n} is no integer from ${low} to ${high}`);
+    throw new ConnectError("options", `${what} is no integer from ${low} to ${high}`);
   }
   return n;
 }
@@ -118,7 +118,8 @@ function asked(o: ClientOptions): Edition {
   const name = o.binding?.edition ?? o.edition;
   const found = name === undefined ? EDITIONS.at(-1) : edition(name);
   if (found === undefined) {
-    throw new ConnectError("edition", `this client does not implement the edition ${name}`);
+    const known = EDITIONS.map((e) => e.name).join(", ");
+    throw new ConnectError("edition", `this client implements the editions ${known} alone`);
   }
   return found;
 }
@@ -348,7 +349,7 @@ export class Client {
   ): Promise<Committed<T>> {
     const { begin = {}, numbers, attempts } = options;
     if (!Number.isInteger(attempts) || attempts < 1) {
-      throw new EncodeError(`a transaction cannot run ${attempts} times`);
+      throw new EncodeError("the attempts are no positive integer");
     }
     for (let attempt = 1; ; attempt++) {
       const again = (e: unknown): boolean =>

@@ -171,3 +171,10 @@ declare module "node:assert/strict" {
   };
   export default assert;
 }
+
+declare module "node:util" {
+  export function inspect(
+    value: unknown,
+    options?: { depth?: number | null; showHidden?: boolean },
+  ): string;
+}

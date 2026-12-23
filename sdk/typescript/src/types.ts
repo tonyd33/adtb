@@ -83,7 +83,7 @@ export const CTOR = "$ctor";
 function unnameable(fields: readonly Field[]): string | undefined {
   const names = new Set<string>([CTOR]);
   for (const f of fields) {
-    if (names.has(f.name)) return `two fields are named ${JSON.stringify(f.name)}`;
+    if (names.has(f.name)) return "two fields have one name";
     names.add(f.name);
   }
   return undefined;
@@ -194,9 +194,9 @@ export function keyed(json: unknown, keys: readonly string[], what: string): Jso
   if (typeof json !== "object" || json === null || Array.isArray(json)) {
     throw new DescriptorError(`${what} is no object`);
   }
-  const held = Object.keys(json).sort().join(", ");
-  const want = [...keys].sort().join(", ");
-  if (held !== want) throw new DescriptorError(`${what} holds the keys ${held}, not ${want}`);
+  if (Object.keys(json).length !== keys.length || !keys.every((k) => Object.hasOwn(json, k))) {
+    throw new DescriptorError(`${what} does not hold the keys ${keys.join(", ")} alone`);
+  }
   return json as Json;
 }
 
@@ -209,7 +209,7 @@ export function textOf(json: unknown, what: string): string {
 export function decimalOf(json: unknown, what: string): bigint {
   const text = textOf(json, what);
   if (!/^(0|[1-9][0-9]{0,19})$/.test(text)) {
-    throw new DescriptorError(`${what} ${JSON.stringify(text)} is no decimal string`);
+    throw new DescriptorError(`${what} is no decimal string`);
   }
   return BigInt(text);
 }
@@ -244,7 +244,7 @@ export function typeOfJson(json: unknown, depth = 1): Type {
     case "Decimal": {
       const { scale } = only("scale");
       if (typeof scale !== "number" || !Number.isInteger(scale) || scale < 0 || scale > 255) {
-        throw new DescriptorError(`a decimal has the scale ${String(scale)}`);
+        throw new DescriptorError("a decimal's scale is no integer from 0 to 255");
       }
       return { kind, scale };
     }
@@ -285,6 +285,6 @@ export function typeOfJson(json: unknown, depth = 1): Type {
       };
     }
     default:
-      throw new DescriptorError(`the kind ${JSON.stringify(kind)} is unknown`);
+      throw new DescriptorError("a type is of no kind this client knows");
   }
 }

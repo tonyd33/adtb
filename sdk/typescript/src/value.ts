@@ -1,5 +1,5 @@
 import { type Reader, Writer, compareBytes } from "./bytes.ts";
-import { DescriptorError, EncodeError, MalformedError } from "./errors.ts";
+import { DescriptorError, EncodeError, MalformedError, located } from "./errors.ts";
 import { CTOR, type Ctor, type Field, type SumType, type Type } from "./types.ts";
 
 /** An exact decimal: `unscaled` times ten to the power of minus `scale`. */
@@ -286,7 +286,7 @@ export class Codec {
       case "F32": {
         const n = finite(value);
         if (!Number.isNaN(n) && Math.fround(n) !== n) {
-          throw new EncodeError(`${n} is no F32: round it with Math.fround`);
+          throw new EncodeError("a float is no F32: round it with Math.fround");
         }
         const bits = new DataView(new ArrayBuffer(4));
         bits.setFloat32(0, n);
@@ -301,7 +301,7 @@ export class Codec {
       case "Decimal": {
         const d = of(Decimal, value);
         if (d.scale !== type.scale) {
-          throw new EncodeError(`a decimal has the scale ${d.scale}, not ${type.scale}`);
+          throw new EncodeError(`a decimal has another scale than ${type.scale}`);
         }
         return w.i128(d.unscaled);
       }
@@ -347,9 +347,13 @@ export class Codec {
       case "set": {
         if (!Array.isArray(value)) throw new EncodeError("a set is no array");
         const elements = (value as readonly Value[])
-          .map((v) => {
+          .map((v, i) => {
             const e = new Writer();
-            this.encode(type.element, v, e);
+            try {
+              this.encode(type.element, v, e);
+            } catch (why) {
+              throw located(why, `the element ${i}`);
+            }
             return e.done();
           })
           .sort(compareBytes);
@@ -381,19 +385,23 @@ export class Codec {
     const held = value as Fields;
     const known = new Set([...beside, ...fields.map((f) => f.name)]);
     for (const name of Object.keys(held)) {
-      if (!known.has(name)) throw new EncodeError(`no field is named ${JSON.stringify(name)}`);
+      if (!known.has(name)) throw new EncodeError("a record holds a field its type lacks");
     }
     for (const f of fields) {
       const field = Object.hasOwn(held, f.name) ? held[f.name] : undefined;
       if (field === undefined) throw new EncodeError(`the field ${f.name} is missing`);
-      this.encode(f.type, field, w);
+      try {
+        this.encode(f.type, field, w);
+      } catch (why) {
+        throw located(why, `the field ${f.name}`);
+      }
     }
   }
 
   #choose(type: SumType, value: Value, w: Writer): void {
     const { False, True, None } = this.#prelude;
     if (this.#isBool(type)) {
-      if (typeof value !== "boolean") throw new EncodeError(`${String(value)} is no boolean`);
+      if (typeof value !== "boolean") throw new EncodeError("the value is no boolean");
       tagged(type, (c) => c.tag === (value ? True : False), w);
       return;
     }
@@ -434,7 +442,7 @@ function of<T>(cls: abstract new (...args: never[]) => T, value: unknown): T {
 
 /** Returns the float `value`, refusing -0, which has no encoding. */
 function finite(value: Value): number {
-  if (typeof value !== "number") throw new EncodeError(`${String(value)} is no float`);
+  if (typeof value !== "number") throw new EncodeError("the value is no float");
   if (Object.is(value, -0)) throw new EncodeError("-0 has no encoding");
   return value;
 }
