@@ -1,0 +1,78 @@
+# Each commit storing a row of a user relation writes one Commit row whose origin names where the
+# commit came from: ad hoc text, an interactive transaction or a registered transaction. Its
+# changes hold the BLAKE3-256 hash of the change set's encoding. A commit changing only catalog
+# relations, a migration's, a role's, a setting's or a registration's, writes none.
+seed 1
+migrate
+  module shop
+  add module shop
+  add type Item = { id: I64, n: Text }
+  add relation items : Item key id
+  define fn kind (o: Origin) -> Text = match o
+    | Registered r -> "Registered"
+    | Function f -> "Function"
+    | AdHoc t -> "AdHoc"
+    | Interactive -> "Interactive"
+
+query
+  count(a for a in catalog::audit.Commit)
+----
+0
+
+run
+  insert items { id: 7, n: "a" }
+
+# Types, constructors and relations share one id space from 1024: Item is 1024, its constructor
+# 1025 and items 1026. The change set 0x0182088108010700000000000000016100 is one entry: relation
+# 1026 and tag 1025 as uvarints, one inserted row (id 7 as eight little-endian bytes, then "a" as
+# a length and its byte), no deleted row. Each hash below is BLAKE3-256 of such an encoding,
+# computed apart from the engine.
+query
+  from a in catalog::audit.Commit where kind(a.origin) == "AdHoc" select a.changes
+----
+0x22da0dbe053a0ebd40db379efa6bfd87849cf21813359c2435ece67c2108fdd2
+
+# The delete then the insert: row 8 inserted, row 7 deleted, the encoding
+# 0x018208810801080000000000000001620107000000000000000161.
+begin w
+
+in w run
+  delete i in items where i.id == 7
+  insert items { id: 8, n: "b" }
+
+commit w
+
+query
+  from a in catalog::audit.Commit where a.origin == Interactive select a.changes
+----
+0x7e6e6e3ea5fed99065a8927350e6e1b0b0c925357544b8af6d02ca4ebc65707f
+
+role web
+
+run
+  set setting StatsWindow = { length: 0s }
+
+register shop-1.0 pins 1 edition "2026-10"
+  import shop
+  txn add (n: Text) -> I64 =
+    transact
+      insert items { id: 9, n: n }
+      return 9
+
+call shop-1.0 1 committed
+  "c"
+----
+9
+
+# Row 9 inserted: 0x0182088108010900000000000000016300.
+query
+  from a in catalog::audit.Commit where a.origin == Registered { bundle: "shop-1.0", query: 1 } select a.changes
+----
+0x92680224fc3c91717272b32f30e4ad8dc0b38ed7d13d0b32c5c7282599f12d0c
+
+query rowsort
+  from a in catalog::audit.Commit select { kind: kind(a.origin), role: a.role, principal: a.principal }
+----
+{ kind: "AdHoc", role: "owner", principal: "Service { name: \"owner\" }" }
+{ kind: "Interactive", role: "owner", principal: "Service { name: \"owner\" }" }
+{ kind: "Registered", role: "owner", principal: "Service { name: \"owner\" }" }

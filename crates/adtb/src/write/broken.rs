@@ -53,6 +53,8 @@ pub enum Broken {
     ReadOnly,
     /// A commit's `Commit` row of `catalog::audit` breaks what the statement in place holds.
     CommitRow(&'static str),
+    /// The change set of a commit has no encoding its `Commit` row holds, for this reason.
+    CommitChanges(String),
     /// A read the serializer does not know wrote, committed or asked for its safety.
     Untracked,
     ScanPathNotText,
@@ -276,6 +278,7 @@ impl fmt::Display for Broken {
             Broken::KeyNotFields(relation) => write!(f, "the key of {relation} is fields"),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
             Broken::CommitRow(holds) => f.write_str(holds),
+            Broken::CommitChanges(why) => write!(f, "a commit's change set is unencoded: {why}"),
             Broken::Untracked => f.write_str("an untracked read runs no write and has no safety"),
             Broken::ScanPathNotText => f.write_str("a file scan's path is a Text"),
             Broken::RowsNotSet(v) => write!(f, "a write's rows are a set, found {v:?}"),
@@ -299,9 +302,7 @@ impl fmt::Display for Broken {
                 "a bound write is a replace, an upsert or `rejects into`, found {:?}",
                 k.0
             ),
-            Broken::ScanUnread => {
-                f.write_str("every file scan of a statement is read before it runs")
-            }
+            Broken::ScanUnread => f.write_str("each file scan is read before its statement runs"),
             Broken::RejectedRowNotRecord => f.write_str("`RejectedRow` is a declared record"),
             Broken::NoUnique(i) => write!(f, "an upsert names unique {i} of its relation"),
             Broken::NoDirectory => f.write_str("a heap the write path writes has a directory"),

@@ -330,7 +330,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     result: self.eval(Arena::Statement, t, &env)?,
                     inserted: Counts::new(),
                     deleted: Counts::new(),
-                    rows: None,
+                    rows: super::compacting::Taken::default(),
                 });
             }
         };

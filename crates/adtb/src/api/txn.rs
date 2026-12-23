@@ -443,11 +443,10 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         let e = &self.engine.call()?;
         let tx = self.take(e)?.consume();
         self.writing = None;
-        let origin = CallOrigin::AdHoc(*blake3::hash(b"").as_bytes());
         let by = CommitBy {
             role: OWNER_ROLE,
             caller: &self.caller,
-            origin: &origin,
+            origin: &CallOrigin::Interactive,
         };
         (e.commit_by((self.id, *tx), &by, None))
             .map(Position::from)

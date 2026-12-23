@@ -25,6 +25,8 @@ const APP: &str = r"module app
 add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
+add type Note = { id: I64 }
+add relation notes : Note key id
 ";
 const SELECT: &str = "from u in users select u.id";
 const INSERT: &str = r#"insert users { id: users.key(9), name: "x" }"#;
@@ -51,8 +53,8 @@ fn seeded() -> Seeded {
     let mut pages = None;
     finished(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).unwrap();
-        // The role's commit gives the heap of `Commit` rows its first page before the users'.
-        db.role_authority().create_role("web").unwrap();
+        // A commit to `notes` gives the heap of `Commit` rows its first page before the users'.
+        api::results(&db, "insert notes { id: 1 }");
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         let t = db.testing();
         let first = |relation, ctor| t.pages(t.heap(relation, ctor).unwrap()).unwrap()[0];

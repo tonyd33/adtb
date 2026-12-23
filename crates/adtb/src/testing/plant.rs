@@ -220,7 +220,7 @@ impl<R: Runtime> Testing<'_, R> {
         let tids = rows.iter().map(|row| heap.insert(pager, xid, row));
         match tids.collect::<Result<Vec<_>, _>>() {
             Ok(tids) => w
-                .commit(tx, Recorded::AuditOnly)
+                .commit(tx, Recorded::EngineOnly)
                 .map(|_| tids)
                 .map_err(Failed::Write),
             Err(e) => Err(w

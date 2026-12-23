@@ -79,7 +79,7 @@ impl<R: Runtime> RoleAuthority<R> {
     /// Precondition: establish transport authentication before issuing a network session.
     pub fn session(&self, name: &str) -> Result<RoleSession<R>, Error> {
         let name = role_name(name)?;
-        self.access((false, None), |e, tx, id, _| {
+        self.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let role = t.role(e, tx, &name)?;
             Ok(RoleSession {
@@ -155,7 +155,7 @@ impl<R: Runtime> RoleAuthority<R> {
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let name = role_name(name)?;
-        self.access((true, Some(grantor)), |e, tx, id, changes| {
+        self.access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             let grants = t.grants(e, tx)?;
             allowed(e, tx, &t, &grants)?;
@@ -220,14 +220,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
         let _writer = engine.deployed.write(&engine.rt);
-        let caller = tables::service(engine.schema(), issuer);
-        let origin = CallOrigin::AdHoc(session::text_hash(text));
-        let commit = CommitBy {
-            role: issuer,
-            caller: &caller,
-            origin: &origin,
-        };
-        store::run(engine, (true, Some(&commit)), &mut |e, tx, id, changes| {
+        store::run(engine, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             allowed(e, tx, &t)?;
             let grants = t.grants(e, tx)?;
@@ -281,18 +274,16 @@ impl<R: Runtime> RoleAuthority<R> {
         capability: Capability,
         grant_option: bool,
     ) -> Result<(), Error> {
-        self.access((false, None), |e, tx, id, _| {
+        self.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             self.checked(session, &t, e, tx)?;
             require(&t.grants(e, tx)?, session, capability, grant_option)
         })
     }
 
-    /// Run `body` in a transaction of its own, a write one when `write`, its commit recorded as
-    /// made by `role` through no text, or as storing audit rows alone for `None`.
     fn access<T>(
         &self,
-        (write, role): (bool, Option<&str>),
+        write: bool,
         mut body: impl FnMut(
             &Entered<'_, R>,
             &crate::write::Txn,
@@ -302,14 +293,7 @@ impl<R: Runtime> RoleAuthority<R> {
     ) -> Result<T, Error> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
-        let caller = role.map(|r| tables::service(engine.schema(), r));
-        let origin = CallOrigin::AdHoc(session::text_hash(""));
-        let commit = (role.zip(caller.as_ref())).map(|(role, caller)| CommitBy {
-            role,
-            caller,
-            origin: &origin,
-        });
-        store::run(engine, (write, commit.as_ref()), &mut body)
+        store::run(engine, write, &mut body)
     }
 
     fn checked(

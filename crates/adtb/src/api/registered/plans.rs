@@ -330,7 +330,7 @@ impl<R: Runtime> Engine<R> {
             self.swap_rows_in(&tx, schema, rel, Old::Rows(old), new)
         });
         match done {
-            Ok(()) => self.db.commit(tx, write::Recorded::Deployment).map(drop),
+            Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }
@@ -415,7 +415,7 @@ impl<R: Runtime> Engine<R> {
         });
         match done {
             Ok(planned) => {
-                let recorded = write::Recorded::Deployment;
+                let recorded = write::Recorded::EngineOnly;
                 (self.db).commit_holding((tx, since), recorded, |h, at| {
                     planned.install(served, h, at);
                 })

@@ -504,6 +504,11 @@ fn term_broken_rows() -> Vec<Row> {
             "a commit inserts one `Commit` row",
         ),
         broken_row(
+            B::CommitChanges("why".to_owned()),
+            c,
+            "a commit's change set is unencoded: why",
+        ),
+        broken_row(
             B::Untracked,
             c,
             "an untracked read runs no write and has no safety",
@@ -545,7 +550,7 @@ fn term_broken_rows() -> Vec<Row> {
         broken_row(
             B::ScanUnread,
             c,
-            "every file scan of a statement is read before it runs",
+            "each file scan is read before its statement runs",
         ),
         broken_row(
             B::RejectedRowNotRecord,
@@ -714,7 +719,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 93;
+const SLOTS: usize = 94;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -795,6 +800,7 @@ fn slot(e: &write::Error) -> usize {
             B::UnsortedBuild(_) => 69,
             B::IdleDeltaReports(_) => 73,
             B::CommitRow(_) => 92,
+            B::CommitChanges(_) => 93,
             B::NoDirectory => 75,
             B::Unencodable(_) => 76,
             B::RetagOtherSum { .. } => 86,

@@ -25,6 +25,7 @@
 "crates/adtb/src/api/registered/plans.rs" = 6
 "crates/adtb/src/api/server/adhoc.rs" = 3
 "crates/adtb/src/api/server/grant.rs" = 1
+"crates/adtb/src/api/server/session.rs" = 1
 "crates/adtb/src/api/server/tables.rs" = 1
 "crates/adtb/src/api/text.rs" = 1
 "crates/adtb/src/api/verify.rs" = 1

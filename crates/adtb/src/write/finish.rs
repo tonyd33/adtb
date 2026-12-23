@@ -8,20 +8,16 @@ use crate::mvcc::Serializer;
 
 /// What records a commit in `catalog::audit`.
 pub(crate) enum Recorded<'a> {
-    /// A commit whose statements stored a row outside `catalog::audit` first inserts its `Commit`
-    /// row through this, by a statement of the transaction given, the row's position all ones.
+    /// A commit whose statements stored a row of a user relation first inserts its `Commit` row
+    /// through this, by a statement of the transaction given, the row's position all ones.
     By(&'a mut dyn FnMut(&Txn) -> Result<(), Error>),
-    /// A commit whose statements store rows of `catalog::audit` alone, or none. Rows a heap
-    /// stores outside any statement count as none.
-    AuditOnly,
+    /// A commit whose statements store rows of the engine's relations alone, or none. Rows a
+    /// heap stores outside any statement count as none.
+    EngineOnly,
     /// A restore, writing the rows a dump holds, its audit rows as dumped.
     Restore,
     /// A compaction, copying the rows of the file it compacts.
     Compaction,
-    /// A repair of the catalog by `verify`.
-    Repair,
-    /// The engine's own rows of plans, bundle leases or deployment state.
-    Deployment,
     /// Rows a test plants.
     #[cfg(test)]
     Planted,
@@ -53,12 +49,12 @@ impl<R: Runtime> Database<R> {
             Ok(placed) => placed,
             Err(e) => return Err(self.abandon(tx, || e, |r| r)),
         };
-        self.commit_stamped(tx, placed)
+        self.commit_placed(tx, placed)
     }
 
     /// Commit `tx` as [`Database::commit_ending`] does, `placed` the `Commit` row
     /// [`Database::commit_row`] inserted.
-    pub(super) fn commit_stamped(
+    pub(super) fn commit_placed(
         &self,
         tx: Txn,
         placed: Option<Placed>,

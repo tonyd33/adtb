@@ -311,7 +311,7 @@ impl<R: Runtime> Database<R> {
             return Err(self.abandoned(tx, conflict.into()));
         }
         let by = tx.xid();
-        self.commit_stamped(tx, placed).map_err(either)?;
+        self.commit_placed(tx, placed).map_err(either)?;
         let at = h.order.take();
         #[cfg(any(test, feature = "testing"))]
         if at.0 > since.0 + 1 {

@@ -11,7 +11,6 @@ query rowsort
 query rowsort
   catalog::audit
 ----
-Commit { seq: audit.key(66), at: t2, role: "owner", principal: "Service { name: \"owner\" }", position: Position { epoch: 1, lsn: 279882 }, origin: AdHoc { text: 0xaf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262 }, changes: 0x }
 Grant { seq: audit.key(65), at: t2, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
 SchemaOp { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
 SchemaOp { seq: audit.key(2), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
@@ -33,7 +32,6 @@ query rowsort
 query rowsort
   catalog::audit
 ----
-Commit { seq: audit.key(66), at: t2, role: "owner", principal: "Service { name: \"owner\" }", position: Position { epoch: 1, lsn: 279882 }, origin: AdHoc { text: 0xaf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262 }, changes: 0x }
 Grant { seq: audit.key(65), at: t2, role: "owner", principal: "Service { name: \"owner\" }", statement: "create role web" }
 SchemaOp { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
 SchemaOp { seq: audit.key(2), at: t1, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }

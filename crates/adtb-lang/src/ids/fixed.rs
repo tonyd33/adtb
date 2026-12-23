@@ -65,7 +65,12 @@ pub const TYPES: &[FixedType] = &[
         "prelude",
         "Origin",
         41,
-        &[("Registered", 42), ("Function", 43), ("AdHoc", 44)],
+        &[
+            ("Registered", 42),
+            ("Function", 43),
+            ("AdHoc", 44),
+            ("Interactive", 485),
+        ],
     ),
     (
         "prelude",
@@ -1271,6 +1276,7 @@ pub mod engine_ctor {
             ORIGIN_REGISTERED "Registered",
             ORIGIN_FUNCTION "Function",
             ORIGIN_AD_HOC "AdHoc",
+            ORIGIN_INTERACTIVE "Interactive",
         }
         "prelude" "Outcome" { OUTCOME_SUCCEEDED "Succeeded", OUTCOME_FAILED "Failed" }
         "sys" "Finding" {

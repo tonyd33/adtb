@@ -703,7 +703,7 @@ fn preludes() -> [Schema; 2] {
 fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_its_fields() {
     let [shipped, reversed] = preludes();
     let ids = ids();
-    assert_eq!(73, ids.len());
+    assert_eq!(74, ids.len());
     let mut fields_moved = 0;
     for id in ids {
         let (def, at) = position(&shipped, id);

@@ -129,9 +129,9 @@ impl Touched {
         !self.writes.is_empty()
     }
 
-    /// Returns whether a write stored a row of a relation other than `rel`.
-    pub(super) fn wrote_besides(&self, rel: RelId) -> bool {
-        self.writes.iter().any(|(r, _)| *r != rel)
+    /// Returns whether a write stored a row of a relation `of` holds.
+    pub(super) fn wrote_any(&self, of: impl Fn(RelId) -> bool) -> bool {
+        self.writes.iter().any(|(r, _)| of(*r))
     }
 }
 

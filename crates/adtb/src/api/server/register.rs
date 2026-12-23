@@ -12,7 +12,7 @@ use super::super::text::DynRows;
 use super::super::text::Prepared;
 use super::super::{Engine, Entered, Error, OWNER_ID, OWNER_ROLE};
 use super::store;
-use super::tables::{self, CallOrigin, CommitBy, Tables};
+use super::tables::{self, Tables};
 use super::{RoleAuthority, RoleSession, denied};
 
 impl<R: Runtime> RoleAuthority<R> {
@@ -123,17 +123,7 @@ impl<R: Runtime> Entered<'_, R> {
                 .map_err(|err| e.catalog_error(id, err))?;
             Ok(planned)
         };
-        let caller = tables::service(e.schema(), by.name);
-        let origin = CallOrigin::Registered {
-            bundle: claim.row.header.name.clone(),
-            query: 0,
-        };
-        let commit = CommitBy {
-            role: by.name,
-            caller: &caller,
-            origin: &origin,
-        };
-        store::run_holding(e, &commit, body, &mut |planned, h, at| {
+        store::run_holding(e, body, &mut |planned, h, at| {
             planned.install(&[&checked], h, at);
             serve(&writer, checked.clone(), &claim);
         })?;
@@ -171,7 +161,7 @@ impl<R: Runtime> Entered<'_, R> {
             return self.register(owner, &bundle, &|_, _, _| Ok(()));
         };
         let name = issuer.role.as_str();
-        let id = store::run(self, (false, None), &mut |e, tx, txn, _| {
+        let id = store::run(self, false, &mut |e, tx, txn, _| {
             Ok(Tables::new(e.schema(), txn, None).role(e, tx, name)?.id)
         })?;
         let by = Registrant { id: id.0, name };

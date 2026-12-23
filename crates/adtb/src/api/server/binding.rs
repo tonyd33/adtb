@@ -199,7 +199,7 @@ impl<R: Runtime> RoleAuthority<R> {
         bundle: &str,
         registered: Option<&Registered<R>>,
     ) -> Result<Option<Vec<u32>>, Error> {
-        self.access((false, None), |e, tx, id, _| {
+        self.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             self.checked(session, &t, e, tx)?;
             let stored = e.deployed.read(&e.rt);

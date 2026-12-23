@@ -28,7 +28,8 @@ From [security.md §8.3](../spec/security.md#83-ledger):
 
 > Each committed transaction contributes an entry: the BLAKE3-256 hash
 > of the wire encoding of the audit rows its commit wrote, its `Commit`
-> row, which holds the commit position and the change set, included.
+> row, which holds the commit position and the hash of the change set,
+> included.
 
 > A block closes after 1024 commits or 1 second, whichever comes first,
 > and on clean shutdown. Its hash is the BLAKE3-256 of the previous

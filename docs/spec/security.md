@@ -801,7 +801,7 @@ The engine records:
 | Every schema operator appended to the log | Version produced, author |
 | Every call of a registered query, transaction or schema function, and every ad hoc call | Connection role, `caller`, bundle and query or the ad hoc text, arguments, outcome |
 | Every call refused for lack of a privilege | Connection role, `caller`, bundle, query |
-| Every committed change set | Commit position, `caller`, bundle, query, the change set |
+| Every committed change set that stores a row of a user relation | Commit position, `caller`, where the commit came from, the digest of the change set |
 
 A database quarantined whole writes nothing, so nothing is audited while
 the quarantine holds ([catalog.md](catalog.md#112-quarantine)).
@@ -815,6 +815,12 @@ mechanism; it writes one `Login` row when it is answered, `Ready` or
 `AuthFailed`, and none when the connection ends before the answer. The
 row's `role` is the role the Hello names, `source` the mechanism and
 `listener` the name of the listener that accepted the connection.
+
+Every commit that stores a row of a user relation writes one `Commit`
+row, in process included and a migration that rewrites rows included. A
+commit that changes only catalog and engine relations writes none: its
+own event row, if any, describes it. Neither does a restore or a
+compaction copying the rows of its source.
 
 A call in process has no connection role and writes no `Call` row. A call
 that never starts, refused `Overloaded` or stopped by a close, writes none.
@@ -837,9 +843,10 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Commit   { position: Position, origin: Origin, changes: Bytes }
   | Truncate { through: I64, digest: Bytes }
 relation catalog::audit : AuditEvent key seq
-type Origin = Registered { bundle: Text, query: I32 }
-            | Function   { name: Text }
-            | AdHoc      { text: Bytes }
+type Origin = Registered  { bundle: Text, query: I32 }
+            | Function    { name: Text }
+            | AdHoc       { text: Bytes }
+            | Interactive
 type Outcome = Succeeded | Failed { error: Error }
 ```
 
@@ -850,7 +857,12 @@ reference, so deleting a user or changing `Principal` leaves audit
 rows as written. A failed login records `Anonymous`. `origin` says what
 ran: `query` is the ordinal of the registered query or transaction in
 its bundle, or 0 for a refused binding, `name` a schema function called
-directly, and `text` the BLAKE3-256 hash of ad hoc text. `args`
+directly, and `text` the BLAKE3-256 hash of ad hoc text. The `origin`
+of a `Commit` row is `Registered` only for the commit of one call of a
+registered query or transaction, `AdHoc` only for the commit of one ad
+hoc text, and `Interactive` for the commit of a transaction its client
+began and committed, its statements sent one at a time, in process or
+over a session. `args`
 is the BLAKE3-256 hash of the call's arguments in the wire encoding at
 the bundle's pinned version ([wire.md](wire.md#4-value-encoding)). For
 ad hoc text, `args` hashes one line `name=value` per parameter, the
@@ -862,11 +874,15 @@ text that does not parse, whose passphrase operand is not a bare name,
 or with a value that does not print or a type outside the schema,
 hashes the parameter names alone instead: each name followed by a zero
 byte, sorted.
-`changes` is the change set in that encoding, or at the current
-version for an ad hoc commit. Because `changes` holds whole rows, a
-query may read it only under the column rule for catalog relations:
-with `read` on every constructor set and field the change set covers
-([catalog.md](catalog.md#14-visibility)). `outcome` is
+`changes` is the BLAKE3-256 hash of the commit's change set in the
+encoding at the commit's catalog version, laid out as the `changes` of
+a FeedChanges message ([wire.md](wire.md#93-feed-messages)): each
+constructor relation of a user relation the commit changed, in order of
+relation variable id and then constructor tag, with its rows inserted
+and its rows deleted, each list in ascending order of the rows'
+encodings. A query may read `changes` only under the column rule for
+catalog relations: with `read` on every constructor set and field the
+change set covers ([catalog.md](catalog.md#14-visibility)). `outcome` is
 `Succeeded`, or `Failed` with the error value returned
 ([wire.md](wire.md#11-errors)). `position` is the commit position, and
 `version` the schema version produced or pinned. `Truncate` records an
@@ -901,7 +917,7 @@ a chain of blocks:
 - Each committed transaction contributes an entry: the BLAKE3-256
   hash of the wire encoding ([wire.md](wire.md#4-value-encoding)) of
   the audit rows its commit wrote, its `Commit` row, which holds the
-  commit position and the change set, included. BLAKE3-256
+  commit position and the hash of the change set, included. BLAKE3-256
   is the function schema version hashes use.
 - A block closes after 1024 commits or 1 second, whichever comes
   first, and on clean shutdown. Its hash is the BLAKE3-256 of the previous

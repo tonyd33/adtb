@@ -9,7 +9,6 @@ use crate::runtime::Runtime;
 use crate::write::{Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text, Txn, either};
 
 use super::super::{Entered, Error, Position, TxnId};
-use super::tables::CommitBy;
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -76,16 +75,16 @@ impl Changes {
 
 pub(super) fn run<R: Runtime, T>(
     e: &Entered<'_, R>,
-    (write, by): (bool, Option<&CommitBy<'_>>),
+    write: bool,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    run_under(e, (write, by), None, body)
+    run_under(e, write, None, body)
 }
 
 /// Run `body` as [`run`] does, its changes charged to `grant`.
 pub(super) fn run_under<R: Runtime, T>(
     e: &Entered<'_, R>,
-    (write, by): (bool, Option<&CommitBy<'_>>),
+    write: bool,
     grant: Option<&Arc<Grant>>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
 ) -> Result<T, Error> {
@@ -97,8 +96,8 @@ pub(super) fn run_under<R: Runtime, T>(
         };
         Ok((tx, ()))
     };
-    run_committing(e, grant, body, begin, &mut |e, id, (tx, ()), _| {
-        e.commit_as((id, tx), by, grant).map(drop)
+    run_committing(e, grant, body, begin, &mut |e, (tx, ()), _| {
+        e.db.commit(tx, Recorded::EngineOnly).map(drop)
     })
 }
 
@@ -106,7 +105,6 @@ pub(super) fn run_under<R: Runtime, T>(
 /// and the attempts made.
 pub(super) fn run_committed<R: Runtime, T>(
     e: &Entered<'_, R>,
-    by: &CommitBy<'_>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
 ) -> Result<(T, Position, u32), Error> {
     let mut attempts = 0;
@@ -115,8 +113,8 @@ pub(super) fn run_committed<R: Runtime, T>(
         Ok((e.begin(id)?, ()))
     };
     let mut at = None;
-    let value = run_committing(e, None, body, begin, &mut |e, id, (tx, ()), _| {
-        at = Some(e.commit_as((id, tx), Some(by), None)?);
+    let value = run_committing(e, None, body, begin, &mut |e, (tx, ()), _| {
+        at = Some(e.db.commit(tx, Recorded::EngineOnly)?);
         Ok(())
     })?;
     let at = at.expect("a run that returns has committed");
@@ -128,20 +126,12 @@ pub(super) fn run_committed<R: Runtime, T>(
 /// commit's place in that order to `install` once it commits.
 pub(super) fn run_holding<R: Runtime, T>(
     e: &Entered<'_, R>,
-    by: &CommitBy<'_>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
     install: &mut impl FnMut(&T, &Holding<'_, R>, Replan),
 ) -> Result<T, Error> {
     let begin = &mut |e: &Entered<'_, R>, id| e.db.begin_ordered(|| e.begin(id));
-    run_committing(e, None, body, begin, &mut |e, id, (tx, since), value| {
-        let mut insert = match e.commit_insert(id, by, None) {
-            Ok(insert) => insert,
-            Err(err) => return Err(either(e.abandon(id, tx, || err))),
-        };
-        let recorded = Recorded::By(&mut insert);
-        (e.db
-            .commit_holding((tx, since), recorded, |h, at| install(value, h, at)))
-        .map_err(|err| e.write_error(id, err))
+    run_committing(e, None, body, begin, &mut |e, begun, value| {
+        (e.db).commit_holding(begun, Recorded::EngineOnly, |h, at| install(value, h, at))
     })
 }
 
@@ -154,7 +144,7 @@ fn run_committing<R: Runtime, T, B, C>(
     commit: &mut C,
 ) -> Result<T, Error>
 where
-    C: FnMut(&Entered<'_, R>, TxnId, (Txn, B), &T) -> Result<(), Error>,
+    C: FnMut(&Entered<'_, R>, (Txn, B), &T) -> Result<(), crate::write::Error>,
 {
     let retries = e.settings.lock(&e.rt).retries;
     let mut attempt = 0;
@@ -169,7 +159,9 @@ where
             Ok(value)
         });
         let result = match result {
-            Ok(value) => commit(e, id, (tx, begun), &value).map(|()| value),
+            Ok(value) => commit(e, (tx, begun), &value)
+                .map(|()| value)
+                .map_err(|error| e.write_error(id, error)),
             Err(error) => Err(either(e.abandon(id, tx, || error))),
         };
         match result {

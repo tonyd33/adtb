@@ -104,8 +104,8 @@ pub(super) struct Open<R: Runtime> {
     by: By,
 }
 
-/// The role, caller and origin a transaction's `Commit` row names.
-type By = (String, Val, CallOrigin);
+/// The role and caller a transaction's `Commit` row names.
+type By = (String, Val);
 
 /// The requests holding a transaction's claim, in the order they were received.
 #[derive(Default)]
@@ -307,7 +307,7 @@ enum Act<R: Runtime> {
 struct Begin {
     key: Key,
     session: u64,
-    /// The role, caller and origin its `Commit` row names.
+    /// The role and caller its `Commit` row names.
     by: By,
     opts: TxnOptions,
     class: Priority,
@@ -497,11 +497,11 @@ fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<C
         let taken = open.take(e);
         e.activity.registry.forget(open.id);
         let tx = taken?.consume();
-        let (role, caller, origin) = &open.by;
+        let (role, caller) = &open.by;
         let by = CommitBy {
             role,
             caller,
-            origin,
+            origin: &CallOrigin::Interactive,
         };
         let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
         return Ok(Completion::Committed {
@@ -579,7 +579,7 @@ impl<R: Runtime> Through<'_, R> {
         let begin = Begin {
             key: self.key(),
             session: self.session.live.id(),
-            by: (self.session.name.clone(), caller, origin),
+            by: (self.session.name.clone(), caller),
             opts: opts.clone(),
             class: entry.priority,
             deferring: None,

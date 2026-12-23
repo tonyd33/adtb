@@ -83,9 +83,9 @@ pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
 pub(crate) use class::Met;
-pub(crate) use compacting::Busy;
 #[cfg(test)]
 pub(crate) use compacting::KEPT_LIMIT;
+pub(crate) use compacting::{Busy, ChangeRows};
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::{Recorded, either};
@@ -130,8 +130,8 @@ struct Done {
     result: exec::Held<Val>,
     inserted: Counts,
     deleted: Counts,
-    /// The rows it wrote, when it kept them.
-    rows: Option<compacting::Charged>,
+    /// The rows it wrote.
+    rows: compacting::Taken,
 }
 
 /// Returns `done`, the outcome of an item of type `ty`, failing when a set-typed item's result is
@@ -1028,7 +1028,7 @@ impl<R: Runtime> Database<R> {
         }
         for d in &mut out {
             let wrote = !d.inserted.is_empty() || !d.deleted.is_empty();
-            (tx.copied.borrow_mut()).add(d.rows.take(), wrote);
+            (tx.copied.borrow_mut()).add(std::mem::take(&mut d.rows), wrote);
         }
         let out: Vec<Outcome> = out.into_iter().map(Done::outcome).collect();
         for o in &out {

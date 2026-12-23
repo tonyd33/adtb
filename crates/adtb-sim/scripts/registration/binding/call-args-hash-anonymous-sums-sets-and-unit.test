@@ -86,7 +86,7 @@ as web call probe-1.0 6
 # one: 07 00 00 00. unit: no bytes. ints: 02, 00 01 00 00, 01 00 00 00.
 # texts: 02, 05 67 2d 31 32 33, 0d 61 40 65 78 61 6d 70 6c 65 2e 63 6f 6d.
 query rowsort
-  from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 1 | AdHoc _ -> 0, args: a.args }
+  from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 1 | AdHoc _ -> 0 | Interactive -> 0, args: a.args }
 ----
 { q: 1, args: 0x14fa4dc0144e74f9e2f7f2309e247b50d412fd7260ed3078505df902aa794717 }
 { q: 2, args: 0x1e4352280868ba90923a4c3b203520a5962fa0748545438578464424ee4e6806 }

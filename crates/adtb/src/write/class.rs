@@ -122,6 +122,7 @@ impl Broken {
             | Broken::DenialNotSet(_)
             | Broken::IdleDeltaReports(_)
             | Broken::CommitRow(_)
+            | Broken::CommitChanges(_)
             | Broken::UniqueUnindexed { .. }
             | Broken::UniqueUnnamed { .. }
             | Broken::KeyNotFields(_)

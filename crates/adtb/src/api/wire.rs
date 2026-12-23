@@ -1,5 +1,6 @@
 //! Values of the schema's types in the wire value encoding, through the codec of `adtb_wire`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
@@ -10,6 +11,7 @@ use adtb_wire::wire::{self, Field, ResultType, Type, Value, Writer};
 pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
 use crate::exec::{F32, F64, Val, zoned_offset};
+use crate::write::ChangeRows;
 
 use super::error::Error;
 use super::error_value::unwired;
@@ -208,6 +210,60 @@ pub(in crate::api) fn result_type_body(
 /// `None` for a value not of `ty` or a zoned date-time whose zone the rules do not define.
 pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Option<Value> {
     value(schema, (ty, &[]), w, v)
+}
+
+/// Returns the change set of `rows`, rows of `schema`, every user relation's, in the
+/// encoding of a feed's `changes`: a list of the constructor relations it changed, in order of
+/// relation variable id and then constructor tag, each its relation variable id and its tag as
+/// `uvarint`s, then its inserted rows and its deleted rows, each a list in ascending order of
+/// their encodings as the constructor's row type.
+///
+/// Fail with an internal error naming the relation when a row has no wire encoding or its
+/// relation or constructor no catalog id.
+pub(in crate::api) fn change_set(schema: &Schema, rows: &ChangeRows) -> Result<Vec<u8>, Error> {
+    type Lists = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+    let mut out: BTreeMap<(u64, u64), Lists> = BTreeMap::new();
+    for (r, inserted, deleted) in rows.rows() {
+        let rel = schema.relation(r);
+        if schema.module(rel.module).engine {
+            continue;
+        }
+        let what = || format!("a row of {} in a `Commit` row's change set", rel.name);
+        let fail = |why| Error::rejected(unwired(Unwired::Argument(what()), why));
+        let id = (schema.ids().relation_id(r)).ok_or_else(|| fail(Unencoded::NoType))?;
+        let both = inserted.iter().map(|v| (v, true));
+        for (v, ins) in both.chain(deleted.iter().map(|v| (v, false))) {
+            let Val::Ctor(c, _) = v else {
+                return Err(fail(Unencoded::NotOfType));
+            };
+            let tag = wire_tag(schema, rel.elem_def, *c).ok_or_else(|| fail(Unencoded::NoType))?;
+            let args = match &rel.elem {
+                Ty::Data { args, .. } => args.clone(),
+                _ => Vec::new(),
+            };
+            let ctors = schema.normalize_ctors(rel.elem_def, vec![*c]);
+            let ty = Ty::Data {
+                def: rel.elem_def,
+                args,
+                ctors,
+            };
+            let mut row = Vec::new();
+            encode(schema, &ty, v, &mut row).map_err(fail)?;
+            let (i, d) = out.entry((id.raw(), tag)).or_default();
+            if ins { i } else { d }.push(row);
+        }
+    }
+    let mut w = Writer::new();
+    w.uvarint(out.len() as u64);
+    for ((id, tag), (mut inserted, mut deleted)) in out {
+        w.uvarint(id);
+        w.uvarint(tag);
+        for rows in [&mut inserted, &mut deleted] {
+            rows.sort_unstable();
+            w.list(rows, |w, row| w.fixed(row));
+        }
+    }
+    Ok(w.into_bytes())
 }
 
 /// Values that have no wire encoding.

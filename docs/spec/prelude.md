@@ -152,9 +152,10 @@ sums defined in [catalog.md](catalog.md#4-error-sums). `Origin` and
 are prelude sums defined in [security.md](security.md#82-the-audit-relation):
 
 ```adt
-type Origin = Registered { bundle: Text, query: I32 }
-            | Function   { name: Text }
-            | AdHoc      { text: Bytes }
+type Origin = Registered  { bundle: Text, query: I32 }
+            | Function    { name: Text }
+            | AdHoc       { text: Bytes }
+            | Interactive
 type Outcome = Succeeded | Failed { error: Error }
 ```
 

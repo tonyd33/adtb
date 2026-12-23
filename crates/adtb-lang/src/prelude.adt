@@ -103,9 +103,10 @@ type Notice = LeaseExpiring      { bundle: Text, at: Instant }
             | BlockingMigration  { bundle: Text, version: I64 }
             | UpgradeRequired    { bundle: Text }
 
-type Origin = Registered { bundle: Text, query: I32 }
-            | Function   { name: Text }
-            | AdHoc      { text: Bytes }
+type Origin = Registered  { bundle: Text, query: I32 }
+            | Function    { name: Text }
+            | AdHoc       { text: Bytes }
+            | Interactive
 type Outcome = Succeeded | Failed { error: Error }
 
 type RejectedRow = { load: I64, line: I64, source: Text, raw: Text, reason: Text }

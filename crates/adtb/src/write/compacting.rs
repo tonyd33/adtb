@@ -83,66 +83,97 @@ impl Drop for Charged {
     }
 }
 
-/// The rows a statement wrote, charged to the compaction's budget. Once the budget is spent it
-/// keeps none.
+/// The rows a statement wrote: every row, and those charged to the compaction's budget, which
+/// once the budget is spent keeps none.
 #[derive(Debug)]
-pub(super) struct StmtRows(Option<Charged>);
+pub(super) struct StmtRows {
+    kept: Option<Charged>,
+    all: Vec<RowChange>,
+}
 
 impl StmtRows {
-    /// Returns the rows of a statement of `db`, which keeps them while a compaction runs.
+    /// Returns the rows of a statement of `db`, which keeps them for a compaction while one runs.
     pub(super) fn of<R: Runtime>(db: &Database<R>) -> StmtRows {
-        StmtRows(db.tracking().then(|| Charged {
+        let kept = db.tracking().then(|| Charged {
             rows: Vec::new(),
             bytes: 0,
             budget: db.kept.budget.clone(),
-        }))
+        });
+        StmtRows {
+            kept,
+            all: Vec::new(),
+        }
     }
 
-    /// Returns the rows of a statement that keeps none.
+    /// Returns the rows of a statement that keeps none for a compaction.
     pub(super) fn none() -> StmtRows {
-        StmtRows(None)
+        StmtRows {
+            kept: None,
+            all: Vec::new(),
+        }
     }
 
-    /// Keep the rows `set` inserts and deletes. Once they do not fit the budget, keep none.
+    /// Record the rows `set` inserts and deletes. Once they do not fit the compaction's budget,
+    /// keep none for it.
     pub(super) fn record(&mut self, set: &Admitted) {
-        let Some(kept) = self.0.as_mut() else {
-            return;
-        };
         let plus = set.plus().iter().map(|((r, _), v)| (*r, v, true));
         let minus = set.minus().iter().map(|((r, _), v)| (*r, v, false));
         for (r, v, inserted) in plus.chain(minus) {
+            self.all.push((r, v.clone(), inserted));
+            let Some(kept) = self.kept.as_mut() else {
+                continue;
+            };
             let bytes = size_of::<RowChange>() + v.footprint();
             if !kept.budget.charge(bytes) {
-                self.0 = None;
-                return;
+                self.kept = None;
+                continue;
             }
             kept.bytes += bytes;
             kept.rows.push((r, v.clone(), inserted));
         }
     }
 
-    /// Returns the rows kept, `None` when it kept none, leaving it keeping none.
-    pub(super) fn take(&mut self) -> Option<Charged> {
-        self.0.take()
+    /// Returns the rows recorded, leaving it holding none and keeping none for a compaction.
+    pub(super) fn take(&mut self) -> Taken {
+        Taken {
+            kept: self.kept.take(),
+            all: std::mem::take(&mut self.all),
+        }
     }
 }
 
-/// What one transaction changed, for the compaction's catch-up.
+/// The rows a statement wrote: `kept` those a compaction keeps, `None` when it kept none.
+#[derive(Debug, Default)]
+pub(super) struct Taken {
+    kept: Option<Charged>,
+    all: Vec<RowChange>,
+}
+
+/// What one transaction changed, for the compaction's catch-up and its `Commit` row.
 #[derive(Debug, Default)]
 pub(super) struct TxnChanges {
     rows: Option<Charged>,
     /// Whether a statement wrote without keeping its rows.
     untracked: bool,
+    set: ChangeRows,
 }
 
 impl TxnChanges {
-    /// Add what a statement wrote: `rows` when it kept them, else whether it wrote, `wrote`.
-    pub(super) fn add(&mut self, rows: Option<Charged>, wrote: bool) {
-        match (rows, self.rows.as_mut()) {
+    /// Add what a statement wrote: `rows`, and whether it wrote, `wrote`.
+    pub(super) fn add(&mut self, rows: Taken, wrote: bool) {
+        for (r, v, inserted) in rows.all {
+            self.set.change(r, v, inserted);
+        }
+        match (rows.kept, self.rows.as_mut()) {
             (Some(rows), Some(held)) => held.append(rows),
             (Some(rows), None) => self.rows = Some(rows),
             (None, _) => self.untracked |= wrote,
         }
+    }
+
+    /// Returns the rows the transaction's statements left inserted and deleted.
+    pub(super) fn set(&self) -> &ChangeRows {
+        &self.set
     }
 
     /// Put `at` in the position field of the `Commit` row `placed` names, which the statement
@@ -167,6 +198,28 @@ impl TxnChanges {
                 *v = Val::ctor(*c, fields);
             }
         }
+    }
+}
+
+/// The rows a transaction's statements left inserted and deleted, by relation: a row a later
+/// statement deletes that an earlier one inserted is in neither, and so is one it inserts again.
+#[derive(Debug, Default)]
+pub(crate) struct ChangeRows(BTreeMap<RelId, (BTreeSet<Val>, BTreeSet<Val>)>);
+
+impl ChangeRows {
+    fn change(&mut self, r: RelId, v: Val, inserted: bool) {
+        let (ins, del) = self.0.entry(r).or_default();
+        let (to, from) = if inserted { (ins, del) } else { (del, ins) };
+        if !from.remove(&v) {
+            to.insert(v);
+        }
+    }
+
+    /// Returns the rows inserted, then the rows deleted, of each relation a row of which changed.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (RelId, &BTreeSet<Val>, &BTreeSet<Val>)> {
+        (self.0.iter())
+            .filter(|(_, (ins, del))| !ins.is_empty() || !del.is_empty())
+            .map(|(r, (ins, del))| (*r, ins, del))
     }
 }
 

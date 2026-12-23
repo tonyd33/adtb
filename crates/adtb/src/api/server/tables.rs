@@ -686,14 +686,15 @@ impl<'s> Tables<'s> {
         ))
     }
 
-    /// Returns the `Commit` row numbered `seq` of `by`, whose caller prints as `principal`, its
-    /// position all ones.
+    /// Returns the `Commit` row numbered `seq` of `by`, whose caller prints as `principal`, of the
+    /// change set whose encoding hashes to `digest`, its position all ones.
     pub(super) fn commit_row<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         seq: i64,
         by: &CommitBy<'_>,
         principal: &str,
+        digest: [u8; 32],
     ) -> Val {
         let fields = vec![
             (
@@ -701,7 +702,7 @@ impl<'s> Tables<'s> {
                 Val::ctor(0, vec![Val::Int(-1), Val::Int(-1)]),
             ),
             (COMMIT_ORIGIN, e.sums.origin(by.origin)),
-            (COMMIT_CHANGES, Val::Bytes(Arc::from(&[][..]))),
+            (COMMIT_CHANGES, Val::Bytes(Arc::from(&digest[..]))),
         ];
         let ctor = (k::AUDIT_COMMIT, COMMIT_HEAD);
         self.event_row(e, seq, ctor, (by.role, principal), fields)
@@ -766,6 +767,9 @@ pub(in super::super) enum CallOrigin {
     Function { name: String },
     /// Ad hoc text by its hash.
     AdHoc([u8; 32]),
+    /// The commit of a transaction its client ran statement by statement, in process or over a
+    /// session.
+    Interactive,
 }
 
 /// An authentication attempt as its `Login` audit row states it: the role the Hello names, the

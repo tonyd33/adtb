@@ -1,5 +1,7 @@
 //! The `Commit` row of `catalog::audit` a commit writes, and the stamp of its position.
 
+use std::cell::Ref;
+
 use adtb_lang::ids::engine_rel;
 use adtb_lang::types::RelId;
 use adtb_store::storage::Stamp;
@@ -10,6 +12,7 @@ use crate::key::Tid;
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
+use super::compacting::{ChangeRows, TxnChanges};
 use super::finish::Recorded;
 use super::{Broken, Database, Error, Txn};
 
@@ -37,6 +40,11 @@ pub(super) struct Placed {
 }
 
 impl Txn {
+    /// Returns the rows its statements that succeeded left inserted and deleted.
+    pub(crate) fn change_rows(&self) -> Ref<'_, ChangeRows> {
+        Ref::map(self.copied.borrow(), TxnChanges::set)
+    }
+
     /// Take the stamp of the version at `tid` that a statement inserted into `h`, the heap
     /// `heap`, when it is the `Commit` row the transaction's commit inserts.
     ///
@@ -62,22 +70,25 @@ impl Txn {
 
 impl<R: Runtime> Database<R> {
     /// Insert the `Commit` row of `tx` as `recorded` says, when a statement of `tx` stored a row
-    /// outside `catalog::audit`. Returns where the row keeps its position, `None` when no row is
-    /// due.
+    /// of a user relation. Returns where the row keeps its position, `None` when no row is due.
     ///
     /// Fail with the failure of the insert, and with `Broken` when it inserted no `Commit` row or
-    /// `recorded` says the commit stores audit rows alone and it stored another.
+    /// `recorded` says the commit stores rows of the engine's relations alone and it stored a
+    /// user relation's.
     pub(super) fn commit_row(
         &self,
         tx: &Txn,
         recorded: Recorded<'_>,
     ) -> Result<Option<Placed>, Error> {
         let audit = engine_relation(&self.schema, engine_rel::AUDIT);
-        let besides = tx.written.borrow().wrote_besides(audit);
+        let s = &self.schema;
+        let user = |r: RelId| !s.module(s.relation(r).module).engine;
+        let stored = tx.written.borrow().wrote_any(user);
         let insert = match recorded {
-            Recorded::By(insert) if besides => insert,
-            Recorded::AuditOnly if besides => {
-                let holds = "a commit of audit rows alone stores no other row";
+            Recorded::By(insert) if stored => insert,
+            Recorded::EngineOnly if stored => {
+                let holds =
+                    "a commit of the engine's relations alone stores no user relation's row";
                 return Err(Broken::CommitRow(holds).into());
             }
             _ => return Ok(None),

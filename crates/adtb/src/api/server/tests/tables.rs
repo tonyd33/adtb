@@ -11,7 +11,7 @@ use adtb_testkit::process;
 use adtb_testkit::refused_as;
 
 use crate::api::bundle::Stored;
-use crate::api::{Database, Log, OWNER_ROLE, OpenError, Registration, RejectReason};
+use crate::api::{Database, Log, OpenError, Registration, RejectReason};
 use crate::catalog::{Catalog, Codec, RoleRow};
 use crate::exec;
 use crate::runtime::{Runtime as _, Threads as _};
@@ -56,7 +56,7 @@ fn refused_invalid(got: Result<(), Error>, detail: &str) {
 
 fn replace_grant(authority: &Authority, field: &str, value: Val) {
     authority
-        .access((true, Some(OWNER_ROLE)), |e, tx, id, changes| {
+        .access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             let grants = t.read(e, tx, t.grants)?;
             assert_eq!(1, grants.len());
@@ -113,7 +113,7 @@ fn ctor_of(schema: &Schema, r: RelId, name: &str) -> CtorRef {
 
 fn seed_mappings(authority: &Authority) {
     authority
-        .access((true, Some(OWNER_ROLE)), |e, _, id, changes| {
+        .access(true, |e, _, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             let relation = t.peers;
             for (ordinal, role) in [(1, "web"), (3, "other"), (7, "web")] {
@@ -137,7 +137,7 @@ fn seed_mappings(authority: &Authority) {
 
 fn seed_credentials(authority: &Authority) {
     authority
-        .access((true, Some(OWNER_ROLE)), |e, tx, id, changes| {
+        .access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             for name in ["web", "other"] {
                 let role = t.role(e, tx, name)?;
@@ -326,7 +326,7 @@ fn an_overlapping_drop_forces_a_canonical_grant_writer_to_recheck_the_role() {
             let (attempts, ready, resume) = (attempts.clone(), ready.clone(), resume.clone());
             let written = written.clone();
             rt.clone().spawn("writer", move || {
-                let got = authority.access((true, Some(OWNER_ROLE)), |e, tx, id, changes| {
+                let got = authority.access(true, |e, tx, id, changes| {
                     let attempt = attempts.fetch_add(1, Ordering::SeqCst);
                     let t = Tables::new(e.schema(), id, None);
                     t.role(e, tx, "web")?;
@@ -362,7 +362,7 @@ fn an_overlapping_drop_forces_a_canonical_grant_writer_to_recheck_the_role() {
         denied(got, "the authenticated role no longer exists");
         assert_eq!(2, attempts.load(Ordering::SeqCst));
         assert_eq!(rows(db, "count(g for g in catalog::grants)"), ["0"]);
-        assert_eq!(rows(db, "count(a for a in catalog::audit)"), ["4"]);
+        assert_eq!(rows(db, "count(a for a in catalog::audit)"), ["2"]);
     });
 }
 
@@ -621,7 +621,7 @@ fn a_self_given_option_is_no_remaining_option_and_is_deleted_with_its_revoke() {
 /// Set `dormant` on the one grant of `web` that `owner` gave.
 fn dormant_owner_grant(authority: &Authority) {
     authority
-        .access((true, Some(OWNER_ROLE)), |e, tx, id, changes| {
+        .access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             for row in t.read(e, tx, t.grants)? {
                 let Val::Ctor(ctor, values) = &row else {
@@ -905,7 +905,7 @@ fn a_bundle_with_no_text_cannot_be_read_until_it_is_presented_or_retired() {
         forge(db, |s, id| {
             s.deployed.registered.remove(&id);
         });
-        let got = authority.access((false, None), |e, tx, id, _| {
+        let got = authority.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let grants = t.grants(e, tx)?;
             let deleted = grants
