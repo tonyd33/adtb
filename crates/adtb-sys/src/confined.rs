@@ -1,6 +1,7 @@
 //! Paths confined to the roots a configuration names, each opened beneath its root held open with
 //! no symbolic link below it followed. Off Linux every confined op fails.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::fs::File;
 use std::io;
@@ -23,15 +24,68 @@ pub enum RootError {
     Io(io::Error),
 }
 
+/// What a failed write left undone.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Undone<E, F = RootError> {
+    /// The file was not written whole, and the commit did not run.
+    Write(F),
+    /// The commit failed.
+    Commit(E),
+}
+
+/// Why a write placed after its commit placed no file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum After<E, F = RootError> {
+    /// Nothing is left behind.
+    Undone(Undone<E, F>),
+    /// The written file could not be removed and stays at `staged`, a path from the root.
+    Left {
+        undone: Undone<E, F>,
+        staged: String,
+    },
+    /// The commit succeeded, and the written file could not be renamed into place; it stays at
+    /// `staged`, a path from the root.
+    Unplaced { error: F, staged: String },
+}
+
+impl<E, F> After<E, F> {
+    /// Returns it with each write failure `error` in place of its own and each `staged` path
+    /// `place` returns of it.
+    pub fn map<G>(self, error: impl Fn(F) -> G, place: impl Fn(String) -> String) -> After<E, G> {
+        let undone = |u| match u {
+            Undone::Write(e) => Undone::Write(error(e)),
+            Undone::Commit(e) => Undone::Commit(e),
+        };
+        match self {
+            After::Undone(u) => After::Undone(undone(u)),
+            After::Left { undone: u, staged } => After::Left {
+                undone: undone(u),
+                staged: place(staged),
+            },
+            After::Unplaced { error: e, staged } => After::Unplaced {
+                error: error(e),
+                staged: place(staged),
+            },
+        }
+    }
+}
+
+fn confined(e: io::Error) -> RootError {
+    if at::is_outside(&e) {
+        RootError::Outside
+    } else {
+        RootError::Io(e)
+    }
+}
+
 impl Root {
     fn run<T>(&self, op: impl FnOnce(&File) -> io::Result<T>) -> Result<T, RootError> {
-        op(&self.0).map_err(|e| {
-            if at::is_outside(&e) {
-                RootError::Outside
-            } else {
-                RootError::Io(e)
-            }
-        })
+        op(&self.0).map_err(confined)
+    }
+
+    /// Returns the directory `path` held open, a symbolic link in its path followed.
+    pub fn held(path: &Path) -> io::Result<Root> {
+        at::held(path).map(Root)
     }
 
     /// Returns the file `path` names opened to read.
@@ -48,7 +102,64 @@ impl Root {
     /// else behind. Fail with `Io` when an entry of any kind has the name, a dangling symbolic
     /// link included.
     pub fn write_new(&self, path: &str, bytes: &[u8]) -> Result<(), RootError> {
-        self.run(|root| at::write_new(root, path, bytes))
+        match self.write_new_after(path, bytes, || Ok::<(), Infallible>(())) {
+            Ok(()) => Ok(()),
+            Err(
+                After::Undone(Undone::Write(e))
+                | After::Left {
+                    undone: Undone::Write(e),
+                    ..
+                }
+                | After::Unplaced { error: e, .. },
+            ) => Err(e),
+            Err(
+                After::Undone(Undone::Commit(never))
+                | After::Left {
+                    undone: Undone::Commit(never),
+                    ..
+                },
+            ) => match never {},
+        }
+    }
+
+    /// Write `bytes` to a new file beside `path`, run `commit` once the file is written whole,
+    /// and once it succeeds rename the file to `path`. Fail when an entry of any kind has the
+    /// name `path`, a dangling symbolic link included, before the write or at the rename.
+    ///
+    /// Postconditions:
+    /// - Nothing is left at `path` or beside it unless `commit` succeeds, but a file that cannot
+    ///   be removed after a failure, which [`After::Left`] names.
+    /// - When `commit` succeeded and the rename fails, the file stays beside `path`, and
+    ///   [`After::Unplaced`] names it.
+    pub fn write_new_after<E>(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        commit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), After<E>> {
+        let staged = match at::stage(&self.0, path, bytes) {
+            Ok(staged) => staged,
+            Err((e, None)) => return Err(After::Undone(Undone::Write(confined(e)))),
+            Err((e, Some(staged))) => {
+                return Err(After::Left {
+                    undone: Undone::Write(confined(e)),
+                    staged: staged.at,
+                });
+            }
+        };
+        if let Err(e) = commit() {
+            return Err(match at::remove(&staged) {
+                Ok(()) => After::Undone(Undone::Commit(e)),
+                Err(_) => After::Left {
+                    undone: Undone::Commit(e),
+                    staged: staged.at,
+                },
+            });
+        }
+        at::place(&staged).map_err(|e| After::Unplaced {
+            error: confined(e),
+            staged: staged.at,
+        })
     }
 }
 
@@ -213,7 +324,26 @@ mod at {
         Err(unsupported())
     }
 
-    pub(super) fn write_new(_: &File, _: &str, _: &[u8]) -> io::Result<()> {
-        Err(unsupported())
+    /// No file is staged off Linux.
+    #[derive(Debug)]
+    pub(super) struct Staged {
+        pub(super) at: String,
+        never: std::convert::Infallible,
+    }
+
+    pub(super) fn stage(
+        _: &File,
+        _: &str,
+        _: &[u8],
+    ) -> Result<Staged, (io::Error, Option<Staged>)> {
+        Err((unsupported(), None))
+    }
+
+    pub(super) fn place(staged: &Staged) -> io::Result<()> {
+        match staged.never {}
+    }
+
+    pub(super) fn remove(staged: &Staged) -> io::Result<()> {
+        match staged.never {}
     }
 }

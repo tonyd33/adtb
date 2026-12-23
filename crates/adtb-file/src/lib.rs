@@ -14,6 +14,7 @@ use adtb_lang::schema::{self, Committed, TypeDefKind};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
 use adtb_lang::types::{Base, CtorSet, RelId, Ty};
 pub use adtb_sys::confined::Unresolved;
+pub use adtb_sys::confined::{After, Undone};
 use adtb_sys::confined::{Root, RootError, Roots};
 use unicode_normalization::UnicodeNormalization;
 
@@ -111,6 +112,57 @@ impl Disk {
             RootError::Outside => outside(),
             RootError::Io(e) => unwritable(e),
         })
+    }
+
+    /// Write `bytes` to a new file beside `path` as [`Disk::write`] would write `path`, run
+    /// `commit`, and once it succeeds rename the file to `path`.
+    ///
+    /// Postconditions:
+    /// - `commit` runs only once the file is written whole, and only when nothing had the name
+    ///   `path` before the write.
+    /// - Nothing is left at `path` or beside it unless `commit` succeeds, but a file that cannot
+    ///   be removed after a failure, which [`After::Left`] names.
+    /// - When `commit` succeeded and the rename fails, the file stays beside `path`, and
+    ///   [`After::Unplaced`] names it.
+    pub fn write_after<E>(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        confined: bool,
+        commit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), After<E, Refused>> {
+        let refused = |e: RootError| match e {
+            RootError::Outside => Refused::Outside(path.to_string()),
+            RootError::Io(e) => Refused::Unreadable(format!("{path}: {e}")),
+        };
+        let unwritten = |r: Refused| After::Undone(Undone::Write(r));
+        let owned;
+        let (root, below, dir): (&Root, String, PathBuf) = if confined {
+            let outside = || unwritten(Refused::Outside(path.to_string()));
+            let below = (self.exports.deepest(path))
+                .map_err(|e| unwritten(unresolved(path, &e)))?
+                .ok_or_else(outside)?;
+            if below.below().is_empty() {
+                return Err(outside());
+            }
+            let root = below
+                .root()
+                .map_err(|e| unwritten(refused(RootError::Io(e))))?;
+            let dir = self.root.join(below.configured());
+            (root, below.below().to_owned(), dir)
+        } else {
+            let io = |e| unwritten(refused(RootError::Io(e)));
+            let at = host::resolved(&self.root.join(path)).map_err(io)?;
+            let (Some(dir), Some(name)) = (at.parent(), at.file_name()) else {
+                return Err(unwritten(Refused::Unreadable(format!(
+                    "{path} names no file"
+                ))));
+            };
+            owned = Root::held(dir).map_err(io)?;
+            (&owned, name.to_string_lossy().into_owned(), dir.to_owned())
+        };
+        let placed = root.write_new_after(&below, bytes, commit);
+        placed.map_err(|a| a.map(refused, |s| dir.join(s).display().to_string()))
     }
 
     /// Returns the files `path` names as [`Files::read`] does, each opened beneath the file root

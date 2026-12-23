@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::{Disk, Refused};
+use crate::{After, Disk, Refused, Undone};
 
 /// The flips of a root's directory and symbolic link the writes or reads run across, and the
 /// least reads of each outcome.
@@ -182,5 +182,80 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
         refused >= FLIPS,
         "{refused} reads met the symbolic link, under {FLIPS}"
     );
+    fs::remove_dir_all(&base).expect("the scratch directory removed");
+}
+
+/// Returns the name of each entry of the directory `dir`, in order.
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = (fs::read_dir(dir).expect("the directory lists"))
+        .map(|e| {
+            e.expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A write placed after its commit, confined or not, runs the commit only once the file is
+/// written and its path is free, renames the file into place only when the commit succeeds, and
+/// leaves nothing behind when the commit fails or never runs.
+#[test]
+fn a_write_after_a_commit_places_its_file_only_when_the_commit_succeeds() {
+    let base = scratch("after");
+    fs::create_dir_all(base.join("out")).expect("the export directory");
+    let disk = Disk::confined(&base, Vec::new(), vec![PathBuf::from("out")]);
+    for confined in [true, false] {
+        let failed = disk.write_after("out/failed.txt", b"a\n", confined, || {
+            assert_eq!(
+                1,
+                entries(&base.join("out")).len(),
+                "the file is written first"
+            );
+            Err("the commit failed")
+        });
+        assert_eq!(
+            Err(After::Undone(Undone::Commit("the commit failed"))),
+            failed,
+            "confined {confined}"
+        );
+        assert_eq!(
+            Vec::<String>::new(),
+            entries(&base.join("out")),
+            "confined {confined}"
+        );
+
+        let placed = disk.write_after("out/placed.txt", b"a\n", confined, || Ok::<(), ()>(()));
+        assert_eq!(Ok(()), placed, "confined {confined}");
+        assert_eq!(vec!["placed.txt".to_owned()], entries(&base.join("out")));
+        assert_eq!(
+            b"a\n".to_vec(),
+            fs::read(base.join("out/placed.txt")).unwrap()
+        );
+
+        let mut ran = false;
+        let taken = disk.write_after("out/placed.txt", b"b\n", confined, || {
+            ran = true;
+            Ok::<(), ()>(())
+        });
+        let exists = Refused::Unreadable("out/placed.txt: File exists (os error 17)".to_owned());
+        assert_eq!(
+            Err(After::Undone(Undone::Write(exists))),
+            taken,
+            "confined {confined}"
+        );
+        assert!(
+            !ran,
+            "confined {confined}: the commit ran over a taken path"
+        );
+        assert_eq!(vec!["placed.txt".to_owned()], entries(&base.join("out")));
+        assert_eq!(
+            b"a\n".to_vec(),
+            fs::read(base.join("out/placed.txt")).unwrap()
+        );
+        fs::remove_file(base.join("out/placed.txt")).expect("the placed file removed");
+    }
     fs::remove_dir_all(&base).expect("the scratch directory removed");
 }

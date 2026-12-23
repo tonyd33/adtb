@@ -126,7 +126,9 @@ Preconditions:
 `confined::Roots` holds the roots a configuration names, each relative
 one resolved against a base directory; `confined::Root` is one of them
 held open, opened at its first use with a symbolic link in its own path
-followed. No other way builds a `Root`:
+followed. `Root::held` holds open a directory a caller resolved itself,
+for a write beside a path no root confines. No other way builds a
+`Root`:
 
 ```text
 Roots::new(base, roots) -> Roots
@@ -137,7 +139,21 @@ below.root() -> io::Result<&Root>
 root.read_only(path) -> Result<File, RootError>
 root.list(dir) -> Result<Vec<String>, RootError>
 root.write_new(path, bytes) -> Result<(), RootError>    // whole or absent; an existing name fails
+root.write_new_after(path, bytes, commit) -> Result<(), After<E>>
+Root::held(dir) -> io::Result<Root>
 ```
+
+`write_new_after` writes the bytes to a new file beside `path`, runs
+`commit` once the file is written whole and synced, and renames the file
+to `path`, never over an existing name, only once `commit` succeeds.
+Postconditions:
+
+- `commit` runs only when no entry had the name `path` before the write.
+- Nothing is left at `path` or beside it unless `commit` succeeds, but a
+  file that cannot be removed after a failure, which `After::Left`
+  names with what failed.
+- When the rename fails after `commit` succeeded, the file stays beside
+  `path`, and `After::Unplaced` names it.
 
 Invariants:
 

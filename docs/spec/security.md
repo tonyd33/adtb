@@ -950,7 +950,10 @@ has left the database, by this archive or an earlier one, or no bytes
 when none has: the block number and its last commit position's epoch
 and LSN, each as eight little-endian bytes, then the block hash. The
 next block sealed after that block is numbered on from it and chains
-to its hash.
+to its hash. The file appears at its path only once the archive
+commits: an archive that does not commit leaves no file, and one that
+commits but cannot rename its file into place is refused as `Invalid`
+naming the file it wrote beside the path.
 
 ### 8.3 Ledger
 

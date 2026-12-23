@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use adtb_file::{After, Refused, Undone};
 use adtb_lang::check::Command;
 use adtb_lang::types::{Base, Fields, Ty};
 
@@ -195,6 +196,10 @@ impl<R: Runtime> Entered<'_, R> {
     /// Archive to `path` the rows of `catalog::audit` through `n` and the ledger that covers
     /// them, then remove them and record it as `by`, in a transaction of its own. Returns the
     /// command's row.
+    ///
+    /// Postconditions:
+    /// - The file appears at `path` only once the transaction commits, written beside it first.
+    /// - When the transaction does not commit, the file written beside `path` is removed.
     fn archive(
         &self,
         n: i64,
@@ -251,14 +256,27 @@ impl<R: Runtime> Entered<'_, R> {
                 seals: cut.closed,
             };
             self.db.remove_ledger(&tx, &gone).map_err(failed)?;
-            self.write_archive(path, text.as_bytes(), confined)?;
-            Ok(digest)
+            Ok((digest, text))
         })();
-        let digest = match done {
-            Ok(digest) => digest,
+        let (digest, text) = match done {
+            Ok(done) => done,
             Err(e) => return Err(either(self.abandon(id, tx, || e))),
         };
-        self.db.commit(tx, Recorded::EngineOnly).map_err(failed)?;
+        let mut held = Some(tx);
+        let placed = (self.db.files()).write_after(path, text.as_bytes(), confined, || {
+            let tx = held.take().expect("a write runs its commit at most once");
+            self.db
+                .commit(tx, Recorded::EngineOnly)
+                .map(drop)
+                .map_err(failed)
+        });
+        if let Err(after) = placed {
+            let e = self.unarchived(path, after);
+            return Err(match held {
+                Some(tx) => either(self.abandon(id, tx, || e)),
+                None => e,
+            });
+        }
         let ty = Ty::Record(Fields::new([
             ("digest".into(), Ty::Base(Base::Bytes)),
             ("through".into(), Ty::Base(Base::I64)),
@@ -315,25 +333,51 @@ impl<R: Runtime> Entered<'_, R> {
         Ok(rows(self.schema(), ty, vec![row]))
     }
 
-    /// Write `bytes` to the new file `path`, confined to the export roots when `confined`.
-    fn write_archive(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Error> {
-        self.db
-            .files()
-            .write(path, bytes, confined)
-            .map_err(|refused| match refused {
-                adtb_file::Refused::Outside(_) => self.write_error(
-                    TxnId::NONE,
-                    write::Error::Denied(format!("path `{path}` is outside export_roots")),
-                ),
-                adtb_file::Refused::Unreadable(detail) => self.write_error(
-                    TxnId::NONE,
-                    write::Error::Exec(exec::Error::Rejected {
-                        source: path.to_owned(),
-                        line: 0,
-                        detail,
-                    }),
-                ),
-            })
+    /// Returns the failure of an archive to `path` that placed no file there, as `after` states:
+    /// the refusal of the write, the commit's failure, or, once the archive committed, the
+    /// failure to rename its file, naming where the file is.
+    fn unarchived(&self, path: &str, after: After<Error, Refused>) -> Error {
+        let refusal = |refused: Refused, left: Option<&str>| match refused {
+            Refused::Outside(_) => self.write_error(
+                TxnId::NONE,
+                write::Error::Denied(format!("path `{path}` is outside export_roots")),
+            ),
+            Refused::Unreadable(detail) => self.write_error(
+                TxnId::NONE,
+                write::Error::Exec(exec::Error::Rejected {
+                    source: path.to_owned(),
+                    line: 0,
+                    detail: match left {
+                        Some(staged) => {
+                            format!("{detail}; the file written as `{staged}` is left")
+                        }
+                        None => detail,
+                    },
+                }),
+            ),
+        };
+        match after {
+            After::Undone(Undone::Write(r)) => refusal(r, None),
+            After::Left {
+                undone: Undone::Write(r),
+                staged,
+            } => refusal(r, Some(&staged)),
+            After::Undone(Undone::Commit(e))
+            | After::Left {
+                undone: Undone::Commit(e),
+                ..
+            } => e,
+            After::Unplaced { error, staged } => {
+                let why = match error {
+                    Refused::Outside(_) => format!("path `{path}` is outside export_roots"),
+                    Refused::Unreadable(detail) => detail,
+                };
+                Error::invalid(format!(
+                    "the archive committed, but its file was not renamed to `{path}`: {why}; \
+                     it is `{staged}`"
+                ))
+            }
+        }
     }
 }
 

@@ -24,26 +24,67 @@ pub(crate) fn read_only(root: &File, path: &str) -> io::Result<File> {
     resolve(root, path, libc::O_RDONLY | libc::O_NONBLOCK).map(File::from)
 }
 
-/// Write `bytes` to a new file at `path` beneath `root`, which appears whole or not at all,
-/// leaving nothing else behind. Fail when an entry of any kind has the name.
-pub(crate) fn write_new(root: &File, path: &str, bytes: &[u8]) -> io::Result<()> {
+/// A file written beside the path it is to be renamed to.
+#[derive(Debug)]
+pub(crate) struct Staged {
+    dir: File,
+    partial: CString,
+    name: CString,
+    /// The file's path from the root.
+    pub(crate) at: String,
+}
+
+/// Write `bytes` to a new file beside `path` beneath `root`, under a name no other write holds,
+/// and sync it. Fail when an entry of any kind has the name `path`.
+///
+/// Postconditions:
+/// - On failure the file is removed, or, when it cannot be, returned beside the failure.
+pub(crate) fn stage(
+    root: &File,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Staged, (io::Error, Option<Staged>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let (dir, name) = leaf(root, path)?;
+    let (dir, name) = leaf(root, path).map_err(|e| (e, None))?;
+    if kind(&dir, &name).is_some() {
+        return Err((io::Error::from_raw_os_error(libc::EEXIST), None));
+    }
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let partial = format!(
         ".{}.{}.{n}.partial",
         name.to_string_lossy(),
         std::process::id()
     );
+    let at = match path.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{partial}"),
+        None => partial.clone(),
+    };
     let dir = File::from(dir);
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
-    let mut file = File::from(resolve(&dir, &partial, flags)?);
-    let partial = c_str(partial.as_bytes())?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    let placed = written.and_then(|()| link(&dir, &partial, &name));
-    let removed = unlink(&dir, &partial, 0);
-    placed?;
-    removed
+    let mut file = File::from(resolve(&dir, &partial, flags).map_err(|e| (e, None))?);
+    let staged = Staged {
+        partial: c_str(partial.as_bytes()).map_err(|e| (e, None))?,
+        dir,
+        name,
+        at,
+    };
+    match file.write_all(bytes).and_then(|()| file.sync_all()) {
+        Ok(()) => Ok(staged),
+        Err(e) => Err(match remove(&staged) {
+            Ok(()) => (e, None),
+            Err(_) => (e, Some(staged)),
+        }),
+    }
+}
+
+/// Rename `staged` to the path it was written beside, failing when an entry has that name.
+pub(crate) fn place(staged: &Staged) -> io::Result<()> {
+    let to = (&staged.dir, &*staged.name);
+    renameat((&staged.dir, &staged.partial), to, libc::RENAME_NOREPLACE)
+}
+
+pub(crate) fn remove(staged: &Staged) -> io::Result<()> {
+    unlink(&staged.dir, &staged.partial, 0)
 }
 
 /// Returns the directory `path` held open as a root.
@@ -180,13 +221,6 @@ fn open_file(files: &Files, root: &File, path: &str, flags: libc::c_int) -> Resu
     })
 }
 
-/// Link the file `from` of `dir` under the new name `to` of `dir`.
-fn link(dir: &File, from: &CStr, to: &CStr) -> io::Result<()> {
-    let fd = dir.as_raw_fd();
-    // SAFETY: `fd` is an open descriptor and both names are NUL-terminated.
-    check(unsafe { libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0) })
-}
-
 fn unlink(dir: &impl AsRawFd, name: &CStr, flags: libc::c_int) -> io::Result<()> {
     // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated name.
     check(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) })
@@ -224,8 +258,8 @@ fn create_dir(dir: &OwnedFd, name: &CStr) -> Result<Done, IoError> {
 }
 
 fn renameat(
-    (from_dir, from): (&OwnedFd, &CStr),
-    (to_dir, to): (&OwnedFd, &CStr),
+    (from_dir, from): (&impl AsRawFd, &CStr),
+    (to_dir, to): (&impl AsRawFd, &CStr),
     flags: libc::c_uint,
 ) -> io::Result<()> {
     // SAFETY: both descriptors are open and both names NUL-terminated, outliving the call.
