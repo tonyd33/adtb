@@ -2,6 +2,7 @@
 //! them.
 
 use adtb_lang::ast::{AdhocItem, ExprKind, PeerStmt, RoleStmt};
+use adtb_lang::evolve::target_covers;
 use adtb_lang::types::{Base, Ty};
 use adtb_wire::scram::{ITERATIONS, SALT, Verifier};
 
@@ -12,8 +13,9 @@ use crate::runtime::Runtime;
 use crate::write::Txn;
 
 use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
+use super::grant::Calls;
 use super::store::Changes;
-use super::tables::{self, PeerRow, Role, Tables};
+use super::tables::{self, Grant, PeerRow, Role, Tables};
 use super::{RoleAuthority, denied, role_name, store};
 
 /// One statement of roles or peer mappings.
@@ -34,6 +36,12 @@ pub(super) enum Manage {
         ordinal: u64,
         listener: String,
     },
+}
+
+/// A statement of roles or peer mappings and the role issuing it.
+pub(super) struct Issued {
+    pub(super) statement: Manage,
+    pub(super) by: String,
 }
 
 impl Manage {
@@ -102,6 +110,10 @@ impl Manage {
     /// Stage the statement's rows in `changes`, read in `tx`, the transaction `id`, with its
     /// `Grant` audit row naming `by`.
     ///
+    /// Refuse `by`, unless it is the schema owner, with `Denied` before staging any row when the
+    /// role the statement names, or the role of the rule an unmap removes, is the schema owner or
+    /// holds a privilege or grant option that no grant of `by` covers.
+    ///
     /// Precondition: hold the write side of the deployed bundles when
     /// [`Manage::excludes_registrations`].
     pub(super) fn apply<R: Runtime>(
@@ -112,6 +124,9 @@ impl Manage {
         by: &str,
     ) -> Result<(), Error> {
         let t = Tables::new(e.schema(), id, None);
+        if let Some(target) = self.target(e, tx, &t)? {
+            admit_target(e, (tx, &t), by, &target)?;
+        }
         let statement = match self {
             Manage::CreateRole(name) => {
                 if t.roles(e, tx)?.iter().any(|r| r.name == *name) {
@@ -171,6 +186,72 @@ impl Manage {
             }
         };
         t.audit(e, changes, by, statement)
+    }
+
+    /// Returns the role the statement names, or the role of the rule an unmap removes, `None`
+    /// when the listener has no such rule.
+    fn target<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        t: &Tables<'_>,
+    ) -> Result<Option<String>, Error> {
+        Ok(match self {
+            Manage::CreateRole(role)
+            | Manage::DropRole(role)
+            | Manage::Password { role, .. }
+            | Manage::MapPeer { role, .. } => Some(role.clone()),
+            Manage::UnmapPeer { ordinal, listener } => (t.peer_rules(e, tx, listener)?.into_iter())
+                .find(|p| u64::try_from(p.ordinal) == Ok(*ordinal))
+                .map(|p| p.role),
+        })
+    }
+}
+
+/// Refuse `by` with `Denied`, unless it is the schema owner, when `target` is the schema owner or
+/// holds a privilege, or its grant option, that no grant of `by` covers. A dormant grant holds
+/// nothing.
+fn admit_target<R: Runtime>(
+    e: &Entered<'_, R>,
+    (tx, t): (&Txn, &Tables<'_>),
+    by: &str,
+    target: &str,
+) -> Result<(), Error> {
+    if by == OWNER_ROLE {
+        return Ok(());
+    }
+    if target == OWNER_ROLE {
+        return Err(denied(format!("role `{by}` may not name the schema owner")));
+    }
+    let grants = t.grants(e, tx)?;
+    let calls = Calls::new(e);
+    let live = |role: &str, g: &Grant| g.grantee == role && !g.dormant;
+    let covered = |g: &Grant| {
+        grants.iter().any(|a| {
+            live(by, a)
+                && a.privilege == g.privilege
+                && (a.grant_option || !g.grant_option)
+                && (a.target == g.target
+                    || target_covers(
+                        e.schema(),
+                        &calls,
+                        g.privilege,
+                        a.target.as_ref(),
+                        g.target.as_ref(),
+                    ))
+        })
+    };
+    match grants.iter().find(|g| live(target, g) && !covered(g)) {
+        None => Ok(()),
+        Some(g) => Err(denied(format!(
+            "role `{by}` lacks what role `{target}` holds: {}{}",
+            g.printed(e.schema()),
+            if g.grant_option {
+                " with grant option"
+            } else {
+                ""
+            }
+        ))),
     }
 }
 

@@ -27,7 +27,7 @@ use super::super::text::{DynRows, Prepared};
 use super::super::{Closes, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId};
 use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
-use super::manage::Manage;
+use super::manage::Issued;
 use super::result::{Completion, Layout};
 use super::store::Changes;
 use super::tables::{CallOrigin, CallRow, CommitBy};
@@ -41,7 +41,7 @@ pub(super) enum Work {
     Registered(Box<Bound>),
     Text,
     /// A statement of roles or peer mappings, whose text runs nothing else.
-    Manage(Box<Manage>),
+    Manage(Box<Issued>),
 }
 
 /// What a role's call keeps for its audit row and its recheck.
@@ -663,16 +663,18 @@ impl<R: Runtime> Call<R> {
             let local = &mut Local::default();
             match e.resumable(id, &tx, &self.admitted, local, (bounds, &mut || true)) {
                 Ok(rows) => {
-                    let Work::Manage(m) = &self.work else {
+                    let Work::Manage(issued) = &self.work else {
                         return self.commit(e, w, id, tx, rows);
                     };
+                    let m = &issued.statement;
                     let _writer = m.excludes_registrations().then(|| e.deployed.write(&e.rt));
-                    let by = self.role_call.as_ref().map_or(OWNER_ROLE, |c| &c.role);
                     let mut changes = Changes::default();
-                    let applied = m.apply(e, (&tx, id), &mut changes, by).and_then(|()| {
-                        (changes.apply(e, &tx, self.grant.as_ref()))
-                            .map_err(|err| e.write_error(id, err))
-                    });
+                    let applied = m
+                        .apply(e, (&tx, id), &mut changes, &issued.by)
+                        .and_then(|()| {
+                            (changes.apply(e, &tx, self.grant.as_ref()))
+                                .map_err(|err| e.write_error(id, err))
+                        });
                     match applied {
                         Ok(()) => return self.commit(e, w, id, tx, rows),
                         Err(err) => {

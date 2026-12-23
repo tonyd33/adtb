@@ -155,6 +155,17 @@ family (§3.2), or `R` is the grantor of a deployment grant, refused
 naming those rows; the schema owner revokes them first. `drop role
 owner` and `create role owner` are refused.
 
+A role statement issued by a role other than the schema owner may not
+reach past what that role holds. `create role R`, `drop role R`, `alter
+role R password p`, `map peer ... to R`, and `unmap peer` of a rule
+mapping to `R`, are refused as `Denied`, before anything is written,
+when `R` is the schema owner, or when `R` holds a privilege that no
+grant of the issuing role gives: a grant of the same privilege on the
+same target or one covering it (§3.2, §3.3), with the grant option when
+`R`'s grant has one. A dormant grant holds nothing. The refused
+statement changes no row and is audited as a call refused for lack of
+a privilege (§8.1).
+
 Dropping a role atomically deletes its deployment grants and the peer
 mappings naming it.
 Other roles' peer mappings and their ordinals are unchanged. A refused
@@ -202,7 +213,9 @@ its handle acts as the schema-owner role and holds every privilege
 
 Peer mappings are deployment state, rows of `catalog::peer_mappings`
 keyed by listener name and ordinal, moved and dumped with the file.
-A role holding `schema` changes them with two ad hoc statements:
+A role holding `schema` changes them with two ad hoc statements, and
+neither maps to, nor removes a rule mapping to, the schema owner or a
+role holding more than the issuing role (§2.1):
 
 ```adt
 map peer "CN=*.web.internal" on tls_main to web

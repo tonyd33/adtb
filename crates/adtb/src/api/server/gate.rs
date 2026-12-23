@@ -21,7 +21,7 @@ use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
 use super::call::{RoleCall, Work};
 use super::grant::Calls;
-use super::manage::Manage;
+use super::manage::{Issued, Manage};
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CallRow, Tables, service};
 use super::task::{TaskOptions, args_hash};
@@ -160,7 +160,12 @@ impl<R: Runtime> RoleSession<R> {
                 )?;
                 p.writes |= managed.is_some();
                 let p = e.admit_text(Ok(p)).map_err(TextError::Other)?;
-                let work = managed.map_or(Work::Text, |m| Work::Manage(Box::new(m)));
+                let work = managed.map_or(Work::Text, |statement| {
+                    Work::Manage(Box::new(Issued {
+                        statement,
+                        by: self.name.clone(),
+                    }))
+                });
                 Ok((p, work, items))
             });
         let (p, work, items) = match checked {

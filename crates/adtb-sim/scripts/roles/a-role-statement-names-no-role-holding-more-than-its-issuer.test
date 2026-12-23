@@ -1,0 +1,98 @@
+# A role statement of a role but the schema owner refuses, with only its Denied row written, to
+# name the owner, to name a role holding a privilege or grant option its issuer lacks, or to
+# remove a peer rule mapping to either.
+seed 1
+use empty
+
+role w
+
+role web
+
+grant
+  grant adhoc to w
+  grant schema to w
+  grant monitor to web
+
+run
+  map peer "ops" on local to owner
+
+run
+  map peer "web" on local to web
+
+as w failed Denied { detail: "role `w` may not name the schema owner" }
+  map peer "*" on local to owner
+
+as w failed Denied { detail: "role `w` may not name the schema owner" }
+  create role owner
+
+as w failed Denied { detail: "role `w` may not name the schema owner" }
+  drop role owner
+
+as w failed Denied { detail: "role `w` may not name the schema owner" }
+  unmap peer 1 on local
+
+as w failed Denied { detail: "role `w` lacks what role `web` holds: `monitor` given by `owner` to `web`" }
+  map peer "*" on local to web
+
+as w failed Denied { detail: "role `w` lacks what role `web` holds: `monitor` given by `owner` to `web`" }
+  unmap peer 2 on local
+
+as w failed Denied { detail: "role `w` lacks what role `web` holds: `monitor` given by `owner` to `web`" }
+  drop role web
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "w")
+----
+7
+
+query rowsort
+  from m in catalog::peer_mappings select { ordinal: m.ordinal, pattern: m.pattern, role: m.role }
+----
+{ ordinal: 1, pattern: "ops", role: "owner" }
+{ ordinal: 2, pattern: "web", role: "web" }
+
+grant
+  grant monitor to w
+  grant monitor to web with grant option
+
+as w failed Denied { detail: "role `w` lacks what role `web` holds: `monitor` given by `owner` to `web` with grant option" }
+  map peer "*" on local to web
+
+grant
+  grant monitor to w with grant option
+
+as w run
+  map peer "*" on local to web
+
+as w run
+  unmap peer 2 on local
+
+as w run
+  drop role web
+
+as owner run
+  map peer "root" on local to owner
+
+query rowsort
+  from m in catalog::peer_mappings select { ordinal: m.ordinal, pattern: m.pattern, role: m.role }
+----
+{ ordinal: 1, pattern: "ops", role: "owner" }
+{ ordinal: 2, pattern: "root", role: "owner" }
+
+query rowsort
+  from a in catalog::audit.Grant where a.role != "owner" select { role: a.role, statement: a.statement }
+----
+{ role: "w", statement: "drop role web" }
+{ role: "w", statement: "map peer \"*\" on local to web" }
+{ role: "w", statement: "unmap peer 2 on local" }
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "w")
+----
+8
+
+query rowsort
+  from r in catalog::roles select r.name
+----
+"owner"
+"w"

@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use adtb::runtime::Threads;
 use adtb::{Capability, Database, Error, Log, Registration, RejectReason, Value};
+use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
+use adtb_testkit::Rng;
 use adtb_testkit::profile::{count, sweep};
 
 use adtb_simkit::open::options;
@@ -650,4 +652,294 @@ fn a_family_grant_beside_a_registration_records_the_signature_it_saw_or_names_bo
         });
         assert_eq!(Outcome::Finished, finished, "seed={seed}");
     }
+}
+
+/// Each privilege the search grants, as a grant writes it and as a refusal prints it.
+const ITEMS: [(&str, &str); 6] = [
+    ("adhoc", "`adhoc`"),
+    ("schema", "`schema`"),
+    ("monitor", "`monitor`"),
+    ("maintain", "`maintain`"),
+    (
+        "read catalog::functions",
+        "`read` on `catalog::functions frozen (id, module, name, signature, deterministic, hash, dropped, Language.body, Wasm.code, Wasm.export, Host.symbol, Host.version, Aggregate.body)`",
+    ),
+    (
+        "read catalog::functions.Host",
+        "`read` on `catalog::functions.Host frozen (id, module, name, signature, deterministic, hash, dropped, Host.symbol, Host.version)`",
+    ),
+];
+
+/// Returns whether a grant of item `by` gives what a grant of item `item` gives: the same item,
+/// or read on the whole relation over read on one of its constructors.
+fn covers(by: usize, item: usize) -> bool {
+    by == item || (by, item) == (4, 5)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Statement {
+    Create,
+    Drop,
+    Password,
+    Map,
+    Unmap,
+}
+
+const STATEMENTS: [Statement; 5] = [
+    Statement::Create,
+    Statement::Drop,
+    Statement::Password,
+    Statement::Map,
+    Statement::Unmap,
+];
+
+/// The items a role holds, each with whether it holds the grant option.
+type Held = Vec<(usize, bool)>;
+
+/// Returns `adhoc` and `schema`, which a role statement over a session needs, and each other item
+/// at even odds, each option at even odds.
+fn issuer_holds(rng: &mut Rng) -> Held {
+    let mut held = Held::new();
+    for i in 0..ITEMS.len() {
+        if i < 2 || rng.below(2) == 0 {
+            held.push((i, rng.below(2) == 0));
+        }
+    }
+    held
+}
+
+/// Returns items `of` covers when `within`, else items drawn at one in three, each option at even
+/// odds.
+fn target_holds(rng: &mut Rng, of: &Held, within: bool) -> Held {
+    let mut held = Held::new();
+    if within {
+        for &(i, option) in of {
+            let item = if i == 4 && rng.below(2) == 0 { 5 } else { i };
+            if rng.below(2) == 0 {
+                held.push((item, option && rng.below(2) == 0));
+            }
+        }
+    } else {
+        for i in 0..ITEMS.len() {
+            if rng.below(3) == 0 {
+                held.push((i, rng.below(2) == 0));
+            }
+        }
+    }
+    held.sort_unstable();
+    held.dedup_by_key(|(i, _)| *i);
+    held
+}
+
+fn give(db: &Database<SimRuntime>, role: &str, held: &Held) {
+    let authority = db.role_authority();
+    authority.create_role(role).expect("the role is created");
+    let owner = authority.session("owner").expect("the owner's session");
+    for &(i, option) in held {
+        let with = if option { " with grant option" } else { "" };
+        let text = format!("grant {} to {role}{with}", ITEMS[i].0);
+        authority.grant(&owner, &text).expect(&text);
+    }
+}
+
+/// The rows a role statement can write, and the counts of the `Denied` and `Grant` audit rows of
+/// `role`.
+fn written(db: &Database<SimRuntime>, role: &str) -> (Vec<Vec<String>>, usize, usize) {
+    let rows = [
+        "from r in catalog::roles select r",
+        "from g in catalog::grants select g",
+        "from c in catalog::credentials select c",
+        "from m in catalog::peer_mappings select m",
+    ]
+    .map(|q| sorted(result(db, q)));
+    let count = |ctor: &str| {
+        let q = format!("count(a for a in catalog::audit.{ctor} where a.role == \"{role}\")");
+        api::query(db, &q)[0].parse().expect("a count")
+    };
+    (rows.to_vec(), count("Denied"), count("Grant"))
+}
+
+fn denied_as(detail: &str) -> Error {
+    Error::Rejected {
+        reason: RejectReason::Denied {
+            detail: detail.to_owned(),
+        },
+    }
+}
+
+/// One drawn role statement: who issues it, what it names, and what each holds.
+struct Case {
+    statement: Statement,
+    issuer: String,
+    target: String,
+    mine: Held,
+    theirs: Held,
+    /// The target is a role that does not exist.
+    fresh: bool,
+    listener: String,
+}
+
+impl Case {
+    fn draw(rng: &mut Rng, case: usize) -> Case {
+        let statement = STATEMENTS[case % STATEMENTS.len()];
+        let issuer_owner = rng.below(8) == 0;
+        let target_owner = rng.below(6) == 0;
+        let fresh = statement == Statement::Create && !target_owner && rng.below(4) == 0;
+        let mine = if issuer_owner {
+            Held::new()
+        } else {
+            issuer_holds(rng)
+        };
+        let within = (case / STATEMENTS.len()).is_multiple_of(2);
+        let theirs = if target_owner || fresh {
+            Held::new()
+        } else {
+            target_holds(rng, &mine, within)
+        };
+        let name = |owner: bool, prefix: &str| {
+            if owner {
+                "owner".to_owned()
+            } else {
+                format!("{prefix}{case}")
+            }
+        };
+        Case {
+            statement,
+            issuer: name(issuer_owner, "a"),
+            target: name(target_owner, "t"),
+            mine,
+            theirs,
+            fresh,
+            listener: format!("l{case}"),
+        }
+    }
+
+    fn text(&self) -> String {
+        let (target, listener) = (&self.target, &self.listener);
+        match self.statement {
+            Statement::Create => format!("create role {target}"),
+            Statement::Drop => format!("drop role {target}"),
+            Statement::Password => format!("alter role {target} password p"),
+            Statement::Map => format!("map peer \"x\" on {listener} to {target}"),
+            Statement::Unmap => format!("unmap peer 1 on {listener}"),
+        }
+    }
+
+    /// Returns the detail of the refusal the sets call for: naming the owner as a role but the
+    /// owner, or naming a role holding the first item, in grant order, no item of the issuer
+    /// covers with its option.
+    fn refusal(&self) -> Option<String> {
+        let (issuer, target) = (&self.issuer, &self.target);
+        if issuer == "owner" {
+            return None;
+        }
+        if target == "owner" {
+            return Some(format!("role `{issuer}` may not name the schema owner"));
+        }
+        let lacked = self.theirs.iter().find(|&&(item, option)| {
+            !(self.mine.iter()).any(|&(by, held)| covers(by, item) && (held || !option))
+        });
+        lacked.map(|&(item, option)| {
+            let with = if option { " with grant option" } else { "" };
+            format!(
+                "role `{issuer}` lacks what role `{target}` holds: {} given by `owner` to `{target}`{with}",
+                ITEMS[item].1
+            )
+        })
+    }
+
+    /// Returns the outcome of the statement: the refusal the sets call for, or the statement's
+    /// own.
+    fn expected(&self) -> Option<Error> {
+        if let Some(detail) = self.refusal() {
+            return Some(denied_as(&detail));
+        }
+        match self.statement {
+            Statement::Create if !self.fresh => Some(Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: format!("role `{}` already exists", self.target),
+                },
+            }),
+            Statement::Drop if self.target == "owner" => {
+                Some(denied_as("the role is required by the schema log"))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Run `case` over a session of its issuer, asserting its outcome, that a refusal writes no row
+/// but a `Denied` row when it is a denial, and that a statement that runs writes its `Grant` row.
+fn run_case(rt: &SimRuntime, db: &Database<SimRuntime>, case: &Case, what: &str) {
+    let authority = db.role_authority();
+    if case.issuer != "owner" {
+        give(db, &case.issuer, &case.mine);
+    }
+    if case.target != "owner" && !case.fresh {
+        give(db, &case.target, &case.theirs);
+    }
+    if case.statement == Statement::Unmap {
+        (authority.map_peer("x", &case.listener, &case.target)).expect("the rule is mapped");
+    }
+    let before = written(db, &case.issuer);
+    let session = authority
+        .session(&case.issuer)
+        .expect("the issuer's session");
+    let password = [("p", Ty::Base(Base::Text), Value::text("p"))];
+    let got = api::task_bound(rt, &session, &case.text(), &password).map(drop);
+    let after = written(db, &case.issuer);
+    match case.expected() {
+        Some(e) => {
+            let denial = matches!(
+                &e,
+                Error::Rejected {
+                    reason: RejectReason::Denied { .. }
+                }
+            );
+            assert_eq!(Some(&e), got.as_ref().err(), "{what}");
+            assert_eq!(
+                before.0, after.0,
+                "{what}: a refused statement writes no row"
+            );
+            assert_eq!(
+                before.1 + usize::from(denial),
+                after.1,
+                "{what}: Denied rows"
+            );
+            assert_eq!(before.2, after.2, "{what}: Grant rows");
+        }
+        None => {
+            assert_eq!(Ok(()), got, "{what}");
+            assert_eq!(before.1, after.1, "{what}: Denied rows");
+            assert_eq!(before.2 + 1, after.2, "{what}: Grant rows");
+        }
+    }
+}
+
+#[test]
+fn a_role_statement_of_a_role_but_the_owner_names_no_role_holding_more_than_it() {
+    let seed = 219;
+    let floor = 3;
+    let base = count(4) as usize * STATEMENTS.len();
+    once(seed, |rt| {
+        let db = roles_db(&rt);
+        let mut rng = Rng::new(seed);
+        let mut reached = [[0; 2]; STATEMENTS.len()];
+        let mut case = 0;
+        while case < base || reached.iter().flatten().any(|&n| n < floor) {
+            assert!(case < 400, "seed={seed}: {reached:?} after {case} cases");
+            let drawn = Case::draw(&mut rng, case);
+            let what = format!(
+                "seed={seed} case={case}: {} {:?}, {}, {:?}",
+                drawn.issuer,
+                drawn.mine,
+                drawn.text(),
+                drawn.theirs
+            );
+            run_case(&rt, &db, &drawn, &what);
+            reached[case % STATEMENTS.len()][usize::from(drawn.refusal().is_some())] += 1;
+            case += 1;
+        }
+        db.close().expect("close");
+    });
 }
