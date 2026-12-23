@@ -1537,7 +1537,7 @@ process runs in the program's session.
 | `FileRead` | an external file ([interop.md](interop.md#3-file-scans)) |
 | `LogFlush` | the log to be flushed at commit |
 | `Internal` | a short-term wait inside the engine; `what` is implementation-defined |
-| `SafeSnapshot` | a safe snapshot for a declared read-only transaction ([transactions.md](transactions.md#64-read-only-transactions)) |
+| `SafeSnapshot` | a safe snapshot, for a declared read-only transaction or a `verify` ([transactions.md](transactions.md#64-read-only-transactions)) |
 | `Inserter` | a concurrent transaction inserting the same key into the named index to finish |
 | `Admission` | admission (§8.1); the call's state is then `Queued` |
 
