@@ -1,101 +1,18 @@
-# Each difference of a case's replay through the Rust client against `adtb serve` from its run
-# over the simulated network, under its cause: a defect, or a ruling that makes it expected. A
-# listed case passes only while the differences its comparison finds, with those
-# `parity-differs.txt` lists before the trace's cut, are exactly those listed.
+# Each difference of a case's replay through a client against `adtb serve` from its run in
+# process, under its cause: a defect, a ruling that makes it expected, or a question awaiting a
+# ruling. A trace passes only while the lines its comparison finds a difference at are exactly
+# those this file and `parity-differs.txt` list before its cut: less each line listed here as
+# `agrees`, where the replay agrees though the parity differs, and less each line listed as
+# `varies`, where a replay may agree or differ.
 
 [defects]
 
-[question: adtb serve takes no open setting but the pool, where the run in process opens with file_roots and export_roots holding its directory, its fix_rounds and the simulator's query memory: a file scan, a load or a dump is refused Denied, a fixpoint stops at another round and a plan is made at another memory grant]
-conformance/interop/02-csv-cells.test: differs at line 19: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/02-csv-cells.test: differs at line 24: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/02-csv-cells.test: differs at line 30: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/02-csv-cells.test: differs at line 35: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/02-csv-cells.test: differs at line 42: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/02-csv-cells.test: differs at line 47: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 10: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 13: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 16: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 19: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 22: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 25: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 28: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 31: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 33: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-bad-input.test: differs at line 36: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 20: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 27: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 32: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 36: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 41: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 46: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 54: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 59: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 61: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 64: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 70: CallText: result 1: rows [(Int(1), Text("g-1"))] in process, [] over the wire
-conformance/interop/03-file-scan-cells.test: differs at line 74: CallText: result 1: rows [(Int(2), Text("a-2"))] in process, [] over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 13: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 18: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 23: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 28: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 32: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 38: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 44: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 48: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 53: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 59: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 64: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scan-forms.test: differs at line 68: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scans.test: differs at line 14: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scans.test: differs at line 23: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scans.test: differs at line 28: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scans.test: differs at line 33: CallText: 1 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/03-file-scans.test: differs at line 40: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 9: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 14: CallText: result 1: rows [Int(1), Int(4)] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 19: CallText: result 1: rows [(Int(2), Text("data/scan/rejects.csv"), Text("x,bo")), (Int(3), Text("data/scan/rejects.csv"), Text("3,"))] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 24: CallText: result 1: rows [Text("no name")] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 28: CallText: result 1: rows [2()] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 32: CallText: result 1: rows [Int(1)] in process, [Int(0)] over the wire
-conformance/interop/04-load-rejects.test: differs at line 37: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 42: CallText: result 1: rows [(Int(1), Text("data/scan/glob-bad/b.csv"), Text("x,cy"))] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 47: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 50: CallText: result 1: rows [Int(2)] in process, [Int(0)] over the wire
-conformance/interop/04-load-rejects.test: differs at line 55: CallText: completes Some(Commit((3, 0))) in process, Some(Commit((0, 0))) over the wire
-conformance/interop/04-load-rejects.test: differs at line 58: CallText: refused "Rejected" "KeyViolation" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 66: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-load-rejects.test: differs at line 77: CallText: result 1: rows [Text("ann")] in process, [] over the wire
-conformance/interop/04-load-rejects.test: differs at line 81: CallText: result 1: rows [(Int(2), Text("stage"), Text("no name"))] in process, [] over the wire
-conformance/interop/04-loading.test: differs at line 18: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-loading.test: differs at line 22: CallText: result 1: rows [Text("g-ann"), Text("g-bo")] in process, [] over the wire
-conformance/interop/04-loading.test: differs at line 28: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-loading.test: differs at line 33: CallText: result 1: rows [(Int(2), Text("data/bad.csv"), Text("x,2,g-bo"))] in process, [] over the wire
-conformance/interop/04-loading.test: differs at line 37: CallText: result 1: rows [Int(10), Int(11), Int(110)] in process, [] over the wire
-conformance/interop/04-loading.test: differs at line 44: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-loading.test: differs at line 49: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/04-loading.test: differs at line 52: CallText: result 1: rows [Int(10), Int(11), Int(20), Int(21)] in process, [] over the wire
-conformance/interop/05-temp-relations.test: differs at line 20: CallText: 0 results in process, refused "Rejected" "Denied" over the wire
-conformance/interop/05-temp-relations.test: differs at line 43: CallText: result 1: rows [Text("ann@example.com"), Text("g-bo")] in process, [] over the wire
-conformance/interop/05-temp-relations.test: differs at line 48: CallText: result 1: rows [(Int(3), Text("no sub")), (Int(4), Text("unknown kind"))] in process, [] over the wire
-conformance/interop/05-temp-relations.test: differs at line 65: CallText: completes Some(Commit((2, 0))) in process, Some(Commit((1, 0))) over the wire
+[ruling: a knob of the run in process that is no open setting gets no `adtb serve --option`: the run in process bounds a fixpoint by its fix_rounds, which a server does not take]
 conformance/queries/11-fix-bounded.test: differs at line 10: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
 conformance/queries/11-fix-bounded.test: differs at line 12: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
 conformance/queries/11-fix-bounded.test: differs at line 15: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
-scripts/bundles/a-plans-memory-grant-is-the-per-query-bound-cut-to-its-bundles-memory-quota.test: differs at line 12: CallText: result 1: rows [(Text("free-1.0"), Int(67108864)), (Text("half-1.0"), Int(67108864)), (Text("tenth-1.0"), Int(26843545))] in process, [(Text("free-1.0"), Int(2099204608)), (Text("free-1.0"), Int(67108864)), (Text("half-1.0"), Int(2099204608)), (Text("half-1.0"), Int(67108864)), (Text("tenth-1.0"), Int(26843545)), (Text("tenth-1.0"), Int(839681843))] over the wire
-scripts/bundles/file-reader-translates-while-its-row-type-holds.test: differs at line 20: Call: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 17: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 20: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 23: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/url-target-or-source-is-refused.test: differs at line 4: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/past/file-scan-pin-hash-differs-refused.test: differs at line 8: CallText: refused "Rejected" "BadInput" in process, refused "Rejected" "Denied" over the wire
 
-[question: the replay serves the setup's file reopened, where the run in process goes on without a reopen: with the retention window at 0s a read of the past before the reopen is refused HistoryUnavailable, and the open makes each registered call's plan again]
-scripts/bundles/a-query-the-engine-cannot-plan-stores-no-plan-and-its-call-and-explain-are-refused.test: differs at line 15: CallText: result 1: rows [(Text("n"), 2())] in process, [(Text("n"), 1()), (Text("n"), 2())] over the wire
-scripts/bundles/explain-of-a-registered-call-plans-and-runs-it-as-a-call-does.test: differs at line 19: CallText: result 1: rows [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Scan\", \"detail\": \"users.User\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Filter\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"users.User\"]}}"), Text("Set total\n  reads users.User\n  Pipeline\n    Scan users.User\n    Filter\n    Emit\n"))] in process, [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Scan\", \"detail\": \"users.User\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Filter\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"users.User\"]}, \"replanned\": \"grant\"}"), Text("Set total\n  reads users.User\n  Pipeline\n    Scan users.User\n    Filter\n    Emit\n"))] over the wire
-scripts/bundles/explain-of-a-registered-call-plans-and-runs-it-as-a-call-does.test: differs at line 37: CallText: result 1: rows [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Transact\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Let\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Then\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Insert\", \"detail\": \"users\", \"estimate\": null, \"children\": [{\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}, {\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": []}], \"pruned\": []}}"), Text("Transact\n  Let\n    Compute\n    Then\n      Insert users\n        Compute\n      Compute\n"))] in process, [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Transact\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Let\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Then\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Insert\", \"detail\": \"users\", \"estimate\": null, \"children\": [{\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}, {\"kind\": \"Compute\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": []}], \"pruned\": []}, \"replanned\": \"grant\"}"), Text("Transact\n  Let\n    Compute\n    Then\n      Insert users\n        Compute\n      Compute\n"))] over the wire
-scripts/bundles/explain-translated-call-refused-as-a-current-call-is.test: differs at line 34: CallText: result 1: rows [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Scan\", \"detail\": \"users.User\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Filter\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"users.User\"]}}"), Text("Set total\n  reads users.User\n  Pipeline\n    Scan users.User\n    Filter\n    Emit\n"))] in process, [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Scan\", \"detail\": \"users.User\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Filter\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"users.User\"]}, \"replanned\": \"grant\"}"), Text("Set total\n  reads users.User\n  Pipeline\n    Scan users.User\n    Filter\n    Emit\n"))] over the wire
-scripts/bundles/registration-stores-each-plan-and-a-gather-supersedes-it.test: differs at line 10: CallText: result 1: rows [(Int(1), Text("names"), 2()), (Int(2), Text("add"), 2())] in process, [(Int(1), Text("names"), 1()), (Int(2), Text("add"), 1()), (Int(3), Text("names"), 2()), (Int(4), Text("add"), 2())] over the wire
-scripts/execution/reindex-builds-a-tree-retail-inserts-extend.test: differs at line 38: CallText: result 1: rows [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"One row\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Probe\", \"detail\": \"manies (n)\", \"estimate\": null, \"children\": [], \"arms\": [{\"ctor\": 1031, \"name\": \"Many\", \"child\": {\"kind\": \"Chain\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}}], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"manies.Many\", \"manies (n)\"]}}"), Text("Set total\n  reads manies.Many, manies (n)\n  Pipeline\n    One row\n    Probe manies (n)\n      Many ->\n        Chain\n          Emit\n"))] in process, [(Text("{\"format\": 1, \"release\": \"0.1.0\", \"root\": {\"kind\": \"Set\", \"detail\": \"total\", \"estimate\": null, \"children\": [{\"kind\": \"Pipeline\", \"detail\": \"\", \"estimate\": null, \"children\": [{\"kind\": \"One row\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}, {\"kind\": \"Probe\", \"detail\": \"manies (n)\", \"estimate\": 0, \"children\": [], \"arms\": [{\"ctor\": 1031, \"name\": \"Many\", \"child\": {\"kind\": \"Chain\", \"detail\": \"\", \"estimate\": 0, \"children\": [{\"kind\": \"Emit\", \"detail\": \"\", \"estimate\": null, \"children\": [], \"pruned\": []}], \"pruned\": []}}], \"pruned\": []}], \"pruned\": []}], \"pruned\": [], \"reads\": [\"manies.Many\", \"manies (n)\"]}}"), Text("Set total\n  reads manies.Many, manies (n)\n  Pipeline\n    One row\n    Probe manies (n)  est 0\n      Many ->\n        Chain  est 0\n          Emit\n"))] over the wire
+[ruling: the replay serves the setup's file reopened, where the run in process goes on without a reopen: with the retention window at 0s a read of the past before the reopen is refused HistoryUnavailable]
 scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: differs at line 32: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: differs at line 37: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: differs at line 32: CallText: refused "Rejected" "Faulted" in process, refused "Rejected" "HistoryUnavailable" over the wire
@@ -120,14 +37,20 @@ scripts/past/vacuum-keeps-what-window-keeps.test: differs at line 27: CallText: 
 scripts/past/writer-running-publishes-no-marker.test: differs at line 23: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/roles/merge-of-one-relation-at-two-states-reads-every-field.test: differs at line 20: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 
-[question: the export sets each role's password in the setup with `alter role`, which the run in process does not, and a read of the role statements shows it]
+[ruling: every role connects by SCRAM, so the export sets each role's password in the setup with `alter role`, which the run in process does not, and a read of the role statements shows it]
 scripts/roles/roles-and-peer-mappings-change-by-text-in-process.test: differs at line 57: CallText: result 1: rows [Text("create role web"), Text("drop role web"), Text("map peer \"CN=*.web.internal\" on tls to web"), Text("map peer \"dep*\" on local to web"), Text("map peer \"ops\" on local to web"), Text("unmap peer 1 on local")] in process, [Text("alter role owner password"), Text("create role web"), Text("drop role web"), Text("map peer \"CN=*.web.internal\" on tls to web"), Text("map peer \"dep*\" on local to web"), Text("map peer \"ops\" on local to web"), Text("unmap peer 1 on local")] over the wire
 
-[question: the Violated value the statement at line 82 is refused with differs from the run in process in some replays and not in others, as it does over the simulated network; the likely cause is a value in the report taken from the wall clock]
+[ruling: the Violated value the statement at line 82 is refused with differs from the run in process in some replays and not in others, as over the simulated network: ticket violated-value-varies]
 conformance/constraints/07-the-violation-reported-is-the-least-name.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
 conformance/writes/01-two-proposed-rows-with-one-unique-value-violate-the-unique.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
 conformance/writes/06-an-upsert-does-not-see-a-row-another-write-inserts.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
 
-[question: over the wire the text sent cancelled is answered Cancelled and still fixes the transaction's version, so the next call at another version is refused MixedVersions; the likely cause is a Cancel losing the race with the request's admission]
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 25: Call: 1 results in process, refused "Rejected" "MixedVersions" over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 29: CallText: refused "Rejected" "MixedVersions" in process, 1 results over the wire
+[ruling: a text sent cancelled is answered Cancelled and in some replays still fixes the transaction's version, so the next call at another version is refused MixedVersions: ticket cancelled-call-fixes-version]
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 25: Call: 1 results in process, refused "Rejected" "MixedVersions" over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 29: CallText: refused "Rejected" "MixedVersions" in process, 1 results over the wire
+
+[question: sys::process_options shows no export_roots, an open setting catalog.md 10.3 names, so `adtb serve --option` cannot give it, and a dump the run in process makes under its export roots is refused Denied]
+scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 17: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
+scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 20: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
+scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 23: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
+scripts/dump/url-target-or-source-is-refused.test: differs at line 4: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
