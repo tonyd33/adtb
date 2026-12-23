@@ -1048,11 +1048,13 @@ fn scrubbing_under_real_writers_finds_nothing() {
                 }
             });
         }
-        for round in 0..profile::deep(8) {
+        let mut round = 0;
+        while round < profile::deep(8) || writes.load(Ordering::Relaxed) < profile::deep(101) {
             attempt(&db, "vacuum users", None, &writes);
             attempt(&db, "reindex users", None, &writes);
             std::thread::sleep(Duration::from_millis(50));
             assert_eq!(Vec::<String>::new(), text(&db, FINDINGS), "round {round}");
+            round += 1;
         }
         drop(stopping);
     });
