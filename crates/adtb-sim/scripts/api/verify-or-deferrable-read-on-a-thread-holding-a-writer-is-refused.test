@@ -1,6 +1,10 @@
 # A verify or a deferrable read waits for every running read-write transaction, so on a thread
-# holding one open, written to or not, it is refused; once that transaction ends it runs.
+# holding one open, written to or not, it is refused; once that transaction ends it runs. Over the
+# wire it waits for that transaction, which only its limit ends.
 use paid-shop
+
+run
+  set setting TransactionLimit = { limit: Some { value: 5s } }
 
 begin w
 

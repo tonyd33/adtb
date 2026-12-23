@@ -314,7 +314,10 @@ simulated clock passes, which an `advance` step moves, and that step
 ends the trace. The switch also puts no limit a replay can reach on a
 connection's handshake and close. Work a statement starts runs as ever.
 A wait of the runner's own, for a server to listen or for a reply, ends
-in a problem of the replay, never in an answer.
+in a problem of the replay, never in an answer: the replay of that trace
+stops at the operation, reports the trace and the line, and leaves no
+observed file. An operation observed as not run is a difference no list
+admits but the one stating it as not run.
 
 A trace is one JSON object: `format` `adtb-trace`, a `version` integer
 read as §1.4 reads a descriptor's, the case's path, the client id its

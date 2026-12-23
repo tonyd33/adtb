@@ -9,7 +9,7 @@ use std::path::Path;
 use adtb_wire::wire::Type;
 use serde_json::Value as Json;
 
-use crate::parity::{Message, Observed, Run, compared};
+use crate::parity::{Message, Observed, Outcome, Run, compared};
 use crate::runner::{ServeLine, serve_listed, serve_questions};
 
 use super::json::{self, described, error_names, outcome_of, unhex, values};
@@ -184,7 +184,8 @@ pub(crate) fn compare(
 
 /// Returns how the differences `got` of a replay that observed `replay` are not those `listed`
 /// states: at each line, those it lists, none where it lists none, and each line it lists one
-/// an operation of the replay is at.
+/// an operation of the replay is at. An operation the replay could not make is at no line only the
+/// parity lists, unless the parity could not make it either.
 fn unlisted(
     listed: &BTreeMap<usize, ServeLine>,
     got: &[(usize, String)],
@@ -206,6 +207,16 @@ fn unlisted(
             out.push(format!(
                 "differs at line {line} not as listed: listed {:?}, found {at:?}",
                 listed.get(&line)
+            ));
+        }
+        let unrun = (replay.observed.iter())
+            .any(|o| o.line == line && matches!(o.outcome, Outcome::Unrun(_)));
+        if let Some(ServeLine::Parity(m)) = listed.get(&line)
+            && unrun
+            && !m.iter().any(|m| m.contains(" not run: "))
+        {
+            out.push(format!(
+                "not run at line {line}, which is not as listed: {at:?}"
             ));
         }
         if listed.contains_key(&line) && !replay.observed.iter().any(|o| o.line == line) {
@@ -308,7 +319,6 @@ fn decoded(t: &Json, observed: &Json, error: &Type) -> Vec<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parity::Outcome;
 
     fn replay(lines: &[usize]) -> Run {
         Run {
@@ -331,7 +341,8 @@ mod tests {
 
     /// A line `serve-differs.txt` lists as differing passes only with exactly its messages; one it
     /// lists as varying with none or each a listed form; one only `parity-differs.txt` lists with
-    /// as many messages as it lists; and a line nothing lists with none.
+    /// as many messages as it lists, and with an operation not run only when it lists it so; and a
+    /// line nothing lists with none.
     #[test]
     fn a_replay_passes_only_with_the_differences_listed_for_each_line() {
         let fixed = "conformance/queries/11-fix-bounded.test";
@@ -367,5 +378,18 @@ mod tests {
         assert_eq!(0, found(parity, &[(29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[(29, mixed), (29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[], &[29]));
+        let unrun = |case, message: &str| {
+            let line = serve_listed(case, None).expect("the lists read");
+            let line = *line.keys().next().expect("the case has a listed line");
+            let mut ran = replay(&[line]);
+            ran.observed[0].outcome = Outcome::Unrun(String::new());
+            let got = [(line, message.to_owned())];
+            let mut listed = serve_listed(case, None).expect("the lists read");
+            listed.retain(|l, _| *l == line);
+            unlisted(&listed, &got, &ran).len()
+        };
+        let not_run = "CallText: 1 results in process, not run: the request fails";
+        assert_eq!(0, unrun("conformance/model/03-text-nfc.test", not_run));
+        assert_eq!(1, unrun(parity, not_run));
     }
 }

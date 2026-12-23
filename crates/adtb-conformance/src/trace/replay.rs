@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use adtb::OpenSetting;
-use adtb::runtime::Addr;
+use adtb::runtime::{Addr, Clock};
 use adtb_client::{Client, Error as ClientError, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_wire::wire::{self, Bind, Commit, Param, Type, Value, Version};
@@ -475,9 +475,18 @@ struct Conns<'t> {
     error: Type,
 }
 
-/// Replay the trace at `at` in `slot`, writing its observed file.
+/// Replay the trace at `at` in `slot`, writing its observed file and leaving none of an earlier
+/// replay. Fails at the first operation that takes as long as a client waits for the server, as
+/// neither then says what the operation's outcome is.
 fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Result<(), String> {
     let t = trace(at)?;
+    let path = at.join("observed-rust.json");
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {e}", path.display()));
+        }
+        _ => {}
+    }
     let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
     let error = json::descriptor(&edition)?.error;
     let (mut served, addr) = Served::start((at, &t), adtb, slot, counts)?;
@@ -497,7 +506,19 @@ fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Re
     let mut observed = Vec::new();
     for op in t["ops"].as_array().ok_or("the trace holds no ops")? {
         lock(counts).ops += 1;
+        let asked = conns.rt.now();
         let out = conns.made(at, op);
+        if conns.rt.now().saturating_since(asked) >= REPLY {
+            for (_, c) in std::mem::take(&mut conns.open) {
+                if c.close().is_err() {
+                    // The server is stopped next, whatever the socket's end.
+                }
+            }
+            return Err(format!(
+                "the {} at line {} has no reply within {REPLY:?}",
+                op["op"], op["line"]
+            ));
+        }
         if op.get("expected").is_some() {
             let mut o = json!({"line": op["line"], "op": op["op"], "outcome": out});
             if op["op"] == "call" {
@@ -525,7 +546,6 @@ fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Re
         "messages": messages,
     });
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
-    let path = at.join("observed-rust.json");
     fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
