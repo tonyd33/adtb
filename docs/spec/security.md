@@ -991,8 +991,10 @@ latest `Truncate` row; it is refused as `Invalid`, before anything is
 written, when there is neither. It fails with a storage failure naming
 the commit of an entry past that head and a row of it, before anything
 is written, when that entry cannot be sealed because the row is gone or
-has no wire encoding; no block holding the entry is sealed, and a clean
-shutdown fails naming them. Each export is recorded in the ledger:
+has no wire encoding; no block holding the entry is sealed, a clean
+shutdown fails naming them, and from the first seal that fails until
+one succeeds `sys::verify_findings` holds a `Structure` finding naming
+them ([catalog.md](catalog.md#111-verification)). Each export is recorded in the ledger:
 the command writes an `Export` row holding the digest it returns, in a
 transaction of its own, and that row is ledgered as any. `adtb ledger
 digest FILE` runs it on a database file and prints the block number,

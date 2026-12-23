@@ -392,8 +392,9 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
 }
 
 /// An entry the sealer cannot seal, here a descriptor naming a row `catalog::audit` lacks, stops
-/// sealing at it: no later block is sealed, `ledger digest` refuses naming the entry and the row
-/// before writing anything, and the close fails naming them.
+/// sealing at it: no later block is sealed, `sys::verify_findings` shows the failure,
+/// `ledger digest` refuses naming the entry and the row before writing anything, and the close
+/// fails naming them.
 #[test]
 fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
     let mut sim = Sim::new(72, Config::default());
@@ -432,6 +433,15 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
             "a row of the ledger describing the commit at {at} names row 999999 of \
              catalog::audit, which is gone"
         );
+        let closed = format!("the ledger's open block was not sealed: {why}");
+        assert_eq!(
+            vec![format!("{closed:?}")],
+            api::query(
+                &db,
+                "from f in sys::verify_findings.Structure select f.where"
+            ),
+            "the failed seal shows before any digest"
+        );
         let exports = || api::query(&db, "count(a for a in catalog::audit.Export)");
         let storage = Error::Fatal {
             reason: FatalReason::Storage {
@@ -448,7 +458,6 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
             exports(),
             "the refused export wrote no row"
         );
-        let closed = format!("the ledger's open block was not sealed: {why}");
         let storage = Error::Fatal {
             reason: FatalReason::Storage {
                 detail: closed.clone(),

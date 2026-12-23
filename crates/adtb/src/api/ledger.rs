@@ -379,16 +379,23 @@ impl<R: Runtime> Entered<'_, R> {
     }
 }
 
+/// The task the findings of a failed seal are kept under.
+const SEAL: &str = "seal";
+
 /// The ledger's sealer of one open database.
 pub(super) struct Sealer<R: Runtime> {
     rt: R,
     db: Arc<write::Database<R>>,
+    /// The holder of `sys::verify_findings`, where a seal that failed shows.
+    verifier: Arc<Verifier<R>>,
     schema: Arc<CommittedSchema>,
     ticker: Lock<Option<Arc<Daemon<R>>>>,
     /// Held across a seal, so two never number one block.
     sealing: Lock<()>,
     /// The count of descriptors inserted when a pass last found none open.
     passed: Lock<Option<u64>>,
+    /// The failure `sys::verify_findings` shows, the last pass stopped at or one the file holds.
+    failed: Lock<Option<String>>,
     /// The count of holds keeping the thread from sealing.
     #[cfg(test)]
     held: std::sync::atomic::AtomicUsize,
@@ -436,16 +443,21 @@ impl<R: Runtime> std::fmt::Debug for Sealer<R> {
 impl<R: Runtime> Sealer<R> {
     /// Returns the sealer of the database `verifier` reads, whose schema is `schema`, its thread
     /// started unless the database opened to write nothing.
-    pub(super) fn started(verifier: &Verifier<R>, schema: &Arc<CommittedSchema>) -> Arc<Sealer<R>> {
+    pub(super) fn started(
+        verifier: &Arc<Verifier<R>>,
+        schema: &Arc<CommittedSchema>,
+    ) -> Arc<Sealer<R>> {
         let rt = &verifier.rt;
         let writes = !verifier.pager.opens_unwritten();
         let me = Arc::new(Sealer {
             rt: rt.clone(),
             db: verifier.db.clone(),
+            verifier: verifier.clone(),
             schema: schema.clone(),
             ticker: Lock::new(None),
             sealing: Lock::new(()),
             passed: Lock::new(None),
+            failed: Lock::new(verifier.holds_task_findings(SEAL).then(String::new)),
             #[cfg(test)]
             held: std::sync::atomic::AtomicUsize::new(0),
         });
@@ -536,8 +548,10 @@ impl<R: Runtime> Sealer<R> {
     }
 
     /// Seal every descriptor open, a block of at most [`BLOCK`] at a time, unless none was
-    /// inserted since a pass last found none open. A failed seal leaves its descriptors open for
-    /// the next.
+    /// inserted since a pass last found none open. Stop at the first seal that fails, leaving its
+    /// descriptors open for the next pass, and show its failure as a `Structure` finding of
+    /// `sys::verify_findings` until a pass finds none open; a quarantine shows none, having its
+    /// own.
     fn seal_new(&self) {
         #[cfg(test)]
         if self.held.load(std::sync::atomic::Ordering::Acquire) > 0 {
@@ -548,11 +562,22 @@ impl<R: Runtime> Sealer<R> {
         if *self.passed.lock(&self.rt) == Some(described) {
             return;
         }
-        while let Ok(sealed) = self.seal_one() {
-            if !sealed {
-                *self.passed.lock(&self.rt) = Some(described);
-                return;
+        let failed = loop {
+            match self.seal_one() {
+                Ok(true) => {}
+                Ok(false) => {
+                    *self.passed.lock(&self.rt) = Some(described);
+                    break None;
+                }
+                Err(write::Error::Quarantined { .. }) => return,
+                Err(e) => break Some(Failure::Seal(write::detail(&e)).to_string()),
             }
+        };
+        let mut shown = self.failed.lock(&self.rt);
+        if *shown != failed {
+            shown.clone_from(&failed);
+            let findings = engine_relation(&self.schema, engine_rel::VERIFY_FINDINGS);
+            (self.verifier).keep_task_findings(&self.schema, findings, SEAL, failed);
         }
     }
 

@@ -311,7 +311,7 @@ impl<R: Runtime> Background<R> {
         match v.db.truncate_log(lag) {
             Ok(_) => {
                 if failures >= TRUNCATION_FAILURES {
-                    v.keep_truncation_findings(&self.schema, self.findings, None);
+                    v.keep_task_findings(&self.schema, self.findings, "truncate", None);
                 }
                 0
             }
@@ -323,7 +323,7 @@ impl<R: Runtime> Background<R> {
                     let e = Error::of_unmapped(&self.schema, TxnId::NONE, e, (names, relation));
                     let at =
                         format!("the commit log's truncation failed {failures} looks running: {e}");
-                    v.keep_truncation_findings(&self.schema, self.findings, Some(at));
+                    v.keep_task_findings(&self.schema, self.findings, "truncate", Some(at));
                 }
                 failures
             }

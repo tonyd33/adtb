@@ -554,17 +554,24 @@ impl<R: Runtime> Verifier<R> {
         (job, run, started)
     }
 
-    /// Make the failure `at` of the background truncation of the commit log, or none, its
-    /// findings.
-    pub(super) fn keep_truncation_findings(
+    /// Returns whether the background task `task` holds a finding, from this open or the file.
+    pub(super) fn holds_task_findings(&self, task: &str) -> bool {
+        let held = self.findings.lock(&self.rt);
+        held.rows.values().any(|(r, _)| r.group == task)
+    }
+
+    /// Make the failure `at` of the background task `task`, or none, its findings in `table`,
+    /// in place of those it last made.
+    pub(super) fn keep_task_findings(
         &self,
         schema: &Schema,
         table: RelId,
+        task: &str,
         at: Option<String>,
     ) {
         let found: BTreeSet<Found> = at.map(Found::structure).into_iter().collect();
         let stamp = (self.next_run(), self.clock());
-        self.replace_findings(schema, table, "truncate", stamp, found.into(), true);
+        self.replace_findings(schema, table, task, stamp, found.into(), true);
     }
 
     #[cfg(any(test, feature = "testing"))]
