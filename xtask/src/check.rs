@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::step::{self, say};
 use crate::tree::{self, Pidfd};
 use crate::workspace::Workspace;
-use crate::{grammar, layers, lint, repo, scope, size, test};
+use crate::{grammar, layers, lint, repo, scope, sdk, size, test};
 
 /// The variable naming the directory of a nightly toolchain with Miri.
 const NIGHTLY: &str = "ADTB_NIGHTLY_BIN";
@@ -33,6 +33,7 @@ pub(crate) enum Stage {
     Build,
     Tests,
     Damage,
+    Sdk,
 }
 
 /// The stages that share no build with the tests, each run at once.
@@ -50,12 +51,12 @@ const FREE: [Stage; 11] = [
     Stage::Miri,
 ];
 
-/// The stages that run the build stage's test binaries once it passes.
-const TESTS: [Stage; 2] = [Stage::Tests, Stage::Damage];
+/// The stages that run what the build stage built once it passes.
+const TESTS: [Stage; 3] = [Stage::Tests, Stage::Damage, Stage::Sdk];
 
 /// The stages that build in or run from the workspace's target directory. When they run beside
 /// clippy they stop when it fails; otherwise they run after it passes.
-const BUILT: [Stage; 3] = [Stage::Build, Stage::Tests, Stage::Damage];
+const BUILT: [Stage; 4] = [Stage::Build, Stage::Tests, Stage::Damage, Stage::Sdk];
 
 /// The flag of `xtask stage clippy` that builds into `clippy` under the target directory.
 const OWN_TARGET: &str = "--own-target";
@@ -81,6 +82,7 @@ impl Stage {
             Self::Build => "build",
             Self::Tests => test::STEP,
             Self::Damage => "damage",
+            Self::Sdk => sdk::STEP,
         }
     }
 
@@ -169,7 +171,8 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
                     sender.send(build).ok()?;
                     if passed {
                         let damage = vec!["--test-threads".to_owned(), damage.to_string()];
-                        for (stage, threads) in TESTS.into_iter().zip([Vec::new(), damage]) {
+                        let threads = [Vec::new(), damage, Vec::new()];
+                        for (stage, threads) in TESTS.into_iter().zip(threads) {
                             let sender = sender.clone();
                             s.spawn(move || {
                                 launch.run(stage, &threads).map(|ran| sender.send(ran))
@@ -300,11 +303,14 @@ pub(crate) fn stage(
         }
         Stage::Fmt => step::run(name, workspace.fmt().args(["--all", "--check"])),
         Stage::Lint => lint::run(&workspace.root, base, false),
-        Stage::Build => test::build(workspace).and_then(|output| {
-            std::io::stderr()
-                .write_all(&output)
-                .map_err(|e| format!("{name}: writing cargo's output: {e}"))
-        }),
+        Stage::Build => test::build(workspace)
+            .and_then(|output| {
+                std::io::stderr()
+                    .write_all(&output)
+                    .map_err(|e| format!("{name}: writing cargo's output: {e}"))
+            })
+            .and_then(|()| sdk::build(workspace)),
+        Stage::Sdk => sdk::run(workspace),
         Stage::Tests => test::run_built(workspace, &threads),
         Stage::Loom => loom(workspace, name),
         Stage::Miri => miri(workspace, name),

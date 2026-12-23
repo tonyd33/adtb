@@ -14,6 +14,7 @@ mod listing;
 mod ratchet;
 mod repo;
 mod scope;
+mod sdk;
 mod size;
 mod step;
 mod test;

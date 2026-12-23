@@ -57,15 +57,23 @@ For a fresh clone, host prerequisites and optional editor setup, read
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
   a new test-support crate so. Then it lints each member so marked alone, without test targets, so
-  a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries; the suite and the damage
-  profile run those binaries and build nothing, so no build runs in the target while a test runs.
+  a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries, the conformance runner and the
+  `adtb` binary; the suite, the damage profile and the `sdk` stage run them and build nothing, so
+  no build runs in the target while a test runs. The `sdk` stage exports every conformance case
+  as a trace under `target/sdk/traces`, replays the traces through the Rust client against
+  `adtb serve` children, one at a time per core, and compares what each observed with the run in
+  process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
+  not list, on a message of the parity table no replay sent and on a call whose result type
+  differs from its bundle descriptor's. Each of its steps runs as a process group of its own,
+  killed when the step ends, and it removes the traces once it passes.
   In the memory scope on 8 or more cores the build runs beside clippy, which builds into
-  `target/clippy`, and once it passes the suite and the damage profile run at once, the damage
+  `target/clippy`, and once it passes the suite, the damage profile and the `sdk` stage run at once, the damage
   profile on a quarter of the cores' test threads and the suite on a thread for every core; when
-  clippy fails, the check kills whichever of the build, the suite and the damage profile run,
+  clippy fails, the check kills whichever of the build, the suite, the damage profile and the
+  `sdk` stage run,
   reports them stopped and the others as did not run, and marks `target/test.txt` partial when
   the suite was stopped. Otherwise, as in CI, clippy runs first in the shared target, then the
-  build, then the suite, then the damage profile; a failed stage of clippy or the build leaves
+  build, then the suite, then the damage profile, then the `sdk` stage; a failed stage of clippy or the build leaves
   those after it as did not run. `target/test.txt` holds the suite's output, or the build's
   output marked as a build failure, or a line that the suite did not run. Each stage's output goes to
   `target/check/STAGE.log`, and the fetch's and each stage's outcome and wall time, with the whole check's, to
