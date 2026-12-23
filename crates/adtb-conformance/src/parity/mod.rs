@@ -207,6 +207,8 @@ pub(crate) struct Run {
     pub(crate) deployed: Vec<String>,
     /// The file the last open of the run opened.
     pub(crate) database: Option<String>,
+    /// The open settings of the last open of a setup run, `NAME=VALUE`.
+    pub(crate) settings: Vec<String>,
 }
 
 #[cfg(feature = "scripts")]
@@ -240,6 +242,27 @@ pub(crate) fn passwords_set<R: adtb::runtime::Runtime>(
             })?;
         out.push(role);
     }
+    Ok(out)
+}
+
+#[cfg(feature = "scripts")]
+/// Returns each open setting `db` was opened with, `NAME=VALUE` as `sys::process_options` shows
+/// it, or why they do not read.
+pub(crate) fn open_settings<R: adtb::runtime::Runtime>(
+    db: &adtb::Database<R>,
+) -> Result<Vec<String>, String> {
+    let shown = r#"from o in sys::process_options select o.name ++ "=" ++ o.value"#;
+    let rows = db
+        .query_text(shown, &[], &adtb::CallOptions::default())
+        .map_err(|e| format!("the open settings do not read: {}", crate::refusal_text(&e)))?;
+    let mut out = Vec::new();
+    for row in rows.items.into_iter().flatten() {
+        let Ok(adtb::Value::Text(setting)) = row else {
+            return Err(format!("an open setting reads as {row:?}"));
+        };
+        out.push(setting.to_string());
+    }
+    out.sort();
     Ok(out)
 }
 

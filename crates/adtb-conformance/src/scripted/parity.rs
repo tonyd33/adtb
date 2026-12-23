@@ -20,8 +20,8 @@ use serde_json::{Value as Json, json};
 
 use crate::parity::side::{OWNER, Ops, WireSide, text_op};
 use crate::parity::{
-    Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, passwords_set, replied,
-    type_hex,
+    Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, open_settings,
+    passwords_set, replied, type_hex,
 };
 
 use super::session::{Differs, arguments, hash};
@@ -90,8 +90,8 @@ impl Parity {
         self.wire.leg.closing();
         self.wire.txns.clear();
         if self.setup.is_some() {
-            match passwords_set(db) {
-                Ok(roles) => self.run.roles = roles,
+            match passwords_set(db).and_then(|r| Ok((r, open_settings(db)?))) {
+                Ok((roles, settings)) => (self.run.roles, self.run.settings) = (roles, settings),
                 Err(e) => self.run.stopped = Some(e),
             }
         }

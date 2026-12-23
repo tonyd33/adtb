@@ -15,7 +15,7 @@ use crate::{Difference, Directive, FIX_ROUNDS, Kind, Script, panic_message};
 
 use super::note::recorded;
 use super::side::{Ops, WireSide};
-use super::{Outcome, Run, Tally, compared, passwords_set};
+use super::{Outcome, Run, Tally, compared, open_settings, passwords_set};
 
 const FILE: &str = "conformance.adt";
 
@@ -84,8 +84,8 @@ fn setup(script: &Script, dir: &Path) -> Run {
             Err(why) => out.stopped = Some(why),
             Ok((db, _)) => {
                 out.database = Some(FILE.to_owned());
-                match passwords_set(&db) {
-                    Ok(roles) => out.roles = roles,
+                match passwords_set(&db).and_then(|r| Ok((r, open_settings(&db)?))) {
+                    Ok((roles, settings)) => (out.roles, out.settings) = (roles, settings),
                     Err(why) => out.stopped = Some(why),
                 }
                 if let Err(e) = db.close() {

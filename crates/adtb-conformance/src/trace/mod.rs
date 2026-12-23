@@ -210,6 +210,7 @@ fn traced(
         "setup_roles": setup.roles,
         "deploy": deploy,
         "database": database,
+        "settings": setup.settings,
         "cut": case.cut.as_ref().map(|(line, kind)| json!({"line": line, "kind": kind})),
         "left_out": case.left_out,
         "ops": out,
