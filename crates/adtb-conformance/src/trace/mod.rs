@@ -5,6 +5,7 @@
 
 pub(crate) mod compare;
 pub(crate) mod json;
+pub(crate) mod replay;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -100,6 +100,22 @@ struct Run {
     #[arg(
         long,
         value_name = "DIR",
+        requires = "parity",
+        conflicts_with_all = ["export", "compare"],
+        help = "replay each trace under DIR through the Rust client against an `adtb serve` it \
+                starts over a copy of the trace's setup, writing `observed-rust.json` beside it"
+    )]
+    replay: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "replay",
+        help = "the `adtb` binary to serve with, by default the one beside this program"
+    )]
+    adtb: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
         requires_all = ["parity", "observed"],
         conflicts_with = "export",
         help = "compare `observed-LANG.json` of each trace under DIR with the trace, failing on a \
@@ -281,11 +297,20 @@ fn selections(run: &Run, sides: Sides) -> Result<Vec<Selection>, String> {
     Ok(out)
 }
 
-/// Compare the traces `run` names. Returns `None` when it names none.
+/// Replay or compare the traces `run` names. Returns `None` when it names none.
 #[cfg(feature = "scripts")]
 fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
-    let ran = match (&run.compare, &run.observed) {
-        (Some(dir), Some(lang)) => crate::trace::compare::compare(dir, lang),
+    let ran = match (&run.replay, &run.compare, &run.observed) {
+        (Some(dir), None, _) => {
+            let adtb = match &run.adtb {
+                Some(a) => Ok(a.clone()),
+                None => std::env::current_exe()
+                    .map(|p| p.with_file_name("adtb"))
+                    .map_err(|e| format!("this program's path: {e}")),
+            };
+            adtb.and_then(|a| crate::trace::replay::replay(dir, &a))
+        }
+        (None, Some(dir), Some(lang)) => crate::trace::compare::compare(dir, lang),
         _ => return None,
     };
     Some(ran.and_then(|(shown, problems)| {
@@ -305,8 +330,7 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
 
 #[cfg(not(feature = "scripts"))]
 fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
-    run.compare
-        .is_some()
+    (run.replay.is_some() || run.compare.is_some())
         .then(|| Err("the runner is built without the `scripts` feature".to_owned()))
 }
 

@@ -55,7 +55,8 @@ pub(crate) use unnoted::{at, noted_begin, noted_end, noted_in, noted_text};
 pub(crate) const CLIENT: [u8; 16] = *b"adtb-script-run\x01";
 #[cfg(feature = "scripts")]
 pub(crate) use wire::{
-    Conn, Sent, WireLeg, call_item, client, drained, failed, laid, replied, type_hex, unbound,
+    Conn, Sent, WireLeg, call_item, client, drained, ended, failed, laid, replied, type_hex,
+    unbound,
 };
 
 /// The notes of an engine built without the `scripts` feature, which makes no parity run.
