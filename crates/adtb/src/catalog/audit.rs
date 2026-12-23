@@ -120,7 +120,7 @@ pub(crate) const RETIRE_HEAD: Head = head(RETIRE);
 const SCHEMA_OP_HEAD: Head = head(SCHEMA_OP);
 pub(crate) const CALL_HEAD: Head = head(CALL);
 pub(crate) const DENIED_HEAD: Head = head(DENIED);
-const TRUNCATE_HEAD: Head = head(TRUNCATE);
+pub(crate) const TRUNCATE_HEAD: Head = head(TRUNCATE);
 
 pub(crate) const LOGIN_SOURCE: Field = field(LOGIN, "source");
 pub(crate) const LOGIN_LISTENER: Field = field(LOGIN, "listener");
@@ -137,6 +137,8 @@ pub(crate) const COMMIT_HEAD: Head = head(COMMIT);
 pub(crate) const COMMIT_POSITION: Field = field(COMMIT, "position");
 pub(crate) const COMMIT_ORIGIN: Field = field(COMMIT, "origin");
 pub(crate) const COMMIT_CHANGES: Field = field(COMMIT, "changes");
+pub(crate) const TRUNCATE_THROUGH: Field = field(TRUNCATE, "through");
+pub(crate) const TRUNCATE_DIGEST: Field = field(TRUNCATE, "digest");
 
 impl Relation for relation::Audit {
     type Row = AuditRow;

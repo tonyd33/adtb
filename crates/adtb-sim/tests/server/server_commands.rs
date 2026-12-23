@@ -173,7 +173,7 @@ const COMMANDS: &[Row] = &[
         spec: "`archive audit through n to \"path\"`",
         capability: "`maintain` and `write_files`",
         forms: &[],
-        unsupported: &["archive audit through 1 to \"x\""],
+        unsupported: &[],
     },
     Row {
         spec: "`rotate key kek \"uri\"`, `rotate key dek`",
@@ -383,6 +383,36 @@ fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() 
                 );
             }
         }
+    });
+}
+
+#[test]
+fn archive_audit_runs_for_a_role_holding_maintain_and_write_files() {
+    let mut sim = Sim::new(142, Config::default());
+    run(&mut sim, |rt| {
+        let db = schema_db(&rt);
+        let authority = db.role_authority();
+        authority.create_role("web").expect("role");
+        let web = authority.session("web").expect("session");
+        authority
+            .grant_capability("web", Capability::Adhoc, false)
+            .expect("grant");
+        let text = "archive audit through 0 to \"x\"";
+        denied(task(&rt, &web, text), "role `web` lacks `maintain`");
+        authority
+            .grant_capability("web", Capability::Maintain, false)
+            .expect("grant");
+        denied(task(&rt, &web, text), "role `web` lacks `write_files`");
+        authority
+            .grant_capability("web", Capability::WriteFiles, false)
+            .expect("grant");
+        let left = "no row of catalog::audit through 0 is left";
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: left.to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(task(&rt, &web, text), &invalid, left);
     });
 }
 

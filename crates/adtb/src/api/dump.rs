@@ -173,7 +173,7 @@ fn document(schema: &Schema, r: RelId, rows: &BTreeSet<Val>, head: &str) -> Stri
 }
 
 /// Returns an entry holding `rows`, a document for each relation.
-fn sections_text(e: &Envelope, schema: &Schema, rows: &Rows) -> String {
+pub(super) fn sections_text(e: &Envelope, schema: &Schema, rows: &Rows) -> String {
     let mut out = header_line(e);
     for (&r, rows) in rows {
         out.push_str(&document(schema, r, rows, ""));
@@ -182,7 +182,7 @@ fn sections_text(e: &Envelope, schema: &Schema, rows: &Rows) -> String {
 }
 
 /// The rows of each of several relations.
-type Rows = BTreeMap<RelId, BTreeSet<Val>>;
+pub(super) type Rows = BTreeMap<RelId, BTreeSet<Val>>;
 
 fn rows_of<E>(
     schema: &Schema,
@@ -197,7 +197,12 @@ fn rows_of<E>(
 
 /// Returns the rows an entry of [`sections_text`] holds, once it holds a document for exactly
 /// the relations `ids`.
-fn read_sections(schema: &Schema, text: &str, e: &Envelope, ids: &[EngineRel]) -> Option<Rows> {
+pub(super) fn read_sections(
+    schema: &Schema,
+    text: &str,
+    e: &Envelope,
+    ids: &[EngineRel],
+) -> Option<Rows> {
     sections(schema, text.strip_prefix(&header_line(e))?, ids)
 }
 

@@ -57,6 +57,7 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Dump { .. }
         | Command::Backup { .. }
         | Command::Compact(_)
+        | Command::ArchiveAudit { .. }
         | Command::FinalizeUpgrade => Ok(()),
         Command::Explain {
             target: Explained::Pinned { bundle, query },

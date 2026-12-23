@@ -1,6 +1,7 @@
 //! Whole-database tests of the pager, its log and recovery, and the commit log, reached through
 //! the engine.
 
+mod archive;
 mod checkpointer;
 mod clog_lost;
 mod commit;

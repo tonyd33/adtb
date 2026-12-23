@@ -592,8 +592,8 @@ impl<R: Runtime> Entered<'_, R> {
         Err(self.outside(path))
     }
 
-    /// Run `c` when it is `backup` or `restore`, whose refusals name their own reasons. Returns its
-    /// rows, `None` for any other command.
+    /// Run `c` when it is `backup`, `dump`, `restore` or `archive audit`, whose refusals name
+    /// their own reasons. Returns its rows, `None` for any other command.
     pub(super) fn file_command(
         &self,
         id: TxnId,
@@ -645,6 +645,7 @@ impl<R: Runtime> Entered<'_, R> {
                         .map_err(Refusal::own)
                 }))
             }
+            Command::ArchiveAudit { .. } => self.archive_command(id, run, c, local, bounds),
             _ => None,
         }
     }

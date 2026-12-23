@@ -82,9 +82,11 @@ specification describes:
   the engine refuses it with `HistoryUnavailable`.
 - The rest of the in-process API: feeds, notices, encryption and key
   sources, log shipping and embedded replicas.
-- Audit archives and key rotation: the engine refuses `archive audit`,
-  `rotate key` and `destroy key` with "does not run in this engine
-  yet".
+- Key rotation: the engine refuses `rotate key` and `destroy key` with
+  "does not run in this engine yet".
+- Audit archives: `archive audit` treats a sealed ledger block as one
+  whose digest was exported, and the command line has no
+  `adtb audit archive`.
 - The collation list and request marks: a read of `sys::collations` or
   `sys::request_marks` is refused with "a read of `sys::collations` does
   not run in this engine yet", naming the relation.

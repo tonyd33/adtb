@@ -3,6 +3,7 @@ mod waits;
 pub(super) use activity::{Activity, Live};
 pub(super) use waits::sample;
 mod adhoc;
+mod archive;
 mod binding;
 mod call;
 mod credential;

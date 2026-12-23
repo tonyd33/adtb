@@ -12,7 +12,8 @@ use crate::catalog::{
     COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, Field, Fields, GRANT_HEAD,
     GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
     REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD, Relation,
-    RoleGrant, RoleRow, Rot, ctor_fields, engine_relation, field, relation,
+    RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, ctor_fields,
+    engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -635,6 +636,28 @@ impl<'s> Tables<'s> {
             e,
             changes,
             (k::AUDIT_RETIRE, RETIRE_HEAD),
+            (role, caller),
+            event,
+        )
+    }
+
+    /// Record that `role`, running for `caller`, archived and removed the rows of
+    /// `catalog::audit` through `through`, the head digest `digest` covering them.
+    pub(super) fn audit_truncate<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        changes: &mut Changes,
+        (role, caller): (&str, &Val),
+        (through, digest): (i64, &[u8]),
+    ) -> Result<(), Error> {
+        let event = vec![
+            (TRUNCATE_THROUGH, Val::Int(through)),
+            (TRUNCATE_DIGEST, Val::Bytes(Arc::from(digest))),
+        ];
+        self.audit_row(
+            e,
+            changes,
+            (k::AUDIT_TRUNCATE, TRUNCATE_HEAD),
             (role, caller),
             event,
         )

@@ -1090,6 +1090,9 @@ named or listed set is; enabling a constructor in the relation follows
 readers-first like any read, and a constructor that joins a named set
 later is not part of this bundle's feed.
 
+A feed never names `catalog::audit`: registering a bundle with such a
+feed is refused.
+
 A feed runs with definer rights like a registered query: the bundle's
 owner must hold `read` on the feed's constructor set, checked at
 registration and at every recheck; subscribing needs the `call` grant

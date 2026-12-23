@@ -33,7 +33,7 @@ fn ledger(db: &Database<SimRuntime>) -> LedgerRead {
 
 /// Returns the hash of `seal`'s block from its stated inputs: BLAKE3-256 of `previous`, the
 /// number, the first and last position and the root, each integer as eight little-endian bytes.
-fn stated_hash(previous: [u8; 32], seal: &Seal) -> [u8; 32] {
+pub(super) fn stated_hash(previous: [u8; 32], seal: &Seal) -> [u8; 32] {
     let mut bytes = previous.to_vec();
     bytes.extend(seal.number.to_le_bytes());
     for p in [seal.first, seal.last] {

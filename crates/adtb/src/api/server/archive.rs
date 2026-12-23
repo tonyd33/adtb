@@ -1,0 +1,270 @@
+//! The command `archive audit`: write a prefix of `catalog::audit` and the ledger that covers it
+//! to a file, then remove them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use adtb_lang::check::Command;
+use adtb_lang::types::{Base, Fields, Ty};
+
+use crate::catalog::{At, Descriptor, LedgerRead, Seal};
+use crate::exec::{self, Val};
+use crate::runtime::Runtime;
+use crate::write::{self, Bounds, Local, Recorded, either};
+
+use super::super::command::Running;
+use super::super::dump::{Rows, sections_text};
+use super::super::ledger::{Digest, by_seq, last_truncate, ledger_text};
+use super::super::statements::Refusal;
+use super::super::text::{DynRows, rows};
+use super::super::{Entered, Error, OWNER_ROLE, TxnId};
+use super::store::Changes;
+use super::tables::Tables;
+
+/// What `archive audit through n` removes: the `seq` of each row, the descriptor of each entry
+/// those rows make up, the seals of the blocks numbered below the first that keeps a row with the
+/// descriptors they count, and the head digest of the last block whose seal has left.
+#[derive(Debug, PartialEq, Eq)]
+struct Cut {
+    rows: BTreeSet<i64>,
+    entries: Vec<Descriptor>,
+    closed: Vec<Seal>,
+    counted: Vec<Descriptor>,
+    head: Option<Digest>,
+}
+
+fn span(d: &Descriptor) -> (i64, i64) {
+    let lo = d.seqs.iter().copied().min().unwrap_or(i64::MAX);
+    let hi = d.seqs.iter().copied().max().unwrap_or(i64::MIN);
+    (lo, hi)
+}
+
+fn at(p: At) -> String {
+    format!("{}/{}", p.epoch, p.lsn)
+}
+
+/// Returns what `archive audit through n` removes from `ledger` and the rows numbered `present`,
+/// the latest `Truncate` row stating `truncated`, its `through` and the head digest it names.
+///
+/// Fail with the reason it is refused: when no row through `n` is left, when an entry holds rows
+/// on both sides of `n`, naming the greatest number below `n` that splits none, when a row
+/// through `n` lies in no entry or in an entry no seal covers, and when a sealed block does not
+/// count the entries the ledger holds of it.
+fn cut(
+    n: i64,
+    ledger: &LedgerRead,
+    present: &BTreeSet<i64>,
+    truncated: (Option<i64>, Option<Digest>),
+) -> Result<Cut, String> {
+    let (through, anchor) = truncated;
+    let rows: BTreeSet<i64> = present.range(..=n).copied().collect();
+    if rows.is_empty() {
+        let done = through.map_or(String::new(), |t| {
+            format!("; rows through {t} are archived")
+        });
+        return Err(format!(
+            "no row of catalog::audit through {n} is left{done}"
+        ));
+    }
+    let splits = |m: i64| {
+        (ledger.descriptors.iter())
+            .map(span)
+            .filter(|&(lo, hi)| lo <= m && m < hi)
+            .map(|(lo, _)| lo)
+            .min()
+    };
+    if splits(n).is_some() {
+        let mut below = n - 1;
+        while let Some(lo) = splits(below) {
+            below = lo - 1;
+        }
+        return Err(format!(
+            "`archive audit through {n}` splits the rows of one commit; the greatest number \
+             below {n} that splits none is {below}"
+        ));
+    }
+    let mut seals: Vec<&Seal> = ledger.seals.iter().collect();
+    seals.sort_by_key(|s| s.number);
+    let block =
+        |d: &Descriptor| (seals.iter()).find(|s| s.first <= d.position && d.position <= s.last);
+    let named: BTreeMap<i64, &Descriptor> = (ledger.descriptors.iter())
+        .flat_map(|d| d.seqs.iter().map(move |&s| (s, d)))
+        .collect();
+    let mut entries: Vec<Descriptor> = Vec::new();
+    for seq in &rows {
+        let Some(d) = named.get(seq) else {
+            return Err(format!(
+                "row {seq} of catalog::audit lies in no entry of the ledger"
+            ));
+        };
+        if block(d).is_none() {
+            return Err(format!(
+                "row {seq} of catalog::audit lies in the entry of the commit at {}, which no \
+                 sealed block holds yet",
+                at(d.position)
+            ));
+        }
+        if !entries.contains(d) {
+            entries.push((*d).clone());
+        }
+    }
+    entries.sort_by_key(|d| d.position);
+    let mut head = anchor;
+    let (mut closed, mut counted) = (Vec::new(), Vec::new());
+    for s in seals {
+        let held: Vec<&Descriptor> = (ledger.descriptors.iter())
+            .filter(|d| s.first <= d.position && d.position <= s.last)
+            .collect();
+        if held.len() != s.entries.len() {
+            return Err(format!(
+                "block {} counts {} entries and the ledger holds {} of it",
+                s.number,
+                s.entries.len(),
+                held.len()
+            ));
+        }
+        if held.iter().any(|d| span(d).1 > n) {
+            break;
+        }
+        head = Some(Digest::of(s));
+        closed.push(s.clone());
+        counted.extend(held.into_iter().cloned());
+    }
+    Ok(Cut {
+        rows,
+        entries,
+        closed,
+        counted,
+        head,
+    })
+}
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Run `c` when it is `archive audit`, of the text of `run`. Returns its rows, `None` for any
+    /// other command.
+    pub(in super::super) fn archive_command(
+        &self,
+        id: TxnId,
+        run: Running<'_>,
+        c: &Command,
+        local: &mut Local,
+        bounds: &Bounds,
+    ) -> Option<Result<DynRows, Refusal>> {
+        let Command::ArchiveAudit { through, path } = c else {
+            return None;
+        };
+        let through = match self.value_of(run, *through, local, bounds.clone()) {
+            Ok(Val::Int(n)) => n,
+            Ok(other) => {
+                let what = format!("`archive audit through` takes an I64, not {other}");
+                return Some(Err(Refusal::own(Error::invalid(what))));
+            }
+            Err(e) => return Some(Err(self.met(id, e))),
+        };
+        let role = (run.p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
+        let by = (role, run.p.caller());
+        let archived = self
+            .sealer
+            .excluding(|| self.archive(through, path, by, bounds.confined));
+        Some(archived.map_err(Refusal::own))
+    }
+
+    /// Archive to `path` the rows of `catalog::audit` through `n` and the ledger that covers
+    /// them, then remove them and record it as `by`, in a transaction of its own. Returns the
+    /// command's row.
+    fn archive(
+        &self,
+        n: i64,
+        path: &str,
+        by: (&str, &Val),
+        confined: bool,
+    ) -> Result<DynRows, Error> {
+        if let Some(stopped) = self.audit_unwritable() {
+            return Err(stopped);
+        }
+        let id = self.txn_id();
+        let tx = self.begin(id)?;
+        let failed = |e: write::Error| self.write_error(id, e);
+        let done = (|| {
+            let t = Tables::new(self.schema(), id, None);
+            let stored = self
+                .db
+                .relation_rows(&tx, t.audit_relation(), None)
+                .map_err(failed)?;
+            let ledger = self.db.ledger_seen(&tx).map_err(failed)?;
+            let schema = self.schema();
+            let by_seq = by_seq(schema, &stored);
+            let last = last_truncate(schema, &stored);
+            let anchor = match last {
+                None | Some((_, [])) => None,
+                Some((_, bytes)) => Some(Digest::read(bytes).ok_or_else(|| {
+                    Error::invalid(
+                        "the latest `Truncate` row of catalog::audit names no head digest",
+                    )
+                })?),
+            };
+            let present = by_seq.keys().copied().collect();
+            let cut = cut(n, &ledger, &present, (last.map(|(t, _)| t), anchor))
+                .map_err(Error::invalid)?;
+            let archived: BTreeSet<Val> = (cut.rows.iter())
+                .filter_map(|s| by_seq.get(s).map(|&v| v.clone()))
+                .collect();
+            let filed = LedgerRead {
+                descriptors: cut.entries.clone(),
+                seals: cut.closed.clone(),
+            };
+            let section: Rows = [(t.audit_relation(), archived.clone())].into();
+            let mut text = sections_text(&self.envelope()?, schema, &section);
+            text.push_str(&ledger_text(&filed));
+            let digest = cut.head.map_or(Vec::new(), |h| h.bytes());
+            let mut changes = Changes::default();
+            for row in archived {
+                changes.delete(t.audit_relation(), row);
+            }
+            t.audit_truncate(self, &mut changes, by, (n, &digest))?;
+            changes.apply(self, &tx, None).map_err(failed)?;
+            let gone = LedgerRead {
+                descriptors: cut.counted,
+                seals: cut.closed,
+            };
+            self.db.remove_ledger(&tx, &gone).map_err(failed)?;
+            self.write_archive(path, text.as_bytes(), confined)?;
+            Ok(digest)
+        })();
+        let digest = match done {
+            Ok(digest) => digest,
+            Err(e) => return Err(either(self.abandon(id, tx, || e))),
+        };
+        self.db.commit(tx, Recorded::EngineOnly).map_err(failed)?;
+        let ty = Ty::Record(Fields::new([
+            ("digest".into(), Ty::Base(Base::Bytes)),
+            ("through".into(), Ty::Base(Base::I64)),
+        ]));
+        let row = Val::record(vec![Val::Bytes(digest.into()), Val::Int(n)]);
+        Ok(rows(self.schema(), ty, vec![row]))
+    }
+
+    /// Write `bytes` to the new file `path`, confined to the export roots when `confined`.
+    fn write_archive(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Error> {
+        self.db
+            .files()
+            .write(path, bytes, confined)
+            .map_err(|refused| match refused {
+                adtb_file::Refused::Outside(_) => self.write_error(
+                    TxnId::NONE,
+                    write::Error::Denied(format!("path `{path}` is outside export_roots")),
+                ),
+                adtb_file::Refused::Unreadable(detail) => self.write_error(
+                    TxnId::NONE,
+                    write::Error::Exec(exec::Error::Rejected {
+                        source: path.to_owned(),
+                        line: 0,
+                        detail,
+                    }),
+                ),
+            })
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/archive.rs"]
+mod tests;

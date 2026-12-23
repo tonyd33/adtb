@@ -928,6 +928,23 @@ wraps it.
 archive audit through 991204 to "audit-2026-10.arrow"
 ```
 
+`archive audit through n` archives every row whose `seq` is at most
+`n`. It is refused as `Invalid`, before anything is written, when no
+such row is left, when the rows one commit wrote lie on both sides of
+`n`, naming the greatest number below `n` that splits none, and when
+such a row lies in an entry no sealed block holds (§8.3). The file it
+writes, which must not exist, holds what the `audit` entry of a dump
+holds ([interop.md](interop.md#6-dump-and-restore)) of what leaves the
+database: the document of the rows archived, the descriptor of each
+commit that wrote them, and the seal of each block numbered below the
+first block that keeps a row. Its `Truncate` row holds `through`, which
+is `n`, and as `digest` the head digest of the last block whose seal
+has left the database, by this archive or an earlier one, or no bytes
+when none has: the block number and its last commit position's epoch
+and LSN, each as eight little-endian bytes, then the block hash. The
+next block sealed after that block is numbered on from it and chains
+to its hash.
+
 ### 8.3 Ledger
 
 Commit change sets, schema operators and audit records are hashed into
@@ -958,7 +975,7 @@ a chain of blocks:
 
 The digest is exported by an operational command and by a periodic
 push to a configured sink, to be kept outside the database. Verifying
-recomputes the chain from the file and its log archive and compares it
+recomputes the chain from the file and its audit archives and compares it
 with a digest kept elsewhere:
 
 ```sh

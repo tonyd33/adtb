@@ -11,7 +11,8 @@ use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{
-    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, LedgerRead, Seal, engine_relation,
+    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, LedgerRead, Seal, TRUNCATE_DIGEST, TRUNCATE_HEAD,
+    TRUNCATE_THROUGH, engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -68,6 +69,54 @@ pub(super) fn block_hash(
     *h.finalize().as_bytes()
 }
 
+/// A head digest: a block's number, its last commit position and its hash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Digest {
+    pub(super) number: u64,
+    pub(super) last: At,
+    pub(super) hash: [u8; 32],
+}
+
+impl Digest {
+    pub(super) fn of(seal: &Seal) -> Digest {
+        Digest {
+            number: seal.number,
+            last: seal.last,
+            hash: seal.hash,
+        }
+    }
+
+    /// Returns the number, the last position's epoch and LSN, each as eight little-endian bytes,
+    /// then the hash.
+    pub(super) fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for n in [self.number, self.last.epoch, self.last.lsn] {
+            out.extend(n.to_le_bytes());
+        }
+        out.extend(self.hash);
+        out
+    }
+
+    /// Returns the digest `bytes` hold as [`Digest::bytes`] writes it, `None` when they do not.
+    pub(super) fn read(bytes: &[u8]) -> Option<Digest> {
+        let (ints, hash) = bytes.split_at_checked(24)?;
+        let (ints, []) = ints.as_chunks::<8>() else {
+            return None;
+        };
+        let [number, epoch, lsn] = ints else {
+            return None;
+        };
+        Some(Digest {
+            number: u64::from_le_bytes(*number),
+            last: At {
+                epoch: u64::from_le_bytes(*epoch),
+                lsn: u64::from_le_bytes(*lsn),
+            },
+            hash: hash.try_into().ok()?,
+        })
+    }
+}
+
 /// What a seal did.
 enum Sealing {
     Sealed,
@@ -102,6 +151,63 @@ fn entry_hash(
         h.update(&encoded);
     }
     Ok(Some(*h.finalize().as_bytes()))
+}
+
+/// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.
+pub(super) fn by_seq<'v>(schema: &CommittedSchema, stored: &'v [Val]) -> BTreeMap<i64, &'v Val> {
+    let (_, at) = Codec::<AuditRow>::new(schema).place(COMMIT_HEAD.seq);
+    (stored.iter())
+        .filter_map(|v| match v {
+            Val::Ctor(_, fields) => match fields.get(at) {
+                Some(&Val::Int(seq)) => Some((seq, v)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns the `Truncate` row of `stored`, rows of `catalog::audit` of `schema`, with the
+/// greatest `seq`, as its `through` and `digest`.
+pub(super) fn last_truncate<'v>(
+    schema: &CommittedSchema,
+    stored: &'v [Val],
+) -> Option<(i64, &'v [u8])> {
+    let codec = Codec::<AuditRow>::new(schema);
+    let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
+    let (_, through) = codec.place(TRUNCATE_THROUGH);
+    let (_, digest) = codec.place(TRUNCATE_DIGEST);
+    (stored.iter())
+        .filter_map(|v| match v {
+            Val::Ctor(c, fields) if *c == ctor => {
+                match (fields.get(seq), fields.get(through), fields.get(digest)) {
+                    (Some(&Val::Int(seq)), Some(&Val::Int(through)), Some(Val::Bytes(digest))) => {
+                        Some((seq, (through, &digest[..])))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .max_by_key(|(seq, _)| *seq)
+        .map(|(_, t)| t)
+}
+
+/// Returns the head digest of the last block an archive removed, as the latest `Truncate` row
+/// of `stored`, rows of `catalog::audit` of `schema`, states it; `None` when no row states one.
+///
+/// Fail with `Corrupt` when its digest is neither empty nor a head digest.
+fn anchor(schema: &CommittedSchema, stored: &[Val]) -> Result<Option<Digest>, write::Error> {
+    match last_truncate(schema, stored) {
+        None | Some((_, [])) => Ok(None),
+        Some((_, bytes)) => Digest::read(bytes).map(Some).ok_or_else(|| {
+            write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
+                row: "the ledger".to_owned(),
+                detail: "the digest of a `Truncate` row of catalog::audit is no head digest"
+                    .to_owned(),
+            }))
+        }),
+    }
 }
 
 /// The line that ends the documents of a dump's `audit` entry and begins its ledger.
@@ -300,6 +406,12 @@ impl<R: Runtime> Sealer<R> {
         me
     }
 
+    /// Returns the value of `f`, run while no seal runs.
+    pub(super) fn excluding<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _sealing = self.sealing.lock(&self.rt);
+        f()
+    }
+
     /// Stop the thread, waiting for it to return.
     pub(super) fn stop(&self) {
         let ticker = self.ticker.lock(&self.rt).take();
@@ -328,7 +440,8 @@ impl<R: Runtime> Sealer<R> {
     }
 
     /// Write into the ledger of `into`, a compaction's new file, each descriptor and seal of this
-    /// one it lacks, by position and number, holding off a seal of this one meanwhile.
+    /// one it lacks, by position and number, and remove from it each this one no longer holds,
+    /// as an archive removes them, holding off a seal and an archive of this one meanwhile.
     ///
     /// Precondition: `into` runs no sealer, and its ledger is this one's as of a snapshot.
     pub(super) fn copy_into(&self, into: &Entered<'_, R>) -> Result<(), write::Error> {
@@ -341,6 +454,14 @@ impl<R: Runtime> Sealer<R> {
         let there = into.db.abort_returning(qtx, there)?;
         let positions: BTreeSet<At> = there.descriptors.iter().map(|d| d.position).collect();
         let numbers: BTreeSet<u64> = there.seals.iter().map(|s| s.number).collect();
+        let gone = LedgerRead {
+            descriptors: (there.descriptors.into_iter())
+                .filter(|d| !here.descriptors.contains(d))
+                .collect(),
+            seals: (there.seals.into_iter())
+                .filter(|s| !here.seals.contains(s))
+                .collect(),
+        };
         let beyond = LedgerRead {
             descriptors: (here.descriptors.into_iter())
                 .filter(|d| !positions.contains(&d.position))
@@ -350,7 +471,9 @@ impl<R: Runtime> Sealer<R> {
                 .collect(),
         };
         let qtx = into.db.begin()?;
-        match into.db.write_ledger(&qtx, &beyond) {
+        let written =
+            (into.db.remove_ledger(&qtx, &gone)).and_then(|()| into.db.write_ledger(&qtx, &beyond));
+        match written {
             Ok(()) => into.db.commit(qtx, Recorded::Compaction).map(drop),
             Err(e) => Err(into.db.abandoned(qtx, e)),
         }
@@ -391,8 +514,19 @@ impl<R: Runtime> Sealer<R> {
     /// in position order. Returns what it did.
     fn seal_in(&self, tx: &Txn) -> Result<Sealing, write::Error> {
         let seen = self.db.ledger_seen(tx)?;
-        let last = seen.seals.iter().max_by_key(|s| s.number);
-        let after = last.map(|s| s.last);
+        if seen.descriptors.is_empty() {
+            return Ok(Sealing::Open);
+        }
+        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let mut stored = None;
+        let anchor = match seen.seals.iter().max_by_key(|s| s.number) {
+            Some(last) => Some(Digest::of(last)),
+            None => anchor(
+                &self.schema,
+                stored.insert(self.db.relation_rows(tx, audit, None)?),
+            )?,
+        };
+        let after = anchor.map(|a| a.last);
         let mut open: Vec<&Descriptor> = (seen.descriptors.iter())
             .filter(|d| after.is_none_or(|a| d.position > a))
             .collect();
@@ -401,18 +535,11 @@ impl<R: Runtime> Sealer<R> {
         let (Some(first), Some(end)) = (open.first(), open.last()) else {
             return Ok(Sealing::Open);
         };
-        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
-        let (_, at) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_HEAD.seq);
-        let stored = self.db.relation_rows(tx, audit, None)?;
-        let rows: BTreeMap<i64, &Val> = (stored.iter())
-            .filter_map(|v| match v {
-                Val::Ctor(_, fields) => match fields.get(at) {
-                    Some(&Val::Int(seq)) => Some((seq, v)),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
+        let stored = match stored {
+            Some(stored) => stored,
+            None => self.db.relation_rows(tx, audit, None)?,
+        };
+        let rows = by_seq(&self.schema, &stored);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {
             match entry_hash(&self.schema, &rows, d)? {
@@ -421,8 +548,8 @@ impl<R: Runtime> Sealer<R> {
             }
         }
         let root = merkle_root(&entries);
-        let number = last.map_or(0, |s| s.number + 1);
-        let previous = last.map_or([0; 32], |s| s.hash);
+        let number = anchor.map_or(0, |a| a.number + 1);
+        let previous = anchor.map_or([0; 32], |a| a.hash);
         let bounds = (first.position, end.position);
         let seal = Seal {
             number,

@@ -34,4 +34,18 @@ impl<R: Runtime> Database<R> {
             .ok_or(Broken::CommitRow("a transaction that writes has an id"))?;
         Ok(ledger.write(&self.pager, &self.session.txns, x, read)?)
     }
+
+    /// Delete the descriptors and seals of `gone` from the ledger as `tx`.
+    ///
+    /// Fail with `Corrupt` when one is not what the snapshot of `tx` sees.
+    pub(crate) fn remove_ledger(&self, tx: &Txn, gone: &LedgerRead) -> Result<(), Error> {
+        let hold = (tx.held.hold.as_ref())
+            .ok_or(Broken::CommitRow("a running transaction holds a snapshot"))?;
+        let x = tx
+            .xid
+            .ok_or(Broken::CommitRow("a transaction that writes has an id"))?;
+        let removed =
+            (self.structures).ledger_remove(&self.pager, &self.session.txns, (hold, x), gone);
+        Ok(removed?)
+    }
 }

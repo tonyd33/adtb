@@ -78,6 +78,10 @@ impl<'s, R: Runtime> Snapshot<'s, R> {
     }
 }
 
+/// Returns whether a row of a ledger's heap is one a removal names, `None` when it does not read
+/// as the ledger writes it.
+type Named<'a> = dyn Fn(&[Value]) -> Option<bool> + 'a;
+
 impl Structures {
     /// Returns what the snapshot of `hold`, with the writes of `own`, sees of the ledger.
     ///
@@ -101,6 +105,78 @@ impl Structures {
             Ok(at.visible(heap)?)
         });
         super::Ledger::decoded(&descriptors?, &seals?)
+    }
+
+    /// Delete, as `x`, each descriptor and seal of `gone` from the ledger the snapshot of `hold`
+    /// sees.
+    ///
+    /// Fail with [`Error::Quarantined`] naming a heap of the ledger the pager marks, and with
+    /// `Corrupt` when a row does not read as the ledger writes it or a row of `gone` is not seen.
+    pub(crate) fn ledger_remove<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+        (hold, x): (&Hold, Xid),
+        gone: &super::LedgerRead,
+    ) -> Result<(), Error> {
+        let ledger = self
+            .book()
+            .ok_or(super::Broken::Ledger("the catalog holds a ledger"))?;
+        let rot = |detail: &str| Rot::CatalogRow {
+            row: "the ledger".to_owned(),
+            detail: detail.to_owned(),
+        };
+        let reader = txns.reader(pager, hold, None);
+        let [descriptors, seals] = ledger.heaps();
+        let named: [(&Heap, usize, &Named<'_>); 2] = [
+            (descriptors, gone.descriptors.len(), &|row| {
+                super::Descriptor::decode(row).map(|d| gone.descriptors.contains(&d))
+            }),
+            (seals, gone.seals.len(), &|row| {
+                super::Seal::decode(row).map(|s| gone.seals.contains(&s))
+            }),
+        ];
+        for (h, count, named) in named {
+            if count == 0 {
+                continue;
+            }
+            if pager.any_quarantined()
+                && pager
+                    .quarantined()
+                    .contains(&Quarantine::Heap(h.id().get()))
+            {
+                return Err(self.refusal(Quarantine::Heap(h.id().get())));
+            }
+            let doomed = 'scan: loop {
+                let mut versions = Vec::new();
+                h.scan(pager, |v| versions.push(v))?;
+                let mut doomed = Vec::new();
+                for v in versions {
+                    let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
+                        continue 'scan;
+                    };
+                    if !seen.visible() {
+                        continue;
+                    }
+                    if named(&v.row)
+                        .ok_or_else(|| rot("a row does not read as the ledger writes it"))?
+                    {
+                        doomed.push(v);
+                    }
+                }
+                break doomed;
+            };
+            if doomed.len() != count {
+                return Err(rot("a row an archive removes is not in the ledger").into());
+            }
+            for v in doomed {
+                ledger.wrote();
+                h.delete(pager, heap::WriteTarget::checked(v.tid, v.header), x)
+                    .kept(&Abandoning(()))?
+                    .unchecked(&Abandoning(()));
+            }
+        }
+        Ok(())
     }
 }
 

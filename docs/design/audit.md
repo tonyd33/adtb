@@ -6,7 +6,7 @@ store (`adtb-store`: `Transactions` and `Pager`) and heaps (`adtb-heap`)
 for the commit position a `Commit` row holds, and the engine's own rules
 for the ledger's blocks and the `Truncate` row.
 
-Status: §2.5 and §3 adopted and built; §4 adopted. A statement about
+Status: §2.5, §3 and §4 adopted and built, the `verify` of §3.5 and §4 not yet. A statement about
 current code in §2.1 describes it as it stood at main 88972889.
 
 ## 1. What the spec requires
@@ -284,19 +284,32 @@ open descriptors, as security.md §8.3 states.
 ## 4. The `Truncate` row
 
 `archive audit through n to "path"` archives and removes every row of
-`catalog::audit` whose `seq` is at most `n`.
+`catalog::audit` whose `seq` is at most `n`, in a transaction of its
+own that holds off the sealer.
 
-Preconditions, each refused before anything is written:
+Preconditions, each refused as `Invalid` before anything is written:
 
-- every row with `seq` at most `n` belongs to an entry of a block at or
-  before the last block whose digest was exported;
-- no entry holds rows on both sides of `n` (§6, Q3).
+- some row with `seq` at most `n` is left;
+- no entry holds rows on both sides of `n` (§6, Q3); the refusal names
+  the greatest number below `n` that splits none;
+- every row with `seq` at most `n` lies in an entry of a sealed block.
+  The spec's precondition is a block at or before the last whose digest
+  was exported; the engine keeps no record of an export, so a sealed
+  block stands in for it.
 
-The archive file holds the removed rows and the seals of every block
-whose entries are all archived, the last of them block `A`; those seals
-leave the file with the rows. The command's transaction writes one
-`Truncate` row, `through` = `n` and `digest` the head digest of block
-`A`, and that row is ledgered as any.
+Entries are not in `seq` order across commits, so the blocks whose rows
+are all archived need not be a prefix. The seals that leave the file
+are those of the blocks numbered below the first block that keeps a
+row, the last of them block `A`; a later block whose rows are all
+archived keeps its seal and its descriptors. The archive file holds
+what a dump's `audit` entry holds: the document of the rows removed,
+the descriptors of the entries those rows make up, and the seals that
+leave with the descriptors they count. The command's transaction writes
+one `Truncate` row, `through` = `n` and `digest` the head digest of the
+last block whose seal has left, by this archive or an earlier one, or
+no bytes when none has, and that row is ledgered as any. The sealer
+numbers and chains the next block from the latest seal, or from the
+latest `Truncate` row's digest when no seal is left.
 
 `verify` starts the chain at the latest `Truncate` row's digest, so
 block `A + 1`'s previous hash must equal it. An entry of a later block

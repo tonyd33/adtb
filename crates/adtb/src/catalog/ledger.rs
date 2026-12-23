@@ -108,7 +108,7 @@ impl Descriptor {
         Ok(vec![position_value(self.position)?, Value::Bytes(seqs)])
     }
 
-    fn decode(row: &[Value]) -> Option<Descriptor> {
+    pub(super) fn decode(row: &[Value]) -> Option<Descriptor> {
         let [position, Value::Bytes(seqs)] = row else {
             return None;
         };
@@ -136,7 +136,7 @@ impl Seal {
         ])
     }
 
-    fn decode(row: &[Value]) -> Option<Seal> {
+    pub(super) fn decode(row: &[Value]) -> Option<Seal> {
         let [
             number,
             count,
@@ -279,6 +279,11 @@ impl Ledger {
             self.put(pager, txns, x, &self.seals, &s.encode()?)?;
         }
         Ok(())
+    }
+
+    /// Count a version written to its heaps, as a delete of a version of them writes one.
+    pub(super) fn wrote(&self) {
+        self.written.fetch_add(1, Ordering::Relaxed);
     }
 
     fn put<R: Runtime>(

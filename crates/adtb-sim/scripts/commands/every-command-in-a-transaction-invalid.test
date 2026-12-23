@@ -58,7 +58,7 @@ in t error Invalid { detail: "`apply migrations` does not run inside a transacti
 in t error Invalid { detail: "`print schema` does not run inside a transaction" }
   print schema
 
-in t error Invalid { detail: "`archive audit` does not run in this engine yet" }
+in t error Invalid { detail: "`archive audit` does not run inside a transaction" }
   archive audit through 1 to "audit.arrow"
 
 in t error Invalid { detail: "`rotate key` does not run in this engine yet" }
