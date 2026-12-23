@@ -82,10 +82,18 @@ impl<R: Runtime> Handle<R> {
     /// Returns the handle on `engine`, its background worker, log archiver and rebuild jobs
     /// started.
     pub(super) fn started(engine: Engine<R>) -> Handle<R> {
+        Handle::starting(engine, true)
+    }
+
+    /// Returns the handle on `engine` as [`Handle::started`] does, its background worker started
+    /// only when `background`.
+    pub(super) fn starting(engine: Engine<R>, background: bool) -> Handle<R> {
         let handle = Handle(Gated::new(engine));
         let (engine, _inside) = handle.0.enter().detach();
         *engine.reindexing.me.lock(&engine.rt) = handle.own();
-        engine.background.start(handle.own());
+        if background {
+            engine.background.start(handle.own());
+        }
         engine.reaper.start(handle.own());
         if let Some(a) = &engine.archiver {
             a.start();

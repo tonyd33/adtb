@@ -3,6 +3,7 @@
 //! it at a moment when no call runs and no transaction is open.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adtb_lang::check::Command;
@@ -22,7 +23,9 @@ use super::super::entered::Handle;
 use super::super::statements::Refusal;
 use super::super::text::{DynRows, Prepared};
 use super::super::verify::{Job, Started};
-use super::super::{Database, Engine, Error, Log, OpenError, OpenOptions, Sized, TxnId, entry};
+use super::super::{
+    Database, Engine, Error, LastHandle, Log, OpenError, OpenOptions, Sized, TxnId, entry,
+};
 
 /// How long the job waits between looks for a moment with no call running and no transaction
 /// open.
@@ -183,8 +186,26 @@ impl<R: Runtime> Engine<R> {
         Ok(super::super::reindex::job_rows(schema, table, run))
     }
 
+    /// Open the new file `name` with `options` as [`Database::open_in`] does, with no background
+    /// worker: the new file commits no row of its own while the catch-up copies this file's.
+    fn open_quiet(&self, name: &str, options: &OpenOptions) -> Result<Database<R>, OpenError> {
+        let rt = self.rt.clone();
+        entry(move |marked| {
+            let options = &Sized::of(options, || rt.host())?;
+            let engine = Engine::open(rt, name, &Log::default(), options, &mut |_| Ok(()), marked)?;
+            let schema = engine.schema().clone();
+            let handle = Handle::starting(engine, false);
+            let handles = Arc::new(LastHandle(handle.clone()));
+            Ok(Database {
+                engine: handle,
+                handles,
+                schema,
+            })
+        })
+    }
+
     /// Returns the options the new file opens with while the job builds it: no create, no
-    /// registration, no metrics and no log archive. The job stops its background work once open.
+    /// registration, no metrics and no log archive.
     fn compacting_options(&self) -> OpenOptions {
         OpenOptions {
             create: None,
@@ -300,13 +321,9 @@ impl<R: Runtime> Engine<R> {
         )
         .map_err(refused)
         .map_err(Ended::before)?;
-        let q = Database::open_in(self.rt.clone(), &work.into, &Log::default(), &options)
+        let q = self
+            .open_quiet(&work.into, &options)
             .map_err(Ended::before)?;
-        // The new file's own replans would write plans the catch-up copies from this file.
-        {
-            use super::super::entered::Enters;
-            q.engine.call().map_err(Ended::before)?.background.stop();
-        }
         let mut passes = 0;
         let caught = self.settle_passes(mapping, &q, job, &mut passes);
         if let Err(e) = caught {
