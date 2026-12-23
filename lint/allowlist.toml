@@ -90,6 +90,29 @@
 "crates/adtb/src/catalog/roots.rs" = 2
 "crates/adtb/src/write/schema.rs" = 1
 
+[held_wait_kinds]
+"crates/adtb-sys/src/worker.rs" = 8
+
+[held_waits]
+"crates/adtb/src/api/admitted.rs" = 1
+"crates/adtb/src/api/bundle.rs" = 1
+"crates/adtb/src/api/command.rs" = 1
+"crates/adtb/src/api/dump.rs" = 1
+"crates/adtb/src/api/entered.rs" = 1
+"crates/adtb/src/api/server/call.rs" = 2
+"crates/adtb/src/api/server/grant.rs" = 1
+"crates/adtb/src/api/server/manage.rs" = 1
+"crates/adtb/src/api/server/mod.rs" = 1
+"crates/adtb/src/api/server/store.rs" = 1
+"crates/adtb/src/api/statements.rs" = 1
+"crates/adtb/src/api/verify.rs" = 1
+"crates/adtb/src/write/grant.rs" = 2
+"crates/adtb/src/write/held.rs" = 1
+"crates/adtb/src/write/mod.rs" = 4
+"crates/adtb/src/write/restore.rs" = 3
+"crates/adtb/src/write/restore_whole.rs" = 1
+"crates/adtb/src/write/vacuums.rs" = 1
+
 [id_from_raw]
 "crates/adtb-exec/src/exec/layout.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
@@ -196,6 +219,13 @@
 "crates/adtb/src/catalog/readers.rs" = 1
 "crates/adtb/src/catalog/steps.rs" = 2
 
+[own_threads]
+"crates/adtb/src/api/dump.rs" = 1
+"crates/adtb/src/api/entered.rs" = 1
+"crates/adtb/src/api/txn.rs" = 2
+"crates/adtb/src/write/mod.rs" = 3
+"crates/adtb/src/write/reindex.rs" = 2
+
 [owner_authorities]
 "crates/adtb/src/api/mod.rs" = 1
 "crates/adtb/src/api/registered/mod.rs" = 2
@@ -226,12 +256,30 @@
 "crates/adtb/src/delta/broken.rs" = 1
 "crates/adtb/src/write/broken.rs" = 2
 "crates/adtb/src/write/class.rs" = 1
-"crates/adtb/src/write/error.rs" = 4
+"crates/adtb/src/write/error.rs" = 3
 "crates/adtb/src/write/mod.rs" = 2
 "crates/adtb/src/write/quarantine.rs" = 4
 "crates/adtb/src/write/rot.rs" = 1
 "crates/adtb/src/write/verify.rs" = 1
 "crates/adtb/src/write/violation.rs" = 3
+
+[raw_parks]
+"crates/adtb-exec/src/exec/links.rs" = 1
+"crates/adtb-exec/src/exec/run.rs" = 1
+"crates/adtb-exec/src/exec/sched.rs" = 2
+"crates/adtb-server/src/link.rs" = 1
+"crates/adtb-server/src/server.rs" = 4
+"crates/adtb-store/src/daemon.rs" = 6
+"crates/adtb-store/src/storage/checkpoint.rs" = 1
+"crates/adtb-store/src/storage/driver.rs" = 1
+"crates/adtb-store/src/storage/log.rs" = 1
+"crates/adtb-store/src/storage/pager.rs" = 2
+"crates/adtb/src/api/compact/online.rs" = 2
+"crates/adtb/src/api/entered.rs" = 1
+"crates/adtb/src/api/expiry.rs" = 2
+"crates/adtb/src/api/server/task.rs" = 2
+"crates/adtb/src/write/reindex.rs" = 1
+"crates/adtb/src/write/vacuums.rs" = 1
 
 [sim_test_opens]
 "crates/adtb-heap/src/test_world/fixture.rs" = 1
@@ -532,7 +580,7 @@
 "crates/adtb/src/write/broken.rs" = 2
 "crates/adtb/src/write/check.rs" = 4
 "crates/adtb/src/write/class.rs" = 1
-"crates/adtb/src/write/error.rs" = 4
+"crates/adtb/src/write/error.rs" = 3
 "crates/adtb/src/write/grant.rs" = 2
 "crates/adtb/src/write/held.rs" = 3
 "crates/adtb/src/write/mod.rs" = 17

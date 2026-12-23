@@ -1,0 +1,52 @@
+-- held_wait_kinds: each variant of `HeldWait`, the list of the waits that may hold a scheduler's
+-- worker. held_waits: each naming of one of them, a path ending in `HeldWait::NAME`, a `use` of
+-- its variants or a `use .. as` rename of it. own_threads: each path ending in
+-- `OwnThread::current`, the leave to park a thread that is no worker, and a rename of
+-- `OwnThread`. raw_parks: each method call of `park`, `yield_now` or `yield_waiting` and each
+-- path ending in one, a wait that no leave guards. Not seen: a call through a function of another
+-- name that wraps one, and a path written in a macro's arguments.
+
+within k name = do {
+  e <- descendants_of_kind k;
+  n <- pure e | #name;
+  guard $ text n == name;
+  return e;
+};
+
+kinds = do {
+  e <- within :enum_item "HeldWait";
+  v <- pure e | descendants_of_kind :enum_variant;
+  return v;
+};
+
+paths pat = do {
+  p <- descendants_of_kind :scoped_identifier;
+  guard $ text p ~ pat;
+  return p;
+};
+
+imports pat = do {
+  u <- descendants_of_kind :use_declaration;
+  guard $ text u ~ pat;
+  return u;
+};
+
+methods = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  guard $ has (#field | keep (\n -> text n ~ r"^(park|yield_now|yield_waiting)$")) f;
+  return c;
+};
+
+main = do {
+  k <- collect kinds | arr length;
+  h <- collect (paths r"(^|::)HeldWait::\w+$" `alt` imports r"HeldWait(::\s*[{*]|\s+as\s)") | arr length;
+  o <- collect (paths r"(^|::)OwnThread::current$" `alt` imports r"OwnThread\s+as\s") | arr length;
+  r <- collect (methods `alt` paths r"::(park|yield_now|yield_waiting)$") | arr length;
+  return (
+    ("held_wait_kinds", k),
+    ("held_waits", h),
+    ("own_threads", o),
+    ("raw_parks", r)
+  );
+};

@@ -1,0 +1,16 @@
+pub enum HeldWait { LaterCommand, VacuumPace }
+enum Other { LaterCommand }
+fn a() { let own = OwnThread::held_by(HeldWait::LaterCommand); }
+fn b() { let wait = worker::HeldWait::VacuumPace; }
+use adtb_sys::worker::HeldWait::VacuumPace;
+fn c() { let own = OwnThread::current(); }
+fn d() { let own = worker::OwnThread::current; }
+use adtb_sys::worker::OwnThread as Leave;
+fn e() { self.rt.park(); }
+fn f() { threads.yield_waiting(); }
+fn g() { std::thread::yield_now(); }
+fn h() { Threads::park(&rt); }
+fn i() { rt.unpark(me); }
+fn j(own: OwnThread, wait: HeldWait) { run.parked = true; }
+use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::HeldWait::{self as Held, LaterCommand};

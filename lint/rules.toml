@@ -790,3 +790,40 @@ exclude = [
 kind = "zero"
 why = "A stamp names 16 bytes of a version that a commit overwrites with its position, so a stamp minted or committed outside the commit path can overwrite a field that holds no `Commit` row's position."
 fix = "Mint a stamp only by inserting a `Commit` row through `write::Recorded::By` or a migration's `Catalog::record_commit`, a ledger descriptor through `Ledger::describe`, or a request's record through `write::Database::insert_stamped`, and commit it only through `Database::commit_ending` or the catalog's `Change::commit_naming`; a wrapper of another name does not count."
+
+[[rule]]
+query = "worker-waits.tql"
+include = [
+  "crates/adtb/src/**/*.rs",
+  "crates/adtb-exec/src/**/*.rs",
+  "crates/adtb-heap/src/**/*.rs",
+  "crates/adtb-server/src/**/*.rs",
+  "crates/adtb-store/src/**/*.rs",
+  "crates/adtb-sys/src/worker.rs",
+]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "crates/*/src/test_world/**",
+  "crates/*/src/testing/**",
+]
+
+[rule.rows.held_wait_kinds]
+kind = "ratchet"
+why = "Each variant is a wait that holds a scheduler's worker, and with every worker held the server answers no one."
+fix = "Make the wait suspend its call, then delete its variant. LaterCommand, VacuumPace, InnerGrant, AuditGrant, SwitchGate, BundleWriter and DamagedVerify go with the ticket served-waits-hold-workers; PrivateDatabase stays, since no other call can hold what it waits for. A variant that comes to cover a second wait does not count."
+
+[rule.rows.held_waits]
+kind = "ratchet"
+why = "Each use lets one more wait hold a scheduler's worker."
+fix = "Suspend the call: take the wait's `OnWait` and return `Blocked` where it suspends. Passing a leave taken elsewhere, or widening what one use covers, does not count."
+
+[rule.rows.own_threads]
+kind = "ratchet"
+why = "`OwnThread::current` panics on a scheduler's worker, so work a served call reaches through it ends the process."
+fix = "Take the leave from the caller, through `OnWait`, `HoldWait` or a parameter, so the entry point of the program's call, the job or the daemon is where it is taken; a helper that takes it in the caller's place does not count."
+
+[rule.rows.raw_parks]
+kind = "ratchet"
+why = "A park or a spin that asks for no `OwnThread` can hold a scheduler's worker, and hides it from the types."
+fix = "Suspend the call, or wait through `Waits`, `Database::nap` or a function that takes an `OwnThread`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count."
