@@ -26,9 +26,11 @@ use super::bundle::Header;
 use super::cause::Broken;
 use super::command::{self, Within};
 use super::error::Error;
+use super::error_value::unwired;
 use super::registered::{Over, Past};
 use super::server::{CallOrigin, Holds};
 use super::stated::{self, Placing};
+use super::wire::{Unencoded, Unwired};
 
 /// The rows one item of ad hoc text returned, with their type.
 #[derive(Debug)]
@@ -84,6 +86,28 @@ impl DynRows {
     /// Returns these rows, in the order of an `order by` when `ordered`.
     pub(super) fn delivered(self, ordered: bool) -> DynRows {
         DynRows { ordered, ..self }
+    }
+
+    /// Returns the wire encoding of each row left to read, each a value of the rows' type at
+    /// `schema`.
+    ///
+    /// Fail with an internal error naming the type when a row has no wire encoding.
+    pub(super) fn encoded(&self, schema: &Schema) -> Result<Vec<Vec<u8>>, Error> {
+        let unwired = |why| Error::rejected(unwired(Unwired::Result(self.ty.clone()), why));
+        let w = self
+            .wire
+            .as_ref()
+            .ok_or_else(|| unwired(Unencoded::NoType))?;
+        (self.rows.as_slice().iter())
+            .map(|v| {
+                let value = super::wire::to_wire(schema, &self.ty, w, v)
+                    .ok_or_else(|| unwired(Unencoded::NotOfType))?;
+                let mut out = adtb_wire::wire::Writer::new();
+                adtb_wire::wire::encode(w, &value, &mut out)
+                    .map_err(|e| unwired(Unencoded::Wire(e)))?;
+                Ok(out.into_bytes())
+            })
+            .collect()
     }
 }
 
@@ -471,6 +495,18 @@ impl Prepared {
     /// Returns whether item `t` delivers its result in the order of an `order by`.
     pub(super) fn ordered(&self, t: Tm) -> bool {
         self.terms.kind(t).is_present()
+    }
+
+    /// Returns the type of the rows of each result [`Prepared::results`] forms, and whether they
+    /// come in the order of an `order by`, for a text that runs no command.
+    pub(super) fn result_types(&self) -> Vec<(Ty, bool)> {
+        (self.items().iter())
+            .filter_map(|&t| {
+                let ty = self.terms.ty(t);
+                let set = matches!(ty, Ty::Set(_) | Ty::NonEmpty(_));
+                described(ty).map(|elem| (elem.clone(), set && self.ordered(t)))
+            })
+            .collect()
     }
 
     /// Returns the requirements of what the items of ad hoc text and the terms of its commands

@@ -1,0 +1,37 @@
+# Once a committed request's reply is past the `RequestWindow`, its number and every lower one
+# without a record are below the client's low-water mark: a resend of them is refused
+# `RequestExpired` and does not run, while a request above the mark runs and its reply is kept.
+seed 3
+use binding
+
+run
+  set setting RequestWindow = { keep: 1h }
+
+as owner request 5 run
+  insert customers { name: "five" }
+
+advance 30m
+
+as owner request 6 run
+  insert customers { name: "six" }
+
+advance 45m
+
+as owner request 5 error RequestExpired
+  insert customers { name: "five" }
+
+as owner request 4 error RequestExpired
+  insert customers { name: "four" }
+
+as owner request 6 run
+  insert customers { name: "six" }
+
+as owner request 7 run
+  insert customers { name: "seven" }
+
+query rowsort
+  from c in customers select c.name
+----
+"five"
+"seven"
+"six"

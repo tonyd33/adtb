@@ -41,6 +41,8 @@ pub struct Options {
     pub binding: Option<Bind>,
     /// The database served; empty for the listener's default.
     pub database: String,
+    /// The client id its Hello states, all zeros for none: a request number needs one.
+    pub client_id: [u8; 16],
     pub client_name: String,
     /// The largest frame body it accepts, at least 16384.
     pub max_frame: u32,
@@ -62,6 +64,7 @@ impl Options {
             tls: None,
             binding,
             database: String::new(),
+            client_id: [0; 16],
             client_name: "adtb-client".to_owned(),
             max_frame: 1 << 16,
             credit: LEAST_CREDIT,
@@ -187,7 +190,7 @@ impl<R: Runtime> Client<R> {
             features: Vec::new(),
             codecs: Vec::new(),
             max_frame: opts.max_frame.max(HANDSHAKE_FRAME),
-            client_id: [0; 16],
+            client_id: opts.client_id,
             client_name: opts.client_name.clone(),
             database: opts.database.clone(),
             binding: opts.binding.clone(),

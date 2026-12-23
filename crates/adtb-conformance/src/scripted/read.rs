@@ -445,11 +445,12 @@ struct Prefix<'a> {
     txn: Option<&'a str>,
     cancelled: bool,
     role: Option<&'a str>,
+    request: Option<u64>,
     assert: Option<&'a str>,
 }
 
-/// Returns the `in NAME [cancelled]`, `as ROLE` and `assert VALUE` prefixes of `line`, in that
-/// order, and the directive after them.
+/// Returns the `in NAME [cancelled]`, `as ROLE`, `request N` and `assert VALUE` prefixes of
+/// `line`, in that order, and the directive after them.
 fn prefixed(line: &str) -> (Prefix<'_>, &str) {
     let mut p = Prefix::default();
     let mut line = line;
@@ -461,6 +462,12 @@ fn prefixed(line: &str) -> (Prefix<'_>, &str) {
     }
     if let Some((role, rest)) = line.strip_prefix("as ").and_then(|r| r.split_once(' ')) {
         (p.role, line) = (Some(role), rest);
+    }
+    let numbered = line
+        .strip_prefix("request ")
+        .and_then(|r| r.split_once(' '));
+    if let Some((n, rest)) = numbered.and_then(|(n, rest)| Some((n.parse().ok()?, rest))) {
+        (p.request, line) = (Some(n), rest);
     }
     if let Some(rest) = line.strip_prefix("assert ") {
         let end = value_end(rest);
@@ -518,7 +525,16 @@ impl Prefix<'_> {
         let assert = sent || call || matches!(head, Head::Begin { .. });
         let failed = !matches!(head, Head::Failed(_)) || self.role.is_some();
         let cancelled = matches!(head, Head::Error(_) | Head::Call { error: Some(_), .. });
+        let submit = matches!(
+            head,
+            Head::Task {
+                act: Act::Submit { .. },
+                ..
+            }
+        );
+        let request = (self.role.is_some() && (sent || call)) || (submit && self.role.is_none());
         failed
+            && (self.request.is_none() || request)
             && (!self.cancelled || cancelled)
             && (self.role.is_none() || role)
             && (self.txn.is_none() || txn)
@@ -694,6 +710,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
             role: prefix.role.map(str::to_owned),
             txn: prefix.txn.map(str::to_owned),
             cancelled: prefix.cancelled,
+            request: prefix.request,
             assert: prefix.assert.map(str::to_owned),
             head,
             body,

@@ -5,14 +5,14 @@ use users
 command
   finalize upgrade
 ----
-Format { id: format.key(1), file: "app.adt", page_size: 8192, format: 7, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+Format { id: format.key(1), file: "app.adt", page_size: 8192, format: 8, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 
 reopen
 
 query
   from f in sys::format select { format: f.format, finalized: f.finalized }
 ----
-{ format: 7, finalized: True }
+{ format: 8, finalized: True }
 
 begin t
 

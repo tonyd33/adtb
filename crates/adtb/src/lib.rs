@@ -36,7 +36,7 @@ pub use api::{
 };
 pub use api::{
     Binding, CallDescriptor, CallKind, Completion, Credential, Format, Layout, Login, Observation,
-    Pins, ResultBatch, RoleBinding, Task, TaskOptions, TxnLimits,
+    Pins, RequestId, ResultBatch, RoleBinding, Task, TaskOptions, TxnLimits,
 };
 pub use api::{BundleDef, Callable, CtorRelation, Key, Pending, Rows, typed};
 #[cfg(target_os = "linux")]

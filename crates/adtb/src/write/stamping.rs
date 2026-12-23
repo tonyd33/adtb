@@ -70,6 +70,46 @@ impl Txn {
 }
 
 impl<R: Runtime> Database<R> {
+    /// Run `insert`, which inserts one row into the heap of constructor `ctor` of `rel`, an
+    /// engine relation whose rows keep a `Position` at field `field`, and stamp that field with
+    /// the position `tx` commits at.
+    ///
+    /// Fail with the failure of `insert`, and with `Broken` when it inserted no row there, the
+    /// heap keeps no `Position` in its fixed part at that field, or `tx` stamps such a row
+    /// already.
+    pub(crate) fn insert_stamped(
+        &self,
+        tx: &Txn,
+        (rel, ctor, field): (RelId, u32, usize),
+        insert: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let heap = (self.rels.get(&rel))
+            .and_then(|r| r.ctors.get(ctor as usize))
+            .ok_or(Broken::CommitRow(
+                "the catalog describes a stamped row's heap",
+            ))?
+            .heap;
+        if tx.also.borrow().is_some() {
+            return Err(
+                Broken::CommitRow("a commit stamps one row besides its `Commit` row").into(),
+            );
+        }
+        *tx.stamping.borrow_mut() = Stamping::Armed { heap, field };
+        let inserted = insert();
+        let stamping = tx.stamping.take();
+        inserted?;
+        let Stamping::Stamped(stamp) = stamping else {
+            return Err(Broken::CommitRow("a stamped insert inserts its row").into());
+        };
+        *tx.also.borrow_mut() = Some(Placed {
+            stamp,
+            rel,
+            ctor,
+            field,
+        });
+        Ok(())
+    }
+
     /// Insert the ledger's descriptor of `tx` when its statements inserted a row of
     /// `catalog::audit`, naming the `seq` of each. Returns the stamp of its position, `None` when
     /// they inserted none.

@@ -852,7 +852,8 @@ A request carrying a number is handled in this order:
 
 Errors are
 not recorded: once a request has failed, a later resend with its
-number runs again. The records are kept in a catalog relation and
+number runs again. The records are kept in a catalog relation,
+[`catalog::requests`](catalog.md#26-other-catalog-relations), and
 survive restart and failover
 ([transactions.md](transactions.md#9-idempotent-write-calls)).
 

@@ -229,6 +229,8 @@ pub(crate) struct Txn {
     /// What its statements that succeeded changed, for a compaction's catch-up.
     copied: RefCell<compacting::TxnChanges>,
     stamping: RefCell<stamping::Stamping>,
+    /// The row of an engine relation whose position its commit stamps besides its `Commit` row.
+    also: RefCell<Option<stamping::Placed>>,
     /// How `sys::conflicts` names it, once its caller names it.
     tag: Cell<Option<Tag>>,
     /// The tally of the call its statements run for, which counts the rows they read.

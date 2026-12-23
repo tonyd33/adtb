@@ -56,6 +56,8 @@ pub(super) struct Settings {
     pub(super) retries: u64,
     /// The length of the retention window.
     pub(super) window: Duration,
+    /// How long a committed request's reply is kept for a resend.
+    pub(super) requests: Duration,
     /// The period of the background scrub, `None` for no scrub.
     pub(super) scrub: Option<Duration>,
     /// The share of time vacuum and the scrub may spend working: the least of the fractions of
@@ -140,6 +142,7 @@ impl Settings {
             grace: 0,
             retries: 0,
             window: Duration::ZERO,
+            requests: Duration::ZERO,
             scrub: None,
             budget: F64::new(0.0),
             conflicts: 0,
@@ -198,8 +201,8 @@ impl Settings {
             S::StatsWindow(l) => self.stats.0 = micros(l),
             S::StatsRetention(k) => self.stats.1 = micros(k),
             S::StreamIdleLimit(l) => self.stream_idle = micros(l),
-            S::RequestWindow(_)
-            | S::SafePointDelay(_)
+            S::RequestWindow(k) => self.requests = micros(k),
+            S::SafePointDelay(_)
             | S::ReplicaWait(_)
             | S::FeedRetention(_)
             | S::BlockingNoticePeriod(_)
@@ -247,7 +250,7 @@ pub(super) fn process_options(
 
 /// The first release that opens a file of [`FILE_FORMAT`](adtb_store::storage::FILE_FORMAT).
 const READABLE_BY: &str = match adtb_store::storage::FILE_FORMAT {
-    7 => "0.1.0",
+    8 => "0.1.0",
     _ => panic!("name the first release that opens the file format"),
 };
 

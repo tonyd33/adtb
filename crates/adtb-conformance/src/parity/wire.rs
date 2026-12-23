@@ -136,6 +136,7 @@ impl WireLeg {
         rt.set_user(uid, role);
         let mut opts = Options::peer(role, bind);
         opts.database = "app".into();
+        opts.client_id = super::CLIENT;
         Client::connect(rt, &addr, &opts).map_err(|e| match e {
             ClientError::Handshake(r) => Outcome::Unbound(format!("{:?}", r.reason)),
             e => Outcome::Unrun(format!("the connection fails: {e}")),

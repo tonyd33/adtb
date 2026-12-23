@@ -24,6 +24,7 @@ use super::super::text::Prepared;
 use super::super::txn::{RunsAt, TxnOptions, Versions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
+use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CommitBy, RoleId, service};
@@ -300,7 +301,13 @@ impl<R: Runtime> Drop for Claim<R> {
 /// What a Begin, Commit or Rollback does.
 enum Act<R: Runtime> {
     Begin(Box<Begin>),
-    End { claim: Claim<R>, commit: bool },
+    End {
+        claim: Claim<R>,
+        commit: bool,
+        request: Option<Runs<R>>,
+    },
+    /// A Commit resending a request that committed or still runs.
+    Resent(Resent<R>),
 }
 
 /// A Begin, and the deferrable read it waits on once begun.
@@ -334,11 +341,30 @@ impl<R: Runtime> Control<R> {
     fn step(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Option<Completion>, Error> {
         match &mut self.act {
             Act::Begin(b) => begin(e, b, waker),
-            Act::End { claim, commit } => {
+            Act::End {
+                claim,
+                commit,
+                request,
+            } => {
                 if !claim.ready(waker) {
                     return Ok(None);
                 }
-                end(e, claim.open(), *commit).map(Some)
+                let ended = end(e, claim.open(), *commit, request.as_mut());
+                if let (Err(err), Some(r)) = (&ended, request) {
+                    r.failed(err);
+                }
+                ended.map(Some)
+            }
+            Act::Resent(resent) => {
+                let Some(row) = resent.outcome(waker) else {
+                    return Ok(None);
+                };
+                let (position, attempts) = row?.completion();
+                Ok(Some(Completion::Committed {
+                    position,
+                    attempts,
+                    incomplete: false,
+                }))
             }
         }
     }
@@ -488,11 +514,16 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
     Completion::Begun { txn: id }
 }
 
-/// Commit or roll back `open` and forget it. A commit fails with what ended it when the engine
-/// has ended it; a rollback then succeeds, failing only with the failure of the record of the
-/// engine's abort of it. Either fails with `UnknownTransaction` once a Commit or Rollback has
-/// ended it.
-fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<Completion, Error> {
+/// Commit or roll back `open` and forget it, a commit recording `request` in its transaction. A
+/// commit fails with what ended it when the engine has ended it; a rollback then succeeds,
+/// failing only with the failure of the record of the engine's abort of it. Either fails with
+/// `UnknownTransaction` once a Commit or Rollback has ended it.
+fn end<R: Runtime>(
+    e: &Entered<'_, R>,
+    open: &Open<R>,
+    commit: bool,
+    request: Option<&mut Runs<R>>,
+) -> Result<Completion, Error> {
     if commit {
         let taken = open.take(e);
         e.activity.registry.forget(open.id);
@@ -503,7 +534,18 @@ fn end<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>, commit: bool) -> Result<C
             caller,
             origin: &CallOrigin::Interactive,
         };
+        let mut request = request;
+        let recorded = match &mut request {
+            Some(r) => r.record(e, (open.id, &tx), (requests::no_rows(), 1), None),
+            None => Ok(()),
+        };
+        if let Err(err) = recorded {
+            return Err(either(e.abandon(open.id, *tx, || err)));
+        }
         let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
+        if let Some(r) = request {
+            r.committed(Position::from(at));
+        }
         return Ok(Completion::Committed {
             position: Position::from(at),
             attempts: 1,
@@ -587,13 +629,28 @@ impl<R: Runtime> Through<'_, R> {
         control(&handle, entry, Act::Begin(Box::new(begin)))
     }
 
-    fn end(&self, txn: TxnId, commit: bool) -> Result<Task<R>, Error> {
+    fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
         let handle = self.engine()?;
         self.session.authority().principal(self.session, None)?;
         let r = if commit {
             Naming::Commit
         } else {
             Naming::Rollback
+        };
+        let request = match request {
+            Some(id) => {
+                let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
+                let hash = call_hash(&self.session.name, &CallOrigin::Interactive, &args);
+                match handle.call()?.admit_request(id, hash)? {
+                    Admission::Runs(runs) => Some(runs),
+                    Admission::Resent(resent) => {
+                        let queued = Queued::new(Priority::AdHoc, None, None, CALL_BYTES);
+                        let entry = queued.entry(&handle.enter().rt);
+                        return control(&handle, entry, Act::Resent(resent));
+                    }
+                }
+            }
+            None => None,
         };
         let claim = self.claimed(&handle, txn, r)?;
         let open = claim.open().clone();
@@ -604,7 +661,12 @@ impl<R: Runtime> Through<'_, R> {
             bytes: CALL_BYTES,
             deadline: None,
         };
-        control(&handle, entry, Act::End { claim, commit })
+        let act = Act::End {
+            claim,
+            commit,
+            request,
+        };
+        control(&handle, entry, act)
     }
 
     fn submit_text(
@@ -688,15 +750,21 @@ impl<R: Runtime> RoleSession<R> {
     }
 
     /// Commit transaction `txn` as a task, refused as
-    /// [`submit_text_in`](RoleSession::submit_text_in) is refused. Neither cancelling nor
-    /// dropping the task stops it. The commit is `local` whatever level `_durability` names.
-    pub fn commit(&self, txn: TxnId, _durability: Option<Durability>) -> Result<Task<R>, Error> {
-        self.through().end(txn, true).map_err(served)
+    /// [`submit_text_in`](RoleSession::submit_text_in) is refused, deduplicated by `request` as
+    /// [`TaskOptions::request`] states. Neither cancelling nor dropping the task stops it. The
+    /// commit is `local` whatever level `_durability` names.
+    pub fn commit(
+        &self,
+        txn: TxnId,
+        _durability: Option<Durability>,
+        request: Option<RequestId>,
+    ) -> Result<Task<R>, Error> {
+        self.through().end(txn, true, request).map_err(served)
     }
 
     /// Roll back transaction `txn` as a task, as [`commit`](RoleSession::commit) commits it.
     pub fn rollback(&self, txn: TxnId) -> Result<Task<R>, Error> {
-        self.through().end(txn, false).map_err(served)
+        self.through().end(txn, false, None).map_err(served)
     }
 }
 
@@ -751,13 +819,18 @@ impl<R: Runtime> RoleBinding<R> {
     }
 
     /// Commit transaction `txn` as [`RoleSession::commit`] does.
-    pub fn commit(&self, txn: TxnId, _durability: Option<Durability>) -> Result<Task<R>, Error> {
-        self.through().end(txn, true).map_err(served)
+    pub fn commit(
+        &self,
+        txn: TxnId,
+        _durability: Option<Durability>,
+        request: Option<RequestId>,
+    ) -> Result<Task<R>, Error> {
+        self.through().end(txn, true, request).map_err(served)
     }
 
     /// Roll back transaction `txn` as [`RoleSession::rollback`] does.
     pub fn rollback(&self, txn: TxnId) -> Result<Task<R>, Error> {
-        self.through().end(txn, false).map_err(served)
+        self.through().end(txn, false, None).map_err(served)
     }
 }
 

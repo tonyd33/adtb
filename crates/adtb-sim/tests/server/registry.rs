@@ -14,8 +14,8 @@ use std::time::Duration;
 use adtb::runtime::{Clock, Instant, Runtime};
 use adtb::{
     Capability, Completion, ConflictOn, Database, Error, Log, Observation, OpenOptions, Pins,
-    Registration, RejectReason, RetryReason, RoleBinding, RoleSession, Task, TaskOptions, TxnId,
-    TxnOptions, Value,
+    Registration, RejectReason, RequestId, RetryReason, RoleBinding, RoleSession, Task,
+    TaskOptions, TxnId, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::{query, results};
@@ -120,8 +120,8 @@ impl Conn {
             }
             Kind::Commit => {
                 return match &self.binding {
-                    Some(b) => b.commit(txn, None),
-                    None => self.session.commit(txn, None),
+                    Some(b) => b.commit(txn, None, None),
+                    None => self.session.commit(txn, None, None),
                 };
             }
             Kind::Rollback => {
@@ -1064,6 +1064,68 @@ fn the_idle_limit_ends_a_transaction_held_by_a_read_at_zero_capacity() {
     });
     assert_eq!(
         vec!["{ id: a.key(1), v: 0 }", "{ id: a.key(2), v: 1 }"],
+        rows
+    );
+}
+
+/// Returns the completion of task `task`, waiting a millisecond at a time up to 500, its
+/// batches drained.
+fn completed(rt: &SimRuntime, task: &Task<SimRuntime>, what: &str) -> Completion {
+    for _ in 0..500 {
+        match task.observe(Waker::noop()) {
+            Observation::Pending => sleep(rt, &mut rt.io(), Duration::from_millis(1)),
+            Observation::End => task.drained(),
+            Observation::Done(c) => return c,
+            Observation::Layout(_) | Observation::Batch(_) => {}
+        }
+    }
+    panic!("{what} has no completion");
+}
+
+/// A Commit carrying a request id that committed, resent, returns the completion it committed
+/// with and commits nothing again; the same number on the Commit of another transaction is
+/// refused `RequestReused`, and a new number on the Commit of a transaction that no longer
+/// exists is refused `UnknownTransaction`.
+#[test]
+fn a_resent_commit_returns_its_completion_and_commits_once() {
+    let client = *b"registry-client1";
+    let id = |n| RequestId::new(client, n).expect("a client id is not all zeros");
+    let rows = one_worker(33, |rt, a, _| {
+        let begun = |what| {
+            let begin = a.begin().expect("a Begin is admitted");
+            (0..500)
+                .find_map(|_| {
+                    let id = answered_begin(&begin);
+                    sleep(rt, &mut rt.io(), Duration::from_millis(1));
+                    id
+                })
+                .unwrap_or_else(|| panic!("{what} has no answer"))
+        };
+        let t = begun("the Begin");
+        let write = a.request(t, Kind::Write, 1).expect("the write is admitted");
+        assert_eq!(Answer::Provisional(None), finished(rt, &write, "the write"));
+        let commit = |txn, n| a.session.commit(txn, None, Some(id(n)));
+        let first = commit(t, 1).expect("the commit is admitted");
+        let first = completed(rt, &first, "the commit");
+        assert!(
+            matches!(first, Completion::Committed { attempts: 1, .. }),
+            "the commit commits: {first:?}"
+        );
+        let again = commit(t, 1).expect("the resent commit is admitted");
+        assert_eq!(first, completed(rt, &again, "the resent commit"));
+        let other = begun("the second Begin");
+        let reused = Error::Rejected {
+            reason: RejectReason::RequestReused,
+        };
+        adtb_testkit::refused_as(
+            commit(other, 1).map(drop),
+            &reused,
+            "the request number was reused",
+        );
+        adtb_testkit::refused_as(commit(t, 2).map(drop), &unknown(), "no such transaction");
+    });
+    assert_eq!(
+        vec!["{ id: a.key(1), v: 1 }", "{ id: a.key(2), v: 0 }"],
         rows
     );
 }

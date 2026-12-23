@@ -5,12 +5,12 @@ use empty
 query
   { types: count(t for t in catalog::types), constructors: count(c for c in catalog::constructors), fields: count(f for f in catalog::fields), relations: count(r for r in catalog::relations), indexes: count(i for i in catalog::indexes), named_sets: count(s for s in catalog::named_sets), migrations: count(m for m in catalog::migrations) }
 ----
-{ types: 97, constructors: 327, fields: 586, relations: 56, indexes: 63, named_sets: 0, migrations: 0 }
+{ types: 98, constructors: 328, fields: 593, relations: 57, indexes: 64, named_sets: 0, migrations: 0 }
 
 query
   { constructors: count(k for k in (from c in catalog::constructors, t in catalog::types where c.sum == key t select key c)), relations: count(k for k in (from r in catalog::relations, t in catalog::types where r.sum == key t select key r)), indexes: count(k for k in (from i in catalog::indexes, r in catalog::relations where i.relation == key r select key i)) }
 ----
-{ constructors: 327, relations: 56, indexes: 63 }
+{ constructors: 328, relations: 57, indexes: 64 }
 
 # The constructors relation names its own row.
 query

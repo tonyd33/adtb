@@ -76,6 +76,7 @@ impl<R: Runtime> Database<R> {
         let (sid, upto, tag) = (tx.serial().map_err(Ok)?, tx.taken.upto(), tx.named());
         let written = tx.written.take();
         let mut copied = tx.copied.take();
+        let also = tx.also.take();
         let mut held = tx.end();
         let begun = held.begun.take();
         let by = begun.as_ref().map(crate::mvcc::Begun::xid);
@@ -89,7 +90,8 @@ impl<R: Runtime> Database<R> {
             (self.session).end_serial(ser, &mut held, SerialEnd::Committed);
         };
         let txns = &self.session.txns;
-        let stamped: Vec<Stamp> = (placed.iter().map(|p| p.stamp)).chain(described).collect();
+        let placed_rows = || placed.iter().chain(&also);
+        let stamped: Vec<Stamp> = (placed_rows().map(|p| p.stamp)).chain(described).collect();
         let committed = match begun {
             Some(begun) if !stamped.is_empty() => {
                 let stamps = (&stamped[..], &[][..], |_: &mut [&mut [u8]]| {});
@@ -103,7 +105,7 @@ impl<R: Runtime> Database<R> {
                 drop(held);
                 self.stats.committed(&self.rt, &changed);
                 let at = self.pager.position(c.lsn());
-                if let Some(p) = &placed {
+                for p in placed_rows() {
                     copied.stamped(p, at);
                 }
                 self.note_commit(c.lsn().get(), copied);

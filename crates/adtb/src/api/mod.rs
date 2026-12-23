@@ -107,8 +107,8 @@ pub use metrics::MetricsCallback;
 pub use registered::{Called, InTxn, Registered, Registration};
 pub use server::{
     Binding, CallDescriptor, CallKind, Capability, Completion, Credential, Format, Layout, Login,
-    Observation, Pins, ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task, TaskOptions,
-    TxnLimits,
+    Observation, Pins, RequestId, ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task,
+    TaskOptions, TxnLimits,
 };
 pub use sized::QueryMemory;
 pub use stop::CancelToken;

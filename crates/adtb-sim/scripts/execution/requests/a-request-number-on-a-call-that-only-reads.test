@@ -1,0 +1,34 @@
+# A request number on a registered call of a query that only reads is malformed, while one on ad
+# hoc text that only reads is ignored: the text runs, records nothing, and a write then sent with
+# the number runs as its first attempt.
+seed 5
+use binding
+as ann register web-1.0 pins 2 edition "2026-10" lease 8d use binding-app
+
+as ann grant
+  grant call web-1.0 to web
+
+as web call web-1.0
+
+as web request 1 call web-1.0 2 fatal Malformed { detail: "a request number on a call that only reads" }
+
+as owner request 1 query
+  count(c for c in customers)
+----
+0
+
+as owner request 1 query
+  count(c for c in customers)
+----
+0
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+query
+  from c in customers select c.name
+----
+"one"

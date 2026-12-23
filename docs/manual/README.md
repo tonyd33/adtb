@@ -88,7 +88,7 @@ specification describes:
   `sys::request_marks` is refused with "a read of `sys::collations` does
   not run in this engine yet", naming the relation.
 - File settings the engine does not read yet: `set setting` of
-  `StreamIdleLimit`, `RequestWindow`, `SafePointDelay`, `ReplicaWait`,
+  `StreamIdleLimit`, `SafePointDelay`, `ReplicaWait`,
   `FeedRetention`,
   `BlockingNoticePeriod` or `ReplicaVacuumWait` is
   refused with "setting S does not take effect in this engine yet".

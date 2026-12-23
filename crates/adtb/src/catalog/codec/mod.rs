@@ -285,6 +285,7 @@ coded! {
     Credentials => CREDENTIALS,
     PeerMappings => PEER_MAPPINGS,
     Decoy => DECOY,
+    Requests => REQUESTS,
     Audit => AUDIT,
     VerifyFindings => VERIFY_FINDINGS,
     Types => TYPES,
@@ -683,6 +684,25 @@ impl Row<'_> {
     pub(crate) fn optional_f64(&self, f: Field) -> Result<Option<f64>, Rot> {
         self.optional(f, |v| match v {
             Value::F64(x) => Some(x.get()),
+            _ => None,
+        })
+    }
+
+    /// Returns the bytes an `Option Bytes` field holds.
+    pub(crate) fn optional_bytes(&self, f: Field) -> Result<Option<&[u8]>, Rot> {
+        self.optional(f, |v| match v {
+            Value::Bytes(b) => Some(b.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Returns the epoch and log sequence number of the `Position` in field `f`.
+    pub(crate) fn position(&self, f: Field) -> Result<(i64, i64), Rot> {
+        self.read(f, |v| match v {
+            Value::Record(parts) => match parts.as_slice() {
+                [Value::I64(epoch), Value::I64(lsn)] => Some((*epoch, *lsn)),
+                _ => None,
+            },
             _ => None,
         })
     }

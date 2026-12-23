@@ -55,7 +55,7 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
         work,
         (None, None),
         TaskOptions::default(),
-        None,
+        (None, None),
     );
     assert_eq!(
         Step::Wait,
@@ -129,7 +129,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             work,
             (None, None),
             TaskOptions::default(),
-            None,
+            (None, None),
         );
         let mut call = Box::new(call);
         let waits = call.run(Waker::noop());
@@ -235,7 +235,7 @@ fn stopped_while_committing() -> (Left, Error) {
             work,
             (None, None),
             TaskOptions::default(),
-            None,
+            (None, None),
         );
         let pages = db.testing().commit_log().status().clone();
         let page = *pages.values().next_back().expect("a status page");

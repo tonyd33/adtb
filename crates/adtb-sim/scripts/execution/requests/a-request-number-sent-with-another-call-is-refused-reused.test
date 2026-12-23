@@ -1,0 +1,35 @@
+# A request number that committed, sent again with another call or other arguments, is refused
+# `RequestReused` and does not run.
+seed 2
+use binding
+as ann register web-1.0 pins 2 edition "2026-10" lease 8d use binding-app
+
+as ann grant
+  grant call web-1.0 to web
+
+as web call web-1.0
+
+as web request 1 call web-1.0 6 committed
+  "new"
+----
+customers.key(1)
+
+as web request 1 call web-1.0 6 error RequestReused
+  "other"
+
+as web request 1 call web-1.0 7 error RequestReused
+
+as owner request 1 error RequestReused
+  insert customers { name: "text" }
+
+as owner request 2 run
+  insert customers { name: "text" }
+
+as owner request 2 error RequestReused
+  insert customers { name: "else" }
+
+query rowsort
+  from c in customers select c.name
+----
+"new"
+"text"

@@ -7,7 +7,7 @@ use crate::catalog::{
 
 use super::super::bundle::{Registered, Row};
 use super::super::dump::{FeedMemberRow, FeedRow};
-use super::super::server::{CredentialRow, DecoyRow, PeerRow};
+use super::super::server::{CredentialRow, DecoyRow, PeerRow, RequestRow};
 use super::super::verify::FindingRow;
 use crate::catalog::AuditRow;
 
@@ -34,6 +34,7 @@ fn each(c: Coded, check: &impl Check) -> Vec<String> {
         Coded::Credentials => of::<CredentialRow>(c, check),
         Coded::PeerMappings => of::<PeerRow>(c, check),
         Coded::Decoy => of::<DecoyRow>(c, check),
+        Coded::Requests => of::<RequestRow>(c, check),
         Coded::Audit => of::<AuditRow>(c, check),
         Coded::VerifyFindings => of::<FindingRow>(c, check),
         Coded::Types => of::<TypeRow>(c, check),

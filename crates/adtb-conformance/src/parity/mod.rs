@@ -49,6 +49,10 @@ pub(crate) use note::{
 };
 #[cfg(not(feature = "scripts"))]
 pub(crate) use unnoted::{at, noted_begin, noted_end, noted_in, noted_text};
+/// The client id of the program an engine script stands for: its role sessions' request ids,
+/// and the Hello of each connection of its wire run, carry it.
+#[cfg(feature = "scripts")]
+pub(crate) const CLIENT: [u8; 16] = *b"adtb-script-run\x01";
 #[cfg(feature = "scripts")]
 pub(crate) use wire::{Conn, WireLeg, call_item, client, drained, failed, laid, replied, unbound};
 

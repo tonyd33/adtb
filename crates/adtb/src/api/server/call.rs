@@ -28,6 +28,7 @@ use super::super::{Closes, Entered, Error, Halted, OWNER_ROLE, Position, RejectR
 use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
 use super::manage::Issued;
+use super::requests::{self, Admission};
 use super::result::{Completion, Layout};
 use super::store::Changes;
 use super::tables::{CallOrigin, CallRow, CommitBy};
@@ -191,6 +192,8 @@ pub(super) struct Call<R: Runtime> {
     violated: Option<write::Violated>,
     /// The call's claim on its interactive transaction, for a call of one.
     txn: Option<Claim<R>>,
+    /// What the gate decided for the request id the call carries.
+    request: Option<Admission<R>>,
 }
 
 /// How a phase of a step ended.
@@ -217,7 +220,7 @@ impl<R: Runtime> Call<R> {
         (admitted, work): (Admitted, Work),
         (role_call, facts): (Option<RoleCall<R>>, Option<Arc<Facts>>),
         opts: TaskOptions,
-        txn: Option<Claim<R>>,
+        (txn, request): (Option<Claim<R>>, Option<Admission<R>>),
     ) -> Call<R> {
         let e = engine.enter();
         let limit = (opts.call.limit).or_else(|| e.settings.lock(&e.rt).statement());
@@ -239,6 +242,7 @@ impl<R: Runtime> Call<R> {
             unrecorded: Cell::new(false),
             violated: None,
             txn,
+            request,
         }
     }
 
@@ -332,7 +336,7 @@ impl<R: Runtime> Call<R> {
                     .map_or(Step::Wait, Step::WaitUntil));
             }
             let then = match std::mem::replace(&mut self.phase, Phase::Over) {
-                Phase::Start => self.start(e)?,
+                Phase::Start => self.start(e, waker)?,
                 Phase::Deferring(d) => self.defer(e, d, waker)?,
                 Phase::Writing(w) => self.write(e, w, waker)?,
                 Phase::Commanding(c) => self.commanding(e, c, waker)?,
@@ -420,7 +424,7 @@ impl<R: Runtime> Call<R> {
         });
     }
 
-    fn start(&mut self, e: &Entered<'_, R>) -> Result<Then, Error> {
+    fn start(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Then, Error> {
         let requested = self.shared.defer(|s| {
             s.started = s.request.is_none();
             (s.request, [None, None])
@@ -429,6 +433,9 @@ impl<R: Runtime> Call<R> {
             return Err(r.error());
         }
         self.opts.call.stops().check(&e.rt)?;
+        if let Some(then) = self.resent(e, waker)? {
+            return Ok(then);
+        }
         e.reads_after(self.opts.call.after)?;
         if let Work::Registered(b) = &self.work
             && b.due
@@ -488,6 +495,37 @@ impl<R: Runtime> Call<R> {
             Phase::Output(self.read(e, id, tx)?)
         };
         Ok(Then::Next)
+    }
+
+    /// Form the recorded reply of a request that committed, or wait for the call of the request
+    /// this call resends and form its reply. Returns `None` for a call that runs.
+    fn resent(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Option<Then>, Error> {
+        let Some(Admission::Resent(resent)) = &self.request else {
+            return Ok(None);
+        };
+        let Some(row) = resent.outcome(waker) else {
+            self.phase = Phase::Start;
+            return Ok(Some(Then::Step(Step::Wait)));
+        };
+        let row = row?;
+        self.role_call = None;
+        let results = self.whole(e, row.rows(self.admitted.prepared())?)?;
+        let (position, attempts) = row.completion();
+        self.shared.defer(|s| {
+            s.committed = true;
+            s.settled = Some(Completion::Committed {
+                position,
+                attempts,
+                incomplete: false,
+            });
+            ((), [None, None])
+        });
+        self.phase = Phase::Output(Output {
+            results,
+            announced: false,
+            tx: None,
+        });
+        Ok(Some(Then::Next))
     }
 
     /// Wait, without the worker, until the deferrable read's snapshot is safe, then begin its
@@ -941,6 +979,10 @@ impl<R: Runtime> Call<R> {
         tx: Txn,
         rows: Vec<DynRows>,
     ) -> Result<Then, Error> {
+        let reply = match &self.request {
+            Some(Admission::Runs(_)) => Some(requests::reply(self.admitted.prepared(), &rows)),
+            _ => None,
+        };
         let results = match self
             .opts
             .call
@@ -961,7 +1003,13 @@ impl<R: Runtime> Call<R> {
                 e.audit_call_in(&tx, id, &self.call_row(text, None), self.grant.as_ref())
             }
             _ => Ok(()),
-        };
+        }
+        .and_then(|()| match (&mut self.request, reply) {
+            (Some(Admission::Runs(r)), Some(reply)) => {
+                r.record(e, (id, &tx), (reply?, w.attempts), self.grant.as_ref())
+            }
+            _ => Ok(()),
+        });
         if let Err(err) = row {
             let err = self.abandon(e, id, tx, || err)?;
             self.retry(&mut w, err, commanded)?;
@@ -976,8 +1024,11 @@ impl<R: Runtime> Call<R> {
             return Err(either(self.abandon(e, id, tx, || r.error())));
         }
         let done = self.commit_ending(e, id, tx);
-        if done.is_ok() {
+        if let Ok(at) = &done {
             self.role_call = None;
+            if let Some(Admission::Runs(r)) = &mut self.request {
+                r.committed(Position::from(*at));
+            }
         }
         let after = self.shared.defer(|s| {
             s.committing = false;
@@ -1241,6 +1292,9 @@ impl<R: Runtime> Call<R> {
     /// Abort what the call holds and settle it as failed with `err`, or as its owner's request
     /// asked, unless it has committed. Keep the wakers to wake for [`Shared::notify`].
     fn fail(&mut self, err: Error) {
+        if let Some(Admission::Runs(r)) = &self.request {
+            r.failed(&err);
+        }
         self.release();
         self.shared.defer(|s| {
             if s.committed {

@@ -444,6 +444,7 @@ pub const TYPES: &[FixedType] = &[
     ("catalog", "Computed", 454, &[("Computed", 455)]),
     ("catalog", "Term", 458, &[("Term", 459)]),
     ("catalog", "Decoy", 482, &[("Decoy", 483)]),
+    ("catalog", "Request", 488, &[("Request", 489)]),
     ("sys", "Collation", 243, &[("Collation", 244)]),
     ("sys", "CtorStats", 245, &[("CtorStats", 246)]),
     ("sys", "FieldStats", 247, &[("FieldStats", 248)]),
@@ -556,6 +557,7 @@ pub const RELATIONS: &[(&str, &str, u64)] = &[
     ("catalog", "defaults", 456),
     ("catalog", "computed", 457),
     ("catalog", "decoy", 484),
+    ("catalog", "requests", 490),
     ("sys", "collations", 321),
     ("sys", "ctor_stats", 322),
     ("sys", "field_stats", 323),
@@ -646,6 +648,13 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "AuditEvent", "Login"), "listener"),
     (fixed_ctor("prelude", "Origin", "Migration"), "version"),
     (fixed_ctor("catalog", "AuditEvent", "Export"), "digest"),
+    (fixed_ctor("catalog", "Request", "Request"), "client"),
+    (fixed_ctor("catalog", "Request", "Request"), "number"),
+    (fixed_ctor("catalog", "Request", "Request"), "call"),
+    (fixed_ctor("catalog", "Request", "Request"), "position"),
+    (fixed_ctor("catalog", "Request", "Request"), "attempts"),
+    (fixed_ctor("catalog", "Request", "Request"), "committed"),
+    (fixed_ctor("catalog", "Request", "Request"), "reply"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -727,6 +736,7 @@ pub mod engine_rel {
             CREDENTIALS "credentials",
             PEER_MAPPINGS "peer_mappings",
             DECOY "decoy",
+            REQUESTS "requests",
             AUDIT "audit",
             MIGRATIONS "migrations",
             MIGRATION_OPS "migration_ops",
@@ -1078,6 +1088,7 @@ pub mod engine_ctor {
         "catalog" "RoleGrant" { ROLE_GRANT "RoleGrant" }
         "catalog" "Credential" { CREDENTIAL "Credential" }
         "catalog" "PeerMapping" { PEER_MAPPING "PeerMapping" }
+        "catalog" "Request" { REQUEST "Request" }
         "catalog" "Decoy" { DECOY "Decoy" }
         "catalog" "Migration" { MIGRATION "Migration" }
         "catalog" "Operator" {

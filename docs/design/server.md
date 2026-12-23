@@ -146,7 +146,7 @@ the stream idle limit and `Retry { Shutdown }`. Not built: Append,
 AppendData and AppendEnd,
 answered `Fatal { Malformed }` as the feature `arrow` not granted,
 Subscribe and FeedAck, answered `Fatal { Malformed }` as the feature
-`feeds` not granted, request numbers,
+`feeds` not granted,
 assertions, compression, the admission
 byte bound on a request's bytes and the listener's bound on its
 connections
@@ -274,7 +274,18 @@ states. Postconditions the engine provides to the server:
 - A client's low-water mark is one above the highest number of that
   client whose record has been purged at the end of the retention
   window.
-- The recorded ids and low-water marks are a system relation.
+- The recorded ids and low-water marks are a system relation,
+  `catalog::requests`.
+- One gate admits a request id: the server's call submit for a call
+  and the commit of an interactive transaction both pass it before
+  anything runs. It refuses a request id on a call that cannot carry
+  one, purges the client's records past `RequestWindow`, then answers
+  the order of the specification. A call of a running id it joins
+  holds no transaction and runs nothing; the attempt that commits
+  inserts its record in its own write transaction, the record's
+  position stamped at the commit as the audit `Commit` row's is.
+- An in-process caller states a request id through the server's task
+  options; `CallOptions` carry none.
 
 ### 3.1 Role sessions
 

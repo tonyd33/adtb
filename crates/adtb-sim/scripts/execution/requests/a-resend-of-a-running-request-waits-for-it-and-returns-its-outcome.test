@@ -1,0 +1,90 @@
+# A resend of a request still running waits for it and returns its outcome without running: the
+# reply it commits with, or the failure it ends with. One with another call under its number is
+# refused `RequestReused` at once.
+use tasks
+
+begin w
+
+in w run
+  update c in counters set { c with value: c.value + 1 }
+
+request 9 submit a call shop 3
+
+request 9 submit b call shop 3
+
+request 9 submit c error RequestReused
+  insert items { n: 5 }
+
+advance 1s
+
+rollback w
+
+supply a 1000000000
+
+observe a end
+----
+items.key(2)
+
+supply a drained
+
+observe a committed
+----
+
+supply b 1000000000
+
+observe b end
+----
+items.key(2)
+
+supply b drained
+
+observe b committed
+----
+
+submit r
+  from c in counters select { value: c.value, items: count(i for i in items) }
+
+supply r 1000000000
+
+observe r end
+----
+{ value: 1, items: 1 }
+
+supply r drained
+
+observe r read
+----
+
+begin x
+
+in x run
+  update c in counters set { c with value: c.value + 1 }
+
+request 10 submit d call shop 3
+
+request 10 submit e call shop 3
+
+advance 1s
+
+cancel d
+
+observe d error Cancelled
+----
+
+observe e error Cancelled
+----
+
+rollback x
+
+request 10 submit f call shop 3
+
+supply f 1000000000
+
+observe f end
+----
+items.key(4)
+
+supply f drained
+
+observe f committed
+----

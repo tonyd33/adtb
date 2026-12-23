@@ -143,6 +143,9 @@
 //!   call with a cancel token already cancelled.
 //! - `assert VALUE` before `run`, `query`, `error`, `call` or `begin`, after any `as`: the call
 //!   or transaction runs for principal VALUE. With `in` or `assert` a body is one call.
+//! - `request N` after `as ROLE` before `run`, `query`, `error`, `failed` or a `call` with an
+//!   ordinal, or before `submit`: the call carries request number N of the client every script
+//!   and the connections of its wire run are.
 //! - `fatal VALUE`, `retry VALUE`: the body, one ad hoc call in process, failing with exactly
 //!   `Fatal { reason: VALUE }` or `Retry { reason: VALUE }`.
 //! - `restore SOURCE to FILE [at POINT] [error VALUE | fatal VALUE]`: the dump or backup at
@@ -548,6 +551,8 @@ struct Step {
     txn: Option<String>,
     /// Whether the `in` prefix states `cancelled`, the call then made already cancelled.
     cancelled: bool,
+    /// The request number a `request` prefix states.
+    request: Option<u64>,
     /// The principal an `assert` prefix states, in textual syntax.
     assert: Option<String>,
     head: Head,

@@ -197,6 +197,10 @@ relation peer_mappings : PeerMapping key (listener, ordinal)
 type Decoy = { key: Bytes }
 relation decoy : Decoy key key
 
+type Request = { client: Bytes, number: I64, call: Bytes, position: Position, attempts: I32,
+                 committed: Instant, reply: Option Bytes }
+relation requests : Request key (client, number)
+
 type TzRelease = { id: Key tz_releases, release: Text, adopted: Key migrations }
 relation tz_releases : TzRelease
   key id

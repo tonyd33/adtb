@@ -1,7 +1,7 @@
 //! The calls the server submits: each an owned task that the engine's workers run in steps, whose
 //! results the transport observes in batches under the capacity it supplies.
 
-use crate::api::entered::Handle;
+use crate::api::entered::{Enters, Handle};
 use adtb_sys::gated::Gated;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
@@ -22,6 +22,7 @@ use super::super::{CallOptions, CancelToken, Error, Limit, RejectReason, RetryRe
 use super::RoleSession;
 use super::activity::{Facts, Wait};
 use super::call::{Call, RoleCall, Work};
+use super::requests::RequestId;
 use super::result::{Completion, Format, Layout, ResultBatch};
 use super::transaction::Claim;
 
@@ -30,6 +31,9 @@ use super::transaction::Claim;
 pub struct TaskOptions {
     pub call: CallOptions,
     pub format: Format,
+    /// The id of a request the client may resend, deduplicated as it states. A call of ad hoc
+    /// text that only reads ignores it.
+    pub request: Option<RequestId>,
 }
 
 /// What [`Task::observe`] found.
@@ -598,6 +602,8 @@ pub(super) fn submit<R: Runtime>(
     mut opts: TaskOptions,
     txn: Option<Claim<R>>,
 ) -> Result<Task<R>, Error> {
+    let request =
+        (handle.call()?).admit_call(admitted.prepared(), &work, role_call.as_ref(), &opts, &txn)?;
     let e = handle.enter();
     let sched = e.scheduler();
     let rt = &e.rt;
@@ -638,7 +644,7 @@ pub(super) fn submit<R: Runtime>(
         (admitted, work),
         (role_call, facts),
         opts,
-        txn,
+        (txn, request),
     );
     match sched.admit(entry, Box::new(call)) {
         Ok(admitted) => {

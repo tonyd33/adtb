@@ -137,6 +137,10 @@ catalog::relations.Relation heap
 catalog::relations.Relation history heap
 catalog::relations history key index
 catalog::relations key id over Relation
+catalog::requests.Request heap
+catalog::requests.Request history heap
+catalog::requests history key index
+catalog::requests key (client, number) over Request
 catalog::roles.Role heap
 catalog::roles.Role history heap
 catalog::roles history key index

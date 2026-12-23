@@ -18,6 +18,7 @@ use crate::steps::{Step, Steps};
 use crate::write::{self, EngineRow, engine_value};
 
 use super::super::{Error, RejectReason};
+use super::requests::Requests;
 use super::task::{Request, Running, Shared, Stopper};
 use super::transaction::Registry;
 use super::waits::{Sampled, Waits};
@@ -36,6 +37,7 @@ pub(in crate::api) struct Activity<R: Runtime> {
     waits: Waits<R>,
     steps: Arc<Steps>,
     pub(super) registry: Registry<R>,
+    pub(super) requests: Requests<R>,
 }
 
 /// Whose a session is.
@@ -199,6 +201,7 @@ impl<R: Runtime> Activity<R> {
         Activity {
             waits: Waits::new(rt.clone()),
             registry: Registry::new(rt.clone()),
+            requests: Requests::new(rt.clone()),
             rt,
             sessions: Lock::new(sessions),
             next: AtomicU64::new(2),

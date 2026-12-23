@@ -213,10 +213,13 @@ fn role_text(ops: &mut Ops<'_>, step: &Step) {
     let conn = Conn::ad_hoc(role);
     let out = match client(&mut ops.wire.leg, ops.rt, &conn, None, false) {
         Err(o) => o,
-        Ok(c) => replied(
-            c.call_text(&step.body, Vec::new(), wire::CallOptions::default()),
-            None,
-        ),
+        Ok(c) => {
+            let opts = wire::CallOptions {
+                request: step.request,
+                ..wire::CallOptions::default()
+            };
+            replied(c.call_text(&step.body, Vec::new(), opts), None)
+        }
     };
     ops.observed("CallText", out);
 }
@@ -389,6 +392,7 @@ fn wire_call(
     };
     let opts = wire::CallOptions {
         txn,
+        request: step.request,
         ..wire::CallOptions::default()
     };
     if step.cancelled {

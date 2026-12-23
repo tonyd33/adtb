@@ -1,0 +1,611 @@
+//! Request ids: the one gate a call carrying one passes, the calls running under each id, and
+//! the record of each that committed, a row of `catalog::requests` its own transaction inserts.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::task::Waker;
+
+use adtb_lang::ids::{engine_ctor as k, engine_rel};
+use adtb_lang::types::Ty;
+use adtb_sys::lock::Lock;
+use adtb_wire::wire::{self, Limits, Reader, Writer};
+
+use crate::catalog::{
+    Codec, Ctor, Decode, Field, Fields, Relation, Rot, ctor_fields, engine_relation, field,
+    relation,
+};
+use crate::exec::{Grant, Val};
+use crate::runtime::Runtime;
+use crate::write::{self, Txn};
+
+use super::super::error_value::unwired;
+use super::super::text::{DynRows, Prepared, rows};
+use super::super::wire::{Unencoded, Unwired, from_wire, result_type};
+use super::super::{Entered, Error, Position, RejectReason, TxnId};
+use super::call::{RoleCall, Work};
+use super::store::{self, Changes};
+use super::tables::CallOrigin;
+use super::task::TaskOptions;
+
+/// The id a client gives a request it may resend: its client id and the request's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestId {
+    client: [u8; 16],
+    number: u64,
+}
+
+impl RequestId {
+    /// Returns the id of request `number` of the client `client`.
+    ///
+    /// Fail with `Malformed` for the all-zero client id, which names no client.
+    pub fn new(client: [u8; 16], number: u64) -> Result<RequestId, Error> {
+        if client == [0; 16] {
+            return Err(Error::malformed(
+                "a request number needs a client id other than all zeros",
+            ));
+        }
+        Ok(RequestId { client, number })
+    }
+}
+
+/// A row of `catalog::requests`: the reply of a committed request, or with no reply the mark one
+/// above which the client's numbers are still recorded.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+#[derive(Clone)]
+pub(crate) struct RequestRow {
+    client: [u8; 16],
+    number: u64,
+    /// The hash of the role, the call and its arguments.
+    call: [u8; 32],
+    position: Position,
+    attempts: u32,
+    /// The instant of the commit, in microseconds.
+    committed: i64,
+    /// Each result's rows in their wire encoding; `None` once the reply is purged.
+    reply: Option<Vec<u8>>,
+}
+
+const REQUEST: Fields = ctor_fields(
+    k::REQUEST,
+    &[
+        "client",
+        "number",
+        "call",
+        "position",
+        "attempts",
+        "committed",
+        "reply",
+    ],
+);
+const CLIENT: Field = field(REQUEST, "client");
+const NUMBER: Field = field(REQUEST, "number");
+const CALL: Field = field(REQUEST, "call");
+const POSITION: Field = field(REQUEST, "position");
+const ATTEMPTS: Field = field(REQUEST, "attempts");
+const COMMITTED: Field = field(REQUEST, "committed");
+const REPLY: Field = field(REQUEST, "reply");
+
+impl Relation for relation::Requests {
+    type Row = RequestRow;
+}
+
+impl Decode for RequestRow {
+    type Relation = relation::Requests;
+    const CTORS: &'static [Ctor<RequestRow>] = &[Ctor::new(REQUEST, |r| {
+        let (epoch, lsn) = r.position(POSITION)?;
+        Ok(RequestRow {
+            client: (r.bytes(CLIENT)?.try_into()).map_err(|_| r.bad(CLIENT))?,
+            number: r.int(NUMBER)?.cast_unsigned(),
+            call: (r.bytes(CALL)?.try_into()).map_err(|_| r.bad(CALL))?,
+            position: Position {
+                epoch: epoch.cast_unsigned(),
+                lsn: lsn.cast_unsigned(),
+            },
+            attempts: u32::try_from(r.int32(ATTEMPTS)?).map_err(|_| r.bad(ATTEMPTS))?,
+            committed: r.instant(COMMITTED)?,
+            reply: r.optional_bytes(REPLY)?.map(<[u8]>::to_vec),
+        })
+    })];
+}
+
+impl RequestRow {
+    fn value(&self, codec: &Codec<RequestRow>) -> Val {
+        let bytes = |b: &[u8]| Val::Bytes(Arc::from(b));
+        let position = Val::ctor(
+            0,
+            vec![
+                Val::Int(self.position.epoch.cast_signed()),
+                Val::Int(self.position.lsn.cast_signed()),
+            ],
+        );
+        let (c, fields) = codec.encode(
+            k::REQUEST,
+            [
+                (CLIENT, bytes(&self.client)),
+                (NUMBER, Val::Int(self.number.cast_signed())),
+                (CALL, bytes(&self.call)),
+                (POSITION, position),
+                (ATTEMPTS, Val::Int(i64::from(self.attempts))),
+                (COMMITTED, Val::Instant(self.committed)),
+                (
+                    REPLY,
+                    self.reply
+                        .as_deref()
+                        .map_or_else(Val::none, |r| Val::some(bytes(r))),
+                ),
+            ],
+        );
+        Val::ctor(c, fields)
+    }
+
+    /// Returns the rows of the reply, its results as `p` forms them.
+    ///
+    /// Fail with an internal error naming the result whose recorded rows do not decode as `p`
+    /// types them, as when the schema changed the text's result type since it committed.
+    pub(super) fn rows(&self, p: &Prepared) -> Result<Vec<DynRows>, Error> {
+        let reply = self.reply.as_deref().unwrap_or_default();
+        let limits = Limits {
+            bytes: reply.len(),
+            items: reply.len().saturating_add(1),
+        };
+        let mut r = Reader::new(reply, limits);
+        let schema = p.schema();
+        let types = p.result_types();
+        let fails =
+            |ty: &Ty| Error::rejected(unwired(Unwired::Result(ty.clone()), Unencoded::NotOfType));
+        let count = r.uvarint().map_err(|_| fails(&Ty::Unit))?;
+        if usize::try_from(count).ok() != Some(types.len()) {
+            return Err(fails(&Ty::Unit));
+        }
+        let mut out = Vec::with_capacity(types.len());
+        for (ty, ordered) in types {
+            let w = result_type(schema, &ty).ok_or_else(|| fails(&ty))?;
+            let vals = r
+                .list(|r| {
+                    let bytes = r.bytes()?;
+                    let mut one = Reader::new(bytes, limits);
+                    wire::decode(&w, &mut one)
+                })
+                .map_err(|_| fails(&ty))?
+                .iter()
+                .map(|v| from_wire(schema, &ty, &w, v))
+                .collect::<Option<Vec<Val>>>()
+                .ok_or_else(|| fails(&ty))?;
+            out.push(rows(schema, ty, vals).delivered(ordered));
+        }
+        Ok(out)
+    }
+
+    /// Returns how the committed request completed.
+    pub(super) fn completion(&self) -> (Position, u32) {
+        (self.position, self.attempts)
+    }
+}
+
+/// Returns the reply of a request whose results are `results`, each row in its wire encoding.
+pub(super) fn reply(p: &Prepared, results: &[DynRows]) -> Result<Vec<u8>, Error> {
+    let mut w = Writer::new();
+    w.uvarint(results.len() as u64);
+    for r in results {
+        let encoded = r.encoded(p.schema())?;
+        w.list(&encoded, |w, row| w.bytes(row));
+    }
+    Ok(w.into_bytes())
+}
+
+/// Returns the reply of a request with no results, a Commit's.
+pub(super) fn no_rows() -> Vec<u8> {
+    let mut w = Writer::new();
+    w.uvarint(0);
+    w.into_bytes()
+}
+
+/// Returns the hash identifying a call of `origin` with arguments hashing to `args`, made by
+/// `role`: a resend matches its request only when all three are the same.
+pub(super) fn call_hash(role: &str, origin: &CallOrigin, args: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(&(role.len() as u64).to_le_bytes());
+    h.update(role.as_bytes());
+    match origin {
+        CallOrigin::Registered { bundle, query } => {
+            h.update(b"registered");
+            h.update(&(bundle.len() as u64).to_le_bytes());
+            h.update(bundle.as_bytes());
+            h.update(&query.to_le_bytes());
+        }
+        CallOrigin::Function { name } => {
+            h.update(b"function");
+            h.update(name.as_bytes());
+        }
+        CallOrigin::AdHoc(text) => {
+            h.update(b"adhoc");
+            h.update(text);
+        }
+        CallOrigin::Interactive => {
+            h.update(b"commit");
+        }
+        CallOrigin::Migration { version } => {
+            h.update(b"migration");
+            h.update(&version.to_le_bytes());
+        }
+    }
+    h.update(args);
+    *h.finalize().as_bytes()
+}
+
+/// How the call of a request ended.
+#[derive(Clone)]
+enum Ended {
+    Committed(Arc<RequestRow>),
+    Failed(Error),
+}
+
+/// A call running under a request id, and what the calls that resend it wait for.
+pub(super) struct Running<R: Runtime> {
+    rt: R,
+    hash: [u8; 32],
+    ended: Lock<(Option<Ended>, Vec<Waker>)>,
+}
+
+impl<R: Runtime> Running<R> {
+    /// Returns how the call ended, or `None` with `waker` woken once it ends.
+    fn outcome(&self, waker: &Waker) -> Option<Ended> {
+        let mut ended = self.ended.lock(&self.rt);
+        if ended.0.is_none() {
+            ended.1.push(waker.clone());
+        }
+        ended.0.clone()
+    }
+}
+
+/// The calls running under a request id, by id.
+pub(in crate::api) struct Requests<R: Runtime> {
+    rt: R,
+    running: Arc<Lock<BTreeMap<RequestId, Arc<Running<R>>>>>,
+}
+
+impl<R: Runtime> Requests<R> {
+    pub(in crate::api) fn new(rt: R) -> Requests<R> {
+        Requests {
+            rt,
+            running: Arc::new(Lock::new(BTreeMap::new())),
+        }
+    }
+}
+
+/// What the gate decided for a call carrying a request id.
+pub(super) enum Admission<R: Runtime> {
+    /// The call runs, recording its reply as it commits.
+    Runs(Runs<R>),
+    /// The call resends a request that committed or still runs, and does not run.
+    Resent(Resent<R>),
+}
+
+/// A call resending a request, which returns that request's outcome.
+pub(super) enum Resent<R: Runtime> {
+    /// The request committed: the call returns its recorded reply.
+    Replays(Arc<RequestRow>),
+    /// A call of the same request runs: the call waits for it and returns its outcome.
+    Joins(Arc<Running<R>>),
+}
+
+impl<R: Runtime> Resent<R> {
+    /// Returns the record of the request once it committed, or the failure it ended with;
+    /// `None` while it runs, with `waker` woken once it ends.
+    pub(super) fn outcome(&self, waker: &Waker) -> Option<Result<Arc<RequestRow>, Error>> {
+        match self {
+            Resent::Replays(row) => Some(Ok(row.clone())),
+            Resent::Joins(running) => match running.outcome(waker)? {
+                Ended::Committed(row) => Some(Ok(row)),
+                Ended::Failed(err) => Some(Err(err)),
+            },
+        }
+    }
+}
+
+/// The claim of a running call on its request id, released with its outcome once it ends.
+pub(super) struct Runs<R: Runtime> {
+    id: RequestId,
+    running: Arc<Running<R>>,
+    map: Arc<Lock<BTreeMap<RequestId, Arc<Running<R>>>>>,
+    /// The row the call's transaction inserted, its position stamped as it commits.
+    recorded: Option<RequestRow>,
+}
+
+impl<R: Runtime> Runs<R> {
+    /// Insert into `tx`, the transaction `id` of the call's attempt `attempts`, the row recording
+    /// its reply `reply`, charged to `grant`.
+    pub(super) fn record(
+        &mut self,
+        e: &Entered<'_, R>,
+        (id, tx): (TxnId, &Txn),
+        (reply, attempts): (Vec<u8>, u32),
+        grant: Option<&Arc<Grant>>,
+    ) -> Result<(), Error> {
+        let row = RequestRow {
+            client: self.id.client,
+            number: self.id.number,
+            call: self.running.hash,
+            position: Position {
+                epoch: u64::MAX,
+                lsn: u64::MAX,
+            },
+            attempts,
+            committed: e.clock(),
+            reply: Some(reply),
+        };
+        let codec = Codec::<RequestRow>::new(e.schema());
+        let mut changes = Changes::default();
+        changes.insert(codec.relation(), row.value(&codec));
+        let (ctor, at) = codec.place(POSITION);
+        (e.db)
+            .insert_stamped(tx, (codec.relation(), ctor, at), || {
+                changes.apply(e, tx, grant)
+            })
+            .map_err(|error| e.write_error(id, error))?;
+        self.recorded = Some(row);
+        Ok(())
+    }
+
+    /// End the request as committed at `at`.
+    pub(super) fn committed(&mut self, at: Position) {
+        if let Some(mut row) = self.recorded.take() {
+            row.position = at;
+            self.end(Ended::Committed(Arc::new(row)));
+        }
+    }
+
+    /// End the request as failed with `err`, unless it committed.
+    pub(super) fn failed(&self, err: &Error) {
+        self.end(Ended::Failed(err.clone()));
+    }
+
+    fn end(&self, outcome: Ended) {
+        let wakers = {
+            let mut ended = self.running.ended.lock(&self.running.rt);
+            if ended.0.is_some() {
+                return;
+            }
+            ended.0 = Some(outcome);
+            std::mem::take(&mut ended.1)
+        };
+        let mut map = self.map.lock(&self.running.rt);
+        if map
+            .get(&self.id)
+            .is_some_and(|r| Arc::ptr_eq(r, &self.running))
+        {
+            map.remove(&self.id);
+        }
+        drop(map);
+        for w in wakers {
+            w.wake();
+        }
+    }
+}
+
+impl<R: Runtime> Drop for Runs<R> {
+    fn drop(&mut self) {
+        self.end(Ended::Failed(Error::rejected(RejectReason::Cancelled)));
+    }
+}
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Admit request `id` of a call whose role, call and arguments hash to `hash`, as the first
+    /// rule that applies says:
+    ///
+    /// 1. a request that committed is not run again: it replays the recorded reply when `hash`
+    ///    is the recorded one, and is refused `RequestReused` otherwise;
+    /// 2. a request still running is joined when `hash` is its own, and is refused
+    ///    `RequestReused` otherwise;
+    /// 3. a request numbered below the client's low-water mark is refused `RequestExpired`;
+    /// 4. any other request runs.
+    ///
+    /// The replies of the client's requests committed longer ago than the `RequestWindow`
+    /// setting are purged first, raising its low-water mark one above the highest purged.
+    pub(super) fn admit_request(
+        &self,
+        id: RequestId,
+        hash: [u8; 32],
+    ) -> Result<Admission<R>, Error> {
+        self.purge_requests(id.client)?;
+        let requests = &self.activity.requests;
+        let running = {
+            let mut map = requests.running.lock(&requests.rt);
+            if let Some(r) = map.get(&id) {
+                return match r.hash == hash {
+                    true => Ok(Admission::Resent(Resent::Joins(r.clone()))),
+                    false => Err(Error::rejected(RejectReason::RequestReused)),
+                };
+            }
+            let r = Arc::new(Running {
+                rt: requests.rt.clone(),
+                hash,
+                ended: Lock::new((None, Vec::new())),
+            });
+            map.insert(id, r.clone());
+            r
+        };
+        let runs = Runs {
+            id,
+            running,
+            map: requests.running.clone(),
+            recorded: None,
+        };
+        let held = self.requests_of(id.client)?;
+        let low = (held.iter().filter(|r| r.reply.is_none()))
+            .map(|r| r.number.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        let refused = match held
+            .into_iter()
+            .find(|r| r.number == id.number && r.reply.is_some())
+        {
+            Some(row) if row.call == hash => {
+                let row = Arc::new(row);
+                runs.end(Ended::Committed(row.clone()));
+                return Ok(Admission::Resent(Resent::Replays(row)));
+            }
+            Some(_) => RejectReason::RequestReused,
+            None if id.number < low => RejectReason::RequestExpired,
+            None => return Ok(Admission::Runs(runs)),
+        };
+        let refused = Error::rejected(refused);
+        runs.failed(&refused);
+        Err(refused)
+    }
+
+    /// Returns the rows of `catalog::requests` of `client`.
+    fn requests_of(&self, client: [u8; 16]) -> Result<Vec<RequestRow>, Error> {
+        Ok(self
+            .request_rows()?
+            .into_iter()
+            .filter(|(r, _)| r.client == client)
+            .map(|(r, _)| r)
+            .collect())
+    }
+
+    /// Returns each row of `catalog::requests` with its value, read in a transaction of its own.
+    fn request_rows(&self) -> Result<Vec<(RequestRow, Val)>, Error> {
+        let codec = Codec::<RequestRow>::new(self.schema());
+        store::run(self, false, &mut |e, tx, id, _| {
+            let rows = (e.db.relation_rows(tx, codec.relation(), None))
+                .map_err(|error| e.write_error(id, error))?;
+            rows.into_iter()
+                .map(|v| {
+                    let row = codec
+                        .decode_val(e.schema(), &v)
+                        .map_err(|r: Rot| e.write_error(id, write::Rot::Catalog(r).into()))?;
+                    Ok((row, v))
+                })
+                .collect()
+        })
+    }
+
+    /// Purge the replies of `client` committed longer ago than the `RequestWindow` setting,
+    /// leaving one row without a reply at the highest number purged in place of every other
+    /// such row.
+    fn purge_requests(&self, client: [u8; 16]) -> Result<(), Error> {
+        let window = self.settings.lock(&self.rt).requests;
+        let window = i64::try_from(window.as_micros()).unwrap_or(i64::MAX);
+        let before = self.clock().saturating_sub(window);
+        let held: Vec<(RequestRow, Val)> = (self.request_rows()?.into_iter())
+            .filter(|(r, _)| r.client == client)
+            .collect();
+        let purged: Vec<&(RequestRow, Val)> = (held.iter())
+            .filter(|(r, _)| r.reply.is_none() || r.committed < before)
+            .collect();
+        if purged.iter().all(|(r, _)| r.reply.is_none()) {
+            return Ok(());
+        }
+        let Some((top, _)) = purged.iter().copied().max_by_key(|(r, _)| r.number) else {
+            return Ok(());
+        };
+        let mark = RequestRow {
+            reply: None,
+            ..top.clone()
+        };
+        let codec = Codec::<RequestRow>::new(self.schema());
+        let rel = engine_relation(self.schema(), engine_rel::REQUESTS);
+        store::run(self, true, &mut |_, _, _, changes| {
+            for (_, v) in &purged {
+                changes.delete(rel, v.clone());
+            }
+            changes.insert(rel, mark.value(&codec));
+            Ok(())
+        })
+    }
+}
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Admit the request id `opts` carry for the call of `p` doing `work`, made as `call`, at the
+    /// one gate every call carrying one passes. Returns `None` for a call carrying none, and for
+    /// ad hoc text that only reads, which ignores it.
+    ///
+    /// Fail with `Malformed` for a request id on a call of an interactive transaction `txn`
+    /// claims, on a registered call that only reads, on text that runs a command and on a call
+    /// of no role; otherwise as [`Entered::admit_request`] does.
+    pub(super) fn admit_call<T>(
+        &self,
+        p: &Prepared,
+        work: &Work,
+        call: Option<&RoleCall<R>>,
+        opts: &TaskOptions,
+        txn: &Option<T>,
+    ) -> Result<Option<Admission<R>>, Error> {
+        let Some(id) = opts.request else {
+            return Ok(None);
+        };
+        let malformed = |what: &str| Err(Error::malformed(format!("a request number on {what}")));
+        if txn.is_some() {
+            return malformed("a call of an interactive transaction, whose Commit carries it");
+        }
+        if !p.writes {
+            return match work {
+                Work::Text => Ok(None),
+                Work::Registered(_) | Work::Manage(_) => malformed("a call that only reads"),
+            };
+        }
+        if !p.commands().is_empty() || matches!(work, Work::Manage(_)) {
+            return malformed("text that runs a command");
+        }
+        let Some(call) = call else {
+            return malformed("a call of no role");
+        };
+        let hash = call_hash(&call.role, &call.origin, &call.args);
+        self.admit_request(id, hash).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::Position;
+    use crate::catalog::testing::{Sample, Sampled};
+    use crate::key::Value;
+    use adtb_lang::ids::engine_ctor as k;
+    use adtb_lang::schema::{Schema, ctor};
+
+    use super::RequestRow;
+
+    impl Sampled for RequestRow {
+        fn samples(_: &Schema) -> Vec<Sample<RequestRow>> {
+            let row = |number: u64, reply: Option<Vec<u8>>| RequestRow {
+                client: [7; 16],
+                number,
+                call: [8; 32],
+                position: Position {
+                    epoch: 2,
+                    lsn: 4096,
+                },
+                attempts: 3,
+                committed: 1_000,
+                reply,
+            };
+            let stored = |number: i64, reply| {
+                vec![
+                    ("client", Value::Bytes(vec![7; 16])),
+                    ("number", Value::I64(number)),
+                    ("call", Value::Bytes(vec![8; 32])),
+                    (
+                        "position",
+                        Value::Record(vec![Value::I64(2), Value::I64(4096)]),
+                    ),
+                    ("attempts", Value::I32(3)),
+                    ("committed", Value::Instant(1_000)),
+                    ("reply", reply),
+                ]
+            };
+            let some = Value::Sum {
+                ctor: ctor::SOME,
+                fields: vec![Value::Bytes(vec![1, 2])],
+            };
+            let none = Value::Sum {
+                ctor: ctor::NONE,
+                fields: Vec::new(),
+            };
+            vec![
+                (k::REQUEST, stored(5, some), row(5, Some(vec![1, 2]))),
+                (k::REQUEST, stored(4, none), row(4, None)),
+            ]
+        }
+    }
+}

@@ -705,6 +705,7 @@ Plans are defined in §7.
 | `catalog::tz_releases`, `catalog::zones` | §3.1 |
 | `catalog::roles`, `catalog::credentials`, `catalog::grants`, `catalog::peer_mappings`, `catalog::decoy` | below; [security.md](security.md#2-authentication) |
 | `catalog::audit` | [security.md](security.md#82-the-audit-relation) |
+| `catalog::requests` | below; [transactions.md](transactions.md#9-idempotent-write-calls) |
 
 Roles, their credentials, grants, peer mappings and the decoy key:
 
@@ -771,6 +772,23 @@ peer mapping ([security.md](security.md#22-sources)), tried in
 `ordinal` order. `decoy` holds one row, the 32-byte key of every decoy
 verifier of the file ([security.md](security.md#21-roles)), written
 when the file is created; only the schema owner reads it.
+
+The records of committed requests:
+
+```adt
+type Request = { client: Bytes, number: I64, call: Bytes, position: Position, attempts: I32,
+                 committed: Instant, reply: Option Bytes }
+relation requests : Request key (client, number)
+```
+
+A row of `requests` is a request that committed: its client id and
+number, a digest of the call and its arguments, the position, attempts
+and time it committed at, and its reply. It commits in the
+transaction of the write it records. Once `committed` is past the
+`RequestWindow`, the engine deletes the row when it next admits a
+request of the client, keeping only the highest such number of each
+client with `reply` `None`: its low-water mark is one above that
+number. The encoding of `call` and `reply` is the engine's own.
 
 Rulings: engine/catalog-relations, project/spec/normative/catalog, spec/evolution/product-state/source-state, spec/evolution/operator-type/catalog-sum, spec/evolution/version-hash/value-encoding, spec/evolution/term-encoding/canonical-tokens, spec/evolution/object-ids/every-object, spec/catalog-refs/key-value, spec/default-field-rows/per-field
 
@@ -1213,6 +1231,7 @@ Module `catalog`, types:
 | 454 | `Computed` | 455 (one constructor) |
 | 458 | `Term` | 459 (one constructor) |
 | 482 | `Decoy` | 483 (one constructor) |
+| 488 | `Request` | 489 (one constructor) |
 
 Module `catalog`, relation variables:
 
@@ -1251,6 +1270,7 @@ Module `catalog`, relation variables:
 | 456 | `catalog::defaults` |
 | 457 | `catalog::computed` |
 | 484 | `catalog::decoy` |
+| 490 | `catalog::requests` |
 
 Module `sys`, types:
 
@@ -1319,7 +1339,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 487 to 1023 are unassigned.
+to 309 and from 491 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1343,11 +1363,12 @@ ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
 or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
 `AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
-`version` at id 584, and `AuditEvent.Export` its field `digest` at id 585.
+`version` at id 584, `AuditEvent.Export` its field `digest` at id 585, and
+`Request` its fields at ids 586 to 592.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
-they end at 62, the key of `catalog::decoy`. A field or index that a later edition or catalog
+they end at 63, the key of `catalog::requests`. A field or index that a later edition or catalog
 version adds takes the next id of its space not used in any earlier
 one. The engine declares no named sets, constraints, defaults or
 computed fields. The prelude is not part of a schema: its functions

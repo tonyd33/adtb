@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{FatalIo, Instant, Runtime};
 use adtb::{
-    CallOptions, Database, Error, FatalReason, Format, Login, Pins, RejectReason, RetryReason,
-    RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
+    CallOptions, Database, Error, FatalReason, Format, Login, Pins, RejectReason, RequestId,
+    RetryReason, RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
 };
 use adtb_wire::cert::Presented;
 use adtb_wire::wire::{
@@ -48,6 +48,8 @@ pub struct Config<R: Runtime> {
 struct Session<R: Runtime> {
     role: RoleSession<R>,
     binding: Option<RoleBinding<R>>,
+    /// The client id the Hello states, all zeros for none.
+    client: [u8; 16],
     /// The largest frame body the client accepts.
     max_frame: u32,
     streams: BTreeMap<u32, Stream<R>>,
@@ -472,6 +474,7 @@ impl<R: Runtime> Wire<R> {
         let session = Session {
             role: session,
             binding,
+            client: hello.client_id,
             max_frame: hello.max_frame,
             streams: BTreeMap::new(),
             highest: 0,
@@ -653,7 +656,7 @@ fn open_stream<R: Runtime>(
             let Some(binding) = &s.binding else {
                 return Err(rejected(RejectReason::UnknownQuery));
             };
-            let opts = options(&call.options, call.format)?;
+            let opts = options(&call.options, call.format, s.client)?;
             let ordinal =
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
             let args = binding.arguments(ordinal, &call.args)?;
@@ -665,7 +668,7 @@ fn open_stream<R: Runtime>(
         }
         Kind::CallText => {
             let text = CallText::read(&m.body).map_err(|e| malformed(e.to_string()))?;
-            let opts = options(&text.options, text.format)?;
+            let opts = options(&text.options, text.format, s.client)?;
             let params = s.role.text_params(&text.params)?;
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
@@ -689,13 +692,13 @@ fn open_stream<R: Runtime>(
         }
         Kind::Commit => {
             let commit = wire::Commit::read(&m.body).map_err(|e| malformed(e.to_string()))?;
-            if commit.request.is_some() {
-                return Err(unserved("request"));
-            }
+            let request = (commit.request)
+                .map(|n| RequestId::new(s.client, n))
+                .transpose()?;
             let (id, level) = (txn(commit.txn)?, commit.durability.map(durability));
             let task = match &s.binding {
-                Some(b) => b.commit(id, level)?,
-                None => s.role.commit(id, level)?,
+                Some(b) => b.commit(id, level, request)?,
+                None => s.role.commit(id, level, request)?,
             };
             Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
         }
@@ -719,14 +722,17 @@ fn open_stream<R: Runtime>(
     }
 }
 
-/// Returns the task options of a call's `o`, or the error to answer it with.
-fn options(o: &wire::CallOptions, format: wire::Format) -> Result<TaskOptions, Error> {
+/// Returns the task options of a call's `o`, its request number one of client `client`, or the
+/// error to answer it with.
+fn options(
+    o: &wire::CallOptions,
+    format: wire::Format,
+    client: [u8; 16],
+) -> Result<TaskOptions, Error> {
     if format == wire::Format::Arrow {
         return Err(malformed("the feature `arrow` was not granted".into()));
     }
-    if o.request.is_some() {
-        return Err(unserved("request"));
-    }
+    let request = (o.request).map(|n| RequestId::new(client, n)).transpose()?;
     if o.assert.is_some() {
         return Err(unserved("assert"));
     }
@@ -742,6 +748,7 @@ fn options(o: &wire::CallOptions, format: wire::Format) -> Result<TaskOptions, E
     Ok(TaskOptions {
         call,
         format: Format::Rows,
+        request,
     })
 }
 

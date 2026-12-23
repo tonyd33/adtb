@@ -1,0 +1,57 @@
+# A resend of a request that committed, with the same call and arguments, returns the reply the
+# request committed with, its rows included, and does not run again.
+seed 1
+use binding
+as ann register web-1.0 pins 2 edition "2026-10" lease 8d use binding-app
+
+as ann grant
+  grant call web-1.0 to web
+
+as web call web-1.0
+
+as web request 1 call web-1.0 6 committed
+  "new"
+----
+customers.key(1)
+
+as web request 1 call web-1.0 6 committed
+  "new"
+----
+customers.key(1)
+
+as owner request 2 run
+  insert customers { name: "text" }
+
+as owner request 2 run
+  insert customers { name: "text" }
+
+query rowsort
+  from c in customers select c.name
+----
+"new"
+"text"
+
+query rowsort
+  from r in catalog::requests, c in catalog::audit.Commit
+  where r.position == c.position
+  select r.number
+----
+1
+2
+
+reopen
+
+as owner request 2 run
+  insert customers { name: "text" }
+
+as web call web-1.0
+
+as web request 1 call web-1.0 6 committed
+  "new"
+----
+customers.key(1)
+
+query
+  count(c for c in customers)
+----
+2

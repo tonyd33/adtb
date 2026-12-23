@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use adtb::{Completion, Database, Pins, TaskOptions};
 use adtb_sim::SimRuntime;
 
-use super::role::{OWNER, Results, Stop, taken};
+use super::role::{OWNER, Results, Stop, requested, taken};
 use super::session::{Differs, arguments, call_rows, refused, settled};
 use super::{Act, Step, Until};
 
@@ -28,13 +28,17 @@ pub(super) fn acted(
                 None => Vec::new(),
             };
             let authority = db.role_authority();
+            let opts = TaskOptions {
+                request: requested(step)?,
+                ..TaskOptions::default()
+            };
             let got = authority
                 .session(OWNER)
                 .and_then(|s| match call {
-                    None => s.submit_text(&step.body, &[], TaskOptions::default()),
+                    None => s.submit_text(&step.body, &[], opts),
                     Some((bundle, ordinal)) => authority
                         .bind(&s, bundle, &Pins::default())?
-                        .submit(*ordinal, args, TaskOptions::default()),
+                        .submit(*ordinal, args, opts),
                 })
                 .map(|task| tasks.insert(name.clone(), (task, Vec::new())));
             let got = got.map(|_| Vec::new()).map_err(|e| refused(&e));

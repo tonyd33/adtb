@@ -1,0 +1,18 @@
+# A request that ended without committing leaves no record: a resend of it, for the same call or
+# another, runs again, and the record is made only by the attempt that commits.
+seed 4
+use binding
+
+as owner request 1 failed UserError { message: "no" }
+  (insert customers { name: "one" }, fail "no")
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+query
+  from c in customers select c.name
+----
+"one"

@@ -14,10 +14,13 @@ mod initialize;
 mod manage;
 mod peer;
 mod register;
+mod requests;
 mod result;
 mod session;
 mod store;
 mod tables;
+#[cfg(test)]
+pub(super) use requests::RequestRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};
 pub(super) use tables::{DecoyRow, owner_principal};
@@ -56,6 +59,7 @@ pub(super) use adhoc::{Holds, holds_monitor, monitored};
 pub use binding::{Binding, CallDescriptor, CallKind, Pins, RoleBinding};
 pub use credential::Credential;
 pub use peer::TxnLimits;
+pub use requests::RequestId;
 pub use result::{Completion, Format, Layout, ResultBatch};
 pub use session::RoleSession;
 pub use tables::Login;

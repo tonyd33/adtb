@@ -98,21 +98,21 @@ fn round(db: &Database<SimRuntime>, r: i64) -> Xid {
         r % 10
     );
     api::results(db, &retag);
-    let before = db.testing().next_xid();
+    let own = db.testing().next_xid();
     let mut tx = db.begin(&TxnOptions::default()).unwrap();
+    let begun = db.testing().next_xid();
+    assert_eq!(
+        own.get() + 1,
+        begun.get(),
+        "round {r}: the begin takes one id"
+    );
     let from = ABORTED + r * CHURN;
     api::in_txn_results(&mut tx, &insert(from..=from + ABORTED_ROWS - 1));
     drop(tx);
-    let after = db.testing().next_xid();
-    let aborted: Vec<Xid> = (before.get()..after.get())
-        .map(Xid::from_raw)
-        .filter(|&x| db.testing().status(x) == Ok(Status::Aborted))
-        .collect();
+    let status = db.testing().status(own);
+    assert_eq!(Ok(Status::Aborted), status, "round {r}: {own:?} aborts");
     api::results(db, "verify items");
-    match aborted[..] {
-        [x] => x,
-        _ => panic!("round {r} aborts one transaction, not {aborted:?}"),
-    }
+    own
 }
 
 /// What a run holds at the end of a round.

@@ -10,8 +10,8 @@ use adtb::batch::{Batch, BatchBuilder, Schema, Type};
 use adtb::key::Scalar;
 use adtb::runtime::{ThreadId, Threads};
 use adtb::{
-    CallOptions, Called, Completion, Database, Determinism, DynRows, Error, InTxn, Observation,
-    OpenOptions, Pins, Registered, RoleBinding, Task, TaskOptions, Value,
+    CallOptions, Called, Completion, Database, Determinism, DynRows, Error, Format, InTxn,
+    Observation, OpenOptions, Pins, Registered, RequestId, RoleBinding, Task, TaskOptions, Value,
 };
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
@@ -201,8 +201,18 @@ fn asserting(db: &Database<SimRuntime>, step: &Step) -> Result<TaskOptions, Diff
             assert: asserted(db, step)?,
             ..CallOptions::default()
         },
-        ..TaskOptions::default()
+        format: Format::Rows,
+        request: requested(step)?,
     })
+}
+
+/// Returns the request id of the number a `request` prefix states, of the client every script
+/// and the connections of its wire run are.
+pub(super) fn requested(step: &Step) -> Result<Option<RequestId>, Differs> {
+    (step.request)
+        .map(|n| RequestId::new(parity::CLIENT, n))
+        .transpose()
+        .map_err(|e| Differs::at(step, format!("the request id is refused: {}", refused(&e))))
 }
 
 /// The type of the elements, form, whether they come in the order of an `order by`, and
