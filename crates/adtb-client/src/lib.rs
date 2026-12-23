@@ -513,8 +513,8 @@ impl<R: Runtime> Client<R> {
 
     /// Wait for the reply on `stream`: its results, then End.
     ///
-    /// Errors: `Server` when the stream ends in Error, its partial results discarded, and those
-    /// of receiving.
+    /// Errors: `Server` when the stream ends in Error, its partial results discarded, `Ended` when
+    /// the connection does, and those of receiving.
     pub fn reply(&mut self, stream: u32) -> Result<Reply, Error> {
         let mut results: Vec<Results> = Vec::new();
         loop {

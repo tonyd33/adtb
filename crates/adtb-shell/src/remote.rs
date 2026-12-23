@@ -236,6 +236,10 @@ impl Backend for Remote {
 fn failure(e: &Error) -> String {
     match e {
         Error::Server(f) => adtb::Error::print_encoded(&f.value).unwrap_or_else(|why| why),
+        Error::Ended(f) => {
+            let why = adtb::Error::print_encoded(&f.value).unwrap_or_else(|why| why);
+            format!("the server ended the connection: {why}")
+        }
         Error::Handshake(r) if r.message.is_empty() => {
             format!("the server refused the connection: {:?}", r.reason)
         }

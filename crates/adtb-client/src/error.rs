@@ -100,8 +100,10 @@ pub enum Error {
     /// The server's certificate is signed by an algorithm whose channel binding data the client
     /// cannot derive.
     Unbindable,
-    /// The server answered the request with Error.
+    /// The server answered the request with Error on the request's stream.
     Server(Failure),
+    /// The server ended the connection with Error on stream 0, which answers no request.
+    Ended(Failure),
     /// A Commit carrying a request number whose outcome the client cannot know, for `cause`.
     /// Send `request` again, on a new connection of the same client id when this one is lost:
     /// its reply says whether it committed.
@@ -114,7 +116,7 @@ pub enum Error {
 impl Error {
     /// Returns whether a request carrying a number may have committed although the client got no
     /// reply saying so: a failure after the client wrote a byte of it and before the server's
-    /// answer, and `Retry { Shutdown }`.
+    /// answer on its stream, and `Retry { Shutdown }` there.
     pub fn is_unsettled(&self) -> bool {
         match self {
             Error::Server(f) => f.is_shutdown(),
@@ -126,6 +128,7 @@ impl Error {
             | Error::Unbindable => false,
             Error::Io(_)
             | Error::Closed
+            | Error::Ended(_)
             | Error::TimedOut
             | Error::Malformed(_)
             | Error::Unexpected { .. }

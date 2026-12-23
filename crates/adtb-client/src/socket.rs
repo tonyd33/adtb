@@ -13,7 +13,7 @@ use adtb_wire::wire::{
 };
 use rustls::ClientConnection;
 
-use crate::error::Error;
+use crate::error::{Error, Failure};
 use crate::tls::Tls;
 
 /// The bytes one `Recv` asks for.
@@ -29,6 +29,12 @@ pub(crate) struct Socket<R: Runtime> {
     /// The largest frame body it sends.
     max_frame: u32,
     ended: bool,
+    /// Whether it released the socket.
+    closed: bool,
+    /// Whether Ready arrived.
+    ready: bool,
+    /// The Error on stream 0 the server ended the connection with.
+    refused: Option<Failure>,
     messages: Reassembler,
     /// Messages received and not yet taken, in order.
     inbox: VecDeque<Message>,
@@ -74,6 +80,9 @@ impl<R: Runtime> Socket<R> {
             decoder: Decoder::new(Direction::Server, max_frame),
             max_frame: HANDSHAKE_FRAME,
             ended: false,
+            closed: false,
+            ready: false,
+            refused: None,
             messages: Reassembler::new(MessageLimits {
                 message_bytes: 1 << 26,
                 buffered_bytes: 1 << 26,
@@ -166,6 +175,9 @@ impl<R: Runtime> Socket<R> {
 
     /// Send `bytes` on the socket as they are.
     fn put(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if self.closed && !bytes.is_empty() {
+            return Err(Error::Unwritten(IoError::Reset));
+        }
         let mut at = 0;
         while at < bytes.len() {
             let t = self.io.submit(Op::Send {
@@ -290,21 +302,31 @@ impl<R: Runtime> Socket<R> {
         self.flush()
     }
 
-    /// Returns the next message on `stream`, receiving while none is in the inbox. An Error on
-    /// stream 0 after Ready, which ends the connection, answers every stream.
+    /// Returns the next message on `stream`, receiving while none is in the inbox.
+    ///
+    /// Errors: `Ended` once an Error on stream 0 after Ready has ended the connection and every
+    /// message before it on `stream` is taken, and those of receiving, of which `Malformed` closes
+    /// the connection.
     pub(crate) fn next(&mut self, stream: u32) -> Result<Message, Error> {
         loop {
-            let at = self.inbox.iter().position(|m| {
-                m.stream.0 == stream || (m.stream.0 == 0 && m.kind == Kind::Error && stream != 0)
-            });
+            let at = self.inbox.iter().position(|m| m.stream.0 == stream);
             if let Some(i) = at {
                 return Ok(self.inbox.remove(i).expect("the position is in the inbox"));
             }
-            self.receive()?;
+            if let Some(f) = &self.refused {
+                return Err(Error::Ended(f.clone()));
+            }
+            let received = self.receive();
+            if matches!(received, Err(Error::Malformed(_))) || self.refused.is_some() {
+                // What was received is the answer; the socket is released either way.
+                let _closed = self.release();
+            }
+            received?;
         }
     }
 
-    /// Receive the frames that arrive next, granting each data frame's bytes back as credit.
+    /// Receive the frames that arrive next, granting each data frame's bytes back as credit. Stop
+    /// at an Error on stream 0 after Ready.
     fn receive(&mut self) -> Result<(), Error> {
         let frames = self.frames(self.wait)?;
         let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
@@ -316,8 +338,18 @@ impl<R: Runtime> Socket<R> {
             if data {
                 *owed.entry(f.header.stream.0).or_default() += u64::from(f.header.length);
             }
-            if let Some(m) = self.messages.push(f)? {
-                self.inbox.push_back(m);
+            let Some(m) = self.messages.push(f)? else {
+                continue;
+            };
+            match m.kind {
+                Kind::Error if self.ready && m.stream.0 == 0 => {
+                    self.refused = Some(Failure::read(&m.body)?);
+                    return Ok(());
+                }
+                kind => {
+                    self.ready |= kind == Kind::Ready;
+                    self.inbox.push_back(m);
+                }
             }
         }
         for (stream, bytes) in owed {
@@ -341,6 +373,16 @@ impl<R: Runtime> Socket<R> {
 
     /// Release the socket. No op of it is in flight between the client's calls.
     pub(crate) fn close(mut self) -> Result<(), Error> {
+        self.release()
+    }
+
+    /// Release the socket unless it is released, after which nothing is sent or received.
+    fn release(&mut self) -> Result<(), Error> {
+        if self.closed {
+            return Ok(());
+        }
+        self.closed = true;
+        self.ended = true;
         let t = self.io.submit(Op::CloseSocket {
             socket: self.socket,
         });

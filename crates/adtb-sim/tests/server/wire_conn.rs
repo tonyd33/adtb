@@ -1279,3 +1279,6 @@ mod faults;
 
 #[path = "wire_auth.rs"]
 mod auth;
+
+#[path = "wire_peer.rs"]
+mod peer;
