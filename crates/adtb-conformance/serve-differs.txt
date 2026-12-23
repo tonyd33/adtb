@@ -4,21 +4,23 @@
 # lists nothing as `parity-differs.txt` does. A line listed `differs` differs with exactly the
 # messages listed for it, compared whole. A line listed `varies` agrees, or differs with each
 # message one of those listed for it. A line listed `agrees` agrees though the parity differs. A
-# line only `parity-differs.txt` lists differs with as many messages as it lists, in the form
-# the replay states them. A line listed holds an operation. A section `[question: REASON]` fails
-# the comparison: it awaits a ruling before the list lands.
+# line only `parity-differs.txt` lists differs with the messages it lists: each states the same in
+# process, compared whole, and the same form over the wire, a refusal's class and reason or how
+# many results or rows came, where keys, clocks and hashes may differ. A line listed holds an
+# operation. A section `[question: REASON]` fails the comparison: it awaits a ruling before the
+# list lands. One that lists nothing does not read.
 
 [defects]
 
 [ruling: a knob of the run in process that is no open setting gets no `adtb serve --option`: the run in process bounds a fixpoint by its fix_rounds, which a server does not take]
-conformance/queries/11-fix-bounded.test: differs at line 10: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
-conformance/queries/11-fix-bounded.test: differs at line 12: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
-conformance/queries/11-fix-bounded.test: differs at line 15: CallText: refused "Rejected" "StatementLimit" in process, refused "Rejected" "StatementLimit" over the wire
+conformance/queries/11-fix-bounded.test: differs at line 10: CallText: refused Rejected { reason: StatementLimit { limit: Rounds { rounds: 200 } } } in process, refused "Rejected" "StatementLimit" over the wire
+conformance/queries/11-fix-bounded.test: differs at line 12: CallText: refused Rejected { reason: StatementLimit { limit: Rounds { rounds: 200 } } } in process, refused "Rejected" "StatementLimit" over the wire
+conformance/queries/11-fix-bounded.test: differs at line 15: CallText: refused Rejected { reason: StatementLimit { limit: Rounds { rounds: 200 } } } in process, refused "Rejected" "StatementLimit" over the wire
 
 [ruling: the replay serves the setup's file reopened, where the run in process goes on without a reopen: with the retention window at 0s a read of the past before the reopen is refused HistoryUnavailable]
 scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: differs at line 32: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/faults/quarantine/read-of-the-past-runs-without-its-damaged-history-key-index.test: differs at line 37: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
-scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: differs at line 32: CallText: refused "Rejected" "Faulted" in process, refused "Rejected" "HistoryUnavailable" over the wire
+scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: differs at line 32: CallText: refused Rejected { reason: Faulted { fault: NoSuchRow } } in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/past/at-block-beside-current-state.test: differs at line 4: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/past/between-safe-snapshots-reads-latest-before.test: differs at line 9: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 scripts/past/block-pinned-at-its-version-reads.test: differs at line 4: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
@@ -43,20 +45,27 @@ scripts/past/writer-running-publishes-no-marker.test: differs at line 23: CallTe
 scripts/roles/merge-of-one-relation-at-two-states-reads-every-field.test: differs at line 20: CallText: 1 results in process, refused "Rejected" "HistoryUnavailable" over the wire
 
 [ruling: every role connects by SCRAM, so the export sets each role's password in the setup with `alter role`, which the run in process does not, and a read of the role statements shows it]
+scripts/catalog/grants/grant-to-missing-role-refused.test: differs at line 11: CallText: result 1: rows [211(Int(65), instant#1, Text("owner"), Text("Service { name: \"owner\" }"), Text("create role web")), 214(Int(1), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(2), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(3), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(4), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(5), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1))] in process, [210(Int(129), instant#4, Text("owner"), Text("Service { name: \"owner\" }"), Text("SCRAM-SHA-256"), Text("local"), 46()), 211(Int(65), instant#1, Text("owner"), Text("Service { name: \"owner\" }"), Text("create role web")), 211(Int(66), instant#2, Text("owner"), Text("Service { name: \"owner\" }"), Text("alter role owner password")), 211(Int(67), instant#3, Text("owner"), Text("Service { name: \"owner\" }"), Text("alter role web password")), 214(Int(1), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(2), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(3), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(4), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 214(Int(5), instant#0, Text("owner"), Text("Service { name: \"owner\" }"), Int(1)), 215(Int(130), instant#5, Text("owner"), Text("Service { name: \"owner\" }"), 44(Bytes([37, 167, 238, 204, 151, 225, 42, 5, 72, 56, 13, 92, 131, 152, 20, 64, 233, 248, 178, 111, 23, 111, 113, 71, 235, 153, 214, 188, 233, 98, 14, 23])), Bytes([175, 19, 73, 185, 245, 249, 161, 166, 160, 64, 77, 234, 54, 220, 201, 73, 155, 203, 37, 201, 173, 193, 18, 183, 204, 154, 147, 202, 228, 31, 50, 98]), 46())] over the wire
 scripts/roles/roles-and-peer-mappings-change-by-text-in-process.test: differs at line 57: CallText: result 1: rows [Text("create role web"), Text("drop role web"), Text("map peer \"CN=*.web.internal\" on tls to web"), Text("map peer \"dep*\" on local to web"), Text("map peer \"ops\" on local to web"), Text("unmap peer 1 on local")] in process, [Text("alter role owner password"), Text("create role web"), Text("drop role web"), Text("map peer \"CN=*.web.internal\" on tls to web"), Text("map peer \"dep*\" on local to web"), Text("map peer \"ops\" on local to web"), Text("unmap peer 1 on local")] over the wire
 
 [ruling: the Violated value the statement at line 82 is refused with differs from the run in process in some replays and not in others, as over the simulated network: ticket violated-value-varies]
-conformance/constraints/07-the-violation-reported-is-the-least-name.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
-conformance/writes/01-two-proposed-rows-with-one-unique-value-violate-the-unique.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
-conformance/writes/06-an-upsert-does-not-see-a-row-another-write-inserts.test: varies at line 82: CallText: refused "Rejected" "Violated" in process, refused "Rejected" "Violated" over the wire
+conformance/constraints/07-the-violation-reported-is-the-least-name.test: varies at line 82: CallText: refused Rejected { reason: Violated { constraint: "app::identities.unique(gid) in Google", report: 2 rows, redacted: 0 } } in process, refused "Rejected" "Violated" over the wire
+conformance/writes/01-two-proposed-rows-with-one-unique-value-violate-the-unique.test: varies at line 82: CallText: refused Rejected { reason: Violated { constraint: "app::identities.unique(gid) in Google", report: 2 rows, redacted: 0 } } in process, refused "Rejected" "Violated" over the wire
+conformance/writes/06-an-upsert-does-not-see-a-row-another-write-inserts.test: varies at line 82: CallText: refused Rejected { reason: Violated { constraint: "app::identities.unique(gid) in Google", report: 2 rows, redacted: 0 } } in process, refused "Rejected" "Violated" over the wire
 
 [ruling: a text sent cancelled is answered Cancelled and in some replays still fixes the transaction's version, so the next call at another version is refused MixedVersions: ticket cancelled-call-fixes-version]
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 25: Call: 1 results in process, refused "Rejected" "MixedVersions" over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 29: CallText: refused "Rejected" "MixedVersions" in process, 1 results over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 29: CallText: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 
 [ruling: a call sent with its Cancel in the same write may finish before the server reads the Cancel, which then cancels nothing, so its effects stay in the transaction: the lost Cancel race]
-scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 10: CallText: refused "Rejected" "Cancelled" in process, 0 results over the wire
+scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 10: CallText: refused Rejected { reason: Cancelled } in process, 0 results over the wire
 scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 13: CallText: result 1: rows [Text("kept")] in process, [Text("kept"), Text("undone")] over the wire
 scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 23: CallText: result 1: rows [Text("kept"), Text("later")] in process, [Text("kept"), Text("later"), Text("undone")] over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 22: CallText: refused "Rejected" "Cancelled" in process, 0 results over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 36: Call: refused "Rejected" "Cancelled" in process, 1 results over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 22: CallText: refused Rejected { reason: Cancelled } in process, 0 results over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 36: Call: refused Rejected { reason: Cancelled } in process, 1 results over the wire
+
+[ruling: a step that names a transaction id or a commit position has it in its text as the run in process drew it, which no transaction or commit of the replay's server has]
+scripts/execution/activity/an-open-transaction-holds-the-horizon-of-what-was-deleted-after-it-began.test: differs at line 24: CallText: result 1: rows [Int(2)] in process, [] over the wire
+scripts/past/commit-times-and-safe-snapshots.test: differs at line 21: CallText: result 1: rows [(1(), 2()), (2(), 1())] in process, [(1(), 1())] over the wire
+scripts/past/commit-times-and-safe-snapshots.test: differs at line 27: CallText: result 1: rows [(1(), 2()), (2(), 1())] in process, [(1(), 1())] over the wire
+scripts/past/writer-running-publishes-no-marker.test: differs at line 32: CallText: result 1: rows [2()] in process, [1()] over the wire

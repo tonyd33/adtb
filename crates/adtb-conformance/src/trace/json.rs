@@ -390,7 +390,8 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
         Json::Object(o) => match o.iter().next() {
             Some((k, f)) if k == "failed" && o.len() == 1 => Outcome::Failed {
                 value: hexed(&f["value"])?,
-                shown: format!("{} {}", f["class"], f["reason"]),
+                shown: (f["shown"].as_str())
+                    .map_or_else(|| format!("{} {}", f["class"], f["reason"]), str::to_owned),
             },
             Some((k, Json::String(r))) if k == "unbound" => Outcome::Unbound(r.clone()),
             Some((k, Json::String(r))) if k == "unrun" => Outcome::Unrun(r.clone()),

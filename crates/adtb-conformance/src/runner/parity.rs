@@ -173,13 +173,18 @@ fn entries(
 ///
 /// A line is blank, a comment starting `#`, a section head `[defects]` or `[ruling: REASON]`, or
 /// `CASE: differs at line N: MESSAGE` in a section. `serve-differs.txt` also takes a section head
-/// `[question: REASON]`, a difference awaiting a ruling, `CASE: agrees at line N: MESSAGE` and
+/// `[question: REASON]`, one or more differences awaiting a ruling, `CASE: agrees at line N: MESSAGE` and
 /// `CASE: varies at line N: MESSAGE`.
 fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, String> {
     let serve = name == "serve-differs.txt";
     let mut section: Option<Option<&'static str>> = None;
     let mut out: Vec<Listed> = Vec::new();
+    // The question of the last section head, until the section lists a difference.
+    let mut empty: Option<String> = None;
     for (line, unread) in entries(name, text) {
+        if let Some(question) = empty.take_if(|_| line.starts_with('[')) {
+            return Err(question);
+        }
         if line == "[defects]" {
             section = Some(None);
             continue;
@@ -196,6 +201,7 @@ fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, S
             .filter(|r| serve && r.starts_with("question: "))
         {
             section = Some(Some(question));
+            empty = Some(unread("a question that lists no difference"));
             continue;
         }
         let Some(ruling) = section else {
@@ -218,6 +224,7 @@ fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, S
         let Ok(at) = at.parse() else {
             return Err(unread("a line that is no number"));
         };
+        empty = None;
         out.push(Listed {
             case,
             line: at,
@@ -226,7 +233,7 @@ fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, S
             agrees,
         });
     }
-    Ok(out)
+    empty.map_or(Ok(out), Err)
 }
 
 /// Returns how far the parity of each case `parity-reach.txt` lists compares, or the first line
@@ -281,26 +288,9 @@ pub(crate) enum ServeLine {
     Differs(Vec<&'static str>),
     /// It agrees, or differs with each of its messages one of these.
     Varies(Vec<&'static str>),
-    /// It differs with as many messages as the parity over the simulated network lists, these,
-    /// in whatever form the replay states them.
+    /// It differs as the parity over the simulated network lists, with these messages: each states
+    /// the same in process and the same form over the wire.
     Parity(Vec<&'static str>),
-}
-
-#[cfg(feature = "scripts")]
-impl ServeLine {
-    /// Returns whether the differences `got` at the line are those it states.
-    pub(crate) fn admits(&self, got: &[&str]) -> bool {
-        match self {
-            ServeLine::Differs(want) => {
-                let (mut want, mut got) = (want.clone(), got.to_vec());
-                want.sort_unstable();
-                got.sort_unstable();
-                want == got
-            }
-            ServeLine::Varies(forms) => got.iter().all(|g| forms.contains(g)),
-            ServeLine::Parity(listed) => got.len() == listed.len(),
-        }
-    }
 }
 
 /// Returns how a replay of case `case` against `adtb serve` differs at each line before
@@ -631,6 +621,25 @@ mod tests {
 
     fn heads(found: &[Found]) -> Vec<&str> {
         found.iter().map(|f| f.head.as_str()).collect()
+    }
+
+    /// A section awaiting a ruling states what it is about, so one that lists nothing is refused.
+    #[test]
+    fn a_question_that_lists_no_difference_is_refused() {
+        let read = |text| read_differs("serve-differs.txt", text).map(|all| all.len());
+        let listed = "[question: q]\na.test: differs at line 1: Call: x\n[defects]\n";
+        assert_eq!(Ok(1), read(listed));
+        for (text, line) in [
+            ("[question: q]\n", 1),
+            ("[question: q]\n# a comment\n\n[defects]\n", 1),
+            (
+                "[question: p]\na.test: differs at line 1: Call: x\n[question: q]\n",
+                3,
+            ),
+        ] {
+            let why = format!("serve-differs.txt:{line}: a question that lists no difference");
+            assert_eq!(Err(why), read(text), "{text}");
+        }
     }
 
     /// A listed case passes with exactly its listed differences and reach, and fails on any

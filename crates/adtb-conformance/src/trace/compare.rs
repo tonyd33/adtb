@@ -9,9 +9,10 @@ use std::path::Path;
 use adtb_wire::wire::Type;
 use serde_json::Value as Json;
 
-use crate::parity::{Message, Observed, Outcome, Run, compared};
+use crate::parity::{Message, Observed, Run, compared};
 use crate::runner::{ServeLine, serve_listed, serve_questions};
 
+use super::form::admits;
 use super::json::{self, described, error_names, outcome_of, unhex, values};
 
 /// The name of the outcome each kind of trace operation is observed as.
@@ -137,7 +138,7 @@ pub(crate) fn compare(
         tally.differences.extend(decoded(&t, &observed, &error));
         let cut = t["cut"]["line"].as_u64().map(|l| l as usize);
         let listed = serve_listed(case, cut).map_err(str::to_owned)?;
-        let unlisted = unlisted(&listed, &tally.differences, &replay);
+        let unlisted = unlisted(&listed, &tally.differences, &replay, &error);
         if unlisted.is_empty() {
             passed += 1;
         }
@@ -184,12 +185,12 @@ pub(crate) fn compare(
 
 /// Returns how the differences `got` of a replay that observed `replay` are not those `listed`
 /// states: at each line, those it lists, none where it lists none, and each line it lists one
-/// an operation of the replay is at. An operation the replay could not make is at no line only the
-/// parity lists, unless the parity could not make it either.
+/// an operation of the replay is at.
 fn unlisted(
     listed: &BTreeMap<usize, ServeLine>,
     got: &[(usize, String)],
     replay: &Run,
+    error: &Type,
 ) -> Vec<String> {
     let mut out = Vec::new();
     let mut lines: BTreeSet<usize> = got.iter().map(|d| d.0).collect();
@@ -200,23 +201,13 @@ fn unlisted(
             .map(|d| d.1.as_str())
             .collect();
         let admitted = match listed.get(&line) {
-            Some(want) => want.admits(&at),
+            Some(want) => admits(want, &at, error),
             None => at.is_empty(),
         };
         if !admitted {
             out.push(format!(
                 "differs at line {line} not as listed: listed {:?}, found {at:?}",
                 listed.get(&line)
-            ));
-        }
-        let unrun = (replay.observed.iter())
-            .any(|o| o.line == line && matches!(o.outcome, Outcome::Unrun(_)));
-        if let Some(ServeLine::Parity(m)) = listed.get(&line)
-            && unrun
-            && !m.iter().any(|m| m.contains(" not run: "))
-        {
-            out.push(format!(
-                "not run at line {line}, which is not as listed: {at:?}"
             ));
         }
         if listed.contains_key(&line) && !replay.observed.iter().any(|o| o.line == line) {
@@ -319,6 +310,7 @@ fn decoded(t: &Json, observed: &Json, error: &Type) -> Vec<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parity::Outcome;
 
     fn replay(lines: &[usize]) -> Run {
         Run {
@@ -333,21 +325,29 @@ mod tests {
         }
     }
 
+    /// Returns the type of the prelude sum `Error`.
+    fn error() -> Type {
+        let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1).expect("the edition is known");
+        json::descriptor(&edition)
+            .expect("the descriptor reads")
+            .error
+    }
+
     fn found(case: &str, got: &[(usize, &str)], lines: &[usize]) -> usize {
         let listed = serve_listed(case, None).expect("the lists read");
         let got: Vec<(usize, String)> = got.iter().map(|(l, m)| (*l, (*m).to_owned())).collect();
-        unlisted(&listed, &got, &replay(lines)).len()
+        unlisted(&listed, &got, &replay(lines), &error()).len()
     }
 
     /// A line `serve-differs.txt` lists as differing passes only with exactly its messages; one it
     /// lists as varying with none or each a listed form; one only `parity-differs.txt` lists with
-    /// as many messages as it lists, and with an operation not run only when it lists it so; and a
+    /// a message for each it lists, the same in process and of the same form over the wire; and a
     /// line nothing lists with none.
     #[test]
     fn a_replay_passes_only_with_the_differences_listed_for_each_line() {
         let fixed = "conformance/queries/11-fix-bounded.test";
-        let limit = "CallText: refused \"Rejected\" \"StatementLimit\" in process, refused \
-                     \"Rejected\" \"StatementLimit\" over the wire";
+        let limit = "CallText: refused Rejected { reason: StatementLimit { limit: Rounds { rounds: 200 \
+                     } } } in process, refused \"Rejected\" \"StatementLimit\" over the wire";
         let lines = [5, 10, 12, 15];
         let listed = [(10, limit), (12, limit), (15, limit)];
         assert_eq!(0, found(fixed, &listed, &lines));
@@ -367,29 +367,27 @@ mod tests {
             "line 15 holds no operation"
         );
         let varies = "conformance/constraints/07-the-violation-reported-is-the-least-name.test";
-        let violated = "CallText: refused \"Rejected\" \"Violated\" in process, refused \
-                        \"Rejected\" \"Violated\" over the wire";
+        let violated = "CallText: refused Rejected { reason: Violated { constraint: \
+                        \"app::identities.unique(gid) in Google\", report: 2 rows, redacted: 0 } } in \
+                        process, refused \"Rejected\" \"Violated\" over the wire";
         assert_eq!(0, found(varies, &[], &[82]));
         assert_eq!(0, found(varies, &[(82, violated)], &[82]));
         assert_eq!(1, found(varies, &[(82, other)], &[82]));
         let parity = "scripts/bundles/a-transaction-runs-every-statement-at-one-version.test";
-        let mixed =
-            "Call: refused \"Rejected\" \"MixedVersions\" in process, 1 results over the wire";
+        let mixed = "Call: refused Rejected { reason: MixedVersions } in process, 1 results over \
+                     the wire";
         assert_eq!(0, found(parity, &[(29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[(29, mixed), (29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[], &[29]));
-        let unrun = |case, message: &str| {
-            let line = serve_listed(case, None).expect("the lists read");
-            let line = *line.keys().next().expect("the case has a listed line");
-            let mut ran = replay(&[line]);
-            ran.observed[0].outcome = Outcome::Unrun(String::new());
-            let got = [(line, message.to_owned())];
-            let mut listed = serve_listed(case, None).expect("the lists read");
-            listed.retain(|l, _| *l == line);
-            unlisted(&listed, &got, &ran).len()
-        };
-        let not_run = "CallText: 1 results in process, not run: the request fails";
-        assert_eq!(0, unrun("conformance/model/03-text-nfc.test", not_run));
-        assert_eq!(1, unrun(parity, not_run));
+        for other in [
+            "Call: refused Rejected { reason: Cancelled } in process, 1 results over the wire",
+            "Call: refused Rejected { reason: MixedVersions } in process, 2 results over the wire",
+            "Call: refused Rejected { reason: MixedVersions } in process, refused \"Rejected\" \
+             \"Cancelled\" over the wire",
+            "Call: refused Rejected { reason: MixedVersions } in process, not run: the request \
+             fails over the wire",
+        ] {
+            assert_eq!(1, found(parity, &[(29, other)], &[29]), "{other}");
+        }
     }
 }

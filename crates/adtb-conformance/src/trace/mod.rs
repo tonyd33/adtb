@@ -5,6 +5,7 @@
 
 pub(crate) mod certs;
 pub(crate) mod compare;
+mod form;
 pub(crate) mod json;
 pub(crate) mod replay;
 
@@ -19,10 +20,10 @@ use adtb::runtime::Clock;
 use adtb_sys::os::{Backend, OsRuntime};
 use serde_json::{Map, Value as Json, json};
 
-use crate::parity::{CLIENT, Export, Run, hex, password};
+use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
 
 /// The trace format version this writes.
-pub(crate) const VERSION: u64 = 2;
+pub(crate) const VERSION: u64 = 3;
 
 /// The kinds of step a setup may hold: schemas, roles, grants, registrations, bundles deployed at
 /// an open, reopens and seeds.
@@ -187,7 +188,11 @@ fn traced(
             let o = paired
                 .next()
                 .ok_or("an operation observed past the run in process")?;
-            op.insert("expected".into(), json::outcome(&o.outcome, &error));
+            let mut expected = json::outcome(&o.outcome, &error);
+            if let Outcome::Failed { shown, .. } = &o.outcome {
+                expected["failed"]["shown"] = json!(shown);
+            }
+            op.insert("expected".into(), expected);
         }
         if op["op"] == "call" {
             called(&mut op, bundles);

@@ -122,7 +122,7 @@ prelude sum in its source; each comes from a descriptor.
 Each SDK's client implements, for protocol 1.0:
 
 - Unix socket and TCP with TLS 1.3 and ALPN `adt`, the preface, Hello,
-  the AuthChallenge rounds and Ready, refusing a Ready whose version is
+  the one round of AuthChallenge and Ready, refusing a Ready whose version is
   outside its offered range.
 - Mechanisms `peer`, `certificate`, `SCRAM-SHA-256` and
   `SCRAM-SHA-256-PLUS` with `tls-server-end-point` channel binding,
@@ -356,8 +356,9 @@ session), and one of:
 Each operation carries `expected`, the in-process outcome in the form
 the parity notes it: result items (ResultType bytes, ordered flag, row
 bytes and row value JSON), completion and attempts; or the Error
-value's bytes with its class and reason name; or a refusal before Ready
-by reason; or bound or opened. A value JSON is the rendering of a wire
+value's bytes with its class and reason name and, as `shown`, the text
+the parity prints of it; or a refusal before Ready by reason; or bound
+or opened. A value JSON is the rendering of a wire
 value by its type: integers of at most 32 bits and `Date` as JSON
 numbers; `I64`, decimal unscaled values and the microsecond counts as
 decimal strings; floats as the hexadecimal of their bits;
@@ -376,7 +377,8 @@ Each SDK's runner, for each trace: copies `setup.adtb`, starts `adtb
 serve --only-asked` on it (§6), generates the code of each descriptor
 under `bundles/` with its own generator, makes each operation through
 its client and the generated functions, and writes `observed-LANG.json`
-holding, for each operation, its outcome in the form of `expected`, with
+holding, for each operation, its outcome in the form of `expected`,
+`shown` left out, with
 each row's value JSON rendered from the value its decoder returned (the
 generated decoder for a call, the dynamic one for text), and the
 messages its client sent. Before a call, it decodes `args` with the
@@ -409,9 +411,13 @@ entry names its cause, a defect or a ruling, and passes only while the
 case differs as listed, its message compared whole. An entry of that
 list may instead state each form a line varies among, agreement
 included, or that a line the parity lists agrees. A line only
-`parity-differs.txt` lists differs with as many messages as it lists,
-in the form the replay states them. A section of that list awaiting a
-ruling fails the comparison. A Cancel sent with its request is compared
+`parity-differs.txt` lists differs with the messages it lists. What each
+states in process is the same whole, since the run in process is
+deterministic; what it states over the wire has the same form, a
+refusal's class and reason, or how many results or rows came, since keys,
+clocks and hashes differ from one server to another. A section of that
+list awaiting a ruling fails the comparison, and one that lists no
+difference does not read. A Cancel sent with its request is compared
 exactly; a case whose Cancel loses the race to its call's end against
 `adtb serve` goes in that list.
 
@@ -547,8 +553,9 @@ The other stages read SDK sources so:
 
 - repo: the stage reads every tracked file and so `sdk/AGENTS.md`. It
   fails on a `package.json` under `sdk/` with a key other than those it
-  lists, none of which names a package, on another manifest or a lock
-  file by the names it lists, on an installed package and on a file
+  lists, none of which names a package, on a file whose name ends in
+  `.lock` or `.lockb`, on another manifest or lock file by the names it
+  lists, on an installed package and on a file
   there holding an em dash.
 - size: counts Rust only. A source under `sdk/` past 1500 lines fails
   the repo stage, as a production source under `crates/` past it fails
