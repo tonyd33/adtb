@@ -7,9 +7,9 @@ provide: the descriptor a generator reads in place of `adtb-lang`
 (§1), the client and generator each SDK holds (§2), the conformance
 corpus run through each SDK (§3), their toolchains (§4), where they live
 and how the checks treat them (§5), and how their tests own the servers
-they start (§6). Feeds, pushes, Append, Arrow results and compression
-are outside milestone 10 and outside this file; an SDK neither offers
-nor accepts them.
+they start (§6). Feeds, Append, Arrow results and compression are
+outside milestone 10 and outside this file; an SDK neither offers nor
+accepts them. A push is checked and dropped (§2.1).
 
 The descriptor format is a contract between `adtb` and the SDKs of this
 repository. It is no promise to generators written elsewhere.
@@ -160,6 +160,18 @@ Each SDK's client implements, for protocol 1.0:
   protocol fixes; an unknown code is an error naming the code.
 - Ad hoc results as dynamic values: each item's ResultType decoded by
   §1.3 and its rows by that type.
+
+An error a request or a connection is refused with before it is sent
+names the parameter, field or option it is about and the reason, and
+holds nothing of the value the caller passed, which may be a password.
+
+`sdk/malformed.json` states what a server may send in each phase of a
+connection, a request of each kind open among them, and for each row
+whether the bytes break the protocol, whether the client closes the
+connection and whether the outcome of the request open is then known.
+Its values come from the section of
+[../spec/wire.md](../spec/wire.md) each row names. Each SDK's unit
+tests send every row to its client and fail on one they cannot send.
 
 The client fails closed: an unknown message kind, a message on the
 wrong stream, a tag outside a value's static type
@@ -494,6 +506,7 @@ What the dev shell holds, verified on 2026-12-23:
 
 ```text
 sdk/AGENTS.md, sdk/CLAUDE.md      working rules for both SDKs
+sdk/malformed.json                what a server sends and what a client then does (§2.1)
 sdk/typescript/                   package.json (no dependencies), tsconfig.json
   src/                            client, codec, SCRAM, TLS, errors
   gen/                            the generator

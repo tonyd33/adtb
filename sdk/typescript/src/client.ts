@@ -73,8 +73,8 @@ export interface ClientOptions {
   /** The largest frame body to accept, from 16384 to 2^26, the most a message may hold. */
   readonly maxFrame?: number;
   /**
-   * The result credit each request grants first, at least 16384 and by default 16 MiB. The server
-   * holds back a row larger than it, and ends the call with `Retry { StreamIdle }`.
+   * The result credit each request grants first, at least 16384 and by default 16 MiB: the bytes
+   * of its result that may be on their way at once. A row larger than it arrives in parts.
    */
   readonly credit?: number;
   /**
