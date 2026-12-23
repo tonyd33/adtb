@@ -54,3 +54,12 @@ scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 17
 scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 20: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
 scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 23: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
 scripts/dump/url-target-or-source-is-refused.test: differs at line 4: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
+
+[question: a vacuum statement run after a commit is answered removes in some replays of the whole corpus beside the suite fewer versions than in process and alone, where the server's background vacuum may have removed the rest first: is the count a vacuum statement reports fixed by the statements before it]
+scripts/faults/quarantine/history-key-index-page-verify-finds-damaged-marks-the-key-index.test: varies at line 28: CallText: result 1: rows differ in the removed count of app::identities
+scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: varies at line 29: CallText: result 1: rows differ in the removed count of app::identities
+
+[question: a call sent with its Cancel in the same write is refused Cancelled in process and in most replays, and in one replay of the whole corpus beside the suite ran to completion before the server reads the Cancel, so its effects stay in the transaction: must a server honour a Cancel that arrives with its call]
+scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 10: CallText: refused "Rejected" "Cancelled" in process, 0 results over the wire
+scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 13: CallText: result 1: rows differ by the cancelled call's row
+scripts/api/cancelled-call-leaves-transaction-open.test: varies at line 23: CallText: result 1: rows differ by the cancelled call's row
