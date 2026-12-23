@@ -103,6 +103,13 @@ declare module "node:crypto" {
     hash: "sha256",
     done: (error: Error | null, key: Uint8Array) => void,
   ): void;
+  export function pbkdf2Sync(
+    password: string,
+    salt: Uint8Array,
+    iterations: number,
+    length: number,
+    hash: "sha256",
+  ): Uint8Array;
   export function randomBytes(n: number): Uint8Array;
   export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
 }

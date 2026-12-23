@@ -15,7 +15,7 @@ import {
 import { Got, Sent } from "../../src/frames.ts";
 import { Numbers } from "../../src/request.ts";
 import type { Type } from "../../src/types.ts";
-import { type Asked, END, TXN, against, challenge, frame, ready } from "../fake.ts";
+import { type Asked, END, TXN, against, challenge, end, frame, ready } from "../fake.ts";
 import { hex, shown } from "../hex.ts";
 
 const NONE = new Uint8Array();
@@ -97,7 +97,7 @@ test("a push of each notice is dropped between frames of a call and inside a tra
             frame(Got.Rows, a.stream, hex("01 02 61"), true),
             pushes,
             frame(Got.Rows, a.stream, hex("62")),
-            frame(Got.End, a.stream, END),
+            frame(Got.End, a.stream, end(1)),
           ]),
         ],
         [Sent.Commit, frame(Got.End, a.stream, END)],
@@ -131,7 +131,7 @@ test("data messages split at every byte join, whatever streams they alternate wi
   const asked = await against(
     (a) => {
       if (a.kind !== Sent.CallText || a.stream !== 2) return NONE;
-      const ends = [1, 2].map((s) => frame(Got.End, s, END));
+      const ends = [1, 2].map((s) => frame(Got.End, s, end(1)));
       return concat([split(Got.ResultType, hex("08 00")), split(Got.Rows, rows), ...ends]);
     },
     async (client) => {
@@ -146,17 +146,17 @@ test("data messages split at every byte join, whatever streams they alternate wi
 });
 
 test("a reply that ends inside a message returns whole messages alone", async () => {
-  const cut = hex("00 00 00 00 00 00 00 00 01 00 00 01 01 00");
+  const cut = hex("01 00 00 00 00 00 00 00 01 00 00 01 01 00");
   const ends = [
     [frame(Got.End, 1, cut), "incomplete"],
     [frame(Got.Error, 1, CANCELLED), "Cancelled"],
-    [frame(Got.End, 1, END), "malformed"],
+    [frame(Got.End, 1, end(1)), "malformed"],
   ] as const;
-  for (const [end, outcome] of ends) {
+  for (const [last, outcome] of ends) {
     const reply = concat([
       frame(Got.Rows, 1, hex("01 02 61 62")),
       frame(Got.Rows, 1, hex("01 04 61"), true),
-      end,
+      last,
     ]);
     await against(
       (a) => {
@@ -174,8 +174,8 @@ test("a reply that ends inside a message returns whole messages alone", async ()
         if (outcome === "Cancelled") {
           await assert.rejects(replied, { reason: outcome });
         } else {
-          const { rows, end } = await replied;
-          assert.deepEqual([rows, end.incomplete], [["ab"], true]);
+          const { rows, end: ended } = await replied;
+          assert.deepEqual([rows, ended.incomplete], [["ab"], true]);
         }
         await c.ping();
       },
@@ -190,7 +190,7 @@ test("ad hoc text reads each result by its own type, and rows before a type are 
       frame(Got.Rows, 1, hex("01 01 62")),
       frame(Got.Rows, 1, hex("01 01 61")),
       frame(Got.ResultType, 1, hex("04 00")),
-      frame(Got.End, 1, END),
+      frame(Got.End, 1, end(2)),
     ]),
     frame(Got.Rows, 2, hex("01 01 62")),
   ];
@@ -216,7 +216,7 @@ test("each data frame's bytes are granted back while its stream is open", async 
   const asked = await against(
     (a) => {
       if (a.kind === Sent.Call) return frame(Got.Rows, 1, hex("01 02 61 61"));
-      return a.kind === Sent.Credit ? frame(Got.End, 1, END) : NONE;
+      return a.kind === Sent.Credit ? frame(Got.End, 1, end(1)) : NONE;
     },
     async (client) => {
       const { rows } = await (await client()).call(1, NONE, TEXTS);

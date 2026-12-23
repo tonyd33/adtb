@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { type Socket, connect as connectPlain, isIP } from "node:net";
 import { type TLSSocket, checkServerIdentity, connect as connectTls } from "node:tls";
 
-import { Reader, whole, written } from "./bytes.ts";
+import { whole, written } from "./bytes.ts";
 import { endPoint } from "./cert.ts";
 import {
   AdtbError,
@@ -42,9 +42,19 @@ export type Address =
 
 /** What waits for the messages of one stream. */
 export interface Handler {
+  /** Returns whether a frame of a message of `kind` may come next. */
+  takes(kind: GotKind): boolean;
   /** Takes the stream's next message. Returns whether it is the last. */
   message(kind: GotKind, body: Uint8Array): boolean;
   fail(error: AdtbError): void;
+}
+
+/** What a connection's Hello states of what the server may answer. */
+export interface Hello {
+  /** The largest frame body from Ready on. */
+  readonly accepted: number;
+  /** Whether it begins a SCRAM exchange, which one challenge answers. */
+  readonly scram: boolean;
 }
 
 /** Reads what the server sends on stream 0 once it is Ready, throwing for a malformed body. */
@@ -132,21 +142,21 @@ export class Connection {
   readonly #pings: (Waiter<void> & { readonly nonce: bigint })[] = [];
   /** The messages of the handshake not yet taken, and what waits for the next. */
   #handshake: Message[] = [];
-  /** Whether Ready came. */
-  #greeted = false;
+  /** What came last of the handshake: the challenge waits for the client, the rest for the server. */
+  #phase: "greeted" | "challenged" | "answered" | "open" = "greeted";
   #taker: Waiter<Message> | undefined;
   /** Reads the server's own messages on stream 0, set once it is Ready. */
   #control: Control | undefined;
   #goodbye: Waiter<void> | undefined;
   #largestSent = HANDSHAKE_FRAME;
-  readonly #accepted: number;
+  readonly #hello: Hello;
   #last = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #ended: AdtbError | undefined;
 
-  private constructor(socket: Socket, timeoutMs: number, accepted: number) {
+  private constructor(socket: Socket, timeoutMs: number, hello: Hello) {
     this.#socket = socket;
-    this.#accepted = accepted;
+    this.#hello = hello;
     this.#timeoutMs = timeoutMs;
     const closed = (): void => {
       this.#end(new ConnectionError("closed", "the server closed the connection"));
@@ -160,11 +170,11 @@ export class Connection {
   }
 
   /**
-   * Connect to `address` and send nothing. It ends once no byte arrives for `timeoutMs`, and
-   * accepts frames of at most `accepted` bytes from Ready on.
+   * Connect to `address`, whose answers to `hello` are taken, and send nothing. It ends once no
+   * byte arrives for `timeoutMs`.
    */
-  static async open(address: Address, timeoutMs: number, accepted: number): Promise<Connection> {
-    return new Connection(await dialled(address, timeoutMs), timeoutMs, accepted);
+  static async open(address: Address, timeoutMs: number, hello: Hello): Promise<Connection> {
+    return new Connection(await dialled(address, timeoutMs), timeoutMs, hello);
   }
 
   /** Returns the `tls-server-end-point` data of the server's certificate, if it has any. */
@@ -189,6 +199,7 @@ export class Connection {
   /** Send a message of the handshake, `before` ahead of it. */
   send(kind: SentKind, body: Uint8Array, before: Uint8Array = new Uint8Array()): void {
     this.#write(new Uint8Array([...before, ...this.#framed(0, kind, body)]));
+    if (kind === Sent.AuthResponse) this.#phase = "answered";
   }
 
   /** Returns the next message of the handshake. */
@@ -292,14 +303,33 @@ export class Connection {
     }
   }
 
+  /** Returns whether a frame of `kind` may come on `stream` now, whether or not it is the last. */
+  #takes(stream: number, kind: GotKind): boolean {
+    if (stream !== 0) {
+      return this.#phase === "open" && this.#streams.get(stream)?.takes(kind) === true;
+    }
+    if (kind === Got.Error) return true;
+    switch (this.#phase) {
+      case "greeted":
+        return kind === Got.Ready || (kind === Got.AuthChallenge && this.#hello.scram);
+      case "challenged":
+        return false;
+      case "answered":
+        return kind === Got.Ready;
+      case "open":
+        return kind === Got.Push || (kind === Got.Pong && this.#pings.length > 0);
+    }
+  }
+
   #data(chunk: Uint8Array): void {
     if (this.#ended !== undefined) return;
     this.#guarded(() => {
       this.#frames.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.length));
       const owed = new Map<number, number>();
       for (let f = this.#frames.next(); f !== undefined; f = this.#frames.next()) {
-        if (f.stream !== 0 && !this.#streams.has(f.stream)) {
-          throw new MalformedError(`the server sent on stream ${f.stream}, which is not open`);
+        if (!this.#takes(f.stream, f.kind)) {
+          const kind = `0x${f.kind.toString(16)}`;
+          throw new MalformedError(`stream ${f.stream} does not take the kind ${kind} now`);
         }
         if (f.kind === Got.ResultType || f.kind === Got.Rows) {
           owed.set(f.stream, (owed.get(f.stream) ?? 0) + f.body.length);
@@ -325,13 +355,11 @@ export class Connection {
 
   #served(m: Message): void {
     if (this.#control === undefined) {
-      if (this.#handshake.length > 0 && !this.#greeted) {
-        throw new MalformedError("the server goes on with the handshake before the client answers");
-      }
+      if (m.kind === Got.AuthChallenge) this.#phase = "challenged";
       if (m.kind === Got.Ready) {
-        this.#greeted = true;
+        this.#phase = "open";
         // The frames of the same read may already be as large as the Hello accepts.
-        this.#frames.most = this.#accepted;
+        this.#frames.most = this.#hello.accepted;
       }
       const taker = this.#taker;
       this.#taker = undefined;
@@ -346,8 +374,8 @@ export class Connection {
     }
     if (m.kind === Got.Push) return this.#control.notice(m.body);
     const ping = m.kind === Got.Pong ? this.#pings[0] : undefined;
-    if (ping === undefined || new Reader(m.body).u64() !== ping.nonce || m.body.length !== 8) {
-      throw new MalformedError("the server sent on stream 0 what nothing waits for");
+    if (ping === undefined || whole(m.body, (r) => r.u64()) !== ping.nonce) {
+      throw new MalformedError("the server answers a Ping with another nonce");
     }
     this.#pings.shift();
     ping.resolve();

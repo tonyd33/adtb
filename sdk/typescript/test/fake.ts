@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac, pbkdf2Sync } from "node:crypto";
 import { type Socket, createServer } from "node:net";
 import { join } from "node:path";
 
@@ -44,15 +45,42 @@ export function ready(edition = "2026-10", minor = 0, final: Uint8Array = new Ui
   });
 }
 
-/** Returns the frame of a challenge of 4096 rounds that extends the nonce of the SCRAM `hello`. */
-export function challenge(hello: Asked): Uint8Array {
+/** Returns the nonce of the SCRAM `hello`. */
+function nonceOf(hello: Asked): string {
   const nonce = /n,,n=,r=([A-Za-z0-9+/]{24})/.exec(Buffer.from(hello.body).toString("utf8"))?.[1];
   assert.ok(nonce !== undefined, "a Hello with a SCRAM client-first message");
-  const first = new TextEncoder().encode(`r=${nonce}more,s=AAAA,i=4096`);
+  return nonce;
+}
+
+function serverFirst(hello: Asked): string {
+  return `r=${nonceOf(hello)}more,s=AAAA,i=4096`;
+}
+
+/** Returns the frame of a challenge of 4096 rounds that extends the nonce of the SCRAM `hello`. */
+export function challenge(hello: Asked): Uint8Array {
+  const first = new TextEncoder().encode(serverFirst(hello));
   return frame(0x40, 0, written((w) => w.bytes(first)));
 }
 
-export const END = hex("00 00 00 00 00 00 00 00 01 00 00 00");
+/** Returns the server-final message proving the verifier of `password` after `challenge(hello)`. */
+export function proof(password: string, hello: Asked): Uint8Array {
+  const nonce = nonceOf(hello);
+  const auth = `n=,r=${nonce},${serverFirst(hello)},c=biws,r=${nonce}more`;
+  const salted = pbkdf2Sync(password, new Uint8Array(3), 4096, 32, "sha256");
+  const key = createHmac("sha256", salted).update("Server Key").digest();
+  const signature = createHmac("sha256", key).update(auth).digest();
+  return new TextEncoder().encode(`v=${Buffer.from(signature).toString("base64")}`);
+}
+
+/** Returns the body of an End of `rows` rows, one attempt and the commit position 7/9. */
+export function end(rows: number): Uint8Array {
+  return written((w) => {
+    w.u64(BigInt(rows));
+    w.fixed(hex("01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 00"));
+  });
+}
+
+export const END = end(0);
 export const TXN = hex("2a 00 00 00 00 00 00 00");
 
 /**

@@ -40,8 +40,9 @@ import {
   type TextReply,
   answered,
   called,
-  ended,
+  committed,
   opened,
+  rolledBack,
 } from "./request.ts";
 import { Scram } from "./scram.ts";
 import type { Type } from "./types.ts";
@@ -184,7 +185,10 @@ export class Client {
     if (plus && "unix" in o.address) {
       throw new ConnectError("unbindable", "a Unix socket has no channel to bind");
     }
-    const connection = await Connection.open(o.address, timeoutMs, maxFrame);
+    const connection = await Connection.open(o.address, timeoutMs, {
+      accepted: maxFrame,
+      scram: password !== undefined,
+    });
     try {
       const channel = plus ? connection.endPoint() : undefined;
       if (plus && channel === undefined) {
@@ -234,12 +238,13 @@ export class Client {
     let stream = 0;
     const reply = new Promise<T>((resolve, reject) => {
       const handler = {
+        takes: (got: GotKind): boolean => got === Got.Error || collect.takes(got),
         message: (got: GotKind, bytes: Uint8Array): boolean => {
           if (got === Got.Error) {
             reject(this.edition.failure(bytes));
             return true;
           }
-          const whole = collect(got, bytes);
+          const whole = collect.take(got, bytes);
           if (whole === undefined) return false;
           resolve(whole.reply);
           return true;
@@ -300,11 +305,11 @@ export class Client {
   }
 
   async commit(txn: bigint, options: CommitOptions = {}): Promise<End> {
-    return this.#start(Sent.Commit, writeCommit(txn, options), ended).reply;
+    return this.#start(Sent.Commit, writeCommit(txn, options), committed).reply;
   }
 
   async rollback(txn: bigint): Promise<End> {
-    return this.#start(Sent.Rollback, written((w) => w.u64(txn)), ended).reply;
+    return this.#start(Sent.Rollback, written((w) => w.u64(txn)), rolledBack).reply;
   }
 
   /** Returns Call as `call` sends it, under the next of `numbers`. */
@@ -334,7 +339,7 @@ export class Client {
 
   /** Returns Commit of `txn` under the next of `numbers`. */
   commitRequest(numbers: Numbers, txn: bigint, options: CommitOptions = {}): Request<End> {
-    return this.#numbered(numbers, Sent.Commit, () => ended, (n) => writeCommit(txn, options, n));
+    return this.#numbered(numbers, Sent.Commit, () => committed, (n) => writeCommit(txn, options, n));
   }
 
   #numbered<T>(
@@ -428,16 +433,15 @@ async function shaken(connection: Connection, scram: Scram | undefined): Promise
   for (;;) {
     const { kind, body } = await connection.next();
     if (kind === Got.Error) throw readRefusal(body);
-    if (kind === Got.AuthChallenge && scram !== undefined) {
+    if (kind === Got.AuthChallenge) {
+      if (scram === undefined) throw new MalformedError("the server challenges what proves nothing");
       const challenge = readChallenge(body);
       connection.send(Sent.AuthResponse, writeResponse(await scram.last(challenge)));
-    } else if (kind === Got.Ready) {
+    } else {
       const { ready, final } = readReady(body);
       if (scram !== undefined) scram.verify(final);
       else if (final.length > 0) throw new MalformedError("Ready proves what nothing asked for");
       return ready;
-    } else {
-      throw new MalformedError(`the server sent the kind 0x${kind.toString(16)} before Ready`);
     }
   }
 }

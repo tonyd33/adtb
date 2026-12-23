@@ -1,13 +1,18 @@
 import { type Reader, whole, wide } from "./bytes.ts";
 import { EncodeError, MalformedError } from "./errors.ts";
 import { Got, type GotKind, type SentKind } from "./frames.ts";
-import { type End, readEnd } from "./end.ts";
+import { type End, endOf } from "./end.ts";
 import { readTxn } from "./messages.ts";
 import { type Type, readType } from "./types.ts";
 import type { Codec, Value } from "./value.ts";
 
-/** Takes the messages of a stream but Error in turn. Returns the reply once one completes it. */
-export type Collector<T> = (kind: GotKind, body: Uint8Array) => { readonly reply: T } | undefined;
+/** Takes the messages of a stream but Error in turn. */
+export interface Collector<T> {
+  /** Returns whether a message of `kind` may come next. */
+  takes(kind: GotKind): boolean;
+  /** Takes a message of a kind that may come. Returns the reply once one completes it. */
+  take(kind: GotKind, body: Uint8Array): { readonly reply: T } | undefined;
+}
 
 /** The reply to a Call: each element of its result, one for a result that is no set. */
 export interface CallReply {
@@ -29,10 +34,6 @@ export interface TextReply {
   readonly end: End;
 }
 
-function unexpected(kind: GotKind): MalformedError {
-  return new MalformedError(`the server answers the request with the kind 0x${kind.toString(16)}`);
-}
-
 function rowsOf(codec: Codec, type: Type, body: Uint8Array): Value[] {
   return whole(body, (r) => r.list(() => codec.decode(type, r)));
 }
@@ -41,11 +42,13 @@ function rowsOf(codec: Codec, type: Type, body: Uint8Array): Value[] {
 export function called(codec: Codec, result: Type): Collector<CallReply> {
   const type = result.kind === "set" ? result.element : result;
   const rows: Value[] = [];
-  return (kind, body) => {
-    if (kind === Got.End) return { reply: { rows, end: readEnd(body) } };
-    if (kind !== Got.Rows) throw unexpected(kind);
-    for (const row of rowsOf(codec, type, body)) rows.push(row);
-    return undefined;
+  return {
+    takes: (kind) => kind === Got.Rows || kind === Got.End,
+    take(kind, body) {
+      if (kind === Got.End) return { reply: { rows, end: endOf(body, rows.length) } };
+      for (const row of rowsOf(codec, type, body)) rows.push(row);
+      return undefined;
+    },
   };
 }
 
@@ -58,31 +61,48 @@ function flag(r: Reader): boolean {
 /** Returns a collector of a CallText's reply. */
 export function answered(codec: Codec): Collector<TextReply> {
   const results: { type: Type; ordered: boolean; rows: Value[] }[] = [];
-  return (kind, body) => {
-    if (kind === Got.End) return { reply: { results, end: readEnd(body) } };
-    const last = results.at(-1);
-    if (kind === Got.ResultType) {
-      const [type, ordered] = whole(body, (r) => [readType(r), flag(r)] as const);
-      results.push({ type, ordered, rows: [] });
-    } else if (kind === Got.Rows && last !== undefined) {
-      for (const row of rowsOf(codec, last.type, body)) last.rows.push(row);
-    } else {
-      throw unexpected(kind);
-    }
-    return undefined;
+  return {
+    takes: (kind) =>
+      kind === Got.ResultType || kind === Got.End || (kind === Got.Rows && results.length > 0),
+    take(kind, body) {
+      const last = results.at(-1);
+      if (kind === Got.End) {
+        const rows = results.reduce((n, r) => n + r.rows.length, 0);
+        return { reply: { results, end: endOf(body, rows) } };
+      }
+      if (kind === Got.Rows && last !== undefined) {
+        for (const row of rowsOf(codec, last.type, body)) last.rows.push(row);
+      } else {
+        const [type, ordered] = whole(body, (r) => [readType(r), flag(r)] as const);
+        results.push({ type, ordered, rows: [] });
+      }
+      return undefined;
+    },
   };
 }
 
 /** Collects the transaction id that answers a Begin. */
-export const opened: Collector<bigint> = (kind, body) => {
-  if (kind !== Got.TxnOpened) throw unexpected(kind);
-  return { reply: readTxn(body) };
+export const opened: Collector<bigint> = {
+  takes: (kind) => kind === Got.TxnOpened,
+  take: (_, body) => ({ reply: readTxn(body) }),
 };
 
-/** Collects the End that answers a Commit or Rollback. */
-export const ended: Collector<End> = (kind, body) => {
-  if (kind !== Got.End) throw unexpected(kind);
-  return { reply: readEnd(body) };
+/** Collects the End that answers a Rollback. */
+export const rolledBack: Collector<End> = {
+  takes: (kind) => kind === Got.End,
+  take: (_, body) => ({ reply: endOf(body, 0) }),
+};
+
+/** Collects the End that answers a Commit, which carries its position. */
+export const committed: Collector<End> = {
+  takes: rolledBack.takes,
+  take(_, body) {
+    const end = endOf(body, 0);
+    if (end.commit === undefined) {
+      throw new MalformedError("the End of a Commit carries no commit position");
+    }
+    return { reply: end };
+  },
 };
 
 /** The request numbers of one client id, each drawn once. */

@@ -4,11 +4,11 @@ import { test } from "node:test";
 
 import { concat } from "../../src/bytes.ts";
 import type { Client, ClientOptions } from "../../src/client.ts";
-import { AdtbError, MalformedError, UnwrittenError } from "../../src/errors.ts";
+import { AdtbError, ConnectError, MalformedError, UnwrittenError } from "../../src/errors.ts";
 import { Got, Sent } from "../../src/frames.ts";
 import { Numbers, type Request } from "../../src/request.ts";
 import type { Type } from "../../src/types.ts";
-import { type Asked, END, TXN, against, challenge, frame, ready } from "../fake.ts";
+import { type Asked, END, TXN, against, challenge, frame, proof, ready } from "../fake.ts";
 import { hex } from "../hex.ts";
 
 const TABLE = new URL("../../../malformed.json", import.meta.url);
@@ -67,9 +67,11 @@ type Phase = keyof typeof PHASES;
 
 const KEYS = ["what", "section", "phases", "send", "malformed", "closes", "settled"];
 
-function bytesOf(send: string): Uint8Array {
+/** Returns the frame `send` spells, `final` its server's proof of the password. */
+function bytesOf(send: string, final: Uint8Array): Uint8Array {
   return concat(
     send.split(" ").map((token) => {
+      if (token === "$final") return final;
       const [, pairs = "", times = "1"] = /^((?:[0-9a-f]{2})+)(?:\*([1-9][0-9]*))?$/.exec(token) ?? [];
       assert.ok(pairs !== "", `no bytes: ${token}`);
       return hex(pairs.repeat(Number(times)));
@@ -77,13 +79,13 @@ function bytesOf(send: string): Uint8Array {
   );
 }
 
+/** As many bytes as every server-final message has. */
+const UNPROVEN = new Uint8Array(46);
+
 /** Returns the rows of the table, failing on one this runner does not know how to send. */
-function rows(): { readonly rows: readonly Row[]; readonly undecided: readonly number[] } {
-  const table = JSON.parse(readFileSync(TABLE, "utf8")) as {
-    readonly rows: readonly Row[];
-    readonly undecided: readonly { readonly kind: string }[];
-  };
-  assert.deepEqual(Object.keys(table), ["undecided", "rows"]);
+function rows(): readonly Row[] {
+  const table = JSON.parse(readFileSync(TABLE, "utf8")) as { readonly rows: readonly Row[] };
+  assert.deepEqual(Object.keys(table), ["rows"]);
   for (const row of table.rows) {
     const known = "typed" in row ? [...KEYS, "typed"] : KEYS;
     assert.deepEqual(Object.keys(row), known, row.what);
@@ -93,12 +95,13 @@ function rows(): { readonly rows: readonly Row[]; readonly undecided: readonly n
     assert.ok([true, false, null].includes(row.settled), row.what);
     assert.ok(row.closes || !row.malformed, row.what);
     for (const send of row.send) {
-      const bytes = bytesOf(send);
+      assert.ok(!send.includes("$final") || row.phases.join() === "answered", row.what);
+      const bytes = bytesOf(send, UNPROVEN);
       const length = new DataView(bytes.buffer).getUint32(0, true);
       assert.equal(bytes.length, 12 + length, `${row.what}: a whole frame`);
     }
   }
-  return { rows: table.rows, undecided: table.undecided.map((u) => Number.parseInt(u.kind, 16)) };
+  return table.rows;
 }
 
 /** Assert that the connection of `c` has ended, for bytes that break the protocol or not. */
@@ -111,7 +114,8 @@ async function ended(c: Client, malformed: boolean, what: string): Promise<void>
 async function run(row: Row, phase: Phase): Promise<void> {
   const what = `${row.what}, ${phase}`;
   const way: Way = PHASES[phase];
-  const bytes = concat(row.send.map(bytesOf));
+  let final: Uint8Array = UNPROVEN;
+  const bytes = (): Uint8Array => concat(row.send.map((send) => bytesOf(send, final)));
   const options: Partial<ClientOptions> = {
     clientId: new Uint8Array(16).fill(7),
     maxFrame: 65536,
@@ -120,14 +124,17 @@ async function run(row: Row, phase: Phase): Promise<void> {
   };
   const greeting = frame(Got.Ready, 0, ready());
   const hello = (asked: Asked): Uint8Array => {
-    if (way.handshake === "Hello") return bytes;
-    if (way.handshake === "AuthResponse") return challenge(asked);
-    return way.asked === undefined ? concat([greeting, bytes]) : greeting;
+    if (way.handshake === "Hello") return bytes();
+    if (way.handshake === "AuthResponse") {
+      final = proof(SCRAM.password, asked);
+      return challenge(asked);
+    }
+    return way.asked === undefined ? concat([greeting, bytes()]) : greeting;
   };
-  let sent = way.handshake === "Hello" || way.asked === undefined;
+  let sent = way.handshake !== "AuthResponse" && way.asked === undefined;
   const answer = (a: Asked): Uint8Array => {
     const due = way.handshake === "AuthResponse" ? Sent.AuthResponse : way.asked;
-    if (a.kind !== due || (sent && due !== Sent.AuthResponse)) {
+    if (a.kind !== due || sent) {
       return a.kind === Sent.Ping ? frame(Got.Pong, 0, a.body) : NONE;
     }
     sent = true;
@@ -136,8 +143,10 @@ async function run(row: Row, phase: Phase): Promise<void> {
         ? frame(Got.Pong, 0, a.body)
         : a.kind === Sent.Begin
           ? frame(Got.TxnOpened, 1, TXN)
-          : frame(Got.End, 1, END);
-    return concat([way.before ?? NONE, bytes, row.settled === null ? last : NONE]);
+          : a.kind === Sent.AuthResponse
+            ? NONE
+            : frame(Got.End, 1, END);
+    return concat([way.before ?? NONE, bytes(), row.settled === null ? last : NONE]);
   };
   await against(
     answer,
@@ -146,6 +155,7 @@ async function run(row: Row, phase: Phase): Promise<void> {
         const e: unknown = await client().catch((e: unknown) => e);
         assert.ok(e instanceof AdtbError, `${what}: connects`);
         assert.equal(e instanceof MalformedError, row.malformed, `${what}: ${String(e)}`);
+        assert.ok(!(e instanceof ConnectError) || e.reason === "scram", `${what}: ${String(e)}`);
         await closed;
         return;
       }
@@ -168,25 +178,25 @@ async function run(row: Row, phase: Phase): Promise<void> {
     hello,
     options,
   );
-  assert.ok(sent || way.handshake === "AuthResponse", `${what}: the bytes went out`);
+  assert.ok(sent, `${what}: the bytes went out`);
 }
 
 test("every row of the table of malformed input closes the connection or does not, as it states", async () => {
   const table = rows();
   let ran = 0;
   const failed: string[] = [];
-  for (const row of table.rows) {
+  for (const row of table) {
     for (const phase of row.phases) {
       await run(row, phase).catch((e: unknown) => failed.push(String(e)));
       ran += 1;
     }
   }
   assert.deepEqual(failed, []);
-  assert.ok(ran >= 800, `${ran} runs`);
+  assert.ok(ran >= 1000, `${ran} runs`);
 });
 
 test("the table sends every kind of the specification in every phase and cites its sections", () => {
-  const { rows: table, undecided } = rows();
+  const table = rows();
   const text = readFileSync(SPECIFICATION, "utf8");
   const kinds = [...text.matchAll(/^\| 0x([0-9A-F]{2}) \| [A-Z][A-Za-z]+ \| (?:client|server|either) \|/gm)];
   assert.ok(kinds.length >= 30, `${kinds.length} kinds`);
@@ -196,12 +206,11 @@ test("the table sends every kind of the specification in every phase and cites i
     const cited = row.section === "primitives" ? "\nByte layouts below use these primitives" : `\n${heading}`;
     assert.ok(text.includes(cited), `${row.what}: ${row.section}`);
     for (const send of row.send) {
-      for (const phase of row.phases) reached.add(`${bytesOf(send)[8]} ${phase}`);
+      for (const phase of row.phases) reached.add(`${bytesOf(send, UNPROVEN)[8]} ${phase}`);
     }
   }
   const missing = kinds
     .map((k) => Number.parseInt(k[1] as string, 16))
-    .filter((k) => !undecided.includes(k))
     .flatMap((k) => Object.keys(PHASES).map((phase) => `${k} ${phase}`))
     .filter((pair) => !reached.has(pair));
   assert.deepEqual(missing, []);
