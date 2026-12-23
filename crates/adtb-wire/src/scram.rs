@@ -127,13 +127,24 @@ pub enum Failure {
     Iterations,
 }
 
-/// Returns the attribute `name` at the front of `text`, and the rest after its comma.
-fn attr(text: &str, name: char) -> Result<(&str, &str), Failure> {
+/// Returns the attribute `name` at the front of `text`, and what follows its comma, `None`
+/// without one.
+fn attr(text: &str, name: char) -> Result<(&str, Option<&str>), Failure> {
     let rest = text
         .strip_prefix(name)
         .and_then(|t| t.strip_prefix('='))
         .ok_or(Failure::Malformed)?;
-    Ok(rest.split_once(',').unwrap_or((rest, "")))
+    Ok(match rest.split_once(',') {
+        Some((value, rest)) => (value, Some(rest)),
+        None => (rest, None),
+    })
+}
+
+/// Returns the attribute `name` at the front of `text`, and what follows its comma, which another
+/// attribute must.
+fn attr_before(text: &str, name: char) -> Result<(&str, &str), Failure> {
+    let (value, rest) = attr(text, name)?;
+    Ok((value, rest.ok_or(Failure::Malformed)?))
 }
 
 fn printable_nonce(nonce: &str) -> bool {
@@ -208,10 +219,10 @@ impl Server {
     /// for none. Returns the server-final message.
     pub fn finish(&self, last: &[u8], channel: &[u8]) -> Result<Vec<u8>, Failure> {
         let last = std::str::from_utf8(last).map_err(|_| Failure::Malformed)?;
-        let (binding, rest) = attr(last, 'c')?;
-        let (nonce, rest) = attr(rest, 'r')?;
+        let (binding, rest) = attr_before(last, 'c')?;
+        let (nonce, rest) = attr_before(rest, 'r')?;
         let (proof, rest) = attr(rest, 'p')?;
-        if !rest.is_empty() {
+        if rest.is_some() {
             return Err(Failure::Malformed);
         }
         let proof = unbase64(proof).filter(|p| p.len() == 32);
@@ -283,8 +294,8 @@ impl Client {
         channel: &[u8],
     ) -> Result<Vec<u8>, Failure> {
         let text = std::str::from_utf8(challenge).map_err(|_| Failure::Malformed)?;
-        let (nonce, rest) = attr(text, 'r')?;
-        let (salt, rest) = attr(rest, 's')?;
+        let (nonce, rest) = attr_before(text, 'r')?;
+        let (salt, rest) = attr_before(rest, 's')?;
         let (iterations, _) = attr(rest, 'i')?;
         if !nonce.starts_with(&self.nonce) || !printable_nonce(nonce) {
             return Err(Failure::Nonce);
@@ -309,7 +320,7 @@ impl Client {
     pub fn verify(&self, last: &[u8]) -> Result<(), Failure> {
         let text = std::str::from_utf8(last).map_err(|_| Failure::Malformed)?;
         let (v, rest) = attr(text, 'v')?;
-        let got = unbase64(v).filter(|_| rest.is_empty());
+        let got = unbase64(v).filter(|_| rest.is_none());
         match (got, self.signature) {
             (Some(got), Some(want)) if same(&got, &want) => Ok(()),
             _ => Err(Failure::Signature),
