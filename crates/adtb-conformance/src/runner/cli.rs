@@ -49,7 +49,7 @@ struct Run {
         short,
         long,
         value_name = "N",
-        help = "run N cases at a time (default: the logical CPUs)"
+        help = "run N cases, or replay N traces, at a time (default: the logical CPUs)"
     )]
     jobs: Option<usize>,
     #[arg(
@@ -308,7 +308,9 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
                     .map(|p| p.with_file_name("adtb"))
                     .map_err(|e| format!("this program's path: {e}")),
             };
-            adtb.and_then(|a| crate::trace::replay::replay(dir, &a))
+            let jobs = (run.jobs)
+                .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
+            adtb.and_then(|a| crate::trace::replay::replay(dir, &a, jobs))
         }
         (None, Some(dir), Some(lang)) => crate::trace::compare::compare(dir, lang),
         _ => return None,

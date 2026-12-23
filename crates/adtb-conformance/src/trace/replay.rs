@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -24,6 +26,10 @@ use super::json::{self, unhex};
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 
+/// How long a client waits for the server's next bytes: a request runs slower beside the other
+/// replays and a check's other stages.
+const REPLY: Duration = Duration::from_secs(240);
+
 /// What a replay of every trace counted.
 #[derive(Debug, Default)]
 pub(crate) struct Replayed {
@@ -32,30 +38,78 @@ pub(crate) struct Replayed {
     pub(crate) started: usize,
     pub(crate) reaped: usize,
     pub(crate) sent: BTreeMap<Message, usize>,
+    /// The bytes of setup copies held at once, now and at most.
+    held: (u64, u64),
 }
 
-/// Replay each trace under `dir` against a server `adtb` starts, writing `observed-rust.json`
-/// beside it. Returns the counts it prints and each problem: a trace it could not replay, a
-/// server not reaped and, with every trace replayed, a message of the parity table never sent.
-pub(crate) fn replay(dir: &Path, adtb: &Path) -> Result<(String, Vec<String>), String> {
-    let mut counts = Replayed::default();
-    let mut problems = Vec::new();
-    for at in traces(dir)? {
-        counts.traces += 1;
-        if let Err(e) = replayed(&at, adtb, &mut counts) {
-            problems.push(format!("{}: {e}", at.display()));
-        }
+/// The open settings a run in process shows that `adtb serve --option` does not take: knobs of
+/// the run, no open setting.
+const NO_OPTION: [&str; 2] = ["fix_rounds", "host_fns"];
+
+/// Where one replay keeps its files: a directory for the copy of the setup and one for the
+/// socket, short enough for a socket's path.
+struct Slot {
+    dir: PathBuf,
+    sock: PathBuf,
+}
+
+/// Replay each trace under `dir`, `jobs` at once, against a server `adtb` starts over a copy of
+/// its setup, writing `observed-rust.json` beside it. Each copy and socket lies in a directory
+/// this replay makes and removes. Returns the counts it prints and each problem: a trace it could
+/// not replay, a server not reaped and a message of the parity table never sent.
+pub(crate) fn replay(
+    dir: &Path,
+    adtb: &Path,
+    jobs: usize,
+) -> Result<(String, Vec<String>), String> {
+    let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let all = traces(dir)?;
+    let pid = std::process::id();
+    let work = dir.join(format!(".replay-{pid}"));
+    let socks = std::env::temp_dir().join(format!("adtb-replay-{pid}"));
+    for d in [&work, &socks] {
+        fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
+    let counts = Mutex::new(Replayed::default());
+    let problems = Mutex::new(Vec::new());
+    let next = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for n in 0..jobs.max(1) {
+            let slot = Slot {
+                dir: work.join(n.to_string()),
+                sock: socks.join(n.to_string()),
+            };
+            let (all, counts, problems, next) = (&all, &counts, &problems, &next);
+            s.spawn(move || {
+                while let Some(at) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(e) = replayed(at, adtb, &slot, counts) {
+                        lock(problems).push(format!("{}: {e}", at.display()));
+                    }
+                }
+            });
+        }
+    });
+    for d in [&work, &socks] {
+        fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let mut counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
+    counts.traces = all.len();
+    let mut problems = problems
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    problems.sort();
     let sent: Vec<String> = (Message::ALL.iter())
         .map(|m| format!("{} {}", m.name(), counts.sent.get(m).copied().unwrap_or(0)))
         .collect();
     let out = format!(
-        "replay rust: {} traces, {} operations, {} servers started, {} reaped\n\
+        "replay rust: {} traces, {} operations, {} servers started, {} reaped, {jobs} at once, \
+         at most {} bytes of setup copies held\n\
          replay rust: messages sent: {}\n",
         counts.traces,
         counts.ops,
         counts.started,
         counts.reaped,
+        counts.held.1,
         sent.join(", ")
     );
     if counts.started != counts.reaped {
@@ -70,65 +124,81 @@ pub(crate) fn replay(dir: &Path, adtb: &Path) -> Result<(String, Vec<String>), S
     Ok((out, problems))
 }
 
-/// A server this replayer started, stopped and reaped, and its directories removed, when
-/// dropped.
-struct Served {
-    child: Option<Child>,
-    /// The directory of the database file the server serves.
-    dir: PathBuf,
-    /// The directory of its socket, short enough for a socket's path.
-    sock: PathBuf,
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Served {
-    /// Start `adtb serve` over a copy of the setup of the trace at `at` in a fresh directory.
+/// A server this replayer started, stopped and reaped, and its slot's directories removed, when
+/// dropped.
+struct Served<'c> {
+    child: Option<Child>,
+    /// The directory of the copy of the setup the server serves.
+    dir: PathBuf,
+    sock: PathBuf,
+    /// The bytes of the copy.
+    bytes: u64,
+    counts: &'c Mutex<Replayed>,
+}
+
+impl<'c> Served<'c> {
+    /// Start `adtb serve` over a copy of the setup of the trace `trace` at `at` in `slot`, with
+    /// the trace's bundles and open settings.
     fn start(
-        at: &Path,
-        trace: &Json,
+        (at, trace): (&Path, &Json),
         adtb: &Path,
-        counts: &mut Replayed,
-    ) -> Result<(Served, Addr), String> {
-        let dir = at.join("replay-rust");
-        if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        slot: &Slot,
+        counts: &'c Mutex<Replayed>,
+    ) -> Result<(Served<'c>, Addr), String> {
+        for d in [&slot.dir, &slot.sock] {
+            if d.exists() {
+                fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            }
         }
-        copied(&at.join("setup"), &dir)?;
+        fs::create_dir_all(&slot.sock).map_err(|e| format!("{}: {e}", slot.sock.display()))?;
+        let mut served = Served {
+            child: None,
+            dir: slot.dir.clone(),
+            sock: slot.sock.clone(),
+            bytes: 0,
+            counts,
+        };
+        served.bytes = copied(&at.join("setup"), &slot.dir)?;
+        {
+            let mut c = lock(counts);
+            c.held.0 += served.bytes;
+            c.held.1 = c.held.1.max(c.held.0);
+        }
         let file = (trace["database"].as_str())
-            .map(|f| dir.join(f))
+            .map(|f| slot.dir.join(f))
             .ok_or("the trace names no database file")?;
-        let sock = std::env::temp_dir().join(format!("adtb-replay-{}", std::process::id()));
-        if sock.exists() {
-            fs::remove_dir_all(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-        }
-        fs::create_dir(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-        let out = dir.join("serve.out");
+        let out = slot.dir.join("serve.out");
         let printed = fs::File::create(&out).map_err(|e| e.to_string())?;
-        let err = fs::File::create(dir.join("serve.err")).map_err(|e| e.to_string())?;
-        let deploy = (trace["deploy"].as_array().into_iter().flatten())
-            .filter_map(Json::as_str)
-            .flat_map(|d| {
-                [
-                    std::ffi::OsString::from("--bundle"),
-                    at.join(d).into_os_string(),
-                ]
-            });
+        let err = fs::File::create(slot.dir.join("serve.err")).map_err(|e| e.to_string())?;
+        let mut args: Vec<std::ffi::OsString> = Vec::new();
+        for d in (trace["deploy"].as_array().into_iter().flatten()).filter_map(Json::as_str) {
+            args.extend(["--bundle".into(), at.join(d).into_os_string()]);
+        }
+        for setting in (trace["settings"].as_array().into_iter().flatten()).filter_map(Json::as_str)
+        {
+            let name = setting.split_once('=').map_or(setting, |(n, _)| n);
+            if !NO_OPTION.contains(&name) {
+                args.extend(["--option".into(), setting.into()]);
+            }
+        }
         let child = Command::new(adtb)
             .arg("serve")
             .arg(&file)
-            .args(deploy)
+            .args(args)
             .arg("--unix")
-            .arg(sock.join("s.sock"))
+            .arg(slot.sock.join("s.sock"))
+            .current_dir(&slot.dir)
             .stdin(Stdio::null())
             .stdout(printed)
             .stderr(err)
             .spawn()
             .map_err(|e| format!("{} does not start: {e}", adtb.display()))?;
-        counts.started += 1;
-        let mut served = Served {
-            child: Some(child),
-            dir,
-            sock,
-        };
+        served.child = Some(child);
+        lock(counts).started += 1;
         for _ in 0..WAIT.as_millis() / POLL.as_millis() {
             let text = fs::read_to_string(&out).unwrap_or_default();
             if let Some(line) = text
@@ -150,51 +220,65 @@ impl Served {
         Err(format!("adtb serve does not listen within {WAIT:?}"))
     }
 
-    /// Stop the server: SIGTERM, a bounded wait, then SIGKILL and a wait. Returns whether it was
-    /// reaped.
-    fn stop(&mut self) -> bool {
+    /// Stop the server: SIGTERM, a bounded wait, then SIGKILL and a wait. Count it reaped when it
+    /// is.
+    fn stop(&mut self) {
         let Some(mut child) = self.child.take() else {
-            return false;
+            return;
         };
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            lock(self.counts).reaped += 1;
+            return;
+        }
         let term = Command::new("kill")
             .arg("-TERM")
             .arg(child.id().to_string())
             .status();
+        let mut reaped = false;
         for _ in (0..WAIT.as_millis() / POLL.as_millis()).take_while(|_| term.is_ok()) {
             if matches!(child.try_wait(), Ok(Some(_))) {
-                return true;
+                reaped = true;
+                break;
             }
             thread::sleep(POLL);
         }
-        child.kill().is_ok() && child.wait().is_ok()
+        if !reaped {
+            reaped = child.kill().is_ok() && child.wait().is_ok();
+        }
+        if reaped {
+            lock(self.counts).reaped += 1;
+        }
     }
 }
 
-impl Drop for Served {
+impl Drop for Served<'_> {
     fn drop(&mut self) {
         self.stop();
         for dir in [&self.dir, &self.sock] {
             if fs::remove_dir_all(dir).is_err() {
-                // The directory is removed again before the next replay that makes it.
+                // The replay removes the slot's directories with the rest at its end.
             }
         }
+        lock(self.counts).held.0 -= self.bytes;
     }
 }
 
-/// Copy the files under `from` to `to`, keeping the tree.
-fn copied(from: &Path, to: &Path) -> Result<(), String> {
+/// Copy the files under `from` to `to`, keeping the tree. Returns the bytes of the files.
+fn copied(from: &Path, to: &Path) -> Result<u64, String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut bytes = 0;
     for e in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
         let p = e.map_err(|e| e.to_string())?.path();
         let name = p.file_name().ok_or("a file with no name")?;
         if p.is_dir() {
-            copied(&p, &to.join(name))?;
+            bytes += copied(&p, &to.join(name))?;
         } else {
-            let bytes = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            super::sparse(&to.join(name), &bytes)?;
+            let read = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            bytes += read.len() as u64;
+            super::sparse(&to.join(name), &read)?;
         }
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// The connections of one replay by role and bundle, the outcome of each connect that failed,
@@ -213,12 +297,12 @@ struct Conns<'t> {
     error: Type,
 }
 
-/// Replay the trace at `at`, writing its observed file.
-fn replayed(at: &Path, adtb: &Path, counts: &mut Replayed) -> Result<(), String> {
+/// Replay the trace at `at` in `slot`, writing its observed file.
+fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Result<(), String> {
     let t = trace(at)?;
     let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
     let error = json::descriptor(&edition)?.error;
-    let (mut served, addr) = Served::start(at, &t, adtb, counts)?;
+    let (mut served, addr) = Served::start((at, &t), adtb, slot, counts)?;
     let mut conns = Conns {
         rt: OsRuntime::new(&served.dir, Backend::Pool { threads: 2 }),
         addr,
@@ -234,7 +318,7 @@ fn replayed(at: &Path, adtb: &Path, counts: &mut Replayed) -> Result<(), String>
     };
     let mut observed = Vec::new();
     for op in t["ops"].as_array().ok_or("the trace holds no ops")? {
-        counts.ops += 1;
+        lock(counts).ops += 1;
         let out = conns.made(at, op);
         if op.get("expected").is_some() {
             let mut o = json!({"line": op["line"], "op": op["op"], "outcome": out});
@@ -251,12 +335,10 @@ fn replayed(at: &Path, adtb: &Path, counts: &mut Replayed) -> Result<(), String>
     }
     let messages: Vec<&str> = conns.sent.iter().map(|m| m.name()).collect();
     for m in &conns.sent {
-        *counts.sent.entry(*m).or_default() += 1;
+        *lock(counts).sent.entry(*m).or_default() += 1;
     }
     drop(conns);
-    if served.stop() {
-        counts.reaped += 1;
-    }
+    served.stop();
     let file = json!({
         "format": "adtb-observed",
         "version": super::VERSION,
@@ -350,6 +432,7 @@ impl Conns<'_> {
             mechanism: "SCRAM-SHA-256".to_owned(),
             password: Some(Password(password.to_owned())),
             client_id: <[u8; 16]>::try_from(id.as_slice()).unwrap_or([0; 16]),
+            wait: REPLY,
             ..Options::peer(role, binding)
         }
     }
