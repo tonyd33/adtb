@@ -54,7 +54,9 @@ pub(crate) use unnoted::{at, noted_begin, noted_end, noted_in, noted_text};
 #[cfg(feature = "scripts")]
 pub(crate) const CLIENT: [u8; 16] = *b"adtb-script-run\x01";
 #[cfg(feature = "scripts")]
-pub(crate) use wire::{Conn, WireLeg, call_item, client, drained, failed, laid, replied, unbound};
+pub(crate) use wire::{
+    Conn, Sent, WireLeg, call_item, client, drained, failed, laid, replied, type_hex, unbound,
+};
 
 /// The notes of an engine built without the `scripts` feature, which makes no parity run.
 #[cfg(not(feature = "scripts"))]
@@ -192,6 +194,48 @@ pub(crate) struct Run {
     pub(crate) messages: BTreeSet<Message>,
     /// Why the run stopped short, when it did.
     pub(crate) stopped: Option<String>,
+    /// Each operation the client made, as a trace states it.
+    pub(crate) sent: Vec<serde_json::Value>,
+    /// Each bundle file registered, with the log it is checked over.
+    pub(crate) bundles: Vec<(Vec<String>, String)>,
+    /// The files a setup run left.
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The roles a setup run set a password for.
+    pub(crate) roles: Vec<String>,
+}
+
+#[cfg(feature = "scripts")]
+/// Returns the password a trace's client proves role `role` with.
+pub(crate) fn password(role: &str) -> String {
+    format!("trace-{role}")
+}
+
+#[cfg(feature = "scripts")]
+/// Set each role of `db` its [`password`]. Returns the roles, or why one is not set.
+pub(crate) fn passwords_set<R: adtb::runtime::Runtime>(
+    db: &adtb::Database<R>,
+) -> Result<Vec<String>, String> {
+    let roles = "from r in catalog::roles select r.name";
+    let named = db
+        .query_text(roles, &[], &adtb::CallOptions::default())
+        .map_err(|e| format!("the roles do not read: {}", crate::refusal_text(&e)))?;
+    let mut out = Vec::new();
+    for row in named.items.into_iter().flatten() {
+        let Ok(adtb::Value::Text(role)) = row else {
+            return Err(format!("a role's name reads as {row:?}"));
+        };
+        let role = role.to_string();
+        db.role_authority()
+            .set_password(&role, &password(&role))
+            .map_err(|e| {
+                format!(
+                    "the password of `{role}` is not set: {}",
+                    crate::refusal_text(&e)
+                )
+            })?;
+        out.push(role);
+    }
+    Ok(out)
 }
 
 #[cfg(feature = "scripts")]
@@ -222,6 +266,22 @@ pub struct Tally {
     /// The line the comparison stopped at, as no run past it is comparable, and the kind of
     /// operation there.
     pub cut: Option<(usize, String)>,
+    /// What an export of the case's trace wrote, for an export.
+    pub export: Option<Export>,
+    /// For an export, the calls of the run over the wire whose result type the server gave
+    /// equals the one their bundle's descriptor gives.
+    pub typed: usize,
+}
+
+/// What the export of one case's trace wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Export {
+    /// The trace, of this many operations, ended at a step of this kind when cut.
+    Traced { ops: usize, cut: Option<String> },
+    /// No trace, for a setup step of this kind or this reason.
+    Unexported(String),
+    /// The export failed, for this reason.
+    Failed(String),
 }
 
 impl Tally {
@@ -229,6 +289,7 @@ impl Tally {
     pub fn add(&mut self, other: &Tally) {
         self.both |= other.both;
         self.compared += other.compared;
+        self.typed += other.typed;
         for (k, n) in &other.skipped {
             *self.skipped.entry(k.clone()).or_default() += n;
         }

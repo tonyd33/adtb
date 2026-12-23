@@ -8,12 +8,16 @@ use std::sync::LazyLock;
 use serde_json::{Value as Json, json};
 
 use crate::Found;
-use crate::parity::{Message, Tally};
+use crate::parity::{Export, Message, Tally};
 
 use super::{Case, shown};
 
 /// Each difference of a case's runs, by section: a defect, or a difference a ruling makes.
 const DIFFERS: &str = include_str!("../../parity-differs.txt");
+
+/// Each difference of a case's replay against `adtb serve` from its run over the simulated
+/// network, by section: a defect, or a difference a ruling makes.
+const SERVE_DIFFERS: &str = include_str!("../../serve-differs.txt");
 
 /// Each case whose parity does not compare every operation of both runs, with how far it does.
 const REACH: &str = include_str!("../../parity-reach.txt");
@@ -33,6 +37,13 @@ pub(super) fn encode(t: &Tally) -> Json {
         "differences": t.differences,
         "alone": t.alone,
         "cut": t.cut,
+        "typed": t.typed,
+        "export": match &t.export {
+            None => Json::Null,
+            Some(Export::Traced { ops, cut }) => json!({"traced": [ops, cut]}),
+            Some(Export::Unexported(why)) => json!({"unexported": why}),
+            Some(Export::Failed(why)) => json!({"failed": why}),
+        },
     })
 }
 
@@ -63,7 +74,20 @@ pub(super) fn decode(all: &Json) -> Option<Tally> {
         Json::Null => None,
         c => Some(lined(c)?),
     };
+    let e = &all["export"];
+    let export = match (e, e.get("traced"), e.get("unexported"), e.get("failed")) {
+        (Json::Null, ..) => None,
+        (_, Some(t), None, None) => Some(Export::Traced {
+            ops: usize::try_from(t.get(0)?.as_u64()?).ok()?,
+            cut: t.get(1)?.as_str().map(str::to_owned),
+        }),
+        (_, None, Some(Json::String(w)), None) => Some(Export::Unexported(w.clone())),
+        (_, None, None, Some(Json::String(w))) => Some(Export::Failed(w.clone())),
+        _ => return None,
+    };
     Some(Tally {
+        export,
+        typed: usize::try_from(all["typed"].as_u64()?).ok()?,
         both: all["both"].as_bool()?,
         compared: usize::try_from(all["compared"].as_u64()?).ok()?,
         skipped,
@@ -87,13 +111,15 @@ pub(super) struct Listed {
 /// What the two lists hold.
 struct Lists {
     differs: Vec<Listed>,
+    serve: Vec<Listed>,
     /// How far the parity of each case it names compares.
     reach: BTreeMap<&'static str, &'static str>,
 }
 
 fn read_lists() -> Result<Lists, String> {
     Ok(Lists {
-        differs: read_differs()?,
+        differs: read_differs("parity-differs.txt", DIFFERS)?,
+        serve: read_differs("serve-differs.txt", SERVE_DIFFERS)?,
         reach: read_reach()?,
     })
 }
@@ -113,10 +139,10 @@ fn entries(
 ///
 /// A line is blank, a comment starting `#`, a section head `[defects]` or `[ruling: REASON]`, or
 /// `CASE: differs at line N: MESSAGE` in a section.
-fn read_differs() -> Result<Vec<Listed>, String> {
+fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, String> {
     let mut section: Option<Option<&'static str>> = None;
     let mut out: Vec<Listed> = Vec::new();
-    for (line, unread) in entries("parity-differs.txt", DIFFERS) {
+    for (line, unread) in entries(name, text) {
         if line == "[defects]" {
             section = Some(None);
             continue;
@@ -177,11 +203,26 @@ fn lists() -> Result<&'static Lists, &'static str> {
     LISTS.as_ref().map_err(String::as_str)
 }
 
+/// Returns each difference `parity-differs.txt` and `serve-differs.txt` list for case `case`
+/// before line `before`, every line when `None`, as `(LINE, MESSAGE)`, or the first line they
+/// cannot read.
+#[cfg(feature = "scripts")]
+pub(crate) fn listed_before(
+    case: &str,
+    before: Option<usize>,
+) -> Result<Vec<(usize, String)>, &'static str> {
+    let l = lists()?;
+    Ok((l.differs.iter().chain(&l.serve))
+        .filter(|d| d.case == case && before.is_none_or(|b| d.line < b))
+        .map(|d| (d.line, d.message.to_owned()))
+        .collect())
+}
+
 /// Returns the name of each case `parity-differs.txt` or `parity-reach.txt` lists, as the runner
 /// names a case, or the first line they cannot read.
 pub fn listed_cases() -> Result<BTreeSet<&'static str>, &'static str> {
     let l = lists()?;
-    let differ = l.differs.iter().map(|d| d.case);
+    let differ = l.differs.iter().chain(&l.serve).map(|d| d.case);
     Ok(differ.chain(l.reach.keys().copied()).collect())
 }
 
@@ -262,6 +303,13 @@ pub struct Counts {
     pub defects: usize,
     /// The cases that differ as listed with a difference listed by a ruling, by its reason.
     pub ruled: BTreeMap<&'static str, usize>,
+    /// For an export: the cases exported, the operations they hold, the cases cut short by the
+    /// kind of step that cut them, the cases not exported by why, and each export that failed.
+    pub exported: usize,
+    pub exported_ops: usize,
+    pub export_cut: BTreeMap<String, usize>,
+    pub unexported: BTreeMap<String, usize>,
+    pub export_failed: Vec<String>,
 }
 
 impl Counts {
@@ -275,6 +323,18 @@ impl Counts {
         }
         if let Some((_, kind)) = &t.cut {
             *self.cut.entry(kind.clone()).or_default() += 1;
+        }
+        match &t.export {
+            Some(Export::Traced { ops, cut }) => {
+                self.exported += 1;
+                self.exported_ops += ops;
+                if let Some(k) = cut {
+                    *self.export_cut.entry(k.clone()).or_default() += 1;
+                }
+            }
+            Some(Export::Unexported(why)) => *self.unexported.entry(why.clone()).or_default() += 1,
+            Some(Export::Failed(why)) => self.export_failed.push(why.clone()),
+            None => {}
         }
         let sections: BTreeSet<Option<&'static str>> = listed.iter().map(|l| l.ruling).collect();
         for s in sections {
@@ -336,7 +396,38 @@ pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
         &format!("cases differing as listed: {} defects", c.defects),
         ruled,
     );
+    if c.exported + c.unexported.len() + c.export_failed.len() > 0 {
+        writeln!(
+            out,
+            "export: {} cases exported, {} operations",
+            c.exported, c.exported_ops
+        )
+        .expect("a string takes text");
+        line(
+            &mut out,
+            "export: cases cut short, by kind",
+            counted(&c.export_cut),
+        );
+        line(
+            &mut out,
+            "export: cases not exported, by why",
+            counted(&c.unexported),
+        );
+        writeln!(
+            out,
+            "export: {} calls of a bundle whose result type the server gives is the descriptor's",
+            c.all.typed
+        )
+        .expect("a string takes text");
+    }
     let mut problems = Vec::new();
+    problems.extend(c.export_failed.iter().map(|f| format!("export: {f}")));
+    if c.exported + c.unexported.len() > 0
+        && c.all.messages.contains(&Message::Call)
+        && c.all.typed == 0
+    {
+        problems.push("export: calls were sent and no call's result type was checked".into());
+    }
     if let Err(e) = lists() {
         problems.push(format!("parity: {e}"));
     }

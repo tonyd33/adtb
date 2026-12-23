@@ -7,7 +7,9 @@ use adtb::{Database, TxnOptions};
 use adtb_sim::SimRuntime;
 use adtb_wire::wire::{self, Bind, Commit, Durability};
 
-use super::wire::{client, ended, replied};
+use serde_json::json;
+
+use super::wire::{Sent, client, ended, replied};
 use super::{Conn, Message, Outcome, Run, WireLeg};
 
 /// The schema owner's role, which a step with no role acts as.
@@ -39,7 +41,8 @@ impl Ops<'_> {
             None => {
                 self.run.messages.insert(Message::CallText);
                 let conn = Conn::ad_hoc(OWNER);
-                match client(&mut w.leg, self.rt, &conn, None, false) {
+                let op = text_op(body, None, None, false);
+                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => replied(
                         c.call_text(body, Vec::new(), wire::CallOptions::default()),
@@ -49,7 +52,9 @@ impl Ops<'_> {
             }
             Some(name) => {
                 self.run.messages.insert(Message::CallTextInTxn);
+                let op = text_op(body, Some(name), None, cancelled);
                 let Some((id, conn)) = w.txns.get(name).cloned() else {
+                    w.leg.record(&Conn::ad_hoc(OWNER), op, true);
                     return self.observed(
                         "CallText",
                         Outcome::Unrun(format!("no transaction `{name}` is open")),
@@ -58,7 +63,7 @@ impl Ops<'_> {
                 if cancelled {
                     self.run.messages.insert(Message::Cancel);
                 }
-                match client(&mut w.leg, self.rt, &conn, None, false) {
+                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => {
                         let opts = wire::CallOptions {
@@ -107,7 +112,13 @@ impl Ops<'_> {
             deferrable: opts.deferrable,
             ..wire::Begin::default()
         };
-        let (out, id) = match client(&mut w.leg, self.rt, &conn, bind, false) {
+        let op = json!({
+            "op": "begin",
+            "txn": name,
+            "read_only": begin.read_only,
+            "deferrable": begin.deferrable,
+        });
+        let (out, id) = match client(&mut w.leg, self.rt, &conn, (bind, false), Sent::Op(op)) {
             Err(o) => (o, None),
             Ok(c) => match c.begin(&begin) {
                 Ok(id) => {
@@ -124,22 +135,28 @@ impl Ops<'_> {
     pub(crate) fn commit(&mut self, name: &str) -> (Outcome, Option<(u64, u64)>) {
         self.run.messages.insert(Message::Commit);
         let w = &mut *self.wire;
+        let op = json!({"op": "commit", "txn": name, "request": null, "durability": null});
         let out = match w.txns.remove(name) {
-            None => Outcome::Unrun(format!("no transaction `{name}` is open")),
-            Some((txn, conn)) => match client(&mut w.leg, self.rt, &conn, None, false) {
-                Err(o) => o,
-                Ok(c) => {
-                    let commit = Commit {
-                        txn,
-                        request: None,
-                        durability: None::<Durability>,
-                    };
-                    match c.commit(&commit) {
-                        Ok(end) => ended(Vec::new(), &end),
-                        Err(e) => replied(Err(e), None),
+            None => {
+                w.leg.record(&Conn::ad_hoc(OWNER), op, true);
+                Outcome::Unrun(format!("no transaction `{name}` is open"))
+            }
+            Some((txn, conn)) => {
+                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                    Err(o) => o,
+                    Ok(c) => {
+                        let commit = Commit {
+                            txn,
+                            request: None,
+                            durability: None::<Durability>,
+                        };
+                        match c.commit(&commit) {
+                            Ok(end) => ended(Vec::new(), &end),
+                            Err(e) => replied(Err(e), None),
+                        }
                     }
                 }
-            },
+            }
         };
         let at = match &out {
             Outcome::Done {
@@ -155,15 +172,21 @@ impl Ops<'_> {
     pub(crate) fn rollback(&mut self, name: &str) -> Outcome {
         self.run.messages.insert(Message::Rollback);
         let w = &mut *self.wire;
+        let op = json!({"op": "rollback", "txn": name});
         let out = match w.txns.remove(name) {
-            None => Outcome::Unrun(format!("no transaction `{name}` is open")),
-            Some((txn, conn)) => match client(&mut w.leg, self.rt, &conn, None, false) {
-                Err(o) => o,
-                Ok(c) => match c.rollback(txn) {
-                    Ok(end) => ended(Vec::new(), &end),
-                    Err(e) => replied(Err(e), None),
-                },
-            },
+            None => {
+                w.leg.record(&Conn::ad_hoc(OWNER), op, true);
+                Outcome::Unrun(format!("no transaction `{name}` is open"))
+            }
+            Some((txn, conn)) => {
+                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                    Err(o) => o,
+                    Ok(c) => match c.rollback(txn) {
+                        Ok(end) => ended(Vec::new(), &end),
+                        Err(e) => replied(Err(e), None),
+                    },
+                }
+            }
         };
         self.observed("Rollback", out)
     }
@@ -173,4 +196,23 @@ impl Ops<'_> {
         self.run.observe(self.line, op, out.clone());
         out
     }
+}
+
+/// Returns the trace operation of ad hoc text `body` with no parameters, as a call of
+/// transaction `txn` when one, carrying request number `request` when one, cancelled when
+/// `cancel`.
+pub(crate) fn text_op(
+    body: &str,
+    txn: Option<&str>,
+    request: Option<u64>,
+    cancel: bool,
+) -> serde_json::Value {
+    json!({
+        "op": "text",
+        "text": body,
+        "params": [],
+        "txn": txn,
+        "request": request.map(|r| r.to_string()),
+        "cancel": cancel,
+    })
 }

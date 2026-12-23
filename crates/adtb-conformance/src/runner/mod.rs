@@ -29,6 +29,8 @@ use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 pub use adtb_script::shown;
 
 pub use child::{decode, encode};
+#[cfg(feature = "scripts")]
+pub(crate) use parity::listed_before;
 pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
 
 /// The directory of conformance files, relative to the workspace root.
@@ -113,6 +115,8 @@ pub struct Options {
     /// Run each case on the engine and through the client, and compare; and with `floor`, fail
     /// when a message of the parity table no case sent.
     parity: Option<Floor>,
+    /// Write each case's trace under this directory, for a parity run.
+    export: Option<PathBuf>,
 }
 
 /// Whether a parity run fails when a message of the parity table no case sent: asserted for a
@@ -136,6 +140,7 @@ impl Options {
             color: false,
             isolate: None,
             parity: None,
+            export: None,
         }
     }
 
@@ -487,8 +492,8 @@ fn writes(found: &[(Found, bool)], update: Update) -> Option<Vec<Edit>> {
 fn differences(case: &Case, options: &Options) -> (Vec<(Found, bool)>, Option<Tally>) {
     let parity = options.parity.is_some();
     let engine = || match &options.isolate {
-        Some(program) => child::on_engine(program, case, parity),
-        None => checked(case, parity),
+        Some(program) => child::on_engine(program, case, parity, options.export.as_deref()),
+        None => checked(case, parity, options.export.as_deref()),
     };
     match case.format {
         Format::Scripts => {
@@ -517,18 +522,27 @@ pub fn on_reference(case: &Case) -> Vec<Found> {
 
 /// Returns each difference of `case` on the engine over the simulator, in this process.
 pub fn on_engine(case: &Case) -> Vec<Found> {
-    checked(case, false).0
+    checked(case, false, None).0
 }
 
 /// Returns each difference of `case` on the engine over the simulator, in this process, and
-/// when `parity`, what comparing that run with a run through the client finds.
-pub fn checked(case: &Case, parity: bool) -> (Vec<Found>, Option<Tally>) {
+/// when `parity`, what comparing that run with a run through the client finds, writing its trace
+/// under `export` when one.
+#[cfg_attr(
+    not(feature = "scripts"),
+    expect(
+        unused_variables,
+        reason = "remove when a runner without the `scripts` feature exports a trace"
+    )
+)]
+pub fn checked(case: &Case, parity: bool, export: Option<&Path>) -> (Vec<Found>, Option<Tally>) {
     match case.format {
         #[cfg(feature = "scripts")]
         Format::Conformance if parity => {
             let mut tally = None;
             let found = conformance(case, "engine", |script, dir| {
-                let (found, t) = crate::parity::checked(script, dir);
+                let at = shown(&case.root, &case.path);
+                let (found, t) = crate::parity::checked(script, dir, export.map(|e| (e, &*at)));
                 tally = Some(t);
                 found
             });
@@ -538,7 +552,7 @@ pub fn checked(case: &Case, parity: bool) -> (Vec<Found>, Option<Tally>) {
         Format::Conformance if parity => unbuilt(case),
         Format::Conformance => (conformance(case, "engine", crate::on_engine), None),
         #[cfg(feature = "scripts")]
-        Format::Scripts => crate::scripted::checked_file(&case.root, &case.path, parity),
+        Format::Scripts => crate::scripted::checked_file(&case.root, &case.path, parity, export),
         #[cfg(not(feature = "scripts"))]
         Format::Scripts => unbuilt(case),
     }

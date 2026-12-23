@@ -88,6 +88,32 @@ struct Run {
                 selected fail when a message of the parity table no case sends"
     )]
     parity: bool,
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "parity",
+        help = "write each case's trace under DIR: the operations of its run through the client, \
+                the outcome each had in process, the database file they start from and the \
+                descriptor of each bundle they bind"
+    )]
+    export: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires_all = ["parity", "observed"],
+        conflicts_with = "export",
+        help = "compare `observed-LANG.json` of each trace under DIR with the trace, failing on a \
+                difference not listed, a trace with no observed file and a message of the parity \
+                table no observed file sent"
+    )]
+    compare: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "LANG",
+        requires = "compare",
+        help = "the observed files' language"
+    )]
+    observed: Option<String>,
     #[arg(long, help = "print no colour")]
     no_color: bool,
 }
@@ -119,6 +145,8 @@ enum Command {
         script: bool,
         #[arg(long)]
         parity: bool,
+        #[arg(long)]
+        export: Option<PathBuf>,
         root: PathBuf,
         file: PathBuf,
     },
@@ -149,6 +177,7 @@ pub fn main() -> ExitCode {
         Some(Command::EngineCase {
             script,
             parity,
+            export,
             root,
             file,
         }) => {
@@ -161,7 +190,7 @@ pub fn main() -> ExitCode {
             let selection = runner::select(&corpus, &file);
             match (selection.cases.as_slice(), selection.problems.as_slice()) {
                 ([case], []) => {
-                    let (found, tally) = runner::checked(case, parity);
+                    let (found, tally) = runner::checked(case, parity, export.as_deref());
                     println!("{}", runner::encode(&found, tally.as_ref()));
                     ExitCode::SUCCESS
                 }
@@ -252,7 +281,39 @@ fn selections(run: &Run, sides: Sides) -> Result<Vec<Selection>, String> {
     Ok(out)
 }
 
+/// Compare the traces `run` names. Returns `None` when it names none.
+#[cfg(feature = "scripts")]
+fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
+    let ran = match (&run.compare, &run.observed) {
+        (Some(dir), Some(lang)) => crate::trace::compare::compare(dir, lang),
+        _ => return None,
+    };
+    Some(ran.and_then(|(shown, problems)| {
+        let mut out = io::stdout();
+        let mut text = shown;
+        text.extend(problems.iter().map(|p| format!("{p}\n")));
+        out.write_all(text.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|e| format!("stdout: {e}"))?;
+        Ok(if problems.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        })
+    }))
+}
+
+#[cfg(not(feature = "scripts"))]
+fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
+    run.compare
+        .is_some()
+        .then(|| Err("the runner is built without the `scripts` feature".to_owned()))
+}
+
 fn corpora(run: &Run) -> Result<ExitCode, String> {
+    if let Some(ran) = traced(run) {
+        return ran;
+    }
     let sides = match (run.reference, run.engine) {
         (true, _) => Sides::Reference,
         (_, true) => Sides::Engine,
@@ -275,6 +336,7 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
             && io::stdout().is_terminal()
             && std::env::var_os("NO_COLOR").is_none(),
         isolate: Some(program),
+        export: run.export.clone(),
         parity: run
             .parity
             .then_some(if run.file_name.is_empty() && run.include.is_none() {

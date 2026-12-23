@@ -10,11 +10,12 @@ use adtb::{CreateOptions, Database, Log, OpenOptions, TxnOptions};
 use adtb_sim::{Config, Outcome as SimOutcome, Sim, SimRuntime};
 
 use crate::engine::{deferrable, last_start, migrations};
-use crate::{Difference, FIX_ROUNDS, Kind, Script, panic_message};
+use crate::trace;
+use crate::{Difference, Directive, FIX_ROUNDS, Kind, Script, panic_message};
 
 use super::note::recorded;
 use super::side::{Ops, WireSide};
-use super::{Outcome, Run, Tally, compared};
+use super::{Outcome, Run, Tally, compared, passwords_set};
 
 const FILE: &str = "conformance.adt";
 
@@ -23,8 +24,12 @@ const TXN: &str = "directive";
 
 /// Returns each difference of conformance file `script` on the engine, its file scans reading
 /// relative paths against `dir`, and what comparing that run with a run through the client
-/// finds.
-pub(crate) fn checked(script: &Script, dir: &Path) -> (Vec<Difference>, Tally) {
+/// finds, writing the trace of the case of this name under the directory `export` names.
+pub(crate) fn checked(
+    script: &Script,
+    dir: &Path,
+    export: Option<(&Path, &str)>,
+) -> (Vec<Difference>, Tally) {
     let ((found, stopped), mut process) = recorded(|| crate::engine_ran(script, dir));
     let differs = match &stopped {
         Some(why) => vec![crate::differ(0, why.clone())],
@@ -47,7 +52,53 @@ pub(crate) fn checked(script: &Script, dir: &Path) -> (Vec<Difference>, Tally) {
         };
         return (differs, tally);
     }
-    (differs, compared(&process, &on_wire(script, dir)))
+    let wire = on_wire(script, dir);
+    let mut tally = compared(&process, &wire);
+    if let Some((to, name)) = export {
+        let case = trace::Case {
+            name,
+            process: &process,
+            wire: &wire,
+            cut: None,
+            left_out: std::collections::BTreeMap::new(),
+            setup: Ok(setup(script, dir)),
+        };
+        let (export, typed) = trace::export(to, &case);
+        tally.export = Some(export);
+        tally.typed = typed;
+    }
+    (differs, tally)
+}
+
+/// Returns the setup run of conformance file `script`: its schema's database, each role's
+/// password set, on a simulator whose wall clock starts now, with the files it leaves.
+fn setup(script: &Script, dir: &Path) -> Run {
+    let mut out = Run::default();
+    let config = Config {
+        wall_origin: trace::now(dir),
+        ..Config::default()
+    };
+    let mut sim = Sim::new(0, config);
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sim.run(|rt| match opened(&rt, script, dir) {
+            Err(why) => out.stopped = Some(why),
+            Ok((db, _)) => {
+                match passwords_set(&db) {
+                    Ok(roles) => out.roles = roles,
+                    Err(why) => out.stopped = Some(why),
+                }
+                if let Err(e) = db.close() {
+                    out.stopped = Some(crate::refusal_text(&e));
+                }
+            }
+        })
+    }));
+    match ran {
+        Ok(SimOutcome::Finished) => out.files = sim.files(),
+        Ok(SimOutcome::Crashed) => out.stopped = Some("the simulated process crashes".into()),
+        Err(p) => out.stopped = Some(format!("the engine panics: {}", panic_message(&*p))),
+    }
+    out
 }
 
 /// Returns what the wire run of conformance file `script`, its file scans reading relative paths
@@ -65,19 +116,20 @@ pub(crate) fn on_wire(script: &Script, dir: &Path) -> Run {
     out
 }
 
-fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
+/// Returns the database of conformance file `script`, opened with its schema, and the directives
+/// after the schema, or why it does not open.
+fn opened<'s>(
+    rt: &SimRuntime,
+    script: &'s Script,
+    dir: &Path,
+) -> Result<(Database<SimRuntime>, &'s [Directive]), String> {
     let mut directives = script.directives();
     let mut log = Log::default();
     if let [first, rest @ ..] = directives
         && *first.kind() == Kind::Schema
     {
-        match migrations(first.body()) {
-            Ok(ms) => log = Log::new(ms),
-            Err(e) => {
-                out.stopped = Some(format!("the schema is refused: {e}"));
-                return;
-            }
-        }
+        let ms = migrations(first.body()).map_err(|e| format!("the schema is refused: {e}"))?;
+        log = Log::new(ms);
         directives = rest;
     }
     let options = OpenOptions {
@@ -89,10 +141,16 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
         testing: Knobs::default().with_peers_named(),
         ..OpenOptions::default()
     };
-    let db = match Database::open_in(rt.clone(), FILE, &log, &options) {
-        Ok(db) => db,
-        Err(e) => {
-            out.stopped = Some(format!("the database does not open: {e:?}"));
+    let db = Database::open_in(rt.clone(), FILE, &log, &options)
+        .map_err(|e| format!("the database does not open: {e:?}"))?;
+    Ok((db, directives))
+}
+
+fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
+    let (db, directives) = match opened(rt, script, dir) {
+        Ok(opened) => opened,
+        Err(why) => {
+            out.stopped = Some(why);
             return;
         }
     };
@@ -101,6 +159,7 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
         out.stopped = Some(e);
     }
     for d in directives {
+        wire.leg.line = d.line();
         let mut ops = Ops {
             rt,
             db: &db,
@@ -127,6 +186,7 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
         }
     }
     wire.leg.closing();
+    out.sent = std::mem::take(&mut wire.leg.sent);
     if let Err(e) = db.close() {
         out.stopped = Some(format!(
             "the database does not close: {}",

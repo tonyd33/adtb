@@ -64,6 +64,7 @@ dependencies = [
  "adtb-server",
  "adtb-sim",
  "adtb-simkit",
+ "adtb-sys",
  "adtb-testkit",
  "adtb-wire",
  "clap",

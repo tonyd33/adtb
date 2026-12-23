@@ -1,0 +1,6 @@
+# Each difference of a case's replay through the Rust client against `adtb serve` from its run
+# over the simulated network, under its cause: a defect, or a ruling that makes it expected. A
+# listed case passes only while the differences its comparison finds, with those
+# `parity-differs.txt` lists before the trace's cut, are exactly those listed.
+
+[defects]

@@ -9,23 +9,32 @@
 //! `assert` has no wire form, nor does a call of a registration that is no bundle.
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use adtb::{CallOptions, Database, Error, RejectReason, TxnOptions, Value};
-use adtb_sim::SimRuntime;
+use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_wire::wire::{self, Bind, Version};
 
 use crate::engine::deferrable;
-use crate::parity::side::{OWNER, Ops, WireSide};
-use crate::parity::{Conn, Message, Outcome, Run, client, error_parts, failed, in_txn, replied};
+use serde_json::{Value as Json, json};
+
+use crate::parity::side::{OWNER, Ops, WireSide, text_op};
+use crate::parity::{
+    Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, passwords_set, replied,
+    type_hex,
+};
 
 use super::session::{Differs, arguments, hash};
 use super::{Head, Step};
 
-/// The wire run of a script.
+/// The wire run of a script, or its setup run when `setup`.
 #[derive(Default)]
 pub(super) struct Parity {
     wire: WireSide,
     pub(super) run: Run,
+    /// The wall clock's origin of a setup run, which sets every role's password at each close
+    /// and keeps the files the run leaves.
+    pub(super) setup: Option<SystemTime>,
 }
 
 /// What a step reads of the script around it.
@@ -58,6 +67,14 @@ enum Form {
 }
 
 impl Parity {
+    /// Returns a setup run on a simulator whose wall clock starts at `at`.
+    pub(super) fn setup(at: SystemTime) -> Parity {
+        Parity {
+            setup: Some(at),
+            ..Parity::default()
+        }
+    }
+
     /// Start the server over `db`, just opened.
     pub(super) fn opened(&mut self, rt: &SimRuntime, db: &Database<SimRuntime>) {
         self.wire.leg.lost();
@@ -67,10 +84,45 @@ impl Parity {
         }
     }
 
-    /// End the connections and the server before the database closes.
-    pub(super) fn closing(&mut self) {
+    /// End the connections and the server before `db` closes; in a setup run, set each role's
+    /// password first.
+    pub(super) fn closing(&mut self, db: &Database<SimRuntime>) {
         self.wire.leg.closing();
         self.wire.txns.clear();
+        if self.setup.is_some() {
+            match passwords_set(db) {
+                Ok(roles) => self.run.roles = roles,
+                Err(e) => self.run.stopped = Some(e),
+            }
+        }
+    }
+
+    /// Returns the simulator's configuration of this run.
+    pub(super) fn config(&self) -> Config {
+        Config {
+            wall_origin: self.setup.unwrap_or(Config::default().wall_origin),
+            ..Config::default()
+        }
+    }
+
+    /// Keep the files `sim` holds once a setup run ends.
+    pub(super) fn ended(&mut self, sim: &Sim) {
+        if self.setup.is_some() {
+            self.run.files = sim.files();
+        }
+    }
+
+    /// Record the bundle file `text`, registered over `log`.
+    pub(super) fn registered(&mut self, log: &[String], text: &str) {
+        self.run.bundles.push((log.to_vec(), text.to_owned()));
+    }
+
+    /// Returns what the run observed, with the operations the client made.
+    pub(super) fn finished(self) -> Run {
+        Run {
+            sent: self.wire.leg.sent,
+            ..self.run
+        }
     }
 
     /// Make `step` as its wire form says, recording each operation's outcome. Returns `None`
@@ -82,6 +134,7 @@ impl Parity {
         step: &Step,
         around: Around<'_>,
     ) -> Option<Result<(), Differs>> {
+        self.wire.leg.line = step.line;
         let form = form(step, around.all).ok()?;
         let mut ops = Ops {
             rt,
@@ -211,7 +264,14 @@ fn role_text(ops: &mut Ops<'_>, step: &Step) {
     let role = step.role.as_deref().expect("a step of a role");
     ops.run.messages.insert(Message::CallText);
     let conn = Conn::ad_hoc(role);
-    let out = match client(&mut ops.wire.leg, ops.rt, &conn, None, false) {
+    let op = text_op(&step.body, None, step.request, false);
+    let out = match client(
+        &mut ops.wire.leg,
+        ops.rt,
+        &conn,
+        (None, false),
+        Sent::Op(op),
+    ) {
         Err(o) => o,
         Ok(c) => {
             let opts = wire::CallOptions {
@@ -329,7 +389,13 @@ fn bind(ops: &mut Ops<'_>, step: &Step, log: &[String]) {
         bundle: Some(name.clone()),
     };
     let bind = bind_of(ops.db, name, log);
-    let out = match client(&mut ops.wire.leg, ops.rt, &conn, Some(bind), true) {
+    let out = match client(
+        &mut ops.wire.leg,
+        ops.rt,
+        &conn,
+        (Some(bind), true),
+        Sent::Hello,
+    ) {
         Ok(_) => Outcome::Bound,
         Err(o) => o,
     };
@@ -363,10 +429,24 @@ fn wire_call(
     let w = &mut *ops.wire;
     let call = ops.db.wire_call(name, ordinal, args);
     let role = step.role.as_deref().unwrap_or(OWNER);
+    let mut op = json!({
+        "op": "call",
+        "ordinal": ordinal,
+        "args": call.as_ref().map(|(a, _)| crate::parity::hex(a)).ok(),
+        "txn": step.txn,
+        "request": step.request.map(|r| r.to_string()),
+        "cancel": step.cancelled,
+    });
+    if let (Ok((_, ty)), Json::Object(o)) = (&call, &mut op) {
+        o.insert("server_result".into(), json!(ty.as_ref().map(type_hex)));
+    }
     let (conn, txn) = match step.txn.as_deref() {
         Some(t) => match w.txns.get(t) {
             Some((id, conn)) => (conn.clone(), Some(*id)),
-            None => return Outcome::Unrun(format!("no transaction `{t}` is open")),
+            None => {
+                w.leg.record(&Conn::ad_hoc(OWNER), op, true);
+                return Outcome::Unrun(format!("no transaction `{t}` is open"));
+            }
         },
         None => (
             Conn {
@@ -386,7 +466,7 @@ fn wire_call(
         ops.run.messages.insert(Message::HelloBinding);
     }
     let bind = bind_of(ops.db, name, log);
-    let c = match client(&mut w.leg, ops.rt, &conn, Some(bind), false) {
+    let c = match client(&mut w.leg, ops.rt, &conn, (Some(bind), false), Sent::Op(op)) {
         Ok(c) => c,
         Err(o) => return o,
     };

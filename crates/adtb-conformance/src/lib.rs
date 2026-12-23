@@ -18,6 +18,8 @@ pub mod probe;
 pub mod runner;
 #[cfg(feature = "scripts")]
 pub mod scripted;
+#[cfg(feature = "scripts")]
+mod trace;
 
 use std::any::Any;
 use std::collections::BTreeMap;

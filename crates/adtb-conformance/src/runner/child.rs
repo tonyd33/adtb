@@ -100,7 +100,12 @@ pub fn decode(text: &str) -> Result<(Vec<Found>, Option<Tally>), String> {
 
 /// Returns each difference of `case` on the engine, and its parity when `parity`, run by
 /// `program` in a child process.
-pub(super) fn on_engine(program: &Path, case: &Case, parity: bool) -> (Vec<Found>, Option<Tally>) {
+pub(super) fn on_engine(
+    program: &Path,
+    case: &Case,
+    parity: bool,
+    export: Option<&Path>,
+) -> (Vec<Found>, Option<Tally>) {
     let at = shown(&case.root, &case.path);
     let failed = |message: String| {
         let found = vec![Found::at(None, format!("{at}:0: engine: {message}"))];
@@ -117,6 +122,9 @@ pub(super) fn on_engine(program: &Path, case: &Case, parity: bool) -> (Vec<Found
     }
     if parity {
         command.arg("--parity");
+    }
+    if let Some(dir) = export {
+        command.arg("--export").arg(dir);
     }
     command.arg(&case.root).arg(&case.path);
     match ran(program, command) {

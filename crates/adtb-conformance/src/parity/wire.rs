@@ -14,6 +14,7 @@ use adtb_client::{Client, Error as ClientError, Options, Reply};
 use adtb_server::{Config, Endpoint, Server, Settings, Wire};
 use adtb_sim::SimRuntime;
 use adtb_wire::wire::{self, Bind, End, Type, Writer};
+use serde_json::{Value as Json, json};
 
 use super::{Completion, Item, Outcome};
 
@@ -46,6 +47,19 @@ pub(crate) struct WireLeg {
     /// The OS user id each role connects as, as an OS user named as the role, which the testing
     /// knob `peers_named` maps to it.
     users: BTreeMap<String, u32>,
+    /// Each operation the client made, in order, as a trace states it, an operation whose
+    /// outcome the run observes marked `observed`.
+    pub(crate) sent: Vec<Json>,
+    /// The line of the step making operations.
+    pub(crate) line: usize,
+}
+
+/// What [`client`] sends once it holds the connection.
+pub(crate) enum Sent {
+    /// Nothing: the connect itself is the operation observed, a Hello.
+    Hello,
+    /// The request of this trace operation, whose outcome the run observes.
+    Op(Json),
 }
 
 impl WireLeg {
@@ -78,7 +92,8 @@ impl WireLeg {
 
     /// Close every connection and shut the server down, before its database closes.
     pub(crate) fn closing(&mut self) {
-        for (_, c) in std::mem::take(&mut self.conns) {
+        for (conn, c) in std::mem::take(&mut self.conns) {
+            self.record(&conn, json!({"op": "close"}), false);
             if c.goodbye().is_err() {
                 // The connection already ended: the server closed it, as on a fatal failure.
             }
@@ -110,11 +125,24 @@ impl WireLeg {
 
     /// Close connection `conn`, if open.
     pub(crate) fn forget(&mut self, conn: &Conn) {
-        if let Some(c) = self.conns.remove(conn)
-            && c.goodbye().is_err()
-        {
-            // The connection already ended.
+        if let Some(c) = self.conns.remove(conn) {
+            self.record(conn, json!({"op": "close"}), false);
+            if c.goodbye().is_err() {
+                // The connection already ended.
+            }
         }
+    }
+
+    /// Record operation `op` of connection `conn` as the step running makes it, `observed` when
+    /// the run observes its outcome.
+    pub(crate) fn record(&mut self, conn: &Conn, mut op: Json, observed: bool) {
+        if let Json::Object(o) = &mut op {
+            o.insert("line".into(), json!(self.line));
+            o.insert("role".into(), json!(conn.role));
+            o.insert("bundle".into(), json!(conn.bundle));
+            o.insert("observed".into(), json!(observed));
+        }
+        self.sent.push(op);
     }
 
     fn connect(
@@ -145,22 +173,37 @@ impl WireLeg {
 }
 
 /// Returns the connection `conn` of `leg`, connecting it first when it has none or `fresh` asks
-/// for a new one: as its role by peer authentication, bound to `bind`. Returns the outcome of a
-/// connection that fails.
+/// for a new one: as its role by peer authentication, bound to `bind`, then recording `sent`.
+/// Returns the outcome of a connection that fails.
 pub(crate) fn client<'l>(
     leg: &'l mut WireLeg,
     rt: &SimRuntime,
     conn: &Conn,
-    bind: Option<Bind>,
-    fresh: bool,
+    (bind, fresh): (Option<Bind>, bool),
+    sent: Sent,
 ) -> Result<&'l mut Client<SimRuntime>, Outcome> {
     if fresh {
         leg.forget(conn);
     }
+    let mut connected = Ok(());
     if !leg.conns.contains_key(conn) {
-        let c = leg.connect(rt, &conn.role, bind)?;
-        leg.conns.insert(conn.clone(), c);
+        let binding = bind.as_ref().map(|b| {
+            let hash: String = b.version.hash.iter().map(|x| format!("{x:02x}")).collect();
+            json!({"bundle": b.bundle, "pins": b.version.number.to_string(), "hash": hash})
+        });
+        let hello = matches!(sent, Sent::Hello);
+        leg.record(conn, json!({"op": "connect", "bind": binding}), hello);
+        match leg.connect(rt, &conn.role, bind) {
+            Ok(c) => {
+                leg.conns.insert(conn.clone(), c);
+            }
+            Err(o) => connected = Err(o),
+        }
     }
+    if let Sent::Op(op) = sent {
+        leg.record(conn, op, true);
+    }
+    connected?;
     Ok(leg
         .conns
         .get_mut(conn)
@@ -388,4 +431,18 @@ pub(crate) fn drained(items: Vec<Item>, c: &Done) -> Outcome {
 /// Ready names.
 pub(crate) fn unbound(e: &Error) -> Outcome {
     Outcome::Unbound(crate::engine::name(e))
+}
+
+/// Returns the hexadecimal of the body of a ResultType message describing unordered elements of
+/// type `t`, empty when it does not encode.
+pub(crate) fn type_hex(t: &Type) -> String {
+    let mut w = Writer::new();
+    let described = wire::ResultType {
+        ty: t.clone(),
+        ordered: false,
+    };
+    match described.write(&mut w) {
+        Ok(()) => super::hex(&w.into_bytes()),
+        Err(_) => String::new(),
+    }
 }
