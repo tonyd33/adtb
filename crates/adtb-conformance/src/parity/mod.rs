@@ -201,6 +201,8 @@ pub(crate) struct Run {
     pub(crate) bundles: Vec<(Vec<String>, String)>,
     /// The files a setup run left.
     pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The wall clock a setup run ended at.
+    pub(crate) ended: Option<std::time::SystemTime>,
     /// The roles a setup run set a password for.
     pub(crate) roles: Vec<String>,
     /// The bundle files the last open of the run deployed.

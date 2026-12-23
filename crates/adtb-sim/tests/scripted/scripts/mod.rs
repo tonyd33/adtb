@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use adtb_conformance::Found;
-use adtb_conformance::runner::{self, Corpus, Floor, Format, Options, Sides};
+use adtb_conformance::runner::{self, Corpus, Format, Options};
 use adtb_conformance::scripted::{directive_words, run_file};
 
 /// How many scripts run at once: the slots each area test holds.
@@ -37,7 +37,7 @@ fn differences(dir: &Path) -> Vec<String> {
 
 /// Run every script under `dir` and fail naming each difference.
 fn run(dir: &Path) {
-    let options = Options::new(Sides::Engine, WORKERS).parity(Floor::Unasserted);
+    let options = Options::suite(WORKERS);
     let scripts = runner::select(&corpus(), dir).cases().len();
     let passed = runner::passes(&corpus(), dir, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(scripts, passed, "{}", dir.display());
@@ -64,7 +64,7 @@ fn run_part(area: &str, part: usize) {
         "part {part} of {} holds no script",
         dir.display()
     );
-    let options = Options::new(Sides::Engine, WORKERS).parity(Floor::Unasserted);
+    let options = Options::suite(WORKERS);
     let passed = runner::passes_selected(selection, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(scripts, passed, "part {part} of {}", dir.display());
 }

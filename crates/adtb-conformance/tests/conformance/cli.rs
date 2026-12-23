@@ -452,6 +452,58 @@ query
     assert_eq!(1, code);
 }
 
+/// An export puts in place the trace of each case that passes, whole, and none of a case that
+/// fails, even one an earlier export left; and a comparison names each case selected whose trace is
+/// absent and each trace of no case selected.
+#[test]
+fn an_export_leaves_the_traces_of_the_cases_that_pass_and_a_comparison_wants_each_by_name() {
+    let passes = ROWS.replace("\n3\n", "\n2\n");
+    let ws = workspace(
+        "export",
+        &[
+            ("conformance/a/passes.test", &passes),
+            ("conformance/a/fails.test", ROWS),
+            ("traces/conformance/a/fails.test/trace.json", "{}"),
+            ("traces/conformance/gone.test/trace.json", "{}"),
+        ],
+    );
+    let selected = ["--file-name", "conformance"];
+    let (code, out) = runner(
+        &ws,
+        &[&["--parity", "--export", "traces"], &selected[..]].concat(),
+    );
+    assert_eq!(1, code, "{out}");
+    let trace = |case: &str| ws.join("traces/conformance").join(case).join("trace.json");
+    assert_eq!(
+        (true, false),
+        (
+            trace("a/passes.test").exists(),
+            trace("a/fails.test").exists()
+        )
+    );
+    fs::remove_dir_all(ws.join("traces/conformance/gone.test")).expect("the stale trace goes");
+    let compare = ["--parity", "--compare", "traces", "--observed", "rust"];
+    let named = |args: &[&str]| -> Vec<String> {
+        let (code, out) = runner(&ws, &[&compare[..], args].concat());
+        assert_eq!(1, code, "{out}");
+        (out.lines())
+            .filter(|l| l.ends_with("no trace is in place") || l.contains("a trace of no case"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        vec!["conformance/a/fails.test: no trace is in place"],
+        named(&selected)
+    );
+    assert_eq!(
+        vec![
+            "conformance/a/fails.test: no trace is in place",
+            "conformance/a/passes.test: a trace of no case selected that exports one",
+        ],
+        named(&["--file-name", "conformance/a/fails.test"])
+    );
+}
+
 /// Run the runner's `engine-case` over `file` in `dir` with `cap` bytes of heap.
 fn engine_case(dir: &Path, file: &str, cap: Option<&str>) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adtb-conformance"));

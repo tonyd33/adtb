@@ -4,6 +4,7 @@
 //! engine side of the runner makes them in process.
 
 use std::path::Path;
+use std::time::Duration;
 
 use adtb::testing::Knobs;
 use adtb::{CreateOptions, Database, Log, OpenOptions, TxnOptions};
@@ -74,8 +75,9 @@ pub(crate) fn checked(
 /// password set, on a simulator whose wall clock starts now, with the files it leaves.
 fn setup(script: &Script, dir: &Path) -> Run {
     let mut out = Run::default();
+    let wall_origin = trace::setup_origin(dir);
     let config = Config {
-        wall_origin: trace::now(dir),
+        wall_origin,
         ..Config::default()
     };
     let mut sim = Sim::new(0, config);
@@ -95,7 +97,10 @@ fn setup(script: &Script, dir: &Path) -> Run {
         })
     }));
     match ran {
-        Ok(SimOutcome::Finished) => out.files = sim.files(),
+        Ok(SimOutcome::Finished) => {
+            out.files = sim.files();
+            out.ended = Some(wall_origin + Duration::from_nanos(sim.now().as_nanos()));
+        }
         Ok(SimOutcome::Crashed) => out.stopped = Some("the simulated process crashes".into()),
         Err(p) => out.stopped = Some(format!("the engine panics: {}", panic_message(&*p))),
     }

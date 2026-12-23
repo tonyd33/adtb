@@ -9,7 +9,7 @@
 //! `assert` has no wire form, nor does a call of a registration that is no bundle.
 
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use adtb::{CallOptions, Database, Error, RejectReason, TxnOptions, Value};
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -107,8 +107,9 @@ impl Parity {
 
     /// Keep the files `sim` holds once a setup run ends.
     pub(super) fn ended(&mut self, sim: &Sim) {
-        if self.setup.is_some() {
+        if let Some(origin) = self.setup {
             self.run.files = sim.files();
+            self.run.ended = Some(origin + Duration::from_nanos(sim.now().as_nanos()));
         }
     }
 

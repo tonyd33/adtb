@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use adtb_conformance::runner::{self, Corpus, Floor, Format, Options, Sides};
+use adtb_conformance::runner::{self, Corpus, Format, Options};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::evolve::Source;
 use adtb_lang::parse::{parse_migration, parse_schema};
@@ -34,9 +34,7 @@ fn conforms(part: &str) {
     let dir = suite().join(part);
     let jobs = thread::available_parallelism().map_or(4, |n| n.get().min(MOST_WORKERS));
     let program = PathBuf::from(env!("CARGO_BIN_EXE_adtb-conformance"));
-    let options = Options::new(Sides::Engine, jobs)
-        .isolated(program)
-        .parity(Floor::Unasserted);
+    let options = Options::suite(jobs).isolated(program);
     let files = runner::select(&corpus, &dir).cases().len();
     let passed = runner::passes(&corpus, &dir, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(files, passed, "{part}");

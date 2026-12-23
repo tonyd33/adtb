@@ -92,10 +92,10 @@ struct Run {
         long,
         value_name = "DIR",
         requires = "parity",
-        help = "write each case's trace under DIR: the operations of its run through the client, \
-                the outcome each had in process, the database file they start from and the \
-                descriptor of each bundle they bind; and, for the end-to-end tests of a client, \
-                an authority, server and client certificate under DIR/tls"
+        help = "write the trace of each case that passes under DIR: the operations of its run \
+                through the client, the outcome each had in process, the database file they start \
+                from and the descriptor of each bundle they bind; and, for the end-to-end tests of \
+                a client, an authority, server and client certificate under DIR/tls"
     )]
     export: Option<PathBuf>,
     #[arg(
@@ -103,8 +103,9 @@ struct Run {
         value_name = "DIR",
         requires = "parity",
         conflicts_with_all = ["export", "compare"],
-        help = "replay each trace under DIR through the Rust client against an `adtb serve` it \
-                starts over a copy of the trace's setup, writing `observed-rust.json` beside it"
+        help = "replay the trace under DIR of each case selected that exports one through the Rust \
+                client against an `adtb serve` it starts over a copy of the trace's setup, writing \
+                `observed-rust.json` beside it, and fail on a trace not there"
     )]
     replay: Option<PathBuf>,
     #[arg(
@@ -116,12 +117,20 @@ struct Run {
     adtb: Option<PathBuf>,
     #[arg(
         long,
+        value_name = "FILE",
+        requires = "replay",
+        help = "replay each trace as an export under way puts it in place, until FILE exists; by \
+                default every trace is in place when the replay starts"
+    )]
+    until: Option<PathBuf>,
+    #[arg(
+        long,
         value_name = "DIR",
         requires_all = ["parity", "observed"],
         conflicts_with = "export",
         help = "compare `observed-LANG.json` of each trace under DIR with the trace, failing on a \
-                difference not listed, a trace with no observed file and a message of the parity \
-                table no observed file sent"
+                difference not listed, a trace with no observed file, a message of the parity table \
+                no observed file sent, and when the traces are not those of the cases selected"
     )]
     compare: Option<PathBuf>,
     #[arg(
@@ -167,6 +176,10 @@ enum Command {
         root: PathBuf,
         file: PathBuf,
     },
+    /// Write under DIR the certificates an export writes there for the end-to-end tests of a
+    /// client.
+    #[command(hide = true)]
+    Certs { dir: PathBuf },
 }
 
 /// Run the command `std::env::args` names.
@@ -223,15 +236,36 @@ pub fn main() -> ExitCode {
                 }
             }
         }
-        None => match corpora(&cli.run) {
-            Ok(code) => code,
-            Err(e) => {
-                eprintln!("adtb-conformance: {e}");
-                ExitCode::from(2)
-            }
-        },
+        Some(Command::Certs { dir }) => exit(certs(&dir).map(|()| ExitCode::SUCCESS)),
+        None => exit(corpora(&cli.run)),
     }
 }
+
+/// Returns the exit code of `ran`, printing why it failed.
+#[expect(
+    clippy::print_stderr,
+    reason = "goes if main stops printing usage errors"
+)]
+fn exit(ran: Result<ExitCode, String>) -> ExitCode {
+    ran.unwrap_or_else(|e| {
+        eprintln!("adtb-conformance: {e}");
+        ExitCode::from(2)
+    })
+}
+
+#[cfg(feature = "scripts")]
+fn certs(dir: &Path) -> Result<(), String> {
+    crate::trace::certs::written(dir)
+}
+
+#[cfg(not(feature = "scripts"))]
+fn certs(_: &Path) -> Result<(), String> {
+    Err(UNBUILT.to_owned())
+}
+
+/// Why a runner built without the `scripts` feature makes no trace and reads none.
+#[cfg(not(feature = "scripts"))]
+const UNBUILT: &str = "the runner is built without the `scripts` feature";
 
 /// The corpora under the working directory, their roots made absolute.
 fn roots() -> Result<[Corpus; 2], String> {
@@ -298,6 +332,25 @@ fn selections(run: &Run, sides: Sides) -> Result<Vec<Selection>, String> {
     Ok(out)
 }
 
+/// Returns the name of each case `run` selects whose export writes a trace.
+#[cfg(feature = "scripts")]
+fn exporting(run: &Run) -> Result<std::collections::BTreeSet<String>, String> {
+    let selections = selections(run, Sides::Both)?;
+    let problems: Vec<String> = (selections.iter())
+        .flat_map(|s| &s.problems)
+        .map(Found::shown)
+        .collect();
+    if !problems.is_empty() {
+        return Err(problems.join("; "));
+    }
+    let options = Options {
+        include: run.include.clone(),
+        ..Options::new(Sides::Both, 1)
+    };
+    let cases = selections.iter().flat_map(|s| &s.cases);
+    runner::traced(cases.filter(|c| options.includes(c))).map_err(str::to_owned)
+}
+
 /// Replay or compare the traces `run` names. Returns `None` when it names none.
 #[cfg(feature = "scripts")]
 fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
@@ -311,9 +364,15 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
             };
             let jobs = (run.jobs)
                 .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
-            adtb.and_then(|a| crate::trace::replay::replay(dir, &a, jobs))
+            adtb.and_then(|a| Ok((a, exporting(run)?)))
+                .and_then(|(a, cases)| {
+                    let taken = (cases, run.until.as_deref());
+                    crate::trace::replay::replay(dir, taken, &a, jobs)
+                })
         }
-        (None, Some(dir), Some(lang)) => crate::trace::compare::compare(dir, lang),
+        (None, Some(dir), Some(lang)) => {
+            exporting(run).and_then(|cases| crate::trace::compare::compare(dir, &cases, lang))
+        }
         _ => return None,
     };
     Some(ran.and_then(|(shown, problems)| {
@@ -333,8 +392,7 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
 
 #[cfg(not(feature = "scripts"))]
 fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
-    (run.replay.is_some() || run.compare.is_some())
-        .then(|| Err("the runner is built without the `scripts` feature".to_owned()))
+    (run.replay.is_some() || run.compare.is_some()).then(|| Err(UNBUILT.to_owned()))
 }
 
 fn corpora(run: &Run) -> Result<ExitCode, String> {
@@ -385,9 +443,8 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
     let mut out = io::stdout();
     let report = runner::run(all, &options, &mut out).map_err(|e| format!("stdout: {e}"))?;
     out.flush().map_err(|e| format!("stdout: {e}"))?;
-    #[cfg(feature = "scripts")]
     if let Some(dir) = &run.export {
-        crate::trace::certs::written(dir)?;
+        certs(dir)?;
     }
     Ok(if report.ok() {
         ExitCode::SUCCESS

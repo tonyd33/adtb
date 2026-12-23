@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use adtb_wire::wire::Type;
 use serde_json::Value as Json;
@@ -29,24 +29,34 @@ pub(crate) fn observed_as(kind: &str) -> Option<&'static str> {
     OBSERVED.iter().find(|(k, _)| *k == kind).map(|(_, o)| *o)
 }
 
-/// Returns the directory of each trace under `dir`, in name order.
-pub(crate) fn traces(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
+/// The file of a directory that makes it a trace.
+pub(crate) const TRACE: &str = "trace.json";
+
+/// Returns the name of each trace in place under `dir`, its path there. A directory whose name
+/// starts with a dot holds traces being written and copies of setups, and none in place.
+fn in_place(dir: &Path) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(d) = pending.pop() {
-        if d.join("trace.json").is_file() {
-            out.push(d);
+        if d.join(TRACE).is_file() {
+            let name = d.strip_prefix(dir).unwrap_or(&d);
+            out.insert(name.display().to_string());
             continue;
         }
         for e in fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
             let p = e.map_err(|e| format!("{}: {e}", d.display()))?.path();
-            if p.is_dir() {
+            let hidden = (p.file_name()).is_some_and(|n| n.as_encoded_bytes().starts_with(b"."));
+            if p.is_dir() && !hidden {
                 pending.push(p);
             }
         }
     }
-    out.sort();
     Ok(out)
+}
+
+/// Returns the problem of `case`, whose trace is not in place.
+pub(crate) fn absent(case: &str) -> String {
+    format!("{case}: no trace is in place")
 }
 
 /// Returns the JSON file at `path`.
@@ -57,7 +67,7 @@ pub(crate) fn read(path: &Path) -> Result<Json, String> {
 
 /// Returns the trace at `dir`, refusing one whose format or version this reader does not take.
 pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
-    let t = read(&dir.join("trace.json"))?;
+    let t = read(&dir.join(TRACE))?;
     if t["format"] != "adtb-trace" || t["version"].as_u64() != Some(super::VERSION) {
         return Err(format!(
             "{}: trace format {} version {}, not adtb-trace version {}",
@@ -71,18 +81,32 @@ pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
 }
 
 /// Compare `observed-LANG.json` of each trace under `dir` with the trace. Returns the counts it
-/// prints and each problem: a trace with no observed file or that differs at lines other than those
-/// listed, and with every trace compared, a message of the parity table no observed file sent.
-pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), String> {
+/// prints and each problem: a case of `cases` with no trace in place, a trace of no case of them,
+/// a trace with no observed file or that differs at lines other than those listed, and with every
+/// trace compared, a message of the parity table no observed file sent and no call whose result
+/// type the export checked against its bundle's descriptor.
+pub(crate) fn compare(
+    dir: &Path,
+    cases: &BTreeSet<String>,
+    lang: &str,
+) -> Result<(String, Vec<String>), String> {
     let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
     let error = json::descriptor(&edition)?.error;
-    let mut problems = Vec::new();
-    let (mut ops, mut passed) = (0, 0);
+    let all = in_place(dir)?;
+    let mut problems: Vec<String> = cases.difference(&all).map(|c| absent(c)).collect();
+    let other = all.difference(cases);
+    problems.extend(other.map(|c| format!("{c}: a trace of no case selected that exports one")));
+    let (mut ops, mut passed, mut typed) = (0, 0, 0);
     let mut sent: BTreeSet<Message> = BTreeSet::new();
-    let all = traces(dir)?;
-    for at in &all {
-        let t = trace(at)?;
-        let case = t["case"].as_str().unwrap_or_default();
+    for case in &all {
+        let at = dir.join(case);
+        let t = trace(&at)?;
+        if t["case"].as_str() != Some(case) {
+            problems.push(format!("{case}: a trace of the case {}", t["case"]));
+        }
+        typed += t["typed"]
+            .as_u64()
+            .ok_or("the trace counts no typed calls")?;
         let observed = match read(&at.join(format!("observed-{lang}.json"))) {
             Ok(o) => o,
             Err(e) => {
@@ -116,7 +140,8 @@ pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), S
         problems.extend(unlisted.into_iter().map(|p| format!("{case}: {p}")));
     }
     let mut out = format!(
-        "compare {lang}: {passed} of {} traces pass, {ops} operations compared\n",
+        "compare {lang}: {passed} of {} traces pass, {ops} operations compared, {typed} calls \
+         whose result type is their descriptor's\n",
         all.len()
     );
     let shown: Vec<String> = (Message::ALL.iter())
@@ -133,6 +158,11 @@ pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), S
         problems.push(format!(
             "compare {lang}: no observed file sends {}",
             m.name()
+        ));
+    }
+    if typed == 0 && sent.contains(&Message::Call) {
+        problems.push(format!(
+            "compare {lang}: calls were sent and no trace checked a call's result type"
         ));
     }
     if all.is_empty() {

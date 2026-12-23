@@ -11,6 +11,7 @@
 mod child;
 pub mod cli;
 mod diff;
+mod export;
 mod parity;
 mod update;
 
@@ -23,7 +24,7 @@ use std::thread;
 
 use adtb_script::{Entry, case_name};
 
-use crate::parity::Tally;
+use crate::parity::{Export, Tally};
 use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
 pub use adtb_script::shown;
@@ -31,12 +32,16 @@ pub use adtb_script::shown;
 pub use child::{decode, encode};
 pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
 #[cfg(feature = "scripts")]
-pub(crate) use parity::{ServeLine, serve_listed, serve_questions};
+pub(crate) use parity::{ServeLine, serve_listed, serve_questions, traced};
 
 /// The directory of conformance files, relative to the workspace root.
 pub const CONFORMANCE: &str = "conformance";
 /// The directory of engine scripts, relative to the workspace root.
 pub const SCRIPTS: &str = "crates/adtb-sim/scripts";
+
+/// The variable naming the directory the suite writes each case's trace under, which
+/// `cargo xtask check` sets.
+const TRACES: &str = "ADTB_PARITY_TRACES";
 
 /// The directories of the scripts corpus that hold no case.
 const NOT_AREAS: [&str; 2] = ["fixtures", "probes"];
@@ -115,7 +120,7 @@ pub struct Options {
     /// Run each case on the engine and through the client, and compare; and with `floor`, fail
     /// when a message of the parity table no case sent.
     parity: Option<Floor>,
-    /// Write each case's trace under this directory, for a parity run.
+    /// Write the trace of each case that passes under this directory, for a parity run.
     export: Option<PathBuf>,
 }
 
@@ -150,6 +155,28 @@ impl Options {
         Options {
             parity: Some(floor),
             ..self
+        }
+    }
+
+    /// Returns the options the suite runs the cases of a corpus with: each on the engine and
+    /// through the client, `jobs` at a time, its trace written under the directory
+    /// `ADTB_PARITY_TRACES` names when it is set.
+    ///
+    /// # Panics
+    ///
+    /// When the variable names no absolute path.
+    pub fn suite(jobs: usize) -> Options {
+        let export = std::env::var_os(TRACES).map(PathBuf::from);
+        if let Some(dir) = &export {
+            assert!(
+                dir.is_absolute(),
+                "{TRACES} names {}, no absolute path",
+                dir.display()
+            );
+        }
+        Options {
+            export,
+            ..Options::new(Sides::Engine, jobs).parity(Floor::Unasserted)
         }
     }
 
@@ -415,12 +442,35 @@ pub fn run(
 /// What a case's parity found, and the differences listed that it passes by.
 type Paritied = Option<(Tally, Vec<parity::Listed>)>;
 
-/// Run `case` and return its verdict, writing the rows of its differences when `options` asks
-/// for an update, with its parity for a parity run.
+/// Run `case` and return its verdict, with its parity for a parity run. For an export, put its
+/// trace in place when it passes, and leave none of an earlier run when it does not.
 fn verdict(case: &Case, options: &Options) -> (Verdict, Paritied) {
     if !options.includes(case) {
         return (Verdict::Skipped, None);
     }
+    let Some(dir) = &options.export else {
+        return judged(case, options);
+    };
+    let at = shown(&case.root, &case.path);
+    let failed = |e: String| Verdict::Failed(vec![Found::at(None, format!("{at}:0: export: {e}"))]);
+    if let Err(e) = export::cleared(dir, &at) {
+        return (failed(e), None);
+    }
+    let (verdict, tally) = judged(case, options);
+    let traced =
+        (tally.as_ref()).is_some_and(|(t, _)| matches!(t.export, Some(Export::Traced { .. })));
+    if verdict == Verdict::Passed
+        && traced
+        && let Err(e) = export::placed(dir, &at)
+    {
+        return (failed(e), tally);
+    }
+    (verdict, tally)
+}
+
+/// Run `case` and return its verdict, writing the rows of its differences when `options` asks
+/// for an update, with its parity for a parity run.
+fn judged(case: &Case, options: &Options) -> (Verdict, Paritied) {
     let (mut found, tally) = differences(case, options);
     let tally = tally.map(|t| {
         let (differ, listing) = parity::found(case, &t);
@@ -491,9 +541,10 @@ fn writes(found: &[(Found, bool)], update: Update) -> Option<Vec<Edit>> {
 /// Returns each difference of `case`, with whether an update writes its rows.
 fn differences(case: &Case, options: &Options) -> (Vec<(Found, bool)>, Option<Tally>) {
     let parity = options.parity.is_some();
+    let export = options.export.as_deref().map(export::aside);
     let engine = || match &options.isolate {
-        Some(program) => child::on_engine(program, case, parity, options.export.as_deref()),
-        None => checked(case, parity, options.export.as_deref()),
+        Some(program) => child::on_engine(program, case, parity, export.as_deref()),
+        None => checked(case, parity, export.as_deref()),
     };
     match case.format {
         Format::Scripts => {

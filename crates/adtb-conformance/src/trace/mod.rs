@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use adtb::runtime::Clock;
 use adtb_sys::os::{Backend, OsRuntime};
@@ -22,7 +22,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::parity::{CLIENT, Export, Run, hex, password};
 
 /// The trace format version this writes.
-pub(crate) const VERSION: u64 = 1;
+pub(crate) const VERSION: u64 = 2;
 
 /// The kinds of step a setup may hold: schemas, roles, grants, registrations, bundles deployed at
 /// an open, reopens and seeds.
@@ -60,8 +60,18 @@ pub(crate) struct Case<'a> {
     pub(crate) setup: Result<Run, String>,
 }
 
+/// How far before the host's clock a setup run's starts. The simulated clock can run ahead of the
+/// host's, and a server started on what the setup left must read a time after every one it stored.
+const LEAD: Duration = Duration::from_secs(60);
+
+/// Returns where the wall clock of a setup run starts, the host's clock read through a runtime over
+/// `dir`.
+pub(crate) fn setup_origin(dir: &Path) -> SystemTime {
+    now(dir) - LEAD
+}
+
 /// Returns the host's wall clock, read through a runtime over `dir`.
-pub(crate) fn now(dir: &Path) -> SystemTime {
+fn now(dir: &Path) -> SystemTime {
     OsRuntime::new(dir, Backend::Pool { threads: 1 }).wall()
 }
 
@@ -74,7 +84,7 @@ pub(crate) fn export(dir: &Path, case: &Case<'_>) -> (Export, usize) {
         Ok(t) => t,
         Err(why) => return (failed(why), 0),
     };
-    let export = match traced(dir, case, &bundles) {
+    let export = match traced(dir, case, (&bundles, typed)) {
         Ok(Ok(ops)) => Export::Traced {
             ops,
             cut: case.cut.as_ref().map(|(_, k)| k.clone()),
@@ -128,7 +138,7 @@ fn callable<'d>(bundles: &'d Described, bundle: &str, ordinal: u64) -> Option<&'
 fn traced(
     dir: &Path,
     case: &Case<'_>,
-    bundles: &Described,
+    (bundles, typed): (&Described, usize),
 ) -> Result<Result<usize, String>, String> {
     let setup = match &case.setup {
         Ok(s) => s,
@@ -141,6 +151,9 @@ fn traced(
     }
     if let Some(why) = &setup.stopped {
         return Err(format!("the setup run stops: {why}"));
+    }
+    if setup.ended.is_none_or(|ended| ended > now(dir)) {
+        return Err("the setup run's clock ends past the host's".into());
     }
     let database = match &setup.database {
         Some(file) if setup.files.contains_key(file) => file,
@@ -214,10 +227,11 @@ fn traced(
         "settings": setup.settings,
         "cut": case.cut.as_ref().map(|(line, kind)| json!({"line": line, "kind": kind})),
         "left_out": case.left_out,
+        "typed": typed,
         "ops": out,
     });
     let text = serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?;
-    written(&at.join("trace.json"), text.as_bytes())?;
+    written(&at.join(compare::TRACE), text.as_bytes())?;
     Ok(Ok(trace["ops"].as_array().map_or(0, Vec::len)))
 }
 

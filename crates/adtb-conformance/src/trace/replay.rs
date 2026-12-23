@@ -7,7 +7,6 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -21,12 +20,15 @@ use serde_json::{Value as Json, json};
 
 use crate::parity::{Message, Outcome, ended, replied};
 
-use super::compare::{read, trace, traces};
+use super::compare::{TRACE, absent, read, trace};
 use super::json::{self, unhex};
 
 /// How long a server has to print that it listens, and to exit once asked to.
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
+
+/// How long a worker with no trace to replay waits before it looks for one put in place since.
+const LOOK: Duration = Duration::from_millis(250);
 
 /// How long a client waits for the server's next bytes: a request runs slower beside the other
 /// replays and a check's other stages.
@@ -53,32 +55,81 @@ struct Slot {
     sock: PathBuf,
 }
 
-/// Replay each trace under `dir`, `jobs` at once, against a server `adtb` starts over a copy of
-/// its setup, writing `observed-rust.json` beside it. Each copy and socket lies in a directory
-/// this replay makes and removes. Returns the counts it prints and each problem: a trace it could
-/// not replay, a server not reaped and a message of the parity table never sent.
+/// The traces a replay has left to take, each a case's.
+struct Awaited<'t> {
+    dir: &'t Path,
+    /// The file whose presence says that no more traces are put in place, which the replay outlasts;
+    /// `None` when every trace is there.
+    until: Option<&'t Path>,
+    left: Mutex<Left>,
+}
+
+/// The cases whose trace was not in place when last looked for, and those whose trace was.
+struct Left {
+    absent: BTreeSet<String>,
+    ready: Vec<String>,
+}
+
+impl Awaited<'_> {
+    /// Returns the directory of the next trace, waiting until one is in place, or `None` once no
+    /// more are put in place, even when every trace is taken before.
+    fn next(&self) -> Option<PathBuf> {
+        loop {
+            // Read before the look below, which then sees every trace put in place before the file.
+            let last = self.until.is_none_or(Path::exists);
+            let mut left = lock(&self.left);
+            if left.ready.is_empty() {
+                let there = |case: &String| self.dir.join(case).join(TRACE).is_file();
+                left.ready = left.absent.extract_if(.., there).collect();
+            }
+            if let Some(case) = left.ready.pop() {
+                return Some(self.dir.join(case));
+            }
+            if last {
+                return None;
+            }
+            drop(left);
+            thread::sleep(LOOK);
+        }
+    }
+}
+
+/// Replay the trace of each case of `cases` under `dir`, `jobs` at once, against a server `adtb`
+/// starts over a copy of its setup, writing `observed-rust.json` beside it. With `until`, take each
+/// trace as it is put in place, until the file `until` exists. Each copy and socket lies in a
+/// directory this replay makes and removes. Returns the counts it prints and each problem: a case
+/// whose trace is not in place, a trace it could not replay, a server not reaped and a message of
+/// the parity table never sent.
 pub(crate) fn replay(
     dir: &Path,
+    (cases, until): (BTreeSet<String>, Option<&Path>),
     adtb: &Path,
     jobs: usize,
 ) -> Result<(String, Vec<String>), String> {
     let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let all = traces(dir)?;
+    let awaited = Awaited {
+        dir,
+        until,
+        left: Mutex::new(Left {
+            absent: cases,
+            ready: Vec::new(),
+        }),
+    };
     let dirs = Dirs::made(dir)?;
     let (work, socks) = (&dirs.work, &dirs.socks);
     let counts = Mutex::new(Replayed::default());
     let problems = Mutex::new(Vec::new());
-    let next = AtomicUsize::new(0);
     thread::scope(|s| {
         for n in 0..jobs.max(1) {
             let slot = Slot {
                 dir: work.join(n.to_string()),
                 sock: socks.join(n.to_string()),
             };
-            let (all, counts, problems, next) = (&all, &counts, &problems, &next);
+            let (awaited, counts, problems) = (&awaited, &counts, &problems);
             s.spawn(move || {
-                while let Some(at) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(e) = replayed(at, adtb, &slot, counts) {
+                while let Some(at) = awaited.next() {
+                    lock(counts).traces += 1;
+                    if let Err(e) = replayed(&at, adtb, &slot, counts) {
                         lock(problems).push(format!("{}: {e}", at.display()));
                     }
                 }
@@ -86,11 +137,15 @@ pub(crate) fn replay(
         }
     });
     dirs.removed()?;
-    let mut counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
-    counts.traces = all.len();
+    let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
     let mut problems = problems
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
+    let left = awaited
+        .left
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    problems.extend(left.absent.iter().map(|case| absent(case)));
     problems.sort();
     let sent: Vec<String> = (Message::ALL.iter())
         .map(|m| format!("{} {}", m.name(), counts.sent.get(m).copied().unwrap_or(0)))

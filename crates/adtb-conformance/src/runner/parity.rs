@@ -28,6 +28,9 @@ const UNEXPORTED: &str = include_str!("../../export-unexported.txt");
 /// How far the parity of a case that `parity-reach.txt` does not list compares.
 const EVERY: &str = "every operation";
 
+/// What the reach of a case with no parity starts with, as `parity-reach.txt` states it.
+const ALONE: &str = "in process only: ";
+
 static LISTS: LazyLock<Result<Lists, String>> = LazyLock::new(read_lists);
 
 /// Returns `t` as JSON.
@@ -237,7 +240,7 @@ fn read_reach() -> Result<BTreeMap<&'static str, &'static str>, String> {
         let Some((case, reach)) = line.split_once(": ") else {
             return Err(unread("no `CASE: REACH`"));
         };
-        if !(reach.starts_with("in process only: ") || reach.starts_with("up to line ")) {
+        if !(reach.starts_with(ALONE) || reach.starts_with("up to line ")) {
             return Err(unread(
                 "a reach not stated as `in process only: WHY` or `up to line N: KIND`",
             ));
@@ -354,11 +357,26 @@ pub fn listed_cases() -> Result<BTreeSet<&'static str>, &'static str> {
     Ok(differ.chain(named).collect())
 }
 
+/// Returns the name of each case of `cases` an export writes a trace of: each but those
+/// `export-unexported.txt` leaves out and those `parity-reach.txt` lists as run in process only.
+/// Returns the first line the lists cannot read when one does not.
+#[cfg(feature = "scripts")]
+pub(crate) fn traced<'c>(
+    cases: impl IntoIterator<Item = &'c Case>,
+) -> Result<BTreeSet<String>, &'static str> {
+    let l = lists()?;
+    let alone = |at: &str| l.reach.get(at).is_some_and(|r| r.starts_with(ALONE));
+    Ok((cases.into_iter())
+        .map(|c| shown(&c.root, &c.path))
+        .filter(|at| !l.unexported.contains_key(at.as_str()) && !alone(at))
+        .collect())
+}
+
 /// Returns how far the parity `t` compares, as `parity-reach.txt` states it, `None` for every
 /// operation.
 fn reach(t: &Tally) -> Option<String> {
     match (&t.alone, &t.cut) {
-        (Some(why), _) => Some(format!("in process only: {why}")),
+        (Some(why), _) => Some(format!("{ALONE}{why}")),
         (None, Some((line, kind))) => Some(format!("up to line {line}: {kind}")),
         (None, None) => None,
     }
@@ -491,7 +509,8 @@ impl Counts {
 
 /// Returns the parity's counts, with each problem of the run: a list that does not read, no
 /// operation compared while a case ran both ways or had a step with a wire form, and when
-/// `floor`, each message of the parity table no case sent.
+/// `floor`, each message of the parity table no case sent and an export of calls that checked no
+/// call's result type.
 pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
     let mut out = format!(
         "parity: {} of {} cases run both ways, {} operations compared\n",
@@ -565,7 +584,8 @@ pub(super) fn summary(c: &Counts, floor: bool) -> (String, Vec<String>) {
     }
     let mut problems = Vec::new();
     problems.extend(c.export_failed.iter().map(|f| format!("export: {f}")));
-    if c.exported + c.unexported.len() > 0
+    if floor
+        && c.exported + c.unexported.len() > 0
         && c.all.messages.contains(&Message::Call)
         && c.all.typed == 0
     {
