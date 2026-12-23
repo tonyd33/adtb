@@ -60,12 +60,11 @@ fn error_body(value: &[u8]) -> Vec<u8> {
     w.into_bytes()
 }
 
-/// Serve one connection on `listener`: send `greeting` after Ready in the same write, then the
-/// bytes `answer` returns for each message, until the client closes. Returns whether it did.
+/// Serve one connection on `listener`: send the bytes `answer` returns for each message, the
+/// Hello first, until the client closes. Returns whether it did.
 fn scripted(
     rt: &SimRuntime,
     listener: SocketId,
-    greeting: &[u8],
     answer: &mut dyn FnMut(&Message) -> Vec<u8>,
 ) -> bool {
     let mut io = rt.io();
@@ -111,12 +110,7 @@ fn scripted(
             let Some(m) = messages.push(f).expect("the client's messages reassemble") else {
                 continue;
             };
-            if m.kind == Kind::Hello {
-                out.extend(sent(0, READY, false, &ready_body()));
-                out.extend_from_slice(greeting);
-            } else {
-                out.extend(answer(&m));
-            }
+            out.extend(answer(&m));
         }
         let mut at = 0;
         while at < out.len() {
@@ -165,10 +159,13 @@ fn against<T: Send + 'static>(
         let (server, kinds) = (rt.clone(), asked.clone());
         let thread: ThreadId = rt.spawn("scripted", move || {
             let mut answer = |m: &Message| {
+                if m.kind == Kind::Hello {
+                    return [sent(0, READY, false, &ready_body()), greeting.clone()].concat();
+                }
                 kinds.lock().expect("unpoisoned").push(m.kind);
                 answer(m)
             };
-            assert!(scripted(&server, socket, &greeting, &mut answer));
+            assert!(scripted(&server, socket, &mut answer));
         });
         let options = client::Options::peer("web", None);
         let mut c = Conn::connect(&rt, &addr, &options).expect("the client connects");
@@ -670,3 +667,6 @@ fn a_reply_that_ends_inside_a_message_returns_whole_messages_alone() {
         }
     }
 }
+
+#[path = "wire_peer_fuzz.rs"]
+mod fuzz;
