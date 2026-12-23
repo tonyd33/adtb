@@ -8,6 +8,7 @@ use crate::step::{self, say};
 
 mod agents;
 mod layout;
+mod sdk;
 #[cfg(test)]
 mod tests;
 
@@ -105,8 +106,8 @@ pub(crate) fn join(dir: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Fail when a tracked file of the checkout at `root` breaks a rule of the nested `AGENTS.md`
-/// files or of `docs/SUMMARY.md`, or is named `*_tests.rs`, printing each break. Reads only the
-/// files git tracks.
+/// files, of `docs/SUMMARY.md` or of the SDKs under `sdk`, or is named `*_tests.rs`, printing each
+/// break. Reads only the files git tracks.
 pub(crate) fn run(root: &Path) -> Result<(), String> {
     let tree = Tree::tracked(root)?;
     let problems = problems(&tree)?;
@@ -127,6 +128,7 @@ fn problems(tree: &Tree) -> Result<Vec<String>, String> {
     let mut problems = agents::problems(tree)?;
     problems.extend(summary(tree)?);
     problems.extend(layout::problems(tree));
+    problems.extend(sdk::problems(tree)?);
     Ok(problems)
 }
 

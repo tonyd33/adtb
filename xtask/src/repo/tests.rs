@@ -7,6 +7,11 @@ const FIX: &str = "put a unit test of foo/mod.rs in foo/tests.rs, declared `#[cf
      one of a leaf foo.rs in tests/foo.rs beside it, declared `#[cfg(test)] #[path = \"tests/foo.rs\"] mod tests;`, \
      either in an inline `mod tests` when short, and a whole-database test under the member's tests directory";
 
+const UNREAD: &str =
+    "a manifest or lock file this stage does not read; an SDK declares no dependency";
+const KEYS: &str =
+    r#"["description", "engines", "exports", "license", "name", "private", "type", "version"]"#;
+
 fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
     std::fs::create_dir_all(path.parent().expect("a file under a directory"))
@@ -29,7 +34,7 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 #[test]
-fn only_tracked_files_are_read_or_held_or_refused_by_name() {
+fn only_tracked_files_are_read_or_held_or_refused() {
     let root = std::env::temp_dir().join(format!("xtask-repo-{}", std::process::id()));
     let tracked = [
         (".gitignore", "/work/\n"),
@@ -47,6 +52,19 @@ fn only_tracked_files_are_read_or_held_or_refused_by_name() {
         ("crates/a/src/y/z_tests.rs", ""),
         ("crates/a/src/y/tests.rs", ""),
         ("tool/fixture/x_tests.rs", ""),
+        ("sdk/a/package.json", r#"{"name": "a", "type": "module"}"#),
+        ("sdk/a/long.json", &"1\n".repeat(1501)),
+        ("sdk/a/long.ts", &"1\n".repeat(1501)),
+        ("sdk/a/most.ts", &"1\n".repeat(1500)),
+        ("sdk/a/dash.ts", &String::from('\u{2014}')),
+        ("sdk/a/package-lock.json", "{}"),
+        (
+            "sdk/b/package.json",
+            r#"{"name": "b", "devDependencies": {}}"#,
+        ),
+        ("sdk/c/package.json", "["),
+        ("sdk/c/node_modules/d/index.js", ""),
+        ("sdk/c/requirements-dev.txt", ""),
     ];
     let untracked = [
         ("work/AGENTS.md", "# Work **bold**\n\n`unheld_word`\n"),
@@ -54,6 +72,10 @@ fn only_tracked_files_are_read_or_held_or_refused_by_name() {
         ("docs/manual/b.md", "# B\n"),
         ("lint/notes.md", "notes_word\n"),
         ("crates/a/src/w_tests.rs", ""),
+        (
+            "sdk/a/node_modules/typescript/package.json",
+            r#"{"dependencies": {}}"#,
+        ),
     ];
     for (file, text) in tracked.into_iter().chain(untracked) {
         write(&root, file, text);
@@ -73,6 +95,13 @@ fn only_tracked_files_are_read_or_held_or_refused_by_name() {
             format!("crates/a/src/x_tests.rs: a file named *_tests.rs: {FIX}"),
             format!("crates/a/src/y/z_tests.rs: a file named *_tests.rs: {FIX}"),
             format!("tool/fixture/x_tests.rs: a file named *_tests.rs: {FIX}"),
+            "sdk/a/dash.ts: holds an em dash".to_owned(),
+            "sdk/a/long.ts: 1501 lines, past 1500".to_owned(),
+            format!("sdk/a/package-lock.json: {UNREAD}"),
+            format!("sdk/b/package.json: holds [\"devDependencies\"]; an SDK declares no dependency, and its keys are {KEYS}"),
+            "sdk/c/node_modules/d/index.js: an installed package; an SDK has none".to_owned(),
+            "sdk/c/package.json: does not read as JSON: EOF while parsing a list at line 1 column 1".to_owned(),
+            format!("sdk/c/requirements-dev.txt: {UNREAD}"),
         ])
     );
 }

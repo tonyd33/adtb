@@ -48,7 +48,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   holding an em dash or bold, or naming a path, word, package, test target or nextest profile the
   tracked tree lacks, and on a page under `docs/manual`, `docs/spec` or `docs/design` that
   `docs/SUMMARY.md` omits or a path it lists that is no tracked file, and on any file named
-  `*_tests.rs`, printing where the test goes instead. With REVSET it
+  `*_tests.rs`, printing where the test goes instead, and, under `sdk/`, on a manifest that may declare
+  a dependency, a lock file, an installed package, an em dash and a source past 1500 lines. With REVSET it
   also checks the lint and structure allowlists, the size budget and the upward references
   against those of the parent of REVSET's root.
   First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and
@@ -64,7 +65,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   `adtb serve` children, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on a message of the parity table no replay sent and on a call whose result type
-  differs from its bundle descriptor's. Each of its steps runs as a process group of its own,
+  differs from its bundle descriptor's. Beside the replay it checks `sdk/typescript`: that each
+  edition descriptor is what `adtb describe --edition` writes, its types with `tsc`, and its unit
+  tests and its end-to-end tests against `adtb serve` with `node --test`. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.
   In the memory scope on 8 or more cores the build runs beside clippy, which builds into
   `target/clippy`, and once it passes the suite, the damage profile and the `sdk` stage run at once, the damage
