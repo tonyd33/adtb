@@ -94,7 +94,8 @@ struct Run {
         requires = "parity",
         help = "write each case's trace under DIR: the operations of its run through the client, \
                 the outcome each had in process, the database file they start from and the \
-                descriptor of each bundle they bind"
+                descriptor of each bundle they bind; and, for the end-to-end tests of a client, \
+                an authority, server and client certificate under DIR/tls"
     )]
     export: Option<PathBuf>,
     #[arg(
@@ -384,6 +385,10 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
     let mut out = io::stdout();
     let report = runner::run(all, &options, &mut out).map_err(|e| format!("stdout: {e}"))?;
     out.flush().map_err(|e| format!("stdout: {e}"))?;
+    #[cfg(feature = "scripts")]
+    if let Some(dir) = &run.export {
+        crate::trace::certs::written(dir)?;
+    }
     Ok(if report.ok() {
         ExitCode::SUCCESS
     } else {

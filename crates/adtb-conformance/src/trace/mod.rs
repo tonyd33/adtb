@@ -3,6 +3,7 @@
 //! descriptor of each bundle they bind, for a client in another language to replay; and the
 //! comparison of what a replay observed with the trace.
 
+pub(crate) mod certs;
 pub(crate) mod compare;
 pub(crate) mod json;
 pub(crate) mod replay;

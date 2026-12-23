@@ -10,7 +10,7 @@ publish.workspace = true
 # Cap the heap of the binary, as tests cap theirs.
 test-heap-cap = ["adtb-lang/test-heap-cap"]
 # Run the engine scripts, which open the engine with its testing knobs.
-scripts = ["adtb/testing", "dep:adtb-simkit"]
+scripts = ["adtb/testing", "dep:adtb-simkit", "dep:adtb-testkit"]
 
 [dependencies]
 clap.workspace = true
@@ -21,6 +21,7 @@ adtb-script.workspace = true
 adtb-sim.workspace = true
 adtb-wire.workspace = true
 adtb-simkit = { workspace = true, optional = true }
+adtb-testkit = { workspace = true, optional = true }
 adtb-server.workspace = true
 adtb-client.workspace = true
 adtb-sys.workspace = true
