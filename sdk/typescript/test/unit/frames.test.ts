@@ -73,8 +73,36 @@ test("a header is refused by itself for its kind, stream, length, flags or reser
   }
 });
 
+test("inside a message, only an Error or an End stating `incomplete` ends the stream", () => {
+  const whole = hex("00 00 00 00 00 00 00 00 01 00 00 00");
+  const incomplete = hex("00 00 00 00 00 00 00 00 01 00 00 01 01 00");
+  let ended = 0;
+  for (const kind of [0x50, 0x54, 0x55, 0x56] as const) {
+    for (const body of [whole, incomplete]) {
+      for (let cut = 0; cut <= body.length; cut++) {
+        const messages = new Messages();
+        messages.push({ stream: 2, kind: 0x51, more: true, body: hex("01") });
+        messages.push({ stream: 1, kind: 0x51, more: true, body: hex("01 01") });
+        const push = (): unknown => {
+          messages.push({ stream: 1, kind, more: true, body: body.subarray(0, cut) });
+          return messages.push({ stream: 1, kind, more: false, body: body.subarray(cut) });
+        };
+        if (kind === 0x55 || (kind === 0x54 && body === incomplete)) {
+          assert.deepEqual(push(), { stream: 1, kind, body: Uint8Array.from(body) });
+          const other = messages.push({ stream: 2, kind: 0x51, more: false, body: hex("61") });
+          assert.deepEqual(other, { stream: 2, kind: 0x51, body: hex("01 61") });
+          ended += 1;
+        } else {
+          assert.throws(push, MalformedError, `kind ${kind} split at ${cut}`);
+        }
+      }
+    }
+  }
+  assert.equal(ended, 13 + 15 + 15);
+});
+
 test("a message that changes its kind or outgrows the bound is malformed", () => {
-  const part = (stream: number, kind: 0x51 | 0x54, size: number): Frame => ({
+  const part = (stream: number, kind: 0x50 | 0x51, size: number): Frame => ({
     stream,
     kind,
     more: true,
@@ -82,7 +110,7 @@ test("a message that changes its kind or outgrows the bound is malformed", () =>
   });
   const changed = new Messages();
   changed.push(part(1, 0x51, 1));
-  assert.throws(() => changed.push(part(1, 0x54, 1)), MalformedError);
+  assert.throws(() => changed.push(part(1, 0x50, 1)), MalformedError);
   const bounded = new Messages(8);
   bounded.push(part(1, 0x51, 5));
   bounded.push(part(2, 0x51, 3));

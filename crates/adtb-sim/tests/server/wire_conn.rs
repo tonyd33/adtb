@@ -271,6 +271,8 @@ struct Client {
     stale: Vec<Ticket>,
     decoder: Decoder,
     messages: Reassembler,
+    /// The header of each frame received, in order.
+    frames: Vec<wire::Header>,
     got: VecDeque<Message>,
     ended: bool,
     /// What a failure to decode the server's bytes names.
@@ -304,6 +306,7 @@ impl Client {
                 buffered_bytes: 1 << 24,
                 partial_streams: 64,
             }),
+            frames: Vec::new(),
             got: VecDeque::new(),
             ended: false,
             case: String::new(),
@@ -400,6 +403,7 @@ impl Client {
             let f = (self.decoder.next(&mut input))
                 .unwrap_or_else(|e| panic!("{}: the server's frames decode: {e:?}", self.case));
             let Some(f) = f else { return };
+            self.frames.push(f.header);
             let m = (self.messages.push(f)).unwrap_or_else(|e| {
                 panic!("{}: the server's messages reassemble: {e:?}", self.case)
             });
@@ -1279,6 +1283,9 @@ mod faults;
 
 #[path = "wire_auth.rs"]
 mod auth;
+
+#[path = "wire_credit.rs"]
+mod credit;
 
 #[path = "wire_peer.rs"]
 mod peer;

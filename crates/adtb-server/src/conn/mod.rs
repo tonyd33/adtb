@@ -497,18 +497,11 @@ impl<R: Runtime> Wire<R> {
             if turn.draining {
                 st.stop(Stop::Shutdown);
             }
-            if let Err(e) = st.pump(turn.waker, turn.sent) {
-                st.stop(Stop::Cancel);
-                settled.push((id, error(&e)));
-                continue;
-            }
+            st.pump(turn.waker, turn.sent);
             match st.idle_at(turn.now) {
                 Some(at) if at <= turn.now => {
                     st.stop(Stop::Idle);
-                    if let Err(e) = st.pump(turn.waker, turn.sent) {
-                        settled.push((id, error(&e)));
-                        continue;
-                    }
+                    st.pump(turn.waker, turn.sent);
                 }
                 Some(at) => wake = Some(wake.map_or(at, |w| w.min(at))),
                 None => {}
@@ -532,7 +525,7 @@ impl<R: Runtime> Wire<R> {
             _ => HANDSHAKE_FRAME,
         };
         while let Some((id, msg)) = self.ctl.front_mut() {
-            if !frame(out, bound, &mut self.appended, (*id, msg), max) {
+            if frame(out, bound, &mut self.appended, (*id, msg), max).is_none() {
                 return;
             }
             if msg.at == msg.body.len() {
@@ -543,31 +536,27 @@ impl<R: Runtime> Wire<R> {
             return;
         };
         loop {
-            let ids: Vec<u32> = (s.streams.range(s.turn..).chain(s.streams.range(..s.turn)))
-                .filter(|(_, st)| !st.msgs.is_empty())
-                .map(|(&id, _)| id)
-                .collect();
-            if ids.is_empty() {
-                return;
-            }
-            for id in ids {
+            let (before, after): (Vec<u32>, Vec<u32>) =
+                s.streams.keys().partition(|&&id| id < s.turn);
+            let mut any = false;
+            for id in after.into_iter().chain(before) {
                 let st = s
                     .streams
                     .get_mut(&id)
                     .expect("the id was listed from the map");
-                let msg = st
-                    .msgs
-                    .front_mut()
-                    .expect("the stream was listed with a message");
-                if !frame(out, bound, &mut self.appended, (id, msg), max) {
-                    s.turn = id;
-                    return;
-                }
-                if msg.at == msg.body.len() {
-                    let msg = st.msgs.pop_front().expect("the front message was framed");
-                    st.framed(self.appended, &msg);
+                match st.frame_data(id, (out, bound), &mut self.appended, max) {
+                    None => continue,
+                    Some(true) => {}
+                    Some(false) => {
+                        s.turn = id;
+                        return;
+                    }
                 }
                 s.turn = id.wrapping_add(1);
+                any = true;
+            }
+            if !any {
+                return;
             }
         }
     }
@@ -606,25 +595,25 @@ impl<R: Runtime> Service for Wire<R> {
             self.ctl.push_back((id, Msg::new(kind, body)));
         }
         for st in s.streams.values_mut() {
-            st.stop(Stop::Fatal(Box::new(e.clone())));
+            st.stop(Stop::Failed(Box::new(e.clone())));
         }
         s.failed = Some(e);
     }
 }
 
 /// Append the next frame of `msg` on stream `id`, at most `max` bytes of body, when `out` has
-/// room for it within `bound`. Returns whether it did.
+/// room for it within `bound`. Returns the bytes of body it holds, `None` without room.
 fn frame(
     out: &mut Vec<u8>,
     bound: usize,
     appended: &mut u64,
     (id, msg): (u32, &mut Msg),
     max: u32,
-) -> bool {
+) -> Option<usize> {
     let left = msg.body.len() - msg.at;
     let len = left.min(max as usize);
     if out.len() + 12 + len > bound {
-        return false;
+        return None;
     }
     let header = Header {
         length: u32::try_from(len).expect("a frame body is at most max_frame"),
@@ -640,7 +629,7 @@ fn frame(
     out.extend_from_slice(&msg.body[msg.at..msg.at + len]);
     msg.at += len;
     *appended += (12 + len) as u64;
-    true
+    Some(len)
 }
 
 /// Returns the stream of the request `m`, its task submitted and blocked on credit for at most

@@ -173,11 +173,13 @@ Postconditions of a connection:
   bound, which a client that does not read reaches.
 - It encodes frames into a bounded outbound buffer, one frame per ready
   stream in turn. It encodes a stream's result data only within the
-  stream's wire credit, and supplies the stream's task capacity only as
-  far as that credit and the buffer's room allow, so a stream without
-  credit or a peer that does not read stops production at the engine's
-  bounded handoff (§1.2). It acknowledges a result's drain once the
-  `Send` of its last bytes has completed.
+  stream's wire credit, splitting a message larger than it and taking
+  the credit as it encodes each frame, and supplies the stream's task
+  capacity only as far as that credit and the buffer's room allow, so a
+  stream without credit or a peer that does not read stops production at
+  the engine's bounded handoff (§1.2). It acknowledges a result's drain
+  once the `Send` of its last bytes has completed. A stream that ends
+  inside a message drops the rest of it.
 - A `Recv` of zero or a `Reset` on its socket is a disconnect, as §1.3
   and §3.3 state.
 - It ends by sending its final frames, shutting its socket's sending

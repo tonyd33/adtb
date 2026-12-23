@@ -1,7 +1,8 @@
 import { type Reader, whole } from "./bytes.ts";
 import { EncodeError, MalformedError } from "./errors.ts";
 import { Got, type GotKind, type SentKind } from "./frames.ts";
-import { type End, readEnd, readTxn } from "./messages.ts";
+import { type End, readEnd } from "./end.ts";
+import { readTxn } from "./messages.ts";
 import { type Type, readType } from "./types.ts";
 import type { Codec, Value } from "./value.ts";
 

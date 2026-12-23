@@ -10,6 +10,8 @@ use adtb::runtime::{Instant, Runtime};
 use adtb::{Completion, Error, FatalReason, Layout, Observation, RejectReason, RetryReason, Task};
 use adtb_wire::wire::{End, Kind, Position, Writer};
 
+use super::frame;
+
 /// The most task capacity a stream supplies at once.
 const SUPPLY: u64 = 64 << 10;
 
@@ -40,22 +42,15 @@ enum Unit {
     Row(Vec<u8>),
 }
 
-impl Unit {
-    fn len(&self) -> usize {
-        match self {
-            Unit::ResultType(b) | Unit::Row(b) => b.len(),
-        }
-    }
-}
-
 /// Why the server stopped a stream's call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stop {
     Cancel,
     Shutdown,
     Idle,
-    /// The database stopped on this fatal failure.
-    Fatal(Box<Error>),
+    /// This failure ends it: a fatal one that stopped the database, or a batch with no wire
+    /// encoding.
+    Failed(Box<Error>),
 }
 
 pub(super) struct Stream<R: Runtime> {
@@ -65,7 +60,7 @@ pub(super) struct Stream<R: Runtime> {
     credit: u64,
     layout: Option<Arc<Layout>>,
     pending: VecDeque<Unit>,
-    pub(super) msgs: VecDeque<Msg>,
+    msgs: VecDeque<Msg>,
     /// The elements of every Rows message framed whole.
     rows: u64,
     /// The elements of every batch the task produced.
@@ -121,14 +116,15 @@ impl<R: Runtime> Stream<R> {
         self.credit = self.credit.saturating_add(u64::from(increment));
     }
 
-    /// Stop the call for `why`, dropping the result data not begun.
+    /// Stop the call for `why`, dropping the result data not framed, the rest of a message framed
+    /// in part included.
     pub(super) fn stop(&mut self, why: Stop) {
         if self.stop.is_some() || self.done.is_some() {
             return;
         }
         match why {
             Stop::Idle => self.task.expire_idle(self.limit),
-            Stop::Cancel | Stop::Shutdown | Stop::Fatal(_) => self.task.cancel(),
+            Stop::Cancel | Stop::Shutdown | Stop::Failed(_) => self.task.cancel(),
         }
         self.stop = Some(why);
         self.drop_unsent();
@@ -136,16 +132,16 @@ impl<R: Runtime> Stream<R> {
 
     fn drop_unsent(&mut self) {
         self.pending.clear();
-        self.msgs.retain(|m| m.at > 0);
+        self.msgs.clear();
     }
 
     /// Take what the task has for it, form the messages its credit allows and supply the task
-    /// capacity within that credit. Returns the error to end it with when a batch has no wire
-    /// encoding.
-    pub(super) fn pump(&mut self, waker: &Waker, sent: u64) -> Result<(), Error> {
+    /// capacity within that credit. Stop the call when a batch has no wire encoding.
+    pub(super) fn pump(&mut self, waker: &Waker, sent: u64) {
         loop {
             if self.done.is_some() {
-                return Ok(());
+                self.drop_unsent();
+                return;
             }
             let sent_all = self.pending.is_empty() && self.msgs.is_empty() && sent >= self.data_end;
             let ready = !self.drained && (sent_all || self.stop.is_some());
@@ -168,8 +164,10 @@ impl<R: Runtime> Stream<R> {
                     if self.stop.is_none() {
                         let layout = (self.layout.as_ref())
                             .expect("a task observes a result's layout before its first batch");
-                        self.pending
-                            .extend(layout.rows(&b)?.into_iter().map(Unit::Row));
+                        match layout.rows(&b) {
+                            Ok(rows) => self.pending.extend(rows.into_iter().map(Unit::Row)),
+                            Err(e) => self.stop(Stop::Failed(Box::new(e))),
+                        }
                     }
                     b.release();
                 }
@@ -196,85 +194,85 @@ impl<R: Runtime> Stream<R> {
                 .supply(usize::try_from(room).unwrap_or(usize::MAX));
             self.supplied = true;
         }
-        Ok(())
     }
 
-    /// Form the result data pending into messages, each within the credit left.
+    /// Form the result data pending into messages, up to the first message that passes the credit
+    /// left: it is framed in part, and the rest once more credit comes.
     fn form(&mut self) {
-        while let Some(front) = self.pending.front() {
-            if let Unit::ResultType(_) = front {
-                if (front.len() as u64) > self.credit {
-                    return;
-                }
-                let Some(Unit::ResultType(body)) = self.pending.pop_front() else {
-                    unreachable!("the front unit is a ResultType");
-                };
-                self.credit -= body.len() as u64;
-                self.msgs.push_back(Msg::new(Kind::ResultType, body));
-                continue;
-            }
-            let (mut count, mut bytes) = (0u64, 0usize);
-            for u in &self.pending {
-                let Unit::Row(r) = u else { break };
-                let total = varint_len(count + 1) + bytes + r.len();
-                if total as u64 > self.credit {
-                    break;
-                }
-                count += 1;
-                bytes += r.len();
-            }
-            if count == 0 {
-                return;
-            }
-            let mut w = Writer::new();
-            w.uvarint(count);
-            for _ in 0..count {
-                let Some(Unit::Row(r)) = self.pending.pop_front() else {
-                    unreachable!("the rows counted are pending");
-                };
-                w.fixed(&r);
-            }
-            let body = w.into_bytes();
-            self.credit -= body.len() as u64;
-            self.msgs.push_back(Msg {
-                rows: count,
-                ..Msg::new(Kind::Rows, body)
-            });
+        let unframed: usize = self.msgs.iter().map(|m| m.body.len() - m.at).sum();
+        let mut left = self.credit.saturating_sub(unframed as u64);
+        while left > 0 {
+            let msg = match self.pending.pop_front() {
+                None => return,
+                Some(Unit::ResultType(body)) => Msg::new(Kind::ResultType, body),
+                Some(Unit::Row(first)) => self.rows_from(first, left),
+            };
+            left = left.saturating_sub(msg.body.len() as u64);
+            self.msgs.push_back(msg);
         }
     }
 
-    /// Note that the frames of its data messages end at `end` and that `msg` was framed whole.
-    pub(super) fn framed(&mut self, end: u64, msg: &Msg) {
-        self.data_end = end;
-        self.rows += msg.rows;
-        self.described_sent += u64::from(msg.kind == Kind::ResultType);
+    /// Returns a Rows message of `first` and as many of the rows pending after it as `most` bytes
+    /// hold with it.
+    fn rows_from(&mut self, first: Vec<u8>, most: u64) -> Msg {
+        let (mut count, mut bytes) = (1u64, first);
+        while let Some(Unit::Row(r)) = self.pending.front() {
+            if (varint_len(count + 1) + bytes.len() + r.len()) as u64 > most {
+                break;
+            }
+            bytes.extend_from_slice(r);
+            count += 1;
+            self.pending.pop_front();
+        }
+        let mut w = Writer::new();
+        w.uvarint(count);
+        w.fixed(&bytes);
+        Msg {
+            rows: count,
+            ..Msg::new(Kind::Rows, w.into_bytes())
+        }
+    }
+
+    /// Append the next frame of its data to `out` as [`frame`] does, within its credit, which the
+    /// frame takes. Returns `None` when it has no data to frame or no credit, else whether `out`
+    /// had room.
+    pub(super) fn frame_data(
+        &mut self,
+        id: u32,
+        (out, bound): (&mut Vec<u8>, usize),
+        appended: &mut u64,
+        max: u32,
+    ) -> Option<bool> {
+        let most = u32::try_from(self.credit).map_or(max, |c| c.min(max));
+        let msg = self.msgs.front_mut().filter(|_| most > 0)?;
+        let Some(len) = frame(out, bound, appended, (id, msg), most) else {
+            return Some(false);
+        };
+        self.credit -= len as u64;
+        self.data_end = *appended;
+        if let Some(msg) = self.msgs.pop_front_if(|m| m.at == m.body.len()) {
+            self.rows += msg.rows;
+            self.described_sent += u64::from(msg.kind == Kind::ResultType);
+        }
+        Some(true)
     }
 
     /// Returns when it has been blocked on credit for its limit, starting its clock at `now` when
     /// it becomes blocked; `None` while it is not.
     pub(super) fn idle_at(&mut self, now: Instant) -> Option<Instant> {
-        let waiting = self.done.is_none() && self.stop.is_none() && self.msgs.is_empty();
-        let blocked = waiting
-            && (self
-                .pending
-                .front()
-                .is_some_and(|u| u.len() as u64 > self.credit)
-                || (self.credit == 0 && !self.produced));
-        if !blocked {
+        let unsent = !self.msgs.is_empty() || !self.pending.is_empty() || !self.produced;
+        if self.done.is_some() || self.stop.is_some() || self.credit > 0 || !unsent {
             self.blocked_since = None;
             return None;
         }
         Some(*self.blocked_since.get_or_insert(now) + self.limit)
     }
 
-    /// Returns the final message once every message formed has been framed and the task has
-    /// settled: End, TxnOpened naming the transaction a Begin opened, or Error with the encoded
+    /// Returns the final message once the task has settled, which ends the stream whatever it has
+    /// framed of a message: End, TxnOpened naming the transaction a Begin opened, or Error with the encoded
     /// prelude `Error`.
     pub(super) fn last(&self) -> Option<(Kind, Vec<u8>)> {
         let c = self.done.as_ref()?;
-        if !self.msgs.is_empty() {
-            return None;
-        }
         let incomplete = self.rows < self.produced_rows || self.described_sent < self.described;
         let end = |commit: Option<adtb::Position>,
                    snapshot: Option<adtb::Position>,
@@ -306,7 +304,7 @@ impl<R: Runtime> Stream<R> {
                     }
                 );
                 return Some(match &self.stop {
-                    Some(Stop::Shutdown | Stop::Fatal(_)) if cancelled => error(&self.stopped()),
+                    Some(Stop::Shutdown | Stop::Failed(_)) if cancelled => error(&self.stopped()),
                     _ => error(e),
                 });
             }
@@ -322,7 +320,7 @@ impl<R: Runtime> Stream<R> {
     fn stopped(&self) -> Error {
         match &self.stop {
             Some(Stop::Shutdown) => shutdown(),
-            Some(Stop::Fatal(e)) => (**e).clone(),
+            Some(Stop::Failed(e)) => (**e).clone(),
             Some(Stop::Idle | Stop::Cancel) | None => Error::Rejected {
                 reason: RejectReason::Cancelled,
             },

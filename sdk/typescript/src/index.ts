@@ -22,13 +22,13 @@ export {
   UnwrittenError,
 } from "./errors.ts";
 export type { ConnectReason, ErrorClass } from "./errors.ts";
+export type { End } from "./end.ts";
 export type {
   BeginOptions,
   Binding,
   CallOptions,
   CommitOptions,
   Durability,
-  End,
   Param,
   Ready,
   RunOptions,

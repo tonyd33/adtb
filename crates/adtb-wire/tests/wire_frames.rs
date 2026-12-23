@@ -276,16 +276,71 @@ fn interleaved_messages_discard_and_finish() {
     );
 }
 
+/// Contract: after a frame with `MORE`, an Error, and an End with the option `incomplete`, end the
+/// stream and drop the unfinished message; an End without it and every other kind are malformed.
+/// The End may itself be split.
+#[test]
+fn an_error_or_an_incomplete_end_alone_ends_a_stream_inside_a_message() {
+    const WHOLE: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+    const INCOMPLETE: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0];
+    let limits = MessageLimits {
+        message_bytes: 32,
+        buffered_bytes: 32,
+        partial_streams: 2,
+    };
+    let kinds = (0x50..=0x59).filter_map(|k| Kind::try_from(k).ok());
+    let mut ended = 0;
+    for kind in kinds {
+        for (body, incomplete) in [(WHOLE, false), (INCOMPLETE, true)] {
+            for cut in 0..=body.len() {
+                let mut r = Reassembler::new(limits);
+                assert_eq!(r.push(frame(2, Kind::Rows, b"xy", true)), Ok(None));
+                assert_eq!(r.push(frame(1, Kind::Rows, b"abc", true)), Ok(None));
+                let case = format!("{kind:?} of {body:?} split at {cut}");
+                let first = r.push(frame(1, kind, &body[..cut], true));
+                let got = first.and_then(|_| r.push(frame(1, kind, &body[cut..], false)));
+                let whole = |body: &[u8]| Message {
+                    stream: StreamId(1),
+                    kind,
+                    body: body.to_vec(),
+                };
+                let want = match kind {
+                    Kind::Error => Ok(Some(whole(body))),
+                    Kind::End if incomplete => Ok(Some(whole(body))),
+                    Kind::End => Err(Error::Unfinished { stream: 1 }),
+                    Kind::Rows => Ok(Some(whole(&[b"abc", body].concat()))),
+                    kind => Err(Error::KindChanged {
+                        stream: 1,
+                        expected: 0x51,
+                        actual: kind as u8,
+                    }),
+                };
+                assert_eq!(want, got, "{case}");
+                if got.is_ok() {
+                    assert_eq!((2, 1), (r.buffered_bytes(), r.partial_streams()), "{case}");
+                    ended += usize::from(kind != Kind::Rows);
+                }
+            }
+        }
+    }
+    let (whole, incomplete) = (WHOLE.len() + 1, INCOMPLETE.len() + 1);
+    assert_eq!(
+        whole + 2 * incomplete,
+        ended,
+        "both Errors and one End at each split"
+    );
+}
+
 #[test]
 fn reassembly_rejects_kind_compression_and_length_without_losing_state() {
     let mut receiver = Reassembler::new(limits());
     assert_eq!(receiver.push(frame(1, Kind::Rows, b"ab", true)), Ok(None));
     assert_eq!(
-        receiver.push(frame(1, Kind::End, b"cd", false)),
+        receiver.push(frame(1, Kind::ArrowBatch, b"cd", false)),
         Err(Error::KindChanged {
             stream: 1,
             expected: 0x51,
-            actual: 0x54
+            actual: 0x53
         })
     );
     let mut bad = frame(1, Kind::Rows, b"cd", false);

@@ -1,4 +1,5 @@
 import { Reader, concat, written } from "./bytes.ts";
+import { readEnd } from "./end.ts";
 import { MalformedError } from "./errors.ts";
 
 /** The messages this client sends. */
@@ -141,9 +142,17 @@ export class Frames {
   }
 }
 
+interface Partial {
+  readonly kind: GotKind;
+  readonly parts: Uint8Array[];
+  readonly size: number;
+  /** Whether it ends its stream in place of the rest of another message. */
+  readonly cut: boolean;
+}
+
 /** Joins the frames of each stream into messages. */
 export class Messages {
-  readonly #partial = new Map<number, { kind: GotKind; parts: Uint8Array[]; size: number }>();
+  readonly #partial = new Map<number, Partial>();
   readonly #most: number;
   #held = 0;
 
@@ -151,27 +160,36 @@ export class Messages {
     this.#most = most;
   }
 
-  /** Returns the message `frame` completes. */
+  /**
+   * Returns the message `frame` completes. An Error, and an End that states `incomplete`, end a
+   * stream whose message is unfinished and discard that message.
+   */
   push(frame: Frame): Message | undefined {
     const { stream, kind, more, body } = frame;
     const begun = this.#partial.get(stream);
-    if (begun !== undefined && begun.kind !== kind) {
+    const changed = begun !== undefined && begun.kind !== kind;
+    if (changed && kind !== Got.Error && kind !== Got.End) {
       throw new MalformedError(`a message on stream ${stream} changes its kind`);
     }
-    if (this.#held + body.length > this.#most) {
+    if (begun !== undefined) this.#held -= begun.size;
+    const joined = changed ? undefined : begun;
+    const parts = joined?.parts ?? [];
+    if (body.length > 0) parts.push(body);
+    const size = (joined?.size ?? 0) + body.length;
+    const cut = changed || (begun?.cut ?? false);
+    if (this.#held + size > this.#most) {
       throw new MalformedError(`messages of more than ${this.#most} bytes are unfinished`);
     }
     if (more) {
-      const into = begun ?? { kind, parts: [], size: 0 };
-      if (body.length > 0) into.parts.push(body);
-      into.size += body.length;
-      this.#held += body.length;
-      this.#partial.set(stream, into);
+      this.#held += size;
+      this.#partial.set(stream, { kind, parts, size, cut });
       return undefined;
     }
-    if (begun === undefined) return { stream, kind, body };
     this.#partial.delete(stream);
-    this.#held -= begun.size;
-    return { stream, kind, body: concat([...begun.parts, body]) };
+    const whole = parts[0] !== undefined && parts.length === 1 ? parts[0] : concat(parts);
+    if (cut && kind === Got.End && !readEnd(whole).incomplete) {
+      throw new MalformedError(`an End on stream ${stream} leaves a message unfinished`);
+    }
+    return { stream, kind, body: whole };
   }
 }

@@ -49,6 +49,10 @@ pub enum Error {
         expected: u8,
         actual: u8,
     },
+    /// An End that does not state `incomplete` follows an unfinished message on its stream.
+    Unfinished {
+        stream: u32,
+    },
     CompressedFrame,
     LengthMismatch {
         declared: u32,

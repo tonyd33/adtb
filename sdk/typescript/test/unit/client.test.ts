@@ -190,6 +190,44 @@ test("data messages split at every byte join, whatever streams they alternate wi
   assert.equal(texts.length, 2);
 });
 
+test("a reply that ends inside a message returns whole messages alone", async () => {
+  const cut = hex("00 00 00 00 00 00 00 00 01 00 00 01 01 00");
+  const ends = [
+    [frame(Got.End, 1, cut), "incomplete"],
+    [frame(Got.Error, 1, CANCELLED), "Cancelled"],
+    [frame(Got.End, 1, END), "malformed"],
+  ] as const;
+  for (const [end, outcome] of ends) {
+    const reply = concat([
+      frame(Got.Rows, 1, hex("01 02 61 62")),
+      frame(Got.Rows, 1, hex("01 04 61"), true),
+      end,
+    ]);
+    await against(
+      (a) => {
+        if (a.kind === Sent.Ping) return frame(Got.Pong, 0, a.body);
+        return a.kind === Sent.Call ? reply : NONE;
+      },
+      async (client) => {
+        const c = await client();
+        const replied = c.call(1, NONE, TEXTS);
+        if (outcome === "malformed") {
+          await assert.rejects(replied, MalformedError);
+          await assert.rejects(c.ping(), UnwrittenError);
+          return;
+        }
+        if (outcome === "Cancelled") {
+          await assert.rejects(replied, { reason: outcome });
+        } else {
+          const { rows, end } = await replied;
+          assert.deepEqual([rows, end.incomplete], [["ab"], true]);
+        }
+        await c.ping();
+      },
+    );
+  }
+});
+
 test("ad hoc text reads each result by its own type, and rows before a type are malformed", async () => {
   const replies = [
     concat([

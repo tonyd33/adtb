@@ -11,12 +11,12 @@ import {
   UnsettledError,
 } from "./errors.ts";
 import { Got, type GotKind, HANDSHAKE_FRAME, Sent, type SentKind } from "./frames.ts";
+import type { End } from "./end.ts";
 import {
   type BeginOptions,
   type Binding,
   type CallOptions,
   type CommitOptions,
-  type End,
   LEAST_CREDIT,
   type Param,
   type Ready,

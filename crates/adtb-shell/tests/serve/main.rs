@@ -14,7 +14,7 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::certs::{Cert, Profile, always, pem};
 use adtb_testkit::scratch::Scratch;
 use adtb_wire::wire::Refusal;
-use adtb_wire::wire::{CallOptions, Type, Value};
+use adtb_wire::wire::{CallOptions, LEAST_CREDIT, Param, Type, Value};
 use rustls::pki_types::CertificateDer;
 
 use served::{Served, arg, create, shell, shell_with};
@@ -150,6 +150,40 @@ insert users { name: "fay" }
     let mut gids = lines(&out.stdout);
     gids.sort();
     assert_eq!(vec![r#""g-ann""#, r#""g-ed""#], gids, "{out:?}");
+}
+
+/// Contract: a client granting the least credit, and back only what it receives, gets a row larger
+/// than it whole from a served database.
+#[test]
+fn a_row_larger_than_the_least_credit_reaches_the_client_whole() {
+    let (dir, db) = seeded("serve-credit");
+    let sock = dir.socket("db.sock");
+    let served = Served::start(&db, &["--unix", arg(&sock)], 1, &dir.join("serve.err"))
+        .unwrap_or_else(|(s, err)| panic!("adtb serve exits {s}: {err}"));
+    let rt = OsRuntime::new(dir.path(), Backend::Pool { threads: 2 });
+    let options = Options {
+        credit: LEAST_CREDIT,
+        ..Options::peer("owner", None)
+    };
+    let mut c = Client::connect(&rt, &Addr::Unix(sock), &options).expect("the client connects");
+    for length in [16_379, 16_380, 200_000] {
+        let long = "x".repeat(length);
+        let p = Param {
+            name: "p".into(),
+            ty: Type::Text,
+            value: Value::Text(long.clone()),
+        };
+        let reply = c.call_text("from x in [1] select p", vec![p], CallOptions::default());
+        let reply = reply.unwrap_or_else(|e| panic!("a row of {length}: {e}"));
+        let rows = reply.results[0].elements(&Type::Text).expect("texts");
+        assert!(
+            matches!(&rows[..], [Value::Text(t)] if *t == long),
+            "a row of {length} is whole"
+        );
+    }
+    c.goodbye().expect("the server closes");
+    let (status, err) = served.stop(libc::SIGTERM);
+    assert!(status.success(), "adtb serve exits {status}: {err}");
 }
 
 #[test]

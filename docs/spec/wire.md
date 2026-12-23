@@ -108,6 +108,12 @@ current one, but it may send frames of other streams between the
 frames of one message. A sender may split any message at any byte
 boundary.
 
+The server may end a stream inside a message: Error, or End with the
+option `incomplete` (§5.6), may follow a frame that has `MORE` set. It
+closes the stream, and the receiver must discard the unfinished
+message. Any other kind there, an End without the option included, is
+malformed.
+
 The server must interleave frames fairly: while several streams have
 frames ready and credit to send them (§5.5), it sends one frame of
 each in turn. A stream with a large result therefore delays a short
@@ -655,8 +661,10 @@ ArrowSchema, ArrowBatch, FeedSnapshot, FeedSnapshotEnd and FeedChanges
 frames, counted as the bytes on the wire after compression. A request
 grants initial credit; Credit adds its increment to the stream's
 credit, saturating at 2^64 - 1. The server must not send a data frame
-whose body exceeds the remaining credit; it may split a message (§2.2)
-to use exactly what remains. End, Error and TxnOpened consume no
+whose body exceeds the remaining credit. It must split a message (§2.2)
+that is larger than the credit left and send the part the credit
+allows, so a client that grants back only the bytes it receives gets
+every result whole, whatever its size. End, Error and TxnOpened consume no
 credit. A request with an initial credit below 16384 is answered with
 Error `Malformed`.
 
@@ -670,7 +678,7 @@ AppendData bodies, by the same rules in the other direction (§7.3).
 
 | Field | Encoding | Meaning |
 | --- | --- | --- |
-| `rows` | `u64` | Number of result elements sent |
+| `rows` | `u64` | Number of result elements sent in whole messages; those of a message the End leaves unfinished (§2.2) are not counted |
 | `attempts` | `uvarint` | Times the server ran the call (§6.4); 1 when not retried |
 | `commit` | `opt position` | The commit position, for a call that committed |
 | `snapshot` | `opt position` | The position of the snapshot a call that only read was evaluated at |

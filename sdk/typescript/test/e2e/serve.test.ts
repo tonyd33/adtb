@@ -271,6 +271,19 @@ test("two transactions that conflict both commit, one of them run again", async 
   });
 });
 
+test("a row larger than the least credit arrives whole on a connection that serves on", async () => {
+  await using({ credit: 16384 }, async (c) => {
+    for (const length of [16_379, 16_380, 200_000]) {
+      const long = "x".repeat(length);
+      const text = 'from i in items where i.name == "a" select p';
+      const { results } = await c.text(text, [{ name: "p", type: TEXT, value: long }]);
+      assert.equal(results.length, 1);
+      assert.ok(results[0]?.rows.length === 1 && results[0].rows[0] === long, `${length} bytes`);
+    }
+    await c.ping();
+  });
+});
+
 test("results past the credit first granted arrive whole on streams that run at once", async () => {
   await using({ credit: 16384, maxFrame: 16384 }, async (c) => {
     const long = "x".repeat(10_000);
