@@ -83,6 +83,7 @@ fn setup(script: &Script, dir: &Path) -> Run {
         sim.run(|rt| match opened(&rt, script, dir) {
             Err(why) => out.stopped = Some(why),
             Ok((db, _)) => {
+                out.database = Some(FILE.to_owned());
                 match passwords_set(&db) {
                     Ok(roles) => out.roles = roles,
                     Err(why) => out.stopped = Some(why),

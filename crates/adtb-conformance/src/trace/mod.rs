@@ -23,11 +23,11 @@ use crate::parity::{CLIENT, Export, Run, hex, password};
 /// The trace format version this writes.
 pub(crate) const VERSION: u64 = 1;
 
-/// The kinds of step a setup may hold: schemas, roles, grants, registrations by command, reopens
-/// and seeds. A bundle deployed at an open is left out: `adtb serve` opens with no bundles, which
-/// supersedes it.
-pub(crate) const SETUP: [&str; 10] = [
-    "Seed", "Schema", "schema", "Migrate", "Log", "Role", "DropRole", "Grant", "Register", "Reopen",
+/// The kinds of step a setup may hold: schemas, roles, grants, registrations, bundles deployed at
+/// an open, reopens and seeds.
+pub(crate) const SETUP: [&str; 11] = [
+    "Seed", "Schema", "schema", "Migrate", "Log", "Role", "DropRole", "Grant", "Register",
+    "Bundle", "Reopen",
 ];
 
 /// The kinds of step past the setup a trace leaves out, as they change nothing a later operation
@@ -141,6 +141,11 @@ fn traced(
     if let Some(why) = &setup.stopped {
         return Err(format!("the setup run stops: {why}"));
     }
+    let database = match &setup.database {
+        Some(file) if setup.files.contains_key(file) => file,
+        Some(file) => return Err(format!("the setup run leaves no file {file}")),
+        None => return Err("the setup run opens no database".into()),
+    };
     let before = |line: usize| case.cut.as_ref().is_none_or(|(at, _)| line < *at);
     let expected: Vec<_> = (case.process.observed.iter())
         .filter(|o| before(o.line))
@@ -182,6 +187,12 @@ fn traced(
     for (name, bytes) in &setup.files {
         sparse(&at.join("setup").join(name), bytes)?;
     }
+    let mut deploy = Vec::new();
+    for (i, text) in setup.deployed.iter().enumerate() {
+        let name = format!("deploy/{i:02}.adb");
+        written(&at.join(&name), text.as_bytes())?;
+        deploy.push(name);
+    }
     for name in &bound {
         if let Some((text, _)) = bundles.get(name) {
             written(
@@ -197,6 +208,8 @@ fn traced(
         "client_id": hex(&CLIENT),
         "passwords": roles.iter().map(|r| (r.clone(), json!(password(r)))).collect::<Map<_, _>>(),
         "setup_roles": setup.roles,
+        "deploy": deploy,
+        "database": database,
         "cut": case.cut.as_ref().map(|(line, kind)| json!({"line": line, "kind": kind})),
         "left_out": case.left_out,
         "ops": out,

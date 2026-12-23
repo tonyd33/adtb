@@ -98,14 +98,26 @@ pub(super) fn decode(all: &Json) -> Option<Tally> {
     })
 }
 
-/// One difference `parity-differs.txt` lists: its case, the line and message the parity states
-/// it with, and the ruling that makes it expected, none for a defect.
+/// One difference `parity-differs.txt` or `serve-differs.txt` lists: its case, the line and
+/// message the comparison states it with, and the ruling that makes it expected, none for a
+/// defect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
     case: &'static str,
     line: usize,
     message: &'static str,
     ruling: Option<&'static str>,
+    /// Whether a replay against `adtb serve` agrees with the run in process at this line where
+    /// the parity lists a difference, or may agree or differ.
+    agrees: Agrees,
+}
+
+/// How a replay against `adtb serve` compares with the run in process at a listed line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Agrees {
+    No,
+    Yes,
+    Either,
 }
 
 /// What the two lists hold.
@@ -135,11 +147,14 @@ fn entries(
         .map(move |(n, line)| (line, move |why: &str| format!("{name}:{}: {why}", n + 1)))
 }
 
-/// Returns each difference `parity-differs.txt` lists, or the first line it cannot read.
+/// Returns each difference the list `name` holds, or the first line it cannot read.
 ///
 /// A line is blank, a comment starting `#`, a section head `[defects]` or `[ruling: REASON]`, or
-/// `CASE: differs at line N: MESSAGE` in a section.
+/// `CASE: differs at line N: MESSAGE` in a section. `serve-differs.txt` also takes a section head
+/// `[question: REASON]`, a difference awaiting a ruling, `CASE: agrees at line N: MESSAGE` and
+/// `CASE: varies at line N: MESSAGE`.
 fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, String> {
+    let serve = name == "serve-differs.txt";
     let mut section: Option<Option<&'static str>> = None;
     let mut out: Vec<Listed> = Vec::new();
     for (line, unread) in entries(name, text) {
@@ -154,10 +169,25 @@ fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, S
             section = Some(Some(reason));
             continue;
         }
+        if let Some(question) = (line.strip_prefix('['))
+            .and_then(|r| r.strip_suffix(']'))
+            .filter(|r| serve && r.starts_with("question: "))
+        {
+            section = Some(Some(question));
+            continue;
+        }
         let Some(ruling) = section else {
             return Err(unread("a difference outside a section"));
         };
-        let Some((case, rest)) = line.split_once(": differs at line ") else {
+        let kinds = [
+            (": differs at line ", Agrees::No),
+            (": agrees at line ", Agrees::Yes),
+            (": varies at line ", Agrees::Either),
+        ];
+        let split = (kinds.into_iter())
+            .filter(|(_, a)| serve || *a == Agrees::No)
+            .find_map(|(sep, a)| line.split_once(sep).map(|(c, r)| (c, r, a)));
+        let Some((case, rest, agrees)) = split else {
             return Err(unread("no `CASE: differs at line N: MESSAGE`"));
         };
         let Some((at, message)) = rest.split_once(": ") else {
@@ -171,6 +201,7 @@ fn read_differs(name: &'static str, text: &'static str) -> Result<Vec<Listed>, S
             line: at,
             message,
             ruling,
+            agrees,
         });
     }
     Ok(out)
@@ -203,19 +234,31 @@ fn lists() -> Result<&'static Lists, &'static str> {
     LISTS.as_ref().map_err(String::as_str)
 }
 
-/// Returns each difference `parity-differs.txt` and `serve-differs.txt` list for case `case`
-/// before line `before`, every line when `None`, as `(LINE, MESSAGE)`, or the first line they
+/// Returns the lines before `before`, every line when `None`, at which `parity-differs.txt` and
+/// `serve-differs.txt` list case `case` as differing, less those `serve-differs.txt` lists it as
+/// agreeing or varying at, and the lines it lists it as varying at; or the first line they
 /// cannot read.
 #[cfg(feature = "scripts")]
 pub(crate) fn listed_before(
     case: &str,
     before: Option<usize>,
-) -> Result<Vec<(usize, String)>, &'static str> {
+) -> Result<(BTreeSet<usize>, BTreeSet<usize>), &'static str> {
     let l = lists()?;
-    Ok((l.differs.iter().chain(&l.serve))
-        .filter(|d| d.case == case && before.is_none_or(|b| d.line < b))
-        .map(|d| (d.line, d.message.to_owned()))
-        .collect())
+    let of_case = |d: &&Listed| d.case == case && before.is_none_or(|b| d.line < b);
+    let lines = |a: Agrees| -> BTreeSet<usize> {
+        (l.serve.iter().filter(of_case))
+            .filter(|d| d.agrees == a)
+            .map(|d| d.line)
+            .collect()
+    };
+    let (agreed, varying) = (lines(Agrees::Yes), lines(Agrees::Either));
+    let differs = (l.differs.iter().chain(&l.serve))
+        .filter(of_case)
+        .filter(|d| d.agrees == Agrees::No)
+        .map(|d| d.line)
+        .filter(|at| !agreed.contains(at) && !varying.contains(at))
+        .collect();
+    Ok((differs, varying))
 }
 
 /// Returns the name of each case `parity-differs.txt` or `parity-reach.txt` lists, as the runner

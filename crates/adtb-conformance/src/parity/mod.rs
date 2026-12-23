@@ -203,6 +203,10 @@ pub(crate) struct Run {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     /// The roles a setup run set a password for.
     pub(crate) roles: Vec<String>,
+    /// The bundle files the last open of the run deployed.
+    pub(crate) deployed: Vec<String>,
+    /// The file the last open of the run opened.
+    pub(crate) database: Option<String>,
 }
 
 #[cfg(feature = "scripts")]

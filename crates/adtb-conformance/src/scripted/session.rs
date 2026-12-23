@@ -572,6 +572,7 @@ impl Script {
         };
         if let Some(p) = &mut self.parity {
             p.opened(rt, &db);
+            p.run.database = Some(self.faults.file().to_owned());
         }
         let closing = self.opened(rt, &db, &first);
         let unmet = self.faults.unmet_damage(db.testing());
@@ -636,12 +637,14 @@ impl Script {
     }
 
     /// Returns whether every step up to the next open is a `probe type`, `probe kernel` or `probe
-    /// normal`.
+    /// normal`, never in a setup run, whose steps end where the script's operations begin.
     fn checked_only(&self) -> bool {
-        self.steps[self.next..]
-            .iter()
-            .take_while(|s| !starts_process(&s.head))
-            .all(|s| matches!(s.head, Head::ProbeChecked(_)))
+        let setup = self.parity.as_ref().is_some_and(|p| p.setup.is_some());
+        !setup
+            && self.steps[self.next..]
+                .iter()
+                .take_while(|s| !starts_process(&s.head))
+                .all(|s| matches!(s.head, Head::ProbeChecked(_)))
     }
 
     /// Run each `probe type`, `probe kernel` and `probe normal` step up to the next open against
@@ -675,6 +678,7 @@ impl Script {
     /// differs from its step a difference.
     fn registrations(&mut self, log: &[String]) -> Vec<Registration> {
         let mut out = Vec::new();
+        let mut deployed = Vec::new();
         for step in std::mem::take(&mut self.bundles) {
             let (header, want) = match &step.head {
                 Head::Bundle {
@@ -690,12 +694,19 @@ impl Script {
                 if let Some(p) = &mut self.parity {
                     p.registered(log, &text);
                 }
-                Registration::bundle(text).map_err(|e| refused(&e))
+                let reg = Registration::bundle(text.clone()).map_err(|e| refused(&e));
+                if reg.is_ok() {
+                    deployed.push(text);
+                }
+                reg
             });
             match got.map(|r| r.map(|reg| out.push(reg)).map(|()| Vec::new())) {
                 Err(e) => self.out.push(Differs::at(&step, e)),
                 Ok(got) => self.out.extend(compare(&step, want.as_deref(), got).err()),
             }
+        }
+        if let Some(p) = &mut self.parity {
+            p.run.deployed = deployed;
         }
         out
     }

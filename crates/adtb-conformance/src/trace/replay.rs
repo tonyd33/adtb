@@ -82,17 +82,20 @@ struct Served {
 
 impl Served {
     /// Start `adtb serve` over a copy of the setup of the trace at `at` in a fresh directory.
-    fn start(at: &Path, adtb: &Path, counts: &mut Replayed) -> Result<(Served, Addr), String> {
+    fn start(
+        at: &Path,
+        trace: &Json,
+        adtb: &Path,
+        counts: &mut Replayed,
+    ) -> Result<(Served, Addr), String> {
         let dir = at.join("replay-rust");
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         copied(&at.join("setup"), &dir)?;
-        let file = (fs::read_dir(&dir).map_err(|e| e.to_string())?)
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .find(|p| p.is_file() && p.extension().is_some_and(|x| x == "adt"))
-            .ok_or("the setup holds no database file")?;
+        let file = (trace["database"].as_str())
+            .map(|f| dir.join(f))
+            .ok_or("the trace names no database file")?;
         let sock = std::env::temp_dir().join(format!("adtb-replay-{}", std::process::id()));
         if sock.exists() {
             fs::remove_dir_all(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
@@ -101,9 +104,18 @@ impl Served {
         let out = dir.join("serve.out");
         let printed = fs::File::create(&out).map_err(|e| e.to_string())?;
         let err = fs::File::create(dir.join("serve.err")).map_err(|e| e.to_string())?;
+        let deploy = (trace["deploy"].as_array().into_iter().flatten())
+            .filter_map(Json::as_str)
+            .flat_map(|d| {
+                [
+                    std::ffi::OsString::from("--bundle"),
+                    at.join(d).into_os_string(),
+                ]
+            });
         let child = Command::new(adtb)
             .arg("serve")
             .arg(&file)
+            .args(deploy)
             .arg("--unix")
             .arg(sock.join("s.sock"))
             .stdin(Stdio::null())
@@ -206,7 +218,7 @@ fn replayed(at: &Path, adtb: &Path, counts: &mut Replayed) -> Result<(), String>
     let t = trace(at)?;
     let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
     let error = json::descriptor(&edition)?.error;
-    let (mut served, addr) = Served::start(at, adtb, counts)?;
+    let (mut served, addr) = Served::start(at, &t, adtb, counts)?;
     let mut conns = Conns {
         rt: OsRuntime::new(&served.dir, Backend::Pool { threads: 2 }),
         addr,

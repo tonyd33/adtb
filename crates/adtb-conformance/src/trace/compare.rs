@@ -71,8 +71,8 @@ pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
 }
 
 /// Compare `observed-LANG.json` of each trace under `dir` with the trace. Returns the counts it
-/// prints and each problem: a trace with no observed file or that differs other than as listed,
-/// and with every trace compared, a message of the parity table no observed file sent.
+/// prints and each problem: a trace with no observed file or that differs at lines other than those
+/// listed, and with every trace compared, a message of the parity table no observed file sent.
 pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), String> {
     let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
     let error = json::descriptor(&edition)?.error;
@@ -108,15 +108,15 @@ pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), S
         ops += tally.compared;
         tally.differences.extend(decoded(&t, &observed, &error));
         let cut = t["cut"]["line"].as_u64().map(|l| l as usize);
-        let mut want = listed_before(case, cut).map_err(str::to_owned)?;
-        let mut got = tally.differences;
-        want.sort();
-        got.sort();
-        if want == got {
+        let (want, varying) = listed_before(case, cut).map_err(str::to_owned)?;
+        let got: Vec<_> = (tally.differences.into_iter())
+            .filter(|d| !varying.contains(&d.0))
+            .collect();
+        if want == got.iter().map(|d| d.0).collect::<BTreeSet<_>>() {
             passed += 1;
         } else {
             problems.push(format!(
-                "{case}: the differences are not those listed: listed {want:?}, found {got:?}"
+                "{case}: the differences are not those listed: listed at lines {want:?}, found {got:?}"
             ));
         }
     }
