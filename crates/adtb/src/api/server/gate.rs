@@ -603,6 +603,7 @@ fn is_capability_command(item: &AdhocItem) -> bool {
         | C::RegisterBundle(_)
         | C::ApplyMigrations(_)
         | C::PrintSchema
+        | C::LedgerDigest
         | C::RotateKek(_)
         | C::RotateDek
         | C::DestroyDek(_)

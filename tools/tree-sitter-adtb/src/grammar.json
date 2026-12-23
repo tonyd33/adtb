@@ -6767,6 +6767,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "ledger_command"
+        },
+        {
+          "type": "SYMBOL",
           "name": "key_command"
         },
         {
@@ -7607,6 +7611,28 @@
             "type": "SYMBOL",
             "name": "text"
           }
+        }
+      ]
+    },
+    "ledger_command": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_kw_ledger"
+            },
+            {
+              "type": "STRING",
+              "value": "ledger"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "digest"
         }
       ]
     },
@@ -11933,6 +11959,10 @@
     {
       "type": "SYMBOL",
       "name": "_kw_archive"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_ledger"
     },
     {
       "type": "SYMBOL",

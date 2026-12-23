@@ -1195,7 +1195,7 @@ Module `catalog`, types:
 | 189 | `TzRelease` | 190 (one constructor) |
 | 191 | `Zone` | 192 (one constructor) |
 | 193 | `Setting` | 194 `StatementLimit`, 195 `TransactionLimit`, 196 `IdleLimit`, 197 `StreamIdleLimit`, 198 `RequestWindow`, 199 `SafePointDelay`, 200 `ReplicaWait`, 201 `DefaultLease`, 202 `FeedRetention`, 203 `StatsWindow`, 204 `StatsRetention`, 205 `WaitSampling`, 206 `ConflictLog`, 207 `VacuumBudget`, 208 `ScrubInterval`, 346 `LeaseGrace`, 347 `BlockingNoticePeriod`, 348 `ReplicaVacuumWait`, 451 `RetryLimit`, 470 `RetentionWindow`, 480 `QueryStatsLimit` |
-| 209 | `AuditEvent` | 210 `Login`, 211 `Grant`, 212 `Register`, 213 `Retire`, 214 `SchemaOp`, 215 `Call`, 216 `Denied`, 217 `Commit`, 218 `Truncate` |
+| 209 | `AuditEvent` | 210 `Login`, 211 `Grant`, 212 `Register`, 213 `Retire`, 214 `SchemaOp`, 215 `Call`, 216 `Denied`, 217 `Commit`, 218 `Truncate`, 487 `Export` |
 | 349 | `ValueState` | 350 (one constructor) |
 | 351 | `Role` | 352 (one constructor) |
 | 353 | `Credential` | 354 (one constructor) |
@@ -1342,8 +1342,8 @@ ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `failure` at ids 576 to 579, `Setting.QueryStatsLimit` its field
 `shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
 or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
-`AuditEvent.Login` its field `listener` at id 583, and `Origin.Migration` its field
-`version` at id 584.
+`AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
+`version` at id 584, and `AuditEvent.Export` its field `digest` at id 585.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
@@ -1982,6 +1982,7 @@ transaction, a function or a constraint.
 | `apply migrations "file" ...` | [evolution.md](evolution.md#23-applying-a-migration-set) | `schema`; through a server it is refused with `Rejected { reason: Invalid }` naming that it runs only in process |
 | `print schema` | [applications.md](applications.md#9-the-printed-schema) | none beyond reading the catalog |
 | `archive audit through n to "path"` | [security.md](security.md#8-audit) | `maintain` and `write_files` |
+| `ledger digest` | [security.md](security.md#83-ledger) | `maintain` |
 | `rotate key kek "uri"`, `rotate key dek` | [security.md](security.md#94-rotation) | `configure` |
 | `destroy key dek n` | [security.md](security.md#94-rotation) | `configure` |
 | `dump to "path" [encrypt key]` | [interop.md](interop.md#6-dump-and-restore) | `maintain` and `read` on every relation dumped, and `write_files` through a server; the security section only with `schema` |
@@ -2016,6 +2017,7 @@ Each command returns a set of records:
 | `apply migrations` | one row per migration applied, of `catalog::migrations`, with the migration report |
 | `print schema` | `{ text: Text }` |
 | `archive audit` | `{ through: I64, digest: Bytes }` |
+| `ledger digest` | `{ digest: Bytes }` |
 | `rotate key`, `destroy key` | `{ version: I64 }` |
 | `dump`, `backup` | the manifest, as one `{ manifest: Text }` row |
 | `restore` | the manifest of the restored file |

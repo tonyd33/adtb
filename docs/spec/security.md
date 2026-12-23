@@ -817,6 +817,7 @@ The engine records:
 | Every call of a registered query, transaction or schema function, and every ad hoc call | Connection role, `caller`, bundle and query or the ad hoc text, arguments, outcome |
 | Every call refused for lack of a privilege | Connection role, `caller`, bundle, query |
 | Every committed change set that stores a row of a user relation | Commit position, `caller`, where the commit came from, the digest of the change set |
+| Every export of a ledger digest | The digest exported |
 
 A database quarantined whole writes nothing, so nothing is audited while
 the quarantine holds ([catalog.md](catalog.md#112-quarantine)).
@@ -857,6 +858,7 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Denied   { origin: Origin }
   | Commit   { position: Position, origin: Origin, changes: Bytes }
   | Truncate { through: I64, digest: Bytes }
+  | Export   { digest: Bytes }
 relation catalog::audit : AuditEvent key seq
 type Origin = Registered  { bundle: Text, query: I32 }
             | Function    { name: Text }
@@ -906,8 +908,10 @@ change set covers ([catalog.md](catalog.md#14-visibility)). `outcome` is
 ([wire.md](wire.md#11-errors)). `position` is the commit position, and
 `version` the schema version produced or pinned. `Truncate` records an
 archive and truncation through the sequence number `through`, with
-the digest that covers it. A bundle's queries are named by ordinal; the name is in the
-catalog row of the bundle at the recorded version. The audit rows of a
+the digest that covers it. `Export` records an export of the head
+digest by `ledger digest` (§8.3), `digest` the digest exported. A
+bundle's queries are named by ordinal; the name is in the catalog row
+of the bundle at the recorded version. The audit rows of a
 transaction that commits, its `Commit` row included, are written
 inside that transaction's commit. The rows of a denied or failed call
 are written by the engine in its own system transaction, which commits
@@ -925,14 +929,17 @@ available over the server and in process, and `adtb audit archive`
 wraps it.
 
 ```adt
-archive audit through 991204 to "audit-2026-10.arrow"
+archive audit through 991204 to "audit-2026-10.txt"
 ```
 
 `archive audit through n` archives every row whose `seq` is at most
 `n`. It is refused as `Invalid`, before anything is written, when no
 such row is left, when the rows one commit wrote lie on both sides of
 `n`, naming the greatest number below `n` that splits none, and when
-such a row lies in an entry no sealed block holds (§8.3). The file it
+such a row lies in an entry no sealed block holds (§8.3), and when
+such a row lies in an entry of a block numbered after the block of the
+last recorded export (§8.3), naming that export, or no export is
+recorded. The file it
 writes, which must not exist, holds what the `audit` entry of a dump
 holds ([interop.md](interop.md#6-dump-and-restore)) of what leaves the
 database: the document of the rows archived, the descriptor of each
@@ -973,8 +980,16 @@ a chain of blocks:
 - The head digest is the block number, the last commit position and
   the block hash.
 
-The digest is exported by an operational command and by a periodic
-push to a configured sink, to be kept outside the database. Verifying
+The digest is exported by the command `ledger digest` and by a periodic
+push to a configured sink, to be kept outside the database. `ledger
+digest` returns the head digest of the last sealed block, or, when
+`archive audit` has removed every sealed block, the `digest` of the
+latest `Truncate` row; it is refused as `Invalid`, before anything is
+written, when there is neither. Each export is recorded in the ledger:
+the command writes an `Export` row holding the digest it returns, in a
+transaction of its own, and that row is ledgered as any. `adtb ledger
+digest FILE` runs it on a database file and prints the block number,
+the last commit position and the block hash in lowercase hex. Verifying
 recomputes the chain from the file and its audit archives and compares it
 with a digest kept elsewhere:
 

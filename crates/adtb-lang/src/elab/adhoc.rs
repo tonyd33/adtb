@@ -118,6 +118,7 @@ pub enum Command {
         through: Tm,
         path: String,
     },
+    LedgerDigest,
     RotateKek(String),
     RotateDek,
     DestroyDek(u64),
@@ -214,6 +215,7 @@ impl Command {
             | Command::RegisterBundle(_)
             | Command::ApplyMigrations(_)
             | Command::PrintSchema
+            | Command::LedgerDigest
             | Command::RotateKek(_)
             | Command::RotateDek
             | Command::DestroyDek(_)
@@ -826,6 +828,7 @@ impl Checker<'_> {
             ast::Command::RegisterBundle(f) => Command::RegisterBundle(f.clone()),
             ast::Command::ApplyMigrations(fs) => Command::ApplyMigrations(fs.clone()),
             ast::Command::PrintSchema => Command::PrintSchema,
+            ast::Command::LedgerDigest => Command::LedgerDigest,
             ast::Command::RotateKek(uri) => Command::RotateKek(uri.clone()),
             ast::Command::RotateDek => Command::RotateDek,
             ast::Command::DestroyDek(n) => Command::DestroyDek(*n),

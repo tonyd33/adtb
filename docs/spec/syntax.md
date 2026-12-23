@@ -1605,6 +1605,7 @@ command = "explain" [ "analyze" ] ( query_ref "(" [ call_args ] ")" | expr | wri
         | "apply" "migrations" TEXT { TEXT }
         | "print" "schema"
         | "archive" "audit" "through" add_e "to" TEXT
+        | "ledger" "digest"
         | "rotate" "key" ( "kek" TEXT | "dek" )
         | "destroy" "key" "dek" INT
         | "dump" "to" TEXT [ "encrypt" prefix_e ]
@@ -1628,7 +1629,8 @@ cancel call sys::calls.key(812)
 register bundle "bundles/web.adb"
 apply migrations "migrations/0013" "migrations/0014"
 print schema
-archive audit through 991204 to "audit-2026-10.arrow"
+archive audit through 991204 to "audit-2026-10.txt"
+ledger digest
 rotate key kek "kms://vault/adt-app/v3"
 destroy key dek 7
 dump to "app.dump" encrypt k

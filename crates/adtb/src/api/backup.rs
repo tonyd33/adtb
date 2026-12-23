@@ -645,7 +645,9 @@ impl<R: Runtime> Entered<'_, R> {
                         .map_err(Refusal::own)
                 }))
             }
-            Command::ArchiveAudit { .. } => self.archive_command(id, run, c, local, bounds),
+            Command::ArchiveAudit { .. } | Command::LedgerDigest => {
+                self.archive_command(id, run, c, local, bounds)
+            }
             _ => None,
         }
     }

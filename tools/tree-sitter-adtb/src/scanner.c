@@ -18,7 +18,8 @@ enum Symbol {
   KW_DEPRECATE, KW_REVERT, KW_SCRIPT, KW_ADOPT, KW_GRANT, KW_REVOKE, KW_STORE, KW_FEED,
   KW_AGGREGATE, KW_EXPLAIN, KW_PIN, KW_UNPIN, KW_CANCEL, KW_TERMINATE, KW_VACUUM, KW_VERIFY,
   KW_REINDEX, KW_COMPACT, KW_FINALIZE, KW_RETIRE, KW_SUPERSEDE, KW_EXPORT, KW_REGISTER, KW_APPLY,
-  KW_PRINT, KW_ARCHIVE, KW_ROTATE, KW_DESTROY, KW_DUMP, KW_RESTORE, KW_BACKUP, KW_CREATE, KW_MAP,
+  KW_PRINT, KW_ARCHIVE, KW_LEDGER, KW_ROTATE, KW_DESTROY, KW_DUMP, KW_RESTORE, KW_BACKUP, KW_CREATE,
+  KW_MAP,
   KW_UNMAP, KW_TAKE, KW_AFTER, KW_DESC, KW_ASC, KW_GENERATE, KW_UNIQUE, KW_INTERVAL, KW_INDEX,
   KW_VOLATILE, KW_DEFAULT, KW_COMPUTED, KW_LEASE, KW_PRIORITY, KW_BUDGET, KW_HIDE, KW_CATALOG,
   KW_DETERMINISTIC, KW_ARM, KW_JOINS, KW_BEFORE, KW_CARRY, KW_FILL, KW_RETRY, KW_READ_ONLY,
@@ -124,6 +125,7 @@ NEXT_WORDS(next_bundle, "bundle")
 NEXT_WORDS(next_migrations, "migrations")
 NEXT_WORDS(next_schema, "schema")
 NEXT_WORDS(next_audit, "audit")
+NEXT_WORDS(next_digest, "digest")
 NEXT_WORDS(next_key, "key")
 NEXT_WORDS(next_to, "to")
 NEXT_WORDS(next_from, "from")
@@ -182,6 +184,7 @@ static const Contextual CONTEXTUAL[] = {
   {"supersede", KW_SUPERSEDE, next_bundle}, {"export", KW_EXPORT, NULL},
   {"register", KW_REGISTER, next_bundle}, {"apply", KW_APPLY, next_migrations},
   {"print", KW_PRINT, next_schema}, {"archive", KW_ARCHIVE, next_audit},
+  {"ledger", KW_LEDGER, next_digest},
   {"rotate", KW_ROTATE, next_key}, {"destroy", KW_DESTROY, next_key}, {"dump", KW_DUMP, next_to},
   {"restore", KW_RESTORE, next_from}, {"backup", KW_BACKUP, next_to},
   {"create", KW_CREATE, next_role}, {"map", KW_MAP, next_peer}, {"unmap", KW_UNMAP, next_peer},

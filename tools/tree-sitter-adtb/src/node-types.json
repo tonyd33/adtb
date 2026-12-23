@@ -9031,6 +9031,11 @@
     }
   },
   {
+    "type": "ledger_command",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "let_binding",
     "named": true,
     "fields": {
@@ -13952,6 +13957,10 @@
           "named": true
         },
         {
+          "type": "ledger_command",
+          "named": true
+        },
+        {
           "type": "match_expression",
           "named": true
         },
@@ -16943,6 +16952,10 @@
     "named": false
   },
   {
+    "type": "digest",
+    "named": false
+  },
+  {
     "type": "disable",
     "named": false
   },
@@ -17136,6 +17149,10 @@
   },
   {
     "type": "lease",
+    "named": false
+  },
+  {
+    "type": "ledger",
     "named": false
   },
   {

@@ -11,8 +11,8 @@ use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{
-    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, LedgerRead, Seal, TRUNCATE_DIGEST, TRUNCATE_HEAD,
-    TRUNCATE_THROUGH, engine_relation,
+    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal,
+    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -191,6 +191,26 @@ pub(super) fn last_truncate<'v>(
         })
         .max_by_key(|(seq, _)| *seq)
         .map(|(_, t)| t)
+}
+
+/// Returns the `Export` row of `stored`, rows of `catalog::audit` of `schema`, with the greatest
+/// `seq`, as its `seq` and `digest`.
+pub(super) fn last_export<'v>(
+    schema: &CommittedSchema,
+    stored: &'v [Val],
+) -> Option<(i64, &'v [u8])> {
+    let codec = Codec::<AuditRow>::new(schema);
+    let (ctor, seq) = codec.place(EXPORT_HEAD.seq);
+    let (_, digest) = codec.place(EXPORT_DIGEST);
+    (stored.iter())
+        .filter_map(|v| match v {
+            Val::Ctor(c, fields) if *c == ctor => match (fields.get(seq), fields.get(digest)) {
+                (Some(&Val::Int(seq)), Some(Val::Bytes(digest))) => Some((seq, &digest[..])),
+                _ => None,
+            },
+            _ => None,
+        })
+        .max_by_key(|(seq, _)| *seq)
 }
 
 /// Returns the head digest of the last block an archive removed, as the latest `Truncate` row

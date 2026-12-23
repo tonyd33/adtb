@@ -1156,6 +1156,7 @@ pub enum Command {
         through: Expr,
         path: String,
     },
+    LedgerDigest,
     RotateKek(String),
     RotateDek,
     DestroyDek(u64),

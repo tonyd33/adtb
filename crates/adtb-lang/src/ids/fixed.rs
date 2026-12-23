@@ -330,6 +330,7 @@ pub const TYPES: &[FixedType] = &[
             ("Denied", 216),
             ("Commit", 217),
             ("Truncate", 218),
+            ("Export", 487),
         ],
     ),
     ("catalog", "ValueState", 349, &[("ValueState", 350)]),
@@ -644,6 +645,7 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "Decoy", "Decoy"), "key"),
     (fixed_ctor("catalog", "AuditEvent", "Login"), "listener"),
     (fixed_ctor("prelude", "Origin", "Migration"), "version"),
+    (fixed_ctor("catalog", "AuditEvent", "Export"), "digest"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1172,6 +1174,7 @@ pub mod engine_ctor {
             AUDIT_DENIED "Denied",
             AUDIT_COMMIT "Commit",
             AUDIT_TRUNCATE "Truncate",
+            AUDIT_EXPORT "Export",
         }
         "catalog" "Setting" {
             SETTING_STATEMENT_LIMIT "StatementLimit",

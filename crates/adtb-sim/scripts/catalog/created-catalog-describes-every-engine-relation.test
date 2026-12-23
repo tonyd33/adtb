@@ -24,8 +24,10 @@ catalog::audit.Commit heap
 catalog::audit.Commit history heap
 catalog::audit.Truncate heap
 catalog::audit.Truncate history heap
+catalog::audit.Export heap
+catalog::audit.Export history heap
 catalog::audit history key index
-catalog::audit key seq over Login | Grant | Register | Retire | SchemaOp | Call | Denied | Commit | Truncate
+catalog::audit key seq over Login | Grant | Register | Retire | SchemaOp | Call | Denied | Commit | Truncate | Export
 catalog::bundles.Bundle heap
 catalog::bundles.Bundle history heap
 catalog::bundles history key index
@@ -212,7 +214,7 @@ catalog::zones.Zone history heap
 catalog::zones history key index
 catalog::zones key (release, name) over Zone
 catalog::ArmTarget order OfFn < OfConstraint < OfComputed
-catalog::AuditEvent order Login < Grant < Register < Retire < SchemaOp < Call < Denied < Commit < Truncate
+catalog::AuditEvent order Login < Grant < Register < Retire < SchemaOp < Call < Denied < Commit < Truncate < Export
 catalog::BundleState order Active < Superseded < Retired
 catalog::ClauseBody order Joins < Member < Arm < Replacement < Carry < Fill < Privilege < Scope
 catalog::CtorStage order Declared < Enabled < Deprecated

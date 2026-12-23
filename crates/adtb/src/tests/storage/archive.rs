@@ -1,6 +1,8 @@
 //! `archive audit`: it removes a prefix of `catalog::audit` with the seals of the blocks it
 //! leaves no row of, writes them to its file, records a `Truncate` row naming the head digest of
-//! the last block gone, and the sealer chains the next block to that digest.
+//! the last block gone, and the sealer chains the next block to that digest. `ledger digest`
+//! exports the head digest and records it in an `Export` row, past whose block no archive
+//! reaches.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -127,6 +129,36 @@ fn counted<'d>(descriptors: &'d [Descriptor], seal: &Seal) -> Vec<&'d Descriptor
         .collect()
 }
 
+/// Returns the row of `ledger digest` on `db`.
+fn export(db: &Database<SimRuntime>) -> Result<Vec<String>, Error> {
+    let mut done = db.query_text("ledger digest", &[], &CallOptions::default())?;
+    Ok(api::printed(
+        done.items.pop().expect("the command has a result"),
+    ))
+}
+
+/// Check that `ledger digest` on `db` exports the head digest of `seal` and records it in an
+/// `Export` row. Returns that row's `seq`.
+fn exported(db: &Database<SimRuntime>, seal: &Seal) -> i64 {
+    let want = format!("0x{}", hex(&digest(seal)));
+    assert_eq!(Ok(vec![format!("{{ digest: {want} }}")]), export(db));
+    let rows = api::query(
+        db,
+        "from a in catalog::audit.Export select { digest: a.digest, seq: a.seq }",
+    );
+    let last = rows.last().expect("the export wrote its row");
+    let seq = (last
+        .split_once("audit.key(")
+        .and_then(|(_, s)| s.split_once(')')))
+    .and_then(|(n, _)| n.parse().ok())
+    .unwrap_or_else(|| panic!("an `Export` row prints its seq: {last}"));
+    assert_eq!(
+        format!("{{ digest: {want}, seq: audit.key({seq}) }}"),
+        *last
+    );
+    seq
+}
+
 /// Returns the `through` and `digest` of each `Truncate` row of `db`, as a query prints them.
 fn truncates(db: &Database<SimRuntime>) -> Vec<String> {
     api::query(
@@ -149,20 +181,18 @@ fn filed(dir: &Scratch, name: &str) -> (String, BTreeSet<String>) {
     (text[at..].to_owned(), rows)
 }
 
-/// Check that `db`, whose ledger held `descriptors` and `seals` with an entry open after them,
-/// refuses an archive splitting the first entry, one reaching the open entry and one reaching no
-/// row, each by its reason.
+/// Check that `db`, whose ledger held `descriptors` and `seals` with an entry open after them and
+/// exported the last of them, refuses an archive splitting the first entry, one reaching the first
+/// open entry and one reaching no row, each by its reason.
 fn refusals(db: &Database<SimRuntime>, descriptors: &[Descriptor], seals: &[Seal]) {
     let first = &descriptors[0];
     assert!(
         first.seqs.len() >= 2,
         "the migration's entry holds rows: {first:?}"
     );
-    let open_entry = descriptors.last().expect("an entry is open");
-    assert!(
-        open_entry.position > seals[seals.len() - 1].last,
-        "the last insert is open"
-    );
+    let open_entry = (descriptors.iter())
+        .find(|d| d.position > seals[seals.len() - 1].last)
+        .expect("an entry is open");
     let n = first.seqs[0];
     refused(
         archive(db, n, "split.txt"),
@@ -184,6 +214,26 @@ fn refusals(db: &Database<SimRuntime>, descriptors: &[Descriptor], seals: &[Seal
     refused(
         archive(db, 0, "none.txt"),
         "no row of catalog::audit through 0 is left",
+    );
+}
+
+/// Check that `db`, whose ledger holds `descriptors` and `seals` and whose last export, row
+/// `export`, exported block `b`, refuses an archive reaching block `b + 1`, naming that export.
+fn past_export(
+    db: &Database<SimRuntime>,
+    (descriptors, seals): (&[Descriptor], &[Seal]),
+    (export, b): (i64, usize),
+) {
+    let block = counted(descriptors, &seals[b + 1]);
+    let first = block.iter().flat_map(|d| d.seqs.clone()).min().unwrap();
+    let n = block.iter().flat_map(|d| d.seqs.clone()).max().unwrap();
+    refused(
+        archive(db, n, "past.txt"),
+        &format!(
+            "row {first} of catalog::audit lies in block {}, past block {b}, whose digest the \
+             last export, row {export} of catalog::audit, holds",
+            b + 1
+        ),
     );
 }
 
@@ -237,6 +287,39 @@ fn at_a_boundary(
     assert_eq!(gone, filed, "the archive holds the rows it removed");
 }
 
+/// Seal four blocks of three inserts each into `db`, checking that an export before the first seal
+/// and an archive before the first export are refused, and export after the second block. Returns
+/// the `seq` of that export's row and the number of the block it exported.
+fn sealed_blocks(rt: &SimRuntime, db: &Database<SimRuntime>) -> (i64, usize) {
+    let unsealed = "no block of the ledger is sealed, so it has no digest to export";
+    adtb_testkit::refused_as(export(db), &invalid(unsealed), unsealed);
+    let mut export = (0, 0);
+    for block in 0..4 {
+        for i in 0..3 {
+            insert(db, block * 10 + i);
+        }
+        sleep(rt, 1100);
+        let (descriptors, seals) = ledger(db);
+        if block == 0 {
+            let first = counted(&descriptors, &seals[0]);
+            let seqs = || first.iter().flat_map(|d| d.seqs.clone());
+            let (lo, hi) = (seqs().min().unwrap(), seqs().max().unwrap());
+            refused(
+                archive(db, hi, "unexported.txt"),
+                &format!(
+                    "row {lo} of catalog::audit lies in block 0, and no digest of the ledger has \
+                     been exported"
+                ),
+            );
+        }
+        if block == 1 {
+            let last = seals.len() - 1;
+            export = (exported(db, &seals[last]), last);
+        }
+    }
+    export
+}
+
 #[test]
 fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chains_on() {
     let dir = Scratch::new("archive", "prefix");
@@ -247,16 +330,18 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
     let mut sim = Sim::new(71, Config::default());
     finished(&mut sim, move |rt| {
         let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &options);
-        for block in 0..4 {
-            for i in 0..3 {
-                insert(&db, block * 10 + i);
-            }
-            sleep(&rt, 1100);
-        }
+        let export = sealed_blocks(&rt, &db);
         let hold = db.hold_seals();
         insert(&db, 99);
         let (descriptors, seals) = ledger(&db);
         assert!(seals.len() >= 3, "three blocks are sealed: {seals:?}");
+        assert!(
+            export.1 + 1 < seals.len(),
+            "a block is sealed past the export"
+        );
+        past_export(&db, (&descriptors, &seals), export);
+        exported(&db, &seals[seals.len() - 1]);
+        let (descriptors, _) = ledger(&db);
         refusals(&db, &descriptors, &seals);
         at_a_boundary(&db, &dir, (&descriptors, &seals));
 
@@ -284,6 +369,7 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
         );
         assert_eq!(Ok(row(all, &digest(last))), archive(&db, all, "c.txt"));
         assert_eq!(Vec::<Seal>::new(), ledger(&db).1, "every sealed block left");
+        exported(&db, last);
         drop(hold);
         sleep(&rt, 1100);
         let (_, resealed) = ledger(&db);

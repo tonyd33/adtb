@@ -9,11 +9,11 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
     CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN,
-    COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, Field, Fields, GRANT_HEAD,
-    GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
-    REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD, Relation,
-    RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, ctor_fields,
-    engine_relation, field, relation,
+    COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, EXPORT_DIGEST, EXPORT_HEAD,
+    Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER,
+    LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE,
+    RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD,
+    TRUNCATE_THROUGH, ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -661,6 +661,18 @@ impl<'s> Tables<'s> {
             (role, caller),
             event,
         )
+    }
+
+    /// Record that `role`, running for `caller`, exported the head digest `digest`.
+    pub(super) fn audit_export<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        changes: &mut Changes,
+        by: (&str, &Val),
+        digest: &[u8],
+    ) -> Result<(), Error> {
+        let event = vec![(EXPORT_DIGEST, Val::Bytes(Arc::from(digest)))];
+        self.audit_row(e, changes, (k::AUDIT_EXPORT, EXPORT_HEAD), by, event)
     }
 
     /// Record that `role`, running as its own service, registered `bundle`, which pins `version`.

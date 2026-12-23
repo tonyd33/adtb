@@ -292,10 +292,14 @@ Preconditions, each refused as `Invalid` before anything is written:
 - some row with `seq` at most `n` is left;
 - no entry holds rows on both sides of `n` (§6, Q3); the refusal names
   the greatest number below `n` that splits none;
-- every row with `seq` at most `n` lies in an entry of a sealed block.
-  The spec's precondition is a block at or before the last whose digest
-  was exported; the engine keeps no record of an export, so a sealed
-  block stands in for it.
+- every row with `seq` at most `n` lies in an entry of a sealed block;
+- that block is numbered at most the block of the digest the latest
+  `Export` row holds, and some `Export` row is left; the refusal names
+  that row. `ledger digest` writes an `Export` row in its own
+  transaction, holding the head digest of the last seal its snapshot
+  sees, or the latest `Truncate` row's digest when no seal is left. The
+  latest `Export` row is never archived: its entry lies in a block after
+  the one it exports, so only a later export lets an archive reach it.
 
 Entries are not in `seq` order across commits, so the blocks whose rows
 are all archived need not be a prefix. The seals that leave the file

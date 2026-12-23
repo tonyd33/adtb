@@ -69,7 +69,7 @@ run
 
 reopen
 
-# The archive holds the log through 475136, segment 74000 in hex: the log keeps that segment and
+# The archive holds the log through 491520, segment 78000 in hex: the log keeps that segment and
 # every later one.
 query
   from a in sys::archive select a.archived
@@ -103,5 +103,4 @@ reopen
 
 probe files app.adt-log
 ----
-app.adt-log/00000000000b4000
 app.adt-log/00000000000b8000

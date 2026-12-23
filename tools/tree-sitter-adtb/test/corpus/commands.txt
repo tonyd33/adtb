@@ -114,6 +114,7 @@ files and keys
 
 export r to "f" sums text
 archive audit through 1 to "f"
+ledger digest
 rotate key kek "k"
 rotate key dek
 destroy key dek 1
@@ -134,6 +135,7 @@ backup to "f" incremental
   (archive_command
     (int)
     (text))
+  (ledger_command)
   (key_command
     (text))
   (key_command)

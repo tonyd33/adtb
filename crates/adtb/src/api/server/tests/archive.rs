@@ -1,5 +1,5 @@
-//! What `archive audit through n` removes, for every `n` of generated ledgers, against the rules
-//! stated over the rows of each entry.
+//! What `archive audit through n` removes, for every `n` of generated ledgers and exports,
+//! against the rules stated over the rows of each entry.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +9,10 @@ use adtb_testkit::profile::{assert_reached, sweep_until};
 use crate::catalog::{At, Descriptor, LedgerRead, Seal};
 
 use super::super::super::ledger::Digest;
-use super::{Cut, cut};
+use super::{Cut, Exported, cut};
+
+/// The `seq` of the `Export` row a generated export is recorded by.
+const EXPORT_ROW: i64 = 1000;
 
 /// A ledger of one to twelve commits whose rows draw their numbers interleaved, as concurrent
 /// writers draw them, the first of them sealed in blocks of one to four entries.
@@ -55,8 +58,21 @@ fn ledger(rng: &mut Rng) -> LedgerRead {
     LedgerRead { descriptors, seals }
 }
 
-/// Returns what the rules say `archive audit through n` of `l`, every row present, removes.
-fn stated(n: i64, l: &LedgerRead) -> Result<Cut, String> {
+/// Returns the export of a block of `l` drawn by `rng`, or none.
+fn export(rng: &mut Rng, l: &LedgerRead) -> Exported {
+    let drawn = rng.below(l.seals.len() as u64 + 1) as usize;
+    let s = l.seals.get(drawn)?;
+    let digest = Digest {
+        number: s.number,
+        last: s.last,
+        hash: s.hash,
+    };
+    Some((EXPORT_ROW, digest))
+}
+
+/// Returns what the rules say `archive audit through n` of `l`, every row present, removes, the
+/// last export having exported block `exported`.
+fn stated(n: i64, l: &LedgerRead, exported: Option<u64>) -> Result<Cut, String> {
     let all: BTreeSet<i64> = l.descriptors.iter().flat_map(|d| d.seqs.clone()).collect();
     let rows: BTreeSet<i64> = all.iter().copied().filter(|&s| s <= n).collect();
     if rows.is_empty() {
@@ -77,18 +93,34 @@ fn stated(n: i64, l: &LedgerRead) -> Result<Cut, String> {
         ));
     }
     let sealed =
-        |d: &Descriptor| (l.seals.iter()).any(|s| s.first <= d.position && d.position <= s.last);
+        |d: &Descriptor| (l.seals.iter()).find(|s| s.first <= d.position && d.position <= s.last);
     let mut entries: Vec<Descriptor> = Vec::new();
     for &seq in &rows {
         let d = (l.descriptors.iter())
             .find(|d| d.seqs.contains(&seq))
             .expect("every row lies in an entry");
-        if !sealed(d) {
+        let Some(block) = sealed(d) else {
             return Err(format!(
                 "row {seq} of catalog::audit lies in the entry of the commit at {}/{}, which no \
                  sealed block holds yet",
                 d.position.epoch, d.position.lsn
             ));
+        };
+        let b = block.number;
+        match exported {
+            None => {
+                return Err(format!(
+                    "row {seq} of catalog::audit lies in block {b}, and no digest of the ledger \
+                     has been exported"
+                ));
+            }
+            Some(e) if b > e => {
+                return Err(format!(
+                    "row {seq} of catalog::audit lies in block {b}, past block {e}, whose digest \
+                     the last export, row {EXPORT_ROW} of catalog::audit, holds"
+                ));
+            }
+            Some(_) => {}
         }
         if !entries.contains(d) {
             entries.push(d.clone());
@@ -123,16 +155,20 @@ fn stated(n: i64, l: &LedgerRead) -> Result<Cut, String> {
 #[test]
 fn an_archive_through_every_number_removes_what_the_rules_state() {
     let (mut splits, mut unsealed, mut closing, mut partial) = (0, 0, 0, 0);
+    let (mut unexported, mut past) = (0, 0);
     sweep_until(0..200, &mut |seed| {
         let mut rng = Rng::new(seed);
         let l = ledger(&mut rng);
+        let exported = export(&mut rng, &l);
         let present: BTreeSet<i64> = l.descriptors.iter().flat_map(|d| d.seqs.clone()).collect();
         let top = present.last().copied().unwrap_or(0);
         for n in 0..=top + 1 {
-            let want = stated(n, &l);
+            let want = stated(n, &l, exported.map(|(_, d)| d.number));
             match &want {
                 Err(e) if e.contains("splits") => splits += 1,
                 Err(e) if e.contains("no sealed block") => unsealed += 1,
+                Err(e) if e.contains("no digest") => unexported += 1,
+                Err(e) if e.contains("past block") => past += 1,
                 Ok(c) => {
                     closing += usize::from(!c.closed.is_empty());
                     partial += usize::from(c.entries.iter().any(|d| !c.counted.contains(d)));
@@ -141,12 +177,14 @@ fn an_archive_through_every_number_removes_what_the_rules_state() {
             }
             assert_eq!(
                 want,
-                cut(n, &l, &present, (None, None)),
+                cut(n, &l, &present, ((None, None), exported)),
                 "seed {seed}, n {n}"
             );
         }
-        [splits, unsealed, closing, partial].contains(&0)
+        [splits, unsealed, closing, partial, unexported, past].contains(&0)
     });
+    assert_reached("a row in a block with no export", unexported, 1);
+    assert_reached("a row in a block past the export", past, 1);
     assert_reached("an entry split", splits, 1);
     assert_reached("a row in an open entry", unsealed, 1);
     assert_reached("a block closed", closing, 1);

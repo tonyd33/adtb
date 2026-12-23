@@ -224,6 +224,11 @@ impl Parser<'_> {
                     path: self.text_lit()?,
                 }
             }
+            "ledger" if next_is(self, "digest") => {
+                self.bump();
+                self.bump();
+                Command::LedgerDigest
+            }
             "rotate" if self.peek(1).tok == Tok::Kw(Kw::Key) => self.rotate()?,
             "destroy" if self.peek(1).tok == Tok::Kw(Kw::Key) => {
                 self.bump();

@@ -58,6 +58,7 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Backup { .. }
         | Command::Compact(_)
         | Command::ArchiveAudit { .. }
+        | Command::LedgerDigest
         | Command::FinalizeUpgrade => Ok(()),
         Command::Explain {
             target: Explained::Pinned { bundle, query },
@@ -153,7 +154,7 @@ pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
             Holds(&[Maintain], None)
         }
         // Compact is refused through a server before it opens a file.
-        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade | C::Compact(_) => {
+        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade | C::Compact(_) | C::LedgerDigest => {
             Holds(&[Maintain], None)
         }
         C::Backup { .. } | C::Dump { .. } => Holds(&[Maintain], Some(WriteFiles)),
@@ -385,6 +386,7 @@ pub(super) fn refused_within(c: &Command, within: Within) -> Result<(), Error> {
         | Command::RegisterBundle(_)
         | Command::ApplyMigrations(_)
         | Command::ArchiveAudit { .. }
+        | Command::LedgerDigest
         | Command::RotateKek(_)
         | Command::RotateDek
         | Command::DestroyDek(_) => matches!(within, Within::Transaction),
@@ -420,6 +422,7 @@ pub(super) fn word(c: &Command) -> &'static str {
         Command::ApplyMigrations(_) => "apply migrations",
         Command::PrintSchema => "print schema",
         Command::ArchiveAudit { .. } => "archive audit",
+        Command::LedgerDigest => "ledger digest",
         Command::RotateKek(_) | Command::RotateDek => "rotate key",
         Command::DestroyDek(_) => "destroy key",
         Command::Dump { .. } => "dump",

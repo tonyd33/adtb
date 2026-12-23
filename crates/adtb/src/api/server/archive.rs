@@ -1,5 +1,5 @@
-//! The command `archive audit`: write a prefix of `catalog::audit` and the ledger that covers it
-//! to a file, then remove them.
+//! The commands `archive audit`, which writes a prefix of `catalog::audit` and the ledger that
+//! covers it to a file, then removes them, and `ledger digest`, which exports the head digest.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +13,7 @@ use crate::write::{self, Bounds, Local, Recorded, either};
 
 use super::super::command::Running;
 use super::super::dump::{Rows, sections_text};
-use super::super::ledger::{Digest, by_seq, last_truncate, ledger_text};
+use super::super::ledger::{Digest, by_seq, last_export, last_truncate, ledger_text};
 use super::super::statements::Refusal;
 use super::super::text::{DynRows, rows};
 use super::super::{Entered, Error, OWNER_ROLE, TxnId};
@@ -42,18 +42,23 @@ fn at(p: At) -> String {
     format!("{}/{}", p.epoch, p.lsn)
 }
 
+/// The latest `Export` row of `catalog::audit`: its `seq` and the head digest it holds.
+type Exported = Option<(i64, Digest)>;
+
 /// Returns what `archive audit through n` removes from `ledger` and the rows numbered `present`,
-/// the latest `Truncate` row stating `truncated`, its `through` and the head digest it names.
+/// the latest `Truncate` row stating `truncated`, its `through` and the head digest it names, and
+/// the latest `Export` row `exported`.
 ///
 /// Fail with the reason it is refused: when no row through `n` is left, when an entry holds rows
 /// on both sides of `n`, naming the greatest number below `n` that splits none, when a row
-/// through `n` lies in no entry or in an entry no seal covers, and when a sealed block does not
+/// through `n` lies in no entry, in an entry no seal covers or in a block numbered past the one
+/// `exported` names, naming that export, or with none exported, and when a sealed block does not
 /// count the entries the ledger holds of it.
 fn cut(
     n: i64,
     ledger: &LedgerRead,
     present: &BTreeSet<i64>,
-    truncated: (Option<i64>, Option<Digest>),
+    (truncated, exported): ((Option<i64>, Option<Digest>), Exported),
 ) -> Result<Cut, String> {
     let (through, anchor) = truncated;
     let rows: BTreeSet<i64> = present.range(..=n).copied().collect();
@@ -96,12 +101,29 @@ fn cut(
                 "row {seq} of catalog::audit lies in no entry of the ledger"
             ));
         };
-        if block(d).is_none() {
+        let Some(sealed) = block(d) else {
             return Err(format!(
                 "row {seq} of catalog::audit lies in the entry of the commit at {}, which no \
                  sealed block holds yet",
                 at(d.position)
             ));
+        };
+        match exported {
+            None => {
+                return Err(format!(
+                    "row {seq} of catalog::audit lies in block {}, and no digest of the ledger \
+                     has been exported",
+                    sealed.number
+                ));
+            }
+            Some((export, e)) if sealed.number > e.number => {
+                return Err(format!(
+                    "row {seq} of catalog::audit lies in block {}, past block {}, whose digest \
+                     the last export, row {export} of catalog::audit, holds",
+                    sealed.number, e.number
+                ));
+            }
+            Some(_) => {}
         }
         if !entries.contains(d) {
             entries.push((*d).clone());
@@ -139,8 +161,8 @@ fn cut(
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Run `c` when it is `archive audit`, of the text of `run`. Returns its rows, `None` for any
-    /// other command.
+    /// Run `c` when it is `archive audit` or `ledger digest`, of the text of `run`. Returns its
+    /// rows, `None` for any other command.
     pub(in super::super) fn archive_command(
         &self,
         id: TxnId,
@@ -149,8 +171,12 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
-        let Command::ArchiveAudit { through, path } = c else {
-            return None;
+        let role = (run.p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
+        let by = (role, run.p.caller());
+        let (through, path) = match c {
+            Command::ArchiveAudit { through, path } => (through, path),
+            Command::LedgerDigest => return Some(self.export_digest(by).map_err(Refusal::own)),
+            _ => return None,
         };
         let through = match self.value_of(run, *through, local, bounds.clone()) {
             Ok(Val::Int(n)) => n,
@@ -160,8 +186,6 @@ impl<R: Runtime> Entered<'_, R> {
             }
             Err(e) => return Some(Err(self.met(id, e))),
         };
-        let role = (run.p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
-        let by = (role, run.p.caller());
         let archived = self
             .sealer
             .excluding(|| self.archive(through, path, by, bounds.confined));
@@ -196,15 +220,15 @@ impl<R: Runtime> Entered<'_, R> {
             let last = last_truncate(schema, &stored);
             let anchor = match last {
                 None | Some((_, [])) => None,
-                Some((_, bytes)) => Some(Digest::read(bytes).ok_or_else(|| {
-                    Error::invalid(
-                        "the latest `Truncate` row of catalog::audit names no head digest",
-                    )
-                })?),
+                Some((_, bytes)) => Some(head_digest(bytes, "Truncate")?),
+            };
+            let exported = match last_export(schema, &stored) {
+                None => None,
+                Some((seq, bytes)) => Some((seq, head_digest(bytes, "Export")?)),
             };
             let present = by_seq.keys().copied().collect();
-            let cut = cut(n, &ledger, &present, (last.map(|(t, _)| t), anchor))
-                .map_err(Error::invalid)?;
+            let truncated = (last.map(|(t, _)| t), anchor);
+            let cut = cut(n, &ledger, &present, (truncated, exported)).map_err(Error::invalid)?;
             let archived: BTreeSet<Val> = (cut.rows.iter())
                 .filter_map(|s| by_seq.get(s).map(|&v| v.clone()))
                 .collect();
@@ -243,6 +267,53 @@ impl<R: Runtime> Entered<'_, R> {
         Ok(rows(self.schema(), ty, vec![row]))
     }
 
+    /// Export the head digest of the last sealed block, or of the latest `Truncate` row when no
+    /// seal is left, and record the export as `by` in an `Export` row, in a transaction of its
+    /// own. Returns the command's row.
+    ///
+    /// Fail with `Invalid` when there is neither, before anything is written.
+    fn export_digest(&self, by: (&str, &Val)) -> Result<DynRows, Error> {
+        if let Some(stopped) = self.audit_unwritable() {
+            return Err(stopped);
+        }
+        let id = self.txn_id();
+        let tx = self.begin(id)?;
+        let failed = |e: write::Error| self.write_error(id, e);
+        let done = (|| {
+            let t = Tables::new(self.schema(), id, None);
+            let ledger = self.db.ledger_seen(&tx).map_err(failed)?;
+            let head = match ledger.seals.iter().max_by_key(|s| s.number) {
+                Some(last) => Digest::of(last),
+                None => {
+                    let stored = (self.db)
+                        .relation_rows(&tx, t.audit_relation(), None)
+                        .map_err(failed)?;
+                    match last_truncate(self.schema(), &stored) {
+                        None | Some((_, [])) => {
+                            return Err(Error::invalid(
+                                "no block of the ledger is sealed, so it has no digest to export",
+                            ));
+                        }
+                        Some((_, bytes)) => head_digest(bytes, "Truncate")?,
+                    }
+                }
+            };
+            let digest = head.bytes();
+            let mut changes = Changes::default();
+            t.audit_export(self, &mut changes, by, &digest)?;
+            changes.apply(self, &tx, None).map_err(failed)?;
+            Ok(digest)
+        })();
+        let digest = match done {
+            Ok(digest) => digest,
+            Err(e) => return Err(either(self.abandon(id, tx, || e))),
+        };
+        self.db.commit(tx, Recorded::EngineOnly).map_err(failed)?;
+        let ty = Ty::Record(Fields::new([("digest".into(), Ty::Base(Base::Bytes))]));
+        let row = Val::record(vec![Val::Bytes(digest.into())]);
+        Ok(rows(self.schema(), ty, vec![row]))
+    }
+
     /// Write `bytes` to the new file `path`, confined to the export roots when `confined`.
     fn write_archive(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Error> {
         self.db
@@ -263,6 +334,18 @@ impl<R: Runtime> Entered<'_, R> {
                 ),
             })
     }
+}
+
+/// Returns the head digest `bytes` hold, the `digest` of the latest row of constructor `ctor` of
+/// `catalog::audit`.
+///
+/// Fail with `Invalid` when they hold none.
+fn head_digest(bytes: &[u8], ctor: &str) -> Result<Digest, Error> {
+    Digest::read(bytes).ok_or_else(|| {
+        Error::invalid(format!(
+            "the latest `{ctor}` row of catalog::audit names no head digest"
+        ))
+    })
 }
 
 #[cfg(test)]

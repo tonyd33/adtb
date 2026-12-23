@@ -93,6 +93,10 @@ const TRUNCATE: Fields = ctor_fields(
     k::AUDIT_TRUNCATE,
     &["seq", "at", "role", "principal", "through", "digest"],
 );
+const EXPORT: Fields = ctor_fields(
+    k::AUDIT_EXPORT,
+    &["seq", "at", "role", "principal", "digest"],
+);
 
 /// The `seq`, `at`, `role` and `principal` fields of one audit constructor's list of fields.
 #[derive(Clone, Copy)]
@@ -121,6 +125,7 @@ const SCHEMA_OP_HEAD: Head = head(SCHEMA_OP);
 pub(crate) const CALL_HEAD: Head = head(CALL);
 pub(crate) const DENIED_HEAD: Head = head(DENIED);
 pub(crate) const TRUNCATE_HEAD: Head = head(TRUNCATE);
+pub(crate) const EXPORT_HEAD: Head = head(EXPORT);
 
 pub(crate) const LOGIN_SOURCE: Field = field(LOGIN, "source");
 pub(crate) const LOGIN_LISTENER: Field = field(LOGIN, "listener");
@@ -139,6 +144,7 @@ pub(crate) const COMMIT_ORIGIN: Field = field(COMMIT, "origin");
 pub(crate) const COMMIT_CHANGES: Field = field(COMMIT, "changes");
 pub(crate) const TRUNCATE_THROUGH: Field = field(TRUNCATE, "through");
 pub(crate) const TRUNCATE_DIGEST: Field = field(TRUNCATE, "digest");
+pub(crate) const EXPORT_DIGEST: Field = field(EXPORT, "digest");
 
 impl Relation for relation::Audit {
     type Row = AuditRow;
@@ -190,6 +196,11 @@ impl Decode for AuditRow {
         Ctor::new(TRUNCATE, |r| {
             Ok(AuditRow {
                 seq: r.int(TRUNCATE_HEAD.seq)?,
+            })
+        }),
+        Ctor::new(EXPORT, |r| {
+            Ok(AuditRow {
+                seq: r.int(EXPORT_HEAD.seq)?,
             })
         }),
     ];
@@ -417,6 +428,7 @@ mod tests {
                 k::AUDIT_DENIED,
                 k::AUDIT_COMMIT,
                 k::AUDIT_TRUNCATE,
+                k::AUDIT_EXPORT,
             ]
             .into_iter()
             .zip(11..)

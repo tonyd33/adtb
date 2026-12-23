@@ -176,6 +176,12 @@ const COMMANDS: &[Row] = &[
         unsupported: &[],
     },
     Row {
+        spec: "`ledger digest`",
+        capability: "`maintain`",
+        forms: &[("ledger digest", &[Capability::Maintain])],
+        unsupported: &[],
+    },
+    Row {
         spec: "`rotate key kek \"uri\"`, `rotate key dek`",
         capability: "`configure`",
         forms: &[],
@@ -269,6 +275,7 @@ fn every_command_that_runs_checks_the_capability_the_catalog_part_names() {
         let bare = authority.session("adhoc").expect("session");
         let capable = authority.session("capable").expect("session");
         let owner = authority.session("owner").expect("session");
+        sealed(&rt);
         authority
             .grant_capability("adhoc", Capability::Adhoc, false)
             .expect("grant");
@@ -302,6 +309,11 @@ fn every_command_that_runs_checks_the_capability_the_catalog_part_names() {
             }
         }
     });
+}
+
+/// Wait past the audit ledger's seal delay, so `ledger digest` has a sealed block to export.
+fn sealed(rt: &SimRuntime) {
+    sleep(rt, Duration::from_millis(1100));
 }
 
 /// Wait until `sys::jobs` holds no job, so a command that starts one runs again.
@@ -475,6 +487,7 @@ fn the_in_process_api_runs_each_command_with_no_role() {
     let mut sim = Sim::new(145, Config::default());
     run(&mut sim, |rt| {
         let db = schema_db(&rt);
+        sealed(&rt);
         for row in COMMANDS {
             for &(text, _) in row.forms {
                 jobs_ended(&rt, &db);
