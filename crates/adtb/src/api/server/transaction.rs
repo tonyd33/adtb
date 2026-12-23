@@ -514,47 +514,60 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
     Completion::Begun { txn: id }
 }
 
-/// Commit or roll back `open` and forget it, a commit recording `request` in its transaction. A
-/// commit fails with what ended it when the engine has ended it; a rollback then succeeds,
-/// failing only with the failure of the record of the engine's abort of it. Either fails with
-/// `UnknownTransaction` once a Commit or Rollback has ended it.
+/// Commit or roll back `open`, then forget it: while either runs, the registry finds the
+/// transaction and answers another session `TransactionBusy`.
 fn end<R: Runtime>(
     e: &Entered<'_, R>,
     open: &Open<R>,
     commit: bool,
     request: Option<&mut Runs<R>>,
 ) -> Result<Completion, Error> {
-    if commit {
-        let taken = open.take(e);
-        e.activity.registry.forget(open.id);
-        let tx = taken?.consume();
-        let (role, caller) = &open.by;
-        let by = CommitBy {
-            role,
-            caller,
-            origin: &CallOrigin::Interactive,
-        };
-        let mut request = request;
-        let recorded = match &mut request {
-            Some(r) => r.record(e, (open.id, &tx), (requests::no_rows(), 1), None),
-            None => Ok(()),
-        };
-        if let Err(err) = recorded {
-            return Err(either(e.abandon(open.id, *tx, || err)));
-        }
-        let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
-        if let Some(r) = request {
-            r.committed(Position::from(at));
-        }
-        return Ok(Completion::Committed {
-            position: Position::from(at),
-            attempts: 1,
-            incomplete: false,
-        });
-    }
-    let closed = open.slot.close_open();
+    let ended = if commit {
+        commit_open(e, open, request)
+    } else {
+        roll_back(e, open)
+    };
     e.activity.registry.forget(open.id);
-    let (tx, unrecorded) = closed.ok_or_else(unknown)?;
+    ended
+}
+
+/// Commit `open`, recording `request` in its transaction. Fail with what ended it when the
+/// engine has ended it, and with `UnknownTransaction` once a Commit or Rollback has.
+fn commit_open<R: Runtime>(
+    e: &Entered<'_, R>,
+    open: &Open<R>,
+    mut request: Option<&mut Runs<R>>,
+) -> Result<Completion, Error> {
+    let tx = open.take(e)?.consume();
+    let (role, caller) = &open.by;
+    let by = CommitBy {
+        role,
+        caller,
+        origin: &CallOrigin::Interactive,
+    };
+    let recorded = match &mut request {
+        Some(r) => r.record(e, (open.id, &tx), (requests::no_rows(), 1), None),
+        None => Ok(()),
+    };
+    if let Err(err) = recorded {
+        return Err(either(e.abandon(open.id, *tx, || err)));
+    }
+    let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
+    if let Some(r) = request {
+        r.committed(Position::from(at));
+    }
+    Ok(Completion::Committed {
+        position: Position::from(at),
+        attempts: 1,
+        incomplete: false,
+    })
+}
+
+/// Roll back `open`, which succeeds when the engine has ended it, failing only with the failure
+/// of the record of the engine's abort of it, and fails with `UnknownTransaction` once a Commit
+/// or Rollback has.
+fn roll_back<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>) -> Result<Completion, Error> {
+    let (tx, unrecorded) = open.slot.close_open().ok_or_else(unknown)?;
     if let Some(failed) = unrecorded {
         return Err(failed);
     }
