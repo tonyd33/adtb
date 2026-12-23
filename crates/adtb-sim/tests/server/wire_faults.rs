@@ -2,7 +2,9 @@
 //! drawn socket ops and partitions, under a workload of calls, text calls and interactive
 //! transactions with Cancel from two clients, on a Unix socket or over TLS by the seed. Each
 //! outcome is checked against the workload's own model of what its request may return, and the
-//! rows at the end against every outcome.
+//! rows at the end against every outcome. The writes `add`, a text pair and a transaction's
+//! Commit carry request numbers, and one whose connection is lost before its reply is sent again
+//! with its number on a new connection until it is answered.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -29,6 +31,10 @@ const TRANSACTION_EXPIRED: u64 = 82;
 const TRUE: u64 = 2;
 /// The interactive transaction idle limit the database sets.
 const TXN_IDLE: Duration = Duration::from_millis(20);
+/// How many times a write whose connection was lost is sent again before the client gives up.
+const RESENDS: u32 = 8;
+/// How many resends sent once their request's record committed the search reaches.
+const FOUND: usize = 3;
 /// Enough names that a read of them all passes [`CREDIT`].
 const MANY: usize = 1500;
 /// How long a client waits for the server's next bytes: past every partition and drop stall the
@@ -45,16 +51,16 @@ const READ_TEXT: &str = "from c in shop::customers select c.name";
 /// One request of the workload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
-    /// `add` of one name.
+    /// `add` of one name, with a request number.
     Add,
-    /// A CallText inserting two names.
+    /// A CallText inserting two names, with a request number.
     Pair,
     /// `names`, which reads every name.
     Read,
     /// A CallText reading every name.
     ReadText,
     /// `named`, then `add` of two names, in a transaction `transact` runs again on
-    /// `Serialization`.
+    /// `Serialization`, its Commit with a request number.
     Txn,
     /// `add` with Cancel after the delay, in the call's own write when it is zero.
     CancelAdd(Duration),
@@ -68,9 +74,9 @@ impl Ask {
     fn draw(rng: &mut Rng) -> Ask {
         let after = Duration::from_micros(rng.below(3) * rng.below(400));
         match rng.below(10) {
-            0 => Ask::Add,
+            0 | 3 => Ask::Add,
             1 => Ask::Pair,
-            2 | 3 => Ask::Read,
+            2 => Ask::Read,
             4 => Ask::ReadText,
             5 => Ask::Txn,
             6 => Ask::CancelAdd(after),
@@ -120,6 +126,10 @@ struct Settled {
     /// read.
     cancelled: bool,
     attempts: u32,
+    /// How many times it was sent again after its connection was lost.
+    resends: u32,
+    /// Whether a resend of it was sent once its request's record was committed.
+    found: bool,
 }
 
 /// What one request's run returns to its client.
@@ -131,6 +141,16 @@ struct Step {
     attempts: u32,
     /// Whether the connection can serve the next request.
     alive: bool,
+    /// A write carrying a request number whose connection was lost before its reply.
+    pending: Option<Pending>,
+}
+
+/// A write to send again on a new connection: the request, the result elements its reply holds
+/// when known, and the refusals it may get.
+struct Pending {
+    request: client::Request,
+    rows: Option<u64>,
+    allowed: &'static [u64],
 }
 
 impl Step {
@@ -143,7 +163,18 @@ impl Step {
             cancelled: false,
             attempts: 1,
             alive,
+            pending: None,
         }
+    }
+
+    /// Returns the step of write `pending`, failed with `e`: pending when its connection was
+    /// lost.
+    fn sent(e: client::Error, pending: Pending, names: &[String]) -> Step {
+        let got = failed(e, pending.allowed, true);
+        let lost = matches!(got, Got::Lost { .. });
+        let mut step = Step::new(got, names);
+        step.pending = lost.then_some(pending);
+        step
     }
 }
 
@@ -229,6 +260,10 @@ fn admitted(f: &client::Failure) -> Option<u64> {
             reason(REJECTED, TRANSACTION_EXPIRED, &expired),
         ),
         (STREAM_IDLE, reason(RETRY, STREAM_IDLE, &micros(IDLE))),
+        (
+            UNKNOWN_TRANSACTION,
+            reason(REJECTED, UNKNOWN_TRANSACTION, &[]),
+        ),
     ];
     let serialization = reason(RETRY, SERIALIZATION, &[]);
     if f.value.starts_with(&serialization) {
@@ -336,23 +371,54 @@ fn commit(c: &mut Conn, txn: u64, cancel: bool, names: &[String]) -> Step {
     step
 }
 
-fn single(c: &mut Conn, ask: Ask, names: &[String]) -> Step {
-    let writes = [SERIALIZATION];
+/// Send write `request`, whose reply holds `rows` result elements when known, and judge its
+/// reply.
+fn numbered(
+    c: &mut Conn,
+    request: Result<client::Request, client::Error>,
+    rows: Option<u64>,
+    names: &[String],
+) -> Step {
+    let request = match request {
+        Ok(r) => r,
+        Err(e) => {
+            return Step::new(
+                Got::Wrong(format!("the write does not encode: {e:?}")),
+                names,
+            );
+        }
+    };
+    match c.send(&request) {
+        Ok(reply) => Step::new(written(&reply.end, rows, false), names),
+        Err(e) => {
+            let allowed = &[SERIALIZATION];
+            Step::sent(
+                e,
+                Pending {
+                    request,
+                    rows,
+                    allowed,
+                },
+                names,
+            )
+        }
+    }
+}
+
+fn single(c: &mut Conn, numbers: &mut client::Numbers, ask: Ask, names: &[String]) -> Step {
     let reads = [SERIALIZATION, STREAM_IDLE];
     let got = match ask {
-        Ask::Add => match c.call(ADD, text_arg(&names[0]), CallOptions::default()) {
-            Ok(reply) => written(&reply.end, Some(1), false),
-            Err(e) => failed(e, &writes, true),
-        },
+        Ask::Add => {
+            let request = c.call_request(numbers, ADD, text_arg(&names[0]), CallOptions::default());
+            return numbered(c, request, Some(1), names);
+        }
         Ask::Pair => {
             let text = (names.iter())
                 .map(|n| format!("insert shop::customers {{ name: \"{n}\" }}"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            match c.call_text(&text, Vec::new(), CallOptions::default()) {
-                Ok(reply) => written(&reply.end, None, false),
-                Err(e) => failed(e, &writes, true),
-            }
+            let request = c.text_request(numbers, &text, Vec::new(), CallOptions::default());
+            return numbered(c, request, None, names);
         }
         Ask::Read => match c.call(NAMES, Vec::new(), CallOptions::default()) {
             Ok(reply) => read(&reply, false),
@@ -398,21 +464,45 @@ fn cancel_add(
     step
 }
 
-fn transact(c: &mut Conn, names: &[String]) -> Step {
+fn transact(c: &mut Conn, numbers: &mut client::Numbers, names: &[String]) -> Step {
     let mut wrong = None;
-    let ran = c.transact(&Begin::default(), ATTEMPTS, None, |c, txn| {
+    let ran = c.transact(&Begin::default(), ATTEMPTS, Some(numbers), |c, txn| {
         c.call(NAMED, text_arg(&names[0]), inside(txn))?;
         for n in names {
             add_in(c, n, txn, &mut wrong)?;
         }
         Ok(())
     });
-    let (got, attempts) = match ran {
-        Ok(done) => (written(&done.end, Some(0), false), done.attempts),
-        Err(e) => (failed(e, &[SERIALIZATION, TRANSACTION_EXPIRED], true), 0),
+    let mut step = match ran {
+        Ok(done) => {
+            let mut step = Step::new(written(&done.end, Some(0), false), names);
+            step.attempts = done.attempts;
+            step
+        }
+        Err(client::Error::Unsettled { request, cause }) => {
+            let allowed = &[SERIALIZATION, TRANSACTION_EXPIRED, UNKNOWN_TRANSACTION];
+            let pending = Pending {
+                request: *request,
+                rows: Some(0),
+                allowed,
+            };
+            let mut step = Step::sent(*cause, pending, names);
+            step.attempts = 0;
+            step
+        }
+        Err(e) => {
+            let mut step = Step::new(
+                failed(e, &[SERIALIZATION, TRANSACTION_EXPIRED], true),
+                names,
+            );
+            step.attempts = 0;
+            step
+        }
     };
-    let mut step = Step::new(wrong.map_or(got, Got::Wrong), names);
-    step.attempts = attempts;
+    if let Some(why) = wrong {
+        step.got = Got::Wrong(why);
+        step.pending = None;
+    }
     step
 }
 
@@ -486,14 +576,14 @@ fn interactive(
 fn step(
     rt: &SimRuntime,
     io: &mut <SimRuntime as Runtime>::Io,
-    c: &mut Conn,
+    (c, numbers): (&mut Conn, &mut client::Numbers),
     ask: Ask,
     names: &[String],
 ) -> Step {
     match ask {
-        Ask::Add | Ask::Pair | Ask::Read | Ask::ReadText => single(c, ask, names),
+        Ask::Add | Ask::Pair | Ask::Read | Ask::ReadText => single(c, numbers, ask, names),
         Ask::CancelAdd(after) => cancel_add(rt, io, c, after, names),
-        Ask::Txn => transact(c, names),
+        Ask::Txn => transact(c, numbers, names),
         Ask::CommitCancel => interactive(rt, io, c, None, names),
         Ask::CancelInside(after) => interactive(rt, io, c, Some(after), names),
     }
@@ -549,15 +639,73 @@ fn names_of(me: usize, i: usize, ask: Ask) -> Vec<String> {
     parts.iter().map(|p| format!("c{me} r{i} {p}")).collect()
 }
 
+/// Returns whether `catalog::requests` holds a committed record of request `number`, read in
+/// process by the owner.
+fn recorded(db: &Database<SimRuntime>, number: u64) -> bool {
+    let text = format!("count(r for r in catalog::requests where r.number == {number})");
+    match adtb_simkit::api::query(db, &text).as_slice() {
+        [n] if n == "0" => false,
+        [n] if n == "1" => true,
+        other => panic!("request {number} has {other:?} records"),
+    }
+}
+
+/// Send the write `s` leaves pending again, each time on a new connection, until it is answered
+/// or [`RESENDS`] resends were lost, keeping in `conn` the connection of the last that answered.
+/// A resend sent once its request's record committed must get the recorded reply.
+fn resend(
+    rt: &SimRuntime,
+    (addr, opts, db): (&Addr, &client::Options, &Database<SimRuntime>),
+    conn: &mut Option<Conn>,
+    s: &mut Step,
+) -> (u32, bool) {
+    let (mut resends, mut found) = (0, false);
+    while let Some(p) = s.pending.take() {
+        if resends == RESENDS {
+            break;
+        }
+        let was = recorded(db, p.request.number());
+        resends += 1;
+        let mut c = match connect(rt, addr, opts) {
+            Ok(c) => c,
+            Err(why) => {
+                s.got = Got::Wrong(why);
+                break;
+            }
+        };
+        let rows = p.rows;
+        let step = match c.send(&p.request) {
+            Ok(reply) => Step::new(written(&reply.end, rows, false), &s.names),
+            Err(e) => Step::sent(e, p, &s.names),
+        };
+        (s.got, s.pending) = (step.got, step.pending);
+        if was && !matches!(s.got, Got::Committed | Got::Lost { .. }) {
+            s.got = Got::Wrong(format!("a resend of a committed request got {:?}", s.got));
+        }
+        found |= was && s.got == Got::Committed;
+        if step.alive {
+            *conn = Some(c);
+        } else if c.close().is_err() {
+            // A connection a fault ended is not read again.
+        }
+    }
+    (resends, found)
+}
+
 /// Run `asks` as client `me`, connecting again after each connection lost.
 fn client(
     rt: &SimRuntime,
-    (addr, opts): (&Addr, &client::Options),
+    (addr, opts, db): (&Addr, &client::Options, &Database<SimRuntime>),
     me: usize,
     asks: &[Ask],
 ) -> Vec<Settled> {
     rt.set_node(Node(1));
     let mut io = rt.io();
+    let mut opts = opts.clone();
+    opts.client_id = [u8::try_from(me + 1).expect("fewer than 255 clients"); 16];
+    let opts = &opts;
+    let last = (u64::try_from(me).expect("a client's index fits") + 1) << 32;
+    let mut numbers = client::Numbers::after(last);
     let mut conn: Option<Conn> = None;
     let mut out = Vec::new();
     for (i, &ask) in asks.iter().enumerate() {
@@ -567,9 +715,9 @@ fn client(
             None => connect(rt, addr, opts),
         };
         let sent = rt.now();
-        let s = match c {
+        let mut s = match c {
             Ok(mut c) => {
-                let s = step(rt, &mut io, &mut c, ask, &names);
+                let s = step(rt, &mut io, (&mut c, &mut numbers), ask, &names);
                 if s.alive {
                     conn = Some(c);
                 } else if c.close().is_err() {
@@ -579,6 +727,7 @@ fn client(
             }
             Err(why) => Step::new(Got::Wrong(why), &names),
         };
+        let (resends, found) = resend(rt, (addr, opts, db), &mut conn, &mut s);
         let stop = matches!(s.got, Got::Wrong(_));
         out.push(Settled {
             client: me,
@@ -590,6 +739,8 @@ fn client(
             got: s.got,
             cancelled: s.cancelled,
             attempts: s.attempts,
+            resends,
+            found,
         });
         if stop {
             break;
@@ -665,8 +816,10 @@ fn run(seed: u64) -> Run {
         tls,
         ..Run::default()
     }));
-    let kept = out.clone();
+    let opened: Arc<Mutex<Option<Database<SimRuntime>>>> = Arc::default();
+    let (kept, held) = (out.clone(), opened.clone());
     let limits = move |_: &SimRuntime, db: Database<SimRuntime>| {
+        *held.lock().unwrap() = Some(db.clone());
         if tls {
             (db.role_authority().set_password("web", PASSWORD)).expect("the password");
         }
@@ -718,14 +871,15 @@ fn run(seed: u64) -> Run {
             let strikes = (faults.strikes.iter())
                 .fold(Plan::new(), |p, &at| p.at(at, Action::Fail(IoError::Reset)));
             rt.extend(strikes);
+            let db = (opened.lock().unwrap().clone()).expect("the database opened");
             let clients: Vec<_> = asks
                 .into_iter()
                 .enumerate()
                 .map(|(i, asks)| {
                     let (rt2, addr, kept) = (rt.clone(), addr.clone(), kept.clone());
-                    let opts = opts.clone();
+                    let (opts, db) = (opts.clone(), db.clone());
                     rt.spawn(&format!("client {i}"), move || {
-                        let settled = client(&rt2, (&addr, &opts), i, &asks);
+                        let settled = client(&rt2, (&addr, &opts, &db), i, &asks);
                         kept.lock().unwrap().settled.extend(settled);
                     })
                 })
@@ -763,6 +917,8 @@ struct Reached {
     cancel_crossing: usize,
     retried: usize,
     tls: usize,
+    resent: usize,
+    found: usize,
 }
 
 /// Returns how long `parts` cut the network between `from` and `to`.
@@ -807,6 +963,8 @@ fn judge_requests(seed: u64, run: &Run, reached: &mut Reached) {
         }
         reached.cancel_crossing += usize::from(s.cancelled && s.got == Got::Committed);
         reached.retried += usize::from(s.attempts > 1);
+        reached.resent += usize::from(s.resends > 0);
+        reached.found += usize::from(s.found);
     }
 }
 
@@ -862,7 +1020,10 @@ fn judge_writes(seed: u64, run: &Run, held: &BTreeMap<&str, usize>, reached: &mu
             );
         }
         match s.got {
-            Got::Committed => assert!(all, "{at}: the committed {:?} is not held", s.names),
+            Got::Committed => {
+                assert!(all, "{at}: the committed {:?} is not held", s.names);
+                reached.mid_commit += usize::from(s.found);
+            }
             Got::Refused(_) | Got::Lost { committing: false } => {
                 assert!(
                     !present.contains(&true),
@@ -939,6 +1100,7 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
             || r.cancel_crossing < 1
             || r.retried < 1
             || r.tls < 1
+            || r.found < FOUND
     };
     profile::draw_until(profile::sweep(0..24), 24..400, &mut |seed| {
         let run = run(seed);
@@ -966,4 +1128,14 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
         1,
     );
     profile::assert_reached("a run over TLS", reached.tls, 1);
+    profile::assert_reached(
+        "a write sent again after its connection was lost",
+        reached.resent,
+        1,
+    );
+    profile::assert_reached(
+        "a resend sent once its request's record committed",
+        reached.found,
+        FOUND,
+    );
 }
