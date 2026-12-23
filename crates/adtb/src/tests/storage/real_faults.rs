@@ -152,17 +152,20 @@ impl Kind {
 
 /// How run `seed` is faulted. Its kind of damage goes by turns. Of each twelve runs, the first
 /// three fail writes and forces and spare the log, crashing only when a fatal I/O failure ends
-/// them; the next three spare the log, damage less, so that the reopened database may still
-/// answer, and crash; the next three damage the log too and crash; the last three spare the log
-/// and crash. A run of latent or rotting reads makes them
-/// far likelier for one read of every name, which reads pages the pool evicted; a run of latent
-/// reads keeps them for a verify after it, which reads every page. Unless a fatal I/O failure
-/// ends it, a run of latent reads ends with [`plant`].
+/// them, and the first and third of those have the write after their workload fail when nothing
+/// failed before; the next three spare the log, damage less, so that the reopened database may
+/// still answer, and crash; the next three damage the log too and crash; the last three spare the
+/// log and crash. A run of latent or rotting reads makes them far likelier for one read of every
+/// name, which reads pages the pool evicted; a run of latent reads keeps them for a verify after
+/// it, which reads every page. Unless a fatal I/O failure ends it, a run of latent reads ends
+/// with [`plant`].
 struct Plan {
     kind: Kind,
     faults: Faults,
     burst: Faults,
     verify: Option<Faults>,
+    /// Whether the write after a workload no fatal I/O failure ended fails.
+    fails: bool,
     spare_log: bool,
     crash: bool,
 }
@@ -196,6 +199,7 @@ impl Plan {
             faults,
             burst,
             verify,
+            fails: group == 0 && kind != Kind::Corrupt,
             spare_log: group != 2,
             crash: group > 0,
         }
@@ -271,7 +275,7 @@ impl Reached {
         }
         assert_reached("a run with its log damaged", self.log_damaged, floor(1));
         assert_reached(
-            "an injected storage failure inside a commit",
+            "a fatal I/O failure that ended a run",
             self.storage,
             floor(1),
         );
@@ -749,9 +753,10 @@ fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) {
 }
 
 /// Run [`workload`] on `db`, new on `rt`, with the background scrub and vacuum running, under
-/// the faults run `seed`'s plan states. Unless a fatal I/O failure ended it, stop the faults,
-/// [`plant`] in a run of latent reads and judge its pages as [`judge_pages`] does. Then crash it,
-/// or close it when the plan says and no fatal failure came. Returns what the calls left.
+/// the faults run `seed`'s plan states, then fail a write when the plan says and nothing failed.
+/// Unless a fatal I/O failure ended it, stop the faults, [`plant`] in a run of latent reads and
+/// judge its pages as [`judge_pages`] does. Then crash it, or close it when the plan says and no
+/// fatal failure came. Returns what the calls left.
 fn commit_under_faults(
     seed: u64,
     rt: &OsRuntime,
@@ -769,6 +774,15 @@ fn commit_under_faults(
     rt.set_faults(plan.faults);
     let mut commits = Commits::default();
     workload(seed, &db, rt, &plan, &mut commits);
+    if plan.fails && commits.storage == 0 {
+        rt.set_faults(Faults {
+            fail_p: 1.0,
+            ..calm(seed)
+        });
+        let what = "the write after the workload";
+        commits.storage += fatal_in(seed, &db, what, || db.testing().flush());
+        assert_eq!(1, commits.storage, "seed {seed}: {what} succeeds");
+    }
     reached.storage += commits.storage;
     if commits.storage == 0 {
         rt.set_faults(calm(seed));
