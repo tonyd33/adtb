@@ -9,6 +9,7 @@ use adtb_testkit::refused_as;
 use adtb_testkit::scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, SystemTime};
@@ -45,6 +46,13 @@ fn path(name: &str) -> (Scratch, String) {
     let dir = Scratch::new("reindex_review", name);
     let file = dir.join("app.adt").to_str().unwrap().to_owned();
     (dir, file)
+}
+
+/// Open `file`, its transactions bound by no time limit: the clock is the host's.
+fn unhurried(file: impl AsRef<Path>, options: &OpenOptions) -> Database {
+    let db = Database::open(file, &Log::new([APP]), options).unwrap();
+    run(&db, "set setting TransactionLimit = { limit: None }").unwrap();
+    db
 }
 
 fn run(db: &Database, t: &str) -> Result<Vec<String>, adtb::Error> {
@@ -356,7 +364,7 @@ fn refused_duplicate_checks_the_named_unique_report() {
     let bad = Arc::new(Mutex::new(Vec::new()));
     let (_dir, file) = path("duplicate-report");
     let mut me = Writer {
-        db: Database::open(file, &Log::new([APP]), &open::options(4)).unwrap(),
+        db: unhurried(file, &open::options(4)),
         model: BTreeMap::new(),
         next: 0,
         owner_base: 0,
@@ -390,7 +398,7 @@ const REINDEX_RUNS: usize = 20;
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn stress_writers_and_verify() {
     let (_dir, p) = path("stress_verify");
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     let stop = Arc::new(AtomicBool::new(false));
     let bad = Arc::new(Mutex::new(Vec::new()));
     let commits = Arc::new(AtomicUsize::new(0));
@@ -484,7 +492,7 @@ fn stress_writers_and_verify() {
     };
     every(&db);
     db.close().unwrap();
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     every(&db);
     assert_eq!(
         Vec::<String>::new(),
@@ -662,7 +670,7 @@ fn phantom(db: Database, rounds: i64, reindex: bool) -> usize {
 #[test]
 fn write_skew_through_a_reindexing_index() {
     let (_dir, p) = path("skew");
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     assert_eq!(
         0,
         write_skew(db, "skew", 12, true),
@@ -673,7 +681,7 @@ fn write_skew_through_a_reindexing_index() {
 #[test]
 fn phantom_through_a_reindexing_index() {
     let (_dir, p) = path("phantom");
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     assert_eq!(0, phantom(db, 12, true), "rounds where both sides inserted");
 }
 
@@ -697,7 +705,7 @@ fn past_gate_rounds(db: &Database, rounds: u32) {
 #[test]
 fn a_statement_past_the_gate_loses_no_entry() {
     let (_dir, file) = path("past_gate");
-    let db = Database::open(file, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(file, &open::options(4));
     let note = "n".repeat(1000);
     let mut x = db.begin(&TxnOptions::default()).unwrap();
     for k in 1..=200 {
@@ -751,7 +759,7 @@ fn offline_with_one_row(name: &str) -> (Scratch, Database, Arc<AtomicBool>) {
         ..open::options(4)
     };
     let (dir, file) = path(name);
-    let db = Database::open(file, &Log::new([APP]), &options).unwrap();
+    let db = unhurried(file, &options);
     run(
         &db,
         r#"insert things.A { id: things.key(1), owner: 1, note: "n", a: "x" }"#,
@@ -842,7 +850,7 @@ fn close_with_a_gated_writer_does_not_wait_out_the_rebuild() {
 #[test]
 fn a_closed_job_leaves_a_clean_file() {
     let (_dir, p) = path("gate_close_reopen");
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     run(
         &db,
         r#"insert things.A { id: things.key(1), owner: 1, note: "n", a: "x" }"#,
@@ -852,7 +860,7 @@ fn a_closed_job_leaves_a_clean_file() {
     run(&db, "reindex things index (owner) in (A | B) offline").unwrap();
     go.store(true, Ordering::Release);
     db.close().unwrap();
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     assert_eq!(
         Vec::<String>::new(),
         api::printed(db.testing().verify_holding().unwrap())
@@ -872,7 +880,7 @@ fn quarantined(what: &str) -> adtb::Error {
 #[test]
 fn dropping_every_handle_after_a_reindex_starts_releases_the_file() {
     let (_dir, p) = path("drop");
-    let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
+    let db = unhurried(&p, &open::options(4));
     run(
         &db,
         r#"insert things.A { id: things.key(1), owner: 1, note: "n", a: "x" }"#,
