@@ -22,6 +22,7 @@ mod file;
 mod host;
 #[cfg(all(target_os = "linux", debug_assertions, not(test)))]
 mod instances;
+mod ledger;
 mod load;
 mod maintenance;
 mod metrics;
@@ -387,6 +388,7 @@ struct Engine<R: Runtime> {
     background: Arc<maintenance::Background<R>>,
     windows: Arc<windows::Windows<R>>,
     reaper: Arc<expiry::Reaper<R>>,
+    sealer: Arc<ledger::Sealer<R>>,
     /// The thread calling the program's metrics callback, when open gave one.
     reporter: Option<Arc<Daemon<R>>>,
     archiver: Option<Arc<storage::Archiver<R>>>,
@@ -537,6 +539,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
     fn halt(&self) {
+        self.sealer.stop();
         self.db.stop_rebuilds();
         self.background.stop();
         self.reaper.stop();
@@ -1073,8 +1076,9 @@ impl<R: Runtime> Engine<R> {
             db.clone(),
             parts.compiled.shared_schema().clone(),
         );
-        let reaper = expiry::Reaper::new(rt.clone());
         Ok(Engine {
+            reaper: expiry::Reaper::new(rt.clone()),
+            sealer: ledger::Sealer::started(&verifier, parts.compiled.shared_schema()),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
             audit: catalog::Codec::new(parts.compiled.committed()),
@@ -1098,7 +1102,6 @@ impl<R: Runtime> Engine<R> {
             verifier,
             background,
             windows,
-            reaper,
             reporter,
             archiver,
             open: RwLock::new(true),

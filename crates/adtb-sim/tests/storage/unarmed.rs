@@ -50,7 +50,13 @@ fn names() -> Vec<String> {
 fn made() -> Files {
     let mut sim = Sim::new(7, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open::opened(&rt, FILE, &Log::new([APP]), &options());
+        // A background vacuum between the flush and the checkpoint would dirty pages it settles
+        // at their old LSNs and hold the checkpoint's redo before every segment.
+        let quiet = OpenOptions {
+            testing: Knobs::without_background_vacuum().with_segment_size(8192),
+            ..options()
+        };
+        let db = open::opened(&rt, FILE, &Log::new([APP]), &quiet);
         for chunk in names().chunks(8) {
             let rows: Vec<String> = chunk
                 .iter()

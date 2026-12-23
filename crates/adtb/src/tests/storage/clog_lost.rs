@@ -276,6 +276,7 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
         );
         // A vacuum read of the planted copy records the page stale in place of settled.
         let vacuum = t.hold_vacuum();
+        let seals = db.hold_seals();
         common::write(&rt, &mut io, file, at, &copies[0]).unwrap();
         common::sync(&rt, &mut io, file).unwrap();
         for p in 0..4096 {
@@ -293,7 +294,7 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
             damage: stale,
         };
         assert_eq!(Ok(vec![finding]), t.check_page(page));
-        drop(vacuum);
+        drop((vacuum, seals));
         let of_page = format!("\"page {} ", page.get());
         let rows: Vec<_> = findings(api::sorted(db.verify(None).unwrap()))
             .into_iter()
@@ -589,7 +590,7 @@ fn a_lost_write_of_each_page_an_insert_changes_is_refused_on_read_and_reported_b
         ("counters", 1),
         ("heap", 2),
         ("index", 1),
-        ("other", 3),
+        ("other", 7),
         ("root", 1),
         ("roots", 2),
         ("status", 1),

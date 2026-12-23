@@ -425,6 +425,9 @@ fn named(name: &str) -> Option<String> {
 
 /// Returns the duration `text` states as a count of `s`, `m`, `h` or `d`.
 fn duration(text: &str) -> Option<Duration> {
+    if let Some(ms) = text.strip_suffix("ms") {
+        return Some(Duration::from_millis(ms.parse().ok()?));
+    }
     let unit = match text.chars().last()? {
         's' => 1,
         'm' => 60,

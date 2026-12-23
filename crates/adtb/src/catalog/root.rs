@@ -68,6 +68,8 @@ pub(super) struct Root {
     pub sequences: Pid,
     /// The record of the retention window, by the owner of its pages and its root.
     pub record: (u32, Pid),
+    /// The heaps of the ledger, the descriptors' and the seals', `Pid::NONE` until created.
+    pub ledger: [super::ledger::Named; 2],
 }
 
 const COMMIT_LOG: usize = HEADER_LEN;
@@ -80,6 +82,27 @@ const CHANGING: usize = NEXT_HEAP + 8;
 const SEQUENCES: usize = CHANGING + 8;
 const RECORD_OWNER: usize = SEQUENCES + 8;
 const RECORD_ROOT: usize = RECORD_OWNER + 4;
+const LEDGER: usize = RECORD_ROOT + 8;
+/// The bytes naming one heap of the ledger: its id and root, its store's id and root.
+const LEDGER_HEAP: usize = 24;
+
+fn named_at(page: &[u8], at: usize) -> super::ledger::Named {
+    (
+        (u32_at(page, at), pid_at(page, at + 4)),
+        (u32_at(page, at + 12), pid_at(page, at + 16)),
+    )
+}
+
+fn write_named(
+    page: &mut [u8],
+    at: usize,
+    ((id, root), (large, large_root)): super::ledger::Named,
+) {
+    page[at..at + 4].copy_from_slice(&id.to_le_bytes());
+    page[at + 4..at + 12].copy_from_slice(&root.get().to_le_bytes());
+    page[at + 12..at + 16].copy_from_slice(&large.to_le_bytes());
+    page[at + 16..at + 24].copy_from_slice(&large_root.get().to_le_bytes());
+}
 
 fn u32_at(page: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(page[at..at + 4].try_into().unwrap())
@@ -104,6 +127,7 @@ impl Root {
             changing: Changing::None,
             sequences: Pid::NONE,
             record: (0, Pid::NONE),
+            ledger: [((0, Pid::NONE), (0, Pid::NONE)); 2],
         }
     }
 
@@ -122,6 +146,9 @@ impl Root {
         page[SEQUENCES..RECORD_OWNER].copy_from_slice(&self.sequences.get().to_le_bytes());
         page[RECORD_OWNER..RECORD_ROOT].copy_from_slice(&self.record.0.to_le_bytes());
         page[RECORD_ROOT..RECORD_ROOT + 8].copy_from_slice(&self.record.1.get().to_le_bytes());
+        for (i, &named) in self.ledger.iter().enumerate() {
+            write_named(page, LEDGER + i * LEDGER_HEAP, named);
+        }
     }
 
     pub(super) fn read(page: &[u8]) -> Root {
@@ -133,6 +160,7 @@ impl Root {
             changing: Changing::decoded(u64_at(page, CHANGING)),
             sequences: pid_at(page, SEQUENCES),
             record: (u32_at(page, RECORD_OWNER), pid_at(page, RECORD_ROOT)),
+            ledger: [named_at(page, LEDGER), named_at(page, LEDGER + LEDGER_HEAP)],
         }
     }
 }
@@ -288,6 +316,10 @@ mod tests {
                 changing,
                 sequences: Pid::from_raw(77),
                 record: (72, Pid::from_raw(79)),
+                ledger: [
+                    ((80, Pid::from_raw(81)), (82, Pid::from_raw(83))),
+                    ((84, Pid::from_raw(85)), (86, Pid::from_raw(87))),
+                ],
             };
             let mut page = vec![0; 4096];
             root.write(&mut page);

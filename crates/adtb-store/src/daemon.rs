@@ -61,6 +61,8 @@ roles! {
     Reaper = "transaction reaper", daemon: true, latches: true;
     /// The closer of each window of query statistics, writing it to the file.
     Windows = "query windows", daemon: true, latches: true;
+    /// The ledger's sealer, sealing each block of descriptors.
+    Ledger = "ledger", daemon: true, latches: true;
     /// The caller of the program's metrics callback, reading counters in memory. A call the
     /// callback makes runs on the workers.
     Metrics = "metrics", daemon: true, latches: false;

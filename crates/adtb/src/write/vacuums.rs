@@ -503,8 +503,10 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         let id = rows.id().get();
         let written = db.structures.rows_written();
         let horizon = db.session.txns.watermark(id);
+        let ledger: Vec<_> = db.structures.ledger().cloned().collect();
+        let heaps = std::iter::once(&rows).chain(&ledger).zip(0..);
         let sum = vacuum::Sum {
-            heaps: vec![(CtorId::from_raw(0), &*rows)],
+            heaps: heaps.map(|(h, c)| (CtorId::from_raw(c), &**h)).collect(),
             indexes: Vec::new(),
         };
         let mut began = db.rt.now();
@@ -530,7 +532,10 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         d.rows = Some((written, pages, horizon));
         d.rows_freed.0 += 1;
         d.rows_freed.1 += report.freed as u64;
-        d.swept([id], report.clean_below);
+        d.swept(
+            std::iter::once(id).chain(ledger.iter().map(|h| h.id().get())),
+            report.clean_below,
+        );
         drop(d);
         Ok(Vacuumed {
             ctors: Vec::new(),

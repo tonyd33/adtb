@@ -11,6 +11,7 @@ use adtb_testkit::Rng;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 
+use crate::catalog::{Descriptor, Seal};
 use crate::runtime::{ThreadId, Threads};
 use crate::test_world::{api, open};
 use crate::testing::Step;
@@ -109,6 +110,52 @@ fn commit_rows(db: &Database<SimRuntime>, users: &BTreeSet<i64>) -> BTreeMap<i64
     by_user
 }
 
+/// Returns the `seq` of each row of `catalog::audit` of `db`.
+fn audit_seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
+    (api::query(db, "from a in catalog::audit select a.seq").iter())
+        .map(|r| {
+            let n = r.trim_start_matches("audit.key(").trim_end_matches(')');
+            n.parse()
+                .unwrap_or_else(|_| panic!("a key prints as audit.key(N): {r}"))
+        })
+        .collect()
+}
+
+/// Returns the descriptors of the ledger of `db` in position order and its seals in number order.
+fn ledger(db: &Database<SimRuntime>) -> (Vec<Descriptor>, Vec<Seal>) {
+    let w = db.tested_db();
+    let tx = w.begin_untracked().expect("an untracked read begins");
+    let mut seen = w.ledger_seen(&tx).expect("the ledger reads");
+    w.end_untracked(tx);
+    seen.descriptors.sort_by_key(|d| d.position);
+    seen.seals.sort_by_key(|s| s.number);
+    (seen.descriptors, seen.seals)
+}
+
+/// Returns the `seq` lists of the descriptors of the ledger of `db`, by position.
+fn descriptors(db: &Database<SimRuntime>) -> BTreeMap<Position, Vec<i64>> {
+    let w = db.tested_db();
+    let tx = w.begin_untracked().expect("an untracked read begins");
+    let seen = w.ledger_seen(&tx).expect("the ledger reads");
+    w.end_untracked(tx);
+    let placed: Vec<(Position, Vec<i64>)> = (seen.descriptors.into_iter())
+        .map(|d| {
+            let at = Position {
+                epoch: d.position.epoch,
+                lsn: d.position.lsn,
+            };
+            (at, d.seqs)
+        })
+        .collect();
+    let by_position: BTreeMap<Position, Vec<i64>> = placed.iter().cloned().collect();
+    assert_eq!(
+        by_position.len(),
+        placed.len(),
+        "one descriptor at each position"
+    );
+    by_position
+}
+
 /// Run round `round` on `sim`: three writers commit one user each at a time from user
 /// `1000 * round`, with pages flushed and checkpoints taken beside them, until a crash at a drawn
 /// instant. Returns what the writers did.
@@ -197,11 +244,30 @@ impl Reached {
                 panic!("round {round}: the row of user {id} at {at:?} names no commit record")
             });
             assert_eq!(
-                vec![at.epoch],
+                vec![at.epoch; 2],
                 commit.stamps.iter().map(|s| s.1).collect::<Vec<_>>(),
-                "round {round}: the stamps of the commit of the row of user {id}"
+                "round {round}: the stamps of the `Commit` row and the ledger descriptor of the \
+                 commit of the row of user {id}"
             );
         }
+        let described = descriptors(db);
+        for (id, at) in &rows {
+            assert!(
+                described.contains_key(at),
+                "round {round}: the commit of the row of user {id} at {at:?} has a descriptor"
+            );
+        }
+        let named: Vec<i64> = described.values().flatten().copied().collect();
+        assert_eq!(
+            audit_seqs(db),
+            named.iter().copied().collect::<BTreeSet<_>>(),
+            "round {round}: the descriptors name every row of catalog::audit and no other"
+        );
+        assert_eq!(
+            named.len(),
+            audit_seqs(db).len(),
+            "round {round}: no two descriptors name one row"
+        );
         self.lost += seen.logged.iter().filter(|id| !users.contains(id)).count();
         let mut batches: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
         for c in logged.iter().filter(|c| !c.stamps.is_empty()) {
@@ -266,8 +332,12 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
     assert_reached("a batch of two stamped commits", reached.shared.len(), 2);
     process::run(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &log(), &reopen()).unwrap();
+        db.close().unwrap();
+        let db = open::open(&rt, FILE, &log(), &reopen()).unwrap();
         let users = users(&db);
         let rows = commit_rows(&db, &users);
+        let sealed = ledger(&db);
+        assert!(!sealed.1.is_empty(), "the source holds a sealed block");
         api::results(&db, r#"dump to "rows-dump""#);
         db.close().unwrap();
         let archive = ArchiveTarget::path("rows-dump").unwrap();
@@ -277,6 +347,11 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
         for copy in ["restored.adt", "compacted.adt"] {
             let db = open::open(&rt, copy, &log(), &reopen()).unwrap();
             assert_eq!(rows, commit_rows(&db, &users), "{copy}");
+            assert_eq!(
+                sealed,
+                ledger(&db),
+                "{copy}: the ledger as the source holds it"
+            );
             db.close().unwrap();
         }
     });

@@ -78,6 +78,32 @@ impl<'s, R: Runtime> Snapshot<'s, R> {
     }
 }
 
+impl Structures {
+    /// Returns what the snapshot of `hold`, with the writes of `own`, sees of the ledger.
+    ///
+    /// Fail with [`Error::Quarantined`] naming a heap of the ledger the pager marks, and with
+    /// `Corrupt` when a row does not read as the ledger writes it.
+    pub(crate) fn ledger_seen<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+        (hold, own): (&Hold, Option<Xid>),
+    ) -> Result<super::LedgerRead, Error> {
+        let ledger = self
+            .book()
+            .ok_or(super::Broken::Ledger("the catalog holds a ledger"))?;
+        let at = Snapshot::new(pager, txns, (hold, own));
+        let [descriptors, seals] = ledger.heaps().map(|heap| {
+            let id = heap.id().get();
+            if at.marked(id) {
+                return Err(self.refusal(Quarantine::Heap(id)));
+            }
+            Ok(at.visible(heap)?)
+        });
+        super::Ledger::decoded(&descriptors?, &seals?)
+    }
+}
+
 impl Catalog {
     /// Returns the rows of relation `r` that `at` sees, each with its constructor index, by
     /// constructor and then in heap order.

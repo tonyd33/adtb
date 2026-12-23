@@ -13,7 +13,7 @@ use super::case::{self, Fault, Plan};
 use super::consumers::{Backup, Consumer, Copy, Dumped, Finding, Lookups, Observed, Read};
 use super::ledger::{self, Ended, Evidence, Record, SETTLED};
 use super::stated::{self, Class, Held, Holding, PHASES, Phase, Stated};
-use super::world::{self, During, Kind, Op, Ran, Rel, Rows, WriteOut};
+use super::world::{self, During, Kind, Op, Placed, Ran, Rel, Rows, WriteOut};
 
 /// One way a case broke the contract, at the consumer that showed it. `what` names the shape
 /// alone, the same across sequences; `detail` holds what this case saw.
@@ -399,10 +399,18 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
             let Some(kind) = world::class(w.kind, w.owner, ids) else {
                 continue;
             };
-            let written = plan.placed_written(w);
+            let walked = walked(case, w.pid);
+            let written = plan
+                .placed_written(w)
+                .filter(|p| !unplaced(p))
+                .or(walked.map(|h| (h, None, Some(w.owner))));
             let at_end = plan.placed_at(w.pid, end);
             let placed = match (follows, at_end) {
-                (true, Some(at_end)) if hit.fault != Fault::UnreadableOnce => at_end,
+                (true, Some(at_end))
+                    if hit.fault != Fault::UnreadableOnce && !unplaced(&at_end) =>
+                {
+                    at_end
+                }
                 _ => written.unwrap_or(world::FREE),
             };
             let rel = written.unwrap_or(placed).1;
@@ -435,7 +443,8 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
             let met = rewritten
                 .and_then(|r| plan.sole(*r))
                 .or(at_end)
-                .map(|p| p.0);
+                .map(|p| p.0)
+                .or(walked);
             let lasting = hit.fault == Fault::UnreadableLasting;
             let lost = lasting && case.observed.walked.get(&w.pid) == Some(&None);
             let whole = lost || (met.is_some_and(copy_whole) && lasting);
@@ -547,6 +556,19 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
 /// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
 /// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
 /// backup refuses such a page it cannot read.
+/// Returns the one holder the mapping's walk finds page `pid` in. A page the observing run never
+/// placed in its last incarnation, as one a close writes, is held there.
+fn walked(case: &Case<'_>, pid: Pid) -> Option<Holding> {
+    match case.observed.walked.get(&pid) {
+        Some(Some(holders)) if holders.len() == 1 => holders.first().map(|h| stated::holding(*h)),
+        _ => None,
+    }
+}
+
+fn unplaced(p: &Placed) -> bool {
+    p.0.0 == Held::Unreached
+}
+
 fn copy_whole(held: Holding) -> bool {
     PHASES.iter().any(|p| {
         matches!(

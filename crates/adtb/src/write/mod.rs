@@ -22,6 +22,7 @@ mod input;
 mod insert;
 mod items;
 mod keyed;
+mod ledger;
 mod mend;
 mod past;
 mod quarantine;

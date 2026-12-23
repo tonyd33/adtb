@@ -36,7 +36,7 @@ const RACED: i64 = 20;
 const CELLS: i64 = 64;
 
 /// The segments the recycle of each case removes.
-const REMOVED: usize = 7;
+const REMOVED: usize = 8;
 
 /// The boundaries of a recycle's checkpoint.
 const RECYCLE: [Step; 2] = [

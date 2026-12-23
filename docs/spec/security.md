@@ -933,15 +933,26 @@ archive audit through 991204 to "audit-2026-10.arrow"
 Commit change sets, schema operators and audit records are hashed into
 a chain of blocks:
 
-- Each committed transaction contributes an entry: the BLAKE3-256
-  hash of the wire encoding ([wire.md](wire.md#4-value-encoding)) of
-  the audit rows its commit wrote, its `Commit` row, which holds the
-  commit position and the hash of the change set, included. BLAKE3-256
-  is the function schema version hashes use.
-- A block closes after 1024 commits or 1 second, whichever comes
-  first, and on clean shutdown. Its hash is the BLAKE3-256 of the previous
-  block's hash, the block number, the first and last commit position,
-  and the Merkle root of its entries in commit order.
+- Each commit that writes rows of `catalog::audit` contributes an
+  entry, and a commit writing none contributes none. The entry's hash
+  is the BLAKE3-256 hash of the wire encodings
+  ([wire.md](wire.md#4-value-encoding)) of the audit rows its commit
+  wrote, one after another in `seq` order, its `Commit` row, which
+  holds the commit position and the hash of the change set, included.
+  Each row is encoded at the catalog version its block records.
+  BLAKE3-256 is the function schema version hashes use.
+- A block holds the entries of consecutive commits in commit order, at
+  most 1024, and closes within 1 second of its first entry's commit
+  and on clean shutdown. Blocks are numbered from 0. Its hash is the
+  BLAKE3-256 of the previous block's hash (32 zero bytes before block
+  0), the block number, the first and last commit position, each
+  position its epoch then its LSN, and the Merkle root of its entries'
+  hashes in commit order, each integer as eight little-endian bytes.
+  The root is the Merkle tree hash of RFC 6962 with BLAKE3-256: of no
+  entry the hash of no bytes, of one the hash of a zero byte and the
+  entry's hash, and of `n` more the hash of a byte 1, the root of the
+  first `k` and the root of the rest, `k` the largest power of two
+  below `n`.
 - The head digest is the block number, the last commit position and
   the block hash.
 

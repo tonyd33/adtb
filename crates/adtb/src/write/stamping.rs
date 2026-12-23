@@ -6,7 +6,8 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::types::RelId;
 use adtb_store::storage::Stamp;
 
-use crate::catalog::{AuditRow, COMMIT_POSITION, Codec, engine_relation};
+use crate::catalog::{AuditRow, COMMIT_HEAD, COMMIT_POSITION, Codec, engine_relation};
+use crate::exec::Val;
 use crate::heap::Heap;
 use crate::key::Tid;
 use crate::plan::HeapId;
@@ -69,6 +70,46 @@ impl Txn {
 }
 
 impl<R: Runtime> Database<R> {
+    /// Insert the ledger's descriptor of `tx` when its statements inserted a row of
+    /// `catalog::audit`, naming the `seq` of each. Returns the stamp of its position, `None` when
+    /// they inserted none.
+    ///
+    /// Fail with the failure of the insert, and with `Broken` when a row inserted holds no `seq`
+    /// or the database holds no ledger.
+    pub(super) fn described(&self, tx: &Txn) -> Result<Option<Stamp>, Error> {
+        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let (_, at) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_HEAD.seq);
+        let mut seqs = Vec::new();
+        for (r, inserted, _) in tx.change_rows().rows() {
+            for row in inserted.iter().filter(|_| r == audit) {
+                let Val::Ctor(_, fields) = row else {
+                    return Err(
+                        Broken::CommitRow("a row of `catalog::audit` is a constructor").into(),
+                    );
+                };
+                let Some(&Val::Int(seq)) = fields.get(at) else {
+                    return Err(Broken::CommitRow("a row of `catalog::audit` holds a `seq`").into());
+                };
+                seqs.push(seq);
+            }
+        }
+        if seqs.is_empty() {
+            return Ok(None);
+        }
+        seqs.sort_unstable();
+        let ledger =
+            (self.structures.book()).ok_or(Broken::CommitRow("the database holds a ledger"))?;
+        let x = tx
+            .xid
+            .ok_or(Broken::CommitRow("a transaction that wrote rows has an id"))?;
+        Ok(Some(ledger.describe(
+            &self.pager,
+            &self.session.txns,
+            x,
+            &seqs,
+        )?))
+    }
+
     /// Insert the `Commit` row of `tx` as `recorded` says, when a statement of `tx` stored a row
     /// of a user relation. Returns where the row keeps its position, `None` when no row is due.
     ///

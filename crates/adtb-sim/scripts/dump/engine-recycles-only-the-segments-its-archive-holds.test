@@ -104,3 +104,4 @@ reopen
 probe files app.adt-log
 ----
 app.adt-log/00000000000b4000
+app.adt-log/00000000000b8000

@@ -771,7 +771,7 @@ is a directory holding:
 | `security` | the deployment state of security: the rows of `catalog::roles`, the credential verifiers of `catalog::credentials` (never plaintext secrets), the rows of `catalog::grants` of kind `Deployment` (capability grants `adhoc`, `assert`, `schema`, `monitor`, `cancel`, `maintain`, `configure`, `read_files`, `write_files`, bundle call grants, and grants on `catalog::` and `sys::` relations), the peer mappings of `catalog::peer_mappings` and the decoy key of `catalog::decoy` |
 | `settings` | the rows of `catalog::settings` |
 | `requests` | the request marks and recorded replies of `sys::request_marks` |
-| `audit` | `catalog::audit` with its ledger |
+| `audit` | `catalog::audit` with its ledger: the descriptor of each commit that wrote audit rows and the seal of each block ([security.md](security.md#83-ledger)) |
 | `extensions` | each installed extension by name, version and content hash |
 | `data/R.C.arrows` | for each constructor relation `R.C`, its rows as an Arrow IPC stream in the mapping of §2.2 |
 | `data/R.C.txt` | optionally, the same rows as a text document (§1.2) |
@@ -779,6 +779,19 @@ is a directory holding:
 Every entry but `manifest`, `blobs/` and the Arrow streams is text whose
 first line states the edition and the dumped schema version, as a
 document's does (§1.2).
+
+The `audit` entry holds the document of `catalog::audit`, then a line
+`ledger`, then a line for each descriptor in commit position order and
+one for each seal in block number order, fields separated by one space:
+
+- `descriptor EPOCH LSN SEQS`: the commit position and the `seq` of each
+  audit row the commit wrote, ascending, separated by commas;
+- `seal N EPOCH LSN EPOCH LSN V ROOT HASH ENTRIES`: the block number,
+  its first and last commit position, the catalog version its rows are
+  encoded at, its Merkle root, its hash and the hash of each entry in
+  commit order separated by commas, each hash in lowercase hex.
+
+A restore writes them back as they are.
 
 Relation and constructor-set grants and `grant call fn` are log
 operators, rows of `catalog::grants` of kind `Log`, so the `log`

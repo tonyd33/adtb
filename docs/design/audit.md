@@ -6,10 +6,8 @@ store (`adtb-store`: `Transactions` and `Pager`) and heaps (`adtb-heap`)
 for the commit position a `Commit` row holds, and the engine's own rules
 for the ledger's blocks and the `Truncate` row.
 
-Status: proposed. §2.5, §3 and §4 state the contract this note
-recommends; the lead rules on them and on the questions of §6 before
-any of it is built. A statement about current code describes it as it
-stood at main 88972889.
+Status: §2.5 and §3 adopted and built; §4 adopted. A statement about
+current code in §2.1 describes it as it stood at main 88972889.
 
 ## 1. What the spec requires
 
@@ -203,37 +201,65 @@ in `seq` order (§6, Q2).
 
 ### 3.2 Descriptors
 
-Each such commit appends a descriptor to the ledger's open block: the
-position, stamped by §2.5 as a second target, and the list of `seq`
-values, written through the store's commit that changes pages in the
-same batch. A
-descriptor exists exactly when its commit does, so an audit row that no
-descriptor names is an edit, not a gap of an aborted writer.
+Each such commit inserts a descriptor as its own transaction: the
+position, stamped by §2.5 as a second target of `commit_stamped`, and
+the list of `seq` values, ascending. The write path inserts it after
+the `Commit` row, from the rows of `catalog::audit` the transaction's
+statements inserted, unless the commit is a restore's or a
+compaction's; a migration inserts it in its catalog transaction after
+its `SchemaOp` and `Commit` rows. A descriptor is visible exactly when
+its commit is, so an audit row that no descriptor names is an edit,
+not a gap of an aborted writer.
 
 ### 3.3 Blocks and sealing
 
-A block is a run of consecutive descriptors in commit order, numbered
-from 0. The ledger worker seals the open block when it holds 1024
-descriptors or its first descriptor is 1 second old; a clean close seals
-it before the closed record. Sealing reads the rows each descriptor
-names, computes each entry hash, the Merkle root over them in commit
-order and the block hash
+A block is a run of consecutive descriptors in position order,
+numbered from 0. The sealer, a thread of the `adtb` api layer, wakes
+each second and, in a transaction of its own, seals the descriptors
+past the last seal its snapshot sees, at most 1024 to a block, until
+none is open. A wake after which no descriptor was inserted since a
+pass found none open reads nothing. A clean close stops it and seals
+once more before the closed record; a seal that fails there fails the
+close, unless the database is quarantined, and leaves its descriptors
+open. A database opened to write nothing runs no sealer.
+
+- A block holds at most 1024 entries. The limit bounds the rows and
+  hashes a verify holds for one block.
+- A block is sealed within 1 second of its first entry's commit while
+  the database runs. The delay bounds how long an entry lies in no
+  sealed block, which no exported digest covers.
+
+Sealing reads the rows each descriptor names, computes each entry hash,
+the Merkle root over them in position order and the block hash
 `BLAKE3-256(previous hash, number, first position, last position, root)`,
-and writes the seal: the number, the count of descriptors, the entry
-hashes, the root and the hash, as a logged page change. Block 0's
-previous hash is 32 zero bytes. A crash before a seal is durable leaves
-its descriptors open; the next open seals them. A digest is exported
-only for a block whose seal is durable, so a boundary no durable seal
-holds was never exported.
+and inserts the seal: the number, the count of descriptors, the first
+and last position, the catalog version the rows are encoded at, the
+entry hashes, the root and the hash. Block 0's previous hash is 32 zero
+bytes. A seal is visible only once its transaction commits, so a crash
+before then leaves its descriptors open, and the sealer of the next
+open seals them. A digest is exported only for a block whose seal is
+durable, so a boundary no durable seal holds was never exported.
+
+Two seals never number one block: the sealer holds a lock across each
+seal, and the close seals only after the thread has stopped.
 
 ### 3.4 Where boundaries are kept
 
-The ledger is pages the catalog names in its root page and lists in its
-inventory, not a relation. Each seal stores its boundaries, so they
+The ledger is two engine heaps, of descriptors and of seals, that the
+catalog's root page names and the catalog lists among its structures,
+not a relation: `verify` reaches their pages, damage to them marks
+`catalog::audit`, and the vacuum of the catalog's rows sweeps them
+with its own heap, so the commit log is truncated past an aborted
+descriptor only once it is swept. Each seal stores its boundaries, so they
 never depend on the clock or on xids at verify. A dump writes the seals
 and open descriptors in its `audit` entry and a restore writes them back
 as they are, so the head digest is unchanged; compaction copies them in
-its quiescent step; a physical replica replays their page records.
+its quiescent step, each descriptor and seal the new file lacks by
+position and number, while the new file runs no sealer; a physical
+replica replays their page records. A dump's open descriptors stay
+open in the restored file, whose sealer seals them. A seal the source
+makes after the quiescent step's copy and before the switch is not
+copied, and the new file seals those descriptors itself.
 
 ### 3.5 What verify detects
 

@@ -297,8 +297,8 @@ impl<R: Runtime> Database<R> {
         recorded: Recorded<'_>,
         install: impl FnOnce(&Holding<'_, R>, Replan),
     ) -> Result<(), Error> {
-        let placed = match self.commit_row(&tx, recorded) {
-            Ok(placed) => placed,
+        let (placed, described) = match self.recorded_rows(&tx, recorded) {
+            Ok(rows) => rows,
             Err(e) => return Err(self.abandoned(tx, e)),
         };
         let mut h = self.calls_held();
@@ -311,7 +311,7 @@ impl<R: Runtime> Database<R> {
             return Err(self.abandoned(tx, conflict.into()));
         }
         let by = tx.xid();
-        self.commit_placed(tx, placed).map_err(either)?;
+        self.commit_placed(tx, placed, described).map_err(either)?;
         let at = h.order.take();
         #[cfg(any(test, feature = "testing"))]
         if at.0 > since.0 + 1 {

@@ -958,6 +958,9 @@ fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_th
         api::results(&db, "set setting RetentionWindow = { length: 1h }");
         api::results(&db, GOOGLE_901);
         let past = db.testing().root(Object::CommitTimes).unwrap();
+        // The ledger seals the entries so far now, not with a commit that reads the damaged page
+        // before the insert's.
+        adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
         db.testing().flush();
         let mut io = rt.io();
         let (file, _) = adtb_testkit::common::open(&rt, &mut io, FILE, false).unwrap();

@@ -53,8 +53,10 @@ fn seeded() -> Seeded {
     let mut pages = None;
     finished(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).unwrap();
-        // A commit to `notes` gives the heap of `Commit` rows its first page before the users'.
+        // A commit to `notes`, and the seal of its ledger entry within the second after, give the
+        // heap of `Commit` rows and the ledger's heaps their first pages before the users'.
         api::results(&db, "insert notes { id: 1 }");
+        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         let t = db.testing();
         let first = |relation, ctor| t.pages(t.heap(relation, ctor).unwrap()).unwrap()[0];
@@ -343,20 +345,32 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
     let mut sim = Sim::new(1, Config::default());
     let mut last = None;
     finished(&mut sim, |rt| {
-        let db = two_db(rt);
+        let db = two_db(rt.clone());
+        api::results(&db, "set setting StatsWindow = { length: 0s }");
         let name = "x".repeat(1000);
-        for i in 0..400 {
+        let insert = |i: usize| {
             api::results(
                 &db,
                 &format!(r#"insert users {{ id: users.key({i}), name: "{name}" }}"#),
             );
-        }
+        };
+        (0..400).for_each(insert);
+        // The ledger seals the entries so far, and the users' heap grows past the pages of the
+        // seal and of the `Commit` rows, so its last page is the file's.
+        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        (400..424).for_each(insert);
         let t = db.testing();
         let pages = t.pages(t.heap("app::users", "User").unwrap()).unwrap();
         last = pages.last().copied();
         db.close().unwrap();
     });
     let last = last.unwrap();
+    let pages = sim.files()[FILE].len() / PAGE;
+    assert_eq!(
+        pages - 1,
+        last.get() as usize,
+        "the users' last page is the file's"
+    );
     let mut sim = Sim::with_files(
         1,
         Config::default(),

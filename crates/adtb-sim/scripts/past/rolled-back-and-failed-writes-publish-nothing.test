@@ -57,19 +57,21 @@ reopen
 query
   from c in sys::commit_times select c.position == $first
 ----
+False
 True
 
 query
   count(c for c in sys::commit_times)
 ----
-1
+2
 
 query
   from s in sys::safe_snapshots select s.position == $first
 ----
+False
 True
 
 query
   count(s for s in sys::safe_snapshots)
 ----
-1
+2

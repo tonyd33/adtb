@@ -116,6 +116,34 @@ pub(super) fn restored_as(files: &Files, log: &[String]) -> Restore {
 /// Returns `parts` with each set they hold as its sorted elements: the rows of each relation of a
 /// part, and the lines past the first of a part holding no relation, but those of `log`, a list
 /// of migrations. A part's lines before its first relation keep their order.
+/// Returns `got`, the text parts of a restore of `parts` dumped again, without the lines of its
+/// `audit` part sealing a block past the last one `parts` seals: the restored file seals the
+/// descriptors its dump left open.
+fn unsealed(got: &[(String, String)], parts: &[(String, String)]) -> Vec<(String, String)> {
+    let number = |l: &str| {
+        (l.strip_prefix("seal "))?
+            .split(' ')
+            .next()?
+            .parse::<u64>()
+            .ok()
+    };
+    let audit = |ps: &[(String, String)]| {
+        let found = ps.iter().find(|(n, _)| n == "audit");
+        found.map(|(_, t)| t.clone()).unwrap_or_default()
+    };
+    let last = audit(parts).lines().filter_map(number).max();
+    let kept = |l: &&str| number(l).is_none_or(|n| last.is_some_and(|k| n <= k));
+    (got.iter())
+        .map(|(name, text)| match name.as_str() {
+            "audit" => {
+                let lines = text.lines().filter(kept);
+                (name.clone(), lines.map(|l| format!("{l}\n")).collect())
+            }
+            _ => (name.clone(), text.clone()),
+        })
+        .collect()
+}
+
 fn normalized(parts: &[(String, String)]) -> Vec<(String, Vec<String>)> {
     let set = |lines: &[&str]| -> Vec<String> {
         let rows: BTreeSet<&str> = lines.iter().copied().collect();
@@ -213,7 +241,7 @@ fn held(
     edited: &[(String, String)],
 ) -> Option<Held> {
     let restored = |parts: &[(String, String)]| match got {
-        Restore::Restored(got) => normalized(got) == normalized(parts),
+        Restore::Restored(got) => normalized(&unsealed(got, parts)) == normalized(parts),
         _ => false,
     };
     let restores =
@@ -476,9 +504,10 @@ fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Reached {
     let Restore::Restored(unedited) = restored_as(&fixture.files, &fixture.log) else {
         panic!("{name}: the unedited dump does not restore");
     };
+    let files = text_parts(&fixture.files);
     assert_eq!(
-        normalized(&text_parts(&fixture.files)),
-        normalized(&unedited),
+        normalized(&files),
+        normalized(&unsealed(&unedited, &files)),
         "{name}: the unedited dump restores as written"
     );
     let mut reached = BTreeSet::new();

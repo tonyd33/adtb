@@ -166,7 +166,8 @@ impl Catalog {
     }
 
     /// Returns the catalog `text` migrates this one to in the transaction of `change`, each
-    /// dormant row it writes, and the stamp of its `Commit` row when it writes one. First give
+    /// dormant row it writes, and the stamps of its `Commit` row, when it writes one, and of its
+    /// ledger descriptor, when it writes audit rows. First give
     /// each grant of the source with no row its row, and allocate the page of id counters when a
     /// grant needs an id and the catalog has none: the change commits both or neither with the
     /// migration.
@@ -176,7 +177,7 @@ impl Catalog {
         text: &str,
         grantees: Grantees,
         (new, author): (bool, Option<Author<'_>>),
-    ) -> Result<(Catalog, Vec<Dormant>, Option<Stamp>), Error> {
+    ) -> Result<(Catalog, Vec<Dormant>, Vec<Stamp>), Error> {
         let m = change.writes();
         let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
         if unrecorded && self.sequences().is_none() {
@@ -223,13 +224,22 @@ impl Catalog {
         };
         let (mut c, written) =
             self.mapped(m, (&file, text, &stepped), prepared, &rewritten, readers)?;
-        let mut stamp = None;
+        let mut stamp = Vec::new();
         if let Some(author) = author {
             let at = micros(m.pager.wall());
             let mut counters = c.audit_counters(m)?;
             let numbering = (m, &mut counters);
-            c.record_schema_ops(numbering, (author, at), file.operators.len())?;
-            stamp = c.record_commit((m, &mut counters), (self, &rewritten), (author, at))?;
+            let mut seqs = c.record_schema_ops(numbering, (author, at), file.operators.len())?;
+            let commit = c.record_commit((m, &mut counters), (self, &rewritten), (author, at))?;
+            if let Some((seq, s)) = commit {
+                seqs.push(seq);
+                stamp.push(s);
+            }
+            if !seqs.is_empty() {
+                let ledger =
+                    (c.ledger.as_ref()).ok_or(Broken::Ledger("a migrated catalog holds it"))?;
+                stamp.push(ledger.describe(m.pager, m.txns, m.x, &seqs)?);
+            }
         }
         change.reserve(self, c.next_heap)?;
         dormant.extend(written);
@@ -578,6 +588,7 @@ impl Catalog {
             readers: Readers::default(),
             hosts: self.hosts.clone(),
             kept: self.kept.clone(),
+            ledger: self.ledger.clone(),
             held: BTreeSet::new(),
             objects: b.next.objects.clone(),
         };

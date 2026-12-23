@@ -61,7 +61,7 @@
 //!   otherwise, or under `rowsort`, as a multiset. `committed` states that the call is of a transaction and commits, its
 //!   rows the transaction's value. With no ORDINAL, the call takes no body and no rows, and the
 //!   handle bound is kept: later calls of NAME in the same open go through it.
-//! - `advance N(s|m|h|d)`: the simulated clock advanced.
+//! - `advance N(ms|s|m|h|d)`: the simulated clock advanced.
 //! - `role NAME`: the role created.
 //! - `host NAME...`: host functions supplied at each later open and restore, each of version
 //!   `1.0`, or `V` when written `NAME@V`, deterministic, answering its own name as text. A name

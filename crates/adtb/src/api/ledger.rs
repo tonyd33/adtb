@@ -1,0 +1,468 @@
+//! The ledger's sealer: the thread that seals each block of descriptors, and the hashes a seal
+//! holds.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use adtb_lang::ids::engine_rel;
+use adtb_lang::schema::Committed as CommittedSchema;
+use adtb_store::daemon::{Daemon, Role};
+use adtb_sys::lock::Lock;
+
+use crate::catalog::{
+    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, LedgerRead, Seal, engine_relation,
+};
+use crate::exec::Val;
+use crate::runtime::Runtime;
+use crate::write::{self, Recorded, Txn};
+
+use super::backup::CATALOG_VERSION;
+use super::cause::Failure;
+use super::verify::Verifier;
+use super::wire::row_encoding;
+use super::{Entered, Error};
+
+/// The most entries a block holds. It bounds the memory a verify holds for one block.
+pub(super) const BLOCK: usize = 1024;
+
+/// How long after its first entry commits a block is sealed at the latest. It bounds how long
+/// an entry lies in no sealed block, which no exported digest covers.
+const SEAL_DELAY: Duration = Duration::from_secs(1);
+
+/// Returns the RFC 6962 Merkle tree hash, with BLAKE3-256, of `leaves` in order.
+pub(super) fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    match leaves {
+        [] => {}
+        [leaf] => {
+            h.update(&[0]);
+            h.update(leaf);
+        }
+        _ => {
+            let split = 1 << (usize::BITS - 1 - (leaves.len() - 1).leading_zeros());
+            h.update(&[1]);
+            h.update(&merkle_root(&leaves[..split]));
+            h.update(&merkle_root(&leaves[split..]));
+        }
+    }
+    *h.finalize().as_bytes()
+}
+
+/// Returns the hash of block `number` from `first` to `last` whose entries' root is `root`, the
+/// hash of the block before it `previous`.
+pub(super) fn block_hash(
+    previous: &[u8; 32],
+    number: u64,
+    (first, last): (At, At),
+    root: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(previous);
+    h.update(&number.to_le_bytes());
+    for p in [first, last] {
+        h.update(&p.epoch.to_le_bytes());
+        h.update(&p.lsn.to_le_bytes());
+    }
+    h.update(root);
+    *h.finalize().as_bytes()
+}
+
+/// What a seal did.
+enum Sealing {
+    Sealed,
+    /// No descriptor was open.
+    Open,
+    /// A row a descriptor names has no wire encoding.
+    Unencoded,
+}
+
+/// Returns the hash of the entry of `d`: the BLAKE3-256 of the wire encoding of each row it
+/// names, in `seq` order, `rows` holding each row of `catalog::audit` of `schema` by `seq`;
+/// `None` when a row has no wire encoding.
+///
+/// Fail with `Corrupt` when a row it names is not in `rows`.
+fn entry_hash(
+    schema: &CommittedSchema,
+    rows: &BTreeMap<i64, &Val>,
+    d: &Descriptor,
+) -> Result<Option<[u8; 32]>, write::Error> {
+    let audit = engine_relation(schema, engine_rel::AUDIT);
+    let mut h = blake3::Hasher::new();
+    for seq in &d.seqs {
+        let row = rows.get(seq).ok_or_else(|| {
+            write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
+                row: "the ledger".to_owned(),
+                detail: format!("a descriptor names row {seq} of catalog::audit, which is gone"),
+            }))
+        })?;
+        let Ok(encoded) = row_encoding(schema, audit, row) else {
+            return Ok(None);
+        };
+        h.update(&encoded);
+    }
+    Ok(Some(*h.finalize().as_bytes()))
+}
+
+/// The line that ends the documents of a dump's `audit` entry and begins its ledger.
+const LEDGER_LINE: &str = "ledger\n";
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    if text.len() != 2 * N || !text.is_ascii() {
+        return None;
+    }
+    let mut out = [0; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn position_text(p: At) -> String {
+    format!("{} {}", p.epoch, p.lsn)
+}
+
+/// Returns the ledger part of a dump's `audit` entry: a line `ledger`, then a line for each
+/// descriptor of `read`, `descriptor`, its position's epoch and LSN and each `seq` separated by
+/// commas, then one for each seal, `seal`, its number, its first and last position, its catalog
+/// version, its root, its hash and its entries' hashes separated by commas, each hash in
+/// lowercase hex; descriptors in position order, seals in number order.
+pub(super) fn ledger_text(read: &LedgerRead) -> String {
+    let mut descriptors: Vec<&Descriptor> = read.descriptors.iter().collect();
+    descriptors.sort_by_key(|d| d.position);
+    let mut seals: Vec<&Seal> = read.seals.iter().collect();
+    seals.sort_by_key(|s| s.number);
+    let mut out = LEDGER_LINE.to_owned();
+    for d in descriptors {
+        let seqs: Vec<String> = d.seqs.iter().map(i64::to_string).collect();
+        let at = position_text(d.position);
+        out.push_str(&format!("descriptor {at} {}\n", seqs.join(",")));
+    }
+    for s in seals {
+        let entries: Vec<String> = s.entries.iter().map(|e| hex(e)).collect();
+        out.push_str(&format!(
+            "seal {} {} {} {} {} {} {}\n",
+            s.number,
+            position_text(s.first),
+            position_text(s.last),
+            s.version,
+            hex(&s.root),
+            hex(&s.hash),
+            entries.join(","),
+        ));
+    }
+    out
+}
+
+/// Returns the documents of a dump's `audit` entry `text` and the ledger its ledger part holds,
+/// `None` when it holds no ledger part or a line of it does not read as [`ledger_text`] writes
+/// it.
+pub(super) fn read_ledger_text(text: &str) -> Option<(&str, LedgerRead)> {
+    let at = if text.starts_with(LEDGER_LINE) {
+        0
+    } else {
+        text.find(&format!("\n{LEDGER_LINE}"))? + 1
+    };
+    let (documents, ledger) = text.split_at(at);
+    let mut read = LedgerRead::default();
+    for line in ledger[LEDGER_LINE.len()..].lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let position = |e: &str, l: &str| {
+            Some(At {
+                epoch: e.parse().ok()?,
+                lsn: l.parse().ok()?,
+            })
+        };
+        match words.as_slice() {
+            ["descriptor", e, l, seqs] => read.descriptors.push(Descriptor {
+                position: position(e, l)?,
+                seqs: (seqs.split(',').map(str::parse))
+                    .collect::<Result<_, _>>()
+                    .ok()?,
+            }),
+            ["seal", n, e0, l0, e1, l1, v, root, hash, entries] => read.seals.push(Seal {
+                number: n.parse().ok()?,
+                first: position(e0, l0)?,
+                last: position(e1, l1)?,
+                version: v.parse().ok()?,
+                entries: (entries.split(',').filter(|e| !e.is_empty()).map(unhex))
+                    .collect::<Option<_>>()?,
+                root: unhex(root)?,
+                hash: unhex(hash)?,
+            }),
+            _ => return None,
+        }
+    }
+    Some((documents, read))
+}
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Write `ledger`, a dump's, into this database's ledger as it is, in a transaction of its
+    /// own recorded as a restore's.
+    pub(super) fn restore_ledger(&self, ledger: &LedgerRead) -> Result<(), Error> {
+        let failed = |w| self.write_error(super::TxnId::NONE, w);
+        let tx = self.db.begin().map_err(failed)?;
+        match self.db.write_ledger(&tx, ledger) {
+            Ok(()) => self
+                .db
+                .commit(tx, Recorded::Restore)
+                .map(drop)
+                .map_err(failed),
+            Err(e) => Err(failed(self.db.abandoned(tx, e))),
+        }
+    }
+}
+
+/// The ledger's sealer of one open database.
+pub(super) struct Sealer<R: Runtime> {
+    rt: R,
+    db: Arc<write::Database<R>>,
+    schema: Arc<CommittedSchema>,
+    ticker: Lock<Option<Arc<Daemon<R>>>>,
+    /// Held across a seal, so two never number one block.
+    sealing: Lock<()>,
+    /// The count of descriptors inserted when a pass last found none open.
+    passed: Lock<Option<u64>>,
+    /// The count of holds keeping the thread from sealing.
+    #[cfg(test)]
+    held: std::sync::atomic::AtomicUsize,
+}
+
+/// A hold keeping the sealer's thread from sealing, released when dropped.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct SealHold<R: Runtime>(Arc<Sealer<R>>);
+
+#[cfg(test)]
+impl<R: Runtime> super::Database<R> {
+    /// Returns a hold keeping the sealer's thread from sealing until dropped. A close seals all
+    /// the same.
+    pub(crate) fn hold_seals(&self) -> SealHold<R> {
+        SealHold::new(&self.tested().sealer)
+    }
+}
+
+#[cfg(test)]
+impl<R: Runtime> SealHold<R> {
+    fn new(sealer: &Arc<Sealer<R>>) -> SealHold<R> {
+        sealer
+            .held
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        SealHold(sealer.clone())
+    }
+}
+
+#[cfg(test)]
+impl<R: Runtime> Drop for SealHold<R> {
+    fn drop(&mut self) {
+        self.0
+            .held
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+impl<R: Runtime> std::fmt::Debug for Sealer<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sealer").finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> Sealer<R> {
+    /// Returns the sealer of the database `verifier` reads, whose schema is `schema`, its thread
+    /// started unless the database opened to write nothing.
+    pub(super) fn started(verifier: &Verifier<R>, schema: &Arc<CommittedSchema>) -> Arc<Sealer<R>> {
+        let rt = &verifier.rt;
+        let writes = !verifier.pager.opens_unwritten();
+        let me = Arc::new(Sealer {
+            rt: rt.clone(),
+            db: verifier.db.clone(),
+            schema: schema.clone(),
+            ticker: Lock::new(None),
+            sealing: Lock::new(()),
+            passed: Lock::new(None),
+            #[cfg(test)]
+            held: std::sync::atomic::AtomicUsize::new(0),
+        });
+        if writes {
+            let step = me.clone();
+            let ticker = Daemon::ticking(
+                rt.clone(),
+                Role::Ledger,
+                || Some(SEAL_DELAY),
+                move |_| step.seal_new(),
+            );
+            *me.ticker.lock(rt) = Some(ticker);
+        }
+        me
+    }
+
+    /// Stop the thread, waiting for it to return.
+    pub(super) fn stop(&self) {
+        let ticker = self.ticker.lock(&self.rt).take();
+        if let Some(t) = ticker {
+            t.stop();
+        }
+    }
+
+    /// Stop the thread, then seal every descriptor open, unless the thread never ran.
+    ///
+    /// Fail with `Storage` stating the failure of a seal but a quarantine; its descriptors stay
+    /// open for the next open to seal.
+    pub(super) fn close(&self) -> Result<(), Error> {
+        if self.ticker.lock(&self.rt).is_none() {
+            return Ok(());
+        }
+        self.stop();
+        let _sealing = self.sealing.lock(&self.rt);
+        loop {
+            match self.seal_one() {
+                Ok(true) => {}
+                Ok(false) | Err(write::Error::Quarantined { .. }) => return Ok(()),
+                Err(e) => return Err(Error::storage(Failure::Seal(write::detail(&e)))),
+            }
+        }
+    }
+
+    /// Write into the ledger of `into`, a compaction's new file, each descriptor and seal of this
+    /// one it lacks, by position and number, holding off a seal of this one meanwhile.
+    ///
+    /// Precondition: `into` runs no sealer, and its ledger is this one's as of a snapshot.
+    pub(super) fn copy_into(&self, into: &Entered<'_, R>) -> Result<(), write::Error> {
+        let _sealing = self.sealing.lock(&self.rt);
+        let tx = self.db.begin_read(false)?;
+        let here = self.db.ledger_seen(&tx);
+        let here = self.db.abort_returning(tx, here)?;
+        let qtx = into.db.begin_read(false)?;
+        let there = into.db.ledger_seen(&qtx);
+        let there = into.db.abort_returning(qtx, there)?;
+        let positions: BTreeSet<At> = there.descriptors.iter().map(|d| d.position).collect();
+        let numbers: BTreeSet<u64> = there.seals.iter().map(|s| s.number).collect();
+        let beyond = LedgerRead {
+            descriptors: (here.descriptors.into_iter())
+                .filter(|d| !positions.contains(&d.position))
+                .collect(),
+            seals: (here.seals.into_iter())
+                .filter(|s| !numbers.contains(&s.number))
+                .collect(),
+        };
+        let qtx = into.db.begin()?;
+        match into.db.write_ledger(&qtx, &beyond) {
+            Ok(()) => into.db.commit(qtx, Recorded::Compaction).map(drop),
+            Err(e) => Err(into.db.abandoned(qtx, e)),
+        }
+    }
+
+    /// Seal every descriptor open, a block of at most [`BLOCK`] at a time, unless none was
+    /// inserted since a pass last found none open. A failed seal leaves its descriptors open for
+    /// the next.
+    fn seal_new(&self) {
+        #[cfg(test)]
+        if self.held.load(std::sync::atomic::Ordering::Acquire) > 0 {
+            return;
+        }
+        let _sealing = self.sealing.lock(&self.rt);
+        let described = self.db.ledger_described();
+        if *self.passed.lock(&self.rt) == Some(described) {
+            return;
+        }
+        while let Ok(sealed) = self.seal_one() {
+            if !sealed {
+                *self.passed.lock(&self.rt) = Some(described);
+                return;
+            }
+        }
+    }
+
+    /// Seal the next block of descriptors open. Returns whether it sealed one.
+    fn seal_one(&self) -> Result<bool, write::Error> {
+        let tx = self.db.begin()?;
+        match self.seal_in(&tx) {
+            Ok(Sealing::Sealed) => self.db.commit(tx, Recorded::EngineOnly).map(|_| true),
+            Ok(Sealing::Open | Sealing::Unencoded) => self.db.abort_returning(tx, Ok(false)),
+            Err(e) => Err(self.db.abandoned(tx, e)),
+        }
+    }
+
+    /// Insert, as `tx`, the seal of the first [`BLOCK`] descriptors past the last seal it sees,
+    /// in position order. Returns what it did.
+    fn seal_in(&self, tx: &Txn) -> Result<Sealing, write::Error> {
+        let seen = self.db.ledger_seen(tx)?;
+        let last = seen.seals.iter().max_by_key(|s| s.number);
+        let after = last.map(|s| s.last);
+        let mut open: Vec<&Descriptor> = (seen.descriptors.iter())
+            .filter(|d| after.is_none_or(|a| d.position > a))
+            .collect();
+        open.sort_by_key(|d| d.position);
+        open.truncate(BLOCK);
+        let (Some(first), Some(end)) = (open.first(), open.last()) else {
+            return Ok(Sealing::Open);
+        };
+        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let (_, at) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_HEAD.seq);
+        let stored = self.db.relation_rows(tx, audit, None)?;
+        let rows: BTreeMap<i64, &Val> = (stored.iter())
+            .filter_map(|v| match v {
+                Val::Ctor(_, fields) => match fields.get(at) {
+                    Some(&Val::Int(seq)) => Some((seq, v)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let mut entries = Vec::with_capacity(open.len());
+        for d in &open {
+            match entry_hash(&self.schema, &rows, d)? {
+                Some(hash) => entries.push(hash),
+                None => return Ok(Sealing::Unencoded),
+            }
+        }
+        let root = merkle_root(&entries);
+        let number = last.map_or(0, |s| s.number + 1);
+        let previous = last.map_or([0; 32], |s| s.hash);
+        let bounds = (first.position, end.position);
+        let seal = Seal {
+            number,
+            first: bounds.0,
+            last: bounds.1,
+            version: CATALOG_VERSION,
+            hash: block_hash(&previous, number, bounds, &root),
+            entries,
+            root,
+        };
+        let read = LedgerRead {
+            descriptors: Vec::new(),
+            seals: vec![seal],
+        };
+        self.db.write_ledger(tx, &read)?;
+        Ok(Sealing::Sealed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merkle_root;
+
+    #[test]
+    fn the_merkle_root_is_rfc_6962s_tree_hash() {
+        let h = |bytes: &[u8]| *blake3::hash(bytes).as_bytes();
+        let leaves: Vec<[u8; 32]> = (0u8..5).map(|i| h(&[i])).collect();
+        let leaf = |i: usize| h(&[&[0][..], &leaves[i]].concat());
+        let node = |l: [u8; 32], r: [u8; 32]| h(&[&[1][..], &l, &r].concat());
+        let four = node(node(leaf(0), leaf(1)), node(leaf(2), leaf(3)));
+        let want = [
+            h(&[]),
+            leaf(0),
+            node(leaf(0), leaf(1)),
+            node(node(leaf(0), leaf(1)), leaf(2)),
+            four,
+            node(four, leaf(4)),
+        ];
+        for (n, want) in want.iter().enumerate() {
+            assert_eq!(*want, merkle_root(&leaves[..n]), "{n} leaves");
+        }
+    }
+}

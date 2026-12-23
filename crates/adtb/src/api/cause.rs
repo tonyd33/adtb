@@ -168,6 +168,8 @@ pub(super) enum Failure {
     Unresolved(adtb_file::Unresolved),
     /// The write of the windows of `sys::query_windows` owed to the file failed, as stated.
     Windows(String),
+    /// The seal of the ledger's open block at close failed, as stated.
+    Seal(String),
 }
 
 impl fmt::Display for Failure {
@@ -188,6 +190,7 @@ impl fmt::Display for Failure {
             Failure::Lost(why) => write!(f, "{why}"),
             Failure::Reopen(refused) => write!(f, "the database file: {refused}"),
             Failure::Unresolved(e) => write!(f, "the export roots: {e}"),
+            Failure::Seal(why) => write!(f, "the ledger's open block was not sealed: {why}"),
             Failure::Windows(why) => {
                 write!(
                     f,

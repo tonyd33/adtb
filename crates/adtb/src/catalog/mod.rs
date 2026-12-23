@@ -17,6 +17,7 @@ mod insert;
 mod kept;
 mod keyed;
 mod keying;
+mod ledger;
 mod limits;
 mod memo;
 mod migration;
@@ -105,6 +106,7 @@ pub(crate) use kept::{KeptField, KeptRow};
 pub(crate) use keyed::Writer;
 pub(crate) use keying::{IndexKeys, element_types};
 use keying::{index_keys, row_key};
+pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal};
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
@@ -271,6 +273,8 @@ pub(crate) struct Catalog {
     readers: Readers,
     hosts: Arc<exec::Hosts>,
     kept: Kept,
+    /// `None` for a catalog that could not be read.
+    ledger: Option<Ledger>,
     /// The grantee, privilege and target of each grant [`Catalog::replay_holding`] keeps dormant.
     held: BTreeSet<(String, Privilege, String)>,
     /// The catalog rows of the objects of `source`, once read.
@@ -644,6 +648,7 @@ impl Catalog {
     ) -> Result<Catalog, Error> {
         let roots = Roots::create(pager)?;
         let kept = Kept::create(pager, FIRST_HEAP)?;
+        let ledger = Ledger::create(pager, FIRST_HEAP + 1, roots.written())?;
         let named = roots.named();
         let next = Checked::engine()?;
         let empty = Catalog {
@@ -656,12 +661,13 @@ impl Catalog {
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
             keys: OrderKeys::new(),
-            next_heap: FIRST_HEAP + 1,
+            next_heap: FIRST_HEAP + 5,
             sequences: Pid::NONE,
             query_memory: DEFAULT_QUERY_MEMORY,
             readers: Readers::default(),
             hosts: Arc::default(),
             kept,
+            ledger: Some(ledger),
             held: BTreeSet::new(),
             objects: Arc::default(),
         };
@@ -706,6 +712,9 @@ impl Catalog {
                 root.roots = named;
                 root.next_heap = catalog.next_heap;
                 catalog.kept.name(&mut root);
+                if let Some(ledger) = &catalog.ledger {
+                    ledger.name(&mut root);
+                }
                 root.write(p);
             })?
             .done();
@@ -851,7 +860,8 @@ impl Catalog {
             &heaps,
             &key_indexes(schema, &stored),
         )?;
-        let every = || heaps.values().chain(kept.heaps());
+        let ledger = Ledger::open(pager, &root, roots.written())?;
+        let every = || heaps.values().chain(kept.heaps()).chain(ledger.heaps());
         let mut ids: BTreeSet<u32> = every().map(|h| h.id().get()).chain([ROOTS]).collect();
         for store in every().map(|h| h.large().id()).chain([roots.store().id()]) {
             if !ids.insert(store) {
@@ -881,6 +891,7 @@ impl Catalog {
             readers,
             hosts: Arc::default(),
             kept,
+            ledger: Some(ledger),
             held: BTreeSet::new(),
             objects: Arc::default(),
         };
@@ -910,6 +921,7 @@ impl Catalog {
             readers: Readers::default(),
             hosts: Arc::default(),
             kept: Kept::unread(),
+            ledger: None,
             held: BTreeSet::new(),
             objects: Arc::default(),
         })
@@ -980,7 +992,8 @@ impl Catalog {
 
     /// Returns every heap of this catalog, current and history.
     fn every_heap(&self) -> impl Iterator<Item = &Arc<Heap>> {
-        self.heaps.values().chain(self.kept.heaps())
+        let ledger = self.ledger.iter().flat_map(Ledger::heaps);
+        self.heaps.values().chain(self.kept.heaps()).chain(ledger)
     }
 
     /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of

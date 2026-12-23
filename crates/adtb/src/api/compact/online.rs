@@ -187,12 +187,14 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Open the new file `name` with `options` as [`Database::open_in`] does, with no background
-    /// worker: the new file commits no row of its own while the catch-up copies this file's.
+    /// worker and no sealer: the new file commits no row of its own while the catch-up copies
+    /// this file's.
     fn open_quiet(&self, name: &str, options: &OpenOptions) -> Result<Database<R>, OpenError> {
         let rt = self.rt.clone();
         entry(move |marked| {
             let options = &Sized::of(options, || rt.host())?;
             let engine = Engine::open(rt, name, &Log::default(), options, &mut |_| Ok(()), marked)?;
+            engine.sealer.stop();
             let schema = engine.schema().clone();
             let handle = Handle::starting(engine, false);
             let handles = Arc::new(LastHandle(handle.clone()));
@@ -415,6 +417,7 @@ impl<R: Runtime> Engine<R> {
                     .map_err(|w| qe.write_error(TxnId::NONE, w))?;
             }
             self.windows.close_early()?;
+            self.sealer.copy_into(qe).map_err(failed)?;
             let kept = self.verifier.carried_rows(schema);
             qe.verifier
                 .carry_rows(&kept.map_err(|e| failed(e.into()))?)?;
@@ -683,18 +686,19 @@ impl<R: Runtime> Engine<R> {
         self.close_file()
     }
 
-    /// Keep the open query window and those owed in the file, close the file owing the mends
-    /// due, and archive the log, as every close and switch does.
+    /// Keep the open query window and those owed in the file, seal the ledger's open block,
+    /// close the file owing the mends due, and archive the log, as every close and switch does.
     ///
-    /// Fail with `Storage` naming the windows when their write fails; the file is closed all the
-    /// same.
+    /// Fail with `Storage` naming the windows when their write fails, else naming the ledger
+    /// when its seal fails; the file is closed all the same.
     pub(in crate::api) fn close_file(&self) -> Result<(), Error> {
         let windows = self.windows.close_early();
+        let sealed = self.sealer.close();
         self.pager.close_owing(self.background.owes_mend());
         if let Some(a) = &self.archiver {
             a.archive();
         }
-        windows
+        windows.and(sealed)
     }
 
     /// Open this engine's file again, as its successor, holding `held`. When it does not open,

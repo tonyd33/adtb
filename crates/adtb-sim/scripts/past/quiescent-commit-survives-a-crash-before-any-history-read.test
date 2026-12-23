@@ -31,4 +31,5 @@ query
 query
   from c in sys::commit_times select c.position == $committed
 ----
+False
 True

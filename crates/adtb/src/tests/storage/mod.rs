@@ -5,6 +5,7 @@ mod checkpointer;
 mod clog_lost;
 mod commit;
 mod commit_rows;
+mod ledger;
 mod lost_bitmap;
 mod open_damage;
 mod page_past_log_end;

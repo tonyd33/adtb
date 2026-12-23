@@ -18,7 +18,7 @@ use adtb_store::storage::{Holder, Phase};
 
 use super::ids::{ctor_id, stored};
 use super::root::Root;
-use super::{Broken, Catalog, Error, roots};
+use super::{Broken, Catalog, Error, Ledger, roots};
 
 /// Returns the holder of the pages of a heap or tree of relation `r`, named `object`.
 pub(crate) fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
@@ -72,6 +72,9 @@ pub(crate) struct Structures {
     /// The sums of `sums` that hold current versions, the first of them; history follows.
     current: usize,
     trees: Vec<(Holder, BTree, &'static str)>,
+    /// The heaps of the ledger, each with its holder and name.
+    ledger: Vec<(Holder, Arc<Heap>, String)>,
+    book: Option<Ledger>,
 }
 
 /// What a client reads a structure of the file as.
@@ -107,6 +110,8 @@ impl Catalog {
             sums: Vec::new(),
             current: 0,
             trees: Vec::new(),
+            ledger: Vec::new(),
+            book: self.ledger.clone(),
         };
         if self.is_unread() {
             return out;
@@ -133,6 +138,15 @@ impl Catalog {
         out.sums.extend(past);
         out.trees
             .push((Holder::CommitTimes, record, "the commit times tree"));
+        if let Some(ledger) = &self.ledger {
+            let audit = super::engine_relation(schema, adtb_lang::ids::engine_rel::AUDIT);
+            let [descriptors, seals] = ledger.heaps();
+            for (heap, name) in [(descriptors, "descriptors"), (seals, "seals")] {
+                let holder = relation_holder(schema, audit, Quarantine::Heap(heap.id().get()));
+                let name = format!("the ledger's {name} of {}", qualified(schema, audit));
+                out.ledger.push((holder, heap.clone(), name));
+            }
+        }
         out
     }
 }
@@ -157,7 +171,11 @@ impl Structures {
     /// deleter both committed.
     pub(crate) fn current_heaps(&self) -> impl Iterator<Item = u32> {
         let heaps = self.sums[..self.current].iter().flat_map(|s| &s.heaps);
-        (self.rows.iter().map(|h| h.id().get())).chain(heaps.map(|(_, _, h, _)| h.id().get()))
+        let heaps = heaps.map(|(_, _, h, _)| h.id().get());
+        let ledger = self.ledger.iter().map(|(_, h, _)| h.id().get());
+        (self.rows.iter().map(|h| h.id().get()))
+            .chain(heaps)
+            .chain(ledger)
     }
 
     /// Returns the history heap kept for the heap whose mark is `Heap(of)`.
@@ -184,6 +202,7 @@ impl Structures {
             heaps.chain(s.indexes.iter().map(|(holder, ..)| holder))
         });
         holders
+            .chain(self.ledger.iter().map(|(holder, ..)| holder))
             .filter_map(|holder| match holder {
                 Holder::Relation { object, .. } => Some(*object),
                 _ => None,
@@ -208,7 +227,11 @@ impl Structures {
     /// structures [`Structures::inventory`] and [`Structures::holders`] walk; `None` when no
     /// entry holds it.
     pub(crate) fn name(&self, owner: Owner) -> Option<String> {
-        let heaps = || self.sums.iter().flat_map(|s| &s.heaps);
+        let summed = self.sums.iter().flat_map(|s| &s.heaps);
+        let heaps = || {
+            let ledger = self.ledger.iter().map(|(_, h, n)| (h, n));
+            (summed.clone()).map(|(_, _, h, n)| (h, n)).chain(ledger)
+        };
         let indexes = || self.sums.iter().flat_map(|s| &s.indexes);
         let rows = self.rows.as_ref();
         let of = |name: &str| Some(name.to_owned());
@@ -216,7 +239,7 @@ impl Structures {
             Owner::CommitLog => of("the commit log"),
             Owner::Caller => of("the catalog's root or counters page"),
             Owner::Heap(id) if rows.is_some_and(|r| r.id() == id) => of("the catalog's rows"),
-            Owner::Heap(id) => (heaps().find(|(_, _, h, _)| h.id() == id)).map(|(.., n)| n.clone()),
+            Owner::Heap(id) => (heaps().find(|(h, _)| h.id() == id)).map(|(_, n)| n.clone()),
             Owner::Tree(id) => indexes()
                 .find(|(_, i, _)| i.tree().owner() == id)
                 .map(|(.., n)| n.clone())
@@ -230,7 +253,7 @@ impl Structures {
                 of("the catalog's rows")
             }
             Owner::LargeStore(id) => {
-                (heaps().find(|(_, _, h, _)| h.large().id() == id)).map(|(.., n)| n.clone())
+                (heaps().find(|(h, _)| h.large().id() == id)).map(|(_, n)| n.clone())
             }
         }
     }
@@ -266,6 +289,16 @@ impl Structures {
     /// included; 0 for a catalog that could not be read.
     pub(crate) fn rows_written(&self) -> u64 {
         (self.rows_written.as_ref()).map_or(0, |n| n.load(Ordering::Relaxed))
+    }
+
+    /// Returns the ledger, `None` for a catalog that could not be read.
+    pub(crate) fn book(&self) -> Option<&Ledger> {
+        self.book.as_ref()
+    }
+
+    /// Returns the heaps of the ledger, which a vacuum of the catalog's rows sweeps with them.
+    pub(crate) fn ledger(&self) -> impl Iterator<Item = &Arc<Heap>> {
+        self.ledger.iter().map(|(_, heap, _)| heap)
     }
 
     /// Returns the heap of the catalog's rows, which also holds the kept rows.
@@ -305,6 +338,10 @@ impl Structures {
             for (holder, tree, _) in &self.trees {
                 h.walk(*holder, || tree.walk(pager));
             }
+            for (holder, heap, _) in &self.ledger {
+                h.walk(*holder, || heap.held_pages(pager));
+                h.walk(*holder, || heap.large().held_pages(pager));
+            }
         })
     }
 
@@ -313,7 +350,8 @@ impl Structures {
         &'a self,
         transactions: Option<&'a Transactions<R>>,
     ) -> Inventory<'a, R> {
-        let rows = self.rows.iter().map(|heap| Sum {
+        let ledger = self.ledger.iter().map(|(_, heap, _)| heap);
+        let rows = self.rows.iter().chain(ledger).map(|heap| Sum {
             heaps: vec![(CtorId::from_raw(0), heap.as_ref())],
             indexes: Vec::new(),
         });

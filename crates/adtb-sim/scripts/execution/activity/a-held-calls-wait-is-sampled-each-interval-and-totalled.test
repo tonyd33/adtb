@@ -20,7 +20,7 @@ supply t 1
 
 observe t batch
 
-advance 3s
+advance 3500ms
 
 query
   count(1 for w in sys::wait_samples)

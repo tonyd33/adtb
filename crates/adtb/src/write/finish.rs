@@ -1,5 +1,5 @@
 use crate::runtime::Runtime;
-use adtb_store::storage::Position;
+use adtb_store::storage::{Position, Stamp};
 
 use super::session::SerialEnd;
 use super::stamping::Placed;
@@ -45,19 +45,33 @@ impl<R: Runtime> Database<R> {
         tx: Txn,
         recorded: Recorded<'_>,
     ) -> Result<Position, Result<Error, Error>> {
-        let placed = match self.commit_row(&tx, recorded) {
-            Ok(placed) => placed,
-            Err(e) => return Err(self.abandon(tx, || e, |r| r)),
-        };
-        self.commit_placed(tx, placed)
+        match self.recorded_rows(&tx, recorded) {
+            Ok((placed, described)) => self.commit_placed(tx, placed, described),
+            Err(e) => Err(self.abandon(tx, || e, |r| r)),
+        }
+    }
+
+    /// Insert the `Commit` row of `tx` as [`Database::commit_row`] does, then, unless `recorded`
+    /// copies rows, its descriptor as [`Database::described`] does. Returns where each is.
+    pub(super) fn recorded_rows(
+        &self,
+        tx: &Txn,
+        recorded: Recorded<'_>,
+    ) -> Result<(Option<Placed>, Option<Stamp>), Error> {
+        let ledgered = matches!(recorded, Recorded::By(_) | Recorded::EngineOnly);
+        let placed = self.commit_row(tx, recorded)?;
+        let described = if ledgered { self.described(tx)? } else { None };
+        Ok((placed, described))
     }
 
     /// Commit `tx` as [`Database::commit_ending`] does, `placed` the `Commit` row
-    /// [`Database::commit_row`] inserted.
+    /// [`Database::commit_row`] inserted and `described` the stamp of the descriptor
+    /// [`Database::described`] inserted.
     pub(super) fn commit_placed(
         &self,
         tx: Txn,
         placed: Option<Placed>,
+        described: Option<Stamp>,
     ) -> Result<Position, Result<Error, Error>> {
         let (sid, upto, tag) = (tx.serial().map_err(Ok)?, tx.taken.upto(), tx.named());
         let written = tx.written.take();
@@ -75,12 +89,13 @@ impl<R: Runtime> Database<R> {
             (self.session).end_serial(ser, &mut held, SerialEnd::Committed);
         };
         let txns = &self.session.txns;
-        let committed = match (begun, &placed) {
-            (Some(begun), Some(p)) => {
-                let stamps = (&[p.stamp][..], &[][..], |_: &mut [&mut [u8]]| {});
+        let stamped: Vec<Stamp> = (placed.iter().map(|p| p.stamp)).chain(described).collect();
+        let committed = match begun {
+            Some(begun) if !stamped.is_empty() => {
+                let stamps = (&stamped[..], &[][..], |_: &mut [&mut [u8]]| {});
                 txns.commit_stamped(&self.pager, (begun, upto), stamps, check, then)
             }
-            (begun, _) => txns.commit_with(&self.pager, begun, upto, check, then),
+            begun => txns.commit_with(&self.pager, begun, upto, check, then),
         };
         match committed {
             Ok(c) => {

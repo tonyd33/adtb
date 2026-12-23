@@ -289,7 +289,7 @@ impl Catalog {
     /// Write, as `m.x`, the `Commit` row of a migration from `before`, this catalog's source,
     /// that `author` appended producing this catalog's version, written at `at`, when it rewrites
     /// a row of a user relation, the relations `rewritten` names, its position all ones. Returns
-    /// the stamp of its position, `None` when it rewrites no such row.
+    /// its `seq` and the stamp of its position, `None` when it rewrites no such row.
     ///
     /// Precondition: this catalog holds what the migration wrote, readable at `m`'s snapshot
     /// with its writes, and `before` holds the rows before it.
@@ -298,7 +298,7 @@ impl Catalog {
         (m, counters): (&Migrating<'_, R>, &mut Sequences),
         (before, rewritten): (&Catalog, &BTreeSet<CatRelId>),
         (author, at): (Author<'_>, i64),
-    ) -> Result<Option<Stamp>, Error> {
+    ) -> Result<Option<(i64, Stamp)>, Error> {
         let deleted = before.user_rows(&Snapshot::of(m), rewritten)?;
         let inserted = self.user_rows(&Snapshot::writing(m), rewritten)?;
         if deleted.is_empty() && inserted.is_empty() {
@@ -339,7 +339,7 @@ impl Catalog {
         let stamp = (self.heap(codec.relation(), ctor).stamp(tid, field)).ok_or_else(|| {
             Broken::MigrationCommit("its heap stores no position in its fixed part".to_owned())
         })?;
-        Ok(Some(stamp))
+        Ok(Some((numbered.seq, stamp)))
     }
 
     /// Returns each row of the user relations `rewritten` names that `at` sees, with its
@@ -372,22 +372,24 @@ impl Catalog {
 
     /// Write, as `m.x`, one `SchemaOp` row of `catalog::audit` at `at` for each of the `count`
     /// operators `author` appended producing this catalog's version, each numbered by a draw from
-    /// `counters`.
+    /// `counters`. Returns the number of each.
     pub(super) fn record_schema_ops<R: Runtime>(
         &mut self,
         (m, counters): (&Migrating<'_, R>, &mut Sequences),
         (author, at): (Author<'_>, i64),
         count: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<i64>, Error> {
         let codec = Codec::<AuditRow>::new(self.schema());
         let version = i64::try_from(self.source.version())
             .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?;
+        let mut seqs = Vec::with_capacity(count);
         for _ in 0..count {
             let seq = self.audit_seq(m, counters)?;
             let (c, row) = codec.schema_op(seq, at, author, version);
             self.insert(m, codec.relation(), c, &row)?;
+            seqs.push(seq);
         }
-        Ok(())
+        Ok(seqs)
     }
 }
 

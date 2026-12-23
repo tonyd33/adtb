@@ -399,6 +399,8 @@ fn a_long_wait_at_a_budget_of_0_opens_no_io_queue_per_sleep() {
             cancel: Some(token),
             ..CallOptions::default()
         };
+        // The ledger seals the fill's entries now, not with queues of its own during the wait.
+        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
         let before = rt.queues();
         let got = db.query_text("vacuum items", &[], &options).map(|_| ());
         rt.join(t);

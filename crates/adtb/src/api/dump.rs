@@ -12,9 +12,9 @@ use adtb_lang::types::{RelId, Ty};
 
 use crate::batch::IpcError;
 use crate::catalog::{
-    self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, KeptRow, Mark,
-    OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow, ctor_fields,
-    engine_relation, field, relation,
+    self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, KeptRow,
+    LedgerRead, Mark, OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow,
+    ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
@@ -846,11 +846,11 @@ fn build_entries<R: Runtime>(
     let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
     let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
     let deployed = settings_rows(&schema, settings)?.into_iter();
-    let deployed = deployed
-        .chain(section(AUDIT, &[engine_rel::AUDIT])?)
-        .chain(bundled)
-        .chain(kept)
-        .collect();
+    let (audit, ledger) =
+        super::ledger::read_ledger_text(entry(AUDIT)?).ok_or_else(|| damaged(AUDIT))?;
+    let audit =
+        read_sections(&schema, audit, e, &[engine_rel::AUDIT]).ok_or_else(|| damaged(AUDIT))?;
+    let deployed = deployed.chain(audit).chain(bundled).chain(kept).collect();
     let mut ids = section(IDS, &[&KEYED[..], &[engine_rel::GRANTS]].concat())?;
     let grants = Codec::<RoleGrant>::new(&schema);
     let logged = ids.remove(&grants.relation()).unwrap_or_default();
@@ -865,6 +865,7 @@ fn build_entries<R: Runtime>(
         logged,
         deployed,
         facts,
+        ledger,
     };
     let aside = aside()?;
     let opening = OpenOptions {
@@ -1125,6 +1126,7 @@ fn fill<R: Runtime>(
         .map_err(failed)?;
     let dormant = dormant_grants(schema, &codec, &deployed[&grants]).ok_or_else(|| damaged(IDS))?;
     engine.replace_rows(deployed, &parsed.facts)?;
+    engine.restore_ledger(&parsed.ledger)?;
     for (r, next) in resumed {
         engine
             .db
@@ -1258,6 +1260,7 @@ struct Parsed {
     logged: BTreeSet<Val>,
     deployed: Rows,
     facts: Vec<Fact>,
+    ledger: LedgerRead,
 }
 
 /// Returns each dormant row of `rows`, rows of `catalog::grants`, as a restore reports it, or
@@ -1503,8 +1506,13 @@ impl<'e, R: Runtime> Entered<'e, R> {
         sections.push((SETTINGS, rows_of(schema, &[engine_rel::SETTINGS], rows)?));
         sections.push((AUDIT, rows_of(schema, &[engine_rel::AUDIT], rows)?));
         sink.whole(LOG, log_text(&envelope, self.source.log()).as_bytes())?;
+        let ledger = self.db.ledger_seen(tx).map_err(failed)?;
         for (name, rows) in sections {
-            sink.whole(name, sections_text(&envelope, schema, &rows).as_bytes())?;
+            let mut text = sections_text(&envelope, schema, &rows);
+            if name == AUDIT {
+                text.push_str(&super::ledger::ledger_text(&ledger));
+            }
+            sink.whole(name, text.as_bytes())?;
         }
         let mut generators = header_line(&envelope);
         for r in generated(schema, secured) {
