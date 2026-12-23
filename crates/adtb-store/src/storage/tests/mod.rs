@@ -30,6 +30,7 @@ mod incarnation;
 mod mapping_race;
 mod pager;
 mod real_file;
+mod stamp_latch;
 
 const BLOCK: usize = 128;
 
