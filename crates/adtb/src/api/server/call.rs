@@ -667,7 +667,8 @@ impl<R: Runtime> Call<R> {
                         return self.commit(e, w, id, tx, rows);
                     };
                     let m = &issued.statement;
-                    let _writer = m.excludes_registrations().then(|| e.deployed.write(&e.rt));
+                    let _writer =
+                        (m.excludes_registrations(&issued.by)).then(|| e.deployed.write(&e.rt));
                     let mut changes = Changes::default();
                     let applied = m
                         .apply(e, (&tx, id), &mut changes, &issued.by)

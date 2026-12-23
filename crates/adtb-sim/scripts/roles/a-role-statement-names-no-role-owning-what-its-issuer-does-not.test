@@ -1,0 +1,47 @@
+# A role statement of a role but the schema owner refuses, with only its Denied row written, to
+# name a role owning a family or a bundle the issuer does not own, live or retired.
+seed 1
+use granted
+
+role w
+
+role spare
+
+grant
+  grant adhoc to w
+  grant schema to w
+
+as idle register tools-0.1 pins 2 edition "2026-10"
+  import shop
+
+as w failed Denied { detail: "role `w` lacks what role `idle` holds: ownership of family tools" }
+  map peer "*" on local to idle
+
+as w failed Denied { detail: "role `w` lacks what role `idle` holds: ownership of family tools" }
+  create role idle
+
+as w failed Denied { detail: "role `w` lacks what role `idle` holds: ownership of family tools" }
+  drop role idle
+
+run
+  retire bundle tools-0.1
+
+as w failed Denied { detail: "role `w` lacks what role `idle` holds: ownership of family tools" }
+  map peer "*" on local to idle
+
+as w run
+  map peer "*" on local to spare
+
+as owner run
+  map peer "idle" on local to idle
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "w")
+----
+4
+
+query rowsort
+  from m in catalog::peer_mappings select { ordinal: m.ordinal, pattern: m.pattern, role: m.role }
+----
+{ ordinal: 1, pattern: "*", role: "spare" }
+{ ordinal: 2, pattern: "idle", role: "idle" }

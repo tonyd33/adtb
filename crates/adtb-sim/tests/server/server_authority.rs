@@ -696,6 +696,21 @@ const STATEMENTS: [Statement; 5] = [
 /// The items a role holds, each with whether it holds the grant option.
 type Held = Vec<(usize, bool)>;
 
+/// What a drawn role owns: nothing, or a family of its own whose one bundle is live or retired.
+/// A draw is nothing at even odds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owns {
+    Nothing,
+    Live,
+    Retired,
+}
+
+impl Owns {
+    fn draw(rng: &mut Rng) -> Owns {
+        [Owns::Nothing, Owns::Nothing, Owns::Live, Owns::Retired][rng.below(4) as usize]
+    }
+}
+
 /// Returns `adhoc` and `schema`, which a role statement over a session needs, and each other item
 /// at even odds, each option at even odds.
 fn issuer_holds(rng: &mut Rng) -> Held {
@@ -731,7 +746,8 @@ fn target_holds(rng: &mut Rng, of: &Held, within: bool) -> Held {
     held
 }
 
-fn give(db: &Database<SimRuntime>, role: &str, held: &Held) {
+/// Create `role` holding `held`, owning family `f{role}` as `owns` states.
+fn give(db: &Database<SimRuntime>, role: &str, held: &Held, owns: Owns) {
     let authority = db.role_authority();
     authority.create_role(role).expect("the role is created");
     let owner = authority.session("owner").expect("the owner's session");
@@ -739,6 +755,16 @@ fn give(db: &Database<SimRuntime>, role: &str, held: &Held) {
         let with = if option { " with grant option" } else { "" };
         let text = format!("grant {} to {role}{with}", ITEMS[i].0);
         authority.grant(&owner, &text).expect(&text);
+    }
+    if owns != Owns::Nothing {
+        register(
+            db,
+            role,
+            &bundle(&format!("f{role}-0.1"), &[SHOP], "import shop"),
+        );
+    }
+    if owns == Owns::Retired {
+        api::query(db, &format!("retire bundle f{role}-0.1"));
     }
 }
 
@@ -774,6 +800,8 @@ struct Case {
     target: String,
     mine: Held,
     theirs: Held,
+    my_family: Owns,
+    their_family: Owns,
     /// The target is a role that does not exist.
     fresh: bool,
     listener: String,
@@ -796,6 +824,16 @@ impl Case {
         } else {
             target_holds(rng, &mine, within)
         };
+        let my_family = if issuer_owner {
+            Owns::Nothing
+        } else {
+            Owns::draw(rng)
+        };
+        let their_family = if target_owner || fresh {
+            Owns::Nothing
+        } else {
+            Owns::draw(rng)
+        };
         let name = |owner: bool, prefix: &str| {
             if owner {
                 "owner".to_owned()
@@ -809,6 +847,8 @@ impl Case {
             target: name(target_owner, "t"),
             mine,
             theirs,
+            my_family,
+            their_family,
             fresh,
             listener: format!("l{case}"),
         }
@@ -826,8 +866,8 @@ impl Case {
     }
 
     /// Returns the detail of the refusal the sets call for: naming the owner as a role but the
-    /// owner, or naming a role holding the first item, in grant order, no item of the issuer
-    /// covers with its option.
+    /// owner, naming a role holding the first item, in grant order, no item of the issuer covers
+    /// with its option, or else naming a role owning a family, its bundle live or retired.
     fn refusal(&self) -> Option<String> {
         let (issuer, target) = (&self.issuer, &self.target);
         if issuer == "owner" {
@@ -839,13 +879,20 @@ impl Case {
         let lacked = self.theirs.iter().find(|&&(item, option)| {
             !(self.mine.iter()).any(|&(by, held)| covers(by, item) && (held || !option))
         });
-        lacked.map(|&(item, option)| {
-            let with = if option { " with grant option" } else { "" };
-            format!(
-                "role `{issuer}` lacks what role `{target}` holds: {} given by `owner` to `{target}`{with}",
-                ITEMS[item].1
-            )
-        })
+        let lacks = format!("role `{issuer}` lacks what role `{target}` holds:");
+        match lacked {
+            Some(&(item, option)) => {
+                let with = if option { " with grant option" } else { "" };
+                Some(format!(
+                    "{lacks} {} given by `owner` to `{target}`{with}",
+                    ITEMS[item].1
+                ))
+            }
+            None if self.their_family != Owns::Nothing => {
+                Some(format!("{lacks} ownership of family f{target}"))
+            }
+            None => None,
+        }
     }
 
     /// Returns the outcome of the statement: the refusal the sets call for, or the statement's
@@ -863,6 +910,9 @@ impl Case {
             Statement::Drop if self.target == "owner" => {
                 Some(denied_as("the role is required by the schema log"))
             }
+            Statement::Drop if self.their_family != Owns::Nothing => {
+                Some(denied_as(&format!("the role owns family f{}", self.target)))
+            }
             _ => None,
         }
     }
@@ -873,10 +923,10 @@ impl Case {
 fn run_case(rt: &SimRuntime, db: &Database<SimRuntime>, case: &Case, what: &str) {
     let authority = db.role_authority();
     if case.issuer != "owner" {
-        give(db, &case.issuer, &case.mine);
+        give(db, &case.issuer, &case.mine, case.my_family);
     }
     if case.target != "owner" && !case.fresh {
-        give(db, &case.target, &case.theirs);
+        give(db, &case.target, &case.theirs, case.their_family);
     }
     if case.statement == Statement::Unmap {
         (authority.map_peer("x", &case.listener, &case.target)).expect("the rule is mapped");
@@ -922,22 +972,30 @@ fn a_role_statement_of_a_role_but_the_owner_names_no_role_holding_more_than_it()
     let floor = 3;
     let base = count(4) as usize * STATEMENTS.len();
     once(seed, |rt| {
-        let db = roles_db(&rt);
+        let db = at_log(&rt, &[SHOP]);
         let mut rng = Rng::new(seed);
-        let mut reached = [[0; 2]; STATEMENTS.len()];
+        let mut reached = [[0; 3]; STATEMENTS.len()];
         let mut case = 0;
         while case < base || reached.iter().flatten().any(|&n| n < floor) {
             assert!(case < 400, "seed={seed}: {reached:?} after {case} cases");
             let drawn = Case::draw(&mut rng, case);
             let what = format!(
-                "seed={seed} case={case}: {} {:?}, {}, {:?}",
+                "seed={seed} case={case}: {} {:?} {:?}, {}, {:?} {:?}",
                 drawn.issuer,
                 drawn.mine,
+                drawn.my_family,
                 drawn.text(),
-                drawn.theirs
+                drawn.theirs,
+                drawn.their_family
             );
             run_case(&rt, &db, &drawn, &what);
-            reached[case % STATEMENTS.len()][usize::from(drawn.refusal().is_some())] += 1;
+            let refusal = drawn.refusal();
+            let class = match refusal.as_deref() {
+                None => 0,
+                Some(r) if r.contains(": ownership of family ") => 2,
+                Some(_) => 1,
+            };
+            reached[case % STATEMENTS.len()][class] += 1;
             case += 1;
         }
         db.close().expect("close");

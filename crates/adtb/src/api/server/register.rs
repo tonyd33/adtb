@@ -202,25 +202,36 @@ fn decide<R: Runtime>(
     Ok((checked, claim))
 }
 
+/// Deployment state a role owns.
+pub(super) enum Owned {
+    Family(String),
+    /// A bundle that is not retired.
+    Bundle(String),
+}
+
+impl std::fmt::Display for Owned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Owned::Family(name) => write!(f, "family {name}"),
+            Owned::Bundle(name) => write!(f, "bundle {name}"),
+        }
+    }
+}
+
 impl<R: Runtime> Engine<R> {
-    /// Returns why the role of id `id` owns deployment state: a family, or a bundle that is not
-    /// retired.
-    pub(super) fn ownership(&self, id: i64) -> Option<String> {
+    /// Returns the first deployment state the role of id `id` owns: a family, else a bundle that
+    /// is not retired.
+    pub(super) fn ownership(&self, id: i64) -> Option<Owned> {
         let deployed = self.deployed.read(&self.rt);
         let families = &deployed.deployed.families;
         if let Some((family, _)) = families.iter().find(|(_, o)| **o == id) {
-            return Some(format!("the role owns family {family}"));
+            return Some(Owned::Family(family.clone()));
         }
         deployed
             .bundles
             .values()
             .find(|r| deployed.owner_of(r) == id && !r.retired())
-            .map(|r| {
-                format!(
-                    "the role owns bundle {}, which is not retired",
-                    r.header.name
-                )
-            })
+            .map(|r| Owned::Bundle(r.header.name.clone()))
     }
 }
 

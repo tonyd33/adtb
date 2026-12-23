@@ -162,7 +162,9 @@ mapping to `R`, are refused as `Denied`, before anything is written,
 when `R` is the schema owner, or when `R` holds a privilege that no
 grant of the issuing role gives: a grant of the same privilege on the
 same target or one covering it (§3.2, §3.3), with the grant option when
-`R`'s grant has one. A dormant grant holds nothing. The refused
+`R`'s grant has one, or when `R` owns a family, or a bundle that is not
+retired, that the issuing role does not own (§3.2). A dormant grant
+holds nothing. The refused
 statement changes no row and is audited as a call refused for lack of
 a privilege (§8.1).
 

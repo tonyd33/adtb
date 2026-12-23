@@ -14,6 +14,7 @@ use crate::write::Txn;
 
 use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
 use super::grant::Calls;
+use super::register::Owned;
 use super::store::Changes;
 use super::tables::{self, Grant, PeerRow, Role, Tables};
 use super::{RoleAuthority, denied, role_name, store};
@@ -102,20 +103,22 @@ impl Manage {
         }))
     }
 
-    /// Returns whether the statement runs only while no registration does.
-    pub(super) fn excludes_registrations(&self) -> bool {
-        matches!(self, Manage::DropRole(_))
+    /// Returns whether the statement, issued by `by`, runs only while no registration does: a
+    /// drop, or any statement of a role but the schema owner.
+    pub(super) fn excludes_registrations(&self, by: &str) -> bool {
+        matches!(self, Manage::DropRole(_)) || by != OWNER_ROLE
     }
 
     /// Stage the statement's rows in `changes`, read in `tx`, the transaction `id`, with its
     /// `Grant` audit row naming `by`.
     ///
     /// Refuse `by`, unless it is the schema owner, with `Denied` before staging any row when the
-    /// role the statement names, or the role of the rule an unmap removes, is the schema owner or
-    /// holds a privilege or grant option that no grant of `by` covers.
+    /// role the statement names, or the role of the rule an unmap removes, is the schema owner,
+    /// holds a privilege or grant option that no grant of `by` covers, or owns a family or a
+    /// bundle that is not retired that `by` does not own.
     ///
     /// Precondition: hold the write side of the deployed bundles when
-    /// [`Manage::excludes_registrations`].
+    /// [`Manage::excludes_registrations`] of `by`.
     pub(super) fn apply<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
@@ -208,9 +211,9 @@ impl Manage {
     }
 }
 
-/// Refuse `by` with `Denied`, unless it is the schema owner, when `target` is the schema owner or
-/// holds a privilege, or its grant option, that no grant of `by` covers. A dormant grant holds
-/// nothing.
+/// Refuse `by` with `Denied`, unless it is the schema owner, when `target` is the schema owner,
+/// holds a privilege, or its grant option, that no grant of `by` covers, or owns a family or a
+/// bundle that is not retired that `by` does not own. A dormant grant holds nothing.
 fn admit_target<R: Runtime>(
     e: &Entered<'_, R>,
     (tx, t): (&Txn, &Tables<'_>),
@@ -241,8 +244,21 @@ fn admit_target<R: Runtime>(
                     ))
         })
     };
+    let owned = || -> Result<Option<Owned>, Error> {
+        let roles = t.roles(e, tx)?;
+        let id = |name: &str| roles.iter().find(|r| r.name == name).map(|r| r.id.0);
+        Ok(match id(target) {
+            Some(of) if id(by) != Some(of) => e.ownership(of),
+            _ => None,
+        })
+    };
     match grants.iter().find(|g| live(target, g) && !covered(g)) {
-        None => Ok(()),
+        None => match owned()? {
+            None => Ok(()),
+            Some(o) => Err(denied(format!(
+                "role `{by}` lacks what role `{target}` holds: ownership of {o}"
+            ))),
+        },
         Some(g) => Err(denied(format!(
             "role `{by}` lacks what role `{target}` holds: {}{}",
             g.printed(e.schema()),
@@ -268,8 +284,16 @@ fn drop_role<R: Runtime>(
     if name == OWNER_ROLE || e.role_mentions.contains(name) {
         return Err(denied("the role is required by the schema log"));
     }
-    if let Some(why) = e.ownership(role.id.0) {
-        return Err(denied(why));
+    match e.ownership(role.id.0) {
+        Some(Owned::Family(family)) => {
+            return Err(denied(format!("the role owns family {family}")));
+        }
+        Some(Owned::Bundle(bundle)) => {
+            return Err(denied(format!(
+                "the role owns bundle {bundle}, which is not retired"
+            )));
+        }
+        None => {}
     }
     let grants = t.grants(e, tx)?;
     let given: Vec<String> = grants
@@ -301,7 +325,7 @@ impl<R: Runtime> RoleAuthority<R> {
     pub(super) fn manage_as_owner(&self, m: &Manage) -> Result<(Position, u32), Error> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
-        let _writer = m.excludes_registrations().then(|| e.deployed.write(&e.rt));
+        let _writer = (m.excludes_registrations(OWNER_ROLE)).then(|| e.deployed.write(&e.rt));
         let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
             m.apply(e, (tx, id), changes, OWNER_ROLE)
         })?;
