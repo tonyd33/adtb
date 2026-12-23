@@ -230,6 +230,15 @@ export class Writer {
   #view = new DataView(this.#bytes.buffer);
   #length = 0;
 
+  get length(): number {
+    return this.#length;
+  }
+
+  /** Returns the bytes written, a view that later writes leave as it is. */
+  view(): Uint8Array {
+    return this.#bytes.subarray(0, this.#length);
+  }
+
   /** Returns the bytes written, a copy. */
   done(): Uint8Array {
     return this.#bytes.slice(0, this.#length);

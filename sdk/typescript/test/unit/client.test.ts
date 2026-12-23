@@ -16,7 +16,7 @@ import {
 import { Got, Sent } from "../../src/frames.ts";
 import { Numbers } from "../../src/request.ts";
 import type { Type } from "../../src/types.ts";
-import { type Asked, END, TXN, against, frame, ready } from "../fake.ts";
+import { type Asked, END, TXN, against, challenge, frame, ready } from "../fake.ts";
 import { hex, shown } from "../hex.ts";
 
 const NONE = new Uint8Array();
@@ -575,6 +575,15 @@ test("a server that sends Ready without proving the password's verifier is refus
       { auth: { mechanism: "SCRAM-SHA-256", password: "p" } },
     );
   }
+});
+
+test("a server that goes on with the handshake before the client answers is malformed", async () => {
+  await against(
+    () => NONE,
+    async (client) => assert.rejects(client(), MalformedError),
+    (hello) => concat(Array(3).fill(challenge(hello))),
+    { auth: { mechanism: "SCRAM-SHA-256", password: "p" } },
+  );
 });
 
 test("a TCP address without TLS, or without authorities, is refused before any connection", async () => {

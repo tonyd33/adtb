@@ -9,8 +9,9 @@ import {
   MalformedError,
   ServerError,
   UnsettledError,
+  UnwrittenError,
 } from "./errors.ts";
-import { Got, type GotKind, HANDSHAKE_FRAME, Sent, type SentKind } from "./frames.ts";
+import { Got, type GotKind, HANDSHAKE_FRAME, MOST_BUFFERED, Sent, type SentKind } from "./frames.ts";
 import type { End } from "./end.ts";
 import {
   type BeginOptions,
@@ -69,7 +70,7 @@ export interface ClientOptions {
   /** The 16 bytes of the client instance's id, which a request number needs. */
   readonly clientId?: Uint8Array;
   readonly clientName?: string;
-  /** The largest frame body to accept, at least 16384. */
+  /** The largest frame body to accept, from 16384 to 2^26, the most a message may hold. */
   readonly maxFrame?: number;
   /**
    * The result credit each request grants first, at least 16384 and by default 16 MiB. The server
@@ -173,7 +174,7 @@ export class Client {
    */
   static async connect(o: ClientOptions): Promise<Client> {
     const known = asked(o);
-    const maxFrame = bounded(o.maxFrame ?? 65536, HANDSHAKE_FRAME, 0xffff_ffff, "maxFrame");
+    const maxFrame = bounded(o.maxFrame ?? 65536, HANDSHAKE_FRAME, MOST_BUFFERED, "maxFrame");
     const credit = bounded(o.credit ?? DEFAULT_CREDIT, LEAST_CREDIT, Number.MAX_SAFE_INTEGER, "credit");
     const timeoutMs = bounded(o.timeoutMs ?? 30_000, 1, LONGEST_WAIT, "timeoutMs");
     const clientId = o.clientId ?? new Uint8Array(16);
@@ -211,8 +212,11 @@ export class Client {
       return new Client(connection, ready, known, credit, Buffer.from(clientId).toString("hex"));
     } catch (e) {
       connection.close();
-      if (e instanceof ConnectionError) throw new ConnectError(e.reason, e.message, { cause: e });
-      throw e;
+      const why = e instanceof UnwrittenError && e.cause instanceof AdtbError ? e.cause : e;
+      if (why instanceof ConnectionError) {
+        throw new ConnectError(why.reason, why.message, { cause: why });
+      }
+      throw why;
     }
   }
 

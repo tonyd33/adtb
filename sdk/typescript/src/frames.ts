@@ -1,4 +1,4 @@
-import { Reader, concat, written } from "./bytes.ts";
+import { Reader, Writer, written } from "./bytes.ts";
 import { readEnd } from "./end.ts";
 import { MalformedError } from "./errors.ts";
 
@@ -110,21 +110,30 @@ function header(bytes: Uint8Array, most: number): Header {
 export class Frames {
   /** The largest frame body it accepts. */
   most = HANDSHAKE_FRAME;
-  #chunks: Uint8Array[] = [];
-  #held = 0;
+  /** The bytes not yet cut: a view of the last chunk, or of `#joined` when chunks were joined. */
+  #input: Uint8Array = new Uint8Array();
+  #joined: Writer | undefined;
   #header: Header | undefined;
 
   push(chunk: Uint8Array): void {
-    this.#chunks.push(chunk);
-    this.#held += chunk.length;
+    if (this.#input.length === 0) {
+      this.#input = chunk;
+      return;
+    }
+    if (this.#joined === undefined) {
+      this.#joined = new Writer();
+      this.#joined.fixed(this.#input);
+    }
+    this.#joined.fixed(chunk);
+    this.#input = this.#joined.view();
   }
 
   #take(n: number): Uint8Array | undefined {
-    if (this.#held < n) return undefined;
-    const all = this.#chunks.length === 1 ? (this.#chunks[0] as Uint8Array) : concat(this.#chunks);
-    this.#chunks = [all.subarray(n)];
-    this.#held -= n;
-    return all.subarray(0, n);
+    if (this.#input.length < n) return undefined;
+    const taken = this.#input.subarray(0, n);
+    this.#input = this.#input.subarray(n);
+    this.#joined = undefined;
+    return taken;
   }
 
   /** Returns the next whole frame, checking its header before its body is awaited. */
@@ -144,8 +153,7 @@ export class Frames {
 
 interface Partial {
   readonly kind: GotKind;
-  readonly parts: Uint8Array[];
-  readonly size: number;
+  readonly joined: Writer;
   /** Whether it ends its stream in place of the rest of another message. */
   readonly cut: boolean;
 }
@@ -154,6 +162,7 @@ interface Partial {
 export class Messages {
   readonly #partial = new Map<number, Partial>();
   readonly #most: number;
+  /** The bytes of the unfinished messages, whose buffers double as they grow. */
   #held = 0;
 
   constructor(most = MOST_BUFFERED) {
@@ -171,22 +180,21 @@ export class Messages {
     if (changed && kind !== Got.Error && kind !== Got.End) {
       throw new MalformedError(`a message on stream ${stream} changes its kind`);
     }
-    if (begun !== undefined) this.#held -= begun.size;
-    const joined = changed ? undefined : begun;
-    const parts = joined?.parts ?? [];
-    if (body.length > 0) parts.push(body);
-    const size = (joined?.size ?? 0) + body.length;
+    if (begun !== undefined) this.#held -= begun.joined.length;
+    let joined = changed ? undefined : begun?.joined;
     const cut = changed || (begun?.cut ?? false);
-    if (this.#held + size > this.#most) {
+    if (this.#held + (joined?.length ?? 0) + body.length > this.#most) {
       throw new MalformedError(`messages of more than ${this.#most} bytes are unfinished`);
     }
-    if (more) {
-      this.#held += size;
-      this.#partial.set(stream, { kind, parts, size, cut });
+    if (joined === undefined && more) joined = new Writer();
+    joined?.fixed(body);
+    if (joined !== undefined && more) {
+      this.#held += joined.length;
+      this.#partial.set(stream, { kind, joined, cut });
       return undefined;
     }
     this.#partial.delete(stream);
-    const whole = parts[0] !== undefined && parts.length === 1 ? parts[0] : concat(parts);
+    const whole = joined?.view() ?? body;
     if (cut && kind === Got.End && !readEnd(whole).incomplete) {
       throw new MalformedError(`an End on stream ${stream} leaves a message unfinished`);
     }

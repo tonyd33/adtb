@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { MalformedError } from "../../src/errors.ts";
 import { type Frame, Frames, Messages, Sent, framed } from "../../src/frames.ts";
 import { hex, shown } from "../hex.ts";
+
+setFlagsFromString("--expose-gc");
+/** Collects garbage, so memory in use counts what is reachable alone. */
+const collect = runInNewContext("gc") as () => void;
 
 function cut(bytes: Uint8Array, sizes: number): Frame[] {
   const frames = new Frames();
@@ -99,6 +105,36 @@ test("inside a message, only an Error or an End stating `incomplete` ends the st
     }
   }
   assert.equal(ended, 13 + 15 + 15);
+});
+
+test("a message of a million frames, and a frame of as many reads, hold about their bytes", () => {
+  const many = 1_000_000;
+  const chunk = new Uint8Array(65536);
+  const held = (): number => {
+    collect();
+    const { heapUsed, arrayBuffers } = process.memoryUsage();
+    return heapUsed + arrayBuffers;
+  };
+  const messages = new Messages();
+  let before = held();
+  for (let i = 0; i < many; i++) {
+    messages.push({ stream: 1, kind: 0x51, more: true, body: chunk.subarray(i % 65536, (i % 65536) + 1) });
+  }
+  const joined = held() - before;
+  assert.equal(messages.push({ stream: 1, kind: 0x51, more: false, body: hex("") })?.body.length, many);
+  const frames = new Frames();
+  frames.most = many;
+  before = held();
+  frames.push(hex("40 42 0f 00 01 00 00 00 51 00 00 00"));
+  for (let i = 0; i < many; i++) {
+    assert.equal(frames.next(), undefined);
+    frames.push(chunk.subarray(i % 65536, (i % 65536) + 1));
+  }
+  const cut = held() - before;
+  assert.equal(frames.next()?.body.length, many);
+  for (const [what, bytes] of [["message", joined], ["frame", cut]] as const) {
+    assert.ok(bytes < 32 * many, `a ${what} of ${many} bytes holds ${bytes}`);
+  }
 });
 
 test("a message that changes its kind or outgrows the bound is malformed", () => {

@@ -132,6 +132,8 @@ export class Connection {
   readonly #pings: (Waiter<void> & { readonly nonce: bigint })[] = [];
   /** The messages of the handshake not yet taken, and what waits for the next. */
   #handshake: Message[] = [];
+  /** Whether Ready came. */
+  #greeted = false;
   #taker: Waiter<Message> | undefined;
   /** Reads the server's own messages on stream 0, set once it is Ready. */
   #control: Control | undefined;
@@ -319,6 +321,10 @@ export class Connection {
 
   #served(m: Message): void {
     if (this.#control === undefined) {
+      if (this.#handshake.length > 0 && !this.#greeted) {
+        throw new MalformedError("the server goes on with the handshake before the client answers");
+      }
+      this.#greeted ||= m.kind === Got.Ready;
       const taker = this.#taker;
       this.#taker = undefined;
       if (taker === undefined) this.#handshake.push(m);
