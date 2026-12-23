@@ -230,6 +230,12 @@ enum Tool {
         )]
         bundles: Vec<PathBuf>,
         #[arg(
+            long = "option",
+            value_name = "NAME=VALUE",
+            help = "open with the setting NAME, as sys::process_options names and shows it"
+        )]
+        options: Vec<String>,
+        #[arg(
             long,
             value_name = "PATH",
             help = "listen on a Unix socket at PATH, as the listener `local`"
@@ -346,6 +352,7 @@ fn main() -> ExitCode {
                 file,
                 pool,
                 bundles,
+                options,
                 unix,
                 tcp,
                 tls_cert,
@@ -358,7 +365,12 @@ fn main() -> ExitCode {
                     client_ca: tls_client_ca.as_deref(),
                 };
                 let listeners = serve::Listeners { unix, tcp, tls };
-                serve::served(file, (pool.as_deref(), bundles), listeners)
+                let opening = serve::Opening {
+                    pool: pool.as_deref(),
+                    bundles,
+                    options,
+                };
+                serve::served(file, opening, listeners)
             }
             Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
                 .and_then(|path| ran(file, &format!("register bundle {path}"))),

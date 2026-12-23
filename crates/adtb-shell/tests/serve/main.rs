@@ -209,6 +209,69 @@ fn a_second_server_of_one_file_and_a_busy_socket_are_refused() {
     assert_eq!((Some(0), String::new()), (status.code(), err));
 }
 
+#[test]
+fn an_option_opens_with_the_setting_it_names_and_a_bad_one_stops_the_server() {
+    let (dir, db) = seeded("serve-option");
+    let sock = dir.socket("db.sock");
+    let args = [
+        "--option",
+        "query_memory_bytes=12345678",
+        "--unix",
+        arg(&sock),
+    ];
+    let served = Served::start(&db, &args, 1, &dir.join("serve.err"))
+        .unwrap_or_else(|(status, err)| panic!("adtb serve exits {status}: {err}"));
+    let shown = r#"from o in sys::process_options where o.name == "query_memory_bytes" select { value: o.value, derived: o.derived }
+"#;
+    let out = remote(&served.addrs[0], "owner", shown);
+    assert_eq!(
+        (
+            Some(0),
+            vec![r#"{ value: "12345678", derived: False }"#.to_owned()]
+        ),
+        (out.status.code(), lines(&out.stdout)),
+        "{out:?}"
+    );
+    let (status, err) = served.stop(libc::SIGTERM);
+    assert_eq!((Some(0), String::new()), (status.code(), err));
+    let refusals: [(&[&str], &str); 5] = [
+        (
+            &["--option", "colour=red"],
+            "--option colour=red: no open setting `colour`; --option takes pool_bytes, \
+             query_memory_bytes, per_query_memory_bytes, workers, file_root, file_roots, \
+             log_archive",
+        ),
+        (
+            &["--option", "workers=2", "--option", "workers=3"],
+            "--option workers=3: `workers` is given twice",
+        ),
+        (
+            &["--pool", "64MiB", "--option", "pool_bytes=67108864"],
+            "--option pool_bytes=67108864: `pool_bytes` is given twice",
+        ),
+        (
+            &["--option", "query_memory_bytes=1GiB"],
+            "--option query_memory_bytes=1GiB: `1GiB` is no whole number of bytes",
+        ),
+        (
+            &["--option", "workers=0"],
+            "--option workers=0: `0` is no number of workers above 0",
+        ),
+    ];
+    for (i, (refused, why)) in refusals.into_iter().enumerate() {
+        let mut args = refused.to_vec();
+        args.extend(["--unix", arg(&sock)]);
+        let Err((status, err)) = Served::start(&db, &args, 1, &dir.join(format!("{i}.err"))) else {
+            panic!("adtb serve {args:?} listens");
+        };
+        assert_eq!(
+            (Some(2), format!("{why}\n")),
+            (status.code(), err),
+            "{args:?}"
+        );
+    }
+}
+
 /// The owner's password, set in process before serving.
 const PASSWORD: &str = "pencil";
 

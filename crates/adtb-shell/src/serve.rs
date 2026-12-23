@@ -62,30 +62,100 @@ impl TlsFiles<'_> {
     }
 }
 
-/// Open the database `file` with a buffer pool of `pool` bytes when given, deploying the bundle
-/// files `bundles`, serve it on `listeners`, printing the address of each on a line, until
-/// SIGTERM or SIGINT, then shut the server down and close the file. Returns true, or why it could
-/// not serve.
+/// How a server opens its file: the buffer pool's size, the bundle files it deploys and each
+/// `NAME=VALUE` of `--option`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Opening<'a> {
+    pub(crate) pool: Option<&'a str>,
+    pub(crate) bundles: &'a [PathBuf],
+    pub(crate) options: &'a [String],
+}
+
+/// The open settings `--option` takes, by the name `sys::process_options` shows.
+const OPTIONS: [&str; 7] = [
+    "pool_bytes",
+    "query_memory_bytes",
+    "per_query_memory_bytes",
+    "workers",
+    "file_root",
+    "file_roots",
+    "log_archive",
+];
+
+/// Returns the open options `opening` states, or why one is refused: a name `--option` does not
+/// take, a name given twice, `--pool` with `pool_bytes`, and a value that does not parse.
+fn open_options(opening: &Opening<'_>) -> Result<OpenOptions, String> {
+    let mut options = OpenOptions {
+        pool_bytes: opening.pool.map(size).transpose()?,
+        ..OpenOptions::default()
+    };
+    let mut given: Vec<&str> = opening.pool.map(|_| "pool_bytes").into_iter().collect();
+    for option in opening.options {
+        let Some((name, value)) = option.split_once('=') else {
+            return Err(format!("--option {option}: no `NAME=VALUE`"));
+        };
+        let refused = |why: &str| format!("--option {option}: {why}");
+        if !OPTIONS.contains(&name) {
+            return Err(refused(&format!(
+                "no open setting `{name}`; --option takes {}",
+                OPTIONS.join(", ")
+            )));
+        }
+        if given.contains(&name) {
+            return Err(refused(&format!("`{name}` is given twice")));
+        }
+        given.push(name);
+        let number = || {
+            value
+                .parse::<u64>()
+                .map_err(|_| refused(&format!("`{value}` is no whole number of bytes")))
+        };
+        match name {
+            "pool_bytes" => options.pool_bytes = Some(number()?),
+            "query_memory_bytes" => {
+                options.query_memory = options.query_memory.with_budget(Some(number()?));
+            }
+            "per_query_memory_bytes" => {
+                options.query_memory = options.query_memory.with_per_query(Some(number()?));
+            }
+            "workers" => {
+                let n = value.parse::<usize>().ok().filter(|n| *n > 0);
+                options.workers = Some(n.ok_or_else(|| {
+                    refused(&format!("`{value}` is no number of workers above 0"))
+                })?);
+            }
+            "file_root" => options.file_root = Some(PathBuf::from(value)),
+            "file_roots" => {
+                options.file_roots = (value.split(", "))
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from)
+                    .collect();
+            }
+            _ => options.log_archive = (!value.is_empty()).then(|| PathBuf::from(value)),
+        }
+    }
+    Ok(options)
+}
+
+/// Open the database `file` as `opening` states, serve it on `listeners`, printing the address of
+/// each on a line, until SIGTERM or SIGINT, then shut the server down and close the file. Returns
+/// true, or why it could not serve.
 pub(crate) fn served(
     file: &Path,
-    (pool, bundles): (Option<&str>, &[PathBuf]),
+    opening: Opening<'_>,
     listeners: Listeners<'_>,
 ) -> Result<bool, String> {
     if listeners.unix.is_empty() && listeners.tcp.is_empty() {
         return Err("serve needs a listener: --unix PATH or --tcp ADDRESS".to_owned());
     }
     let tls = listeners.tls.load(!listeners.tcp.is_empty())?;
-    let mut registrations = Vec::new();
-    for path in bundles {
+    let mut options = open_options(&opening)?;
+    for path in opening.bundles {
         let refused = |e: String| format!("--bundle {}: {e}", path.display());
         let text = std::fs::read_to_string(path).map_err(|e| refused(e.to_string()))?;
-        registrations.push(Registration::bundle(text).map_err(|e| refused(e.to_string()))?);
+        (options.registrations)
+            .push(Registration::bundle(text).map_err(|e| refused(e.to_string()))?);
     }
-    let options = OpenOptions {
-        pool_bytes: pool.map(size).transpose()?,
-        registrations,
-        ..OpenOptions::default()
-    };
     let stops = Stops::block().map_err(|e| format!("SIGTERM and SIGINT do not block: {e}"))?;
     let db = adtb::open(file, &Log::default(), &options)
         .map_err(|e| format!("{}: {e}", file.display()))?;

@@ -368,8 +368,14 @@ authorities `--tls-client-ca FILE` issue. `--pool SIZE` sets the buffer
 pool's size, such as `512MiB` or `8GiB`. Each `--bundle FILE` deploys
 the bundle file `FILE` at the open, as a program gives its bundles when
 it opens the file; the open marks every other bundle deployed at an
-open as superseded. Once every listener listens, it prints a line for
-each:
+open as superseded. Each `--option NAME=VALUE` gives the open setting
+`NAME` the value `VALUE`, both as `sys::process_options` shows them:
+`pool_bytes`, `query_memory_bytes` and `per_query_memory_bytes` take a
+whole number of bytes, `workers` a number above 0, `file_root` and
+`log_archive` a path, and `file_roots` paths separated by `, `. A name
+it does not take, a name given twice, `--pool` with `pool_bytes`, and a
+value that does not parse stop it before it serves. Once every listener
+listens, it prints a line for each:
 
 ```text
 $ adtb serve shelter.db --unix /run/shelter/db.sock --tcp 127.0.0.1:0 \
