@@ -6,7 +6,7 @@ store (`adtb-store`: `Transactions` and `Pager`) and heaps (`adtb-heap`)
 for the commit position a `Commit` row holds, and the engine's own rules
 for the ledger's blocks and the `Truncate` row.
 
-Status: §2.5, §3 and §4 adopted and built, the `verify` of §3.5 and §4 not yet. A statement about
+Status: §2.5, §3 and §4 adopted and built, the `verify` of §3.5 and §4 included. A statement about
 current code in §2.1 describes it as it stood at main 88972889.
 
 ## 1. What the spec requires
@@ -266,7 +266,12 @@ copied, and the new file seals those descriptors itself.
 `adtb ledger verify FILE --digest D` rehashes every entry whose rows are
 present, checks each against the seal's stored entry hash, recomputes
 each root and block hash, follows the chain and compares the block D
-names with D.
+names with D. It reads the file at one snapshot and joins it with the
+archives given. Each check compares a stored value with the one
+recomputed from the stored values of the level below, so an edit is
+found at the block it edited, and an edit of a block's hash also at the
+next block, whose hash covers it; the findings of one edit do not run on
+down the chain.
 
 | Edit | Detected by |
 | --- | --- |
@@ -279,7 +284,21 @@ names with D.
 | Rows, entries and seals rewritten consistently | D, for every block at or before D's |
 
 Not detected: an edit of a block after the last exported digest, or of
-open descriptors, as security.md §8.3 states.
+open descriptors, as security.md §8.3 states. Also not detected: a move
+of a descriptor's position between its neighbours in its block when its
+entry holds no `Commit` row, since only a `Commit` row and the block's
+bounds state a position; and a row archived from a block the archive
+left partly in the file, written back as it was, when the archive is not
+given. A seal's
+count stored apart from its entry hashes does not decode, so the read
+fails before any check, and the command cannot run.
+
+A row the file holds that no descriptor names, a row two descriptors
+name, a commit two descriptors describe differently, a block two seals
+number differently, a block whose count or bounds differ from the
+descriptors it holds, a `Commit` row whose position differs from its
+descriptor's, a gap in the block numbers, and a descriptor before the
+last sealed position that no block holds are each a finding.
 
 ## 4. The `Truncate` row
 
@@ -318,9 +337,12 @@ latest `Truncate` row's digest when no seal is left.
 `verify` starts the chain at the latest `Truncate` row's digest, so
 block `A + 1`'s previous hash must equal it. An entry of a later block
 whose rows are archived counts by its stored hash. A row with `seq` at
-most `through` still present is a finding. Given the archive files, it
-rehashes their rows and seals and checks their chain ends at the
-anchor.
+most `through` still present is no finding by itself: an audit row's
+`seq` is drawn outside the transaction that writes it, so a row numbered
+at most `n` may commit after an archive through `n`; its entry is
+checked as any. Given the archive files, every one of them, it starts the chain
+at block 0, rehashes their rows and seals and checks that the block the
+anchor names is in them with the anchor's digest.
 
 ## 5. Tests
 
@@ -348,13 +370,15 @@ reopened file each keep every row and the head digest.
 
 ### 5.2 Ledger edits
 
-A database with at least three sealed blocks and an open one, a digest
-exported at the last sealed block, then each edit of §3.5 applied to a
-copy of the file with page checksums resealed, as one with access to
-the file would. `verify` must report the finding naming the block the
-test edited; the unedited copy must pass. Floor: each edit kind once
-per seed and each audit constructor's row edit once, over at least
-three seeds.
+A database with at least three sealed blocks past an archive of block
+0, an open one and a row of each audit constructor in a sealed block, a
+digest exported at the last sealed block, then each edit of §3.5 applied
+to a copy of what `verify` reads of the file and to the archive's text,
+as a page rewrite with its checksum resealed would leave it once it
+decodes. `verify` must report the finding naming the block the test
+edited; the unedited copy must pass, with the archive and without.
+Floor: each edit kind once per seed and each audit constructor's row
+edit once, over three seeds in the default profile.
 
 ### 5.3 Truncate
 
