@@ -1,0 +1,137 @@
+import { type Reader, whole } from "./bytes.ts";
+import { EncodeError, MalformedError } from "./errors.ts";
+import { Got, type GotKind, type SentKind } from "./frames.ts";
+import { type End, readEnd, readTxn } from "./messages.ts";
+import { type Type, readType } from "./types.ts";
+import type { Codec, Value } from "./value.ts";
+
+/** Takes the messages of a stream but Error in turn. Returns the reply once one completes it. */
+export type Collector<T> = (kind: GotKind, body: Uint8Array) => { readonly reply: T } | undefined;
+
+/** The reply to a Call: each element of its result, one for a result that is no set. */
+export interface CallReply {
+  readonly rows: readonly Value[];
+  readonly end: End;
+}
+
+/** The result of one item of ad hoc text. */
+export interface TextResult {
+  /** The type of each row. */
+  readonly type: Type;
+  /** Whether the rows come in the order of an `order by`. */
+  readonly ordered: boolean;
+  readonly rows: readonly Value[];
+}
+
+export interface TextReply {
+  readonly results: readonly TextResult[];
+  readonly end: End;
+}
+
+function unexpected(kind: GotKind): MalformedError {
+  return new MalformedError(`the server answers the request with the kind 0x${kind.toString(16)}`);
+}
+
+function rowsOf(codec: Codec, type: Type, body: Uint8Array): Value[] {
+  return whole(body, (r) => r.list(() => codec.decode(type, r)));
+}
+
+/** Returns a collector of a Call's reply, `result` the type its signature gives. */
+export function called(codec: Codec, result: Type): Collector<CallReply> {
+  const type = result.kind === "set" ? result.element : result;
+  const rows: Value[] = [];
+  return (kind, body) => {
+    if (kind === Got.End) return { reply: { rows, end: readEnd(body) } };
+    if (kind !== Got.Rows) throw unexpected(kind);
+    for (const row of rowsOf(codec, type, body)) rows.push(row);
+    return undefined;
+  };
+}
+
+function flag(r: Reader): boolean {
+  const n = r.u8();
+  if (n > 1) throw new MalformedError(`a result has the ordered flag ${n}`);
+  return n === 1;
+}
+
+/** Returns a collector of a CallText's reply. */
+export function answered(codec: Codec): Collector<TextReply> {
+  const results: { type: Type; ordered: boolean; rows: Value[] }[] = [];
+  return (kind, body) => {
+    if (kind === Got.End) return { reply: { results, end: readEnd(body) } };
+    const last = results.at(-1);
+    if (kind === Got.ResultType) {
+      const [type, ordered] = whole(body, (r) => [readType(r), flag(r)] as const);
+      results.push({ type, ordered, rows: [] });
+    } else if (kind === Got.Rows && last !== undefined) {
+      for (const row of rowsOf(codec, last.type, body)) last.rows.push(row);
+    } else {
+      throw unexpected(kind);
+    }
+    return undefined;
+  };
+}
+
+/** Collects the transaction id that answers a Begin. */
+export const opened: Collector<bigint> = (kind, body) => {
+  if (kind !== Got.TxnOpened) throw unexpected(kind);
+  return { reply: readTxn(body) };
+};
+
+/** Collects the End that answers a Commit or Rollback. */
+export const ended: Collector<End> = (kind, body) => {
+  if (kind !== Got.End) throw unexpected(kind);
+  return { reply: readEnd(body) };
+};
+
+/** The request numbers of one client id, each drawn once. */
+export class Numbers {
+  #last: bigint;
+
+  /**
+   * Draws the numbers above `last`.
+   *
+   * Preconditions: `last` is at least every number sent before with the client id.
+   */
+  constructor(last: bigint) {
+    this.#last = last;
+  }
+
+  draw(): bigint {
+    if (this.#last < 0n || this.#last >= (1n << 64n) - 1n) {
+      throw new EncodeError(`no request number follows ${this.#last}`);
+    }
+    this.#last += 1n;
+    return this.#last;
+  }
+}
+
+/** What a client sends of a request, which nothing else may read or change. */
+export interface Sending<T> {
+  readonly clientId: string;
+  readonly kind: SentKind;
+  readonly body: Uint8Array;
+  readonly collector: (codec: Codec) => Collector<T>;
+}
+
+/**
+ * A write carrying a request number: a Call or CallText outside an interactive transaction, or a
+ * Commit. Every send of it carries the same number and body.
+ */
+export class Request<T> {
+  readonly number: bigint;
+  readonly #sending: Sending<T>;
+
+  constructor(number: bigint, sending: Sending<T>) {
+    this.number = number;
+    this.#sending = sending;
+  }
+
+  /** Returns what a client whose id is `clientId` sends, refusing one of another id. */
+  static sending<T>(request: Request<T>, clientId: string): Sending<T> {
+    if (request.#sending.clientId !== clientId) {
+      throw new EncodeError("a request is sent again under the client id that made it");
+    }
+    return request.#sending;
+  }
+}

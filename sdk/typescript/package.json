@@ -1,0 +1,9 @@
+{
+  "name": "adtb",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./src/index.ts"
+}

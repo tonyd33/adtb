@@ -1,0 +1,419 @@
+import { written } from "./bytes.ts";
+import { type Address, Connection } from "./connection.ts";
+import { EDITIONS, type Edition, edition } from "./edition.ts";
+import {
+  AdtbError,
+  ConnectError,
+  ConnectionError,
+  EncodeError,
+  MalformedError,
+  ServerError,
+  UnsettledError,
+} from "./errors.ts";
+import { Got, type GotKind, HANDSHAKE_FRAME, Sent, type SentKind } from "./frames.ts";
+import {
+  type BeginOptions,
+  type Binding,
+  type CallOptions,
+  type CommitOptions,
+  type End,
+  LEAST_CREDIT,
+  type Param,
+  type Ready,
+  type TextOptions,
+  readChallenge,
+  readReady,
+  readRefusal,
+  writeBegin,
+  writeCall,
+  writeCommit,
+  writeHello,
+  writeResponse,
+  writeText,
+} from "./messages.ts";
+import {
+  type CallReply,
+  type Collector,
+  type Numbers,
+  Request,
+  type TextReply,
+  answered,
+  called,
+  ended,
+  opened,
+} from "./request.ts";
+import { Scram } from "./scram.ts";
+import type { Type } from "./types.ts";
+import type { Codec, Value } from "./value.ts";
+
+const PREFACE = new Uint8Array([0x61, 0x64, 0x74, 0x00]);
+const DEFAULT_CREDIT = 1 << 24;
+const LONGEST_WAIT = 0x7fff_ffff;
+const NO_CLIENT = "00".repeat(16);
+
+/** How a connection proves its role. */
+export type Auth =
+  | { readonly mechanism: "peer" | "certificate" }
+  | { readonly mechanism: "SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS"; readonly password: string };
+
+export interface ClientOptions {
+  readonly address: Address;
+  readonly role: string;
+  readonly auth: Auth;
+  /** The bundle to bind, none for an ad hoc session. */
+  readonly binding?: Binding;
+  /** The edition an ad hoc session asks for, the newest this client implements by default. */
+  readonly edition?: string;
+  /** The database served, the listener's default when absent. */
+  readonly database?: string;
+  /** The 16 bytes of the client instance's id, which a request number needs. */
+  readonly clientId?: Uint8Array;
+  readonly clientName?: string;
+  /** The largest frame body to accept, at least 16384. */
+  readonly maxFrame?: number;
+  /**
+   * The result credit each request grants first, at least 16384 and by default 16 MiB. The server
+   * holds back a row larger than it, and ends the call with `Retry { StreamIdle }`.
+   */
+  readonly credit?: number;
+  /** How long to wait for the server's next byte before ending the connection, 30 s by default. */
+  readonly timeoutMs?: number;
+}
+
+/** A request sent whose reply has not come. */
+export interface Pending<T> {
+  readonly reply: Promise<T>;
+  /** Send Cancel, nothing once the reply has come. */
+  cancel(): void;
+}
+
+export interface TransactOptions {
+  readonly begin?: BeginOptions;
+  /** The most transactions to begin. */
+  readonly attempts: number;
+  /** Numbers for each Commit, so one whose outcome is unknown can be sent again. */
+  readonly numbers?: Numbers;
+}
+
+/** What an interactive transaction returned. */
+export interface Committed<T> {
+  readonly value: T;
+  readonly end: End;
+  /** The transactions it began. */
+  readonly attempts: number;
+}
+
+function bounded(n: number, low: number, high: number, what: string): number {
+  if (!Number.isInteger(n) || n < low || n > high) {
+    throw new ConnectError("options", `${what} ${n} is no integer from ${low} to ${high}`);
+  }
+  return n;
+}
+
+/** Returns the edition `o` asks for, refusing one this client has no descriptor of. */
+function asked(o: ClientOptions): Edition {
+  if (o.binding !== undefined && o.edition !== undefined) {
+    throw new ConnectError("options", "a bound connection has the edition of its bundle");
+  }
+  const name = o.binding?.edition ?? o.edition;
+  const found = name === undefined ? EDITIONS.at(-1) : edition(name);
+  if (found === undefined) {
+    throw new ConnectError("edition", `this client does not implement the edition ${name}`);
+  }
+  return found;
+}
+
+/** A connection after Ready. Its requests run at once, each on a stream of its own. */
+export class Client {
+  readonly ready: Ready;
+  /** The edition of the prelude sums and errors the connection receives. */
+  readonly edition: Edition;
+  readonly #connection: Connection;
+  readonly #credit: number;
+  readonly #clientId: string;
+
+  private constructor(
+    connection: Connection,
+    ready: Ready,
+    known: Edition,
+    credit: number,
+    clientId: string,
+  ) {
+    this.#connection = connection;
+    this.ready = ready;
+    this.edition = known;
+    this.#credit = credit;
+    this.#clientId = clientId;
+  }
+
+  /**
+   * Connect and wait for Ready.
+   *
+   * Throws a ConnectError when no connection is made, a RefusedError when the server refuses the
+   * handshake and a MalformedError when it breaks the protocol.
+   */
+  static async connect(o: ClientOptions): Promise<Client> {
+    const known = asked(o);
+    const maxFrame = bounded(o.maxFrame ?? 65536, HANDSHAKE_FRAME, 0xffff_ffff, "maxFrame");
+    const credit = bounded(o.credit ?? DEFAULT_CREDIT, LEAST_CREDIT, Number.MAX_SAFE_INTEGER, "credit");
+    const timeoutMs = bounded(o.timeoutMs ?? 30_000, 1, LONGEST_WAIT, "timeoutMs");
+    const clientId = o.clientId ?? new Uint8Array(16);
+    if (clientId.length !== 16) throw new ConnectError("options", "a client id is no 16 bytes");
+    const plus = o.auth.mechanism === "SCRAM-SHA-256-PLUS";
+    if (plus && "unix" in o.address) {
+      throw new ConnectError("unbindable", "a Unix socket has no channel to bind");
+    }
+    const connection = await Connection.open(o.address, timeoutMs);
+    try {
+      const channel = plus ? connection.endPoint() : undefined;
+      if (plus && channel === undefined) {
+        const why = "the server's certificate names no hash this client knows";
+        throw new ConnectError("unbindable", why);
+      }
+      const scram = "password" in o.auth ? new Scram(o.auth.password, channel) : undefined;
+      const hello = writeHello({
+        maxFrame,
+        clientId,
+        clientName: o.clientName ?? "adtb-typescript",
+        database: o.database ?? "",
+        binding: o.binding,
+        mechanism: o.auth.mechanism,
+        role: o.role,
+        initial: scram?.first() ?? new Uint8Array(),
+        edition: o.binding === undefined ? known.name : undefined,
+      });
+      connection.send(Sent.Hello, hello, PREFACE);
+      const ready = await shaken(connection, scram);
+      if (ready.edition !== known.name) {
+        throw new ConnectError("edition", `the server serves the edition ${ready.edition}`);
+      }
+      connection.ready(ready.maxFrame, maxFrame, (body) => known.failure(body));
+      return new Client(connection, ready, known, credit, Buffer.from(clientId).toString("hex"));
+    } catch (e) {
+      connection.close();
+      if (e instanceof ConnectionError) throw new ConnectError(e.reason, e.message, { cause: e });
+      throw e;
+    }
+  }
+
+  /** Returns the encoding of `value`, a host value of `type`. */
+  encode(type: Type, value: Value): Uint8Array {
+    return written((w) => this.edition.codec.encode(type, value, w));
+  }
+
+  #start<T>(
+    kind: SentKind,
+    body: Uint8Array,
+    collect: Collector<T>,
+    cancelled = false,
+  ): Pending<T> {
+    let stream = 0;
+    const reply = new Promise<T>((resolve, reject) => {
+      const handler = {
+        message: (got: GotKind, bytes: Uint8Array): boolean => {
+          if (got === Got.Error) {
+            reject(this.edition.failure(bytes));
+            return true;
+          }
+          const whole = collect(got, bytes);
+          if (whole === undefined) return false;
+          resolve(whole.reply);
+          return true;
+        },
+        fail: reject,
+      };
+      stream = this.#connection.request(kind, body, handler, cancelled);
+    });
+    return { reply, cancel: () => this.#connection.cancel(stream) };
+  }
+
+  /**
+   * Send Call of `ordinal` of the bound bundle, `args` its arguments' encodings concatenated and
+   * `result` the type its descriptor gives, with Cancel in the same write when `cancelled`.
+   */
+  startCall(
+    ordinal: number,
+    args: Uint8Array,
+    result: Type,
+    options: CallOptions = {},
+    cancelled = false,
+  ): Pending<CallReply> {
+    const body = writeCall(ordinal, args, this.#credit, options);
+    return this.#start(Sent.Call, body, called(this.edition.codec, result), cancelled);
+  }
+
+  async call(
+    ordinal: number,
+    args: Uint8Array,
+    result: Type,
+    options: CallOptions = {},
+  ): Promise<CallReply> {
+    return this.startCall(ordinal, args, result, options).reply;
+  }
+
+  /** Send ad hoc `text`, with Cancel in the same write when `cancelled`. */
+  startText(
+    text: string,
+    params: readonly Param[] = [],
+    options: TextOptions = {},
+    cancelled = false,
+  ): Pending<TextReply> {
+    const body = writeText(text, params, this.edition.codec, this.#credit, options);
+    return this.#start(Sent.CallText, body, answered(this.edition.codec), cancelled);
+  }
+
+  async text(
+    text: string,
+    params: readonly Param[] = [],
+    options: TextOptions = {},
+  ): Promise<TextReply> {
+    return this.startText(text, params, options).reply;
+  }
+
+  /** Begin an interactive transaction. Returns its id. */
+  async begin(options: BeginOptions = {}): Promise<bigint> {
+    return this.#start(Sent.Begin, writeBegin(options), opened).reply;
+  }
+
+  async commit(txn: bigint, options: CommitOptions = {}): Promise<End> {
+    return this.#start(Sent.Commit, writeCommit(txn, options), ended).reply;
+  }
+
+  async rollback(txn: bigint): Promise<End> {
+    return this.#start(Sent.Rollback, written((w) => w.u64(txn)), ended).reply;
+  }
+
+  /** Returns Call as `call` sends it, under the next of `numbers`. */
+  callRequest(
+    numbers: Numbers,
+    ordinal: number,
+    args: Uint8Array,
+    result: Type,
+    options: CallOptions = {},
+  ): Request<CallReply> {
+    return this.#numbered(numbers, Sent.Call, (codec) => called(codec, result), (n) =>
+      writeCall(ordinal, args, this.#credit, options, n),
+    );
+  }
+
+  /** Returns CallText as `text` sends it, under the next of `numbers`. */
+  textRequest(
+    numbers: Numbers,
+    text: string,
+    params: readonly Param[] = [],
+    options: TextOptions = {},
+  ): Request<TextReply> {
+    return this.#numbered(numbers, Sent.CallText, answered, (n) =>
+      writeText(text, params, this.edition.codec, this.#credit, options, n),
+    );
+  }
+
+  /** Returns Commit of `txn` under the next of `numbers`. */
+  commitRequest(numbers: Numbers, txn: bigint, options: CommitOptions = {}): Request<End> {
+    return this.#numbered(numbers, Sent.Commit, () => ended, (n) => writeCommit(txn, options, n));
+  }
+
+  #numbered<T>(
+    numbers: Numbers,
+    kind: SentKind,
+    collector: (codec: Codec) => Collector<T>,
+    body: (number: bigint) => Uint8Array,
+  ): Request<T> {
+    if (this.#clientId === NO_CLIENT) throw new EncodeError("a request number needs a client id");
+    const number = numbers.draw();
+    const sending = { clientId: this.#clientId, kind, body: body(number), collector };
+    return new Request(number, sending);
+  }
+
+  /**
+   * Send `request` and wait for its reply. Send it again, on a new connection of the same client
+   * id once this one has ended, while it throws an AdtbError that is `unsettled`.
+   */
+  async send<T>(request: Request<T>): Promise<T> {
+    const { kind, body, collector } = Request.sending(request, this.#clientId);
+    return this.#start(kind, body, collector(this.edition.codec)).reply;
+  }
+
+  /**
+   * Run `f` in a new interactive transaction, given its id, and commit it. Run it again in a fresh
+   * transaction while a call of it or its Commit fails with `Retry { Serialization }`, at most
+   * `attempts` times in all. Any other failure of `f` rolls the transaction back and is thrown.
+   * With `numbers`, a Commit whose outcome is unknown throws an UnsettledError.
+   *
+   * Preconditions: `f` has no effect outside the database.
+   */
+  async transact<T>(
+    options: TransactOptions,
+    f: (txn: bigint) => Promise<T>,
+  ): Promise<Committed<T>> {
+    const { begin = {}, numbers, attempts } = options;
+    if (!Number.isInteger(attempts) || attempts < 1) {
+      throw new EncodeError(`a transaction cannot run ${attempts} times`);
+    }
+    for (let attempt = 1; ; attempt++) {
+      const again = (e: unknown): boolean =>
+        e instanceof ServerError && e.isSerialization && attempt < attempts;
+      const txn = await this.begin(begin);
+      let value: T;
+      try {
+        value = await f(txn);
+      } catch (e) {
+        if (again(e)) continue;
+        await this.#abandoned(txn);
+        throw e;
+      }
+      const request = numbers && this.commitRequest(numbers, txn);
+      try {
+        const end = await (request ? this.send(request) : this.commit(txn));
+        return { value, end, attempts: attempt };
+      } catch (e) {
+        if (again(e)) continue;
+        if (request && e instanceof AdtbError && e.unsettled) throw new UnsettledError(request, e);
+        throw e;
+      }
+    }
+  }
+
+  /** Roll `txn` back. One that cannot be is aborted by the server at its time limit. */
+  async #abandoned(txn: bigint): Promise<void> {
+    try {
+      await this.rollback(txn);
+    } catch (e) {
+      if (!(e instanceof AdtbError)) throw e;
+    }
+  }
+
+  /** Send Ping and wait for its Pong. */
+  async ping(): Promise<void> {
+    return this.#connection.ping();
+  }
+
+  /** Send Goodbye and wait for the server to close the connection. */
+  async goodbye(): Promise<void> {
+    return this.#connection.goodbye();
+  }
+
+  /** Close the connection without Goodbye, cancelling every call still running on it. */
+  close(): void {
+    this.#connection.close();
+  }
+}
+
+/** Answer the server's challenge until it is Ready, checking its proof. */
+async function shaken(connection: Connection, scram: Scram | undefined): Promise<Ready> {
+  for (;;) {
+    const { kind, body } = await connection.next();
+    if (kind === Got.Error) throw readRefusal(body);
+    if (kind === Got.AuthChallenge && scram !== undefined) {
+      const challenge = readChallenge(body);
+      connection.send(Sent.AuthResponse, writeResponse(await scram.last(challenge)));
+    } else if (kind === Got.Ready) {
+      const { ready, final } = readReady(body);
+      if (scram !== undefined) scram.verify(final);
+      else if (final.length > 0) throw new MalformedError("Ready proves what nothing asked for");
+      return ready;
+    } else {
+      throw new MalformedError(`the server sent the kind 0x${kind.toString(16)} before Ready`);
+    }
+  }
+}

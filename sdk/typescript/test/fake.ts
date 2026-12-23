@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { type Socket, createServer } from "node:net";
+import { join } from "node:path";
+
+import { concat, written } from "../src/bytes.ts";
+import { Client, type ClientOptions } from "../src/client.ts";
+import { hex, shown } from "./hex.ts";
+import { removed, scratch } from "./scratch.ts";
+
+/** A frame the client sent. */
+export interface Asked {
+  readonly kind: number;
+  readonly stream: number;
+  readonly body: Uint8Array;
+}
+
+export function frame(kind: number, stream: number, body: Uint8Array): Uint8Array {
+  return written((w) => {
+    w.u32(body.length);
+    w.u32(stream);
+    w.u8(kind);
+    w.fixed(new Uint8Array(3));
+    w.fixed(body);
+  });
+}
+
+/** Returns the body of a Ready of protocol 1.0 with no features, codec or limits. */
+export function ready(edition = "2026-10", minor = 0): Uint8Array {
+  return written((w) => {
+    w.u16(1);
+    w.u16(minor);
+    w.fixed(hex("00 00"));
+    w.u32(16384);
+    w.u32(8);
+    w.u64(1n);
+    w.text("fake");
+    w.text(edition);
+    w.fixed(hex("00 00"));
+    w.i64(30_000_000n);
+    w.fixed(hex("00 00 00"));
+  });
+}
+
+export const END = hex("00 00 00 00 00 00 00 00 01 00 00 00");
+export const TXN = hex("2a 00 00 00 00 00 00 00");
+
+/**
+ * Run `run` with a client of a server that answers each frame after the Hello with what `answer`
+ * returns for it, and return every frame the client sent. An `answer` of null closes the
+ * connection.
+ */
+export async function against(
+  answer: (asked: Asked) => Uint8Array | null,
+  run: (client: () => Promise<Client>) => Promise<void>,
+  hello: Uint8Array = frame(0x41, 0, ready()),
+  options: Partial<ClientOptions> = {},
+): Promise<Asked[]> {
+  const directory = scratch();
+  const path = join(directory, "s");
+  const asked: Asked[] = [];
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => {
+    sockets.push(socket);
+    let held: Uint8Array = new Uint8Array();
+    let greeted = false;
+    socket.on("error", () => {});
+    socket.on("data", (chunk) => {
+      held = concat([held, chunk]);
+      if (!greeted) {
+        if (held.length < 4) return;
+        assert.equal(shown(held.subarray(0, 4)), "61647400");
+        held = held.subarray(4);
+      }
+      while (held.length >= 12) {
+        const view = new DataView(held.buffer, held.byteOffset);
+        const end = 12 + view.getUint32(0, true);
+        if (held.length < end) break;
+        const body = held.slice(12, end);
+        const one = { kind: view.getUint8(8), stream: view.getUint32(4, true), body };
+        held = held.subarray(end);
+        asked.push(one);
+        const reply = greeted ? answer(one) : hello;
+        greeted = true;
+        if (reply === null) return socket.end();
+        socket.write(reply);
+      }
+    });
+  });
+  await new Promise<void>((listening) => server.listen(path, listening));
+  const clients: Client[] = [];
+  try {
+    await run(async () => {
+      const made = await Client.connect({
+        address: { unix: path },
+        role: "web",
+        auth: { mechanism: "peer" },
+        ...options,
+      });
+      clients.push(made);
+      return made;
+    });
+  } finally {
+    for (const c of clients) c.close();
+    for (const s of sockets) s.destroy();
+    await new Promise<void>((closed) => server.close(closed));
+    removed(directory);
+  }
+  return asked;
+}

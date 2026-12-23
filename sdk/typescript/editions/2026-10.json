@@ -1,0 +1,1060 @@
+{
+  "format": "adtb-descriptor",
+  "version": 1,
+  "edition": "2026-10",
+  "prelude": {
+    "error": {
+      "kind": "sum",
+      "name": "prelude::Error",
+      "ctors": [
+        {
+          "tag": "49",
+          "name": "Retry",
+          "fields": [
+            {
+              "name": "reason",
+              "type": {
+                "kind": "sum",
+                "name": "prelude::RetryReason",
+                "ctors": [
+                  {
+                    "tag": "59",
+                    "name": "Serialization",
+                    "fields": [
+                      {
+                        "name": "txn",
+                        "type": {
+                          "kind": "newtype",
+                          "name": "prelude::TxnId",
+                          "inner": {
+                            "kind": "I64"
+                          }
+                        }
+                      },
+                      {
+                        "name": "on",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "60",
+                    "name": "SafePointTimeout",
+                    "fields": [
+                      {
+                        "name": "waited",
+                        "type": {
+                          "kind": "Duration"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "61",
+                    "name": "Overloaded",
+                    "fields": [
+                      {
+                        "name": "retry_after",
+                        "type": {
+                          "kind": "Duration"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "62",
+                    "name": "StreamIdle",
+                    "fields": [
+                      {
+                        "name": "limit",
+                        "type": {
+                          "kind": "Duration"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "63",
+                    "name": "FileChanged",
+                    "fields": [
+                      {
+                        "name": "path",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "64",
+                    "name": "Fenced",
+                    "fields": []
+                  },
+                  {
+                    "tag": "341",
+                    "name": "ReplayConflict",
+                    "fields": [
+                      {
+                        "name": "waited",
+                        "type": {
+                          "kind": "Duration"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "481",
+                    "name": "Shutdown",
+                    "fields": []
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag": "50",
+          "name": "Rejected",
+          "fields": [
+            {
+              "name": "reason",
+              "type": {
+                "kind": "sum",
+                "name": "prelude::RejectReason",
+                "ctors": [
+                  {
+                    "tag": "66",
+                    "name": "Violated",
+                    "fields": [
+                      {
+                        "name": "constraint",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "report",
+                        "type": {
+                          "kind": "newtype",
+                          "name": "prelude::Report",
+                          "inner": {
+                            "kind": "Bytes"
+                          }
+                        }
+                      },
+                      {
+                        "name": "redacted",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "67",
+                    "name": "KeyViolation",
+                    "fields": [
+                      {
+                        "name": "relation",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "key",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "68",
+                    "name": "KeyChanged",
+                    "fields": [
+                      {
+                        "name": "relation",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "69",
+                    "name": "NotOpen",
+                    "fields": [
+                      {
+                        "name": "ctor",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "stage",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "70",
+                    "name": "UserError",
+                    "fields": [
+                      {
+                        "name": "message",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "71",
+                    "name": "Faulted",
+                    "fields": [
+                      {
+                        "name": "fault",
+                        "type": {
+                          "kind": "sum",
+                          "name": "prelude::Fault",
+                          "ctors": [
+                            {
+                              "tag": "22",
+                              "name": "DivisionByZero",
+                              "fields": []
+                            },
+                            {
+                              "tag": "23",
+                              "name": "ArithmeticOverflow",
+                              "fields": []
+                            },
+                            {
+                              "tag": "24",
+                              "name": "OutOfRange",
+                              "fields": []
+                            },
+                            {
+                              "tag": "25",
+                              "name": "NotFinite",
+                              "fields": []
+                            },
+                            {
+                              "tag": "26",
+                              "name": "NoSuchDate",
+                              "fields": []
+                            },
+                            {
+                              "tag": "27",
+                              "name": "UnknownZone",
+                              "fields": []
+                            },
+                            {
+                              "tag": "28",
+                              "name": "InvalidText",
+                              "fields": []
+                            },
+                            {
+                              "tag": "29",
+                              "name": "InvalidSpan",
+                              "fields": []
+                            },
+                            {
+                              "tag": "30",
+                              "name": "NegativeCount",
+                              "fields": []
+                            },
+                            {
+                              "tag": "31",
+                              "name": "NoSuchRow",
+                              "fields": []
+                            },
+                            {
+                              "tag": "32",
+                              "name": "FunctionFailed",
+                              "fields": []
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "72",
+                    "name": "Denied",
+                    "fields": [
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "73",
+                    "name": "Invalid",
+                    "fields": [
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "74",
+                    "name": "SchemaRefused",
+                    "fields": [
+                      {
+                        "name": "operator",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "75",
+                    "name": "Untranslatable",
+                    "fields": [
+                      {
+                        "name": "query",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "76",
+                    "name": "BadInput",
+                    "fields": [
+                      {
+                        "name": "source",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "line",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      },
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "77",
+                    "name": "SchemaMismatch",
+                    "fields": [
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "78",
+                    "name": "Cancelled",
+                    "fields": []
+                  },
+                  {
+                    "tag": "79",
+                    "name": "Terminated",
+                    "fields": []
+                  },
+                  {
+                    "tag": "80",
+                    "name": "DeadlineExceeded",
+                    "fields": []
+                  },
+                  {
+                    "tag": "81",
+                    "name": "StatementLimit",
+                    "fields": [
+                      {
+                        "name": "limit",
+                        "type": {
+                          "kind": "sum",
+                          "name": "prelude::Limit",
+                          "ctors": [
+                            {
+                              "tag": "462",
+                              "name": "Time",
+                              "fields": [
+                                {
+                                  "name": "after",
+                                  "type": {
+                                    "kind": "Duration"
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "tag": "463",
+                              "name": "Memory",
+                              "fields": [
+                                {
+                                  "name": "bytes",
+                                  "type": {
+                                    "kind": "I64"
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "tag": "464",
+                              "name": "Rounds",
+                              "fields": [
+                                {
+                                  "name": "rounds",
+                                  "type": {
+                                    "kind": "I64"
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "82",
+                    "name": "TransactionExpired",
+                    "fields": [
+                      {
+                        "name": "limit",
+                        "type": {
+                          "kind": "Duration"
+                        }
+                      },
+                      {
+                        "name": "idle",
+                        "type": {
+                          "kind": "sum",
+                          "name": "prelude::Bool",
+                          "ctors": [
+                            {
+                              "tag": "1",
+                              "name": "False",
+                              "fields": []
+                            },
+                            {
+                              "tag": "2",
+                              "name": "True",
+                              "fields": []
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "83",
+                    "name": "TransactionBusy",
+                    "fields": []
+                  },
+                  {
+                    "tag": "345",
+                    "name": "MixedVersions",
+                    "fields": []
+                  },
+                  {
+                    "tag": "84",
+                    "name": "UnknownQuery",
+                    "fields": []
+                  },
+                  {
+                    "tag": "85",
+                    "name": "UnknownTransaction",
+                    "fields": []
+                  },
+                  {
+                    "tag": "86",
+                    "name": "UnknownBundle",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "87",
+                    "name": "VersionMismatch",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "version",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "342",
+                    "name": "CatalogMismatch",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "catalog",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "88",
+                    "name": "Retired",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "89",
+                    "name": "BundleExpired",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "query",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "90",
+                    "name": "BundleStale",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "ctor",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "91",
+                    "name": "BundleSuperseded",
+                    "fields": [
+                      {
+                        "name": "bundle",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "92",
+                    "name": "DowngradeRefused",
+                    "fields": [
+                      {
+                        "name": "cause",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "93",
+                    "name": "TooOld",
+                    "fields": [
+                      {
+                        "name": "oldest",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "94",
+                    "name": "HistoryUnavailable",
+                    "fields": [
+                      {
+                        "name": "oldest",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "95",
+                    "name": "PositionNotOnHistory",
+                    "fields": [
+                      {
+                        "name": "position",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "96",
+                    "name": "WrongVersion",
+                    "fields": [
+                      {
+                        "name": "version",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "97",
+                    "name": "ReadOnlyReplica",
+                    "fields": [
+                      {
+                        "name": "primary",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "98",
+                    "name": "RequestExpired",
+                    "fields": []
+                  },
+                  {
+                    "tag": "99",
+                    "name": "RequestReused",
+                    "fields": []
+                  },
+                  {
+                    "tag": "100",
+                    "name": "AuthFailed",
+                    "fields": []
+                  },
+                  {
+                    "tag": "101",
+                    "name": "UnsupportedProtocol",
+                    "fields": [
+                      {
+                        "name": "min",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "max",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "102",
+                    "name": "UnknownDatabase",
+                    "fields": [
+                      {
+                        "name": "database",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "343",
+                    "name": "EditionLocked",
+                    "fields": []
+                  },
+                  {
+                    "tag": "344",
+                    "name": "UnknownEdition",
+                    "fields": [
+                      {
+                        "name": "edition",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "372",
+                    "name": "MigrationInProgress",
+                    "fields": []
+                  },
+                  {
+                    "tag": "460",
+                    "name": "DumpDamaged",
+                    "fields": [
+                      {
+                        "name": "part",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "474",
+                    "name": "BackupDamaged",
+                    "fields": [
+                      {
+                        "name": "part",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "475",
+                    "name": "RestorePointUnavailable",
+                    "fields": [
+                      {
+                        "name": "oldest",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "name": "newest",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "465",
+                    "name": "Internal",
+                    "fields": [
+                      {
+                        "name": "what",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "467",
+                    "name": "RowTooLarge",
+                    "fields": [
+                      {
+                        "name": "relation",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "ctor",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "size",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      },
+                      {
+                        "name": "limit",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "471",
+                    "name": "KeyTooLarge",
+                    "fields": [
+                      {
+                        "name": "relation",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "ctor",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "index",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      },
+                      {
+                        "name": "size",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      },
+                      {
+                        "name": "limit",
+                        "type": {
+                          "kind": "I64"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "469",
+                    "name": "Closed",
+                    "fields": []
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tag": "51",
+          "name": "Fatal",
+          "fields": [
+            {
+              "name": "reason",
+              "type": {
+                "kind": "sum",
+                "name": "prelude::FatalReason",
+                "ctors": [
+                  {
+                    "tag": "104",
+                    "name": "Malformed",
+                    "fields": [
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "105",
+                    "name": "Quarantined",
+                    "fields": [
+                      {
+                        "name": "what",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "106",
+                    "name": "MissingFunction",
+                    "fields": [
+                      {
+                        "name": "function",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "107",
+                    "name": "Storage",
+                    "fields": [
+                      {
+                        "name": "detail",
+                        "type": {
+                          "kind": "Text"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "principal": {
+      "kind": "sum",
+      "name": "prelude::Principal",
+      "ctors": [
+        {
+          "tag": "38",
+          "name": "EndUser",
+          "fields": [
+            {
+              "name": "name",
+              "type": {
+                "kind": "Text"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "39",
+          "name": "Service",
+          "fields": [
+            {
+              "name": "name",
+              "type": {
+                "kind": "Text"
+              }
+            }
+          ]
+        },
+        {
+          "tag": "40",
+          "name": "Anonymous",
+          "fields": []
+        }
+      ]
+    },
+    "bool": {
+      "False": "1",
+      "True": "2"
+    },
+    "option": {
+      "None": "4",
+      "Some": "5"
+    }
+  },
+  "bundle": null
+}
