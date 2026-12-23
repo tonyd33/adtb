@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adtb::runtime::{Addr, IoError};
-use adtb::{Database, Log, OpenOptions};
+use adtb::{Database, Log, OpenOptions, Registration};
 use adtb_server::{Config, Endpoint, Server, Settings, Tls, Wire};
 use adtb_sys::os::{OsRuntime, Stops};
 
@@ -62,20 +62,28 @@ impl TlsFiles<'_> {
     }
 }
 
-/// Open the database `file` with a buffer pool of `pool` bytes when given, serve it on
-/// `listeners`, printing the address of each on a line, until SIGTERM or SIGINT, then shut the
-/// server down and close the file. Returns true, or why it could not serve.
+/// Open the database `file` with a buffer pool of `pool` bytes when given, deploying the bundle
+/// files `bundles`, serve it on `listeners`, printing the address of each on a line, until
+/// SIGTERM or SIGINT, then shut the server down and close the file. Returns true, or why it could
+/// not serve.
 pub(crate) fn served(
     file: &Path,
-    pool: Option<&str>,
+    (pool, bundles): (Option<&str>, &[PathBuf]),
     listeners: Listeners<'_>,
 ) -> Result<bool, String> {
     if listeners.unix.is_empty() && listeners.tcp.is_empty() {
         return Err("serve needs a listener: --unix PATH or --tcp ADDRESS".to_owned());
     }
     let tls = listeners.tls.load(!listeners.tcp.is_empty())?;
+    let mut registrations = Vec::new();
+    for path in bundles {
+        let refused = |e: String| format!("--bundle {}: {e}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|e| refused(e.to_string()))?;
+        registrations.push(Registration::bundle(text).map_err(|e| refused(e.to_string()))?);
+    }
     let options = OpenOptions {
         pool_bytes: pool.map(size).transpose()?,
+        registrations,
         ..OpenOptions::default()
     };
     let stops = Stops::block().map_err(|e| format!("SIGTERM and SIGINT do not block: {e}"))?;

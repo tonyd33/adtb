@@ -365,8 +365,11 @@ listener named `tcp`; at least one is required. A TCP listener serves
 the PEM certificate chain `--tls-cert FILE` with the PEM key
 `--tls-key FILE`, and trusts the client certificates the PEM
 authorities `--tls-client-ca FILE` issue. `--pool SIZE` sets the buffer
-pool's size, such as `512MiB` or `8GiB`. Once every listener listens,
-it prints a line for each:
+pool's size, such as `512MiB` or `8GiB`. Each `--bundle FILE` deploys
+the bundle file `FILE` at the open, as a program gives its bundles when
+it opens the file; the open marks every other bundle deployed at an
+open as superseded. Once every listener listens, it prints a line for
+each:
 
 ```text
 $ adtb serve shelter.db --unix /run/shelter/db.sock --tcp 127.0.0.1:0 \

@@ -224,6 +224,12 @@ enum Tool {
         #[arg(long, value_name = "SIZE", help = "the buffer pool's size")]
         pool: Option<String>,
         #[arg(
+            long = "bundle",
+            value_name = "FILE",
+            help = "deploy the bundle file FILE at open, as a program gives it"
+        )]
+        bundles: Vec<PathBuf>,
+        #[arg(
             long,
             value_name = "PATH",
             help = "listen on a Unix socket at PATH, as the listener `local`"
@@ -339,6 +345,7 @@ fn main() -> ExitCode {
             Tool::Serve {
                 file,
                 pool,
+                bundles,
                 unix,
                 tcp,
                 tls_cert,
@@ -350,7 +357,8 @@ fn main() -> ExitCode {
                     key: tls_key.as_deref(),
                     client_ca: tls_client_ca.as_deref(),
                 };
-                serve::served(file, pool.as_deref(), serve::Listeners { unix, tcp, tls })
+                let listeners = serve::Listeners { unix, tcp, tls };
+                serve::served(file, (pool.as_deref(), bundles), listeners)
             }
             Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
                 .and_then(|path| ran(file, &format!("register bundle {path}"))),
