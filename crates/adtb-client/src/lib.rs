@@ -8,6 +8,7 @@
 extern crate adtb_lang as _;
 
 mod error;
+mod notice;
 mod request;
 mod socket;
 mod tls;

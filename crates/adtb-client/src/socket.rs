@@ -14,6 +14,7 @@ use adtb_wire::wire::{
 use rustls::ClientConnection;
 
 use crate::error::{Error, Failure};
+use crate::notice;
 use crate::tls::Tls;
 
 /// The bytes one `Recv` asks for.
@@ -325,8 +326,8 @@ impl<R: Runtime> Socket<R> {
         }
     }
 
-    /// Receive the frames that arrive next, granting each data frame's bytes back as credit. Stop
-    /// at an Error on stream 0 after Ready.
+    /// Receive the frames that arrive next, granting each data frame's bytes back as credit. Drop
+    /// each Push after Ready and stop at an Error on stream 0 after it.
     fn receive(&mut self) -> Result<(), Error> {
         let frames = self.frames(self.wait)?;
         let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
@@ -342,6 +343,7 @@ impl<R: Runtime> Socket<R> {
                 continue;
             };
             match m.kind {
+                Kind::Push if self.ready => notice::check(&m.body)?,
                 Kind::Error if self.ready && m.stream.0 == 0 => {
                     self.refused = Some(Failure::read(&m.body)?);
                     return Ok(());

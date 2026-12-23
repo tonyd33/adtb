@@ -44,6 +44,7 @@
 "adtb-client" = [
   "request",
   "error",
+  "notice",
   "tls",
   "socket",
 ]

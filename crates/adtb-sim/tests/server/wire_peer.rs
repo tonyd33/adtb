@@ -1,5 +1,5 @@
 //! The Rust client against a scripted server over the simulated network, for the messages this
-//! server sends only as it stops: an Error on stream 0. Each
+//! server does not send yet or sends only as it stops: a Push, and an Error on stream 0. Each
 //! expected value is the one wire.md and catalog.md's constructor ids state.
 
 use std::sync::Mutex;
@@ -26,6 +26,8 @@ fn sent(stream: u32, kind: u8, more: bool, body: &[u8]) -> Vec<u8> {
 }
 
 const READY: u8 = 0x41;
+const PUSH: u8 = 0x43;
+const ROWS: u8 = 0x51;
 const END: u8 = 0x54;
 const ERROR: u8 = 0x55;
 const TXN_OPENED: u8 = 0x56;
@@ -251,8 +253,8 @@ fn an_error_on_stream_0_ends_each_request_open_and_no_reply_received_before_it()
         _ => Vec::new(),
     };
     let (got, _) = against(Vec::new(), answer, |c| {
-        let mut open = || c.send_text("t", Vec::new(), CallOptions::default());
-        let ids = [open(), open(), open()].map(|id| id.expect("the request is written"));
+        let mut ask = || c.send_text("t", Vec::new(), CallOptions::default());
+        let ids = [ask(), ask(), ask()].map(|id| id.expect("the request is written"));
         ids.map(|id| c.reply(id).map(|r| r.end.attempts))
     });
     let [first, second, third] = got;
@@ -263,4 +265,167 @@ fn an_error_on_stream_0_ends_each_request_open_and_no_reply_received_before_it()
             e => panic!("{e:?}"),
         }
     }
+}
+
+/// Returns `text` as wire.md's `text`: its length, then its bytes.
+fn short_text(text: &str) -> Vec<u8> {
+    let length = u8::try_from(text.len()).expect("a short text");
+    [&[length][..], text.as_bytes()].concat()
+}
+
+/// A value of each constructor of the prelude's `Notice`.
+fn notices() -> Vec<Vec<u8>> {
+    let at = 1i64.to_le_bytes().to_vec();
+    let b = short_text("web");
+    vec![
+        [vec![109], b.clone(), at.clone()].concat(),
+        [vec![110], at].concat(),
+        [vec![111], short_text("shop::customers"), short_text("Gold")].concat(),
+        [vec![112], b.clone()].concat(),
+        [vec![113], b.clone(), 7i64.to_le_bytes().to_vec()].concat(),
+        [vec![114], b].concat(),
+    ]
+}
+
+fn row(text: &str) -> Vec<u8> {
+    [vec![1], short_text(text)].concat()
+}
+
+#[test]
+fn a_push_of_each_notice_is_dropped_between_frames_of_a_call_and_inside_a_transaction() {
+    let pushes: Vec<Vec<u8>> = (notices().iter())
+        .map(|n| sent(0, PUSH, false, &error_body(n)))
+        .collect();
+    let all = pushes.concat();
+    let greeting = all.clone();
+    let answer = move |m: &Message| {
+        let id = m.stream.0;
+        let reply = match m.kind {
+            Kind::Begin => sent(id, TXN_OPENED, false, &42u64.to_le_bytes()),
+            Kind::Call => {
+                let rows = row("ab");
+                [
+                    sent(id, ROWS, true, &rows[..2]),
+                    all.clone(),
+                    sent(id, ROWS, false, &rows[2..]),
+                    sent(id, END, false, &ENDED),
+                ]
+                .concat()
+            }
+            Kind::Commit => sent(id, END, false, &ENDED),
+            Kind::Ping => sent(0, 0x42, false, &m.body),
+            _ => return Vec::new(),
+        };
+        [all.clone(), reply].concat()
+    };
+    let (got, asked) = against(greeting, answer, |c| {
+        let done = c.transact(&Begin::default(), 1, None, |c, txn| {
+            let options = CallOptions {
+                txn: Some(txn),
+                ..CallOptions::default()
+            };
+            c.call(1, Vec::new(), options)
+        });
+        (done.map(|d| d.value.results), c.ping())
+    });
+    let results = client::Results {
+        result_type: None,
+        rows: vec![row("ab")],
+    };
+    assert_eq!((Ok(vec![results]), Ok(())), got);
+    let requests: Vec<Kind> = (asked.into_iter()).filter(|k| *k != Kind::Credit).collect();
+    assert_eq!(
+        [Kind::Begin, Kind::Call, Kind::Commit, Kind::Ping],
+        *requests
+    );
+}
+
+#[test]
+fn a_malformed_push_closes_the_connection() {
+    let notice = &notices()[3];
+    let short = wire::Error::Incomplete { needed: 1 };
+    let long = wire::Error::TrailingBytes(1);
+    let bodies = [
+        ("no length", Vec::new(), short.clone()),
+        ("no constructor", error_body(&[]), short.clone()),
+        (
+            "another sum's",
+            error_body(&[78]),
+            wire::Error::UnknownTag(78),
+        ),
+        ("none's", error_body(&[115]), wire::Error::UnknownTag(115)),
+        ("cut short", error_body(&notice[..notice.len() - 1]), short),
+        (
+            "a byte past the value",
+            error_body(&[&notice[..], &[0]].concat()),
+            long.clone(),
+        ),
+        (
+            "a byte past the body",
+            [error_body(notice), vec![0]].concat(),
+            long,
+        ),
+        (
+            "a text that is no UTF-8",
+            error_body(&[112, 1, 0xff]),
+            wire::Error::InvalidUtf8,
+        ),
+    ];
+    for (case, body, why) in bodies {
+        let answer = move |m: &Message| match m.kind {
+            Kind::CallText => [
+                sent(0, PUSH, false, &body),
+                sent(m.stream.0, END, false, &ENDED),
+            ]
+            .concat(),
+            _ => Vec::new(),
+        };
+        let ((first, later), _) = against(Vec::new(), answer, |c| {
+            let first = c.call_text("t", Vec::new(), CallOptions::default());
+            (first, c.ping())
+        });
+        assert_eq!(Err(client::Error::Malformed(why)), first, "{case}");
+        let unwritten = client::Error::Unwritten(IoError::Reset);
+        assert_eq!(Err(unwritten), later, "{case}");
+    }
+}
+
+/// A server splits a data message at any byte, an empty frame included, while other streams'
+/// frames come between.
+#[test]
+fn data_messages_split_at_every_byte_join_and_grant_their_bytes_back() {
+    let described = [0x08, 0x00];
+    let long = row(&"x".repeat(20));
+    let whole = long.clone();
+    let answer = move |m: &Message| {
+        if m.kind != Kind::CallText || m.stream.0 != 2 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (kind, body) in [(0x50, &described[..]), (ROWS, &long)] {
+            for at in 0..body.len() {
+                for id in [1, 2] {
+                    out.extend(sent(id, kind, true, &body[at..=at]));
+                }
+            }
+            for id in [1, 2] {
+                out.extend(sent(id, kind, false, &[]));
+            }
+        }
+        for id in [1, 2] {
+            out.extend(sent(id, END, false, &ENDED));
+        }
+        out
+    };
+    let (got, asked) = against(Vec::new(), answer, |c| {
+        let mut ask = || c.send_text("t", Vec::new(), CallOptions::default());
+        let ids = [ask(), ask()].map(|id| id.expect("the request is written"));
+        ids.map(|id| c.reply(id).map(|r| r.results))
+    });
+    let results = client::Results {
+        result_type: Some(described.to_vec()),
+        rows: vec![whole],
+    };
+    assert_eq!([Ok(vec![results.clone()]), Ok(vec![results])], got);
+    assert!(asked.contains(&Kind::Credit), "{asked:?}");
 }
