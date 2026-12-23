@@ -35,6 +35,10 @@ in
     pkgs.jq
     pkgs.lychee
     pkgs.mdbook
+    pkgs.nodejs_24
+    pkgs.python313
+    pkgs.python313Packages.mypy
+    pkgs.typescript
     pkgs.ripgrep
     pkgs.tree-sitter
     pkgs.util-linux
