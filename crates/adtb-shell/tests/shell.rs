@@ -1298,3 +1298,88 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
         stderr(&out)
     );
 }
+
+/// Returns the migration log directory and the bundle file `shop-1.0` of the code generator's
+/// shop fixture, which pins version 3 with that version's hash.
+fn shop() -> (PathBuf, PathBuf) {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../adtb-codegen-tests/fixtures/shop");
+    (at.join("log"), at.join("shop-1.0.adb"))
+}
+
+const SHOP_HASH: &str = "22906797ba63eccd8495de3d1dc2122e8b2a406b98e10522994f222b14bb572b";
+
+#[test]
+fn describe_refuses_a_descriptor_format_it_does_not_write_and_writes_nothing() {
+    let dir = Scratch::new("shell", "describe-format");
+    let to = dir.join("edition.json");
+    let (log, bundle) = shop();
+    let to_arg = to.to_str().unwrap();
+    for args in [
+        vec![
+            "describe",
+            "--edition",
+            "2026-10",
+            "--format",
+            "2",
+            "--out",
+            to_arg,
+        ],
+        vec![
+            "describe",
+            "--log",
+            log.to_str().unwrap(),
+            bundle.to_str().unwrap(),
+            "--format",
+            "2",
+            "--out",
+            to_arg,
+        ],
+    ] {
+        let out = adtb(&args, "");
+        assert_eq!(Some(2), out.status.code(), "{args:?}: {out:?}");
+        let prefix = if args[1] == "--log" {
+            format!("{}: ", bundle.display())
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            format!("{prefix}descriptor format 2 is not one this engine writes: 1\n"),
+            stderr(&out),
+            "{args:?}"
+        );
+        assert!(!to.exists(), "{args:?} writes no descriptor");
+    }
+}
+
+#[test]
+fn describe_refuses_a_bundle_pinning_a_hash_its_log_does_not_give_and_writes_nothing() {
+    let dir = Scratch::new("shell", "describe-hash");
+    let (log, bundle) = shop();
+    let text = std::fs::read_to_string(&bundle).unwrap();
+    let stated = format!("3{}", &SHOP_HASH[1..]);
+    let pinned = text.replacen(SHOP_HASH, &stated, 1);
+    assert_ne!(text, pinned, "the fixture pins version 3 with {SHOP_HASH}");
+    let wrong = dir.join("shop-1.0.adb");
+    std::fs::write(&wrong, pinned).unwrap();
+    let to = dir.join("shop.json");
+    let out = adtb(
+        &[
+            "describe",
+            "--log",
+            log.to_str().unwrap(),
+            wrong.to_str().unwrap(),
+            "--out",
+            to.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!(Some(2), out.status.code(), "{out:?}");
+    assert_eq!(
+        format!(
+            "{}: the bundle pins version 3 with hash {stated}, and the log gives {SHOP_HASH}\n",
+            wrong.display()
+        ),
+        stderr(&out)
+    );
+    assert!(!to.exists(), "a refused bundle writes no descriptor");
+}
