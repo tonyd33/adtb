@@ -52,9 +52,10 @@ For a fresh clone, host prerequisites and optional editor setup, read
   a dependency, a lock file, an installed package, an em dash and a source past 1500 lines. With REVSET it
   also checks the lint and structure allowlists, the size budget and the upward references
   against those of the parent of REVSET's root.
-  First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and
-  crate index, failing with their output when either fails; then every stage starts at once, and
-  the dependency policy stage runs offline. Clippy lints the workspace with every target, then, with `-p`, every
+  First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and,
+  every time anew, the crate index entry of each locked crate into `target/deny`, failing with
+  their output when either fails; then every stage starts at once, and
+  the dependency policy stage runs offline on that index, so it fails on a crate yanked since. Clippy lints the workspace with every target, then, with `-p`, every
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
   a new test-support crate so. Then it lints each member so marked alone, without test targets, so

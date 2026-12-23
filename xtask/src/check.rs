@@ -261,15 +261,19 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     }
 }
 
-/// Download the locked dependencies and cargo-deny's advisory database and crate index, so no
-/// stage downloads or waits on another's download.
+/// Download the locked dependencies, cargo-deny's advisory database and the crate index entry of
+/// every locked crate anew, so no stage downloads or waits on another's download.
 fn fetch(workspace: &Workspace) -> Result<(), String> {
     let name = "xtask check: fetch";
     step::run(name, &mut workspace.cargo(&["fetch"]))?;
-    step::run(
-        name,
-        workspace.cargo(&["deny"]).args(["fetch", "db", "index"]),
-    )
+    let index = workspace.deny_home().join("registry").join("index");
+    match std::fs::remove_dir_all(&index) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{name}: removing {}: {e}", index.display()));
+        }
+        _ => {}
+    }
+    step::run(name, &mut workspace.deny(&["fetch", "db", "index"]))
 }
 
 /// Returns the test threads of the damage search when it runs at once with the suite: in a scope
@@ -334,7 +338,7 @@ pub(crate) fn stage(
         Stage::Tests => test::run_built(workspace, &threads),
         Stage::Loom => loom(workspace, name),
         Stage::Miri => miri(workspace, name),
-        Stage::Deny => step::run(name, workspace.cargo(&["deny", "--offline"]).arg("check")),
+        Stage::Deny => step::run(name, &mut workspace.deny(&["--offline", "check"])),
         Stage::Shear => step::run(name, &mut workspace.shear()),
         Stage::Damage => step::run(
             name,

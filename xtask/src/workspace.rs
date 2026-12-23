@@ -87,6 +87,19 @@ impl Workspace {
         shear
     }
 
+    /// Returns the directory `cargo deny` keeps its crates, crate index and advisories in. cargo
+    /// revalidates an index entry it holds only when it resolves, so the user's own can be months old.
+    pub(crate) fn deny_home(&self) -> PathBuf {
+        self.target.join("deny")
+    }
+
+    /// Returns `cargo deny ARGS` over this workspace and its own index and advisories.
+    pub(crate) fn deny(&self, args: &[&str]) -> Command {
+        let mut deny = self.cargo(&["deny"]);
+        deny.args(args).env("CARGO_HOME", self.deny_home());
+        deny
+    }
+
     /// Returns a command of `program` that builds into this workspace's target directory.
     pub(crate) fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());
