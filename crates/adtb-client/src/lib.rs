@@ -8,7 +8,7 @@
 extern crate adtb_lang as _;
 
 mod error;
-mod notice;
+pub mod prelude;
 mod request;
 mod socket;
 mod streams;
@@ -20,8 +20,8 @@ use adtb_sys::runtime::{Addr, Runtime};
 use adtb_wire::scram::{self, NONCE};
 use adtb_wire::wire::{
     self, Begin, Bind, Call, CallOptions, CallText, Commit, End, Format, HANDSHAKE_FRAME, Hello,
-    Kind, LEAST_CREDIT, Limits, PREFACE, Param, Proto, Ready, Refused, ResultType, Type, Value,
-    Writer, read_nonce, read_txn,
+    Kind, LEAST_CREDIT, Limits, PREFACE, Param, Ready, Refused, ResultType, Type, Value, Writer,
+    read_nonce, read_opened,
 };
 
 pub use error::{Class, Error, Failure};
@@ -29,8 +29,7 @@ pub use request::{Numbers, Request};
 pub use tls::{Auth, Password, Tls};
 
 use socket::Socket;
-
-const PROTO: Proto = Proto { major: 1, minor: 0 };
+use streams::PROTO;
 
 /// How a client connects and what each of its requests asks for.
 #[derive(Clone, Debug)]
@@ -89,7 +88,8 @@ impl Results {
         Some(ResultType::read(&mut r).and_then(|t| r.finish().map(|()| t)))
     }
 
-    /// Returns each element of its Rows messages, read as values of `ty`.
+    /// Returns each element of its Rows messages, read as values of `ty`. The client that received
+    /// them read their counts alone, so elements that do not read leave its connection open.
     ///
     /// Errors: those of decoding a value, `TrailingBytes`, and `Limit` for a count more than one
     /// past the bytes of its message, which a set, holding at most one element of no bytes, never
@@ -165,7 +165,9 @@ impl<R: Runtime> Client<R> {
             rt.fill(&mut nonce);
             (scram::Client::first(&nonce, opts.auth.binds()), p)
         });
-        let mut socket = Socket::connect(rt, addr, opts.max_frame, opts.wait, opts.tls.as_ref())?;
+        let max_frame = opts.max_frame.max(HANDSHAKE_FRAME);
+        let takes = (max_frame, scram.is_some());
+        let mut socket = Socket::connect(rt, addr, takes, opts.wait, opts.tls.as_ref())?;
         let channel = if opts.auth.binds() {
             socket.binding()
         } else {
@@ -184,7 +186,7 @@ impl<R: Runtime> Client<R> {
             proto_max: PROTO,
             features: Vec::new(),
             codecs: Vec::new(),
-            max_frame: opts.max_frame.max(HANDSHAKE_FRAME),
+            max_frame,
             client_id: opts.client_id,
             client_name: opts.client_name.clone(),
             database: opts.database.clone(),
@@ -198,7 +200,6 @@ impl<R: Runtime> Client<R> {
             edition: None,
         };
         let mut exchange = scram.map(|((c, _), p)| (c, p));
-        let mut challenged = false;
         let mut handshake = || -> Result<Ready, Error> {
             let mut bytes = PREFACE.to_vec();
             bytes.extend(socket.framed(0, Kind::Hello, &hello.write()?));
@@ -206,13 +207,13 @@ impl<R: Runtime> Client<R> {
             loop {
                 let m = socket.next(0)?;
                 match (m.kind, &mut exchange) {
-                    (Kind::AuthChallenge, Some((c, password))) if !challenged => {
-                        challenged = true;
+                    (Kind::AuthChallenge, Some((c, password))) => {
                         let challenge = wire::read_auth(&m.body)?;
                         let last = c.last(password, &challenge, &channel);
                         let body = wire::auth_body(&last.map_err(Error::Scram)?);
                         let bytes = socket.framed(0, Kind::AuthResponse, &body);
                         socket.send(&bytes)?;
+                        socket.streams.answered();
                     }
                     (Kind::Ready, _) => {
                         let ready = Ready::read(&m.body)?;
@@ -416,7 +417,7 @@ impl<R: Runtime> Client<R> {
         let stream = self.request(Kind::Begin, &begin.write())?;
         let m = self.socket.next(stream)?;
         match m.kind {
-            Kind::TxnOpened => Ok(read_txn(&m.body)?),
+            Kind::TxnOpened => Ok(read_opened(&m.body)?),
             Kind::Error => Err(Error::Server(Failure::read(&m.body)?)),
             kind => Err(Error::Unexpected { stream, kind }),
         }

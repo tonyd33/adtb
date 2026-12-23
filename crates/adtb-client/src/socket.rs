@@ -13,8 +13,7 @@ use adtb_wire::wire::{
 };
 use rustls::ClientConnection;
 
-use crate::error::{Error, Failure};
-use crate::notice;
+use crate::error::Error;
 use crate::streams::Streams;
 use crate::tls::{self, Tls};
 
@@ -33,12 +32,10 @@ pub(crate) struct Socket<R: Runtime> {
     ended: bool,
     /// Whether it released the socket.
     closed: bool,
-    /// Whether Ready arrived.
-    ready: bool,
     /// Why the connection ended: an Error on stream 0, or a message that breaks the protocol.
     failed: Option<Error>,
     messages: Reassembler,
-    /// The requests its messages answer.
+    /// What it takes of the server next.
     pub(crate) streams: Streams,
     /// Messages received and not yet taken, in order.
     inbox: VecDeque<Message>,
@@ -46,18 +43,19 @@ pub(crate) struct Socket<R: Runtime> {
     wait: Duration,
     /// The TLS session its bytes pass through, none without TLS.
     tls: Option<Box<ClientConnection>>,
-    /// The bytes received and not yet decoded, after TLS.
+    /// The bytes received after TLS, those before `decoded` decoded.
     plain: Vec<u8>,
+    decoded: usize,
 }
 
 impl<R: Runtime> Socket<R> {
     /// Returns a socket connected to `addr`, through a completed TLS handshake when `tls` is
-    /// given, that decodes frames of at most `max_frame` bytes and waits at most `wait` for the
-    /// server's next bytes.
+    /// given, that takes frames of at most `accepted` bytes from Ready on, begins a SCRAM exchange
+    /// when `scram`, and waits at most `wait` for the server's next bytes.
     pub(crate) fn connect(
         rt: &R,
         addr: &Addr,
-        max_frame: u32,
+        (accepted, scram): (u32, bool),
         wait: Duration,
         tls: Option<&Tls>,
     ) -> Result<Socket<R>, Error> {
@@ -81,22 +79,22 @@ impl<R: Runtime> Socket<R> {
             io,
             socket,
             stale: Vec::new(),
-            decoder: Decoder::new(Direction::Server, max_frame),
+            decoder: Decoder::greeted(accepted),
             max_frame: HANDSHAKE_FRAME,
             ended: false,
             closed: false,
-            ready: false,
             failed: None,
             messages: Reassembler::new(MessageLimits {
                 message_bytes: 1 << 26,
                 buffered_bytes: 1 << 26,
                 partial_streams: 1 << 10,
             }),
-            streams: Streams::default(),
+            streams: Streams::new(scram),
             inbox: VecDeque::new(),
             wait,
             tls: session.map(Box::new),
             plain: Vec::new(),
+            decoded: 0,
         };
         if s.tls.is_some()
             && let Err(e) = s.handshake()
@@ -220,25 +218,18 @@ impl<R: Runtime> Socket<R> {
         out
     }
 
-    /// Returns the frames that arrive next, waiting at most `d` for one.
+    /// Returns the next frame of the bytes received, none until more arrive.
     ///
-    /// Errors: `TimedOut` when none arrived within `d`, `Closed` once the server has closed,
-    /// `Io` when the connection fails, `Tls` when its TLS session fails, and `Malformed` for
-    /// bytes that are no frame.
-    fn frames(&mut self, d: Duration) -> Result<Vec<Frame>, Error> {
-        let by = self.rt.now() + d;
-        loop {
-            let mut input = &self.plain[..];
-            let mut out = Vec::new();
-            while let Some(f) = self.decoder.next(&mut input)? {
-                out.push(f);
-            }
+    /// Errors: `Malformed` for bytes that are no frame.
+    fn frame(&mut self) -> Result<Option<Frame>, Error> {
+        let mut input = &self.plain[self.decoded..];
+        let f = self.decoder.next(&mut input)?;
+        self.decoded = self.plain.len() - input.len();
+        if f.is_none() {
             self.plain.clear();
-            if !out.is_empty() {
-                return Ok(out);
-            }
-            self.pull(by)?;
+            self.decoded = 0;
         }
+        Ok(f)
     }
 
     /// Receive once, waiting until `by` at most, into its undecoded bytes.
@@ -332,15 +323,23 @@ impl<R: Runtime> Socket<R> {
         }
     }
 
-    /// Receive the frames that arrive next, granting each data frame's bytes back as credit. Drop
-    /// each Push after Ready.
+    /// Receive until at least one frame has come, granting each data frame's bytes back as
+    /// credit.
     ///
-    /// Errors: `Ended` for an Error on stream 0 after Ready, those of [`Streams::admit`] for any
-    /// other message after it, and those of receiving frames and joining them.
+    /// Errors: `TimedOut` when none came within the wait, `Closed` once the server has closed,
+    /// `Io` when the connection fails, `Tls` when its TLS session fails, `Malformed` for bytes
+    /// that are no frame or join to no message, and those of [`Streams::takes`] and
+    /// [`Streams::admit`].
     fn receive(&mut self) -> Result<(), Error> {
-        let frames = self.frames(self.wait)?;
+        let by = self.rt.now() + self.wait;
+        let mut first = self.frame()?;
+        while first.is_none() {
+            self.pull(by)?;
+            first = self.frame()?;
+        }
         let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
-        for f in frames {
+        while let Some(f) = first.take().map_or_else(|| self.frame(), |f| Ok(Some(f)))? {
+            self.streams.takes(f.header.stream.0, f.header.kind)?;
             let data = matches!(
                 f.header.kind,
                 Kind::ResultType | Kind::Rows | Kind::ArrowSchema | Kind::ArrowBatch
@@ -351,18 +350,8 @@ impl<R: Runtime> Socket<R> {
             let Some(m) = self.messages.push(f)? else {
                 continue;
             };
-            match m.kind {
-                Kind::Push if self.ready => notice::check(&m.body)?,
-                Kind::Error if self.ready && m.stream.0 == 0 => {
-                    return Err(Error::Ended(Failure::read(&m.body)?));
-                }
-                kind => {
-                    if self.ready {
-                        self.streams.admit(&m)?;
-                    }
-                    self.ready |= kind == Kind::Ready;
-                    self.inbox.push_back(m);
-                }
+            if self.streams.admit(&m)? {
+                self.inbox.push_back(m);
             }
         }
         for (stream, bytes) in owed {
@@ -376,8 +365,10 @@ impl<R: Runtime> Socket<R> {
     /// Receive and drop what arrives until the server closes the connection.
     pub(crate) fn drain(&mut self) -> Result<(), Error> {
         loop {
-            match self.frames(self.wait) {
-                Ok(_) => {}
+            let by = self.rt.now() + self.wait;
+            while self.frame()?.is_some() {}
+            match self.pull(by) {
+                Ok(()) => {}
                 Err(Error::Closed) => return Ok(()),
                 Err(e) => return Err(e),
             }

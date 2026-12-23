@@ -1,3 +1,4 @@
+use super::message::HANDSHAKE_FRAME;
 use super::{Error, Result};
 
 const HEADER_LEN: usize = 12;
@@ -179,6 +180,8 @@ pub struct Frame {
 pub struct Decoder {
     direction: Direction,
     max_frame: u32,
+    /// The bound that takes the place of `max_frame` once a Ready is whole.
+    ready_frame: Option<u32>,
     bytes: Vec<u8>,
     header: Option<Header>,
     failed: bool,
@@ -189,9 +192,19 @@ impl Decoder {
         Self {
             direction,
             max_frame,
+            ready_frame: None,
             bytes: Vec::new(),
             header: None,
             failed: false,
+        }
+    }
+
+    /// Returns the decoder of what a server sends from its answer to the Hello on: frames of at
+    /// most [`HANDSHAKE_FRAME`] bytes up to the last of Ready, then of at most `max_frame`.
+    pub fn greeted(max_frame: u32) -> Self {
+        Self {
+            ready_frame: Some(max_frame),
+            ..Self::new(Direction::Server, HANDSHAKE_FRAME)
         }
     }
 
@@ -235,6 +248,9 @@ impl Decoder {
             return Ok(None);
         }
         self.header = None;
+        if header.kind == Kind::Ready && !header.more {
+            self.max_frame = self.ready_frame.take().unwrap_or(self.max_frame);
+        }
         Ok(Some(Frame {
             header,
             body: std::mem::take(&mut self.bytes),

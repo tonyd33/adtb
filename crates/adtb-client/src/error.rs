@@ -2,28 +2,13 @@
 
 use adtb_sys::runtime::IoError;
 use adtb_wire::scram;
-use adtb_wire::wire::{self, Kind, Limits, Reader, Refused};
+use adtb_wire::wire::{self, Kind, Refused, Value};
 
-use crate::Request;
+use crate::{Request, prelude};
 
-/// The constructor ids of the prelude sum `Error` and of `RetryReason`'s `Serialization` and
-/// `Shutdown`.
-const RETRY: u64 = 49;
-const REJECTED: u64 = 50;
-const FATAL: u64 = 51;
+/// The constructor ids of `RetryReason`'s `Serialization` and `Shutdown`.
 const SERIALIZATION: u64 = 59;
 const SHUTDOWN: u64 = 481;
-
-/// Returns whether the prelude sum of the reasons of `class` has the constructor id `reason`.
-fn has_reason(class: Class, reason: u64) -> bool {
-    match class {
-        Class::Retry => matches!(reason, 59..=64 | 341 | 481),
-        Class::Rejected => {
-            matches!(reason, 66..=102 | 342..=345 | 372 | 460 | 465 | 467 | 469 | 471 | 474 | 475)
-        }
-        Class::Fatal => matches!(reason, 104..=107),
-    }
-}
 
 /// What a client does about a failure: the constructor of the prelude sum `Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,31 +31,26 @@ pub struct Failure {
 impl Failure {
     /// Returns the failure an Error body after Ready holds.
     ///
-    /// Errors: those of the primitives, and `InvalidField` for a class tag the prelude's `Error`
-    /// lacks or a reason its class lacks.
+    /// Errors: those of the primitives and `TrailingBytes`, and those of decoding a value:
+    /// `UnknownTag` for a class the prelude's `Error` lacks or a reason its class lacks.
     pub fn read(body: &[u8]) -> Result<Failure, wire::Error> {
-        let limits = Limits {
-            bytes: body.len(),
-            items: body.len().saturating_add(1),
+        let (error, value) = prelude::read(prelude::error(), body)?;
+        let Value::Ctor { tag, fields } = error else {
+            return Err(wire::Error::NotOfType);
         };
-        let mut r = Reader::new(body, limits);
-        let value = r.bytes()?.to_vec();
-        r.finish()?;
-        let mut v = Reader::new(&value, limits);
-        let class = match v.uvarint()? {
-            RETRY => Class::Retry,
-            REJECTED => Class::Rejected,
-            FATAL => Class::Fatal,
-            _ => return Err(wire::Error::InvalidField("class")),
+        let [Value::Ctor { tag: reason, .. }] = fields[..] else {
+            return Err(wire::Error::NotOfType);
         };
-        let reason = v.uvarint()?;
-        if !has_reason(class, reason) {
-            return Err(wire::Error::InvalidField("reason"));
-        }
+        let class = match tag {
+            prelude::RETRY_ID => Class::Retry,
+            prelude::REJECTED_ID => Class::Rejected,
+            prelude::FATAL_ID => Class::Fatal,
+            tag => return Err(wire::Error::UnknownTag(tag)),
+        };
         Ok(Failure {
             class,
             reason,
-            value,
+            value: value.to_vec(),
         })
     }
 

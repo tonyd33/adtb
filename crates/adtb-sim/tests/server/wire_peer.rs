@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use adtb::runtime::ThreadId;
 use adtb_client as client;
-use adtb_wire::wire::Begin;
+use adtb_wire::wire::{Begin, Position};
 
 use super::*;
 
@@ -32,8 +32,17 @@ const END: u8 = 0x54;
 const ERROR: u8 = 0x55;
 const TXN_OPENED: u8 = 0x56;
 
-/// An End of no rows after one attempt, with no position and no option.
-const ENDED: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+/// Returns an End of `rows` rows after one attempt, at the commit position 7/9.
+fn ended(rows: u64) -> Vec<u8> {
+    let end = End {
+        rows,
+        attempts: 1,
+        commit: Some(Position { epoch: 7, lsn: 9 }),
+        snapshot: None,
+        incomplete: false,
+    };
+    end.write()
+}
 
 fn ready_body() -> Vec<u8> {
     let ready = Ready {
@@ -246,7 +255,11 @@ fn an_error_on_stream_0_ends_each_request_open_and_no_reply_received_before_it()
     let value = reason(FATAL, MALFORMED, &[1, b'x']);
     let ending = error_body(&value);
     let answer = move |m: &Message| match m.stream.0 {
-        3 => [sent(1, END, false, &ENDED), sent(0, ERROR, false, &ending)].concat(),
+        3 => [
+            sent(1, END, false, &ended(0)),
+            sent(0, ERROR, false, &ending),
+        ]
+        .concat(),
         _ => Vec::new(),
     };
     let (got, _) = against(Vec::new(), answer, |c| {
@@ -305,11 +318,11 @@ fn a_push_of_each_notice_is_dropped_between_frames_of_a_call_and_inside_a_transa
                     sent(id, ROWS, true, &rows[..2]),
                     all.clone(),
                     sent(id, ROWS, false, &rows[2..]),
-                    sent(id, END, false, &ENDED),
+                    sent(id, END, false, &ended(1)),
                 ]
                 .concat()
             }
-            Kind::Commit => sent(id, END, false, &ENDED),
+            Kind::Commit => sent(id, END, false, &ended(0)),
             Kind::Ping => sent(0, 0x42, false, &m.body),
             _ => return Vec::new(),
         };
@@ -337,56 +350,6 @@ fn a_push_of_each_notice_is_dropped_between_frames_of_a_call_and_inside_a_transa
     );
 }
 
-#[test]
-fn a_malformed_push_closes_the_connection() {
-    let notice = &notices()[3];
-    let short = wire::Error::Incomplete { needed: 1 };
-    let long = wire::Error::TrailingBytes(1);
-    let bodies = [
-        ("no length", Vec::new(), short.clone()),
-        ("no constructor", error_body(&[]), short.clone()),
-        (
-            "another sum's",
-            error_body(&[78]),
-            wire::Error::UnknownTag(78),
-        ),
-        ("none's", error_body(&[115]), wire::Error::UnknownTag(115)),
-        ("cut short", error_body(&notice[..notice.len() - 1]), short),
-        (
-            "a byte past the value",
-            error_body(&[&notice[..], &[0]].concat()),
-            long.clone(),
-        ),
-        (
-            "a byte past the body",
-            [error_body(notice), vec![0]].concat(),
-            long,
-        ),
-        (
-            "a text that is no UTF-8",
-            error_body(&[112, 1, 0xff]),
-            wire::Error::InvalidUtf8,
-        ),
-    ];
-    for (case, body, why) in bodies {
-        let answer = move |m: &Message| match m.kind {
-            Kind::CallText => [
-                sent(0, PUSH, false, &body),
-                sent(m.stream.0, END, false, &ENDED),
-            ]
-            .concat(),
-            _ => Vec::new(),
-        };
-        let ((first, later), _) = against(Vec::new(), answer, |c| {
-            let first = c.call_text("t", Vec::new(), CallOptions::default());
-            (first, c.ping())
-        });
-        assert_eq!(Err(client::Error::Malformed(why)), first, "{case}");
-        let unwritten = client::Error::Unwritten(IoError::Reset);
-        assert_eq!(Err(unwritten), later, "{case}");
-    }
-}
-
 /// A server splits a data message at any byte, an empty frame included, while other streams'
 /// frames come between.
 #[test]
@@ -410,7 +373,7 @@ fn data_messages_split_at_every_byte_join_and_grant_their_bytes_back() {
             }
         }
         for id in [1, 2] {
-            out.extend(sent(id, END, false, &ENDED));
+            out.extend(sent(id, END, false, &ended(1)));
         }
         out
     };
@@ -430,41 +393,8 @@ fn data_messages_split_at_every_byte_join_and_grant_their_bytes_back() {
 const RESULT_TYPE: u8 = 0x50;
 const PONG: u8 = 0x42;
 
-/// An End that states `incomplete`.
-const CUT: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0];
-
-/// Returns a well-formed body of the message kind `kind`.
-fn body_of(kind: u8) -> Vec<u8> {
-    match kind {
-        READY => ready_body(),
-        PONG | TXN_OPENED => 42u64.to_le_bytes().to_vec(),
-        PUSH => error_body(&notices()[0]),
-        RESULT_TYPE => vec![0x08, 0x00],
-        ROWS => row("ab"),
-        END => ENDED.to_vec(),
-        ERROR => error_body(&reason(REJECTED, CANCELLED, &[])),
-        _ => vec![0],
-    }
-}
-
-/// Send a request of `kind` on stream 1 and wait for its reply. Returns what it failed with.
-fn asked(c: &mut Conn, kind: Kind) -> Option<client::Error> {
-    match kind {
-        Kind::Call => c.call(1, Vec::new(), CallOptions::default()).err(),
-        Kind::CallText => c.call_text("t", Vec::new(), CallOptions::default()).err(),
-        Kind::Begin => c.begin(&Begin::default()).err(),
-        Kind::Commit => {
-            let commit = wire::Commit {
-                txn: 42,
-                request: None,
-                durability: None,
-            };
-            c.commit(&commit).err()
-        }
-        Kind::Rollback => c.rollback(42).err(),
-        kind => panic!("no request of {kind:?}"),
-    }
-}
+/// An End of one row that states `incomplete`.
+const CUT: [u8; 14] = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0];
 
 /// Answer the request on stream 1 with `reply`, and every Ping with its Pong.
 fn replying(reply: Vec<u8>) -> impl FnMut(&Message) -> Vec<u8> {
@@ -476,148 +406,25 @@ fn replying(reply: Vec<u8>) -> impl FnMut(&Message) -> Vec<u8> {
     }
 }
 
-/// Contract: the client closes the connection on every message kind a request does not take, and
-/// serves on after each it takes.
+/// Contract: a client reads an Error and a Push at the types the prelude gives them.
 #[test]
-fn each_kind_a_request_does_not_take_closes_the_connection() {
-    let control = [0x40, READY, PONG, PUSH];
-    let mut taken = Vec::new();
-    for kind in [
-        Kind::Call,
-        Kind::CallText,
-        Kind::Begin,
-        Kind::Commit,
-        Kind::Rollback,
-    ] {
-        for got in (0x40..=0x43).chain(0x50..=0x59) {
-            let case = format!("{got:#x} to {kind:?}");
-            let reply = [
-                sent(1, got, false, &body_of(got)),
-                sent(
-                    1,
-                    if kind == Kind::Begin { TXN_OPENED } else { END },
-                    false,
-                    &body_of(if kind == Kind::Begin { TXN_OPENED } else { END }),
-                ),
-            ];
-            let last = [END, ERROR, TXN_OPENED].contains(&got);
-            let reply = if last {
-                reply[0].clone()
-            } else {
-                reply.concat()
-            };
-            let ((first, later), _) = against(Vec::new(), replying(reply), move |c| {
-                (asked(c, kind), c.ping())
-            });
-            let takes: &[u8] = match kind {
-                Kind::Call => &[ROWS, END, ERROR],
-                Kind::CallText => &[RESULT_TYPE, END, ERROR],
-                Kind::Begin => &[TXN_OPENED, ERROR],
-                _ => &[END, ERROR],
-            };
-            if takes.contains(&got) {
-                assert_eq!((got == ERROR, Ok(())), (first.is_some(), later), "{case}");
-                taken.push((kind, got));
-                continue;
-            }
-            let named = Kind::try_from(got).expect("a kind of the table");
-            let want = if control.contains(&got) {
-                client::Error::Malformed(wire::Error::WrongStream {
-                    kind: got,
-                    stream: 1,
-                })
-            } else {
-                client::Error::Unexpected {
-                    stream: 1,
-                    kind: named,
-                }
-            };
-            assert_eq!(Some(want), first, "{case}");
-            assert_eq!(
-                Err(client::Error::Unwritten(IoError::Reset)),
-                later,
-                "{case}"
-            );
-        }
-    }
-    assert_eq!(12, taken.len(), "{taken:?}");
-}
-
-#[test]
-fn a_malformed_or_unasked_reply_closes_the_connection() {
-    let ended = sent(1, END, false, &ENDED);
-    let refused = |value: &[u8]| sent(1, ERROR, false, &error_body(value));
-    let cases = [
-        ("an End cut short", sent(1, END, false, &ENDED[1..])),
-        (
-            "an End of an unknown option",
-            sent(1, END, false, &[&ENDED[..11], &[1, 2, 0]].concat()),
-        ),
-        ("an unknown class", refused(&[52, 78])),
-        ("no reason", refused(&[50])),
-        ("a reject reason to Retry", refused(&[49, 78])),
-        ("a retry reason to Rejected", refused(&[50, 59])),
-        ("a reject reason to Fatal", refused(&[51, 78])),
-        ("an id no sum has", refused(&reason(REJECTED, 1023, &[]))),
-        (
-            "an unknown reason on stream 0",
-            sent(0, ERROR, false, &error_body(&[50, 59])),
-        ),
-        (
-            "a ResultType of no kind",
-            sent(1, RESULT_TYPE, false, &[0x7f, 0]),
-        ),
-        ("Rows before a ResultType", sent(1, ROWS, false, &row("a"))),
-        ("a stream never opened", sent(2, END, false, &ENDED)),
-        ("a stream closed", [ended.clone(), ended.clone()].concat()),
-        ("a Pong to no Ping", sent(0, PONG, false, &[0; 8])),
-        ("a second Ready", sent(0, READY, false, &ready_body())),
-        (
-            "an End inside a message",
-            [sent(1, RESULT_TYPE, true, &[0x08]), ended].concat(),
-        ),
-    ];
-    for (case, reply) in cases {
-        let (later, _) = against(Vec::new(), replying(reply), |c| {
-            let first = asked(c, Kind::CallText);
-            (first, c.ping(), c.ping())
-        });
-        let (first, second, third) = later;
-        let answered = case == "a stream closed";
-        assert_eq!(answered, first.is_none(), "{case}: {first:?}");
-        let e = first.or(second.err()).expect("one of them fails");
-        assert!(e.is_unsettled() || answered, "{case}: {e:?}");
-        let unwritten = client::Error::Unwritten(IoError::Reset);
-        assert_eq!(Err(unwritten), third, "{case}: the connection is closed");
-    }
-}
-
-/// Contract: a client reads an Error of every reason its class has in the prelude, and no other.
-#[test]
-fn an_error_reads_exactly_when_the_prelude_gives_its_class_the_reason() {
-    let Ok(prelude) = adtb_lang::schema::build(&[]) else {
+fn the_error_and_the_notice_a_client_reads_are_those_of_the_prelude() {
+    let Ok(schema) = adtb_lang::schema::build(&[]) else {
         panic!("the prelude builds");
     };
-    let error = adtb_lang::types::Ty::Data {
-        def: prelude.prelude().error(),
-        args: Vec::new(),
-        ctors: None,
-    };
-    let Some(Type::Sum { ctors, .. }) = adtb::wire_type(&prelude, &error) else {
-        panic!("`Error` is a sum");
-    };
-    let mut held = std::collections::BTreeSet::new();
-    for c in &ctors {
-        let Type::Sum { ctors: reasons, .. } = &c.fields[0].ty else {
-            panic!("a reason is a sum: {c:?}");
+    let wired = |def| {
+        let ty = adtb_lang::types::Ty::Data {
+            def,
+            args: Vec::new(),
+            ctors: None,
         };
-        held.extend(reasons.iter().map(|r| (c.tag, r.tag)));
-    }
-    let read = (0..=64u64).flat_map(|class| (0..1024).map(move |r| (class, r)));
-    let got: std::collections::BTreeSet<(u64, u64)> = read
-        .filter(|(class, r)| client::Failure::read(&error_body(&reason(*class, *r, &[]))).is_ok())
-        .collect();
-    assert_eq!(held, got);
+        adtb::wire_type(&schema, &ty)
+    };
+    let prelude = schema.prelude();
+    let error = wired(prelude.error());
+    assert_eq!(error.as_ref(), Some(client::prelude::error()));
+    let notice = wired(prelude.notice());
+    assert_eq!(notice.as_ref(), Some(client::prelude::notice()));
 }
 
 /// Contract: no error of the client shows what a request or a server's name holds, which can be a
@@ -698,3 +505,5 @@ fn a_reply_that_ends_inside_a_message_returns_whole_messages_alone() {
 
 #[path = "wire_peer_fuzz.rs"]
 mod fuzz;
+#[path = "wire_malformed.rs"]
+mod malformed;

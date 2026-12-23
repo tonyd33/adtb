@@ -172,6 +172,11 @@ fn rows(ty: &Type, body: &[u8]) -> Result<Vec<Value>, wire::Error> {
     Ok(read)
 }
 
+/// Returns the rows the Rows message `body` counts, 0 when its count does not read.
+fn counted(body: &[u8]) -> u64 {
+    reader(body).uvarint().unwrap_or(0)
+}
+
 /// Returns the bounds a reader of `body` holds its lengths and counts to.
 fn limits(body: &[u8]) -> Limits {
     Limits {
@@ -206,11 +211,43 @@ fn push(body: &[u8]) -> Result<(), wire::Error> {
     v.finish()
 }
 
-/// Returns why `body` does not read as what `of` decodes, `None` when it does.
-fn unread(of: Decoded, body: &[u8]) -> Option<wire::Error> {
+/// Returns why a client that offers protocol 1.0 alone, no feature and no codec, and proves no
+/// password does not take the Ready `body`, `None` when it does.
+fn unoffered(body: &[u8]) -> Option<wire::Error> {
+    let ready = match Ready::read(body) {
+        Ok(ready) => ready,
+        Err(e) => return Some(e),
+    };
+    let field = if ready.proto != (Proto { major: 1, minor: 0 }) {
+        "proto"
+    } else if !ready.features.is_empty() {
+        "features"
+    } else if !ready.codec.is_empty() {
+        "codec"
+    } else if ready.last.is_empty() {
+        return None;
+    } else {
+        "final"
+    };
+    Some(wire::Error::InvalidField(field))
+}
+
+/// Returns why `body` is not the End of the rows that `whole` counts, `None` when it is.
+fn unended(whole: &[u8], body: &[u8]) -> Option<wire::Error> {
+    let rows = End::read(whole).expect("the End drawn reads").rows;
+    match End::read(body) {
+        Ok(end) if end.rows == rows => None,
+        Ok(_) => Some(wire::Error::InvalidField("rows")),
+        Err(e) => Some(e),
+    }
+}
+
+/// Returns why `body`, sent in place of `whole`, does not read as what `of` decodes, `None` when
+/// it does.
+fn unread(of: Decoded, whole: &[u8], body: &[u8]) -> Option<wire::Error> {
     match of {
         Decoded::Challenge => wire::read_auth(body).err(),
-        Decoded::Ready | Decoded::ServerFinal => Ready::read(body).err(),
+        Decoded::Ready | Decoded::ServerFinal => unoffered(body),
         Decoded::Pong => wire::read_nonce(body).err(),
         Decoded::Push => push(body).err(),
         Decoded::ResultType => {
@@ -219,10 +256,10 @@ fn unread(of: Decoded, body: &[u8]) -> Option<wire::Error> {
         }
         // A client reads rows when its caller asks for them at a type.
         Decoded::Rows => None,
-        Decoded::End => End::read(body).err(),
+        Decoded::End => unended(whole, body),
         Decoded::Refusal => Refused::read(body).err(),
         Decoded::Error | Decoded::Ending => client::Failure::read(body).err(),
-        Decoded::TxnOpened => wire::read_txn(body).err(),
+        Decoded::TxnOpened => wire::read_opened(body).err(),
     }
 }
 
@@ -353,7 +390,7 @@ impl Script {
         let described = self.body(Decoded::ResultType, result_type(&self.ty));
         let rows = [uv(self.rows.len() as u64), self.rows.concat()].concat();
         let rows = self.body(Decoded::Rows, rows);
-        let end = self.body(Decoded::End, ENDED.to_vec());
+        let end = self.body(Decoded::End, ended(counted(&rows)));
         [
             sent(0, PUSH, false, &push),
             sent(id, RESULT_TYPE, false, &described),
@@ -458,7 +495,7 @@ fn judge(c: &Case<'_>, got: Got) -> bool {
     ) {
         return judge_refusal(c, got.connected.map(drop));
     }
-    let Some(e) = unread(c.of, c.body) else {
+    let Some(e) = unread(c.of, c.whole, c.body) else {
         return judge_read(c, got);
     };
     let e = client::Error::Malformed(e);
@@ -496,7 +533,7 @@ fn judge_refusal(c: &Case<'_>, connected: Result<(), client::Error>) -> bool {
         assert_eq!(want, connected, "{name}");
         return c.whole == c.body;
     }
-    if let Some(e) = unread(c.of, c.body) {
+    if let Some(e) = unread(c.of, c.whole, c.body) {
         assert_eq!(Err(client::Error::Malformed(e)), connected, "{name}");
         return false;
     }
@@ -541,7 +578,7 @@ fn judge_read(c: &Case<'_>, got: Got) -> bool {
             assert_eq!(Some(want), got.pinged, "{name}");
         }
         Decoded::TxnOpened => {
-            let id = wire::read_txn(body).expect("the id reads");
+            let id = wire::read_opened(body).expect("the id reads");
             assert_eq!(Some(Ok(id)), got.opened, "{name}");
         }
         Decoded::Error | Decoded::Ending => {
@@ -565,11 +602,12 @@ fn judge_read(c: &Case<'_>, got: Got) -> bool {
 /// Judge the `reply` to a text of one result. Returns whether its rows read at their type.
 fn judge_reply(c: &Case<'_>, reply: &client::Reply) -> bool {
     let (name, body) = (c.name, c.body);
-    let end = if c.of == Decoded::End { body } else { &ENDED };
-    assert_eq!(End::read(end), Ok(reply.end), "{name}");
     let [result] = &reply.results[..] else {
         panic!("{name}: one result: {:?}", reply.results)
     };
+    let whole = ended(counted(&result.rows[0]));
+    let end = if c.of == Decoded::End { body } else { &whole };
+    assert_eq!(End::read(end), Ok(reply.end), "{name}");
     let described = result.described().map(|d| d.map(|d| d.ty));
     if c.of == Decoded::ResultType {
         let read = ResultType::read(&mut reader(body)).map(|d| d.ty);

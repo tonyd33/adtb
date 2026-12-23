@@ -584,8 +584,8 @@ pub struct End {
 }
 
 impl End {
-    /// Errors: those of the primitives, `UnknownOption` for an option other than `incomplete`,
-    /// and `TrailingBytes`.
+    /// Errors: those of the primitives, `InvalidField` for no attempt and for a position of 2^63
+    /// or more, `UnknownOption` for an option other than `incomplete`, and `TrailingBytes`.
     pub fn read(body: &[u8]) -> Result<End> {
         whole(body, |r| {
             let mut end = End {
@@ -598,6 +598,14 @@ impl End {
             for (_, v) in r.options(&[1])? {
                 empty(v)?;
                 end.incomplete = true;
+            }
+            if end.attempts == 0 {
+                return Err(Error::InvalidField("attempts"));
+            }
+            for (field, at) in [("commit", end.commit), ("snapshot", end.snapshot)] {
+                if at.is_some_and(|p| p.epoch.max(p.lsn) > i64::MAX as u64) {
+                    return Err(Error::InvalidField(field));
+                }
             }
             Ok(end)
         })
@@ -742,7 +750,18 @@ impl Commit {
     }
 }
 
-/// Returns the `u64` transaction id of a Rollback or TxnOpened body.
+/// Returns the transaction id of a TxnOpened body.
+///
+/// Errors: `Incomplete`, `TrailingBytes`, and `InvalidField` for 0 and for 2^63 or more.
+pub fn read_opened(body: &[u8]) -> Result<u64> {
+    let txn = read_txn(body)?;
+    if txn == 0 || txn > i64::MAX as u64 {
+        return Err(Error::InvalidField("txn"));
+    }
+    Ok(txn)
+}
+
+/// Returns the `u64` transaction id of a Rollback body.
 ///
 /// Errors: `Incomplete` and `TrailingBytes`.
 pub fn read_txn(body: &[u8]) -> Result<u64> {

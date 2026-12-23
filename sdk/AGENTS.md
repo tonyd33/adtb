@@ -15,7 +15,7 @@ Clients of the wire protocol in other languages, one directory each. The contrac
 - Decode by the type alone. A tag, kind, key, code or flag no table lists ends the connection as
   malformed. Check a length, count or depth read from the wire before allocating for it.
 - `malformed.json` states what a client does with each input of a server, in each phase of a
-  connection. Every client's unit tests run each of its rows. A new row takes its expected values
+  connection. The tests of every client, the Rust one included, run each of its rows. A new row takes its expected values
   from the section of the protocol it names, never from what a client does.
 - An error names the parameter, field or option it is about and the reason. It never holds the value,
   nor a message or cause of the runtime that quotes it.

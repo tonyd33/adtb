@@ -43,8 +43,8 @@
 ]
 "adtb-client" = [
   "request",
+  "prelude",
   "error",
-  "notice",
   "tls",
   "streams",
   "socket",

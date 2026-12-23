@@ -171,7 +171,10 @@ whether the bytes break the protocol, whether the client closes the
 connection and whether the outcome of the request open is then known.
 Its values come from the section of
 [../spec/wire.md](../spec/wire.md) each row names. Each SDK's unit
-tests send every row to its client and fail on one they cannot send.
+tests, and those of `adtb-client`, send every row to their client and
+fail on one they cannot send. A row marked `typed` holds elements that
+do not read at their type: `adtb-client` leaves them to its caller, who
+gives the type, and goes on.
 
 The client fails closed: an unknown message kind, a message on the
 wrong stream, a tag outside a value's static type
