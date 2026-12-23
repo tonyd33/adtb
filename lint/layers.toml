@@ -42,6 +42,7 @@
   "verify",
 ]
 "adtb-client" = [
+  "request",
   "error",
   "tls",
   "socket",

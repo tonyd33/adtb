@@ -1,12 +1,14 @@
 //! A client of the wire protocol over the runtime's socket ops: TLS, the handshake with peer,
-//! certificate or SCRAM authentication and binding, calls, text calls, interactive transactions, Credit, Cancel, Ping
-//! and Goodbye, on the real runtime and on the simulator alike.
+//! certificate or SCRAM authentication and binding, calls, text calls, interactive transactions,
+//! writes carrying request numbers, Credit, Cancel, Ping and Goodbye, on the real runtime and on
+//! the simulator alike.
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
 extern crate adtb_lang as _;
 
 mod error;
+mod request;
 mod socket;
 mod tls;
 
@@ -21,6 +23,7 @@ use adtb_wire::wire::{
 };
 
 pub use error::{Class, Error, Failure};
+pub use request::{Numbers, Request};
 pub use tls::{Password, Tls};
 
 use socket::Socket;
@@ -347,6 +350,50 @@ impl<R: Runtime> Client<R> {
         Ok(call.write()?)
     }
 
+    /// Returns Call of `ordinal` with `args` under the next number of `numbers`, granting this
+    /// client's credit.
+    pub fn call_request(
+        &self,
+        numbers: &mut Numbers,
+        ordinal: u64,
+        args: Vec<u8>,
+        options: CallOptions,
+    ) -> Result<Request, Error> {
+        Request::drawn(numbers, Kind::Call, |n| {
+            let options = CallOptions {
+                request: Some(n),
+                ..options
+            };
+            self.call_body(ordinal, args, options)
+        })
+    }
+
+    /// Returns CallText of `text` with `params` under the next number of `numbers`, granting this
+    /// client's credit.
+    pub fn text_request(
+        &self,
+        numbers: &mut Numbers,
+        text: &str,
+        params: Vec<Param>,
+        options: CallOptions,
+    ) -> Result<Request, Error> {
+        Request::drawn(numbers, Kind::CallText, |n| {
+            let options = CallOptions {
+                request: Some(n),
+                ..options
+            };
+            self.text_body(text, params, options)
+        })
+    }
+
+    /// Send `request` and wait for its reply. Send it again, on a new connection of the same
+    /// client id when this one is lost, while its failure [is
+    /// unsettled](Error::is_unsettled).
+    pub fn send(&mut self, request: &Request) -> Result<Reply, Error> {
+        let stream = self.request(request.kind(), request.body())?;
+        self.reply(stream)
+    }
+
     /// Call `ordinal` of the bound bundle with `args` and wait for the reply.
     pub fn call(
         &mut self,
@@ -397,12 +444,15 @@ impl<R: Runtime> Client<R> {
     /// Run `f` in a new interactive transaction and commit it, running it again in a fresh
     /// transaction while a call of it or its Commit fails with `Retry { Serialization }`, at
     /// most `attempts` times in all. A failure of `f` that ends no transaction rolls it back.
+    /// With `numbers`, each Commit carries the next of them, and a Commit whose failure [is
+    /// unsettled](Error::is_unsettled) is not run again but returned as `Unsettled`.
     ///
     /// Preconditions: `f` has no effect outside the database.
     pub fn transact<T>(
         &mut self,
         begin: &Begin,
         attempts: u32,
+        mut numbers: Option<&mut Numbers>,
         mut f: impl FnMut(&mut Client<R>, u64) -> Result<T, Error>,
     ) -> Result<Committed<T>, Error> {
         let mut attempt = 1;
@@ -422,12 +472,16 @@ impl<R: Runtime> Client<R> {
                 }
                 Err(e) => return Err(e),
             };
-            let commit = Commit {
-                txn,
-                request: None,
-                durability: None,
+            let request = (numbers.as_deref_mut()).map(|n| Request::commit(n, txn, None));
+            let ended = match &request {
+                Some(r) => self.send(r).map(|reply| reply.end),
+                None => self.commit(&Commit {
+                    txn,
+                    request: None,
+                    durability: None,
+                }),
             };
-            match self.commit(&commit) {
+            match ended {
                 Ok(end) => {
                     return Ok(Committed {
                         value,
@@ -438,7 +492,15 @@ impl<R: Runtime> Client<R> {
                 Err(Error::Server(e)) if e.is_serialization() && attempt < attempts => {
                     attempt += 1;
                 }
-                Err(e) => return Err(e),
+                Err(cause) => {
+                    return Err(match request {
+                        Some(request) if cause.is_unsettled() => Error::Unsettled {
+                            request: Box::new(request),
+                            cause: Box::new(cause),
+                        },
+                        _ => cause,
+                    });
+                }
             }
         }
     }

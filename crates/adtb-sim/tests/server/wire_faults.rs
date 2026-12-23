@@ -400,7 +400,7 @@ fn cancel_add(
 
 fn transact(c: &mut Conn, names: &[String]) -> Step {
     let mut wrong = None;
-    let ran = c.transact(&Begin::default(), ATTEMPTS, |c, txn| {
+    let ran = c.transact(&Begin::default(), ATTEMPTS, None, |c, txn| {
         c.call(NAMED, text_arg(&names[0]), inside(txn))?;
         for n in names {
             add_in(c, n, txn, &mut wrong)?;

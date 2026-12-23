@@ -4,11 +4,15 @@ use adtb_sys::runtime::IoError;
 use adtb_wire::scram;
 use adtb_wire::wire::{self, Kind, Limits, Reader, Refused};
 
-/// The constructor ids of the prelude sum `Error` and of `RetryReason`'s `Serialization`.
+use crate::Request;
+
+/// The constructor ids of the prelude sum `Error` and of `RetryReason`'s `Serialization` and
+/// `Shutdown`.
 const RETRY: u64 = 49;
 const REJECTED: u64 = 50;
 const FATAL: u64 = 51;
 const SERIALIZATION: u64 = 59;
+const SHUTDOWN: u64 = 481;
 
 /// What a client does about a failure: the constructor of the prelude sum `Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,12 @@ impl Failure {
     pub fn is_serialization(&self) -> bool {
         self.class == Class::Retry && self.reason == SERIALIZATION
     }
+
+    /// Returns whether it is `Retry { Shutdown }`, which a call the server stopped while its commit
+    /// was being made is answered with.
+    pub fn is_shutdown(&self) -> bool {
+        self.class == Class::Retry && self.reason == SHUTDOWN
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +100,24 @@ pub enum Error {
     Unbindable,
     /// The server answered the request with Error.
     Server(Failure),
+    /// A Commit carrying a request number whose outcome the client cannot know, for `cause`.
+    /// Send `request` again, on a new connection of the same client id when this one is lost:
+    /// its reply says whether it committed.
+    Unsettled {
+        request: Box<Request>,
+        cause: Box<Error>,
+    },
+}
+
+impl Error {
+    /// Returns whether a request carrying a number may have committed although the client got no
+    /// reply saying so: every failure but the server's answer, and `Retry { Shutdown }`.
+    pub fn is_unsettled(&self) -> bool {
+        match self {
+            Error::Server(f) => f.is_shutdown(),
+            _ => true,
+        }
+    }
 }
 
 impl From<wire::Error> for Error {

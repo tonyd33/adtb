@@ -262,5 +262,6 @@ fn failure(e: &Error) -> String {
         Error::Unexpected { stream, kind } => {
             format!("the server sent {kind:?} on stream {stream}, which does not take it")
         }
+        Error::Unsettled { cause, .. } => failure(cause),
     }
 }
