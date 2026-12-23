@@ -16,6 +16,8 @@ mod plant;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use adtb_store::daemon::{Role, Work};
+
 use crate::Database;
 use crate::btree;
 use crate::exec;
@@ -65,7 +67,8 @@ pub mod create {
 /// scheduling, never what a call returns on success.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Knobs {
-    no_background_vacuum: bool,
+    /// The work the engine starts no thread for.
+    held: &'static [Work],
     segment_size: Option<u64>,
     /// The log block of a file the open creates, in bytes: a power of two of at least 512
     /// dividing the segment size. An open of an existing file keeps the block it was created
@@ -82,12 +85,26 @@ pub struct Knobs {
 }
 
 impl Knobs {
-    /// Returns the knobs that start no background vacuum worker.
+    /// Returns the knobs that start no thread working of its own once what calls leave makes it
+    /// due, the background vacuum, which gathers statistics.
     pub fn without_background_vacuum() -> Knobs {
         Knobs {
-            no_background_vacuum: true,
+            held: &[Work::Due],
             ..Knobs::default()
         }
+    }
+
+    /// Returns the knobs of [`Knobs::without_background_vacuum`] that also start no thread working
+    /// of its own as the clock passes, so no work but a call's changes what a call returns.
+    pub fn without_own_work() -> Knobs {
+        Knobs {
+            held: &[Work::Due, Work::Timed],
+            ..Knobs::default()
+        }
+    }
+
+    pub(crate) fn holds(&self, role: Role) -> bool {
+        self.held.contains(&role.work())
     }
 
     /// Returns these knobs creating a file whose log segments are `bytes` each. An open of an
@@ -193,8 +210,8 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn background_vacuum(&self) -> (bool, Option<u64>) {
-        (!self.no_background_vacuum, self.sweep_lag)
+    pub(crate) fn sweep_lag(&self) -> Option<u64> {
+        self.sweep_lag
     }
 
     pub(crate) fn storage(

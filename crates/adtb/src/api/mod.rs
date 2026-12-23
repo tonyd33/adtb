@@ -84,7 +84,7 @@ use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
 use crate::write::{self, Setup};
-use adtb_store::daemon::Daemon;
+use adtb_store::daemon::{Daemon, Role};
 use adtb_store::storage::{self, Opening, Pager};
 
 use entered::Entered;
@@ -221,13 +221,24 @@ impl OpenOptions {
         options
     }
 
-    /// Returns whether the background vacuum runs, with the lag of the commit log's truncation
-    /// past which it vacuums for it, or one status page of ids with `None`.
-    fn background_vacuum(&self) -> (bool, Option<u64>) {
+    /// Returns whether the engine starts the thread of `role`.
+    fn starts(&self, role: Role) -> bool {
         #[cfg(any(test, feature = "testing"))]
-        return self.testing.background_vacuum();
+        return !self.testing.holds(role);
         #[cfg(not(any(test, feature = "testing")))]
-        (true, None)
+        {
+            let _ = role;
+            true
+        }
+    }
+
+    /// Returns the lag of the commit log's truncation past which the background vacuum vacuums for
+    /// it, or one status page of ids with `None`.
+    fn sweep_lag(&self) -> Option<u64> {
+        #[cfg(any(test, feature = "testing"))]
+        return self.testing.sweep_lag();
+        #[cfg(not(any(test, feature = "testing")))]
+        None
     }
 
     fn archive_dir(&self) -> Option<String> {
@@ -1058,13 +1069,13 @@ impl<R: Runtime> Engine<R> {
             parts.findings,
             parts.compiled.shared_schema(),
         );
-        let windows = windows::Windows::opened(&verifier, parts.windows, schema, &parts.settings)?;
+        let windows = windows::Windows::opened(&verifier, parts.windows, options, &parts.settings)?;
         let background = maintenance::Background::new(
             verifier.clone(),
             parts.compiled.shared_schema().clone(),
             &parts.settings,
         )?
-        .vacuuming(options.background_vacuum())
+        .working(options)
         .owing(owed, !pager.opens_unwritten());
         let archiver = storage::Archiver::bounding(&pager, options.archive_dir());
         if let Some(a) = &archiver {
@@ -1085,7 +1096,7 @@ impl<R: Runtime> Engine<R> {
         );
         Ok(Engine {
             reaper: expiry::Reaper::new(rt.clone()),
-            sealer: ledger::Sealer::started(&verifier, parts.compiled.shared_schema()),
+            sealer: ledger::Sealer::started(&verifier, parts.compiled.shared_schema(), options),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
             audit: catalog::Codec::new(parts.compiled.committed()),
@@ -1326,7 +1337,7 @@ impl<R: Runtime> Engine<R> {
     /// Start the thread sampling the waits of role sessions' calls, unless it runs.
     fn sample_waits(&self) {
         let mut sampler = self.sampler.lock(&self.rt);
-        if sampler.is_none() {
+        if sampler.is_none() && self.options.starts(Role::WaitSampler) {
             *sampler = Some(server::sample(self.rt.clone(), self.activity.clone()));
         }
     }

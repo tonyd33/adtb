@@ -221,20 +221,8 @@ enum Tool {
     Serve {
         #[arg(value_name = "FILE", help = "the database file")]
         file: PathBuf,
-        #[arg(long, value_name = "SIZE", help = "the buffer pool's size")]
-        pool: Option<String>,
-        #[arg(
-            long = "bundle",
-            value_name = "FILE",
-            help = "deploy the bundle file FILE at open, as a program gives it"
-        )]
-        bundles: Vec<PathBuf>,
-        #[arg(
-            long = "option",
-            value_name = "NAME=VALUE",
-            help = "open with the setting NAME, as sys::process_options names and shows it"
-        )]
-        options: Vec<String>,
+        #[command(flatten)]
+        opening: serve::Opening,
         #[arg(
             long,
             value_name = "PATH",
@@ -350,9 +338,7 @@ fn main() -> ExitCode {
             Tool::Upgrade { file, .. } => ran(file, "finalize upgrade"),
             Tool::Serve {
                 file,
-                pool,
-                bundles,
-                options,
+                opening,
                 unix,
                 tcp,
                 tls_cert,
@@ -365,11 +351,6 @@ fn main() -> ExitCode {
                     client_ca: tls_client_ca.as_deref(),
                 };
                 let listeners = serve::Listeners { unix, tcp, tls };
-                let opening = serve::Opening {
-                    pool: pool.as_deref(),
-                    bundles,
-                    options,
-                };
                 serve::served(file, opening, listeners)
             }
             Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))

@@ -2,7 +2,7 @@
 //! waiting command, what it never writes, a close and a crash while it runs, and the snapshots
 //! it leaves readable.
 
-use adtb::testing::{Lsn, Plant, page, panic_text};
+use adtb::testing::{Knobs, Lsn, Plant, page, panic_text};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -16,6 +16,7 @@ use adtb::{
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_store::daemon::{Role, Work};
 use adtb_testkit::process;
 use adtb_testkit::{common, crash, seeds};
 
@@ -630,4 +631,47 @@ fn versions_a_failed_call_inserted_count_as_dead() {
             "the worker removed the taken back versions"
         );
     });
+}
+
+/// Every thread working of its own that a call can observe starts in an open that archives its log
+/// and calls through a session; none that works once due under the knobs of a run in process, and
+/// none at all under those of a replay.
+#[test]
+fn the_engine_starts_no_thread_whose_work_its_knobs_hold() {
+    let own = |works: &[Work]| -> Vec<&str> {
+        let of_works = Role::ALL.iter().filter(|r| works.contains(&r.work()));
+        of_works.map(|r| r.name()).collect()
+    };
+    for (knobs, starts) in [
+        (Knobs::default(), own(&[Work::Due, Work::Timed])),
+        (Knobs::without_background_vacuum(), own(&[Work::Timed])),
+        (Knobs::without_own_work(), Vec::new()),
+    ] {
+        let mut sim = Sim::new(0, Config::default());
+        process::run(&mut sim, |rt| {
+            let options = OpenOptions {
+                log_archive: Some("archive".into()),
+                testing: knobs.clone(),
+                ..pooled()
+            };
+            let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &options);
+            fill(&db, 1);
+            api::results(
+                &db,
+                "set setting ScrubInterval = { every: Some { value: 1s } }",
+            );
+            let owner = db.role_authority().session("owner").expect("a session");
+            api::task(&rt, &owner, "count(i for i in items)").expect("the text runs");
+            db.close().expect("the database closes");
+        });
+        let trace = sim.trace();
+        let started: Vec<&str> = own(&[Work::Due, Work::Timed])
+            .into_iter()
+            .filter(|name| {
+                let spawned = format!(" {name:?}");
+                (trace.lines()).any(|l| l.contains(" spawn ") && l.ends_with(&spawned))
+            })
+            .collect();
+        assert_eq!(starts, started, "{knobs:?}");
+    }
 }

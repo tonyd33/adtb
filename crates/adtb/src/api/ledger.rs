@@ -22,7 +22,7 @@ use super::backup::CATALOG_VERSION;
 use super::cause::Failure;
 use super::verify::Verifier;
 use super::wire::{Unencoded, row_encoding};
-use super::{Entered, Error};
+use super::{Entered, Error, OpenOptions};
 
 /// The most entries a block holds. It bounds the memory a verify holds for one block.
 pub(super) const BLOCK: usize = 1024;
@@ -442,13 +442,14 @@ impl<R: Runtime> std::fmt::Debug for Sealer<R> {
 
 impl<R: Runtime> Sealer<R> {
     /// Returns the sealer of the database `verifier` reads, whose schema is `schema`, its thread
-    /// started unless the database opened to write nothing.
+    /// started when `options` say so, unless the database opened to write nothing.
     pub(super) fn started(
         verifier: &Arc<Verifier<R>>,
         schema: &Arc<CommittedSchema>,
+        options: &OpenOptions,
     ) -> Arc<Sealer<R>> {
         let rt = &verifier.rt;
-        let writes = !verifier.pager.opens_unwritten();
+        let writes = options.starts(Role::Ledger) && !verifier.pager.opens_unwritten();
         let me = Arc::new(Sealer {
             rt: rt.clone(),
             db: verifier.db.clone(),

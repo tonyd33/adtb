@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use adtb_store::daemon::Role;
 use adtb_sys::gated::{Gated, GatedWeak};
 use adtb_sys::panics::Inside;
 
@@ -95,7 +96,9 @@ impl<R: Runtime> Handle<R> {
             engine.background.start(handle.own());
         }
         engine.reaper.start(handle.own());
-        if let Some(a) = &engine.archiver {
+        if let Some(a) = &engine.archiver
+            && engine.options.starts(Role::Archive)
+        {
             a.start();
         }
         handle

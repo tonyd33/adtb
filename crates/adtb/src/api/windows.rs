@@ -19,7 +19,7 @@ use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 use super::cause::{Corruption, Failure};
 use super::settings::Settings;
 use super::verify::Verifier;
-use super::{Error, OpenError, corrupt, micros};
+use super::{Error, OpenError, OpenOptions, corrupt, micros};
 
 /// How long the thread waits before it looks again while no window is open.
 const IDLE: Duration = Duration::from_secs(1);
@@ -130,16 +130,17 @@ impl<R: Runtime> WindowSource for Source<R> {
 impl<R: Runtime> Windows<R> {
     /// Returns the windows of a database that opened holding `held`, under `settings`, the first
     /// window open from now and starting after every window held, its reads watched and its
-    /// thread started.
+    /// thread started when `options` say so.
     ///
-    /// Fail with `Corrupt` when `schema` does not declare `sys::QueryWindow` as the engine names
+    /// Fail with `Corrupt` when the file's schema does not declare `sys::QueryWindow` as the engine names
     /// it.
     pub(super) fn opened(
         verifier: &Arc<Verifier<R>>,
         held: Held,
-        schema: &Schema,
+        options: &OpenOptions,
         settings: &Settings,
     ) -> Result<Arc<Windows<R>>, OpenError> {
+        let schema = verifier.catalog.schema();
         let table = engine_relation(schema, engine_rel::QUERY_WINDOWS);
         let layout = WindowLayout::new(schema).map_err(corrupt)?;
         let (length, keep) = settings.stats();
@@ -161,7 +162,9 @@ impl<R: Runtime> Windows<R> {
             ticker: Lock::new(None),
         });
         (verifier.db).watch_windows(Arc::new(Source(Arc::downgrade(&windows))));
-        windows.start();
+        if options.starts(Role::Windows) {
+            windows.start();
+        }
         Ok(windows)
     }
 

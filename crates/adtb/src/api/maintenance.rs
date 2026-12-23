@@ -24,7 +24,7 @@ use adtb_store::storage::{Pid, RetainedLog, Unread};
 use super::Engine;
 use super::settings::Settings;
 use super::verify::{Cursor, Job, Verifier};
-use super::{Error, OpenError, TxnId, corrupt, micros};
+use super::{Error, OpenError, OpenOptions, TxnId, corrupt, micros};
 
 /// The longest a pass runs between saves of its cursor.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
@@ -53,6 +53,8 @@ struct Control {
     window: Duration,
     fail: Option<String>,
     vacuums: bool,
+    /// Whether the scrub runs.
+    scrubs: bool,
     /// Whether this process owes the file a mend pass it has not finished.
     owed: bool,
     /// Whether the worker runs the mend pass owed.
@@ -148,6 +150,7 @@ impl<R: Runtime> Background<R> {
                 window: settings.window,
                 fail: None,
                 vacuums: true,
+                scrubs: true,
                 owed: false,
                 mends: false,
                 lag: None,
@@ -166,13 +169,13 @@ impl<R: Runtime> Background<R> {
         self
     }
 
-    /// Returns the workers, starting the vacuum worker only if `on`, which makes heaps due a
-    /// vacuum for the truncation of the commit log once more than `lag` ids are assigned past its
-    /// bound, or one status page of ids with `None`.
-    pub(super) fn vacuuming(self: Arc<Self>, (on, lag): (bool, Option<u64>)) -> Arc<Self> {
+    /// Returns the workers, starting the scrub and the vacuum worker only as `options` say, and
+    /// taking from them the lag of the commit log's truncation past which heaps are due a vacuum.
+    pub(super) fn working(self: Arc<Self>, options: &OpenOptions) -> Arc<Self> {
         let mut c = self.control.lock(&self.rt);
-        c.vacuums = on;
-        c.lag = lag;
+        c.vacuums = options.starts(Role::Vacuum);
+        c.scrubs = options.starts(Role::Background);
+        c.lag = options.sweep_lag();
         drop(c);
         self
     }
@@ -201,7 +204,7 @@ impl<R: Runtime> Background<R> {
     }
 
     fn spawn_if_wanted(self: &Arc<Self>, c: &Control) {
-        if c.every.is_some() || c.mends {
+        if (c.scrubs && c.every.is_some()) || c.mends {
             let me = self.clone();
             self.scrubber.start(move |run| me.run(run));
         }
@@ -379,7 +382,8 @@ impl<R: Runtime> Background<R> {
         loop {
             let (every, budget, stop) = {
                 let c = self.control.lock(&self.rt);
-                (c.every, c.budget.get(), run.stopped() || self.halted())
+                let every = c.every.filter(|_| c.scrubs);
+                (every, c.budget.get(), run.stopped() || self.halted())
             };
             if stop {
                 break;

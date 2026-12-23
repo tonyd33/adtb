@@ -337,6 +337,24 @@ fn every_option_opens_with_the_setting_it_names_and_a_bad_one_stops_the_server()
     }
 }
 
+/// The binary as shipped takes no switch that holds the engine's own work.
+#[test]
+fn the_shipped_server_refuses_to_do_only_what_a_client_asks_for() {
+    let (dir, db) = seeded("serve-only-asked");
+    let sock = dir.socket("db.sock");
+    let args = ["--only-asked", "--unix", arg(&sock)];
+    let Err((status, err)) = Served::start(&db, &args, 1, &dir.join("serve.err")) else {
+        panic!("adtb serve {args:?} listens");
+    };
+    assert_eq!(
+        (
+            Some(2),
+            Some("error: unexpected argument '--only-asked' found")
+        ),
+        (status.code(), err.lines().next())
+    );
+}
+
 /// The owner's password, set in process before serving.
 const PASSWORD: &str = "pencil";
 

@@ -10,6 +10,10 @@ publish.workspace = true
 name = "adtb"
 path = "src/main.rs"
 
+[features]
+# Let `adtb serve` be told to hold the engine's own work, as a replay of traces does.
+testing = ["adtb/testing"]
+
 [dependencies]
 clap.workspace = true
 jiff = { version = "0.2.38", default-features = false, features = ["std"] }

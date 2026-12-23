@@ -10,8 +10,21 @@ use adtb_sys::lock::Lock;
 
 use crate::runtime::{Completion, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
+/// Whether a thread works when no call or connection asks it to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// Only for a call or a connection.
+    Asked,
+    /// Of its own, and nothing it does can change what a call returns.
+    Unseen,
+    /// Of its own, once what the calls before left makes it due.
+    Due,
+    /// Of its own, as the clock passes.
+    Timed,
+}
+
 macro_rules! roles {
-    ($($(#[$doc:meta])* $role:ident = $name:literal, daemon: $daemon:literal, latches: $latches:literal;)*) => {
+    ($($(#[$doc:meta])* $role:ident = $name:literal, daemon: $daemon:literal, latches: $latches:literal, work: $work:ident;)*) => {
         /// A thread the engine spawns beside its workers. Each runs at most once per open
         /// database, a job once per job running.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +49,13 @@ macro_rules! roles {
                 }
             }
 
+            /// Returns when its thread works.
+            pub fn work(self) -> Work {
+                match self {
+                    $(Role::$role => Work::$work,)*
+                }
+            }
+
             /// Returns whether a process may end without its thread.
             fn daemon(self) -> bool {
                 match self {
@@ -48,34 +68,34 @@ macro_rules! roles {
 
 roles! {
     /// The checkpointer, writing changed pages and taking checkpoints.
-    Checkpoint = "checkpoint", daemon: true, latches: true;
+    Checkpoint = "checkpoint", daemon: true, latches: true, work: Unseen;
     /// The archiver, copying the log's segments by reading the log's files only.
-    Archive = "archive", daemon: true, latches: false;
+    Archive = "archive", daemon: true, latches: false, work: Timed;
     /// The scheduler's thread ending calls past their deadline, touching only its queue.
-    Deadlines = "call deadlines", daemon: false, latches: false;
+    Deadlines = "call deadlines", daemon: false, latches: false, work: Asked;
     /// The worker of the mend pass and the background scrub.
-    Background = "background", daemon: true, latches: true;
+    Background = "background", daemon: true, latches: true, work: Timed;
     /// The background vacuum.
-    Vacuum = "vacuum", daemon: true, latches: true;
+    Vacuum = "vacuum", daemon: true, latches: true, work: Due;
     /// The reaper of transactions past their limits.
-    Reaper = "transaction reaper", daemon: true, latches: true;
+    Reaper = "transaction reaper", daemon: true, latches: true, work: Asked;
     /// The closer of each window of query statistics, writing it to the file.
-    Windows = "query windows", daemon: true, latches: true;
+    Windows = "query windows", daemon: true, latches: true, work: Timed;
     /// The ledger's sealer, sealing each block of descriptors.
-    Ledger = "ledger", daemon: true, latches: true;
+    Ledger = "ledger", daemon: true, latches: true, work: Timed;
     /// The caller of the program's metrics callback, reading counters in memory. A call the
     /// callback makes runs on the workers.
-    Metrics = "metrics", daemon: true, latches: false;
+    Metrics = "metrics", daemon: true, latches: false, work: Unseen;
     /// The sampler of the running calls' waits, in memory only.
-    WaitSampler = "wait sampler", daemon: true, latches: false;
+    WaitSampler = "wait sampler", daemon: true, latches: false, work: Timed;
     /// A reindex job.
-    Reindex = "reindex", daemon: false, latches: true;
+    Reindex = "reindex", daemon: false, latches: true, work: Asked;
     /// A compaction job.
-    Compact = "compact", daemon: false, latches: true;
+    Compact = "compact", daemon: false, latches: true, work: Asked;
     /// A listener of the server, accepting connections on one socket.
-    Listener = "listener", daemon: true, latches: false;
+    Listener = "listener", daemon: true, latches: false, work: Asked;
     /// The waker of the server's connections at their deadlines, touching no socket.
-    ConnReaper = "connection reaper", daemon: true, latches: false;
+    ConnReaper = "connection reaper", daemon: true, latches: false, work: Asked;
 }
 
 /// Returns the threads beside the workers that may latch pages at once.
