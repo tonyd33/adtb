@@ -561,8 +561,19 @@ fn only_written(seed: u64, what: &str, commits: &Commits, got: &BTreeSet<String>
     );
 }
 
+/// Fail if `db` dropped a transaction since the last look, but for the two a fatal I/O failure
+/// that stopped it can unwind: the running call's own and the ledger's.
+fn few_dropped(seed: u64, db: &Database<OsRuntime>, what: &str) {
+    let (calm, unwound) = db.tested_db().take_drops();
+    let stopped = db.tested_pager().stop().stopped().is_some();
+    assert!(
+        calm == 0 && unwound <= if stopped { 2 } else { 0 },
+        "seed {seed}: {what}: {calm} transactions dropped and {unwound} unwound, stopped {stopped}"
+    );
+}
+
 /// Returns what `body`, a call on `db` named `what`, returns, or `None` when a fatal I/O failure
-/// ended it, which ends at most the call's own transaction by drop.
+/// ended it.
 fn call<T>(
     seed: u64,
     db: &Database<OsRuntime>,
@@ -572,15 +583,40 @@ fn call<T>(
     match panic::catch_unwind(AssertUnwindSafe(body)) {
         Ok(result) => Some(result),
         Err(payload) if payload.is::<FatalIo>() => {
-            let unwound = db.testing().take_ends_by_drop();
-            assert!(
-                unwound <= 1,
-                "seed {seed}: {what}'s fatal I/O failure ended {unwound} transactions by drop"
-            );
+            few_dropped(seed, db, what);
             None
         }
         Err(payload) => panic::resume_unwind(payload),
     }
+}
+
+/// Run `body`, named `what`, on `db`. Returns how many fatal I/O failures, a background thread's
+/// among them, ended it: 0 or 1.
+fn fatal_in(seed: u64, db: &Database<OsRuntime>, what: &str, body: impl FnOnce()) -> usize {
+    let ran = call(seed, db, what, || {
+        body();
+        Ok(())
+    });
+    usize::from(ran.is_none())
+}
+
+/// Run `judge` on what the damage `rt` reported allows of `db`, with only `calm` faults from now
+/// on. Returns what [`fatal_in`] does of the judging.
+fn judged(
+    seed: u64,
+    db: &Database<OsRuntime>,
+    rt: &OsRuntime,
+    what: &str,
+    judge: impl FnOnce(&Judge<'_>),
+) -> usize {
+    rt.set_faults(calm(seed));
+    let blame = Blame::of(&rt.damage(), &rt.lasting());
+    let on = Judge {
+        seed,
+        blame: &blame,
+        db: Some(db),
+    };
+    fatal_in(seed, db, what, || judge(&on))
 }
 
 /// Insert one customer per commit, reading every name back every fifth commit, then read every
@@ -595,25 +631,13 @@ fn workload(
     plan: &Plan,
     commits: &mut Commits,
 ) {
-    let failed = |what: &str, e: &Error| {
-        rt.set_faults(calm(seed));
-        let blame = Blame::of(&rt.damage(), &rt.lasting());
-        let judge = Judge {
-            seed,
-            blame: &blame,
-            db: Some(db),
-        };
-        damage_failure(&judge, what, e);
-    };
+    let failed =
+        |what: &str, e: &Error| judged(seed, db, rt, what, |judge| damage_failure(judge, what, e));
     for i in 0..rows() {
         let name = format!("\"c{i}{}\"", "x".repeat(NAME_PAD));
         let insert = format!("insert customers {{ name: {name} }}");
-        assert_eq!(
-            0,
-            db.testing().take_ends_by_drop(),
-            "seed {seed}: a transaction before commit {i} was dropped"
-        );
         let what = format!("commit {i}");
+        few_dropped(seed, db, &format!("before {what}"));
         match call(seed, db, &what, || {
             db.query_text(&insert, &[], &CallOptions::default())
         }) {
@@ -623,7 +647,7 @@ fn workload(
                     .insert(name, db.tested_pager().durable().get());
             }
             Some(Err(e)) => {
-                failed(&what, &e);
+                commits.storage += failed(&what, &e);
                 commits.refused.insert(name);
                 return;
             }
@@ -637,7 +661,10 @@ fn workload(
             let what = format!("the read after commit {i}");
             match call(seed, db, &what, || answers(db, NAMES)) {
                 Some(Ok(got)) => only_written(seed, &what, commits, &got),
-                Some(Err(e)) => return failed(&what, &e),
+                Some(Err(e)) => {
+                    commits.storage += failed(&what, &e);
+                    return;
+                }
                 None => {
                     commits.storage += 1;
                     return;
@@ -649,11 +676,11 @@ fn workload(
     let what = "the read under the burst";
     match call(seed, db, what, || answers(db, NAMES)) {
         Some(Ok(got)) => only_written(seed, what, commits, &got),
-        Some(Err(e)) => failed(what, &e),
-        None => {
-            commits.storage += 1;
-            return;
-        }
+        Some(Err(e)) => commits.storage += failed(what, &e),
+        None => commits.storage += 1,
+    }
+    if commits.storage > 0 {
+        return;
     }
     let Some(faults) = plan.verify else {
         return;
@@ -665,16 +692,11 @@ fn workload(
         Ok(db.verify(None))
     }) {
         Some(Ok(rows)) => {
-            rt.set_faults(calm(seed));
-            let blame = Blame::of(&rt.damage(), &rt.lasting());
-            let judge = Judge {
-                seed,
-                blame: &blame,
-                db: Some(db),
-            };
-            judge_findings(&judge, what, rows);
+            commits.storage += judged(seed, db, rt, what, |judge| {
+                judge_findings(judge, what, rows);
+            });
         }
-        Some(Err(e)) => failed(what, &e),
+        Some(Err(e)) => commits.storage += failed(what, &e),
         None => commits.storage += 1,
     }
 }
@@ -702,14 +724,10 @@ fn commit_under_faults(
     reached.storage += commits.storage;
     if commits.storage == 0 {
         rt.set_faults(calm(seed));
-        judge_pages(
-            seed,
-            "the faulted database",
-            &db,
-            rt,
-            &BTreeSet::new(),
-            reached,
-        );
+        let what = "the faulted database";
+        commits.storage += fatal_in(seed, &db, what, || {
+            judge_pages(seed, what, &db, rt, &BTreeSet::new(), reached);
+        });
         commits.marked = db.tested_pager().quarantined();
     }
     if plan.crash || commits.storage > 0 {
@@ -833,14 +851,14 @@ fn judge(
     if blame.log.is_some() {
         reached.log_damaged += 1;
     }
+    let judge = Judge {
+        seed,
+        blame: &blame,
+        db: None,
+    };
     let db = match reopened {
         Ok(db) => db,
         Err(e @ (OpenError::Corrupt { .. } | OpenError::Io(_))) => {
-            let judge = Judge {
-                seed,
-                blame: &blame,
-                db: None,
-            };
             let text = match e {
                 OpenError::Corrupt { detail } => detail,
                 e => format!("{e:?}"),
@@ -849,16 +867,17 @@ fn judge(
         }
         Err(e) => panic!("seed {seed}: the reopen fails as no damage does: {e:?}"),
     };
+    let judge = Judge {
+        db: Some(&db),
+        ..judge
+    };
     match answers(&db, NAMES) {
         Ok(got) => {
             only_written(seed, "the reopened database", commits, &got);
-            let missing: Vec<_> = commits
+            let unexplained: Vec<_> = commits
                 .acked
                 .iter()
                 .filter(|(name, _)| !got.contains(*name))
-                .collect();
-            let unexplained: Vec<_> = missing
-                .iter()
                 .filter(|(_, durable)| blame.log.is_none_or(|d| d >= **durable))
                 .collect();
             assert!(
@@ -878,20 +897,8 @@ fn judge(
                 }
             }
         }
-        Err(e) => {
-            let judge = Judge {
-                seed,
-                blame: &blame,
-                db: Some(&db),
-            };
-            damage_failure(&judge, "the read of the reopened database", &e);
-        }
+        Err(e) => damage_failure(&judge, "the read of the reopened database", &e),
     }
-    let judge = Judge {
-        seed,
-        blame: &blame,
-        db: Some(&db),
-    };
     judge_findings(
         &judge,
         "the verify of the reopened database",
