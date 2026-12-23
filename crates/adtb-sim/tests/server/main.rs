@@ -16,6 +16,7 @@ mod network;
 mod principal;
 mod registered;
 mod registry;
+mod request_crash;
 mod server_adhoc;
 mod server_authority;
 mod server_binding;
