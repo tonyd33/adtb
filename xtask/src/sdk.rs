@@ -6,6 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
+use std::time::Instant;
 
 use crate::step;
 use crate::workspace::Workspace;
@@ -118,8 +119,13 @@ fn editions(dir: &Path, adtb: &Path) -> Result<(), String> {
 }
 
 /// Run `command` as a process group of its own, then kill what is left of the group, whether it
-/// passed, failed or could not be waited for.
+/// passed, failed or could not be waited for, and print its wall time.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "goes if the stage stops printing each step's wall time"
+)]
 fn grouped(mut command: Command) -> Result<(), String> {
+    let started = Instant::now();
     command.process_group(0);
     let mut child = command
         .spawn()
@@ -150,6 +156,11 @@ fn grouped(mut command: Command) -> Result<(), String> {
     if let Some(e) = unwaited.or(killed.err()) {
         return Err(format!("{STEP}: ending {}: {e}", step::shown(&command)));
     }
+    step::say(format_args!(
+        "{STEP}: {:.1} s: {}",
+        started.elapsed().as_secs_f64(),
+        step::shown(&command)
+    ))?;
     let status =
         waited.map_err(|e| format!("{STEP}: waiting for {}: {e}", step::shown(&command)))?;
     step::succeeded(STEP, &command, status)
