@@ -10,7 +10,7 @@ use adtb_wire::wire::Type;
 use serde_json::Value as Json;
 
 use crate::parity::{Message, Observed, Run, compared};
-use crate::runner::listed_before;
+use crate::runner::{ServeLine, serve_listed, serve_questions};
 
 use super::json::{self, described, error_names, outcome_of, unhex, values};
 
@@ -108,17 +108,12 @@ pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), S
         ops += tally.compared;
         tally.differences.extend(decoded(&t, &observed, &error));
         let cut = t["cut"]["line"].as_u64().map(|l| l as usize);
-        let (want, varying) = listed_before(case, cut).map_err(str::to_owned)?;
-        let got: Vec<_> = (tally.differences.into_iter())
-            .filter(|d| !varying.contains(&d.0))
-            .collect();
-        if want == got.iter().map(|d| d.0).collect::<BTreeSet<_>>() {
+        let listed = serve_listed(case, cut).map_err(str::to_owned)?;
+        let unlisted = unlisted(&listed, &tally.differences, &replay);
+        if unlisted.is_empty() {
             passed += 1;
-        } else {
-            problems.push(format!(
-                "{case}: the differences are not those listed: listed at lines {want:?}, found {got:?}"
-            ));
         }
+        problems.extend(unlisted.into_iter().map(|p| format!("{case}: {p}")));
     }
     let mut out = format!(
         "compare {lang}: {passed} of {} traces pass, {ops} operations compared\n",
@@ -143,7 +138,46 @@ pub(crate) fn compare(dir: &Path, lang: &str) -> Result<(String, Vec<String>), S
     if all.is_empty() {
         problems.push(format!("compare {lang}: {} holds no trace", dir.display()));
     }
+    for q in serve_questions().map_err(str::to_owned)? {
+        problems.push(format!(
+            "serve-differs.txt: the section `[{q}]` awaits a ruling; a landed list holds only \
+             ruled reasons"
+        ));
+    }
     Ok((out, problems))
+}
+
+/// Returns how the differences `got` of a replay that observed `replay` are not those `listed`
+/// states: at each line, those it lists, none where it lists none, and each line it lists one
+/// an operation of the replay is at.
+fn unlisted(
+    listed: &BTreeMap<usize, ServeLine>,
+    got: &[(usize, String)],
+    replay: &Run,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut lines: BTreeSet<usize> = got.iter().map(|d| d.0).collect();
+    lines.extend(listed.keys());
+    for line in lines {
+        let at: Vec<&str> = (got.iter())
+            .filter(|d| d.0 == line)
+            .map(|d| d.1.as_str())
+            .collect();
+        let admitted = match listed.get(&line) {
+            Some(want) => want.admits(&at),
+            None => at.is_empty(),
+        };
+        if !admitted {
+            out.push(format!(
+                "differs at line {line} not as listed: listed {:?}, found {at:?}",
+                listed.get(&line)
+            ));
+        }
+        if listed.contains_key(&line) && !replay.observed.iter().any(|o| o.line == line) {
+            out.push(format!("listed at line {line}, where no operation is"));
+        }
+    }
+    out
 }
 
 /// Returns the run in process trace `t` states and the run `observed` states.
@@ -234,4 +268,69 @@ fn decoded(t: &Json, observed: &Json, error: &Type) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parity::Outcome;
+
+    fn replay(lines: &[usize]) -> Run {
+        Run {
+            observed: (lines.iter())
+                .map(|&line| Observed {
+                    line,
+                    op: "CallText",
+                    outcome: Outcome::Bound,
+                })
+                .collect(),
+            ..Run::default()
+        }
+    }
+
+    fn found(case: &str, got: &[(usize, &str)], lines: &[usize]) -> usize {
+        let listed = serve_listed(case, None).expect("the lists read");
+        let got: Vec<(usize, String)> = got.iter().map(|(l, m)| (*l, (*m).to_owned())).collect();
+        unlisted(&listed, &got, &replay(lines)).len()
+    }
+
+    /// A line `serve-differs.txt` lists as differing passes only with exactly its messages; one it
+    /// lists as varying with none or each a listed form; one only `parity-differs.txt` lists with
+    /// as many messages as it lists; and a line nothing lists with none.
+    #[test]
+    fn a_replay_passes_only_with_the_differences_listed_for_each_line() {
+        let fixed = "conformance/queries/11-fix-bounded.test";
+        let limit = "CallText: refused \"Rejected\" \"StatementLimit\" in process, refused \
+                     \"Rejected\" \"StatementLimit\" over the wire";
+        let lines = [5, 10, 12, 15];
+        let listed = [(10, limit), (12, limit), (15, limit)];
+        assert_eq!(0, found(fixed, &listed, &lines));
+        let other = "CallText: 1 results in process, refused \"Rejected\" \"StatementLimit\" over \
+                     the wire";
+        for got in [
+            vec![(10, other), (12, limit), (15, limit)],
+            vec![(10, limit), (12, limit), (12, limit), (15, limit)],
+            vec![(10, limit), (12, limit)],
+            vec![(5, limit), (10, limit), (12, limit), (15, limit)],
+        ] {
+            assert_eq!(1, found(fixed, &got, &lines), "{got:?}");
+        }
+        assert_eq!(
+            1,
+            found(fixed, &listed, &[10, 12]),
+            "line 15 holds no operation"
+        );
+        let varies = "conformance/constraints/07-the-violation-reported-is-the-least-name.test";
+        let violated = "CallText: refused \"Rejected\" \"Violated\" in process, refused \
+                        \"Rejected\" \"Violated\" over the wire";
+        assert_eq!(0, found(varies, &[], &[82]));
+        assert_eq!(0, found(varies, &[(82, violated)], &[82]));
+        assert_eq!(1, found(varies, &[(82, other)], &[82]));
+        let parity = "scripts/bundles/a-transaction-runs-every-statement-at-one-version.test";
+        let mixed =
+            "Call: refused \"Rejected\" \"MixedVersions\" in process, 1 results over the wire";
+        assert_eq!(0, found(parity, &[(29, mixed)], &[29]));
+        assert_eq!(1, found(parity, &[(29, mixed), (29, mixed)], &[29]));
+        assert_eq!(1, found(parity, &[], &[29]));
+    }
 }

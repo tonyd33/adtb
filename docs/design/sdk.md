@@ -331,7 +331,12 @@ those its listed entry states, or none. A difference between
 `adtb serve` and the simulated server the parity runs on goes in a
 list of its own beside `parity-differs.txt`, under the same rules: an
 entry names its cause, a defect or a ruling, and passes only while the
-case differs as listed. A Cancel sent with its request is compared
+case differs as listed, its message compared whole. An entry of that
+list may instead state each form a line varies among, agreement
+included, or that a line the parity lists agrees. A line only
+`parity-differs.txt` lists differs with as many messages as it lists,
+in the form the replay states them. A section of that list awaiting a
+ruling fails the comparison. A Cancel sent with its request is compared
 exactly; a case whose Cancel loses the race to its call's end against
 `adtb serve` goes in that list.
 

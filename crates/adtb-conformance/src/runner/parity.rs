@@ -129,9 +129,22 @@ struct Lists {
 }
 
 fn read_lists() -> Result<Lists, String> {
+    let serve = read_differs("serve-differs.txt", SERVE_DIFFERS)?;
+    for (i, d) in serve.iter().enumerate() {
+        let mixed = serve[..i].iter().any(|e| {
+            (e.case, e.line) == (d.case, d.line)
+                && (e.agrees != d.agrees || d.agrees == Agrees::Yes)
+        });
+        if mixed {
+            return Err(format!(
+                "serve-differs.txt: {} is listed at line {} as agreeing or of two kinds",
+                d.case, d.line
+            ));
+        }
+    }
     Ok(Lists {
         differs: read_differs("parity-differs.txt", DIFFERS)?,
-        serve: read_differs("serve-differs.txt", SERVE_DIFFERS)?,
+        serve,
         reach: read_reach()?,
     })
 }
@@ -234,31 +247,78 @@ fn lists() -> Result<&'static Lists, &'static str> {
     LISTS.as_ref().map_err(String::as_str)
 }
 
-/// Returns the lines before `before`, every line when `None`, at which `parity-differs.txt` and
-/// `serve-differs.txt` list case `case` as differing, less those `serve-differs.txt` lists it as
-/// agreeing or varying at, and the lines it lists it as varying at; or the first line they
-/// cannot read.
+/// How a replay of a case against `adtb serve` differs at one line, as the lists state it.
 #[cfg(feature = "scripts")]
-pub(crate) fn listed_before(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ServeLine {
+    /// It differs with exactly these messages.
+    Differs(Vec<&'static str>),
+    /// It agrees, or differs with each of its messages one of these.
+    Varies(Vec<&'static str>),
+    /// It differs with as many messages as the parity over the simulated network lists, these,
+    /// in whatever form the replay states them.
+    Parity(Vec<&'static str>),
+}
+
+#[cfg(feature = "scripts")]
+impl ServeLine {
+    /// Returns whether the differences `got` at the line are those it states.
+    pub(crate) fn admits(&self, got: &[&str]) -> bool {
+        match self {
+            ServeLine::Differs(want) => {
+                let (mut want, mut got) = (want.clone(), got.to_vec());
+                want.sort_unstable();
+                got.sort_unstable();
+                want == got
+            }
+            ServeLine::Varies(forms) => got.iter().all(|g| forms.contains(g)),
+            ServeLine::Parity(listed) => got.len() == listed.len(),
+        }
+    }
+}
+
+/// Returns how a replay of case `case` against `adtb serve` differs at each line before
+/// `before`, every line when `None`, a line absent where it agrees: as `serve-differs.txt` lists
+/// it at the line, else as `parity-differs.txt` does; or the first line they cannot read.
+#[cfg(feature = "scripts")]
+pub(crate) fn serve_listed(
     case: &str,
     before: Option<usize>,
-) -> Result<(BTreeSet<usize>, BTreeSet<usize>), &'static str> {
+) -> Result<BTreeMap<usize, ServeLine>, &'static str> {
     let l = lists()?;
     let of_case = |d: &&Listed| d.case == case && before.is_none_or(|b| d.line < b);
-    let lines = |a: Agrees| -> BTreeSet<usize> {
-        (l.serve.iter().filter(of_case))
-            .filter(|d| d.agrees == a)
-            .map(|d| d.line)
-            .collect()
-    };
-    let (agreed, varying) = (lines(Agrees::Yes), lines(Agrees::Either));
-    let differs = (l.differs.iter().chain(&l.serve))
-        .filter(of_case)
-        .filter(|d| d.agrees == Agrees::No)
-        .map(|d| d.line)
-        .filter(|at| !agreed.contains(at) && !varying.contains(at))
-        .collect();
-    Ok((differs, varying))
+    let mut out: BTreeMap<usize, ServeLine> = BTreeMap::new();
+    for d in l.differs.iter().filter(of_case) {
+        if !l.serve.iter().any(|s| s.case == case && s.line == d.line) {
+            match out.entry(d.line).or_insert(ServeLine::Parity(Vec::new())) {
+                ServeLine::Differs(m) | ServeLine::Varies(m) | ServeLine::Parity(m) => {
+                    m.push(d.message);
+                }
+            }
+        }
+    }
+    for d in l.serve.iter().filter(of_case) {
+        let line = match d.agrees {
+            Agrees::Yes => continue,
+            Agrees::No => out.entry(d.line).or_insert(ServeLine::Differs(Vec::new())),
+            Agrees::Either => out.entry(d.line).or_insert(ServeLine::Varies(Vec::new())),
+        };
+        match line {
+            ServeLine::Differs(m) | ServeLine::Varies(m) | ServeLine::Parity(m) => {
+                m.push(d.message);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Returns the reason of each `[question: REASON]` section of `serve-differs.txt` that lists a
+/// difference, or the first line the lists cannot read.
+#[cfg(feature = "scripts")]
+pub(crate) fn serve_questions() -> Result<BTreeSet<&'static str>, &'static str> {
+    Ok((lists()?.serve.iter())
+        .filter_map(|d| d.ruling.filter(|r| r.starts_with("question: ")))
+        .collect())
 }
 
 /// Returns the name of each case `parity-differs.txt` or `parity-reach.txt` lists, as the runner
