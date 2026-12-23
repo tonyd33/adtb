@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,7 +40,9 @@ pub(crate) struct Replayed {
     pub(crate) started: usize,
     pub(crate) reaped: usize,
     pub(crate) sent: BTreeMap<Message, usize>,
-    /// The bytes of setup copies held at once, now and at most.
+    /// The bytes of every setup copy.
+    copied: Bytes,
+    /// The bytes on disk of the setup copies held at once, now and at most.
     held: (u64, u64),
 }
 
@@ -94,12 +97,14 @@ pub(crate) fn replay(
         .collect();
     let out = format!(
         "replay rust: {} traces, {} operations, {} servers started, {} reaped, {jobs} at once, \
-         at most {} bytes of setup copies held\n\
+         {} bytes of setups copied, {} of them on disk, at most {} at once\n\
          replay rust: messages sent: {}\n",
         counts.traces,
         counts.ops,
         counts.started,
         counts.reaped,
+        counts.copied.long,
+        counts.copied.held,
         counts.held.1,
         sent.join(", ")
     );
@@ -217,7 +222,7 @@ struct Served<'c> {
     /// The directory of the copy of the setup the server serves.
     dir: PathBuf,
     sock: PathBuf,
-    /// The bytes of the copy.
+    /// The bytes on disk of the copy.
     bytes: u64,
     counts: &'c Mutex<Replayed>,
 }
@@ -244,9 +249,11 @@ impl<'c> Served<'c> {
             bytes: 0,
             counts,
         };
-        served.bytes = copied(&at.join("setup"), &slot.dir)?;
+        let bytes = copied(&at.join("setup"), &slot.dir)?;
+        served.bytes = bytes.held;
         {
             let mut c = lock(counts);
+            c.copied.add(bytes);
             c.held.0 += served.bytes;
             c.held.1 = c.held.1.max(c.held.0);
         }
@@ -347,22 +354,53 @@ impl Drop for Served<'_> {
     }
 }
 
-/// Copy the files under `from` to `to`, keeping the tree. Returns the bytes of the files.
-fn copied(from: &Path, to: &Path) -> Result<u64, String> {
-    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    let mut bytes = 0;
-    for e in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
-        let p = e.map_err(|e| e.to_string())?.path();
-        let name = p.file_name().ok_or("a file with no name")?;
-        if p.is_dir() {
-            bytes += copied(&p, &to.join(name))?;
-        } else {
-            let read = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            bytes += read.len() as u64;
-            super::sparse(&to.join(name), &read)?;
-        }
+/// The bytes of files: their length and what of it the filesystem holds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bytes {
+    long: u64,
+    held: u64,
+}
+
+impl Bytes {
+    fn add(&mut self, other: Bytes) {
+        self.long += other.long;
+        self.held += other.held;
     }
-    Ok(bytes)
+}
+
+/// Copy the directory `from` to the new directory `to`, reading and writing only the data of a file
+/// with holes. Returns the bytes of the copy.
+fn copied(from: &Path, to: &Path) -> Result<Bytes, String> {
+    let copy = Command::new("cp")
+        .args(["--recursive", "--sparse=auto", "--no-target-directory"])
+        .args([from, to])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cp does not start: {e}"))?;
+    if !copy.status.success() {
+        let err = String::from_utf8_lossy(&copy.stderr);
+        return Err(format!("{} is not copied: {err}", from.display()));
+    }
+    bytes_of(to)
+}
+
+/// Returns the bytes of the files under `dir`.
+fn bytes_of(dir: &Path) -> Result<Bytes, String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut out = Bytes::default();
+    for e in fs::read_dir(dir).map_err(failed)? {
+        let e = e.map_err(failed)?;
+        let file = e.metadata().map_err(failed)?;
+        out.add(if file.is_dir() {
+            bytes_of(&e.path())?
+        } else {
+            Bytes {
+                long: file.len(),
+                held: file.blocks() * 512,
+            }
+        });
+    }
+    Ok(out)
 }
 
 /// The connections of one replay by role and bundle, the outcome of each connect that failed,
