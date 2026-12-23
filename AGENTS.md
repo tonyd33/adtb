@@ -74,7 +74,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   reports them stopped and the others as did not run, and marks `target/test.txt` partial when
   the suite was stopped. Otherwise, as in CI, clippy runs first in the shared target, then the
   build, then the suite, then the damage profile, then the `sdk` stage; a failed stage of clippy or the build leaves
-  those after it as did not run. `target/test.txt` holds the suite's output, or the build's
+  those after it as did not run. Each stage runs in a process group of its own; on SIGINT or
+  SIGTERM the check kills every stage running with every process under it, reports them stopped,
+  starts no other and fails. `target/test.txt` holds the suite's output, or the build's
   output marked as a build failure, or a line that the suite did not run. Each stage's output goes to
   `target/check/STAGE.log`, and the fetch's and each stage's outcome and wall time, with the whole check's, to
   `target/check/times.tsv`; the check prints each stage's wall time as it ends and the whole

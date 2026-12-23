@@ -15,6 +15,7 @@ mod ratchet;
 mod repo;
 mod scope;
 mod sdk;
+mod signals;
 mod size;
 mod step;
 mod test;

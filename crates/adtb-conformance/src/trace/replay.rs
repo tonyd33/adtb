@@ -61,12 +61,8 @@ pub(crate) fn replay(
 ) -> Result<(String, Vec<String>), String> {
     let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let all = traces(dir)?;
-    let pid = std::process::id();
-    let work = dir.join(format!(".replay-{pid}"));
-    let socks = std::env::temp_dir().join(format!("adtb-replay-{pid}"));
-    for d in [&work, &socks] {
-        fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
+    let dirs = Dirs::made(dir)?;
+    let (work, socks) = (&dirs.work, &dirs.socks);
     let counts = Mutex::new(Replayed::default());
     let problems = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
@@ -86,9 +82,7 @@ pub(crate) fn replay(
             });
         }
     });
-    for d in [&work, &socks] {
-        fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
+    dirs.removed()?;
     let mut counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
     counts.traces = all.len();
     let mut problems = problems
@@ -119,6 +113,97 @@ pub(crate) fn replay(
         problems.push(format!("replay rust: no trace sends {}", m.name()));
     }
     Ok((out, problems))
+}
+
+/// The directories one replay keeps its copies and sockets in, removed when dropped, a panic's
+/// unwinding included.
+struct Dirs {
+    /// The directory of copies, in the directory of the traces, named for this process.
+    work: PathBuf,
+    /// The directory of sockets, in the system's temporary directory, named for this process and
+    /// a count, short enough for a socket's path.
+    socks: PathBuf,
+    removed: bool,
+}
+
+/// The prefix of a replay's directory of sockets.
+const SOCKS: &str = "adtb-replay-";
+/// The prefix of a replay's directory of copies.
+const WORK: &str = ".replay-";
+
+impl Dirs {
+    /// Make the directories of a replay of the traces under `traces`, removing first each a replay
+    /// whose process is gone left there or in the temporary directory.
+    fn made(traces: &Path) -> Result<Dirs, String> {
+        let temp = std::env::temp_dir();
+        stale_removed(&temp, SOCKS)?;
+        stale_removed(traces, WORK)?;
+        let pid = std::process::id();
+        let work = traces.join(format!("{WORK}{pid}"));
+        fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        let mut dirs = Dirs {
+            work,
+            socks: PathBuf::new(),
+            removed: false,
+        };
+        for n in 0.. {
+            let socks = temp.join(format!("{SOCKS}{pid}-{n}"));
+            match fs::create_dir(&socks) {
+                Ok(()) => {
+                    dirs.socks = socks;
+                    return Ok(dirs);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: {e}", socks.display())),
+            }
+        }
+        Err("no name for a directory of sockets is free".to_owned())
+    }
+
+    /// Remove both directories.
+    fn removed(mut self) -> Result<(), String> {
+        self.removed = true;
+        for d in [&self.work, &self.socks] {
+            if d.as_os_str().is_empty() {
+                continue;
+            }
+            fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Dirs {
+    fn drop(&mut self) {
+        if self.removed {
+            return;
+        }
+        for d in [&self.work, &self.socks] {
+            if !d.as_os_str().is_empty() && fs::remove_dir_all(d).is_err() {
+                // The next replay removes what is left once this process is gone.
+            }
+        }
+    }
+}
+
+/// Remove each directory in `dir` named `PREFIX` and a pid, then any `-N`, whose process is no
+/// longer alive. A directory of a pid that names a live process stays, whatever process that is.
+fn stale_removed(dir: &Path, prefix: &str) -> Result<(), String> {
+    for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let path = e.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let Some(rest) =
+            (path.file_name().and_then(|n| n.to_str())).and_then(|n| n.strip_prefix(prefix))
+        else {
+            continue;
+        };
+        let Ok(pid) = rest.split('-').next().unwrap_or_default().parse::<u32>() else {
+            continue;
+        };
+        if !Path::new("/proc").join(pid.to_string()).exists() {
+            fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -599,3 +684,34 @@ fn answered<T>(got: &Result<T, ClientError>) -> bool {
     matches!(got, Ok(_) | Err(ClientError::Server(_)))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A replay's directories go when it unwinds from a panic, and a directory another replay left
+    /// goes only once that replay's process is gone.
+    #[test]
+    fn a_replay_removes_its_directories_on_a_panic_and_a_dead_replays_only() {
+        let traces = Dirs::made(&std::env::temp_dir()).expect("a directory is made");
+        let root = traces.socks.clone();
+        let made = Dirs::made(&root).expect("the directories are made");
+        let (work, socks) = (made.work.clone(), made.socks.clone());
+        let returned = std::panic::catch_unwind(move || {
+            let _held = made;
+            panic!("a replay thread panics");
+        });
+        assert_eq!(None, returned.ok(), "the replay panicked");
+        assert_eq!((false, false), (work.exists(), socks.exists()));
+        let mut gone = Command::new("true").spawn().expect("a child starts");
+        gone.wait().expect("the child is reaped");
+        let dead = root.join(format!("{WORK}{}", gone.id()));
+        let live = root.join(format!("{WORK}{}", std::process::id()));
+        for d in [&dead, &live] {
+            fs::create_dir(d).expect("a directory is made");
+        }
+        stale_removed(&root, WORK).expect("the stale directories are removed");
+        assert_eq!((false, true), (dead.exists(), live.exists()));
+        fs::remove_dir(&live).expect("the live directory is removed");
+        traces.removed().expect("the directories are removed");
+    }
+}

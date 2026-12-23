@@ -484,7 +484,12 @@ Each test that starts `adtb serve` owns it:
 
 The `sdk` stage starts each runner in a process group of its own and
 kills that group when the runner exits, so a server a killed runner
-left is not left running. Each runner counts the servers it started
+left is not left running. `cargo xtask check` starts each stage in a
+process group of its own and, on SIGINT or SIGTERM, kills every stage
+running with every process under it, the runner's group included,
+starts no other and fails. The Rust replayer removes its directories on
+every path, a panic included, and removes a directory another replay
+left only once that replay's process is gone. Each runner counts the servers it started
 and reaped and fails when they differ (§3.5).
 
 ## 7. Notes for the implementation

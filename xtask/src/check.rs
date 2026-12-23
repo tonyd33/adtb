@@ -1,8 +1,10 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::step::{self, say};
 use crate::tree::{self, Pidfd};
 use crate::workspace::Workspace;
-use crate::{grammar, layers, lint, repo, scope, sdk, size, test};
+use crate::{grammar, layers, lint, repo, scope, sdk, signals, size, test};
 
 /// The variable naming the directory of a nightly toolchain with Miri.
 const NIGHTLY: &str = "ADTB_NIGHTLY_BIN";
@@ -143,6 +145,7 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     let program =
         std::env::current_exe().map_err(|e| format!("xtask check: no path to xtask: {e}"))?;
     tree::adopt_orphans().map_err(|e| format!("xtask check: {e}"))?;
+    signals::block().map_err(|e| format!("xtask check: {e}"))?;
     let launch = Launch {
         program,
         logs,
@@ -150,8 +153,18 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
         children: Mutex::default(),
     };
     let (sender, ended) = mpsc::channel();
+    let ending = AtomicBool::new(false);
     let failed = thread::scope(|s| {
         let launch = &launch;
+        let ending = &ending;
+        let watcher = s.spawn(move || {
+            while !ending.load(Ordering::Acquire) {
+                if let Some(signal) = signals::taken() {
+                    return launch.interrupt(signal);
+                }
+            }
+            Ok(())
+        });
         for stage in FREE {
             let sender = sender.clone();
             s.spawn(move || launch.run(stage, &[]).map(|ran| sender.send(ran)));
@@ -214,14 +227,16 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
             if ran.stage == Stage::Clippy && !ran.passed() {
                 launch.stop()?;
             }
-            if ran.stage == Stage::Tests && matches!(ran.outcome, Outcome::Stopped) {
-                mark_stopped(&workspace.target.join("test.txt"))?;
+            if let (Stage::Tests, Outcome::Stopped(why)) = (ran.stage, &ran.outcome) {
+                mark_stopped(&workspace.target.join("test.txt"), why)?;
             }
             if ran.failed() {
                 failed.push(ran.stage.name());
             }
             ended_stages.push(ran.stage);
         }
+        ending.store(true, Ordering::Release);
+        (watcher.join()).map_err(|_| "xtask check: the signal watcher panicked".to_owned())??;
         for stage in BUILT.into_iter().filter(|s| !ended_stages.contains(s)) {
             say(format_args!("xtask check: {} did not run", stage.name()))?;
             rows.push_str(&format!("{}\tdid not run\t\n", stage.name()));
@@ -234,6 +249,11 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
             .map_err(|e| format!("xtask check: writing {}: {e}", times.display()))?;
         Ok::<_, String>(failed)
     })?;
+    if let Some(signal) = launch.children().interrupted {
+        return Err(format!(
+            "check interrupted by signal {signal}: every stage running was killed"
+        ));
+    }
     if failed.is_empty() {
         Ok(())
     } else {
@@ -345,6 +365,8 @@ struct Children {
     running: Vec<(Stage, Pidfd)>,
     stopped: bool,
     killed: Vec<Stage>,
+    /// The signal that interrupted the check, after which no stage starts.
+    interrupted: Option<libc::c_int>,
 }
 
 /// A stage that ended: its name, its log, its wall time and how it ended.
@@ -357,8 +379,8 @@ struct Ran {
 
 enum Outcome {
     Exited(ExitStatus),
-    /// Killed after clippy failed.
-    Stopped,
+    /// Killed after clippy failed or the check was interrupted, as it says.
+    Stopped(&'static str),
     /// Did not start, or could not be waited for.
     Lost(String),
 }
@@ -407,8 +429,10 @@ impl Launch {
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
+        command.process_group(0);
+        signals::unblocked(&mut command);
         let mut children = self.children();
-        if BUILT.contains(&stage) && children.stopped {
+        if (BUILT.contains(&stage) && children.stopped) || children.interrupted.is_some() {
             return Ok(None);
         }
         let mut child = command
@@ -431,13 +455,17 @@ impl Launch {
     /// only once taken, so `stop` signals no reaped pid.
     fn wait(&self, stage: Stage, mut child: Child, exit: &Pidfd) -> Outcome {
         let exited = exit.exited(-1);
-        let killed = {
+        let (killed, why) = {
             let mut children = self.children();
             children.running.retain(|(running, _)| *running != stage);
-            children.killed.contains(&stage)
+            let why = match children.interrupted {
+                Some(_) => "the check was interrupted",
+                None => "clippy failed",
+            };
+            (children.killed.contains(&stage), why)
         };
         match (exited, child.wait()) {
-            (_, Ok(status)) if killed && !status.success() => Outcome::Stopped,
+            (_, Ok(status)) if killed && !status.success() => Outcome::Stopped(why),
             (Ok(_), Ok(status)) => Outcome::Exited(status),
             (Err(e), Ok(status)) => Outcome::Lost(format!("{e}; it then ended: {status}")),
             (_, Err(e)) => Outcome::Lost(format!("waiting for it: {e}")),
@@ -472,20 +500,39 @@ impl Launch {
         Ok(())
     }
 
+    /// Kill every stage running with every process under it, a stage's process group of its own
+    /// included, and start none, for `signal`.
+    fn interrupt(&self, signal: libc::c_int) -> Result<(), String> {
+        let mut children = self.children();
+        children.interrupted = Some(signal);
+        let mut killed = Vec::new();
+        for (stage, held) in &children.running {
+            killed.push(*stage);
+            for pid in tree::kill(held).map_err(|e| format!("xtask check: interrupted: {e}"))? {
+                say(format_args!(
+                    "xtask check: process {pid} under {} survived the kill",
+                    stage.name()
+                ))?;
+            }
+        }
+        children.killed.extend(killed);
+        Ok(())
+    }
+
     fn children(&self) -> MutexGuard<'_, Children> {
         self.children.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// Append to the tests' output in `out` that the run was stopped.
-fn mark_stopped(out: &Path) -> Result<(), String> {
+fn mark_stopped(out: &Path, why: &str) -> Result<(), String> {
     std::fs::OpenOptions::new()
         .append(true)
         .open(out)
         .and_then(|mut file| {
             writeln!(
                 file,
-                "xtask test: stopped, since clippy failed; this output is partial"
+                "xtask test: stopped, since {why}; this output is partial"
             )
         })
         .map_err(|e| format!("xtask check: marking {}: {e}", out.display()))
@@ -497,13 +544,13 @@ impl Ran {
     }
 
     fn failed(&self) -> bool {
-        !self.passed() && !matches!(self.outcome, Outcome::Stopped)
+        !self.passed() && !matches!(self.outcome, Outcome::Stopped(_))
     }
 
     fn word(&self) -> &'static str {
         match self.outcome {
             Outcome::Exited(status) if status.success() => "passed",
-            Outcome::Stopped => "stopped",
+            Outcome::Stopped(_) => "stopped",
             Outcome::Exited(_) | Outcome::Lost(_) => "failed",
         }
     }
@@ -515,9 +562,9 @@ impl Ran {
             Outcome::Exited(status) if status.success() => {
                 return say(format_args!("xtask check: {name} passed in {secs:.1} s"));
             }
-            Outcome::Stopped => {
+            Outcome::Stopped(why) => {
                 return say(format_args!(
-                    "xtask check: {name} stopped after {secs:.1} s, since clippy failed"
+                    "xtask check: {name} stopped after {secs:.1} s, since {why}"
                 ));
             }
             Outcome::Exited(status) => status.to_string(),
