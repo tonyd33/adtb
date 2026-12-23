@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_store::storage::LoggedCommit;
+use adtb_testkit::Rng;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 
@@ -60,12 +61,31 @@ fn users(db: &Database<SimRuntime>) -> BTreeSet<i64> {
         .collect()
 }
 
-/// Returns the position of each `Commit` row of `db`, by its sequence number.
-fn commit_rows(db: &Database<SimRuntime>) -> BTreeMap<String, Position> {
-    let text = "from a in catalog::audit.Commit select \
-                { seq: a.seq, epoch: a.position.epoch, lsn: a.position.lsn }";
+/// Returns, in hex as a query prints it, the BLAKE3-256 hash of the change set of the insert of
+/// user `id`: one constructor relation, `users` (relation variable id 1026) and `User` (tag
+/// 1025) as `uvarint`s, then one inserted row, its key as eight little-endian bytes and its name
+/// as a length and its bytes, and no deleted row.
+fn changes_of(id: i64) -> String {
+    let name = format!("user {id}");
+    let mut set = vec![1, 0x82, 0x08, 0x81, 0x08, 1];
+    set.extend(id.to_le_bytes());
+    set.push(u8::try_from(name.len()).expect("a name under 128 bytes"));
+    set.extend(name.as_bytes());
+    set.push(0);
+    format!("0x{}", blake3::hash(&set).to_hex())
+}
+
+/// Returns the position of each `Commit` row of `db`, by the user of `users` its change set
+/// inserts.
+///
+/// Panics:
+/// - A row's change set inserts no user of `users`, or two rows insert one.
+fn commit_rows(db: &Database<SimRuntime>, users: &BTreeSet<i64>) -> BTreeMap<i64, Position> {
+    let text = "from a in catalog::audit.Commit \
+                select { changes: a.changes, epoch: a.position.epoch, lsn: a.position.lsn }";
+    let of: BTreeMap<String, i64> = users.iter().map(|&id| (changes_of(id), id)).collect();
     let rows = api::query(db, text);
-    (rows.iter())
+    let placed: Vec<(i64, Position)> = (rows.iter())
         .map(|r| {
             let field = |name: &str| {
                 let at = r.find(&format!("{name}: ")).expect("the field prints") + name.len() + 2;
@@ -77,9 +97,16 @@ fn commit_rows(db: &Database<SimRuntime>) -> BTreeMap<String, Position> {
                 epoch: part("epoch"),
                 lsn: part("lsn"),
             };
-            (field("seq"), at)
+            let changes = field("changes");
+            let id = of.get(&changes).unwrap_or_else(|| {
+                panic!("the change set {changes} inserts a user of the database")
+            });
+            (*id, at)
         })
-        .collect()
+        .collect();
+    let by_user: BTreeMap<i64, Position> = placed.iter().copied().collect();
+    assert_eq!(by_user.len(), placed.len(), "one row inserts each user");
+    by_user
 }
 
 /// Run round `round` on `sim`: three writers commit one user each at a time from user
@@ -100,7 +127,8 @@ fn crashed_round(sim: &mut Sim, round: u64) -> Seen {
                 }
             }
         });
-        rt.crash_after(Duration::from_micros(4000 + 1500 * (round % 8)));
+        let mut draw = Rng::new(round);
+        rt.crash_after(Duration::from_micros(4000 + draw.below(12_000)));
         for w in 0..3 {
             let (db, rt_w, seen) = (db.clone(), rt.clone(), shared.clone());
             rt.spawn("writer", move || {
@@ -141,7 +169,7 @@ impl Reached {
     /// [`each_commit_row_holds_the_position_of_its_commit_record_across_crashes`] states.
     fn check(&mut self, db: &Database<SimRuntime>, round: u64, seen: &Seen) {
         let users = users(db);
-        let rows = commit_rows(db);
+        let rows = commit_rows(db, &users);
         let logged: Vec<LoggedCommit> = db.testing().probe().logged_commits();
         let by_lsn: BTreeMap<u64, &LoggedCommit> =
             logged.iter().map(|c| (c.lsn.get(), c)).collect();
@@ -152,26 +180,26 @@ impl Reached {
             "round {round}: positions repeat"
         );
         assert_eq!(
-            users.len(),
-            rows.len(),
-            "round {round}: a row for each user"
+            users,
+            rows.keys().copied().collect::<BTreeSet<_>>(),
+            "round {round}: a row for each user, inserting it"
         );
         for (id, at) in &seen.acked {
-            assert!(users.contains(id), "round {round}: user {id} lost");
-            assert!(
-                positions.contains(at),
-                "round {round}: no row at {at:?} of {id}"
+            assert_eq!(
+                rows.get(id),
+                Some(at),
+                "round {round}: the row of user {id} holds the position it was acknowledged with"
             );
             self.checked.insert(*at);
         }
-        for (seq, at) in &rows {
+        for (id, at) in &rows {
             let commit = by_lsn.get(&at.lsn).unwrap_or_else(|| {
-                panic!("round {round}: row {seq} at {at:?} names no commit record")
+                panic!("round {round}: the row of user {id} at {at:?} names no commit record")
             });
             assert_eq!(
                 vec![at.epoch],
                 commit.stamps.iter().map(|s| s.1).collect::<Vec<_>>(),
-                "round {round}: the stamps of the commit of row {seq}"
+                "round {round}: the stamps of the commit of the row of user {id}"
             );
         }
         self.lost += seen.logged.iter().filter(|id| !users.contains(id)).count();
@@ -207,7 +235,8 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
             .unwrap();
     });
     let (mut reached, mut crashed) = (Reached::default(), 0);
-    draw_until(sweep(0..8), 8..64, &mut |round| {
+    let kept = sweep(0..8);
+    draw_until(kept.clone(), kept.end..kept.end + 56, &mut |round| {
         let seen = crashed_round(&mut sim, round);
         crashed += 1;
         process::run(&mut sim, |rt| {
@@ -217,6 +246,15 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
         });
         reached.short()
     });
+    eprintln!(
+        "reached over {crashed} rounds: {} acknowledged commits checked against 64, {} lost to their \
+         crash against 2, {} stamps after an owed image against 2, {} batches of two stamped \
+         commits against 2",
+        reached.checked.len(),
+        reached.lost,
+        reached.imaged.len(),
+        reached.shared.len()
+    );
     assert_reached("a crashed round", crashed, 1);
     assert_reached("an acknowledged commit checked", reached.checked.len(), 64);
     assert_reached("a commit logged and lost to its crash", reached.lost, 2);
@@ -228,7 +266,8 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
     assert_reached("a batch of two stamped commits", reached.shared.len(), 2);
     process::run(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &log(), &reopen()).unwrap();
-        let rows = commit_rows(&db);
+        let users = users(&db);
+        let rows = commit_rows(&db, &users);
         api::results(&db, r#"dump to "rows-dump""#);
         db.close().unwrap();
         let archive = ArchiveTarget::path("rows-dump").unwrap();
@@ -237,7 +276,7 @@ fn each_commit_row_holds_the_position_of_its_commit_record_across_crashes() {
         compact_in(rt.clone(), FILE, "compacted.adt", &reopen()).unwrap();
         for copy in ["restored.adt", "compacted.adt"] {
             let db = open::open(&rt, copy, &log(), &reopen()).unwrap();
-            assert_eq!(rows, commit_rows(&db), "{copy}");
+            assert_eq!(rows, commit_rows(&db, &users), "{copy}");
             db.close().unwrap();
         }
     });
