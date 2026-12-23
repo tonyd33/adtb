@@ -24,6 +24,7 @@ use super::schema::Rel;
 use super::{Broken, Database, EngineRow, Error};
 
 const VACUUMS: CatRelId = engine_rel::VACUUMS.id();
+const REQUEST_MARKS: CatRelId = engine_rel::REQUEST_MARKS.id();
 const CTOR_STATS: CatRelId = engine_rel::CTOR_STATS.id();
 const FIELD_STATS: CatRelId = engine_rel::FIELD_STATS.id();
 const FIELD_VALUES: CatRelId = engine_rel::FIELD_VALUES.id();
@@ -217,6 +218,7 @@ impl<R: Runtime> Database<R> {
             QUERY_STATS => self.query_stats(),
             QUERY_CTOR_STATS => self.query_ctor_stats(),
             ARCHIVE => self.archive_rows(),
+            REQUEST_MARKS => self.request_marks(),
             CONFLICTS => self.conflict_rows(),
             HORIZONS => self.horizon_rows(),
             SESSIONS | CALLS | WAIT_SAMPLES | WAIT_TOTALS => {

@@ -788,7 +788,9 @@ fn line_edits(lines: &[String]) -> Vec<Edit> {
             i if part_name(&lines[i]) == "security" => {
                 Answer::Damaged("bundles/tool-1.0".to_owned())
             }
-            i if part_name(&lines[i]).ends_with(".txt") => Answer::Restored,
+            i if part_name(&lines[i]).ends_with(".txt") || part_name(&lines[i]) == "requests" => {
+                Answer::Restored
+            }
             i => Answer::Damaged(part_name(&lines[i])),
         };
         cases.push((format!("drop {i}"), dropped, expect));
@@ -1187,9 +1189,9 @@ type Strikes = fn(&Struck) -> bool;
 /// Failed ops the default profile always searches: a read while the new file is formatted, a read
 /// of a catalog page while the new file first opens, and the listing of its log when it reopens.
 const PINNED: [(u64, Strikes); 3] = [
-    (91, reads_the_created_file),
-    (102, reads_the_created_file),
-    (932, lists_the_restored_log),
+    (95, reads_the_created_file),
+    (106, reads_the_created_file),
+    (936, lists_the_restored_log),
 ];
 
 #[test]

@@ -1,0 +1,43 @@
+# A dump holds the recorded replies of committed requests and the clients' marks, and its restore
+# keeps them: a resend after the restore returns its reply without running, and a reused number is
+# refused. No role is granted the relation that keeps them.
+use binding
+
+as owner request 1 run
+  insert customers { name: "one" }
+
+as owner request 2 run
+  insert customers { name: "two" }
+
+query
+  from m in sys::request_marks select m
+----
+RequestMark { id: request_marks.key(1), client: "616474622d7363726970742d72756e01", low: 0, recorded: 2 }
+
+as owner grant error Invalid { detail: "no role is granted `catalog::requests`" }
+  grant read catalog::requests to web
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query
+  from m in sys::request_marks select m
+----
+RequestMark { id: request_marks.key(1), client: "616474622d7363726970742d72756e01", low: 0, recorded: 2 }
+
+as owner request 2 run
+  insert customers { name: "two" }
+
+as owner request 2 error RequestReused
+  insert customers { name: "other" }
+
+query rowsort
+  from c in customers select c.name
+----
+"one"
+"two"

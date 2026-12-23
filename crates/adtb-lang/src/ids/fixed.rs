@@ -763,6 +763,7 @@ pub mod engine_rel {
             COMMIT_TIMES "commit_times",
             SAFE_SNAPSHOTS "safe_snapshots",
             ARCHIVE "archive",
+            REQUEST_MARKS "request_marks",
             FORMAT "format"
         }
     }
@@ -852,6 +853,21 @@ pub mod engine_field {
             ARCHIVE_ARCHIVED "archived" 577,
             ARCHIVE_LAG "lag" 578,
             ARCHIVE_FAILURE "failure" 579,
+        }
+        "sys" "RequestMark" {
+            REQUEST_MARK_ID "id" 363,
+            REQUEST_MARK_CLIENT "client" 364,
+            REQUEST_MARK_LOW "low" 365,
+            REQUEST_MARK_RECORDED "recorded" 366,
+        }
+        "catalog" "Request" {
+            REQUEST_CLIENT "client" 586,
+            REQUEST_NUMBER "number" 587,
+            REQUEST_CALL "call" 588,
+            REQUEST_POSITION "position" 589,
+            REQUEST_ATTEMPTS "attempts" 590,
+            REQUEST_COMMITTED "committed" 591,
+            REQUEST_REPLY "reply" 592,
         }
         "sys" "Vacuum" {
             VACUUM_ID "id" 347,
@@ -995,6 +1011,7 @@ pub mod engine_ctor {
         "sys" "JobKind" { JOB_REINDEX "Reindex", JOB_COMPACT "Compact", JOB_VERIFY "Verify" }
         "sys" "Job" { JOB "Job" }
         "sys" "Vacuum" { VACUUM "Vacuum" }
+        "sys" "RequestMark" { REQUEST_MARK "RequestMark" }
         "sys" "CtorStats" { CTOR_STATS "CtorStats" }
         "sys" "FieldStats" { FIELD_STATS "FieldStats" }
         "sys" "FieldValue" { FIELD_VALUE "FieldValue" }

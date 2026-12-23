@@ -30,6 +30,7 @@ d/generators
 d/ids
 d/log
 d/manifest
+d/requests
 d/security
 d/settings
 

@@ -29,6 +29,7 @@ mod quarantine;
 mod query_stats;
 mod query_windows;
 mod reindex;
+mod request_marks;
 mod restore;
 mod rot;
 mod schema;

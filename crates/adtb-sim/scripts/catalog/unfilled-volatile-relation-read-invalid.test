@@ -4,6 +4,3 @@ use empty
 
 error Invalid { detail: "a read of `sys::collations` does not run in this engine yet" }
   from c in sys::collations select c
-
-error Invalid { detail: "a read of `sys::request_marks` does not run in this engine yet" }
-  from m in sys::request_marks select m

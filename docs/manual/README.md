@@ -84,9 +84,8 @@ specification describes:
   sources, log shipping and embedded replicas.
 - Key rotation: the engine refuses `rotate key` and `destroy key` with
   "does not run in this engine yet".
-- The collation list and request marks: a read of `sys::collations` or
-  `sys::request_marks` is refused with "a read of `sys::collations` does
-  not run in this engine yet", naming the relation.
+- The collation list: a read of `sys::collations` is refused with "a
+  read of `sys::collations` does not run in this engine yet".
 - File settings the engine does not read yet: `set setting` of
   `StreamIdleLimit`, `SafePointDelay`, `ReplicaWait`,
   `FeedRetention`,

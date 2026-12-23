@@ -1,6 +1,7 @@
 # Once a committed request's reply is past the `RequestWindow`, its number and every lower one
 # without a record are below the client's low-water mark: a resend of them is refused
 # `RequestExpired` and does not run, while a request above the mark runs and its reply is kept.
+# `sys::request_marks` shows the client's mark and the replies kept.
 seed 3
 use binding
 
@@ -35,3 +36,8 @@ query rowsort
 "five"
 "seven"
 "six"
+
+query
+  from m in sys::request_marks select m
+----
+RequestMark { id: request_marks.key(1), client: "616474622d7363726970742d72756e01", low: 6, recorded: 2 }

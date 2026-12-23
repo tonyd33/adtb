@@ -274,8 +274,9 @@ states. Postconditions the engine provides to the server:
 - A client's low-water mark is one above the highest number of that
   client whose record has been purged at the end of the retention
   window.
-- The recorded ids and low-water marks are a system relation,
-  `catalog::requests`.
+- The recorded ids and low-water marks are rows of `catalog::requests`,
+  which no role but the schema owner reads; `sys::request_marks` derives
+  each client's marks from them at each read.
 - One gate admits a request id: the server's call submit for a call
   and the commit of an interactive transaction both pass it before
   anything runs. It refuses a request id on a call that cannot carry

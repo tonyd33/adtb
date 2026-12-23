@@ -1,5 +1,6 @@
 # A resend of a request that committed, with the same call and arguments, returns the reply the
-# request committed with, its rows included, and does not run again.
+# request committed with, its rows included, and does not run again. Each send is a call the audit
+# records as succeeded.
 seed 1
 use binding
 as ann register web-1.0 pins 2 edition "2026-10" lease 8d use binding-app
@@ -30,6 +31,11 @@ query rowsort
 ----
 "new"
 "text"
+
+query
+  count(a for a in catalog::audit.Call where a.role == "web" and a.origin == Registered { bundle: "web-1.0", query: 6 } and a.outcome == Succeeded)
+----
+2
 
 query rowsort
   from r in catalog::requests, c in catalog::audit.Commit

@@ -508,8 +508,8 @@ impl<R: Runtime> Call<R> {
             return Ok(Some(Then::Step(Step::Wait)));
         };
         let row = row?;
-        self.role_call = None;
         let results = self.whole(e, row.rows(self.admitted.prepared())?)?;
+        self.audit(e, None)?;
         let (position, attempts) = row.completion();
         self.shared.defer(|s| {
             s.committed = true;

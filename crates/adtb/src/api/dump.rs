@@ -43,6 +43,7 @@ const IDS: &str = "ids";
 const GENERATORS: &str = "generators";
 const SECURITY: &str = "security";
 const SETTINGS: &str = "settings";
+const REQUESTS: &str = "requests";
 const AUDIT: &str = "audit";
 const BUNDLES: &str = "bundles/";
 /// The extension of a data entry in the Arrow form, which a restore reads.
@@ -850,7 +851,12 @@ fn build_entries<R: Runtime>(
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
     let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
     let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
-    let deployed = settings_rows(&schema, settings)?.into_iter();
+    let requests = (entries.get(REQUESTS))
+        .map(|_| section(REQUESTS, &[engine_rel::REQUESTS]))
+        .transpose()?;
+    let deployed = settings_rows(&schema, settings)?
+        .into_iter()
+        .chain(requests.into_iter().flatten());
     let (audit, ledger) =
         super::ledger::read_ledger_text(entry(AUDIT)?).ok_or_else(|| damaged(AUDIT))?;
     let audit =
@@ -1065,7 +1071,7 @@ fn fill<R: Runtime>(
     if let Some((_, _, missing)) = data.iter().find(|(_, _, n)| !entries.contains(n)) {
         return Err(damaged(missing));
     }
-    let mut allowed: BTreeSet<String> = [LOG, IDS, GENERATORS, SECURITY, SETTINGS, AUDIT]
+    let mut allowed: BTreeSet<String> = [LOG, IDS, GENERATORS, SECURITY, SETTINGS, REQUESTS, AUDIT]
         .map(str::to_owned)
         .into();
     for (r, c, name) in &data {
@@ -1409,7 +1415,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
     }
 
     /// Write the database as `tx` reads it to the dump directory `path`, at `target` from `root`
-    /// when given, with a `security` entry when `secured`, encrypted under `phrase` when given,
+    /// when given, with `security` and `requests` entries when `secured`, encrypted under `phrase` when given,
     /// sorting its rows under `grant`. Returns its manifest.
     pub(super) fn dump_to(
         &self,
@@ -1428,8 +1434,8 @@ impl<'e, R: Runtime> Entered<'e, R> {
         w.finish(envelope, snapshot).map_err(refused)
     }
 
-    /// Returns the copy of the database a compaction writes as `tx` reads it, with a `security`
-    /// entry, the rows of [`KEPT`] and no text form of a constructor relation's rows.
+    /// Returns the copy of the database a compaction writes as `tx` reads it, with `security` and
+    /// `requests` entries, the rows of [`KEPT`] and no text form of a constructor relation's rows.
     pub(super) fn copy<'s>(
         &'s self,
         id: super::TxnId,
@@ -1475,8 +1481,8 @@ impl<'e, R: Runtime> Entered<'e, R> {
         })
     }
 
-    /// Write to `sink` the entries of a dump of the database as `tx` reads it, with a `security`
-    /// entry when `secured`, and with `rows`, each constructor relation's rows sorted under it.
+    /// Write to `sink` the entries of a dump of the database as `tx` reads it, with `security`
+    /// and `requests` entries when `secured`, and with `rows`, each constructor relation's rows sorted under it.
     /// Returns the dump's envelope and snapshot.
     ///
     /// Precondition: [`Entered::admit_dump`] admitted the dump.
@@ -1507,6 +1513,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
             let mut security = rows_of(schema, &SECURED, rows)?;
             security.insert(grants.relation(), given);
             sections.push((SECURITY, security));
+            sections.push((REQUESTS, rows_of(schema, &[engine_rel::REQUESTS], rows)?));
         }
         sections.push((SETTINGS, rows_of(schema, &[engine_rel::SETTINGS], rows)?));
         sections.push((AUDIT, rows_of(schema, &[engine_rel::AUDIT], rows)?));

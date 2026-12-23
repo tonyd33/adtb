@@ -705,7 +705,6 @@ Plans are defined in §7.
 | `catalog::tz_releases`, `catalog::zones` | §3.1 |
 | `catalog::roles`, `catalog::credentials`, `catalog::grants`, `catalog::peer_mappings`, `catalog::decoy` | below; [security.md](security.md#2-authentication) |
 | `catalog::audit` | [security.md](security.md#82-the-audit-relation) |
-| `catalog::requests` | below; [transactions.md](transactions.md#9-idempotent-write-calls) |
 
 Roles, their credentials, grants, peer mappings and the decoy key:
 
@@ -772,23 +771,6 @@ peer mapping ([security.md](security.md#22-sources)), tried in
 `ordinal` order. `decoy` holds one row, the 32-byte key of every decoy
 verifier of the file ([security.md](security.md#21-roles)), written
 when the file is created; only the schema owner reads it.
-
-The records of committed requests:
-
-```adt
-type Request = { client: Bytes, number: I64, call: Bytes, position: Position, attempts: I32,
-                 committed: Instant, reply: Option Bytes }
-relation requests : Request key (client, number)
-```
-
-A row of `requests` is a request that committed: its client id and
-number, a digest of the call and its arguments, the position, attempts
-and time it committed at, and its reply. It commits in the
-transaction of the write it records. Once `committed` is past the
-`RequestWindow`, the engine deletes the row when it next admits a
-request of the client, keeping only the highest such number of each
-client with `reply` `None`: its low-water mark is one above that
-number. The encoding of `call` and `reply` is the engine's own.
 
 Rulings: engine/catalog-relations, project/spec/normative/catalog, spec/evolution/product-state/source-state, spec/evolution/operator-type/catalog-sum, spec/evolution/version-hash/value-encoding, spec/evolution/term-encoding/canonical-tokens, spec/evolution/object-ids/every-object, spec/catalog-refs/key-value, spec/default-field-rows/per-field
 
@@ -1682,7 +1664,14 @@ relation request_marks : RequestMark volatile
 ```
 
 `low` is the client's low-water mark and `recorded` the number of
-replies kept for it.
+replies kept for it. The engine keeps the replies and marks in
+`catalog::requests`, which no role but the schema owner reads:
+
+```adt
+type Request = { client: Bytes, number: I64, call: Bytes, position: Position, attempts: I32,
+                 committed: Instant, reply: Option Bytes }
+relation requests : Request key (client, number)
+```
 
 Rulings: ops/waits/activity, ops/waits/sampled, ops/waits/cumulative, ops/limits/watermark/report, ops/conflicts/log, ops/conflicts/counters, ops/conflicts/leak/admin-only, ops/vacuum/progress, spec/catalog/physical/per-ctor-relation
 

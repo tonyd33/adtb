@@ -313,12 +313,17 @@ impl<R: Runtime> Giving<'_, R> {
 
     /// Give a grant on a system relation.
     ///
-    /// Fail with `Invalid` for a grant on `catalog::decoy`, with `Denied` for a grant on
-    /// `catalog::credentials` by any role but the schema owner, and with `Invalid` for any
-    /// privilege but `read`.
+    /// Fail with `Invalid` for a grant on `catalog::decoy` or `catalog::requests`, with `Denied`
+    /// for a grant on `catalog::credentials` by any role but the schema owner, and with `Invalid`
+    /// for any privilege but `read`.
     fn relation(&self, rows: &mut Vec<Grant>, stated: &Stated) -> Result<(), Error> {
-        if stated.names(engine_rel::DECOY.id().raw()) {
-            return Err(Error::invalid("no role is granted `catalog::decoy`"));
+        for (rel, name) in [
+            (engine_rel::DECOY, "catalog::decoy"),
+            (engine_rel::REQUESTS, "catalog::requests"),
+        ] {
+            if stated.names(rel.id().raw()) {
+                return Err(Error::invalid(format!("no role is granted `{name}`")));
+            }
         }
         let credentials = held_id(self.e.schema().ids().relation_id(self.t.credentials)).raw();
         if stated.names(credentials) && self.session.id.0 != OWNER_ID {
