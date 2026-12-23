@@ -1577,7 +1577,7 @@ enum Shows {
 /// page unreadable for good, which opens for verify; a lost write of an engine page past a
 /// recycle beside a damage list page unreadable for good, whose open meets the stale page and
 /// opens; and a lost write of a status page whose settle's rewrite the crash after the tear of an
-/// engine page at 1025 tears.
+/// engine page at 979 tears.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
         2,
@@ -1601,9 +1601,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         6,
-        (1039, Kind::CommitLog),
+        (981, Kind::CommitLog),
         Point {
-            at: 1025,
+            at: 979,
             injection: Injection::Torn,
         },
         Kind::Engine,

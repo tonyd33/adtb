@@ -1,7 +1,7 @@
 //! The faults a case injects, the write-outs it injects them at, and the run of one case: the
 //! sequence with its fault, then every consumer.
 
-use adtb::testing::{Pid, page};
+use adtb::testing::{Pid, Quarantine, page};
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::runtime::{IoError, OpKind};
@@ -12,6 +12,7 @@ use adtb_testkit::search::Files;
 use super::consumers;
 use super::judge::{self, Hit, Verdicts};
 use super::ledger;
+use super::stated::Held;
 use super::world::{self, During, Holdings, Ids, Kind, Op, Placed, Ran, Rel, Rows, WriteOut};
 
 /// How a case damages its page, or after its write-out the log or a checkpoint. A fault of the
@@ -241,8 +242,11 @@ impl Plan {
     }
 
     /// Returns where the observing run placed the incarnation of the page `w` writes, as the
-    /// operation nearest `w`'s that lists that incarnation lists it, else the one structure that
-    /// holds every page of `w`'s kind; `None` when neither places it.
+    /// operation nearest `w`'s that lists that incarnation lists it, else the heap or key index
+    /// of a user relation whose owner `w` carries, else the one structure that holds every page
+    /// of `w`'s kind; `None` when none places it. The observing run may allocate pages
+    /// otherwise than the run that numbered `w`, so no operation need list `w`'s page as `w`
+    /// wrote it.
     pub(super) fn placed_written(&self, w: WriteOut) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
         let op = match w.during {
@@ -258,7 +262,23 @@ impl Plan {
                     .copied()
                     .filter(|placed| self.lists(*placed, w))
             })
+            .or_else(|| self.owned(w))
             .or_else(|| self.sole(w))
+    }
+
+    /// Returns the placement of a page of the heap or key index of a user relation whose owner
+    /// `w` carries.
+    fn owned(&self, w: WriteOut) -> Option<Placed> {
+        let kind = world::class(w.kind, w.owner, &self.ids)?;
+        self.ids.marks.iter().find_map(|(rel, (heap, index))| {
+            let mark = match kind {
+                Kind::Heap => heap,
+                Kind::Index => index,
+                _ => return None,
+            };
+            let named = matches!(mark, Quarantine::Heap(o) | Quarantine::Index(o) if *o == w.owner);
+            named.then_some(((Held::Relation, Some(*mark)), Some(*rel), Some(w.owner)))
+        })
     }
 
     /// Returns the placement of a page of the one structure that holds every page of `w`'s kind.
