@@ -29,11 +29,22 @@ impl Numbers {
 
 /// A write carrying a request number: a Call or CallText outside an interactive transaction, or
 /// a Commit. Every send of it carries the same number and body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     number: u64,
     kind: Kind,
     body: Vec<u8>,
+}
+
+/// Shows no byte of the body, which can hold a password.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("number", &self.number)
+            .field("kind", &self.kind)
+            .field("bytes", &self.body.len())
+            .finish()
+    }
 }
 
 impl Request {

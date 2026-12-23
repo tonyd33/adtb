@@ -433,7 +433,7 @@ fn shell(args: &Args) -> Result<bool, String> {
             roots: roots.as_deref(),
         };
         let backend = remote::Remote::connect(&at, role, &proof)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+            .map_err(|e| format!("connecting to the server: {e}"))?;
         let mut session = Session::new(backend, io::stdout(), io::stderr());
         let ok = session_ran(&mut session, args.text.as_deref())?;
         session.into_backend().close();

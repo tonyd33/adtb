@@ -377,8 +377,7 @@ struct Got {
 fn talk(rt: &SimRuntime, addr: &Addr, of: Decoded, password: &str) -> Got {
     let mut options = client::Options::peer("web", None);
     if matches!(of, Decoded::Challenge | Decoded::ServerFinal) {
-        options.mechanism = "SCRAM-SHA-256".to_owned();
-        options.password = Some(client::Password(password.to_owned()));
+        options.auth = client::Auth::Scram(client::Password(password.to_owned()));
     }
     let mut got = Got {
         connected: Err(client::Error::Closed),

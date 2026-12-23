@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use adtb::OpenSetting;
 use adtb::runtime::{Addr, Clock};
-use adtb_client::{Client, Error as ClientError, Options, Password};
+use adtb_client::{Auth, Client, Error as ClientError, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_wire::wire::{self, Bind, Commit, Param, Type, Value, Version};
 use serde_json::{Value as Json, json};
@@ -628,8 +628,7 @@ impl Conns<'_> {
             .and_then(unhex)
             .unwrap_or_default();
         Options {
-            mechanism: "SCRAM-SHA-256".to_owned(),
-            password: Some(Password(password.to_owned())),
+            auth: Auth::Scram(Password(password.to_owned())),
             client_id: <[u8; 16]>::try_from(id.as_slice()).unwrap_or([0; 16]),
             wait: REPLY,
             ..Options::peer(role, binding)

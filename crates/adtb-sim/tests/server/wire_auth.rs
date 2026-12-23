@@ -317,6 +317,17 @@ fn database(rt: &SimRuntime) -> Database<SimRuntime> {
     db
 }
 
+fn auth(mechanism: &str, password: Option<&str>) -> client::Auth {
+    let password = password.map(|p| client::Password(p.to_owned()));
+    match (mechanism, password) {
+        ("peer", None) => client::Auth::Peer,
+        ("certificate", None) => client::Auth::Certificate,
+        (SCRAM, Some(p)) => client::Auth::Scram(p),
+        (PLUS, Some(p)) => client::Auth::ScramPlus(p),
+        other => panic!("no way to prove a role: {other:?}"),
+    }
+}
+
 fn options(a: &Attempt, certs: &Certs) -> client::Options {
     let roots = [der(&certs.ca)];
     let tls = match a.via {
@@ -332,8 +343,7 @@ fn options(a: &Attempt, certs: &Certs) -> client::Options {
         }
     };
     client::Options {
-        mechanism: a.mechanism.to_owned(),
-        password: a.password.map(|p| client::Password(p.to_owned())),
+        auth: auth(a.mechanism, a.password),
         tls: tls.map(|t| t.expect("the client's TLS loads")),
         wait: WAIT,
         ..client::Options::peer(a.role, None)
@@ -496,8 +506,7 @@ fn each_mechanism_proves_its_role_on_its_transport_and_every_failure_answers_one
         );
         for mechanism in [SCRAM, PLUS] {
             let opts = client::Options {
-                mechanism: mechanism.to_owned(),
-                password: Some(client::Password(PASSWORD.to_owned())),
+                auth: auth(mechanism, Some(PASSWORD)),
                 wait: WAIT,
                 ..client::Options::peer("web", None)
             };
@@ -786,8 +795,7 @@ fn a_password_set_by_text_over_a_session_proves_the_role_and_stays_out_of_its_ca
             .grant_capability("web", adtb::Capability::Schema, false)
             .expect("the capability");
         let web = |password: &str| client::Options {
-            mechanism: SCRAM.to_owned(),
-            password: Some(client::Password(password.to_owned())),
+            auth: auth(SCRAM, Some(password)),
             wait: WAIT,
             ..client::Options::peer("web", None)
         };

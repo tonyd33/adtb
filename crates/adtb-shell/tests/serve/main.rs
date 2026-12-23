@@ -9,7 +9,7 @@ mod workload;
 use std::process::Output;
 
 use adtb::runtime::Addr;
-use adtb_client::{Client, Error, Options, Password};
+use adtb_client::{Auth, Client, Error, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::certs::{Cert, Profile, always, pem};
 use adtb_testkit::scratch::Scratch;
@@ -196,10 +196,7 @@ fn a_role_no_peer_mapping_names_is_refused_and_sigint_stops_the_server() {
     assert_eq!(
         (
             Some(1),
-            format!(
-                "{}: the server refused the connection: AuthFailed\n",
-                served.addrs[0]
-            )
+            "connecting to the server: the server refused the connection: AuthFailed\n".to_owned()
         ),
         (out.status.code(), text(&out.stderr)),
         "{out:?}"
@@ -413,8 +410,7 @@ fn a_tls_listener_serves_scram_with_channel_binding_to_a_client_and_the_shell_an
         other => panic!("a peer Hello over TCP is refused, got {other:?}"),
     }
     let scram = Options {
-        mechanism: "SCRAM-SHA-256-PLUS".to_owned(),
-        password: Some(Password(PASSWORD.to_owned())),
+        auth: Auth::ScramPlus(Password(PASSWORD.to_owned())),
         ..peer
     };
     let mut client = Client::connect(&rt, &addr, &scram).expect("SCRAM over TLS is Ready");
@@ -451,12 +447,12 @@ fn shell_over_tls(dir: &Scratch, tcp: &str, query: &str) {
     let (ca, right, wrong) = (arg(&ca), arg(&right), arg(&wrong));
     let names = [r#""ann""#, r#""bo""#].map(String::from).to_vec();
     let read: Ended = (Some(0), names, String::new());
-    let refused = format!("{tcp}: the server refused the connection: AuthFailed\n");
+    let refused =
+        "connecting to the server: the server refused the connection: AuthFailed\n".to_owned();
     let refused: Ended = (Some(1), Vec::new(), refused);
-    let untrusting = format!(
-        "{tcp}: a TCP address needs --tls-ca FILE, the authorities trusted to issue the server's \
-         certificate\n"
-    );
+    let untrusting = "connecting to the server: a TCP address needs --tls-ca FILE, the \
+                      authorities trusted to issue the server's certificate\n"
+        .to_owned();
     let cases: [(&[&str], Option<&str>, Ended); 5] = [
         (&["--tls-ca", ca], Some(PASSWORD), read.clone()),
         (&["--tls-ca", ca, "--password-file", right], None, read),

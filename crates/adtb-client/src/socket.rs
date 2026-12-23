@@ -16,7 +16,7 @@ use rustls::ClientConnection;
 use crate::error::{Error, Failure};
 use crate::notice;
 use crate::streams::Streams;
-use crate::tls::Tls;
+use crate::tls::{self, Tls};
 
 /// The bytes one `Recv` asks for.
 const RECV: usize = 16 << 10;
@@ -287,11 +287,12 @@ impl<R: Runtime> Socket<R> {
             self.plain.extend_from_slice(bytes);
             return Ok(());
         };
-        let failed = |e: &dyn std::fmt::Display| Error::Tls(e.to_string());
+        let failed = |e: std::io::Error| Error::Tls(e.to_string());
         let mut chunk = [0; 4096];
         while !bytes.is_empty() && !self.ended {
-            c.read_tls(&mut bytes).map_err(|e| failed(&e))?;
-            c.process_new_packets().map_err(|e| failed(&e))?;
+            c.read_tls(&mut bytes).map_err(failed)?;
+            c.process_new_packets()
+                .map_err(|e| Error::Tls(tls::failure(&e)))?;
             loop {
                 match c.reader().read(&mut chunk) {
                     Ok(0) => {
@@ -300,7 +301,7 @@ impl<R: Runtime> Socket<R> {
                     }
                     Ok(n) => self.plain.extend_from_slice(&chunk[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                    Err(e) => return Err(failed(&e)),
+                    Err(e) => return Err(failed(e)),
                 }
             }
         }

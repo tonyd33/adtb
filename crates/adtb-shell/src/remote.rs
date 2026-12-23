@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use adtb::runtime::Addr;
-use adtb_client::{Client, Error, Options, Password, Tls};
+use adtb_client::{Auth, Client, Error, Options, Password, Tls};
 use adtb_sys::os::{Backend as Io, OsRuntime};
 use adtb_wire::scram::Failure;
 use adtb_wire::wire::{Begin, CallOptions, Commit};
@@ -42,7 +42,8 @@ pub(crate) enum Address {
 }
 
 /// Returns the address `file` names when it is a server's, `adt:///PATH` or
-/// `adt://HOST[:PORT][/DATABASE]`, or why it names none; `None` when `file` is a database file.
+/// `adt://HOST[:PORT][/DATABASE]`, or which part of it is wrong, quoting none of it, since a
+/// password can stand in any; `None` when `file` is a database file.
 pub(crate) fn address(file: &Path) -> Option<Result<Address, String>> {
     let rest = file.to_str()?.strip_prefix(SCHEME)?;
     if rest.starts_with('/') {
@@ -54,7 +55,7 @@ pub(crate) fn address(file: &Path) -> Option<Result<Address, String>> {
         port,
         database: database.to_owned(),
     });
-    Some(tcp.map_err(|why| format!("{}: {why}", file.display())))
+    Some(tcp.map_err(|why| format!("the server's address: {why}")))
 }
 
 /// Returns the host and port `authority` names, `HOST`, `HOST:PORT`, `[V6]` or `[V6]:PORT`, the
@@ -65,7 +66,7 @@ fn host_port(authority: &str) -> Result<(&str, u16), String> {
             Some((host, "")) => (host, None),
             Some((host, rest)) => match rest.strip_prefix(':') {
                 Some(port) => (host, Some(port)),
-                None => return Err(format!("{rest} follows an IPv6 host")),
+                None => return Err("only a port follows an IPv6 host".to_owned()),
             },
             None => return Err("an IPv6 host ends with ]".to_owned()),
         },
@@ -78,7 +79,9 @@ fn host_port(authority: &str) -> Result<(&str, u16), String> {
         return Err("the address names no host".to_owned());
     }
     let port = match port {
-        Some(p) => p.parse().map_err(|_| format!("{p} is no port"))?,
+        Some(p) => p
+            .parse()
+            .map_err(|_| "the port is no number from 0 to 65535".to_owned())?,
         None => PORT,
     };
     Ok((host, port))
@@ -113,7 +116,6 @@ impl Remote {
         let mut options = Options {
             client_name: format!("adtb {}", env!("CARGO_PKG_VERSION")),
             wait: WAIT,
-            password: proof.password.map(|p| Password(p.to_owned())),
             ..Options::peer(role, None)
         };
         let (host, port) = match address {
@@ -121,8 +123,8 @@ impl Remote {
                 if proof.roots.is_some() {
                     return Err("--tls-ca trusts a server only over TCP".to_owned());
                 }
-                if proof.password.is_some() {
-                    "SCRAM-SHA-256".clone_into(&mut options.mechanism);
+                if let Some(p) = proof.password {
+                    options.auth = Auth::Scram(Password(p.to_owned()));
                 }
                 let at = Addr::Unix(path.clone());
                 let client = Client::connect(&rt, &at, &options).map_err(|e| failure(&e))?;
@@ -141,16 +143,14 @@ impl Remote {
             "a TCP address needs --tls-ca FILE, the authorities trusted to issue the server's \
              certificate",
         )?;
-        if proof.password.is_none() {
-            return Err(format!(
-                "a TCP address needs a password: --password-file PATH or {PASSWORD_VAR}"
-            ));
-        }
-        "SCRAM-SHA-256-PLUS".clone_into(&mut options.mechanism);
+        let password = proof.password.ok_or_else(|| {
+            format!("a TCP address needs a password: --password-file PATH or {PASSWORD_VAR}")
+        })?;
+        options.auth = Auth::ScramPlus(Password(password.to_owned()));
         options.tls = Some(Tls::from_pem(roots, host).map_err(|e| format!("--tls-ca: {e}"))?);
         let resolved = (host.as_str(), port).to_socket_addrs();
-        let resolved = resolved.map_err(|e| format!("{host} does not resolve: {e}"))?;
-        let mut last = format!("{host} resolves to no address");
+        let resolved = resolved.map_err(|e| format!("the host does not resolve: {e}"))?;
+        let mut last = "the host resolves to no address".to_owned();
         for addr in resolved {
             match Client::connect(&rt, &Addr::Tcp(addr), &options) {
                 Ok(client) => return Ok(Remote { client, txn: None }),
@@ -255,7 +255,6 @@ fn failure(e: &Error) -> String {
             "the server asks for an iteration count outside 4096 to 1000000".to_owned()
         }
         Error::Scram(why) => format!("the server did not prove the password: {why:?}"),
-        Error::NoPassword => "a password mechanism needs a password".to_owned(),
         Error::Plaintext => "a password mechanism over TCP needs TLS".to_owned(),
         Error::Unbindable => {
             "the server's certificate names no hash its channel binding can use".to_owned()

@@ -26,7 +26,7 @@ use adtb_wire::wire::{
 
 pub use error::{Class, Error, Failure};
 pub use request::{Numbers, Request};
-pub use tls::{Password, Tls};
+pub use tls::{Auth, Password, Tls};
 
 use socket::Socket;
 
@@ -36,11 +36,7 @@ const PROTO: Proto = Proto { major: 1, minor: 0 };
 #[derive(Clone, Debug)]
 pub struct Options {
     pub role: String,
-    /// The authentication mechanism, as a Hello names it: peer, certificate, or SCRAM with or
-    /// without channel binding.
-    pub mechanism: String,
-    /// The password a SCRAM mechanism proves.
-    pub password: Option<Password>,
+    pub auth: Auth,
     /// The TLS a TCP connection begins with.
     pub tls: Option<Tls>,
     pub binding: Option<Bind>,
@@ -64,8 +60,7 @@ impl Options {
     pub fn peer(role: &str, binding: Option<Bind>) -> Options {
         Options {
             role: role.to_owned(),
-            mechanism: "peer".to_owned(),
-            password: None,
+            auth: Auth::Peer,
             tls: None,
             binding,
             database: String::new(),
@@ -161,23 +156,17 @@ impl<R: Runtime> Client<R> {
     /// data cannot be derived, before Hello; `Handshake` with the server's refusal; and those of
     /// a reply.
     pub fn connect(rt: &R, addr: &Addr, opts: &Options) -> Result<Client<R>, Error> {
-        let scram = match (opts.mechanism.as_str(), &opts.password) {
-            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", None) => return Err(Error::NoPassword),
-            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", _)
-                if matches!(addr, Addr::Tcp(_)) && opts.tls.is_none() =>
-            {
-                return Err(Error::Plaintext);
-            }
-            ("SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", Some(p)) => {
-                let mut nonce = [0; NONCE];
-                rt.fill(&mut nonce);
-                let plus = opts.mechanism == "SCRAM-SHA-256-PLUS";
-                Some((scram::Client::first(&nonce, plus), p.0.as_str()))
-            }
-            _ => None,
-        };
+        let password = opts.auth.password();
+        if password.is_some() && matches!(addr, Addr::Tcp(_)) && opts.tls.is_none() {
+            return Err(Error::Plaintext);
+        }
+        let scram = password.map(|p| {
+            let mut nonce = [0; NONCE];
+            rt.fill(&mut nonce);
+            (scram::Client::first(&nonce, opts.auth.binds()), p)
+        });
         let mut socket = Socket::connect(rt, addr, opts.max_frame, opts.wait, opts.tls.as_ref())?;
-        let channel = if opts.mechanism == "SCRAM-SHA-256-PLUS" {
+        let channel = if opts.auth.binds() {
             socket.binding()
         } else {
             Ok(Vec::new())
@@ -200,7 +189,7 @@ impl<R: Runtime> Client<R> {
             client_name: opts.client_name.clone(),
             database: opts.database.clone(),
             binding: opts.binding.clone(),
-            mechanism: opts.mechanism.clone(),
+            mechanism: opts.auth.name().to_owned(),
             role: opts.role.clone(),
             initial: scram
                 .as_ref()

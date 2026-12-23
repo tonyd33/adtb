@@ -433,6 +433,28 @@ fn opening_a_missing_file_without_create_fails() {
     );
 }
 
+/// Contract: the shell names the part of a server's address that is wrong and quotes none of it,
+/// since a password can stand in any.
+#[test]
+fn a_wrong_server_address_is_refused_by_its_part_without_quoting_it() {
+    for (address, why) in [
+        (
+            "adt://web:hunter2@db.internal:7433/shop",
+            "the port is no number from 0 to 65535",
+        ),
+        ("adt://:7433", "the address names no host"),
+        ("adt://[::1]hunter2", "only a port follows an IPv6 host"),
+        ("adt://[::1", "an IPv6 host ends with ]"),
+    ] {
+        let out = adtb(
+            &[address, "--role", "web", "-c", "from u in users select u"],
+            "",
+        );
+        assert_eq!(Some(1), out.status.code(), "{out:?}");
+        assert_eq!(format!("the server's address: {why}\n"), stderr(&out));
+    }
+}
+
 #[test]
 fn a_bad_argument_prints_the_usage() {
     let out = adtb(&["--nope"], "");

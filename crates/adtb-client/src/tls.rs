@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore};
+use rustls::{CertificateError, ClientConfig, ClientConnection, RootCertStore};
 
 /// The TLS a client begins a TCP connection with.
 #[derive(Clone, Debug)]
@@ -45,7 +45,7 @@ impl Tls {
         config.alpn_protocols = vec![b"adt".to_vec()];
         config.resumption = rustls::client::Resumption::disabled();
         let name = ServerName::try_from(name.to_owned())
-            .map_err(|e| format!("{name} names no server: {e}"))?;
+            .map_err(|_| "the server's name is no DNS name and no IP address".to_owned())?;
         Ok(Tls {
             config: Arc::new(config),
             name,
@@ -68,6 +68,53 @@ impl Tls {
 
     pub(crate) fn connection(&self) -> Result<ClientConnection, String> {
         ClientConnection::new(self.config.clone(), self.name.clone()).map_err(|e| e.to_string())
+    }
+}
+
+/// Returns why a TLS session failed with `e`, without the name the client asked for.
+pub(crate) fn failure(e: &rustls::Error) -> String {
+    match e {
+        rustls::Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        ) => "the server's certificate is for another name".to_owned(),
+        e => e.to_string(),
+    }
+}
+
+/// How a client proves its role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Auth {
+    /// The credentials the operating system gives of a Unix socket's peer.
+    Peer,
+    /// The client certificate of the TLS session.
+    Certificate,
+    Scram(Password),
+    /// SCRAM bound to the TLS session by the server's certificate.
+    ScramPlus(Password),
+}
+
+impl Auth {
+    /// Returns the mechanism's name in a Hello.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Auth::Peer => "peer",
+            Auth::Certificate => "certificate",
+            Auth::Scram(_) => "SCRAM-SHA-256",
+            Auth::ScramPlus(_) => "SCRAM-SHA-256-PLUS",
+        }
+    }
+
+    /// Returns the password a SCRAM exchange proves.
+    pub(crate) fn password(&self) -> Option<&str> {
+        match self {
+            Auth::Peer | Auth::Certificate => None,
+            Auth::Scram(p) | Auth::ScramPlus(p) => Some(&p.0),
+        }
+    }
+
+    /// Returns whether it binds its exchange to the TLS session.
+    pub(crate) fn binds(&self) -> bool {
+        matches!(self, Auth::ScramPlus(_))
     }
 }
 

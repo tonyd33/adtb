@@ -622,8 +622,7 @@ fn transport(tls: bool) -> (client::Options, Option<Tls>) {
     let served = Tls::new(vec![CertificateDer::from(server.der)], key, Vec::new());
     let roots = [CertificateDer::from(ca.der)];
     opts.tls = Some(client::Tls::new(&roots, "db.test", None).expect("the client's TLS loads"));
-    opts.mechanism = "SCRAM-SHA-256-PLUS".to_owned();
-    opts.password = Some(client::Password(PASSWORD.to_owned()));
+    opts.auth = client::Auth::ScramPlus(client::Password(PASSWORD.to_owned()));
     (opts, Some(served.expect("the server's TLS loads")))
 }
 

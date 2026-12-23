@@ -107,8 +107,6 @@ pub enum Error {
     Tls(String),
     /// The server's SCRAM messages do not prove it holds the role's verifier.
     Scram(scram::Failure),
-    /// A SCRAM mechanism was asked for without a password.
-    NoPassword,
     /// A SCRAM mechanism was asked for over TCP without TLS.
     Plaintext,
     /// The server's certificate is signed by an algorithm whose channel binding data the client
@@ -137,7 +135,6 @@ impl Error {
             Error::Unwritten(_)
             | Error::Handshake(_)
             | Error::Scram(_)
-            | Error::NoPassword
             | Error::Plaintext
             | Error::Unbindable => false,
             Error::Io(_)

@@ -620,6 +620,34 @@ fn an_error_reads_exactly_when_the_prelude_gives_its_class_the_reason() {
     assert_eq!(held, got);
 }
 
+/// Contract: no error of the client shows what a request or a server's name holds, which can be a
+/// password.
+#[test]
+fn an_error_shows_no_byte_of_a_request_or_of_a_server_name() {
+    let (shown, _) = against(
+        Vec::new(),
+        |_| Vec::new(),
+        |c| {
+            let mut numbers = client::Numbers::after(811);
+            let text = "alter role web password \"hunter2\"";
+            let request = c.text_request(&mut numbers, text, Vec::new(), CallOptions::default());
+            let request = request.expect("the request encodes");
+            let cause = Box::new(client::Error::Closed);
+            client::Error::Unsettled {
+                request: Box::new(request),
+                cause,
+            }
+            .to_string()
+        },
+    );
+    let want = "Unsettled { request: Request { number: 812, kind: CallText, bytes: 55 }, \
+                cause: Closed }";
+    assert_eq!(want, shown);
+    let named = client::Tls::new(&[], "web:hunter2@db.internal", None).map(drop);
+    let why = "the server's name is no DNS name and no IP address".to_owned();
+    assert_eq!(Err(why), named);
+}
+
 /// Contract: an Error, or an End that states `incomplete`, inside a message ends the stream, no
 /// part of that message reaches the caller, and the connection serves the next call.
 #[test]
