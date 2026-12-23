@@ -20,22 +20,19 @@ const KEYS: [&str; 8] = [
     "version",
 ];
 
-/// The files a package manager reads or writes besides a `package.json`.
-const MANAGED: [&str; 14] = [
+/// The manifests and lock files a package manager reads or writes besides a `package.json` and the
+/// names [`managed`] knows by a part.
+const MANAGED: [&str; 10] = [
     "Pipfile",
-    "Pipfile.lock",
-    "bun.lock",
     "deno.json",
+    "deno.jsonc",
     "npm-shrinkwrap.json",
     "package-lock.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "poetry.lock",
     "pyproject.toml",
     "setup.cfg",
     "setup.py",
-    "uv.lock",
-    "yarn.lock",
 ];
 
 /// Returns a line for each file under `sdk` that breaks a rule.
@@ -46,8 +43,16 @@ pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
             continue;
         }
         let shown = path.display();
-        let text = tree.read(path)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // A lock file may be no text.
+        if managed(&name) {
+            out.push(format!(
+                "{shown}: a manifest or lock file this stage does not read; an SDK declares no \
+                 dependency"
+            ));
+            continue;
+        }
+        let text = tree.read(path)?;
         if text.contains('\u{2014}') {
             out.push(format!("{shown}: holds an em dash"));
         }
@@ -57,16 +62,20 @@ pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
         }
         if name == "package.json" {
             out.extend(declared(&text).map(|why| format!("{shown}: {why}")));
-        } else if MANAGED.contains(&&*name) || name.starts_with("requirements") {
-            out.push(format!(
-                "{shown}: a manifest or lock file this stage does not read; an SDK declares no \
-                 dependency"
-            ));
         } else if path.iter().any(|part| part == "node_modules") {
             out.push(format!("{shown}: an installed package; an SDK has none"));
         }
     }
     Ok(out)
+}
+
+/// Returns whether the file `name` is a manifest or lock file a package manager reads or writes.
+fn managed(name: &str) -> bool {
+    MANAGED.contains(&name)
+        || ["requirements", "pylock"]
+            .iter()
+            .any(|s| name.starts_with(s))
+        || [".lock", ".lockb"].iter().any(|end| name.ends_with(end))
 }
 
 /// Returns why the `package.json` `text` may declare a dependency, if it may.
