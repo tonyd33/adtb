@@ -191,7 +191,7 @@ export class Connection {
     return new Promise((resolve, reject) => {
       if (this.#ended !== undefined) return reject(this.#ended);
       this.#taker = { resolve, reject };
-      this.#watch();
+      this.#expect();
     });
   }
 
@@ -227,7 +227,7 @@ export class Connection {
     );
     this.#last = stream;
     this.#streams.set(stream, handler);
-    this.#watch();
+    this.#expect();
     return stream;
   }
 
@@ -242,7 +242,7 @@ export class Connection {
     this.#write(this.#framed(0, Sent.Ping, written((w) => w.u64(nonce))));
     return new Promise((resolve, reject) => {
       this.#pings.push({ nonce, resolve, reject });
-      this.#watch();
+      this.#expect();
     });
   }
 
@@ -251,7 +251,7 @@ export class Connection {
     this.#write(this.#framed(0, Sent.Goodbye));
     return new Promise((resolve, reject) => {
       this.#goodbye = { resolve, reject };
-      this.#watch();
+      this.#expect();
     });
   }
 
@@ -260,7 +260,12 @@ export class Connection {
     this.#end(new ConnectionError("closed", "the client closed the connection"));
   }
 
-  /** Bound the wait for the server's next byte while anything waits for one. */
+  /** Bound the wait of what was just sent, unless an earlier wait still runs. */
+  #expect(): void {
+    if (this.#timer === undefined) this.#watch();
+  }
+
+  /** Start the wait for the server's next byte anew, or none when nothing waits for one. */
   #watch(): void {
     clearTimeout(this.#timer);
     this.#timer = undefined;

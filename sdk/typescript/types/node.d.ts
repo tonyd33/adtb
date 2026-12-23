@@ -30,11 +30,13 @@ interface Timeout {
 }
 
 declare function setTimeout(run: () => void, ms: number): Timeout;
+declare function setImmediate(run: () => void): void;
 declare function clearTimeout(timer: Timeout | undefined): void;
 
 declare const process: {
   readonly env: { readonly [name: string]: string | undefined };
   readonly pid: number;
+  memoryUsage(): { readonly heapUsed: number; readonly arrayBuffers: number };
   exit(code: number): never;
   on(event: "exit" | "SIGINT" | "SIGTERM", run: () => void): void;
   off(event: "exit" | "SIGINT" | "SIGTERM", run: () => void): void;
@@ -155,6 +157,13 @@ declare module "node:child_process" {
 }
 
 declare module "node:test" {
+  export const mock: {
+    readonly timers: {
+      enable(options: { apis: readonly "setTimeout"[] }): void;
+      tick(ms: number): void;
+      reset(): void;
+    };
+  };
   export function test(name: string, run: () => void | Promise<void>): Promise<void>;
   export function before(run: () => void | Promise<void>): void;
   export function after(run: () => void | Promise<void>): void;
@@ -177,4 +186,12 @@ declare module "node:util" {
     value: unknown,
     options?: { depth?: number | null; showHidden?: boolean },
   ): string;
+}
+
+declare module "node:v8" {
+  export function setFlagsFromString(flags: string): void;
+}
+
+declare module "node:vm" {
+  export function runInNewContext(code: string): unknown;
 }

@@ -27,7 +27,7 @@ export function frame(kind: number, stream: number, body: Uint8Array, more = fal
 }
 
 /** Returns the body of a Ready of protocol 1.0 with no features, codec or limits. */
-export function ready(edition = "2026-10", minor = 0): Uint8Array {
+export function ready(edition = "2026-10", minor = 0, final: Uint8Array = new Uint8Array()): Uint8Array {
   return written((w) => {
     w.u16(1);
     w.u16(minor);
@@ -37,24 +37,33 @@ export function ready(edition = "2026-10", minor = 0): Uint8Array {
     w.u64(1n);
     w.text("fake");
     w.text(edition);
-    w.fixed(hex("00 00"));
+    w.bytes(final);
+    w.u8(0);
     w.i64(30_000_000n);
     w.fixed(hex("00 00 00"));
   });
+}
+
+/** Returns the frame of a challenge of 4096 rounds that extends the nonce of the SCRAM `hello`. */
+export function challenge(hello: Asked): Uint8Array {
+  const nonce = /n,,n=,r=([A-Za-z0-9+/]{24})/.exec(Buffer.from(hello.body).toString("utf8"))?.[1];
+  assert.ok(nonce !== undefined, "a Hello with a SCRAM client-first message");
+  const first = new TextEncoder().encode(`r=${nonce}more,s=AAAA,i=4096`);
+  return frame(0x40, 0, written((w) => w.bytes(first)));
 }
 
 export const END = hex("00 00 00 00 00 00 00 00 01 00 00 00");
 export const TXN = hex("2a 00 00 00 00 00 00 00");
 
 /**
- * Run `run` with a client of a server that answers each frame after the Hello with what `answer`
- * returns for it, and return every frame the client sent. An `answer` of null closes the
+ * Run `run` with a client of a server that answers the Hello with `hello` and each frame after it
+ * with what `answer` returns for it, and return every frame the client sent. An `answer` of null closes the
  * connection.
  */
 export async function against(
   answer: (asked: Asked) => Uint8Array | null,
   run: (client: () => Promise<Client>) => Promise<void>,
-  hello: Uint8Array = frame(0x41, 0, ready()),
+  hello: Uint8Array | ((asked: Asked) => Uint8Array) = frame(0x41, 0, ready()),
   options: Partial<ClientOptions> = {},
 ): Promise<Asked[]> {
   const directory = scratch();
@@ -81,7 +90,7 @@ export async function against(
         const one = { kind: view.getUint8(8), stream: view.getUint32(4, true), body };
         held = held.subarray(end);
         asked.push(one);
-        const reply = greeted ? answer(one) : hello;
+        const reply = greeted ? answer(one) : typeof hello === "function" ? hello(one) : hello;
         greeted = true;
         if (reply === null) return socket.end();
         socket.write(reply);

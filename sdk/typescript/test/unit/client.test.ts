@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { concat, written } from "../../src/bytes.ts";
 import type { Client } from "../../src/client.ts";
@@ -16,7 +16,7 @@ import {
 import { Got, Sent } from "../../src/frames.ts";
 import { Numbers } from "../../src/request.ts";
 import type { Type } from "../../src/types.ts";
-import { END, TXN, against, frame, ready } from "../fake.ts";
+import { type Asked, END, TXN, against, frame, ready } from "../fake.ts";
 import { hex, shown } from "../hex.ts";
 
 const NONE = new Uint8Array();
@@ -331,6 +331,69 @@ test("a failure says whether the request it ended may have committed", async () 
   assert.ok(refused.first instanceof ServerError && !refused.first.unsettled);
 });
 
+/** Run `run` with a connected client whose waits are 100 ms of a clock only `mock` moves. */
+async function clocked(
+  answer: (a: Asked) => Uint8Array,
+  run: (c: Client, ended: () => boolean) => Promise<void>,
+): Promise<void> {
+  await against(
+    answer,
+    async (client) => {
+      const c = await client();
+      mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        mock.timers.tick(1000);
+        let ended = false;
+        const waiting = c.call(1, NONE, TEXTS).catch((e: unknown) => {
+          ended = true;
+          return e;
+        });
+        await run(c, () => ended);
+        const e = await waiting;
+        assert.ok(e instanceof ConnectionError && e.reason === "timeout", String(e));
+      } finally {
+        mock.timers.reset();
+      }
+    },
+    undefined,
+    { timeoutMs: 100 },
+  );
+}
+
+test("the wait for a server that answers nothing runs from the oldest request, whatever is sent", async () => {
+  await clocked(
+    () => NONE,
+    async (c, ended) => {
+      for (const send of [() => c.ping(), () => c.text("t"), () => c.goodbye()]) {
+        mock.timers.tick(33);
+        send().catch(() => {});
+      }
+      await new Promise<void>((later) => setImmediate(later));
+      assert.ok(!ended(), "99 ms after the request");
+      mock.timers.tick(1);
+    },
+  );
+});
+
+test("each byte received starts the wait anew", async () => {
+  await clocked(
+    (a) => {
+      if (a.kind === Sent.Ping) return frame(Got.Pong, 0, a.body);
+      return a.kind === Sent.Call ? frame(Got.Rows, 1, hex("01 01 61")) : NONE;
+    },
+    async (c, ended) => {
+      for (let i = 0; i < 3; i++) {
+        mock.timers.tick(60);
+        await c.ping();
+      }
+      mock.timers.tick(99);
+      await new Promise<void>((later) => setImmediate(later));
+      assert.ok(!ended(), "99 ms after the last Pong");
+      mock.timers.tick(1);
+    },
+  );
+});
+
 /** Run a transaction of one call, each Call and Commit answered by the next of its replies. */
 async function transacted(
   calls: readonly (Uint8Array | null)[],
@@ -473,6 +536,17 @@ test("Ping waits for its own Pong and Goodbye for the server to close", async ()
     },
   );
   assert.deepEqual(asked.map((a) => a.kind), [Sent.Hello, Sent.Ping, Sent.Ping, Sent.Goodbye]);
+});
+
+test("a server that sends Ready without proving the password's verifier is refused", async () => {
+  for (const final of ["", "v=AAAA", "e=invalid-proof"]) {
+    await against(
+      () => NONE,
+      async (client) => assert.rejects(client(), { name: "ConnectError", reason: "scram" }, final),
+      frame(Got.Ready, 0, ready("2026-10", 0, new TextEncoder().encode(final))),
+      { auth: { mechanism: "SCRAM-SHA-256", password: "p" } },
+    );
+  }
 });
 
 test("a TCP address without TLS, or without authorities, is refused before any connection", async () => {

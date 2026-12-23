@@ -76,7 +76,10 @@ export interface ClientOptions {
    * holds back a row larger than it, and ends the call with `Retry { StreamIdle }`.
    */
   readonly credit?: number;
-  /** How long to wait for the server's next byte before ending the connection, 30 s by default. */
+  /**
+   * How long to wait for the server's next byte before ending the connection, 30 s by default. The
+   * wait runs from the last byte received or, when nothing waited then, from the first send since.
+   */
   readonly timeoutMs?: number;
 }
 
