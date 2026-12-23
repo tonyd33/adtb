@@ -372,9 +372,11 @@ open as superseded. Each `--option NAME=VALUE` gives the open setting
 `NAME` the value `VALUE`, both as `sys::process_options` shows them:
 `pool_bytes`, `query_memory_bytes` and `per_query_memory_bytes` take a
 whole number of bytes, `workers` a number above 0, `file_root` and
-`log_archive` a path, and `file_roots` paths separated by `, `. A name
-it does not take, a name given twice, `--pool` with `pool_bytes`, and a
-value that does not parse stop it before it serves. Once every listener
+`log_archive` a path, and `file_roots` and `export_roots` paths
+separated by `, `. A name it does not take, `fix_rounds` and `host_fns`
+among them, a name given twice, `--pool` with `pool_bytes`, a value that
+does not parse and an empty path of `file_root`, `file_roots` or
+`export_roots` stop it before it serves. Once every listener
 listens, it prints a line for each:
 
 ```text

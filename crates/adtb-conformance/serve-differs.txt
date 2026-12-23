@@ -49,12 +49,6 @@ conformance/writes/06-an-upsert-does-not-see-a-row-another-write-inserts.test: v
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 25: Call: 1 results in process, refused "Rejected" "MixedVersions" over the wire
 scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: varies at line 29: CallText: refused "Rejected" "MixedVersions" in process, 1 results over the wire
 
-[question: sys::process_options shows no export_roots, an open setting catalog.md 10.3 names, so `adtb serve --option` cannot give it, and a dump the run in process makes under its export roots is refused Denied]
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 17: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 20: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/occupied-target-or-restore-path-is-refused.test: differs at line 23: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-scripts/dump/url-target-or-source-is-refused.test: differs at line 4: CallText: refused "Rejected" "Invalid" in process, refused "Rejected" "Denied" over the wire
-
 [question: a vacuum statement run after a commit is answered removes in some replays of the whole corpus beside the suite fewer versions than in process and alone, where the server's background vacuum may have removed the rest first: is the count a vacuum statement reports fixed by the statements before it]
 scripts/faults/quarantine/history-key-index-page-verify-finds-damaged-marks-the-key-index.test: varies at line 28: CallText: result 1: rows differ in the removed count of app::identities
 scripts/faults/quarantine/read-of-the-past-with-no-row-fails-alike-without-the-history-key-index.test: varies at line 29: CallText: result 1: rows differ in the removed count of app::identities

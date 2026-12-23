@@ -209,53 +209,84 @@ fn a_second_server_of_one_file_and_a_busy_socket_are_refused() {
     assert_eq!((Some(0), String::new()), (status.code(), err));
 }
 
+/// Every open setting a text gives, given by `--option` as `sys::process_options` shows it,
+/// shows as given with that value.
 #[test]
-fn an_option_opens_with_the_setting_it_names_and_a_bad_one_stops_the_server() {
+fn every_option_opens_with_the_setting_it_names_and_a_bad_one_stops_the_server() {
     let (dir, db) = seeded("serve-option");
     let sock = dir.socket("db.sock");
-    let args = [
-        "--option",
-        "query_memory_bytes=12345678",
-        "--unix",
-        arg(&sock),
+    let archive = dir.join("archive");
+    std::fs::create_dir(&archive).expect("the archive directory is made");
+    let given = [
+        ("pool_bytes", "67108864"),
+        ("query_memory_bytes", "12345678"),
+        ("per_query_memory_bytes", "1234567"),
+        ("workers", "3"),
+        ("file_root", "data"),
+        ("file_roots", "in, more"),
+        ("export_roots", "out, dumps"),
+        ("log_archive", arg(&archive)),
     ];
+    let texted: Vec<&str> = (adtb::OpenSetting::ALL.iter())
+        .filter(|s| s.takes_text())
+        .map(|s| s.name())
+        .collect();
+    assert_eq!(texted, given.map(|(name, _)| name));
+    let mut args: Vec<String> = Vec::new();
+    for (name, value) in given {
+        args.extend(["--option".to_owned(), format!("{name}={value}")]);
+    }
+    args.extend(["--unix".to_owned(), arg(&sock).to_owned()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let served = Served::start(&db, &args, 1, &dir.join("serve.err"))
         .unwrap_or_else(|(status, err)| panic!("adtb serve exits {status}: {err}"));
-    let shown = r#"from o in sys::process_options where o.name == "query_memory_bytes" select { value: o.value, derived: o.derived }
+    let shown = r#"from o in sys::process_options select o.name ++ "=" ++ o.value ++ (if o.derived then " derived" else "")
 "#;
     let out = remote(&served.addrs[0], "owner", shown);
-    assert_eq!(
-        (
-            Some(0),
-            vec![r#"{ value: "12345678", derived: False }"#.to_owned()]
-        ),
-        (out.status.code(), lines(&out.stdout)),
-        "{out:?}"
-    );
+    let got = lines(&out.stdout);
+    for (name, value) in given {
+        let want = format!("{:?}", format!("{name}={value}"));
+        assert!(got.contains(&want), "{want} in {got:?}, {out:?}");
+    }
+    assert_eq!(Some(0), out.status.code(), "{out:?}");
     let (status, err) = served.stop(libc::SIGTERM);
     assert_eq!((Some(0), String::new()), (status.code(), err));
-    let refusals: [(&[&str], &str); 5] = [
+    let taken = "it takes pool_bytes, query_memory_bytes, per_query_memory_bytes, workers, \
+                 file_root, file_roots, export_roots, log_archive";
+    let refusals: [(&[&str], String); 8] = [
         (
             &["--option", "colour=red"],
-            "--option colour=red: no open setting `colour`; --option takes pool_bytes, \
-             query_memory_bytes, per_query_memory_bytes, workers, file_root, file_roots, \
-             log_archive",
+            format!("--option colour=red: `colour` is no open setting --option takes; {taken}"),
+        ),
+        (
+            &["--option", "fix_rounds=3"],
+            format!(
+                "--option fix_rounds=3: `fix_rounds` is no open setting --option takes; {taken}"
+            ),
+        ),
+        (
+            &["--option", "file_root="],
+            "--option file_root=: an empty path is no root".to_owned(),
+        ),
+        (
+            &["--option", "export_roots=out, "],
+            "--option export_roots=out, : an empty path is no root".to_owned(),
         ),
         (
             &["--option", "workers=2", "--option", "workers=3"],
-            "--option workers=3: `workers` is given twice",
+            "--option workers=3: `workers` is given twice".to_owned(),
         ),
         (
             &["--pool", "64MiB", "--option", "pool_bytes=67108864"],
-            "--option pool_bytes=67108864: `pool_bytes` is given twice",
+            "--option pool_bytes=67108864: `pool_bytes` is given twice".to_owned(),
         ),
         (
             &["--option", "query_memory_bytes=1GiB"],
-            "--option query_memory_bytes=1GiB: `1GiB` is no whole number of bytes",
+            "--option query_memory_bytes=1GiB: `1GiB` is no whole number of bytes".to_owned(),
         ),
         (
             &["--option", "workers=0"],
-            "--option workers=0: `0` is no number of workers above 0",
+            "--option workers=0: `0` is no number of workers above 0".to_owned(),
         ),
     ];
     for (i, (refused, why)) in refusals.into_iter().enumerate() {

@@ -1,6 +1,7 @@
 //! The open options with each resource size the program gave none of derived from the host.
 
 use std::ops::Deref;
+use std::path::PathBuf;
 
 use adtb_sys::runtime::{HostSize, HostUnread};
 
@@ -103,52 +104,152 @@ impl<'o> Sized<'o> {
     /// effect is not the one the program gave.
     pub(super) fn shown(&self) -> Vec<Shown> {
         let o = self.options;
-        let shown = |name, value: String, given: bool| Shown {
-            name,
-            value,
-            derived: !given,
+        let paths = |ps: &[PathBuf]| {
+            let shown: Vec<String> = ps.iter().map(|p| p.display().to_string()).collect();
+            (shown.join(", "), !ps.is_empty())
         };
         let (budget, bound) = self.query_memory;
         let (given_budget, given_bound) = o.query_memory.parts();
-        let rounds = o.exec().fix_rounds;
-        let root = o
-            .file_root
-            .as_ref()
-            .map_or_else(|| ".".to_owned(), |p| p.display().to_string());
-        let roots: Vec<String> = o
-            .file_roots
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
         let pool = self.pool_bytes();
-        vec![
-            shown("pool_bytes", pool.to_string(), o.pool_bytes == Some(pool)),
-            shown(
-                "query_memory_bytes",
-                budget.to_string(),
-                given_budget == Some(budget),
-            ),
-            shown(
-                "per_query_memory_bytes",
-                bound.to_string(),
-                given_bound == Some(bound),
-            ),
-            shown(
-                "workers",
-                self.workers.to_string(),
-                o.workers == Some(self.workers),
-            ),
-            shown("fix_rounds", rounds.to_string(), o.fix_rounds.is_some()),
-            shown("file_root", root, o.file_root.is_some()),
-            shown("file_roots", roots.join(", "), !o.file_roots.is_empty()),
-            shown("host_fns", o.host_fns.names().join(", "), true),
-            shown(
-                "log_archive",
-                o.archive_dir().unwrap_or_default(),
-                o.log_archive.is_some(),
-            ),
-        ]
+        let shown = |setting: OpenSetting| {
+            let (value, given) = match setting {
+                OpenSetting::PoolBytes => (pool.to_string(), o.pool_bytes == Some(pool)),
+                OpenSetting::QueryMemoryBytes => (budget.to_string(), given_budget == Some(budget)),
+                OpenSetting::PerQueryMemoryBytes => (bound.to_string(), given_bound == Some(bound)),
+                OpenSetting::Workers => (self.workers.to_string(), o.workers == Some(self.workers)),
+                OpenSetting::FixRounds => (o.exec().fix_rounds.to_string(), o.fix_rounds.is_some()),
+                OpenSetting::FileRoot => (
+                    (o.file_root.as_ref())
+                        .map_or_else(|| ".".to_owned(), |p| p.display().to_string()),
+                    o.file_root.is_some(),
+                ),
+                OpenSetting::FileRoots => paths(&o.file_roots),
+                OpenSetting::ExportRoots => paths(&o.export_roots),
+                OpenSetting::HostFns => (o.host_fns.names().join(", "), true),
+                OpenSetting::LogArchive => {
+                    (o.archive_dir().unwrap_or_default(), o.log_archive.is_some())
+                }
+            };
+            Shown {
+                name: setting.name(),
+                value,
+                derived: !given,
+            }
+        };
+        OpenSetting::ALL.iter().copied().map(shown).collect()
     }
+}
+
+/// Declare [`OpenSetting`] with a variant for each `VARIANT = "NAME"`, [`OpenSetting::ALL`]
+/// holding them in that order and [`OpenSetting::name`].
+macro_rules! open_settings {
+    ($($setting:ident = $name:literal),* $(,)?) => {
+        /// An open setting, by the name `sys::process_options` shows it with.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum OpenSetting {
+            $($setting),*
+        }
+
+        impl OpenSetting {
+            /// Every open setting, in the order `sys::process_options` numbers them.
+            pub const ALL: &'static [OpenSetting] = &[$(OpenSetting::$setting),*];
+
+            /// Returns the name `sys::process_options` shows the setting by.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(OpenSetting::$setting => $name),*
+                }
+            }
+        }
+    };
+}
+
+open_settings! {
+    PoolBytes = "pool_bytes",
+    QueryMemoryBytes = "query_memory_bytes",
+    PerQueryMemoryBytes = "per_query_memory_bytes",
+    Workers = "workers",
+    FixRounds = "fix_rounds",
+    FileRoot = "file_root",
+    FileRoots = "file_roots",
+    ExportRoots = "export_roots",
+    HostFns = "host_fns",
+    LogArchive = "log_archive",
+}
+
+impl OpenSetting {
+    /// Returns the setting named `name`, `None` when no open setting is.
+    pub fn named(name: &str) -> Option<OpenSetting> {
+        OpenSetting::ALL.iter().copied().find(|s| s.name() == name)
+    }
+
+    /// Returns whether a text gives the setting: every one but the host functions, which a
+    /// program binds in code, and the rounds a fixpoint may take, a knob of a run.
+    pub fn takes_text(self) -> bool {
+        match self {
+            OpenSetting::PoolBytes
+            | OpenSetting::QueryMemoryBytes
+            | OpenSetting::PerQueryMemoryBytes
+            | OpenSetting::Workers
+            | OpenSetting::FileRoot
+            | OpenSetting::FileRoots
+            | OpenSetting::ExportRoots
+            | OpenSetting::LogArchive => true,
+            OpenSetting::FixRounds | OpenSetting::HostFns => false,
+        }
+    }
+
+    /// Give `options` this setting the value `value` states, written as `sys::process_options`
+    /// shows it: a whole number of bytes, a number of workers, a path, paths separated by `, `,
+    /// or for the log archive a path or nothing for none.
+    ///
+    /// Fail naming why `value` gives no value: a setting [`takes_text`](Self::takes_text)
+    /// refuses, a number that does not parse, 0 workers, and an empty root path.
+    pub fn give(self, options: &mut OpenOptions, value: &str) -> Result<(), String> {
+        let bytes =
+            || (value.parse::<u64>()).map_err(|_| format!("`{value}` is no whole number of bytes"));
+        let roots = || -> Result<Vec<PathBuf>, String> {
+            if value.is_empty() {
+                return Ok(Vec::new());
+            }
+            (value.split(", ")).map(root).collect()
+        };
+        match self {
+            OpenSetting::PoolBytes => options.pool_bytes = Some(bytes()?),
+            OpenSetting::QueryMemoryBytes => {
+                options.query_memory = options.query_memory.with_budget(Some(bytes()?));
+            }
+            OpenSetting::PerQueryMemoryBytes => {
+                options.query_memory = options.query_memory.with_per_query(Some(bytes()?));
+            }
+            OpenSetting::Workers => {
+                let n = value.parse::<usize>().ok().filter(|n| *n > 0);
+                options.workers =
+                    Some(n.ok_or_else(|| format!("`{value}` is no number of workers above 0"))?);
+            }
+            OpenSetting::FileRoot => options.file_root = Some(root(value)?),
+            OpenSetting::FileRoots => options.file_roots = roots()?,
+            OpenSetting::ExportRoots => options.export_roots = roots()?,
+            OpenSetting::LogArchive => {
+                options.log_archive = (!value.is_empty()).then(|| PathBuf::from(value));
+            }
+            OpenSetting::FixRounds | OpenSetting::HostFns => {
+                return Err(format!(
+                    "`{}` is given by the program, not by text",
+                    self.name()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Returns the root path `path`, or why it is none: it is empty.
+fn root(path: &str) -> Result<PathBuf, String> {
+    if path.is_empty() {
+        return Err("an empty path is no root".to_owned());
+    }
+    Ok(PathBuf::from(path))
 }
 
 /// The query memory open setting: the budget the grants of running queries may hold together,

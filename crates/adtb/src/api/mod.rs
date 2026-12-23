@@ -114,7 +114,7 @@ pub use server::{
     Observation, Pins, RequestId, ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task,
     TaskOptions, TxnLimits,
 };
-pub use sized::QueryMemory;
+pub use sized::{OpenSetting, QueryMemory};
 pub use stop::CancelToken;
 pub use text::DynRows;
 pub use txn::{AdHocTransaction, Committed, Evaluated, TextResults, TxnCallOptions, TxnOptions};

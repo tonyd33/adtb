@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adtb::runtime::{Addr, IoError};
-use adtb::{Database, Log, OpenOptions, Registration};
+use adtb::{Database, Log, OpenOptions, OpenSetting, Registration};
 use adtb_server::{Config, Endpoint, Server, Settings, Tls, Wire};
 use adtb_sys::os::{OsRuntime, Stops};
 
@@ -71,68 +71,38 @@ pub(crate) struct Opening<'a> {
     pub(crate) options: &'a [String],
 }
 
-/// The open settings `--option` takes, by the name `sys::process_options` shows.
-const OPTIONS: [&str; 7] = [
-    "pool_bytes",
-    "query_memory_bytes",
-    "per_query_memory_bytes",
-    "workers",
-    "file_root",
-    "file_roots",
-    "log_archive",
-];
-
 /// Returns the open options `opening` states, or why one is refused: a name `--option` does not
-/// take, a name given twice, `--pool` with `pool_bytes`, and a value that does not parse.
+/// take, a name given twice, `--pool` with `pool_bytes`, and a value the setting does not take.
 fn open_options(opening: &Opening<'_>) -> Result<OpenOptions, String> {
     let mut options = OpenOptions {
         pool_bytes: opening.pool.map(size).transpose()?,
         ..OpenOptions::default()
     };
-    let mut given: Vec<&str> = opening.pool.map(|_| "pool_bytes").into_iter().collect();
+    let mut given: Vec<OpenSetting> = opening
+        .pool
+        .map(|_| OpenSetting::PoolBytes)
+        .into_iter()
+        .collect();
     for option in opening.options {
         let Some((name, value)) = option.split_once('=') else {
             return Err(format!("--option {option}: no `NAME=VALUE`"));
         };
         let refused = |why: &str| format!("--option {option}: {why}");
-        if !OPTIONS.contains(&name) {
+        let Some(setting) = OpenSetting::named(name).filter(|s| s.takes_text()) else {
+            let taken: Vec<&str> = (OpenSetting::ALL.iter())
+                .filter(|s| s.takes_text())
+                .map(|s| s.name())
+                .collect();
             return Err(refused(&format!(
-                "no open setting `{name}`; --option takes {}",
-                OPTIONS.join(", ")
+                "`{name}` is no open setting --option takes; it takes {}",
+                taken.join(", ")
             )));
-        }
-        if given.contains(&name) {
+        };
+        if given.contains(&setting) {
             return Err(refused(&format!("`{name}` is given twice")));
         }
-        given.push(name);
-        let number = || {
-            value
-                .parse::<u64>()
-                .map_err(|_| refused(&format!("`{value}` is no whole number of bytes")))
-        };
-        match name {
-            "pool_bytes" => options.pool_bytes = Some(number()?),
-            "query_memory_bytes" => {
-                options.query_memory = options.query_memory.with_budget(Some(number()?));
-            }
-            "per_query_memory_bytes" => {
-                options.query_memory = options.query_memory.with_per_query(Some(number()?));
-            }
-            "workers" => {
-                let n = value.parse::<usize>().ok().filter(|n| *n > 0);
-                options.workers = Some(n.ok_or_else(|| {
-                    refused(&format!("`{value}` is no number of workers above 0"))
-                })?);
-            }
-            "file_root" => options.file_root = Some(PathBuf::from(value)),
-            "file_roots" => {
-                options.file_roots = (value.split(", "))
-                    .filter(|p| !p.is_empty())
-                    .map(PathBuf::from)
-                    .collect();
-            }
-            _ => options.log_archive = (!value.is_empty()).then(|| PathBuf::from(value)),
-        }
+        given.push(setting);
+        setting.give(&mut options, value).map_err(|e| refused(&e))?;
     }
     Ok(options)
 }

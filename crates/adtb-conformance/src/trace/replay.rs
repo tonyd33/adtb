@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use adtb::OpenSetting;
 use adtb::runtime::Addr;
 use adtb_client::{Client, Error as ClientError, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
@@ -41,10 +42,6 @@ pub(crate) struct Replayed {
     /// The bytes of setup copies held at once, now and at most.
     held: (u64, u64),
 }
-
-/// The open settings a run in process shows that `adtb serve --option` does not take: knobs of
-/// the run, no open setting.
-const NO_OPTION: [&str; 2] = ["fix_rounds", "host_fns"];
 
 /// Where one replay keeps its files: a directory for the copy of the setup and one for the
 /// socket, short enough for a socket's path.
@@ -181,7 +178,9 @@ impl<'c> Served<'c> {
         for setting in (trace["settings"].as_array().into_iter().flatten()).filter_map(Json::as_str)
         {
             let name = setting.split_once('=').map_or(setting, |(n, _)| n);
-            if !NO_OPTION.contains(&name) {
+            let named = OpenSetting::named(name)
+                .ok_or_else(|| format!("the trace states no open setting `{name}`"))?;
+            if named.takes_text() {
                 args.extend(["--option".into(), setting.into()]);
             }
         }
