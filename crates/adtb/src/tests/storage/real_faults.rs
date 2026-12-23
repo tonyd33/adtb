@@ -17,7 +17,7 @@ use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
 };
 use adtb_store::daemon;
-use adtb_store::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
+use adtb_store::storage::{Damage as PageDamage, Finding, PageError, Pid, Quarantine, Unread};
 use adtb_store::storage::{Holder, LATCHES_PER_THREAD};
 
 const RUNS: u64 = 12;
@@ -31,10 +31,17 @@ const SECTOR: u64 = 4096;
 const TORN_P: f64 = 0.5;
 const NAMES: &str = "from c in customers select c.name";
 
+/// How many pages of `spares`, a relation no call of the workload names, a run of latent reads
+/// makes unreadable as it ends. Of each twelve runs, the three of latent reads that fail no write
+/// make six, over the floor on latent damage whatever the reads before them drew.
+const PLANTED: usize = 2;
+
 const CUSTOMERS: &str = r"module shop
 add module shop
 add type Customer = { id: Key customers, name: Text }
 add relation customers : Customer key id generate sequence
+add type Spare = { id: Key spares, name: Text }
+add relation spares : Spare key id generate sequence
 ";
 
 /// Run the faulted workload of each seed on each backend, judging what each run left as it ends
@@ -149,8 +156,10 @@ impl Kind {
 /// answer, and crash; the next three damage the log too and crash; the last three spare the log
 /// and crash. A run of latent or rotting reads makes them
 /// far likelier for one read of every name, which reads pages the pool evicted; a run of latent
-/// reads keeps them for a verify after it, which reads every page.
+/// reads keeps them for a verify after it, which reads every page. Unless a fatal I/O failure
+/// ends it, a run of latent reads ends with [`plant`].
 struct Plan {
+    kind: Kind,
     faults: Faults,
     burst: Faults,
     verify: Option<Faults>,
@@ -183,6 +192,7 @@ impl Plan {
             Kind::Misdirected => (faults.misdirect_p, burst.misdirect_p) = (0.2, 0.2),
         }
         Plan {
+            kind,
             faults,
             burst,
             verify,
@@ -701,10 +711,47 @@ fn workload(
     }
 }
 
+/// Fill [`PLANTED`] pages of `spares`, vacuum it, so that no background vacuum writes them later.
+/// Returns the pages.
+fn fill_spares(seed: u64, db: &Database<OsRuntime>) -> Vec<Pid> {
+    let insert = format!("insert spares {{ name: \"{}\" }}", "x".repeat(NAME_PAD));
+    for text in [insert.as_str(); PLANTED]
+        .into_iter()
+        .chain(["vacuum spares"])
+    {
+        db.query_text(text, &[], &CallOptions::default())
+            .unwrap_or_else(|e| panic!("seed {seed}: the spares: {e:?}"));
+    }
+    let large = db.testing().large("shop::spares", "Spare");
+    let pages = db
+        .testing()
+        .pages(large.expect("the large values of the spares"));
+    let pages = pages.unwrap_or_else(|e| panic!("seed {seed}: the pages of the spares: {e:?}"));
+    assert_eq!(PLANTED, pages.len(), "seed {seed}: each spare fills a page");
+    pages
+}
+
+/// Make a sector of each of `pages` unreadable, and, unless the device spares the log, what a
+/// scan of it reads, by a check of each page under certain latent reads. Leave only `calm` faults.
+///
+/// Precondition: the data file holds the pages.
+fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) {
+    rt.set_faults(Faults {
+        latent_p: 1.0,
+        ..calm(seed)
+    });
+    for &pid in pages {
+        let damage = PageDamage::Unreadable;
+        let checked = db.testing().check_page(pid);
+        assert_eq!(Err(PageError { pid, damage }), checked, "seed {seed}");
+    }
+    rt.set_faults(calm(seed));
+}
+
 /// Run [`workload`] on `db`, new on `rt`, with the background scrub and vacuum running, under
-/// the faults run `seed`'s plan states. Unless a fatal I/O failure ended it, judge its pages as
-/// [`judge_pages`] does with the faults stopped. Then crash it, or close it when the plan says and
-/// no fatal failure came. Returns what the calls left.
+/// the faults run `seed`'s plan states. Unless a fatal I/O failure ended it, stop the faults,
+/// [`plant`] in a run of latent reads and judge its pages as [`judge_pages`] does. Then crash it,
+/// or close it when the plan says and no fatal failure came. Returns what the calls left.
 fn commit_under_faults(
     seed: u64,
     rt: &OsRuntime,
@@ -715,6 +762,7 @@ fn commit_under_faults(
     let scrub = "set setting ScrubInterval = { every: Some { value: 1ms } }";
     db.query_text(scrub, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("seed {seed}: the scrub's setting: {e:?}"));
+    let spares = fill_spares(seed, &db);
     if plan.spare_log {
         rt.spare(&[LOG_DIR]);
     }
@@ -726,6 +774,10 @@ fn commit_under_faults(
         rt.set_faults(calm(seed));
         let what = "the faulted database";
         commits.storage += fatal_in(seed, &db, what, || {
+            if plan.kind == Kind::Latent {
+                db.testing().flush();
+                plant(seed, &db, rt, &spares);
+            }
             judge_pages(seed, what, &db, rt, &BTreeSet::new(), reached);
         });
         commits.marked = db.tested_pager().quarantined();
