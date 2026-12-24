@@ -194,11 +194,7 @@ impl<R: Runtime> Stmt<'_, R> {
             .position(|n| n == "load")
             .expect("`RejectedRow` has a `load`");
         let rows: Vec<Val> = if let Some(id) = self.schema().temp_id(into) {
-            self.local()
-                .borrow()
-                .rows(id, None)?
-                .into_iter()
-                .collect()
+            self.local().borrow().rows(id, None)?.into_iter().collect()
         } else {
             self.rows(into, None)?.into_iter().map(|(_, v)| v).collect()
         };

@@ -142,6 +142,13 @@ struct Done {
     rows: compacting::Taken,
 }
 
+/// What a statement wrote, for its transaction to record once its call ends.
+struct Wrote {
+    inserted: Counts,
+    deleted: Counts,
+    rows: compacting::Taken,
+}
+
 /// Returns `done`, the outcome of an item of type `ty`, failing when a set-typed item's result is
 /// no set.
 fn shaped(ty: &adtb_lang::types::Ty, done: Done) -> Result<Done, Error> {
@@ -165,11 +172,22 @@ pub(crate) fn elements(v: Val) -> Result<Vec<Val>, Broken> {
 
 impl Done {
     fn outcome(self) -> Outcome {
-        Outcome {
+        self.parted().0
+    }
+
+    /// Returns the outcome, and what the statement wrote.
+    fn parted(self) -> (Outcome, Wrote) {
+        let wrote = Wrote {
+            inserted: self.inserted.clone(),
+            deleted: self.deleted.clone(),
+            rows: self.rows,
+        };
+        let outcome = Outcome {
             result: self.result.into_inner(),
             inserted: self.inserted,
             deleted: self.deleted,
-        }
+        };
+        (outcome, wrote)
     }
 }
 
@@ -391,6 +409,10 @@ impl Leave {
 /// What runs between the statements of a call: given the number of statements run so far,
 /// before the first and after each.
 pub(crate) type Between<'h, E> = dyn FnMut(usize, &mut Local) -> Result<(), Halt<E>> + 'h;
+
+/// What forms the value of a call from the outcomes of its statements while they can still be
+/// taken back.
+pub(crate) type Finish<'h, T, E> = dyn FnMut(Vec<Outcome>) -> Result<T, Halt<E>> + 'h;
 
 /// Why what runs between the statements of a call stops it.
 #[derive(Debug)]
@@ -924,7 +946,7 @@ impl<R: Runtime> Database<R> {
         bounds: Bounds,
     ) -> Result<Vec<Outcome>, Failed> {
         let none = &mut |_: usize, _: &mut Local| -> Result<(), Halt<Infallible>> { Ok(()) };
-        self.statements_with(leave, tx, text, local, bounds, none)
+        self.statements_with(leave, tx, text, local, bounds, (none, &mut Ok))
             .map_err(|s| match s {
                 Stopped::Failed(f) => f,
                 Stopped::Refused(never) => match never {},
@@ -934,18 +956,20 @@ impl<R: Runtime> Database<R> {
     /// Run the items of `text` as [`statements`](Database::statements) does, running `between`
     /// before the first and after each. A failure of `between` fails the call as a failure of
     /// the next item does; a refusal of it stops the call with every item before it taken back,
-    /// or fails it as a taken back item does when taking them back fails.
+    /// or fails it as a taken back item does when taking them back fails. Returns what `finish`
+    /// makes of the outcomes once every item has run, and stops as after a last item when it
+    /// fails or refuses.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    pub(crate) fn statements_with<E>(
+    pub(crate) fn statements_with<E, T>(
         &self,
         leave: &Leave,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
         bounds: Bounds,
-        between: &mut Between<'_, E>,
-    ) -> Result<Vec<Outcome>, Stopped<E>> {
-        match self.run_items(leave, tx, text, local, (bounds, between)) {
+        around: (&mut Between<'_, E>, &mut Finish<'_, T, E>),
+    ) -> Result<T, Stopped<E>> {
+        match self.run_items(leave, tx, text, local, (bounds, around)) {
             Err(
                 f @ Stopped::Failed(Failed {
                     error: Error::Blocked { .. },
@@ -956,14 +980,14 @@ impl<R: Runtime> Database<R> {
         }
     }
 
-    fn run_items<E>(
+    fn run_items<E, T>(
         &self,
         leave: &Leave,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
-        (bounds, between): (Bounds, &mut Between<'_, E>),
-    ) -> Result<Vec<Outcome>, Stopped<E>> {
+        (bounds, (between, finish)): (Bounds, (&mut Between<'_, E>, &mut Finish<'_, T, E>)),
+    ) -> Result<T, Stopped<E>> {
         let failed = |item, error| Stopped::Failed(Failed::new(item, error));
         let _writing = tx.xid.map(|_| Writing::enter());
         self.admit(&text).map_err(|error| failed(0, error))?;
@@ -972,9 +996,11 @@ impl<R: Runtime> Database<R> {
         let rows = leave.rows(&rows);
         let mut ran = Vec::with_capacity(text.items.len());
         let mut out = Vec::with_capacity(text.items.len());
+        let mut wrote = Vec::new();
         let before = local.clone();
         let started = self.rt.now();
-        for item in 0..=text.items.len() {
+        let mut item = 0;
+        loop {
             let done = between(item, local).and_then(|()| match text.items.get(item) {
                 Some(t) => {
                     let s = self.stmt(tx, text, *t, item, (&bounds, Some(&rows)), started)?;
@@ -982,12 +1008,23 @@ impl<R: Runtime> Database<R> {
                         .run(text.params, local)
                         .and_then(|o| shaped(text.terms.ty(*t), o));
                     ran.push(s);
-                    Ok(o.map(|o| out.push(o))?)
+                    Ok(o.map(|o| {
+                        out.push(o);
+                        None
+                    })?)
                 }
-                None => Ok(()),
+                None => {
+                    let (outcomes, writes) = out.drain(..).map(Done::parted).unzip();
+                    wrote = writes;
+                    finish(outcomes).map(Some)
+                }
             });
             match done {
-                Ok(()) => {}
+                Ok(None) => item += 1,
+                Ok(Some(value)) => {
+                    self.record(tx, wrote);
+                    return Ok(value);
+                }
                 Err(Halt::Failed(error)) => {
                     local.restore_temps(before);
                     let error = self.conflicted(tx.named(), error);
@@ -1003,16 +1040,16 @@ impl<R: Runtime> Database<R> {
                 }
             }
         }
-        for d in &mut out {
-            let wrote = !d.inserted.is_empty() || !d.deleted.is_empty();
-            (tx.copied.borrow_mut()).add(std::mem::take(&mut d.rows), wrote);
+    }
+
+    /// Record in `tx` what each statement of a call that ended `wrote`.
+    fn record(&self, tx: &Txn, wrote: Vec<Wrote>) {
+        for w in wrote {
+            self.record_written(&mut tx.written.borrow_mut(), &w);
+            self.record_changed(&mut tx.held.changed.borrow_mut(), &w);
+            let any = !w.inserted.is_empty() || !w.deleted.is_empty();
+            tx.copied.borrow_mut().add(w.rows, any);
         }
-        let out: Vec<Outcome> = out.into_iter().map(Done::outcome).collect();
-        for o in &out {
-            self.record_written(&mut tx.written.borrow_mut(), o);
-            self.record_changed(&mut tx.held.changed.borrow_mut(), o);
-        }
-        Ok(out)
     }
 
     /// Run the one item of `text` as [`statements`](Database::statements) does, metering each of

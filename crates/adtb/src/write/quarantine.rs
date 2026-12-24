@@ -414,8 +414,8 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
-    /// Add to `written` what the outcome `o` of a statement wrote into the file.
-    pub(super) fn record_written(&self, written: &mut Touched, o: &super::Outcome) {
+    /// Add to `written` what the statement of `o` wrote into the file.
+    pub(super) fn record_written(&self, written: &mut Touched, o: &super::Wrote) {
         for &(r, c) in o.inserted.keys().filter(|(r, _)| self.rels.contains_key(r)) {
             written.fills.insert((r, c));
             written.writes.insert((r, c));

@@ -40,7 +40,7 @@ use super::result::{Completion, Layout};
 use super::store::Changes;
 use super::tables::{CallOrigin, CallRow, CommitBy};
 use super::task::{Out, Request, Shared, TaskOptions, stopped};
-use super::transaction::Claim;
+use super::transaction::{Claim, Open};
 use crate::api::expiry::Lent;
 use crate::api::txn::expired;
 
@@ -300,14 +300,24 @@ impl<R: Runtime> Call<R> {
     /// Record a call that did not write, in a transaction of its own, unless it is recorded: a
     /// refusal for a lack of privilege as a `Denied` row, any other end as a `Call` row.
     fn audit(&mut self, e: &Entered<'_, R>, failed: Option<&Error>) -> Result<(), Error> {
-        let Some(call) = self.role_call.take() else {
-            return Ok(());
-        };
+        match self.role_call.take() {
+            Some(call) => self.recorded(e, &call, failed),
+            None => Ok(()),
+        }
+    }
+
+    /// Record `call`, the role's call, as [`Call::audit`] does.
+    fn recorded(
+        &self,
+        e: &Entered<'_, R>,
+        call: &RoleCall<R>,
+        failed: Option<&Error>,
+    ) -> Result<(), Error> {
         if failed.is_some_and(is_denied) {
             let caller = self.admitted.prepared().caller();
             return e.audit_denied(&call.role, caller, &call.origin, self.grant.as_ref());
         }
-        e.audit_call(&self.call_row(&call, failed), self.grant.as_ref())
+        e.audit_call(&self.call_row(call, failed), self.grant.as_ref())
     }
 
     /// Record the failure `err`, or the owner's request that replaces it. Returns the error to
@@ -769,7 +779,7 @@ impl<R: Runtime> Call<R> {
                 (&tx, None, &self.asking),
                 (&self.admitted, &mut w.progress),
                 local,
-                (bounds, &mut || true),
+                (bounds, &mut Ok),
             ) {
                 Ok(rows) => {
                     let Work::Manage(issued) = &self.work else {
@@ -877,7 +887,7 @@ impl<R: Runtime> Call<R> {
                 (&tx, self.safe(), &self.asking),
                 (&self.admitted, &mut c.progress),
                 &mut Local::default(),
-                (bounds, &mut || true),
+                (bounds, &mut Ok),
             ) {
                 Ok(rows) => {
                     return match self.whole(e, rows) {
@@ -926,6 +936,19 @@ impl<R: Runtime> Call<R> {
         }
     }
 
+    /// Returns what the call carries of its transaction `open`, taken from it at its first
+    /// statement.
+    fn carried(&mut self, open: &Open<R>) -> Result<Carrying, Error> {
+        if let Some(carrying) = self.carrying.take() {
+            return Ok(carrying);
+        }
+        let at = match &self.work {
+            Work::Registered(b) => RunsAt::Pinned(b.version()),
+            Work::Text | Work::Manage(_) => RunsAt::Snapshot,
+        };
+        open.carries(at, self.admitted.prepared())
+    }
+
     /// Run the call's statements in its interactive transaction, waiting without the worker while
     /// one waits for another transaction, then settle it as provisional. A failure takes back
     /// the call's effects, and ends the transaction when its class ends one.
@@ -935,27 +958,16 @@ impl<R: Runtime> Call<R> {
         mut i: Interactive<R>,
         waker: &Waker,
     ) -> Result<Then, Error> {
-        let open = self
-            .txn
-            .as_ref()
-            .expect("a call in a transaction holds its claim");
-        let open = open.open().clone();
+        let claim = (self.txn.as_ref()).expect("a call in a transaction holds its claim");
+        let open = claim.open().clone();
         let lent = match i.lent.take() {
             Some(lent) => lent,
             None => open.take(e)?,
         };
         i.watched = None;
         let bounds = self.bounds(e);
-        let carrying = match &mut self.carrying {
-            Some(carrying) => carrying,
-            none => {
-                let at = match &self.work {
-                    Work::Registered(b) => RunsAt::Pinned(b.version()),
-                    Work::Text | Work::Manage(_) => RunsAt::Snapshot,
-                };
-                none.insert(open.carries(at, self.admitted.prepared())?)
-            }
-        };
+        let mut carrying = self.carried(&open)?;
+        let mut role_call = self.role_call.take();
         let expires = open.expires();
         let ends = expires.as_ref().map(|d| d.at);
         let bounds = write::Bounds {
@@ -968,28 +980,38 @@ impl<R: Runtime> Call<R> {
         };
         let limit = bounds.limit;
         let id = open.id();
+        let call = &*self;
         // The statements' end and a request of the owner are ordered under the task's lock:
         // a request recorded first takes the call's effects back, one after leaves them.
-        let mut ended = || {
-            self.shared.defer(|s| {
+        let mut finish = |rows| {
+            let results = call.whole(e, rows)?;
+            let requested = call.shared.defer(|s| {
                 s.provisional = s.request.is_none();
-                (s.provisional, [None, None])
-            })
+                (s.request, [None, None])
+            });
+            if let Some(r) = requested {
+                return Err(r.error());
+            }
+            if let Some(made) = &role_call {
+                call.recorded(e, made, None)?;
+                role_call = None;
+            }
+            Ok(results)
         };
         let ran = e.resumable(
             id,
             (lent.txn(), None, &self.asking),
             (&self.admitted, &mut i.progress),
             &mut carrying.local,
-            (bounds, &mut ended),
+            (bounds, &mut finish),
         );
+        self.role_call = role_call;
+        self.carrying = Some(carrying);
         match ran {
-            Ok(rows) => {
+            Ok(results) => {
                 self.leave(Ok(()));
                 let snapshot = Position::from(e.db.read_position(lent.txn()));
                 drop(lent);
-                let results = self.whole(e, rows)?;
-                self.audit(e, None)?;
                 self.settle(Completion::Provisional {
                     snapshot,
                     incomplete: false,
@@ -1386,7 +1408,7 @@ impl<R: Runtime> Call<R> {
                 Some(r) if !self.unrecorded.get() => r.error(),
                 _ => err,
             };
-            if s.committed {
+            if s.committed || matches!(s.settled, Some(Completion::Provisional { .. })) {
                 s.abandon();
             } else {
                 s.settle(Completion::Failed(reply.clone()));

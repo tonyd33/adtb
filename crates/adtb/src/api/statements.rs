@@ -1,10 +1,12 @@
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
+use adtb_lang::schema::Schema;
 use adtb_sys::worker::OwnThread;
 
 use crate::exec;
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Place, Stopped, Text, Txn};
+use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Outcome, Place, Stopped, Text, Txn};
 
 use super::admitted::Admitted;
 use super::command::Running;
@@ -119,17 +121,17 @@ impl<R: Runtime> Entered<'_, R> {
     /// Run the items of `admitted` as [`statements`](Engine::statements) does, except that a
     /// statement or command suspending on a wait halts with `Blocked`. A rerun with the same
     /// `progress` runs no command again that had run, and draws the values and the clock its items
-    /// had drawn. Once every item and command has run, ask `ended` whether their effects stand: on
-    /// `false` take them back and fail with `Cancelled`. A `verify` that suspends reads at the
-    /// snapshot of `safe`, and a `vacuum` waits for the one `asking` holds.
-    pub(super) fn resumable(
+    /// had drawn. Once every item and command has run, returns what `finish` makes of their rows;
+    /// on its failure take their effects back and leave the transaction open. A `verify` that
+    /// suspends reads at the snapshot of `safe`, and a `vacuum` waits for the one `asking` holds.
+    pub(super) fn resumable<T>(
         &self,
         id: TxnId,
         (tx, safe, asking): (&Txn, Option<&Txn>, &Asking),
         (admitted, progress): (&Admitted, &mut Progress),
         local: &mut Local,
-        (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
-    ) -> Result<Vec<DynRows>, Halted> {
+        (bounds, finish): (Bounds, &mut dyn FnMut(Vec<DynRows>) -> Result<T, Error>),
+    ) -> Result<T, Halted> {
         let p = admitted.prepared();
         let grant = (bounds.grant.as_ref()).expect("a call runs its items under its grant");
         let run = Running {
@@ -151,8 +153,9 @@ impl<R: Runtime> Entered<'_, R> {
             kept: (!p.commands().is_empty()).then(|| progress.kept.clone()),
             ..bounds.clone()
         };
-        let ran = &mut progress.ran;
+        let ran = RefCell::new(&mut progress.ran);
         let mut between = |at: usize, local: &mut Local| -> Result<(), Halt<Refusal>> {
+            let ran = &mut **ran.borrow_mut();
             let commands = p.commands().iter().enumerate();
             for (nth, c) in commands.filter(|(_, c)| c.at == at) {
                 if nth < ran.len() {
@@ -182,49 +185,62 @@ impl<R: Runtime> Entered<'_, R> {
                     }
                 }
             }
-            if at == p.roots().len() && !ended() {
-                return Err(Halt::Failed(exec::Error::Cancelled.into()));
-            }
             Ok(())
         };
+        let finished = Cell::new(None);
+        let mut finish = |outcomes: Vec<Outcome>| {
+            finished.set(Some(self.rt.now()));
+            p.results(schema, outcomes, std::mem::take(&mut **ran.borrow_mut()))
+                .and_then(&mut *finish)
+                .map_err(|e| Halt::Refused(Refusal::own(e)))
+        };
         let began = self.rt.now();
-        let done = self
-            .db
-            .statements_with(admitted.leave(), tx, text, local, items, &mut between);
+        let done = self.db.statements_with(
+            admitted.leave(),
+            tx,
+            text,
+            local,
+            items,
+            (&mut between, &mut finish),
+        );
         if let Some(t) = p.tally() {
-            let micros = self.rt.now().saturating_since(began).as_micros();
+            let ended = finished.get().unwrap_or_else(|| self.rt.now());
+            let micros = ended.saturating_since(began).as_micros();
             t.ran(&self.rt, u64::try_from(micros).unwrap_or(u64::MAX));
         }
-        let commanded = progress.commanded();
-        let failed = |error, ends, violated| {
-            Halted::Failed(Failure {
-                error,
-                ends,
-                commanded,
-                violated,
-            })
-        };
-        match done {
-            Err(Stopped::Refused(r)) => Err(failed(r.error, r.ends, None)),
-            Ok(outcomes) => p
-                .results(schema, outcomes, std::mem::take(&mut progress.ran))
-                .map_err(|e| failed(e, true, None)),
-            Err(Stopped::Failed(write::Failed {
+        let commanded =
+            progress.commanded() || (finished.get().is_some() && !p.commands().is_empty());
+        done.map_err(|stopped| self.halted(id, schema, stopped, commanded))
+    }
+
+    /// Returns why the statements of the transaction `id` over `schema` that `stopped` did,
+    /// `commanded` once a command of theirs had run.
+    fn halted(
+        &self,
+        id: TxnId,
+        schema: &Schema,
+        stopped: Stopped<Refusal>,
+        commanded: bool,
+    ) -> Halted {
+        match stopped {
+            Stopped::Refused(r) => Halted::Failed(Failure::new(r.error, r.ends, commanded)),
+            Stopped::Failed(write::Failed {
                 error: write::Error::Blocked { on, rerun },
                 ..
-            })) => Err(Halted::Blocked { on, rerun }),
-            Err(Stopped::Failed(f)) => {
+            }) => Halted::Blocked { on, rerun },
+            Stopped::Failed(f) => {
                 let ends = f.ends();
                 let violated = match &f.error {
                     write::Error::Rejected(r) => r.violated(),
                     _ => None,
                 };
                 let mapped = self.mapping().fail(f.error);
-                Err(failed(
-                    Error::of_write(&self.db, schema, id, mapped),
+                Halted::Failed(Failure {
+                    error: Error::of_write(&self.db, schema, id, mapped),
                     ends,
+                    commanded,
                     violated,
-                ))
+                })
             }
         }
     }
@@ -248,8 +264,8 @@ impl<R: Runtime> Entered<'_, R> {
         loop {
             let txns = (tx, None, &Asking::default());
             let text = (admitted, &mut *progress);
-            let ended = &mut || true;
-            match self.resumable(id, txns, text, local, (bounds.clone(), ended)) {
+            let finish = &mut Ok;
+            match self.resumable(id, txns, text, local, (bounds.clone(), finish)) {
                 Err(Halted::Blocked { rerun, .. }) => {
                     bounds.rerun = Some(rerun);
                     self.db.pause_a_poll(own);
