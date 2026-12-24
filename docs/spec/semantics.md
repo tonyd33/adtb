@@ -1082,7 +1082,9 @@ valid(D)            ⇔  ∀ c ∈ cons(Σ). holds(c, D, ∅, D)
 ```
 
 On the empty change, `inserted` and `deleted` are empty and `prior r.S`
-is `r.S`. The rows `⟦c⟧` returns are the violation report. An abort
+is `r.S`. The rows `⟦c⟧` returns are the violation report, but for a
+unique, a reference and a domain (§7.2), which report the rows or values
+that stand in one ([catalog.md §4.2](catalog.md#42-reasons)). An abort
 while evaluating `c` is the statement's outcome.
 
 ### 7.2 Structural constraints
