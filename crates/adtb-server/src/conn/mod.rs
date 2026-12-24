@@ -54,6 +54,16 @@ enum Request {
     Rollback(u64),
 }
 
+impl Request {
+    /// Returns whether a Cancel stops it: each other request runs to its own reply.
+    fn is_call(&self) -> bool {
+        match self {
+            Request::Call(_) | Request::CallText(_) => true,
+            Request::Begin(_) | Request::Commit(_) | Request::Rollback(_) => false,
+        }
+    }
+}
+
 /// A connection's session once Ready is sent.
 struct Session<R: Runtime> {
     role: RoleSession<R>,
@@ -274,7 +284,9 @@ impl<R: Runtime> Wire<R> {
             ClientMessage::Cancel => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
                     st.stop(Stop::Cancel);
-                } else if let Some(at) = s.waiting.iter().position(|(id, ..)| *id == stream) {
+                } else if let Some(at) =
+                    (s.waiting.iter()).position(|(id, r, _)| *id == stream && r.is_call())
+                {
                     s.waiting.remove(at);
                     let (kind, body) = error(&rejected(RejectReason::Cancelled));
                     self.ctl.push_back((stream.0, Msg::new(kind, body)));

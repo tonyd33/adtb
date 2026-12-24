@@ -662,6 +662,106 @@ fn texts_at(gate: Gate) -> &'static [&'static str] {
     }
 }
 
+/// The requests that run to their own reply whatever Cancel comes, those of them that wait at
+/// `gate`.
+fn controls_at(gate: Gate) -> &'static [Control] {
+    match gate {
+        Gate::Audit => &[Control::Begin, Control::Commit, Control::Rollback],
+        Gate::Switch => &[Control::Begin],
+        Gate::Writer => &[],
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    Begin,
+    Commit,
+    Rollback,
+}
+
+impl Control {
+    fn name(self) -> &'static str {
+        match self {
+            Control::Begin => "Begin",
+            Control::Commit => "Commit",
+            Control::Rollback => "Rollback",
+        }
+    }
+
+    /// Returns a connection to send the request on, and its frame, on stream 5, with that of a
+    /// Cancel of it. A Commit and a Rollback name a transaction that inserted a row.
+    fn cancelled(self, rt: &SimRuntime, addr: &Addr) -> (Client, Vec<u8>) {
+        let (c, kind, body) = match self {
+            Control::Begin => (
+                ready(rt, addr, None).0,
+                Kind::Begin,
+                Begin::default().write(),
+            ),
+            Control::Commit => {
+                let (c, txn) = writer(rt, addr);
+                let commit = wire::Commit {
+                    txn,
+                    request: None,
+                    durability: None,
+                };
+                (c, Kind::Commit, commit.write())
+            }
+            Control::Rollback => {
+                let (c, txn) = writer(rt, addr);
+                (c, Kind::Rollback, txn.to_le_bytes().to_vec())
+            }
+        };
+        let sent = [framed(5, kind, &body), framed(5, Kind::Cancel, &[])].concat();
+        (c, sent)
+    }
+
+    /// Require the reply wire.md gives the request on `c`, held at `gate`, and roll back what a
+    /// Begin began. A switch stops a Begin that waits.
+    fn answered(self, gate: Gate, mut c: Client, case: &str) {
+        let last = c
+            .next_within(WAIT)
+            .unwrap_or_else(|| panic!("{case}, {self:?}: no answer"));
+        match self {
+            Control::Begin if gate == Gate::Switch && last.kind == Kind::Error => {
+                assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last), "{case}");
+            }
+            Control::Begin => {
+                assert_eq!(Kind::TxnOpened, last.kind, "{case}: {last:?}");
+                c.message(7, Kind::Rollback, &last.body);
+                end_of(&last_within(&mut c, WAIT, case));
+            }
+            Control::Commit | Control::Rollback => {
+                assert_eq!(Kind::End, last.kind, "{case}, {self:?}: {last:?}");
+                let committed = end_of(&last).commit.is_some();
+                assert_eq!(self == Control::Commit, committed, "{case}, {self:?}");
+            }
+        }
+        c.close();
+    }
+}
+
+/// Send each of `controls` the frames beside it, and pass to `waits` each kind of request with no
+/// answer 50 ms later.
+fn held_controls(
+    rt: &SimRuntime,
+    controls: Vec<(Control, (Client, Vec<u8>))>,
+    mut waits: impl FnMut(Control),
+) -> Vec<(Control, Client)> {
+    let mut sent = Vec::new();
+    for (k, (mut c, frames)) in controls {
+        c.send(&frames);
+        sent.push((k, c));
+    }
+    nap(rt, Duration::from_millis(50));
+    for (k, c) in &mut sent {
+        match c.next_within(Duration::from_millis(1)) {
+            Some(early) => c.got.push_front(early),
+            None => waits(*k),
+        }
+    }
+    sent
+}
+
 /// Returns whether `m`, the last message of a call held at `gate`, is an answer wire.md gives it:
 /// its rows or, for a call that a switch stops, `Retry { Shutdown }`, or its refusal.
 fn answers(gate: Gate, text: &str, m: &Message) -> bool {
@@ -841,7 +941,7 @@ fn unrecorded(
 }
 
 /// Hold `gate` beside calls and logins that wait for it, one call cancelled and one whose client
-/// leaves among them, and require the cancelled one, the Pings of every other connection and of each
+/// leaves among them, and beside each of [`controls_at`], cancelled as it is sent, and require the cancelled one, the Pings of every other connection and of each
 /// that waits answered meanwhile; then open it and require every call and
 /// login answered, with one `Login` row for each Hello answered.
 fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str), usize>>>) {
@@ -876,6 +976,9 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
         let mut early = ready(rt, addr, None).0;
         let [mut cancelled, mut left] = [0; 2].map(|_| ready(rt, addr, None).0);
         let mut w = (gate == Gate::Audit).then(|| writer(rt, addr));
+        let controls: Vec<_> = (controls_at(gate).iter())
+            .map(|k| (*k, k.cancelled(rt, addr)))
+            .collect();
         if gate == Gate::Audit {
             sent(&mut early, VERIFY, None);
             nap(rt, Duration::from_millis(20));
@@ -888,7 +991,11 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
         let mut logins = greeted(rt, addr);
         sent(&mut cancelled, texts[0], None);
         sent(&mut left, texts[0], None);
-        nap(rt, Duration::from_millis(50));
+        let controls = held_controls(rt, controls, |k| {
+            *(reached.lock().expect("unpoisoned"))
+                .entry((gate, k.name()))
+                .or_default() += 1;
+        });
         ended(cancelled, Cause::Cancel, &case);
         ended(left, Cause::Disconnect, &case);
         for c in &mut idle {
@@ -904,6 +1011,9 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
         if let Some((w, t)) = &mut w {
             w.message(5, Kind::Rollback, &t.to_le_bytes());
         }
+        controls
+            .into_iter()
+            .for_each(|(k, c)| k.answered(gate, c, &case));
         for ((mut c, text), waited) in calls.into_iter().zip(waits) {
             let last = last_within(&mut c, WAIT, &format!("{case}, {text:?}"));
             assert!(answers(gate, text, &last), "{case}, {text:?}: {last:?}");
@@ -937,9 +1047,12 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
 fn calls_and_logins_waiting_for_the_engine_leave_every_other_connection_answered() {
     let reached = Arc::new(Mutex::new(BTreeMap::new()));
     let short = |r: &BTreeMap<(Gate, &'static str), usize>| {
-        let all = GATES
-            .iter()
-            .flat_map(|g| texts_at(*g).iter().map(|t| (*g, *t)));
+        let all = GATES.iter().flat_map(|g| {
+            let controls = controls_at(*g).iter().map(|k| k.name());
+            (texts_at(*g).iter().copied())
+                .chain(controls)
+                .map(|t| (*g, t))
+        });
         all.filter(|k| r.get(k).copied().unwrap_or(0) < 2)
             .collect::<Vec<_>>()
     };
