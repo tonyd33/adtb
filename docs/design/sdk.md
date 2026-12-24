@@ -307,8 +307,9 @@ converts to none, since `datetime` has no type of months.
 
 The generator refuses, writing nothing, a descriptor it does not
 accept (§1.4), one of an edition the SDK does not implement or whose
-`Bool` or `Option` has other constructor ids than that edition's, an
-item whose name the target language reserves or generated code uses, two
+`Bool` or `Option` has other constructor ids than that edition's, a
+bundle whose name is no `FAMILY-VERSION`, a name with a character no name
+of a schema has, an item whose name the target language reserves or generated code uses, two
 items that take one name in the target language, and a type outside §1.3.
 The refusal names the item, and both of two. It renames none.
 
@@ -399,11 +400,14 @@ code is made of:
   the checker does not tell a key of a cat from one of a dog.
 - `NewType` wraps a class alone, so a newtype over `()`, an `Option`, or a
   sum of which a constructor has fields is an alias of the host type.
-- A name is refused that is a keyword of Python and, of a call, a type or
-  a field, one that generated code uses: `adtb`, `dataclass`, `enum`,
-  `BINDING`, `Decimal`, `Literal`, `NewType`, and the built-in types of the
-  table. So is a type whose code nests more brackets than Python reads,
-  about 200 sets of sets.
+- A name is refused that is a keyword of Python, whatever has it. So is
+  one that generated code uses: of a call or a field `adtb`, `builtins`,
+  `dataclass` or `enum`, of a call also a builtin type of the table, as
+  `list`, and of a type `BINDING`, `Decimal`, `Literal` or `NewType`. A
+  parameter may have any of them, and a field that of a builtin type: a
+  class with a field `list` names each builtin type by its module,
+  `builtins.list`. A type whose code nests more brackets than Python
+  reads, about 200 sets of sets, is refused too.
 - A call is a function of a client and the call's arguments by keyword,
   `adopt(client, pet=pet)`. It returns the result's host value and the
   End, and refuses and raises as the TypeScript one does. `adopt.of(pet=pet)`
