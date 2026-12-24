@@ -20,7 +20,7 @@ use crate::{
 };
 use adtb_store::daemon;
 use adtb_store::storage::{Damage as PageDamage, Finding, PageError, Pid, Quarantine, Unread};
-use adtb_store::storage::{Holder, LATCHES_PER_THREAD};
+use adtb_store::storage::{Holder, LATCHES_PER_THREAD, Phase};
 
 const RUNS: u64 = 12;
 const WORKERS: usize = 2;
@@ -886,10 +886,29 @@ fn commit_under_faults(
     commits
 }
 
-/// Write every changed page of `db`, then fail unless the check of the file's pages and log, the
-/// pages the engine refused and the objects it quarantined blame only what the damage `rt`
-/// reported allows, and unless the check finds every allocated page holding damage `rt` says
-/// lasts. Count what it found in `reached`. Returns what the damage and the marks of `left` allow.
+/// A page, with whether the allocation bitmap calls it free.
+type Mapped = (Pid, Result<bool, PageError>);
+
+/// Returns each damage of the data file `rt` says lasts, with the pages it holds as the allocation
+/// bitmap of `db` has them.
+fn lasting_pages(db: &Database<OsRuntime>, rt: &OsRuntime) -> Vec<(Lasting, Vec<Mapped>)> {
+    let mut lasting = rt.lasting();
+    lasting.retain(|l| l.path() == DATA);
+    let mapped = |l: Lasting| {
+        let pages = (l.bytes().iter()).flat_map(|b| b.start / PAGE..b.end.div_ceil(PAGE));
+        let pages: BTreeSet<_> = pages.map(Pid::from_raw).collect();
+        let pages = pages.range(Pid::FIRST_DATA..);
+        let mapped = pages.map(|&p| (p, db.testing().is_free(p))).collect();
+        (l, mapped)
+    };
+    lasting.into_iter().map(mapped).collect()
+}
+
+/// Stop the threads of `db` and write every changed page, then fail unless the check of the file's
+/// pages and log, the pages the engine refused and the objects it quarantined blame only what the
+/// damage `rt` reported allows, unless the damage lasting in the data file is the same before and
+/// after the check, and unless the check finds every allocated page holding it. Count what it
+/// found in `reached`. Returns what the damage and the marks of `left` allow.
 fn judge_pages(
     seed: u64,
     what: &str,
@@ -898,12 +917,18 @@ fn judge_pages(
     left: &Commits,
     reached: &mut Reached,
 ) -> Blame {
-    let damage = rt.damage();
+    db.halt();
     db.testing().flush();
-    let lasting = rt.lasting();
-    let mut blame = Blame::of(&damage, &lasting);
+    let mut blame = Blame::of(&rt.damage(), &rt.lasting());
     blame.marked.clone_from(&left.marked);
+    let lasting = lasting_pages(db, rt);
     let verified = db.testing().verify_pages();
+    assert_eq!(
+        lasting,
+        lasting_pages(db, rt),
+        "seed {seed}: {what}: the damage that lasts, or whether its pages are free, changed under \
+         the verify"
+    );
     let mut named = BTreeSet::new();
     for finding in &verified.findings {
         match finding {
@@ -946,20 +971,17 @@ fn judge_pages(
     for mark in db.tested_pager().quarantined() {
         judge.mark(what, mark);
     }
-    for l in lasting.iter().filter(|l| l.path() == DATA) {
-        let pages: BTreeSet<u64> = l
-            .bytes()
-            .iter()
-            .flat_map(|b| b.start / PAGE..b.end.div_ceil(PAGE))
-            .filter(|&p| p >= Pid::FIRST_DATA.get())
-            .collect();
-        for page in pages {
-            if db.testing().is_free(Pid::from_raw(page)) == Ok(true) {
+    for (l, pages) in lasting {
+        for (pid, free) in pages {
+            if free == Ok(true) {
                 continue;
             }
             assert!(
-                named.contains(&page),
-                "seed {seed}: {what}: verify misses page {page}, which holds {l:?}: {verified:?}"
+                named.contains(&pid.get()),
+                "seed {seed}: {what}: verify misses {pid:?}, free {free:?} and holding {l:?} \
+                 before and after it, held by {:?}; a second check of it says {:?}: {verified:?}",
+                db.testing().holders(pid, Phase::Running),
+                db.testing().check_page(pid)
             );
             let of = (left.cause(l.damage()), Kind::of(l.damage()));
             reached.of(of).found += 1;

@@ -123,6 +123,12 @@ impl<R: Runtime> Database<R> {
         }
     }
 
+    /// Stop and join every thread the engine runs beside its callers, for the rest of the open.
+    #[cfg(test)]
+    pub(crate) fn halt(&self) {
+        self.tested().halt();
+    }
+
     pub(crate) fn archive_state(&self) -> Option<storage::ArchiveStatus> {
         self.tested().archiver.as_ref().map(|a| a.status())
     }
