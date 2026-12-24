@@ -22,7 +22,18 @@ from ..wiretype import (
 )
 from .descriptor import BundleCall, read_bundle
 from .layout import WIDTH, Doc, Group, flat, laid
-from .names import USED, Names, RefusedError, applied, camel, local, names_of, spelled, written
+from .names import (
+    BUILTINS,
+    USED,
+    Names,
+    RefusedError,
+    applied,
+    camel,
+    local,
+    names_of,
+    spelled,
+    written,
+)
 
 _HEADER = '"""The bundle {}, written by the generator of adtb\'s Python SDK. Do not edit."""\n'
 
@@ -99,6 +110,18 @@ def _call(to: str, *args: Doc) -> Doc:
 def _dataclass(name: str, fields: Sequence[Doc]) -> str:
     held = "".join(f"    {laid(line, 4)}\n" for line in fields) or "    pass\n"
     return f"@dataclass(frozen=True, slots=True)\nclass {name}:\n{held}"
+
+
+def _qualified(type: Doc) -> Doc:
+    """Returns the host type `type` with each builtin type named by its module."""
+    match type:
+        case str():
+            return f"builtins.{type}" if type in BUILTINS else type
+        case Group(open, items, close, between):
+            of = f"builtins.{open}" if open.removesuffix("[") in BUILTINS else open
+            return Group(of, [_qualified(item) for item in items], close, between)
+        case _:
+            return [_qualified(part) for part in type]
 
 
 class _Module:
@@ -235,13 +258,16 @@ class _Module:
         """Returns the fields of the class `owner` and the pattern that holds the host of each."""
         lines: list[Doc] = []
         hosts: list[Doc] = []
+        hides = any(f.name in BUILTINS for f in fields)
+        if hides:
+            self.uses.add(("builtins", ""))
         for f in fields:
             spelled(f.name, f"a field of {owner}")
-            if f.name in USED:
+            if f.name in USED - BUILTINS:
                 why = f"a field of {owner} takes the name {f.name}, which generated code uses"
                 raise RefusedError(why)
             held = self._coded(f.type, owner + camel(f.name))
-            lines.append([f"{f.name}: ", held.type])
+            lines.append([f"{f.name}: ", _qualified(held.type) if hides else held.type])
             hosts.append([f"{f.name}=", held.host, ".field"])
         self.uses.add(("dataclasses", "dataclass"))
         return lines, _call(owner, *hosts)

@@ -9,10 +9,13 @@ class RefusedError(Exception):
     """The generator writes no code for a descriptor, for what the text says of the item named."""
 
 
-USED = frozenset(
-    ["adtb", "bool", "bytes", "float", "int", "list", "str"]
-    + ["BINDING", "Decimal", "Literal", "NewType", "dataclass", "enum"]
-)
+BUILTINS = frozenset(["bool", "bytes", "float", "int", "list", "str"])
+"""The builtin types host types are made of. A class with a field of such a name hides the type."""
+
+USED = BUILTINS | {
+    *["adtb", "builtins", "dataclass", "enum"],
+    *["BINDING", "Decimal", "Literal", "NewType"],
+}
 """The names generated code uses beside those of its own items."""
 
 

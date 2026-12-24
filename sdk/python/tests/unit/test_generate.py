@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import adtb
 from adtb import Base, Ctor, Field, KeyType, NewtypeType, RecordType, SetType, SumType, Type
 from adtb.gen import RefusedError, generate
+from adtb.gen.names import BUILTINS
 from adtb.wiretype import Argument
 
 from ..described import call, described
@@ -290,7 +291,7 @@ WORDS = [
     *keyword.softkwlist,
     *["self", "cls", "client", "args", "kwargs", "print", "object", "property", "id", "name"],
     *["value", "field", "of", "host", "wire", "ordinal", "super", "fields", "result"],
-    *["adtb", "bool", "bytes", "dataclass", "enum", "float", "int", "list", "str"],
+    *["adtb", "bool", "builtins", "bytes", "dataclass", "enum", "float", "int", "list", "str"],
 ]
 """The keywords of Python, words generated code may use and the names the SDK gives its own."""
 
@@ -318,6 +319,18 @@ def paged() -> list[dict[str, object]]:
         for name in ("Cat", "Dog")
     ]
     return [*pages, call("adopt", I64, cat=ids[0], dog=ids[1])]
+
+
+HIDDEN: dict[str, tuple[Type, Any, str]] = {
+    "int": (Base.SortKey, b"\7", "01 07"),
+    "str": (Base.I8, -2, "fe"),
+    "bytes": (BOOL, True, "02"),
+    "float": (Base.F64, -0.1, "9a 99 99 99 99 99 b9 bf"),
+    "bool": (option(TEXT), "a", "05 01 61"),
+    "list": (SetType(TEXT), ["a"], "01 01 61"),
+    **{f"held_{i}": held for i, held in enumerate(VALUES)},
+}
+"""A field named as each builtin type and one of each type, its value and its encoding."""
 
 
 class Drawn:
@@ -455,6 +468,17 @@ class GenerateTest(unittest.TestCase):
         cls.write("empty", generate(described()))
         some = [call("two", SetType(part(PET, "Cat", "Fish"))), call("fish", part(PET, "Fish"))]
         some += [call("tag", part(tags(PET), "Cat", "Dog")), call("cat", part(tags(PET), "Cat"))]
+        fields = tuple(Field(name, type) for name, (type, _, _) in HIDDEN.items())
+        ctors = Ctor(1026, "Full", fields), Ctor(1027, "Empty")
+        cls.write(
+            "hidden",
+            generate(
+                described(
+                    call("whole", RecordType("", fields), given=RecordType("a::Whole", fields)),
+                    call("some", SumType("a::Some", ctors), given=SumType("a::Some", ctors)),
+                )
+            ),
+        )
         cls.write("parts", generate(described(*some)))
         checks = {"two": "list[PetCat | PetFish]", "fish": "PetFish", "tag": "TagPet"}
         checks["cat"] = "Literal[TagPet.Cat]"
@@ -564,6 +588,8 @@ class GenerateTest(unittest.TestCase):
                 continue
             reserves = f"takes the name {word}, which Python reserves"
             uses = f"takes the name {word}, which generated code uses"
+            if word in BUILTINS:
+                self.assertEqual(set(why), {"call"})
             with self.subTest(word):
                 if keyword.iskeyword(word):
                     self.assertEqual(set(why), {"call", "parameter", "field"})
@@ -574,7 +600,20 @@ class GenerateTest(unittest.TestCase):
                     made = getattr(module, f"p_{word}").of(**{word: "a"})
                     self.assertEqual(made.encoded(), b"\1a")
         used = {word for word, why in self.words.items() if any("uses" in w for w in why.values())}
-        self.assertLessEqual({"adtb", "bytes", "enum", "int", "list", "str"}, used)
+        self.assertLessEqual({"adtb", "builtins", "bytes", "enum", "int", "list", "str"}, used)
+
+    def test_a_class_with_a_field_named_as_a_builtin_type_holds_fields_of_every_type(self) -> None:
+        module = imported(self.directory / "hidden.py")
+        self.assertEqual(self.faults["hidden.py"], {})
+        data = b"".join(bytes.fromhex(data) for _, _, data in HIDDEN.values())
+        for name, head in [("whole", ""), ("some", "8208")]:
+            with self.subTest(name):
+                made = getattr(module, name).of(given=None)
+                value = made.result.decode(bytes.fromhex(head) + data)
+                self.assertEqual(made.result.encode(value), bytes.fromhex(head) + data)
+                self.assertEqual(value.list, ["a"])
+                self.assertEqual((value.bytes, value.int, value.str), (True, b"\7", -2))
+        self.assertLessEqual(BUILTINS, HIDDEN.keys())
 
     def test_a_descriptor_without_code_is_refused_by_what_it_holds(self) -> None:
         def one(type: Type, name: str = "q") -> dict[str, object]:
