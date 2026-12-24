@@ -31,7 +31,7 @@
 "crates/adtb-wire" = 14509
 "crates/adtb-shell" = 10069
 "crates/adtb-store" = 119968
-"crates/adtb-sys" = 31907
+"crates/adtb-sys" = 32174
 "crates/adtb-tree-sitter" = 107
 "xtask" = 33449
 
