@@ -125,9 +125,14 @@ type Order = (Reverse<Priority>, Reverse<u8>, Instant, CallId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
+    /// Queued, and not to start before its first wake.
+    Held,
     Queued,
     Ready,
-    Running { woken: bool, stop: Option<Stopped> },
+    Running {
+        woken: bool,
+        stop: Option<Stopped>,
+    },
     Waiting,
 }
 
@@ -176,7 +181,7 @@ impl Calls {
         if let Some(a) = slot.alarm {
             self.alarms.remove(&(a, id));
         }
-        if slot.state == State::Queued {
+        if matches!(slot.state, State::Held | State::Queued) {
             self.queued -= 1;
             self.queued_bytes -= slot.entry.bytes;
         }
@@ -304,6 +309,15 @@ impl<R: Runtime> std::fmt::Debug for Admitted<R> {
 }
 
 impl<R: Runtime> Admitted<R> {
+    /// Returns the waker the call's steps are passed.
+    pub fn waker(&self) -> Waker {
+        Waker::from(Arc::new(Wakeup {
+            rt: self.rt.clone(),
+            inner: self.inner.clone(),
+            id: self.id,
+        }))
+    }
+
     /// Stop the call with `Cancelled`: at once if it is queued or waiting, else when its
     /// running step returns `Wait` or `WaitUntil`. Does nothing once the call has finished or
     /// stopped.
@@ -443,6 +457,26 @@ impl<R: Runtime> Scheduler<R> {
     /// with `Overloaded` when the calls admitted and not yet started would pass the admission
     /// bounds.
     pub fn admit(&self, entry: Entry, call: Box<dyn Resumable>) -> Result<Admitted<R>, Refused> {
+        self.admit_as(State::Queued, entry, call)
+    }
+
+    /// Queue `call` as [`Scheduler::admit`] does, not to start before the first wake of
+    /// [`Admitted::waker`]. It counts against the admission bounds until it starts, and stops as
+    /// a queued call does.
+    pub fn admit_held(
+        &self,
+        entry: Entry,
+        call: Box<dyn Resumable>,
+    ) -> Result<Admitted<R>, Refused> {
+        self.admit_as(State::Held, entry, call)
+    }
+
+    fn admit_as(
+        &self,
+        state: State,
+        entry: Entry,
+        call: Box<dyn Resumable>,
+    ) -> Result<Admitted<R>, Refused> {
         let bound = self.inner.admission;
         let (id, early) = {
             let mut c = self.inner.calls.lock(&self.rt);
@@ -458,7 +492,7 @@ impl<R: Runtime> Scheduler<R> {
             if let Some(reason) = refusal {
                 return Err(Refused { reason });
             }
-            let id = self.queue(&mut c, entry, call);
+            let id = self.queue(&mut c, state, entry, call);
             (id, c.watch_deadline(id))
         };
         self.inner.unpark_idle(&self.rt);
@@ -472,8 +506,8 @@ impl<R: Runtime> Scheduler<R> {
         })
     }
 
-    /// Queue `call` in `c` at `entry`. Returns its id.
-    fn queue(&self, c: &mut Calls, entry: Entry, call: Box<dyn Resumable>) -> CallId {
+    /// Queue `call` in `c` at `entry`, as `state` says. Returns its id.
+    fn queue(&self, c: &mut Calls, state: State, entry: Entry, call: Box<dyn Resumable>) -> CallId {
         let id = c.next;
         c.next = CallId(id.0 + 1);
         let waker = Waker::from(Arc::new(Wakeup {
@@ -483,7 +517,7 @@ impl<R: Runtime> Scheduler<R> {
         }));
         let slot = Slot {
             entry,
-            state: State::Queued,
+            state,
             call: Some(call),
             waker,
             alarm: None,
@@ -491,8 +525,10 @@ impl<R: Runtime> Scheduler<R> {
         c.slots.insert(id, slot);
         c.queued += 1;
         c.queued_bytes += entry.bytes;
-        let order = c.order(id);
-        c.ready.insert(order);
+        if state == State::Queued {
+            let order = c.order(id);
+            c.ready.insert(order);
+        }
         id
     }
 
@@ -512,7 +548,7 @@ impl<R: Runtime> Scheduler<R> {
                 drop(c);
                 return call.stop(Stopped::ShutDown);
             }
-            self.queue(&mut c, entry, call);
+            self.queue(&mut c, State::Queued, entry, call);
         }
         self.inner.unpark_idle(&self.rt);
     }
@@ -615,14 +651,18 @@ impl Inner {
                 return;
             };
             match &mut slot.state {
-                State::Waiting => {}
+                State::Waiting => c.ready(id),
+                State::Held => {
+                    slot.state = State::Queued;
+                    let order = c.order(id);
+                    c.ready.insert(order);
+                }
                 State::Running { woken, .. } => {
                     *woken = true;
                     return;
                 }
                 State::Queued | State::Ready => return,
             }
-            c.ready(id);
         }
         self.unpark_idle(rt);
     }

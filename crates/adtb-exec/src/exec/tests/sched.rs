@@ -176,6 +176,65 @@ fn admission_bounds_entries_and_bytes<R: Runtime>(rt: &R) {
     pool.shutdown();
 }
 
+/// A held call counts against both bounds until its first wake lets it start, runs only then,
+/// and stops as a queued one on a cancel, at its deadline and at shutdown.
+fn held_calls_count_until_woken_and_stop_as_queued_ones<R: Runtime>(rt: &R) {
+    let pool = Scheduler::start_with(
+        rt.clone(),
+        1,
+        Admission {
+            entries: 4,
+            bytes: 100,
+        },
+    );
+    let log = Log::new(rt);
+    let held = |name, bytes, deadline| {
+        pool.admit_held(
+            entry(Priority::Regular, 0, bytes, deadline),
+            note(name, &log),
+        )
+    };
+    let soon = rt.now() + Duration::from_millis(10);
+    let woken = held("woken", 60, None).unwrap();
+    let cancelled = held("cancelled", 40, None).unwrap();
+    sleep(rt, Duration::from_millis(1));
+    assert_eq!(Vec::<Event>::new(), log.events());
+    assert_eq!(
+        Refusal::Overloaded,
+        held("past the bytes", 1, None).unwrap_err().reason
+    );
+    cancelled.cancel();
+    held("late", 0, Some(soon)).unwrap();
+    held("closed", 0, None).unwrap();
+    held("last", 0, None).unwrap();
+    assert_eq!(
+        Refusal::Overloaded,
+        held("past the entries", 0, None).unwrap_err().reason
+    );
+    let waker = woken.waker();
+    waker.wake_by_ref();
+    waker.wake();
+    log.until(|es| es.contains(&Event::Ran("woken")));
+    held("after", 60, None).unwrap();
+    log.until(|es| es.contains(&Event::Stopped("late", Stopped::DeadlineExceeded)));
+    pool.shutdown();
+    let mut events: Vec<String> = log.events().iter().map(|e| format!("{e:?}")).collect();
+    events.sort();
+    let stopped = |name, why| format!("{:?}", Event::Stopped(name, why));
+    assert_eq!(
+        vec![
+            format!("{:?}", Event::Done("woken")),
+            format!("{:?}", Event::Ran("woken")),
+            stopped("after", Stopped::ShutDown),
+            stopped("cancelled", Stopped::Cancelled),
+            stopped("closed", Stopped::ShutDown),
+            stopped("last", Stopped::ShutDown),
+            stopped("late", Stopped::DeadlineExceeded),
+        ],
+        events
+    );
+}
+
 /// A refused call is handed back; one larger than the byte bound is refused as too large with
 /// nothing queued, and every call after shutdown is refused.
 fn a_call_is_refused_too_large_overloaded_or_after_shutdown<R: Runtime>(rt: &R) {
@@ -546,6 +605,11 @@ fn real_in(name: &str) -> (Scratch, OsRuntime) {
 #[test]
 fn admission_bounds_entries_and_bytes_with_no_worker() {
     once(admission_bounds_entries_and_bytes);
+}
+
+#[test]
+fn held_calls_count_until_woken_and_stop_as_queued_ones_sim() {
+    sim_seeds("held", held_calls_count_until_woken_and_stop_as_queued_ones);
 }
 
 #[test]
