@@ -1096,7 +1096,9 @@ of milliseconds the server suggests the client wait before retrying;
 whole byte bound is answered at once with `Rejected { reason:
 StatementLimit { limit: Memory { bytes } } }`, `bytes` the byte bound,
 never with `Retry`, and is not executed. A waiting call keeps its stream open
-and may be cancelled.
+and may be cancelled. A text of an interactive transaction that waits for
+the transaction's earlier requests counts against these bounds until its
+turn comes.
 
 Rulings: net/admission/connections, net/admission/queue, net/admission/classes
 

@@ -1424,6 +1424,8 @@ Execution statistics are keyed by the query's identity:
   constants share a row.
 
 Every call has a fingerprint; registered calls also have `query`.
+A text that waits to be checked shows one of eight zero bytes in
+`sys::calls`.
 
 ```adt
 type Fingerprint = new Bytes

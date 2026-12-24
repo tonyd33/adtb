@@ -228,8 +228,10 @@ it; no other state is held for it on a connection
 ### 5.2 Meaning
 
 A call of a registered query or transaction is one statement (§2). A
-call of ad hoc text is one statement per item. Each statement reads the
-transaction's snapshot together with the change sets of the earlier
+call of ad hoc text is one statement per item. Its text is checked when
+its turn comes, against what the transaction's earlier calls left, temp
+relations among it; a text the check refuses is a call that fails. Each
+statement reads the transaction's snapshot together with the change sets of the earlier
 statements. Constraints hold after every statement. The change sets
 become visible to other transactions only when the commit succeeds; an
 abort, or a failed commit, discards all of them.
