@@ -1,12 +1,14 @@
-//! The outcomes of a run in a form the other run shares: each key `uuidv7` generates and each
-//! instant by its rank among those the run's outcomes hold, each transaction id an error names by
+//! The outcomes of a run in a form the other run shares: each key `uuidv7` generates by a label
+//! that every renaming of the run's generated keys gives alike, each instant by its rank among
+//! those the run's outcomes hold, each transaction id an error names by
 //! the order it first appears in, and each position an error names by its rank among the commit
 //! positions the run's operations reported. The two runs read the clock at other times and draw
-//! other ids, and the server's audit rows of the wire run's calls commit where the in-process
-//! run does not, so these compare by order and not by value. The time an operator of an explain
+//! other ids, which promise no order among themselves, and the server's audit rows of the wire run's calls commit where the in-process
+//! run does not, so these compare by label or order and not by value. A key both
+//! runs observed was given, not generated, and compares by value. The time an operator of an explain
 //! analyze took is measured apart in each run and is left out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_wire::wire::{self, Limits, Reader, ResultType, Value};
 
@@ -19,20 +21,34 @@ const SERIALIZATION: u64 = 59;
 /// The constructor ids of the `RejectReason`s that name positions, with how many each names.
 const POSITIONED: [(u64, usize); 4] = [(93, 1), (94, 1), (95, 1), (475, 2)];
 
-/// Returns `observed` with each row and each error value in canonical form, each position an
-/// error names by `rank`.
-pub(super) fn canonical(observed: &[Observed], rank: &dyn Fn(Pos) -> u64) -> Vec<Observed> {
+/// A `Uuid` as the wire holds it.
+type Uuid = [u8; 16];
+
+/// Where a row was observed: the index of its operation, and of its result there.
+type Place = (usize, usize);
+
+/// Returns the `Uuid`s the outcomes of `observed` hold.
+pub(super) fn uuids(observed: &[Observed]) -> BTreeSet<Uuid> {
     let mut seen = Seen::default();
-    let read: Vec<Read> = observed.iter().map(|o| read(&o.outcome)).collect();
-    for r in &read {
-        r.values(&mut |v| seen.collect(v));
+    for o in observed {
+        read(&o.outcome).values(&mut |_, v| seen.collect(v));
     }
-    let ranks = Ranks {
-        uuids: seen.uuids.into_iter().collect(),
-        instants: seen.instants.into_iter().collect(),
-        txns: Vec::new(),
-    };
-    let mut ranks = ranks;
+    seen.uuids
+}
+
+/// Returns `observed` with each row and each error value in canonical form, each position an
+/// error names by `rank` and each `Uuid` but those `given` by a label.
+pub(super) fn canonical(
+    observed: &[Observed],
+    given: &BTreeSet<Uuid>,
+    rank: &dyn Fn(Pos) -> u64,
+) -> Vec<Observed> {
+    let read: Vec<Read> = observed.iter().map(|o| read(&o.outcome)).collect();
+    let mut rows = Vec::new();
+    for (at, r) in read.iter().enumerate() {
+        r.values(&mut |item, v| rows.push(((at, item), v)));
+    }
+    let mut ranks = Ranks::of(&rows, given);
     observed
         .iter()
         .zip(read)
@@ -157,10 +173,15 @@ fn refusal(value: &[u8]) -> Option<Refusal> {
 }
 
 impl Read {
-    fn values(&self, f: &mut dyn FnMut(&Value)) {
+    /// Call `f` on each row, with the index of its result.
+    fn values<'a>(&'a self, f: &mut dyn FnMut(usize, &'a Value)) {
         match self {
-            Read::Rows(items) => items.iter().flatten().flatten().for_each(f),
-            Read::Error(Some(e)) => e.rows.iter().for_each(f),
+            Read::Rows(items) => {
+                for (n, item) in items.iter().enumerate() {
+                    item.iter().flatten().for_each(|v| f(n, v));
+                }
+            }
+            Read::Error(Some(e)) => e.rows.iter().for_each(|v| f(0, v)),
             Read::Error(None) | Read::Other => {}
         }
     }
@@ -215,7 +236,7 @@ impl Read {
 
 #[derive(Default)]
 struct Seen {
-    uuids: BTreeSet<[u8; 16]>,
+    uuids: BTreeSet<Uuid>,
     instants: BTreeSet<i64>,
 }
 
@@ -237,12 +258,72 @@ impl Seen {
 }
 
 struct Ranks {
-    uuids: Vec<[u8; 16]>,
+    /// The label of each generated key, no two alike once [`Ranks::of`] returns.
+    labels: BTreeMap<Uuid, usize>,
+    /// The key [`Ranks::canon`] prints apart from every label.
+    marked: Option<Uuid>,
     instants: Vec<i64>,
     txns: Vec<i64>,
 }
 
 impl Ranks {
+    /// Returns the ranks of what `rows` hold, each `Uuid` but those `given` labelled by the rows
+    /// it stands in and never by its value.
+    fn of(rows: &[(Place, &Value)], given: &BTreeSet<Uuid>) -> Ranks {
+        let mut seen = Seen::default();
+        rows.iter().for_each(|(_, v)| seen.collect(v));
+        let mut ranks = Ranks {
+            labels: (seen.uuids.difference(given)).map(|u| (*u, 0)).collect(),
+            marked: None,
+            instants: seen.instants.into_iter().collect(),
+            txns: Vec::new(),
+        };
+        loop {
+            let labels = ranks.refine(rows);
+            let mut held = BTreeSet::new();
+            let twins: Vec<usize> = (ranks.labels.values().copied())
+                .filter(|l| !held.insert(*l))
+                .collect();
+            let Some(least) = twins.into_iter().min() else {
+                return ranks;
+            };
+            let twin = ranks.labels.values_mut().find(|l| **l == least);
+            *twin.expect("a key holds the label") = labels;
+        }
+    }
+
+    /// Part the keys of one label that stand in unlike rows until none do. Returns how many
+    /// labels there are, each below that.
+    fn refine(&mut self, rows: &[(Place, &Value)]) -> usize {
+        let mut labels = self.labels.values().collect::<BTreeSet<_>>().len();
+        loop {
+            let mut stands: BTreeMap<Uuid, (usize, Vec<String>)> =
+                (self.labels.iter().map(|(u, l)| (*u, (*l, Vec::new())))).collect();
+            for (place, row) in rows {
+                let mut seen = Seen::default();
+                seen.collect(row);
+                for u in seen.uuids {
+                    if let Some((_, at)) = stands.get_mut(&u) {
+                        self.marked = Some(u);
+                        at.push(format!("{place:?} {}", self.canon(row)));
+                    }
+                }
+            }
+            self.marked = None;
+            stands.values_mut().for_each(|(_, at)| at.sort());
+            let unlike: BTreeSet<_> = stands.values().cloned().collect();
+            let unlike: Vec<_> = unlike.into_iter().collect();
+            for (u, at) in &stands {
+                let label = unlike.binary_search(at).expect("each key stands somewhere");
+                self.labels.insert(*u, label);
+            }
+            if unlike.len() == labels {
+                return labels;
+            }
+            labels = unlike.len();
+        }
+    }
+
     fn txn(&mut self, t: i64) -> usize {
         match self.txns.iter().position(|x| *x == t) {
             Some(i) => i,
@@ -253,11 +334,15 @@ impl Ranks {
         }
     }
 
-    /// Returns `v` printed with each generated key and instant by its rank and each set's
-    /// elements sorted.
+    /// Returns `v` printed with each generated key by its label, each instant by its rank and each
+    /// set's elements sorted.
     fn canon(&self, v: &Value) -> String {
         match v {
-            Value::Uuid(b) => format!("uuid#{}", self.uuids.binary_search(b).unwrap_or(usize::MAX)),
+            Value::Uuid(b) if self.marked == Some(*b) => "uuid here".into(),
+            Value::Uuid(b) => match self.labels.get(b) {
+                Some(label) => format!("uuid#{label}"),
+                None => format!("uuid {}", hex(b)),
+            },
             Value::Instant(n) => {
                 format!(
                     "instant#{}",
@@ -312,3 +397,7 @@ fn masked(text: &str, mark: &str, unit: &str) -> String {
     out.push_str(rest);
     out
 }
+
+#[cfg(test)]
+#[path = "tests/canon.rs"]
+mod tests;

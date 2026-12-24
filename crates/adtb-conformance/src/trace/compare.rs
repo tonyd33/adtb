@@ -381,13 +381,13 @@ mod tests {
             found(fixed, &listed, &[10, 12]),
             "line 15 holds no operation"
         );
-        let varies = "conformance/constraints/07-the-violation-reported-is-the-least-name.test";
-        let violated = "CallText: refused Rejected { reason: Violated { constraint: \
-                        \"app::identities.unique(gid) in Google\", report: 2 rows, redacted: 0 } } in \
-                        process, refused \"Rejected\" \"Violated\" over the wire";
-        assert_eq!(0, found(varies, &[], &[82]));
-        assert_eq!(0, found(varies, &[(82, violated)], &[82]));
-        assert_eq!(1, found(varies, &[(82, other)], &[82]));
+        let varies = "scripts/api/cancelled-call-leaves-transaction-open.test";
+        let lost = "CallText: refused Rejected { reason: Cancelled } in process, 0 results over \
+                    the wire";
+        let lines = [10, 13, 23];
+        assert_eq!(0, found(varies, &[], &lines));
+        assert_eq!(0, found(varies, &[(10, lost)], &lines));
+        assert_eq!(1, found(varies, &[(10, other)], &lines));
         let parity = "scripts/bundles/a-transaction-runs-every-statement-at-one-version.test";
         let mixed = "Call: refused Rejected { reason: MixedVersions } in process, 1 results over \
                      the wire";

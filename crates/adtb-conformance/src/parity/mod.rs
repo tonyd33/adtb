@@ -383,8 +383,9 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
                 .push((0, format!("the run {side} stops: {why}")));
         }
     }
-    let ps = ranked(&process.observed);
-    let ws = ranked(&wire.observed);
+    let given = &canon::uuids(&process.observed) & &canon::uuids(&wire.observed);
+    let ps = ranked(&process.observed, &given);
+    let ws = ranked(&wire.observed, &given);
     for i in 0..ps.len().max(ws.len()) {
         match (ps.get(i), ws.get(i)) {
             (Some(p), Some(w)) if p.line == w.line && p.op == w.op => {
@@ -430,11 +431,11 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
 }
 
 #[cfg(feature = "scripts")]
-/// Returns `observed` in canonical form, with each position replaced by its rank: how many commit
+/// Returns `observed` in canonical form, the keys `given` by value, with each position replaced by its rank: how many commit
 /// positions the operations reported lie below it, and for a snapshot, how many lie at it. The
 /// wire run's server commits audit rows between them, so a snapshot lies at or past the last
 /// commit it sees, and a position an error names at or before the next.
-fn ranked(observed: &[Observed]) -> Vec<Observed> {
+fn ranked(observed: &[Observed], given: &BTreeSet<[u8; 16]>) -> Vec<Observed> {
     let commits: Vec<Pos> = observed
         .iter()
         .filter_map(|o| match o.outcome {
@@ -447,7 +448,7 @@ fn ranked(observed: &[Observed]) -> Vec<Observed> {
         .collect();
     let rank = |p: Pos| commits.iter().filter(|c| **c < p).count() as u64;
     let at = |p: Pos| commits.iter().filter(|c| **c == p).count() as u64;
-    canon::canonical(observed, &rank)
+    canon::canonical(observed, given, &rank)
         .into_iter()
         .map(|mut o| {
             if let Outcome::Done {
