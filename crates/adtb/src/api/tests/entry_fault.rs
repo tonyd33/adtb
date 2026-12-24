@@ -15,7 +15,7 @@ use adtb_testkit::search::Files;
 use crate::runtime::{IoError, OpKind};
 use crate::test_world::api;
 use crate::test_world::open;
-use crate::testing::Plant;
+use crate::testing::{Knobs, Plant};
 use crate::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions,
     RestorePoint, TxnCallOptions, TxnOptions, restore_in,
@@ -118,9 +118,12 @@ fn log() -> Log {
     Log::new([APP])
 }
 
+/// Returns the options of an open that starts no work of its own, whose reads in an entry's window
+/// would not be the entry's.
 fn options() -> OpenOptions {
     OpenOptions {
         create: None,
+        testing: Knobs::without_own_work(),
         ..open::options(2)
     }
 }
