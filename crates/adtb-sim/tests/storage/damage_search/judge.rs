@@ -99,9 +99,9 @@ struct Page {
     pid: Pid,
     kind: Kind,
     fault: Fault,
-    /// The user relation the observing run placed the page in when it was written.
+    /// The user relation the plan's run placed the page in when it was written.
     rel: Option<Rel>,
-    /// Where the observing run placed the incarnation the faulted run left at its end, for a page
+    /// Where the plan's run placed the incarnation the faulted run left at its end, for a page
     /// the faulted run wrote out as the plan's run did and that is not free then.
     at_end: Option<Held>,
     /// Whether the commit log settles the page, by the plan and the retained log, for a status
@@ -351,12 +351,12 @@ fn damages_file(fault: Fault) -> bool {
 
 /// Returns the write-out of the incarnation of `w`'s page the consumers meet: the clean run's
 /// last, when the sequence frees `w`'s incarnation and the faulted run last wrote the page as the
-/// same kind; else `w`.
+/// same kind for the same owner; else `w`.
 fn incarnation_met(case: &Case<'_>, w: WriteOut) -> WriteOut {
     let reused = case.plan.incarnation_at_end(w);
     let writes = case.ran.trace.writes.iter().rev();
     let faulted = writes.copied().find(|x| x.pid == w.pid);
-    if faulted.is_some_and(|x| x.kind == reused.kind) {
+    if faulted.is_some_and(|x| (x.kind, x.owner) == (reused.kind, reused.owner)) {
         reused
     } else {
         w
@@ -556,7 +556,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
 /// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
 /// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
 /// backup refuses such a page it cannot read.
-/// Returns the one holder the mapping's walk finds page `pid` in. A page the observing run never
+/// Returns the one holder the mapping's walk finds page `pid` in. A page the plan's run never
 /// placed in its last incarnation, as one a close writes, is held there.
 fn walked(case: &Case<'_>, pid: Pid) -> Option<Holding> {
     match case.observed.walked.get(&pid) {
@@ -1179,7 +1179,7 @@ fn judge_marks(f: &Facts<'_>) -> Vec<(String, String)> {
 
 /// Returns the violations of the marks the faulted run set as a call's end or an open first mapped
 /// the record of a damaged page, with the rows of the stated table they ask. The page's holdings
-/// are those the observing run had after the operations around the record and the mapping, and
+/// are those the plan's run had after the operations around the record and the mapping, and
 /// the incarnation the lost write wrote. The mark the row of one of them states is set, or the
 /// database's that covers it; for a row that states nothing, the mapping sets no mark the rows of
 /// the damaged pages do not state. A row counts as asked when every holding is held alike. A
@@ -1457,7 +1457,14 @@ fn judge_placing(f: &Facts<'_>) -> (Vec<(String, String)>, bool, bool) {
         if let (Some(Some(holders)), Some(at_end), true) = (o.walked.get(&p.pid), p.at_end, read) {
             walked = true;
             let held: BTreeSet<Held> = holders.iter().map(|h| stated::holding(*h).0).collect();
-            if !held.contains(&at_end) {
+            // The walk of an unreadable page's own holder may end at it and name nothing, and each
+            // walk that ends at another damaged page then holds it.
+            let stopped: BTreeSet<Held> = (f.pages.iter())
+                .filter(|other| other.pid != p.pid && other.stale)
+                .filter_map(|other| other.at_end)
+                .collect();
+            let by_damage = p.fault == Fault::UnreadableLasting && held.is_subset(&stopped);
+            if !held.contains(&at_end) && !by_damage {
                 out.push((
                     "the mapping's walk holds a page elsewhere than the plan placed it".into(),
                     format!(

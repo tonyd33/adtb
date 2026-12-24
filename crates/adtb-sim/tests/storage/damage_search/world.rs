@@ -4,6 +4,7 @@
 use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, page};
 use adtb_simkit::open;
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use adtb::{
 use adtb_sim::{Config, Match, OpLog, Outcome, Planned, Sim, SimRuntime, Submitted};
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::search::Files;
-use adtb_testkit::{common, crash};
+use adtb_testkit::{common, crash, process};
 
 use super::ledger::{self, Evidence, LogWrite};
 use super::stated::{self, Class, Held, Holding, Phase};
@@ -404,8 +405,8 @@ fn write<R: Runtime>(db: &Database<R>, op: &Op, rows: &Rows) -> Result<(), Error
 /// listed structure carry, for a structure listed by its object.
 pub(super) type Placed = (Holding, Option<Rel>, Option<u32>);
 
-/// Where each allocated page was placed after an operation, by the structure listings of the
-/// observing run; free pages are absent.
+/// Where each allocated page was placed after an operation, by the structure listings of an open
+/// of a copy of the file; free pages are absent.
 pub(super) type Holdings = BTreeMap<Pid, Placed>;
 
 /// Where a free page is placed.
@@ -476,9 +477,14 @@ pub(super) fn present(rel: Rel, version: u8) -> bool {
 
 /// Returns where `db` places each allocated page: the pages a swap retired, then the pages of
 /// each user relation present at schema `version`, then those of every other structure by its
-/// listing, then the pages placed with no walk, and every other allocated page unreached.
+/// listing, then the pages placed with no walk. Fails on an allocated page none of them lists.
 fn holdings<R: Runtime>(db: &Database<R>, version: u8) -> Holdings {
     let t = db.testing();
+    let allocated = || -> BTreeSet<Pid> {
+        let pages = t.allocated().expect("the allocated pages");
+        pages.into_iter().collect()
+    };
+    let before = allocated();
     let mut out = Holdings::new();
     let mut place = |pages: Vec<Pid>, holding: Holding, rel: Option<Rel>, owner: Option<u32>| {
         for p in pages {
@@ -509,7 +515,8 @@ fn holdings<R: Runtime>(db: &Database<R>, version: u8) -> Holdings {
             );
         }
     }
-    for o in t.objects().into_iter().chain([Object::CatalogRows]) {
+    let catalog = [Object::CatalogRows, Object::CatalogRowsLarge];
+    for o in t.objects().into_iter().chain(catalog) {
         place(
             listed(o).expect("a structure's pages"),
             held(o),
@@ -546,9 +553,43 @@ fn holdings<R: Runtime>(db: &Database<R>, version: u8) -> Holdings {
     for (p, holder) in t.unwalked() {
         place(vec![p], stated::holding(holder), None, None);
     }
-    let allocated = t.allocated().expect("the allocated pages");
-    place(allocated, (Held::Unreached, None), None, None);
+    // The open's own work may allocate or free a page meanwhile. Only a page an object lists has an
+    // owner here.
+    out.retain(|p, placed| placed.2.is_none() || before.contains(p));
+    let unlisted: Vec<Pid> = (before.intersection(&allocated()).copied())
+        .filter(|p| !out.contains_key(p))
+        .collect();
+    assert_eq!(
+        Vec::<Pid>::new(),
+        unlisted,
+        "allocated pages no structure lists"
+    );
     out
+}
+
+/// Returns where an open of a copy of `files`, whose log is at schema `version`, places each
+/// allocated page.
+fn placed_in(files: Files, version: u8) -> Holdings {
+    let mut sim = Sim::with_files(0, Config::default(), files);
+    process::run(&mut sim, |rt| {
+        let options = OpenOptions {
+            create: None,
+            pool_bytes: None,
+            ..options()
+        };
+        let db = open::opened(&rt, FILE, &log(version), &options);
+        let held = holdings(&db, version);
+        db.close().expect("the copy closes");
+        held
+    })
+}
+
+/// Returns what [`placed_in`] does, called on a thread a simulation runs, on one of its own.
+fn placed_beside(files: Files, version: u8) -> Holdings {
+    std::thread::scope(|s| {
+        let placing = s.spawn(move || placed_in(files, version));
+        placing.join().unwrap_or_else(|p| resume_unwind(p))
+    })
 }
 
 /// Add the owners of the relations of `db` at schema `version` to `out`.
@@ -597,7 +638,7 @@ pub(super) struct Ran {
     pub trace: Trace,
     pub held: Vec<Holdings>,
     /// The first id not reserved and the commit log's truncation bound after each operation, by
-    /// the observing run.
+    /// the plan's run.
     pub clog: Vec<(u64, u64)>,
     /// Each open of the run, the consumers' open after its end last: the write-outs submitted
     /// before it, the operation after which its commit log stands as it found it, the operation
@@ -692,7 +733,7 @@ struct Runner<'a> {
 /// The first mapping the faulted run saw of a damage record of a page.
 #[derive(Debug)]
 pub(super) struct Mapped {
-    /// The operations after which the observing run's holdings may place the page as it mapped.
+    /// The operations after which the plan's holdings may place the page as it mapped.
     pub placed: Vec<usize>,
     pub phase: Phase,
     /// The marks before the record was made.
@@ -958,9 +999,14 @@ impl Runner<'_> {
                 }
                 Op::Crash => {}
             }
+            if self.concurrent || matches!(op, Op::Vacuum(_)) {
+                // A copy of the files holds what a vacuum freed only once its log is written.
+                db.testing().flush_log();
+            }
             self.note_records(&db, Some(i));
             if self.observe {
-                self.held.push(holdings(&db, self.acked.version));
+                self.held
+                    .push(placed_beside(rt.files(), self.acked.version));
                 let log = db.testing().commit_log();
                 self.clog.push((log.reserved().get(), log.bound().get()));
                 ids(&db, self.acked.version, &mut self.ids);
@@ -1166,6 +1212,10 @@ pub(super) fn run(
     );
     let trace = trace(&runner.writes, &runner.during);
     let files = sim.files();
+    if observe {
+        let closed = placed_in(files.clone(), runner.acked.version);
+        runner.held.push(closed);
+    }
     let pages = |ops: usize| trace.writes.partition_point(|w| w.op < ops as u64);
     let entries = logged.entries();
     let log = ledger::log_writes(&files, &entries, pages);

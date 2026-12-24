@@ -519,7 +519,7 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         let id = rows.id().get();
         let written = db.structures.rows_written();
         let horizon = db.session.txns.watermark(id);
-        let ledger: Vec<_> = db.structures.ledger().cloned().collect();
+        let ledger: Vec<_> = db.structures.ledger().map(|(_, h)| h.clone()).collect();
         let heaps = std::iter::once(&rows).chain(&ledger).zip(0..);
         let sum = vacuum::Sum {
             heaps: heaps.map(|(h, c)| (CtorId::from_raw(c), &**h)).collect(),

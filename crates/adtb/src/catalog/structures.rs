@@ -296,9 +296,10 @@ impl Structures {
         self.book.as_ref()
     }
 
-    /// Returns the heaps of the ledger, which a vacuum of the catalog's rows sweeps with them.
-    pub(crate) fn ledger(&self) -> impl Iterator<Item = &Arc<Heap>> {
-        self.ledger.iter().map(|(_, heap, _)| heap)
+    /// Returns the heaps of the ledger, each with its holder, which a vacuum of the catalog's
+    /// rows sweeps with them.
+    pub(crate) fn ledger(&self) -> impl Iterator<Item = (&Holder, &Arc<Heap>)> {
+        self.ledger.iter().map(|(holder, heap, _)| (holder, heap))
     }
 
     /// Returns the heap of the catalog's rows, which also holds the kept rows.

@@ -196,12 +196,10 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
                  a_change_racing_the_mapper_leaves_no_mark_set_after_it asks it with a swap",
             );
         }
-        (Class::Unread, Held::Free) if fault == Fault::UnreadableLasting && phase == Running => {}
-        (Class::Damaged, Held::Free) if fault == Fault::LostEarlier && phase == Opening => {}
         (_, Held::Free) => {
             return Some(
-                "a page free at the run's end is met only when the consumers allocate it again, \
-                 which only a read failure that lasts, or an earlier write lost to the open, shows",
+                "a page free once the run closed is met only when the consumers allocate it \
+                 again, and none of them allocates a page",
             );
         }
         (_, Held::Unreached) => {

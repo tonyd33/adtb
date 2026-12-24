@@ -126,7 +126,7 @@ pub(super) struct Plan {
     pub log: Vec<ledger::LogWrite>,
     /// The damage list's page.
     pub list: Option<Pid>,
-    /// The owners the observing run read.
+    /// The owners the plan's run read.
     pub ids: Ids,
     pub held: Vec<Holdings>,
     /// The first id not reserved and the commit log's truncation bound after each operation.
@@ -135,12 +135,11 @@ pub(super) struct Plan {
     pub images: BTreeMap<usize, Vec<u8>>,
 }
 
-/// Returns the plan of `ops`: one run counting its write-outs, and one observing its holdings.
-/// The observing run reads pages, and its write-outs are numbered differently.
+/// Returns the plan of `ops`: one run counting its write-outs, its holdings read from copies of
+/// its files.
 pub(super) fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
     let count = |_: &SimRuntime| {};
-    let clean = world::run(seed, &ops, &count, false, concurrent, false);
-    let observed = world::run(seed, &ops, &count, true, concurrent, false);
+    let clean = world::run(seed, &ops, &count, true, concurrent, false);
     Plan {
         seed,
         ops,
@@ -149,9 +148,9 @@ pub(super) fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
         writes: clean.trace.writes,
         images: clean.trace.images,
         log: clean.log,
-        ids: observed.ids,
-        held: observed.held,
-        clog: observed.clog,
+        ids: clean.ids,
+        held: clean.held,
+        clog: clean.clog,
     }
 }
 
@@ -217,13 +216,13 @@ impl Plan {
     }
 
     /// Returns the user relation the page write-out `at` writes belongs to, by where the
-    /// observing run placed it.
+    /// plan's run placed it.
     pub(super) fn owner(&self, at: usize) -> Option<Rel> {
         self.kind(at)?;
         self.placed_written(self.writes[at])?.1
     }
 
-    /// Returns where the observing run placed page `pid` after operation `op`, after the last for
+    /// Returns where the plan's run placed page `pid` after operation `op`, after the last for
     /// an operation past it; `None` for a page free then.
     pub(super) fn placed(&self, pid: Pid, op: usize) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
@@ -241,12 +240,11 @@ impl Plan {
         }
     }
 
-    /// Returns where the observing run placed the incarnation of the page `w` writes, as the
+    /// Returns where the plan's run placed the incarnation of the page `w` writes, as the
     /// operation nearest `w`'s that lists that incarnation lists it, else the heap or key index
     /// of a user relation whose owner `w` carries, else the one structure that holds every page
-    /// of `w`'s kind; `None` when none places it. The observing run may allocate pages
-    /// otherwise than the run that numbered `w`, so no operation need list `w`'s page as `w`
-    /// wrote it.
+    /// of `w`'s kind; `None` when none places it. An operation may allocate a page and free
+    /// it before its end, so none need list `w`'s page as `w` wrote it.
     pub(super) fn placed_written(&self, w: WriteOut) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
         let op = match w.during {
@@ -287,7 +285,7 @@ impl Plan {
         Some(((held, None), None, None))
     }
 
-    /// Returns where the observing run placed page `pid` after operation `op`, after the last for
+    /// Returns where the plan's run placed page `pid` after operation `op`, after the last for
     /// an operation past it: [`world::FREE`] for a page free then. When it lists another
     /// incarnation than the last write-out of the page up to then wrote, returns the one structure
     /// that holds every page of that write-out's kind, `None` for a kind that has none.

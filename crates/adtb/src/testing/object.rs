@@ -33,6 +33,13 @@ pub enum Object {
     Catalog,
     /// The heap of the catalog's rows, which also holds the kept rows.
     CatalogRows,
+    /// The store of the large values of the heap of the catalog's rows.
+    CatalogRowsLarge,
+    /// A heap of the ledger of `catalog::audit`, by its number among those the catalog lists: the
+    /// descriptors, then the seals.
+    Ledger(usize),
+    /// The store of the large values of a heap of the ledger.
+    LedgerLarge(usize),
     Sequences,
     Marks,
     DamageList,
@@ -121,7 +128,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
     }
 
     /// Returns every heap, history heap, large-value store, index and history key index of the
-    /// database's relations.
+    /// database's relations, and the heaps and stores of the ledger when the catalog lists one.
     pub fn objects(self) -> Vec<Object> {
         let w = self.db.tested_db();
         let mut out = Vec::new();
@@ -135,6 +142,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
         for id in w.index_ids() {
             out.push(Object::Index(id));
             out.extend(w.history_index_of(id).map(|_| Object::HistoryIndex(id)));
+        }
+        for (n, _) in w.structures().ledger().enumerate() {
+            out.extend([Object::Ledger(n), Object::LedgerLarge(n)]);
         }
         out
     }
@@ -152,10 +162,14 @@ impl<'a, R: Runtime> Testing<'a, R> {
                 w.heap_holder(id).ok_or(absent)
             }
             Object::Index(id) | Object::HistoryIndex(id) => w.index_holder(id).ok_or(absent),
+            Object::Ledger(n) | Object::LedgerLarge(n) => {
+                let held = w.structures().ledger().nth(n);
+                held.map(|(holder, _)| *holder).ok_or(absent)
+            }
             Object::CommitTimes => Ok(Holder::CommitTimes),
             Object::CommitLog => Ok(Holder::CommitLog),
             Object::Catalog => Ok(Holder::CatalogRoot),
-            Object::CatalogRows => Ok(Holder::CatalogRows),
+            Object::CatalogRows | Object::CatalogRowsLarge => Ok(Holder::CatalogRows),
             Object::Sequences => Ok(Holder::Counters),
             Object::Marks => Ok(Holder::MarksPage),
             Object::DamageList => Ok(Holder::DamageList),
@@ -178,6 +192,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
                 let heap = self.db.tested_db().heap_of(id).ok_or(absent)?;
                 Ok(Quarantine::Heap(heap.id().get()))
             }
+            Object::Ledger(_) | Object::LedgerLarge(_) => {
+                Ok(Quarantine::Heap(self.heap_object(object)?.id().get()))
+            }
             Object::Index(id) | Object::HistoryIndex(id) => {
                 let index = self.db.tested_db().index_of(id).ok_or(absent)?;
                 Ok(Quarantine::Index(index.tree().owner()))
@@ -194,10 +211,13 @@ impl<'a, R: Runtime> Testing<'a, R> {
     /// Returns the owner the pages of `object` carry in their headers.
     pub fn owner(self, object: Object) -> Result<u32, Failed> {
         Ok(match object {
-            Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
+            Object::Heap(_) | Object::History(_) | Object::CatalogRows | Object::Ledger(_) => {
                 self.heap_object(object)?.id().get()
             }
-            Object::Large(_) | Object::HistoryLarge(_) => self.heap_object(object)?.large().id(),
+            Object::Large(_)
+            | Object::HistoryLarge(_)
+            | Object::CatalogRowsLarge
+            | Object::LedgerLarge(_) => self.heap_object(object)?.large().id(),
             _ => self.tree(object)?.owner(),
         })
     }
@@ -207,10 +227,13 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn root(self, object: Object) -> Result<Pid, Failed> {
         let pager = self.db.tested_pager();
         Ok(match object {
-            Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
+            Object::Heap(_) | Object::History(_) | Object::CatalogRows | Object::Ledger(_) => {
                 self.heap_object(object)?.root()
             }
-            Object::Large(_) | Object::HistoryLarge(_) => self.heap_object(object)?.large().root(),
+            Object::Large(_)
+            | Object::HistoryLarge(_)
+            | Object::CatalogRowsLarge
+            | Object::LedgerLarge(_) => self.heap_object(object)?.large().root(),
             Object::Index(_) | Object::HistoryIndex(_) | Object::CommitTimes => {
                 self.tree(object)?.root()
             }
@@ -227,12 +250,13 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn pages(self, object: Object) -> Result<Vec<Pid>, Failed> {
         let pager = self.db.tested_pager();
         Ok(match object {
-            Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
+            Object::Heap(_) | Object::History(_) | Object::CatalogRows | Object::Ledger(_) => {
                 self.heap_object(object)?.pages(pager)?
             }
-            Object::Large(_) | Object::HistoryLarge(_) => {
-                self.heap_object(object)?.large().pages(pager)?
-            }
+            Object::Large(_)
+            | Object::HistoryLarge(_)
+            | Object::CatalogRowsLarge
+            | Object::LedgerLarge(_) => self.heap_object(object)?.large().pages(pager)?,
             Object::Index(_) | Object::HistoryIndex(_) | Object::CommitTimes => {
                 self.tree(object)?.pages(pager)?
             }
@@ -245,12 +269,13 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn owned(self, object: Object) -> Result<Vec<Pid>, Failed> {
         let pager = self.db.tested_pager();
         Ok(match object {
-            Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
+            Object::Heap(_) | Object::History(_) | Object::CatalogRows | Object::Ledger(_) => {
                 self.heap_object(object)?.owned_pages(pager)?
             }
-            Object::Large(_) | Object::HistoryLarge(_) => {
-                self.heap_object(object)?.large().owned_pages(pager)?
-            }
+            Object::Large(_)
+            | Object::HistoryLarge(_)
+            | Object::CatalogRowsLarge
+            | Object::LedgerLarge(_) => self.heap_object(object)?.large().owned_pages(pager)?,
             _ => return Err(Failed::Unlisted(object)),
         })
     }
@@ -365,7 +390,11 @@ impl<'a, R: Runtime> Testing<'a, R> {
         match object {
             Object::Heap(id) | Object::Large(id) => w.heap_of(id),
             Object::History(id) | Object::HistoryLarge(id) => w.history_heap_of(id),
-            Object::CatalogRows => w.structures().rows(),
+            Object::CatalogRows | Object::CatalogRowsLarge => w.structures().rows(),
+            Object::Ledger(n) | Object::LedgerLarge(n) => {
+                let held = w.structures().ledger().nth(n);
+                held.map(|(_, heap)| heap.clone())
+            }
             _ => None,
         }
         .ok_or(Failed::Absent(object))
