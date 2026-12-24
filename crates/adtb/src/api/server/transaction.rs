@@ -489,6 +489,15 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
     Completion::Begun { txn: id }
 }
 
+/// A transaction the registry forgets once this drops, as a fatal I/O failure unwinds too.
+struct Forgotten<'a, R: Runtime>(&'a Registry<R>, TxnId);
+
+impl<R: Runtime> Drop for Forgotten<'_, R> {
+    fn drop(&mut self) {
+        self.0.forget(self.1);
+    }
+}
+
 /// Commit or roll back `open`, then forget it: while either runs, the registry finds the
 /// transaction and answers another session `TransactionBusy`.
 fn end<R: Runtime>(
@@ -497,13 +506,12 @@ fn end<R: Runtime>(
     commit: bool,
     request: Option<&mut Runs<R>>,
 ) -> Result<Completion, Error> {
-    let ended = if commit {
+    let _forgotten = Forgotten(&e.activity.registry, open.id);
+    if commit {
         commit_open(e, open, request)
     } else {
         roll_back(e, open)
-    };
-    e.activity.registry.forget(open.id);
-    ended
+    }
 }
 
 /// Commit `open`, recording `request` in its transaction. Fail with what ended it when the
