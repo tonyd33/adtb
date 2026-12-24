@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { written } from "../../src/bytes.ts";
-import { Edition, edition } from "../../src/edition.ts";
+import { Edition, edition, readBundle } from "../../src/edition.ts";
 import { DescriptorError, MalformedError } from "../../src/errors.ts";
 import { Duration } from "../../src/value.ts";
 import { hex, shown } from "../hex.ts";
@@ -34,6 +34,37 @@ test("a descriptor of another format, version, key or kind is refused", () => {
     changed('"name": "Shutdown"', '"name": "Closing"'),
   ];
   for (const text of cases) assert.throws(() => new Edition(text), DescriptorError, text.slice(0, 200));
+});
+
+test("a bundle's descriptor reads as what it states, and one that states less or more is refused", () => {
+  const version = (position: string, digits: string): object => ({ position, hash: digits.repeat(32) });
+  const call = {
+    ...{ ordinal: 1, name: "named", kind: "query" },
+    ...{ params: [{ name: "n", type: { kind: "Text" } }], result: { kind: "I64" } },
+  };
+  const bundle = { name: "web-1.0", pins: version("9007199254740993", "0a"), catalog: null, calls: [call] };
+  const text = (changes: object): string =>
+    JSON.stringify({ ...JSON.parse(TEXT), bundle: { ...bundle, ...changes } });
+  assert.deepEqual(readBundle(text({ catalog: version("2", "ff") })), {
+    ...{ name: "web-1.0", edition: "2026-10", calls: [call] },
+    pins: { position: 9007199254740993n, hash: new Uint8Array(32).fill(10) },
+    catalog: { position: 2n, hash: new Uint8Array(32).fill(255) },
+  });
+  assert.equal(readBundle(text({})).catalog, undefined);
+  const cases = [
+    { added: 0 },
+    { pins: null },
+    { pins: { position: 1, hash: "0a".repeat(32) } },
+    { pins: { position: "1", hash: "0a" } },
+    { calls: [{ ...call, ordinal: 0 }] },
+    { calls: [{ ...call, kind: "view" }] },
+    { calls: [{ ...call, params: [{ name: "n" }] }] },
+    { calls: [{ ...call, result: { kind: "Interval" } }] },
+  ];
+  for (const changes of cases) {
+    assert.throws(() => readBundle(text(changes)), DescriptorError, JSON.stringify(changes));
+  }
+  assert.throws(() => readBundle(TEXT), DescriptorError, "an edition's descriptor");
 });
 
 test("an error reads by the edition's descriptor, and one it lacks is malformed", () => {

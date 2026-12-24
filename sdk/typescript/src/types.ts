@@ -187,7 +187,7 @@ export function writeType(w: Writer, type: Type, depth = 1): void {
   }
 }
 
-type Json = { readonly [key: string]: unknown };
+export type Json = { readonly [key: string]: unknown };
 
 /** Returns the members of the JSON object `json`, refusing one whose keys are not exactly `keys`. */
 export function keyed(json: unknown, keys: readonly string[], what: string): Json {
@@ -214,7 +214,7 @@ export function decimalOf(json: unknown, what: string): bigint {
   return BigInt(text);
 }
 
-function arrayOf<T>(json: unknown, what: string, read: (json: unknown) => T): T[] {
+export function arrayOf<T>(json: unknown, what: string, read: (json: unknown) => T): T[] {
   if (!Array.isArray(json)) throw new DescriptorError(`${what} is no array`);
   return json.map(read);
 }

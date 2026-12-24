@@ -120,6 +120,13 @@ export interface Variant {
   readonly fields: Fields;
 }
 
+/** The constructor a host value is of. */
+export interface Chosen {
+  readonly ctor: Ctor;
+  /** The host value of each field of `ctor` by name, beside the key `$ctor` where the value has it. */
+  readonly fields: Fields;
+}
+
 /** The constructor ids of the prelude sums that have host types of their own. */
 export interface Prelude {
   readonly False: bigint;
@@ -399,34 +406,39 @@ export class Codec {
   }
 
   #choose(type: SumType, value: Value, w: Writer): void {
+    const { ctor, fields } = this.chosen(type, value);
+    if (type.ctors.length > 1) w.uvarint(ctor.tag);
+    this.#write(ctor.fields, fields, [CTOR], w);
+  }
+
+  /** Returns the constructor of `type` that `value` is of, throwing an EncodeError when it is none. */
+  chosen(type: SumType, value: Value): Chosen {
     const { False, True, None } = this.#prelude;
     if (this.#isBool(type)) {
       if (typeof value !== "boolean") throw new EncodeError("the value is no boolean");
-      tagged(type, (c) => c.tag === (value ? True : False), w);
-      return;
+      return { ctor: picked(type, (c) => c.tag === (value ? True : False)), fields: {} };
     }
     const option = this.#option(type);
     if (option !== undefined) {
-      const ctor = tagged(type, (c) => (c.tag === None) === (value === null), w);
-      const { held } = option;
-      if (ctor.tag === None || held === undefined) return;
-      return this.encode(held, this.#nullable(held) ? of(Some<Value>, value).value : value, w);
+      const ctor = picked(type, (c) => (c.tag === None) === (value === null));
+      const [held] = ctor.fields;
+      if (ctor.tag === None || held === undefined) return { ctor, fields: {} };
+      const inner = this.#nullable(held.type) ? of(Some<Value>, value).value : value;
+      return { ctor, fields: { [held.name]: inner } };
     }
-    const plain = enumerated(type);
+    if (enumerated(type)) return { ctor: picked(type, (c) => c.name === value), fields: {} };
     const object = typeof value === "object" && value !== null && Object.hasOwn(value, CTOR);
-    const name = plain ? value : object ? (value as Fields)[CTOR] : undefined;
-    const ctor = tagged(type, (c) => c.name === name, w);
-    if (!plain) this.#write(ctor.fields, value, [CTOR], w);
+    const name = object ? (value as Fields)[CTOR] : undefined;
+    return { ctor: picked(type, (c) => c.name === name), fields: value as Fields };
   }
 }
 
-/** Append the tag of the constructor of `type` that `is` picks, where its values carry one. */
-function tagged(type: SumType, is: (ctor: Ctor) => boolean, w: Writer): Ctor {
+/** Returns the constructor of `type` that `is` picks. */
+function picked(type: SumType, is: (ctor: Ctor) => boolean): Ctor {
   const ctor = type.ctors.find(is);
   if (ctor === undefined) {
     throw new EncodeError(`the sum ${JSON.stringify(type.name)} has no such constructor`);
   }
-  if (type.ctors.length > 1) w.uvarint(ctor.tag);
   return ctor;
 }
 

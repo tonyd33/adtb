@@ -8,7 +8,8 @@ export type {
   TransactOptions,
 } from "./client.ts";
 export type { Address, TlsOptions } from "./connection.ts";
-export { EDITIONS, Edition } from "./edition.ts";
+export { EDITIONS, Edition, readBundle } from "./edition.ts";
+export type { Bundle, BundleCall } from "./edition.ts";
 export {
   AdtbError,
   ConnectError,

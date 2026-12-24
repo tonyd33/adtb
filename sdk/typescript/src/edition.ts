@@ -1,8 +1,18 @@
 import { readFileSync, readdirSync } from "node:fs";
 
-import { type Reader, whole } from "./bytes.ts";
+import { type Reader, type Version, whole } from "./bytes.ts";
 import { DescriptorError, type ErrorClass, MalformedError, ServerError } from "./errors.ts";
-import { type SumType, type Type, decimalOf, keyed, textOf, typeOfJson } from "./types.ts";
+import {
+  type Field,
+  type Json,
+  type SumType,
+  type Type,
+  arrayOf,
+  decimalOf,
+  keyed,
+  textOf,
+  typeOfJson,
+} from "./types.ts";
 import { Codec, prelude } from "./value.ts";
 
 /** The descriptor format versions this client accepts. */
@@ -22,20 +32,7 @@ export class Edition {
 
   /** Reads the descriptor of an edition alone, throwing a DescriptorError for any other text. */
   constructor(text: string) {
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      throw new DescriptorError("a descriptor is no JSON");
-    }
-    const version = typeof json === "object" && json !== null && "version" in json && json.version;
-    if (typeof version !== "number" || !FORMATS.includes(version)) {
-      throw new DescriptorError(`the descriptor's version is not one of ${FORMATS.join(", ")}`);
-    }
-    const top = keyed(json, ["format", "version", "edition", "prelude", "bundle"], "a descriptor");
-    if (top["format"] !== "adtb-descriptor") {
-      throw new DescriptorError("the format is not adtb-descriptor");
-    }
+    const top = descriptor(text);
     if (top["bundle"] !== null) throw new DescriptorError("an edition's descriptor has a bundle");
     this.name = textOf(top["edition"], "edition");
     const all = keyed(top["prelude"], ["error", "notice", "principal", "bool", "option"], "prelude");
@@ -88,6 +85,86 @@ export class Edition {
     }
     return [cls, reason];
   }
+}
+
+/** Returns the members of the descriptor `text`, refusing one of a version not in `FORMATS`. */
+function descriptor(text: string): Json {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new DescriptorError("a descriptor is no JSON");
+  }
+  const version = typeof json === "object" && json !== null && "version" in json && json.version;
+  if (typeof version !== "number" || !FORMATS.includes(version)) {
+    throw new DescriptorError(`the descriptor's version is not one of ${FORMATS.join(", ")}`);
+  }
+  const top = keyed(json, ["format", "version", "edition", "prelude", "bundle"], "a descriptor");
+  if (top["format"] !== "adtb-descriptor") {
+    throw new DescriptorError("the format is not adtb-descriptor");
+  }
+  return top;
+}
+
+/** One callable of a bundle. */
+export interface BundleCall {
+  readonly ordinal: number;
+  readonly name: string;
+  readonly kind: "query" | "txn" | "fn";
+  readonly params: readonly Field[];
+  readonly result: Type;
+}
+
+/** What the descriptor of a bundle states of it. */
+export interface Bundle {
+  readonly name: string;
+  readonly edition: string;
+  readonly pins: Version;
+  readonly catalog: Version | undefined;
+  readonly calls: readonly BundleCall[];
+}
+
+/** Returns the bundle the descriptor `text` states, throwing a DescriptorError for any other text. */
+export function readBundle(text: string): Bundle {
+  const top = descriptor(text);
+  // An edition's descriptor differs from a bundle's by its member `bundle` alone.
+  new Edition(JSON.stringify({ ...top, bundle: null }));
+  const all = keyed(top["bundle"], ["name", "pins", "catalog", "calls"], "bundle");
+  return {
+    name: textOf(all["name"], "name"),
+    edition: textOf(top["edition"], "edition"),
+    pins: versionOf(all["pins"], "pins"),
+    catalog: all["catalog"] === null ? undefined : versionOf(all["catalog"], "catalog"),
+    calls: arrayOf(all["calls"], "calls", callOf),
+  };
+}
+
+function versionOf(json: unknown, what: string): Version {
+  const { position, hash } = keyed(json, ["position", "hash"], what);
+  const digits = textOf(hash, `the hash of ${what}`);
+  if (!/^[0-9a-f]{64}$/.test(digits)) {
+    throw new DescriptorError(`the hash of ${what} is no 64 hexadecimal digits`);
+  }
+  return {
+    position: decimalOf(position, `the position of ${what}`),
+    hash: new Uint8Array(Buffer.from(digits, "hex")),
+  };
+}
+
+function callOf(json: unknown): BundleCall {
+  const call = keyed(json, ["ordinal", "name", "kind", "params", "result"], "a call");
+  const { ordinal, kind } = call;
+  if (typeof ordinal !== "number" || !Number.isInteger(ordinal) || ordinal < 1) {
+    throw new DescriptorError("an ordinal is no positive integer");
+  }
+  if (kind !== "query" && kind !== "txn" && kind !== "fn") {
+    throw new DescriptorError("a call is of no kind this client knows");
+  }
+  const params = arrayOf(call["params"], "params", (json) => {
+    const param = keyed(json, ["name", "type"], "a parameter");
+    return { name: textOf(param["name"], "a name"), type: typeOfJson(param["type"]) };
+  });
+  return { ordinal, name: textOf(call["name"], "name"), kind, params, result: typeOfJson(call["result"]) };
 }
 
 function reasons(error: SumType, cls: ErrorClass): SumType {
