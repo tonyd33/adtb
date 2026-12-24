@@ -23,7 +23,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
 
 /// The trace format version this writes.
-pub(crate) const VERSION: u64 = 3;
+pub(crate) const VERSION: u64 = 4;
 
 /// The kinds of step a setup may hold: schemas, roles, grants, registrations, bundles deployed at
 /// an open, reopens and seeds.
@@ -134,6 +134,11 @@ fn callable<'d>(bundles: &'d Described, bundle: &str, ordinal: u64) -> Option<&'
     calls.get(&u32::try_from(ordinal).ok()?)
 }
 
+/// Returns whether a client makes operation `op` by the function its generator writes of the call.
+fn generated(op: &Json) -> bool {
+    op["op"] == "call"
+}
+
 /// Returns the operations of the trace of `case` written under `dir`, the kind of step or the
 /// reason that leaves it unexported, or why the export fails.
 fn traced(
@@ -232,6 +237,7 @@ fn traced(
         "cut": case.cut.as_ref().map(|(line, kind)| json!({"line": line, "kind": kind})),
         "left_out": case.left_out,
         "typed": typed,
+        "generated": out.iter().any(generated),
         "ops": out,
     });
     let text = serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?;

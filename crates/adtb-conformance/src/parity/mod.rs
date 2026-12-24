@@ -270,8 +270,8 @@ fn passwords_set<R: adtb::runtime::Runtime>(db: &adtb::Database<R>) -> Result<Ve
 }
 
 #[cfg(feature = "scripts")]
-/// Returns each open setting `db` was opened with, `NAME=VALUE` as `sys::process_options` shows
-/// it, or why they do not read.
+/// Returns each open setting `db` was opened with that `adtb serve --option` takes, `NAME=VALUE` as
+/// `sys::process_options` shows it, or why they do not read.
 pub(crate) fn open_settings<R: adtb::runtime::Runtime>(
     db: &adtb::Database<R>,
 ) -> Result<Vec<String>, String> {
@@ -284,7 +284,12 @@ pub(crate) fn open_settings<R: adtb::runtime::Runtime>(
         let Ok(adtb::Value::Text(setting)) = row else {
             return Err(format!("an open setting reads as {row:?}"));
         };
-        out.push(setting.to_string());
+        let name = setting.split_once('=').map_or(&*setting, |(name, _)| name);
+        let named = adtb::OpenSetting::named(name)
+            .ok_or_else(|| format!("`{name}` is shown as an open setting and is none"))?;
+        if named.takes_text() {
+            out.push(setting.to_string());
+        }
     }
     out.sort();
     Ok(out)

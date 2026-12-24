@@ -11,7 +11,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use adtb::OpenSetting;
 use adtb::runtime::{Addr, Clock};
 use adtb_client::{Auth, Client, Error as ClientError, Options, Password};
 use adtb_sys::os::{Backend, OsRuntime};
@@ -324,12 +323,7 @@ impl<'c> Served<'c> {
         }
         for setting in (trace["settings"].as_array().into_iter().flatten()).filter_map(Json::as_str)
         {
-            let name = setting.split_once('=').map_or(setting, |(n, _)| n);
-            let named = OpenSetting::named(name)
-                .ok_or_else(|| format!("the trace states no open setting `{name}`"))?;
-            if named.takes_text() {
-                args.extend(["--option".into(), setting.into()]);
-            }
+            args.extend(["--option".into(), setting.into()]);
         }
         let child = Command::new(adtb)
             .arg("serve")
