@@ -1,6 +1,6 @@
 //! The `sdk` stage: the traces the suite's parity tests write of the conformance corpus, replayed
-//! through each client against `adtb serve`, then compared with the runs in process; and the
-//! TypeScript SDK's edition descriptors, type check and tests.
+//! through the Rust and the TypeScript client against `adtb serve`, then compared with the runs in
+//! process; and the SDKs' edition descriptors, and the type check and the tests of each.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,8 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
 /// Replay each trace the suite writes through the Rust and the TypeScript client as the suite puts it
 /// in place, until the suite passed, and compare what each observed with the run in process. Before
 /// its replay check the TypeScript SDK, and after it the types of all the code its generator wrote
-/// of the traces' descriptors. Each step is a process group of its own that is killed once the step ends.
+/// of the traces' descriptors. Beside both check the Python SDK, and before all the edition
+/// descriptors they share. Each step is a process group of its own that is killed once the step ends.
 /// Remove the traces once every step passes. Fails when a step fails, its floor included, and when
 /// the suite left out the trace of a case.
 ///
@@ -113,7 +114,9 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
         grouped(command)
     };
     corpus(&["certs", dir])?;
-    let (rust, typescript) = thread::scope(|s| {
+    editions(&workspace.root.join("sdk/editions"), &shipped(workspace))?;
+    let ended = thread::scope(|s| {
+        let python = s.spawn(|| python(workspace, &traces));
         let typescript = s.spawn(|| {
             typescript(workspace, &traces)?;
             let mut node = Command::new("node");
@@ -131,15 +134,21 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
         ];
         let rust = corpus(&replay)
             .and_then(|()| corpus(&["--parity", "--compare", dir, "--observed", "rust"]));
-        let typescript = (typescript.join())
-            .unwrap_or_else(|_| Err(format!("{STEP}: the TypeScript checks panicked")));
-        (rust, typescript)
+        let joined = [(typescript, "TypeScript"), (python, "Python")].map(|(checks, name)| {
+            (checks.join()).unwrap_or_else(|_| Err(format!("{STEP}: the {name} checks panicked")))
+        });
+        [rust].into_iter().chain(joined).collect::<Vec<_>>()
     });
-    match (rust, typescript) {
-        (Err(rust), Err(typescript)) => return Err(format!("{rust}\n{typescript}")),
-        (rust, typescript) => rust.and(typescript)?,
+    let failed: Vec<_> = ended.into_iter().filter_map(Result::err).collect();
+    if !failed.is_empty() {
+        return Err(failed.join("\n"));
     }
     clear(workspace)
+}
+
+/// Returns the `adtb` binary as shipped.
+fn shipped(workspace: &Workspace) -> PathBuf {
+    workspace.target.join("debug").join("adtb")
 }
 
 /// Returns the directory of the TypeScript SDK.
@@ -147,12 +156,10 @@ fn sources(workspace: &Workspace) -> PathBuf {
     workspace.root.join("sdk").join("typescript")
 }
 
-/// Check the TypeScript SDK: its edition descriptors against `adtb describe`, its types, its unit
-/// tests and its end-to-end tests against `adtb serve` with the certificates of `traces`.
+/// Check the TypeScript SDK: its types, its unit tests and its end-to-end tests against `adtb serve`
+/// with the certificates of `traces`.
 fn typescript(workspace: &Workspace, traces: &Path) -> Result<(), String> {
     let root = sources(workspace);
-    let adtb = workspace.target.join("debug").join("adtb");
-    editions(&workspace.root.join("sdk/editions"), &adtb)?;
     let mut types = Command::new("tsc");
     types.args(["-p", "."]).current_dir(&root);
     grouped(types)?;
@@ -160,9 +167,33 @@ fn typescript(workspace: &Workspace, traces: &Path) -> Result<(), String> {
         let mut node = Command::new("node");
         node.args(["--test", "--test-reporter=spec", tests])
             .current_dir(&root)
-            .env("ADTB_BIN", &adtb)
+            .env("ADTB_BIN", shipped(workspace))
             .env("ADTB_TLS", traces.join("tls"));
         grouped(node)?;
+    }
+    Ok(())
+}
+
+/// Check the Python SDK as [`typescript`] does the TypeScript one. No step writes bytecode beside
+/// the sources.
+fn python(workspace: &Workspace, traces: &Path) -> Result<(), String> {
+    let root = workspace.root.join("sdk").join("python");
+    let mut types = Command::new("mypy");
+    types
+        .args(["--strict", "--cache-dir"])
+        .arg(workspace.target.join("mypy"))
+        .args(["adtb", "tests"])
+        .current_dir(&root);
+    grouped(types)?;
+    for tests in ["tests/unit", "tests/e2e"] {
+        let mut python = Command::new("python3");
+        python
+            .args(["-m", "unittest", "discover", "-s", tests, "-t", "."])
+            .current_dir(&root)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("ADTB_BIN", shipped(workspace))
+            .env("ADTB_TLS", traces.join("tls"));
+        grouped(python)?;
     }
     Ok(())
 }
