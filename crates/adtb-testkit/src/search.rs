@@ -2,6 +2,7 @@
 //! its device events can leave, or act once at each op.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use crate::profile::{assert_reached, count, every_case, spread};
 use adtb_sim::{Action, Config, Numbered, Outcome, Plan, Sim, SimRuntime, Struck};
@@ -391,6 +392,58 @@ pub fn each_crash_image_under(
     workload: ArmedEvents<'_>,
     check: &mut dyn FnMut(usize, Files),
 ) -> Vec<(String, String)> {
+    let mut each = |at, drawn: Vec<Files>| drawn.into_iter().for_each(|image| check(at, image));
+    crash_images(config, files, seed, (most, images), workload, &mut each)
+}
+
+/// Search as [`each_crash_image`] does, but give `check` an image that chosen events one after
+/// another can leave once, with the first and the last of them. A write leaves the image that
+/// loses every unforced write as it was, and a force the one that keeps them all.
+///
+/// A check that asks more of an image the more events came before the crash asks it of the last,
+/// one that asks less, of the first.
+pub fn each_distinct_crash_image(
+    files: &Files,
+    seed: u64,
+    most: u64,
+    images: usize,
+    workload: ArmedEvents<'_>,
+    check: &mut dyn FnMut(RangeInclusive<usize>, Files),
+) {
+    let mut held: Vec<(usize, Files)> = Vec::new();
+    let mut last = 0;
+    let mut each = |at, drawn: Vec<Files>| {
+        let mut next: Vec<(usize, Files)> = Vec::new();
+        for image in drawn {
+            if next.iter().any(|(_, held)| *held == image) {
+                continue;
+            }
+            let first = held.iter().position(|(_, held)| *held == image);
+            next.push(first.map_or((at, image), |i| held.swap_remove(i)));
+        }
+        for (first, image) in std::mem::replace(&mut held, next) {
+            check(first..=last, image);
+        }
+        last = at;
+    };
+    let config = Config::default();
+    crash_images(config, files, seed, (most, images), workload, &mut each);
+    for (first, image) in held {
+        check(first..=last, image);
+    }
+}
+
+/// Run `workload` once under `config` and give `each` the images a crash at each chosen device
+/// event can leave, as [`each_crash_image`] chooses and draws them, in the order of the events.
+/// Returns the renames a crash just after which was drawn.
+fn crash_images(
+    config: Config,
+    files: &Files,
+    seed: u64,
+    (most, images): (u64, usize),
+    workload: ArmedEvents<'_>,
+    each: &mut dyn FnMut(usize, Vec<Files>),
+) -> Vec<(String, String)> {
     let mut sim = Sim::with_files(seed, config, files.clone());
     sim.record();
     let also = process::run(&mut sim, |rt| workload(&rt));
@@ -416,16 +469,14 @@ pub fn each_crash_image_under(
     for at in &also {
         assert!(every.contains(&(*at as u64)), "event {at} is armed");
     }
+    let mut crashes = recording.crashes();
     for &at in &points {
         let drawn = if around.contains(&at) {
             images * RENAME_IMAGES
         } else {
             images
         };
-        let at = at as usize;
-        for image in recording.images(at, drawn, at as u64) {
-            check(at, image);
-        }
+        each(at as usize, crashes.images(at as usize, drawn, at));
     }
     renames
         .into_iter()

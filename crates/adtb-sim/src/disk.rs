@@ -1,6 +1,6 @@
 //! Simulate storage: sectors, in-flight writes, torn writes and injected faults.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -756,13 +756,6 @@ fn apply_name(names: &mut BTreeMap<String, Ino>, dirs: &mut BTreeSet<String>, op
     }
 }
 
-/// Returns whether `events` hold a force of `dir` covering the name change numbered `seq`.
-fn synced(events: &[Event], dir: &str, seq: u64) -> bool {
-    events
-        .iter()
-        .any(|e| matches!(e, Event::SyncDir { dir: d, upto } if d == dir && *upto > seq))
-}
-
 impl Recording {
     /// Returns the number of events recorded.
     pub fn len(&self) -> usize {
@@ -796,30 +789,165 @@ impl Recording {
             .collect()
     }
 
+    /// Returns disk images a crash after the first `at` events may leave, as [`Crashes::images`]
+    /// draws them.
+    pub fn images(&self, at: usize, max: usize, seed: u64) -> Vec<BTreeMap<String, Vec<u8>>> {
+        self.crashes().images(at, max, seed)
+    }
+
+    /// Returns the images a crash after each of a rising count of events may leave.
+    pub fn crashes(&self) -> Crashes<'_> {
+        Crashes {
+            events: &self.events,
+            at: 0,
+            base: Image {
+                inodes: self.base_inodes.clone(),
+                names: self.base_names.clone(),
+                dirs: self.base_dirs.clone(),
+            },
+            writes: BTreeMap::new(),
+            changes: VecDeque::new(),
+        }
+    }
+}
+
+/// The files and names a device holds.
+#[derive(Clone, Debug)]
+struct Image {
+    inodes: Vec<Sparse>,
+    names: BTreeMap<String, Ino>,
+    dirs: BTreeSet<String>,
+}
+
+impl Image {
+    fn apply(&mut self, event: &Event) {
+        let (names, dirs) = (&mut self.names, &mut self.dirs);
+        match event {
+            Event::Write {
+                ino, offset, data, ..
+            } => {
+                if self.inodes.len() <= *ino {
+                    self.inodes.resize(*ino + 1, Sparse::default());
+                }
+                data.land(&mut self.inodes[*ino], *offset);
+            }
+            Event::Create { path, ino, .. } => {
+                names.insert(path.clone(), *ino);
+            }
+            Event::Remove { path, .. } => {
+                names.remove(path);
+            }
+            Event::MakeDir { path, .. } => {
+                dirs.insert(path.clone());
+            }
+            Event::RemoveDir { path, .. } => {
+                dirs.remove(path);
+            }
+            Event::Rename { from, to, .. } => {
+                if names.contains_key(from) || dirs.contains(from) {
+                    move_entry(names, dirs, from, to);
+                }
+            }
+            Event::Sync { .. } | Event::SyncDir { .. } => {}
+        }
+    }
+
+    fn files(mut self) -> BTreeMap<String, Vec<u8>> {
+        prune(&mut self.dirs, &mut self.names);
+        self.names
+            .into_iter()
+            .map(|(path, ino)| {
+                let held = self.inodes.get(ino).map(Sparse::to_vec);
+                (path, held.unwrap_or_default())
+            })
+            .collect()
+    }
+}
+
+/// An event not applied to the base of [`Crashes`], by its number.
+#[derive(Clone, Debug)]
+struct Pending {
+    event: usize,
+    /// The directories whose force it still waits for; none for a write its file's force covered.
+    waits: Vec<String>,
+}
+
+/// The images a crash after each of a rising count of events of a recording may leave. Each event
+/// lands in the base once it and every earlier one of its file, or every earlier name change, is
+/// forced.
+#[derive(Clone, Debug)]
+pub struct Crashes<'r> {
+    events: &'r [Event],
+    at: usize,
+    base: Image,
+    /// The writes of each file not in the base, in order.
+    writes: BTreeMap<Ino, VecDeque<Pending>>,
+    /// The name changes not in the base, in order.
+    changes: VecDeque<Pending>,
+}
+
+impl Crashes<'_> {
+    /// Take the next event.
+    fn step(&mut self) {
+        let event = &self.events[self.at];
+        let pending = |waits| Pending {
+            event: self.at,
+            waits,
+        };
+        match event {
+            // A write waits for its own file, which no name states.
+            Event::Write { ino, .. } => {
+                let waits = pending(vec![String::new()]);
+                self.writes.entry(*ino).or_default().push_back(waits);
+            }
+            Event::Create { path, .. }
+            | Event::Remove { path, .. }
+            | Event::MakeDir { path, .. }
+            | Event::RemoveDir { path, .. } => {
+                let waits = pending(vec![parent(path).to_owned()]);
+                self.changes.push_back(waits);
+            }
+            Event::Rename { from, to, .. } => {
+                let waits = pending(vec![parent(from).to_owned(), parent(to).to_owned()]);
+                self.changes.push_back(waits);
+            }
+            Event::Sync { ino, upto } => {
+                if let Some(writes) = self.writes.get_mut(ino) {
+                    for w in writes.iter_mut() {
+                        if seq(&self.events[w.event]) < *upto {
+                            w.waits.clear();
+                        }
+                    }
+                    land(self.events, &mut self.base, writes);
+                }
+            }
+            Event::SyncDir { dir, upto } => {
+                for c in &mut self.changes {
+                    if seq(&self.events[c.event]) < *upto {
+                        c.waits.retain(|d| d != dir);
+                    }
+                }
+                land(self.events, &mut self.base, &mut self.changes);
+            }
+        }
+        self.at += 1;
+    }
+
     /// Returns disk images a crash after the first `at` events may leave: the forced writes and
     /// name changes, plus each subset of the rest, or `max` random subsets when there are more.
-    pub fn images(&self, at: usize, max: usize, seed: u64) -> Vec<BTreeMap<String, Vec<u8>>> {
-        let events = &self.events[..at];
-        let forced = |i: usize| -> bool {
-            let later = &events[i..];
-            match &events[i] {
-                Event::Write { ino, seq, .. } => later
-                    .iter()
-                    .any(|e| matches!(e, Event::Sync { ino: j, upto } if j == ino && upto > seq)),
-                Event::Create { path, seq, .. }
-                | Event::Remove { path, seq }
-                | Event::MakeDir { path, seq }
-                | Event::RemoveDir { path, seq } => synced(later, parent(path), *seq),
-                Event::Rename { from, to, seq } => {
-                    synced(later, parent(from), *seq) && synced(later, parent(to), *seq)
-                }
-                Event::Sync { .. } | Event::SyncDir { .. } => false,
-            }
-        };
-        let open: Vec<usize> = (0..at)
-            .filter(|&i| !matches!(events[i], Event::Sync { .. } | Event::SyncDir { .. }))
-            .filter(|&i| !forced(i))
+    ///
+    /// Precondition: `at` is no less than at the last call.
+    pub fn images(&mut self, at: usize, max: usize, seed: u64) -> Vec<BTreeMap<String, Vec<u8>>> {
+        assert!(self.at <= at, "the counts of events rise");
+        while self.at < at {
+            self.step();
+        }
+        let pending = || self.writes.values().chain([&self.changes]);
+        let mut open: Vec<usize> = (pending().flatten())
+            .filter(|p| !p.waits.is_empty())
+            .map(|p| p.event)
             .collect();
+        open.sort_unstable();
         let mut subsets: Vec<Vec<bool>> = Vec::new();
         if open.len() < 63 && (1u64 << open.len()) <= max as u64 {
             for mask in 0..(1u64 << open.len()) {
@@ -836,62 +964,36 @@ impl Recording {
         subsets
             .into_iter()
             .map(|chosen| {
-                let mut keep = vec![true; at];
-                for (k, &i) in open.iter().enumerate() {
-                    keep[i] = chosen[k];
+                let lands = |p: &Pending| {
+                    p.waits.is_empty() || open.binary_search(&p.event).is_ok_and(|k| chosen[k])
+                };
+                let mut image = self.base.clone();
+                for p in pending().flatten().filter(|p| lands(p)) {
+                    image.apply(&self.events[p.event]);
                 }
-                self.image(events, &keep)
+                image.files()
             })
             .collect()
     }
+}
 
-    fn image(&self, events: &[Event], keep: &[bool]) -> BTreeMap<String, Vec<u8>> {
-        let mut inodes = self.base_inodes.clone();
-        let mut names = self.base_names.clone();
-        let mut dirs = self.base_dirs.clone();
-        for (e, &k) in events.iter().zip(keep) {
-            if !k {
-                continue;
-            }
-            match e {
-                Event::Write {
-                    ino, offset, data, ..
-                } => {
-                    if inodes.len() <= *ino {
-                        inodes.resize(*ino + 1, Sparse::default());
-                    }
-                    data.land(&mut inodes[*ino], *offset);
-                }
-                Event::Create { path, ino, .. } => {
-                    names.insert(path.clone(), *ino);
-                }
-                Event::Remove { path, .. } => {
-                    names.remove(path);
-                }
-                Event::MakeDir { path, .. } => {
-                    dirs.insert(path.clone());
-                }
-                Event::RemoveDir { path, .. } => {
-                    dirs.remove(path);
-                }
-                Event::Rename { from, to, .. } => {
-                    if names.contains_key(from) || dirs.contains(from) {
-                        move_entry(&mut names, &mut dirs, from, to);
-                    }
-                }
-                Event::Sync { .. } | Event::SyncDir { .. } => {}
-            }
-        }
-        prune(&mut dirs, &mut names);
-        names
-            .into_iter()
-            .map(|(path, ino)| {
-                (
-                    path,
-                    inodes.get(ino).map(Sparse::to_vec).unwrap_or_default(),
-                )
-            })
-            .collect()
+/// Apply to `base` the events at the front of `pending` that wait for no force.
+fn land(events: &[Event], base: &mut Image, pending: &mut VecDeque<Pending>) {
+    while let Some(p) = pending.pop_front_if(|p| p.waits.is_empty()) {
+        base.apply(&events[p.event]);
+    }
+}
+
+/// Returns the sequence number of `event`, a write or a name change.
+fn seq(event: &Event) -> u64 {
+    match event {
+        Event::Write { seq, .. }
+        | Event::Create { seq, .. }
+        | Event::Remove { seq, .. }
+        | Event::MakeDir { seq, .. }
+        | Event::RemoveDir { seq, .. }
+        | Event::Rename { seq, .. } => *seq,
+        Event::Sync { .. } | Event::SyncDir { .. } => unreachable!("a force waits for nothing"),
     }
 }
 

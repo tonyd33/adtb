@@ -137,7 +137,8 @@ fn a_verify_of_a_crashed_file_changes_nothing_and_refuses_one_an_open_replays_in
             clean.lock().unwrap().clone()
         })
     };
-    search::each_crash_image(&files, 0, count(12), 1, workload, &mut |at, image| {
+    search::each_distinct_crash_image(&files, 0, count(12), 1, workload, &mut |events, image| {
+        let at = *events.end();
         let what = format!("event {at}");
         let digests = digests.lock().unwrap();
         let (_, digest) = (digests.iter().rev())
@@ -154,7 +155,7 @@ fn a_verify_of_a_crashed_file_changes_nothing_and_refuses_one_an_open_replays_in
             applied
         });
         replayed += usize::from(applied > 0);
-        let closed = clean.lock().unwrap().contains(&at);
+        let closed = (clean.lock().unwrap().iter()).any(|end| events.contains(end));
         match got {
             Ok(found) => {
                 assert_eq!(Vec::<String>::new(), found, "{what}");

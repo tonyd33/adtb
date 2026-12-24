@@ -10,7 +10,7 @@ use adtb_sys::runtime::Faults;
 use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::{assert_reached, every_case};
-use adtb_testkit::search::each_crash_image;
+use adtb_testkit::search::{each_crash_image, each_distinct_crash_image};
 
 use crate::runtime::{Clock, Instant, OpKind, Runtime, Threads};
 use crate::storage::{
@@ -269,7 +269,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
     let ledger = Arc::new(Mutex::new((Load::default(), Lsn::from_raw(0), 0)));
     let mut points = 0;
     let mut ahead = 0;
-    each_crash_image(
+    each_distinct_crash_image(
         &files,
         7,
         8,
@@ -290,7 +290,8 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
             *ledger.lock().unwrap() = (run, Probe::of(&pager).appended(), base);
             before_first_acks
         }),
-        &mut |at, image| {
+        &mut |events, image| {
+            let (first, at) = events.into_inner();
             let (load, last, base) = &*ledger.lock().unwrap();
             // Recovery starts at or past the checkpoint before the one the header names, so it
             // reads the threshold, the span of the named checkpoint's cycle and the log after it.
@@ -304,7 +305,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
                 &format!("atomic {atomic}: crash after event {at}"),
             );
             let before = previous(&load.samples, named).expect("a checkpoint before the named one");
-            let end = log_end_by(&load.acked, at, *last);
+            let end = log_end_by(&load.acked, first, *last);
             assert!(
                 before <= redo && redo <= end,
                 "atomic {atomic}: crash after event {at}: redo {redo:?}, previous checkpoint {before:?}"
@@ -317,6 +318,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
             let got = recovery_from(image, atomic, &pages);
             assert!(got.clean, "atomic {atomic}: crash after event {at}");
             let wrote = acked_by(&load.acked, usize::MAX);
+            let acked_first = acked_by(&load.acked, first);
             for (pid, acked) in acked_by(&load.acked, at) {
                 let v = got.values[&pid];
                 assert!(
@@ -324,14 +326,16 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
                     "atomic {atomic}: crash after event {at}: {pid:?} holds {v}, acknowledged {acked}"
                 );
                 let first_run = load.acked.iter().find(|a| a.pid == pid && a.value > *base);
-                if acked <= *base && first_run.is_some_and(|a| a.value == v) {
+                if acked_first.get(&pid).is_some_and(|a| a <= base)
+                    && first_run.is_some_and(|a| a.value == v)
+                {
                     ahead += 1;
                 }
             }
             points += 1;
         },
     );
-    assert!(points >= 4, "atomic {atomic}: {points} crash points");
+    assert!(points >= 4, "atomic {atomic}: {points} images");
     let first =
         "an image holding the run's unacknowledged first write of a page over the warm load's";
     assert_reached(&format!("atomic {atomic}: {first}"), ahead, 1);
@@ -356,9 +360,12 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
 
 #[test]
 fn a_write_load_keeps_what_recovery_reads_and_the_dirty_page_table_bounded() {
-    for atomic in [false, true] {
-        load_keeps_recovery_and_the_dirty_page_table_bounded(atomic);
-    }
+    load_keeps_recovery_and_the_dirty_page_table_bounded(false);
+}
+
+#[test]
+fn atomic_page_writes_under_a_write_load_keep_what_recovery_reads_and_the_dirty_table_bounded() {
+    load_keeps_recovery_and_the_dirty_page_table_bounded(true);
 }
 
 fn crash_in_a_cycle_loses_nothing(atomic: bool) {

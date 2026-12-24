@@ -28,7 +28,7 @@ mod rng;
 mod sim;
 
 pub use check::{Fate, Finding, FindingKind, Ledger, Recovered, Violation, check};
-pub use disk::Recording;
+pub use disk::{Crashes, Recording};
 pub use net::{NetFaults, Node};
 pub use plan::{Action, Count, Match, Numbered, OpLog, Plan, Planned, Struck, Submitted};
 pub use sim::{Config, Outcome, Sim, SimIo, SimRuntime};

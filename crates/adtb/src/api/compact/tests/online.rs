@@ -463,7 +463,9 @@ fn crash_search(seed: u64) {
                 steps.keys().copied().collect()
             })
         };
-        search::each_crash_image(&files, seed, count(4), 1, workload, &mut |at, image| {
+        search::each_distinct_crash_image(&files, seed, count(4), 1, workload, &mut |at, image| {
+            let events = at.clone();
+            let (first, at) = at.into_inner();
             let acked: BTreeSet<u64> = acks
                 .lock()
                 .unwrap()
@@ -471,7 +473,7 @@ fn crash_search(seed: u64) {
                 .filter(|(recorded, _)| *recorded <= at)
                 .map(|(_, id)| *id)
                 .collect();
-            let mut sim = Sim::with_files(at as u64, Config::default(), image);
+            let mut sim = Sim::with_files(first as u64, Config::default(), image);
             let (ids, total, now) = process::run(&mut sim, |rt| {
                 let db = open::opened(&rt, FILE, &Log::default(), &no_create());
                 let got = printed(&db, "{ total: sum(p.amount for p in pairs), entries: 0 }");
@@ -496,7 +498,7 @@ fn crash_search(seed: u64) {
             } else {
                 after += 1;
             }
-            if let Some(&step) = steps.lock().unwrap().get(&at) {
+            for &step in steps.lock().unwrap().range(events).map(|(_, step)| step) {
                 reached[step] += 1;
             }
         });
