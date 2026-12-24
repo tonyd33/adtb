@@ -808,7 +808,7 @@ impl<R: Runtime> Database<R> {
         outside_writer()?;
         let mut tx = self.begin_deferrable()?;
         let mut io = None;
-        let own = stop.wait.parks();
+        let own = stop.wait.parks()?;
         loop {
             match self.defer(tx)? {
                 Deferral::Safe(t) => return Ok(t),

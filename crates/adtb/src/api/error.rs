@@ -512,7 +512,9 @@ impl Error {
                     named(schema, relation, on)
                 })
             }
-            write::Error::Blocked { .. } => unreachable!("no caller maps a suspension"),
+            write::Error::Blocked { .. } => Error::of_exec(txn, exec::Error::Overloaded, |on| {
+                named(schema, relation, on)
+            }),
             write::Error::FileChanged(path) => Error::Retry {
                 reason: RetryReason::FileChanged { path },
             },

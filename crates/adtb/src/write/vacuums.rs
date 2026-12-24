@@ -114,7 +114,7 @@ impl<R: Runtime> Database<R> {
             .pacer
             .charge(&self.rt, *began)
             .map(|gap| self.rt.now() + gap);
-        let slept = self.sleep_until(stop, until, io, stop.wait.parks());
+        let slept = self.sleep_until(stop, until, io, stop.wait.parks()?);
         *began = self.rt.now();
         slept
     }

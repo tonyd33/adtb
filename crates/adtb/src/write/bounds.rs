@@ -33,15 +33,12 @@ impl<T> OnWait<T> {
     /// Returns the leave of the thread that waits for a memory grant, for a safe snapshot or for
     /// a vacuum's pace.
     ///
-    /// Panics:
-    /// - The call suspends at a wait: it holds its grant and its snapshot before it runs what needs
-    ///   them, and asks another thread to vacuum.
-    pub(crate) fn parks(&self) -> OwnThread {
+    /// Fail with `Overloaded` for a call that suspends, which holds its grant and its snapshot
+    /// before it runs what needs them, and asks another thread to vacuum.
+    pub(crate) fn parks(&self) -> Result<OwnThread, exec::Error> {
         match self {
-            OnWait::Suspend(_) => {
-                panic!("a call that suspends waits for no grant, safe snapshot or pace on a thread")
-            }
-            OnWait::Park(own) => *own,
+            OnWait::Suspend(_) => Err(exec::Error::Overloaded),
+            OnWait::Park(own) => Ok(*own),
         }
     }
 }

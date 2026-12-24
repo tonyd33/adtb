@@ -166,7 +166,8 @@ impl<R: Runtime> Entered<'_, R> {
         if bounds.grant.is_some() {
             return Ok(bounds);
         }
-        let stop = Stop::of(&bounds, None, OnWait::Park(bounds.wait.parks()));
+        let own = (bounds.wait.parks()).map_err(|e| self.write_error(TxnId::NONE, e.into()))?;
+        let stop = Stop::of(&bounds, None, OnWait::Park(own));
         let entry = Entry {
             start: tx.map_or(admitted.entry.start, Txn::began),
             ..admitted.entry
