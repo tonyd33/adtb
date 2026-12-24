@@ -175,12 +175,9 @@ impl<R: Runtime> Windows<R> {
         let step = self.clone();
         let mut ticker = self.ticker.lock(&rt);
         if ticker.is_none() {
-            *ticker = Some(Daemon::ticking(
-                rt.clone(),
-                Role::Windows,
-                move || Some(every.until_due()),
-                move |_| step.tick(),
-            ));
+            let standstill = self.verifier.db.txns().standstill();
+            let daemon = Daemon::changing(rt.clone(), Role::Windows, standstill);
+            *ticker = Some(daemon.ticking(move || Some(every.until_due()), move |_| step.tick()));
         }
     }
 

@@ -496,12 +496,9 @@ impl<R: Runtime> Sealer<R> {
         });
         if writes {
             let step = me.clone();
-            let ticker = Daemon::ticking(
-                rt.clone(),
-                Role::Ledger,
-                || Some(SEAL_DELAY),
-                move |_| step.seal_new(),
-            );
+            let daemon =
+                Daemon::changing(rt.clone(), Role::Ledger, verifier.db.txns().standstill());
+            let ticker = daemon.ticking(|| Some(SEAL_DELAY), move |_| step.seal_new());
             *me.ticker.lock(rt) = Some(ticker);
         }
         me

@@ -20,10 +20,11 @@ use adtb_store::storage::{self, BackupError, HEADER_LEN, Lsn, Manifest, Options,
 use adtb_store::test_world::{backup_with, envelope};
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
-use adtb_testkit::profile::{assert_reached, deep, every_case, spread, sweep};
+use adtb_testkit::profile::{assert_reached, deep, every_case, share, spread, sweep};
 use adtb_testkit::search::{self, Files};
 
 mod faults;
+mod own_work;
 
 const FILE: &str = "backup.adt";
 const TARGET: &str = "bk";

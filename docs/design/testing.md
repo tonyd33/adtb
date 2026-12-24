@@ -243,8 +243,8 @@ reports.
 ### 3.4 Checks
 
 - `verify_holding` runs `verify` over the whole database with the checks
-  that hold only with no writer, holding off vacuum for the run, and
-  answers its rows. It records damage, sets marks and keeps findings as
+  that hold only with no writer, holding off vacuum for the run and every
+  daemon that may change the file for those checks, and answers its rows. It records damage, sets marks and keeps findings as
   `verify` does. Precondition: no other call runs on the database
   meanwhile.
 - `verify_pages` checks every page and the retained log; `check_page`

@@ -1,6 +1,7 @@
 //! The threads the engine spawns, and the daemon: a loop on a thread of its own that sleeps
 //! until a time, a poke or a stop.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -57,7 +58,7 @@ macro_rules! roles {
             }
 
             /// Returns whether a process may end without its thread.
-            fn daemon(self) -> bool {
+            pub fn daemon(self) -> bool {
                 match self {
                     $(Role::$role => $daemon,)*
                 }
@@ -100,13 +101,28 @@ roles! {
     ConnReaper = "connection reaper", daemon: true, latches: false, work: Asked;
 }
 
+impl Role {
+    /// Returns whether its thread may change what a check of the whole file reads.
+    pub fn changes_the_file(self) -> bool {
+        self.latches() && self.work() != Work::Unseen
+    }
+}
+
 /// Returns the threads beside the workers that may latch pages at once.
 pub fn latching() -> usize {
     Role::ALL.iter().filter(|r| r.latches()).count()
 }
 
-/// Start a thread of `role` running `body`, marked as serving the engine.
-pub fn spawn<R: Runtime>(rt: &R, role: Role, body: impl FnOnce() + Send + 'static) -> ThreadId {
+/// Start a thread of `role`, a job a call asked for, running `body`, marked as serving the engine.
+/// No [`Standstill`] holds it off.
+///
+/// Precondition: `role` is no daemon, or this panics.
+pub fn spawn_job<R: Runtime>(rt: &R, role: Role, body: impl FnOnce() + Send + 'static) -> ThreadId {
+    assert!(!role.daemon(), "a job is asked for by a call: {role:?}");
+    spawn(rt, role, body)
+}
+
+fn spawn<R: Runtime>(rt: &R, role: Role, body: impl FnOnce() + Send + 'static) -> ThreadId {
     if role.daemon() {
         rt.spawn_daemon(role.name(), serving(body))
     } else {
@@ -121,6 +137,110 @@ pub fn spawn_worker<R: Runtime>(
     body: impl FnOnce() + Send + 'static,
 ) -> ThreadId {
     rt.spawn(&format!("morsel worker {i}"), serving(body))
+}
+
+/// The hold on every daemon of an open database that may change its file.
+#[derive(Default)]
+pub struct Standstill(Lock<Standing>);
+
+#[derive(Default)]
+struct Standing {
+    holds: usize,
+    /// The daemons running, neither waiting in [`Running::park`] nor held off.
+    running: usize,
+    /// The threads to wake once `running` or `holds` falls to zero, a daemon's with its role.
+    waiting: Vec<(ThreadId, Option<Role>)>,
+}
+
+impl std::fmt::Debug for Standstill {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Standstill").finish_non_exhaustive()
+    }
+}
+
+/// The guard that keeps every daemon that may change the file waiting until it drops.
+pub struct Still<'s, R: Runtime> {
+    standstill: &'s Standstill,
+    rt: &'s R,
+}
+
+impl<R: Runtime> std::fmt::Debug for Still<'_, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Still").finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> Still<'_, R> {
+    /// Returns the role of each daemon that has woken since the hold began and waits for its end.
+    pub fn held_off(&self) -> Vec<Role> {
+        let s = self.standstill.0.lock(self.rt);
+        s.waiting.iter().filter_map(|&(_, role)| role).collect()
+    }
+}
+
+impl Standstill {
+    /// Wait for each daemon that may change the file to reach its next wait, and hold them all
+    /// there until the guard drops.
+    ///
+    /// Precondition: the calling thread is no such daemon and no worker, and holds nothing such a
+    /// daemon waits for outside [`Running::park`].
+    pub fn hold<'s, R: Runtime>(&'s self, rt: &'s R) -> Still<'s, R> {
+        self.0.lock(rt).holds += 1;
+        let still = Still {
+            standstill: self,
+            rt,
+        };
+        drop(self.wait(rt, None, |s| s.running == 0));
+        still
+    }
+
+    /// Wait until `ready` holds, as the daemon of `role` when given. Returns the state it holds
+    /// of.
+    fn wait<R: Runtime>(
+        &self,
+        rt: &R,
+        role: Option<Role>,
+        ready: impl Fn(&Standing) -> bool,
+    ) -> std::sync::MutexGuard<'_, Standing> {
+        loop {
+            let mut s = self.0.lock(rt);
+            if ready(&s) {
+                return s;
+            }
+            let me = rt.current();
+            if !s.waiting.contains(&(me, role)) {
+                s.waiting.push((me, role));
+            }
+            drop(s);
+            rt.park();
+        }
+    }
+
+    fn enter<R: Runtime>(&self, rt: &R, role: Role) {
+        self.wait(rt, Some(role), |s| s.holds == 0).running += 1;
+    }
+
+    fn leave<R: Runtime>(&self, rt: &R) {
+        let mut s = self.0.lock(rt);
+        s.running -= 1;
+        let woken = if s.running == 0 {
+            std::mem::take(&mut s.waiting)
+        } else {
+            Vec::new()
+        };
+        drop(s);
+        woken.into_iter().for_each(|(t, _)| rt.unpark(t));
+    }
+}
+
+impl<R: Runtime> Drop for Still<'_, R> {
+    fn drop(&mut self) {
+        let mut s = self.standstill.0.lock(self.rt);
+        s.holds -= 1;
+        let woken = std::mem::take(&mut s.waiting);
+        drop(s);
+        woken.into_iter().for_each(|(t, _)| self.rt.unpark(t));
+    }
 }
 
 #[derive(Default)]
@@ -139,6 +259,8 @@ struct Control {
 pub struct Daemon<R: Runtime> {
     rt: R,
     role: Role,
+    /// What holds the daemon off, when its role may change the file.
+    standstill: Option<Arc<Standstill>>,
     control: Lock<Control>,
     poked: Arc<AtomicBool>,
 }
@@ -176,10 +298,27 @@ const IDLE: Duration = Duration::from_secs(1);
 
 impl<R: Runtime> Daemon<R> {
     /// Returns a daemon of `role`, not started.
+    ///
+    /// Precondition: `role` never changes the file, or this panics.
     pub fn new(rt: R, role: Role) -> Arc<Daemon<R>> {
+        assert!(
+            !role.changes_the_file(),
+            "a daemon that may change the file takes its standstill: {role:?}"
+        );
+        Daemon::of(rt, role, None)
+    }
+
+    /// Returns a daemon of `role`, not started, that may change the file `standstill` is of and
+    /// that a [`Still`] of it holds off.
+    pub fn changing(rt: R, role: Role, standstill: &Arc<Standstill>) -> Arc<Daemon<R>> {
+        Daemon::of(rt, role, Some(standstill.clone()))
+    }
+
+    fn of(rt: R, role: Role, standstill: Option<Arc<Standstill>>) -> Arc<Daemon<R>> {
         Arc::new(Daemon {
             rt,
             role,
+            standstill,
             control: Lock::default(),
             poked: Arc::new(AtomicBool::new(false)),
         })
@@ -223,21 +362,25 @@ impl<R: Runtime> Daemon<R> {
         let me = self.clone();
         spawn(&self.rt, self.role, move || {
             let io = me.rt.io();
-            body(&mut Running { daemon: me, io });
+            let mut run = Running {
+                daemon: me,
+                io,
+                entered: Cell::new(false),
+            };
+            run.enter();
+            body(&mut run);
         })
     }
 
-    /// Returns a daemon of `role`, started, that waits `every()` and then runs `step` with the
-    /// time since it last woke or started, until stopped. While `every()` is `None` it runs
-    /// nothing and asks again a second later.
+    /// Returns this daemon started to wait `every()` and then run `step` with the time since it
+    /// last woke or started, until stopped. While `every()` is `None` it runs nothing and asks
+    /// again a second later.
     pub fn ticking(
-        rt: R,
-        role: Role,
+        self: Arc<Self>,
         every: impl Fn() -> Option<Duration> + Send + 'static,
         mut step: impl FnMut(Duration) + Send + 'static,
     ) -> Arc<Daemon<R>> {
-        let me = Daemon::new(rt, role);
-        me.start(move |run| {
+        self.start(move |run| {
             let mut last = run.now();
             loop {
                 run.timer(run.now() + every().unwrap_or(IDLE));
@@ -257,7 +400,7 @@ impl<R: Runtime> Daemon<R> {
                 last = now;
             }
         });
-        me
+        self
     }
 
     /// Returns whether the daemon has been stopped.
@@ -284,7 +427,17 @@ impl<R: Runtime> Daemon<R> {
     /// Run no step until [`Daemon::resume`], waiting for the one running to end.
     pub fn pause(&self) {
         self.control.lock(&self.rt).paused = true;
-        while self.control.lock(&self.rt).stepping {
+        drop(self.once(|c| !c.stepping));
+    }
+
+    /// Wait until `ready` holds. Returns the state it holds of.
+    fn once(&self, ready: impl Fn(&Control) -> bool) -> std::sync::MutexGuard<'_, Control> {
+        loop {
+            let c = self.control.lock(&self.rt);
+            if ready(&c) {
+                return c;
+            }
+            drop(c);
             self.rt.yield_waiting();
         }
     }
@@ -296,14 +449,8 @@ impl<R: Runtime> Daemon<R> {
     /// Mark the daemon stopped, so no later start runs it. Returns its thread, which the caller
     /// unparks and joins.
     pub fn halt(&self) -> Option<ThreadId> {
-        let mut c = self.control.lock(&self.rt);
-        c.stopped = true;
-        while c.starting {
-            drop(c);
-            self.rt.yield_waiting();
-            c = self.control.lock(&self.rt);
-        }
-        c.thread.take()
+        self.control.lock(&self.rt).stopped = true;
+        self.once(|c| !c.starting).thread.take()
     }
 
     /// Stop the daemon and wait for its thread to return, unless it is the calling thread. No
@@ -337,9 +484,33 @@ impl<R: Runtime> std::fmt::Debug for Running<R> {
 pub struct Running<R: Runtime> {
     daemon: Arc<Daemon<R>>,
     io: R::Io,
+    /// Whether the daemon counts as running in its standstill.
+    entered: Cell<bool>,
+}
+
+impl<R: Runtime> Drop for Running<R> {
+    fn drop(&mut self) {
+        self.leave();
+    }
 }
 
 impl<R: Runtime> Running<R> {
+    /// Count as running once nothing holds the daemon off.
+    fn enter(&self) {
+        if let Some(s) = &self.daemon.standstill {
+            s.enter(&self.daemon.rt, self.daemon.role);
+            self.entered.set(true);
+        }
+    }
+
+    fn leave(&self) {
+        if let Some(s) = &self.daemon.standstill
+            && self.entered.replace(false)
+        {
+            s.leave(&self.daemon.rt);
+        }
+    }
+
     pub fn now(&self) -> Instant {
         self.daemon.rt.now()
     }
@@ -378,9 +549,12 @@ impl<R: Runtime> Running<R> {
         while self.done().is_some() {}
     }
 
-    /// Park the thread until a poke, a stop, a timer or any other wake.
+    /// Park the thread until a poke, a stop, a timer or any other wake, and then for as long as
+    /// a [`Still`] holds the daemon off.
     pub fn park(&self) {
+        self.leave();
         self.daemon.rt.park();
+        self.enter();
     }
 
     /// Sleep until `until`, a poke or a stop.

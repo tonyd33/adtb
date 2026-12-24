@@ -471,7 +471,6 @@ impl<R: Runtime> Pager<R> {
         let span = self.bitmap_span();
         let marks = self.quarantine_page();
         let lists = self.evidence().list_pages();
-        let map = self.map_pages()?;
         let mut out = Vec::new();
         for g in 0.. {
             let page = self.read_map(g)?;
@@ -483,14 +482,16 @@ impl<R: Runtime> Pager<R> {
                 (g * span..(g + 1) * span)
                     .map(Pid::from_raw)
                     .filter(|&p| page.is_set(p))
-                    .filter(|&p| p != bitmap && p != marks && p >= Pid::FIRST_DATA)
-                    .filter(|p| !map.contains(p)),
+                    .filter(|&p| p != bitmap && p != marks && p >= Pid::FIRST_DATA),
             );
         }
         // A list page allocated after the first read is named or moving by the second, and one
         // freed before the second was named or replaced at the first.
         let lists_after = self.evidence().list_pages();
-        out.retain(|p| !lists.contains(p) && !lists_after.contains(p));
+        // A map page is linked in the batch that allocates it and never freed, so the map read now
+        // names each one a bitmap page read before shows.
+        let map = self.map_pages()?;
+        out.retain(|p| !lists.contains(p) && !lists_after.contains(p) && !map.contains(p));
         Ok(out)
     }
 }

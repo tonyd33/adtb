@@ -96,7 +96,7 @@ impl<R: Runtime> Engine<R> {
         body: impl FnOnce(&Engine<R>, &write::Mapping<'_, R>) + Send + 'static,
     ) {
         let me = self.reindexing.me.lock(&self.rt).clone();
-        let thread = daemon::spawn(&self.rt, role, move || {
+        let thread = daemon::spawn_job(&self.rt, role, move || {
             if let Some(me) = me.upgrade() {
                 let me = me.enter();
                 let mapping = me.db.mapping();

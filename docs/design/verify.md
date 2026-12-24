@@ -7,7 +7,12 @@ heap slots, and the allocation bitmap against what refers to each page.
 It runs only where no writer can exist. The `verify` command
 ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)) runs
 its three checks while writers run, as section 4 states, and adds this
-walk only on a file it holds.
+walk only on a file it holds, with no other call running. For the walk it
+holds still every daemon of the database that may change the file: the
+background worker, the vacuum worker, the reaper of transactions, the
+closer of query windows and the ledger's sealer. Each stops at its next
+wait and goes on when the walk ends. The checkpointer runs on: it
+allocates only pages of the pager's own, which the walk leaves out.
 
 ## 1. The inventory
 

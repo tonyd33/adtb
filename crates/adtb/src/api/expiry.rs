@@ -4,7 +4,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use adtb_store::daemon::{Daemon, Role, Running};
+use adtb_store::daemon::{Daemon, Role, Running, Standstill};
 use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
@@ -355,14 +355,14 @@ struct Control<R: Runtime> {
 }
 
 impl<R: Runtime> Reaper<R> {
-    pub(super) fn new(rt: R) -> Arc<Reaper<R>> {
+    pub(super) fn new(rt: R, standstill: &Arc<Standstill>) -> Arc<Reaper<R>> {
         Arc::new(Reaper {
             control: Lock::new(Control {
                 slots: Vec::new(),
                 until: None,
             }),
             engine: Lock::new(GatedWeak::new()),
-            daemon: Daemon::new(rt.clone(), Role::Reaper),
+            daemon: Daemon::changing(rt.clone(), Role::Reaper, standstill),
             rt,
         })
     }

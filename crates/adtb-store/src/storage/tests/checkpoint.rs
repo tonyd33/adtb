@@ -1,7 +1,9 @@
 //! The checkpointer: within one open, each time the log forced since the last checkpoint reaches
 //! the threshold, a background thread writes every changed page and takes a fuzzy checkpoint.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -609,7 +611,6 @@ fn a_crash_tearing_a_write_of_a_page_whose_rec_lsn_was_raised_loses_no_acknowled
 /// checkpoint whose header reaches the device ahead of that page.
 #[test]
 fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let options = Options {
         page_size: 4096,
         segment_size: 1 << 20,
@@ -704,4 +705,70 @@ fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
             copy.close();
         });
     }
+}
+
+/// Whichever page a listing of the allocated pages is about to latch while a recycle of the log
+/// makes the page LSN map, it lists the pages the caller allocated and none of the map's.
+#[test]
+fn allocated_lists_no_map_page_a_recycle_allocates_meanwhile() {
+    let mut grew = 0;
+    for at in 0.. {
+        let mut reached = false;
+        let mut sim = Sim::new(at, Config::default());
+        harness::finished(&mut sim, |rt| {
+            let options = Options {
+                segment_size: 64 * 1024,
+                ..harness::options(64)
+            };
+            let pager = Pager::create(rt.clone(), &options).unwrap();
+            let own: Vec<Pid> = (0..40)
+                .map(|_| pager.allocate(1, PageKind::HeapSlotted, 7).unwrap())
+                .collect();
+            for (n, &pid) in own.iter().enumerate() {
+                pager
+                    .update(&[pid], |p| p[0][HEADER_LEN..].fill(n as u8 + 1))
+                    .unwrap();
+            }
+            pager.flush_log();
+            pager.flush_pages(usize::MAX);
+            pager.checkpoint();
+            assert_eq!(Ok(Vec::new()), pager.map_pages());
+            let (go, done) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (other, clock) = (pager.clone(), rt.clone());
+            let (started, ended) = (go.clone(), done.clone());
+            let t = rt.spawn("recycle", move || {
+                while !started.load(Ordering::SeqCst) {
+                    clock.yield_now();
+                }
+                other.recycle_log();
+                ended.store(true, Ordering::SeqCst);
+            });
+            let passed = Cell::new(0);
+            let (waiter, started, ended) = (rt.clone(), go.clone(), done);
+            let listed = {
+                let _points = adtb_sys::pages::switch_points(move || {
+                    if passed.replace(passed.get() + 1) == at {
+                        started.store(true, Ordering::SeqCst);
+                        while !ended.load(Ordering::SeqCst) {
+                            waiter.yield_waiting();
+                        }
+                    }
+                });
+                pager.allocated()
+            };
+            reached = go.swap(true, Ordering::SeqCst);
+            assert_eq!(Ok(own), listed, "at latch {at}");
+            rt.join(t);
+            let map = pager.map_pages().unwrap().len();
+            grew += usize::from(reached && map > 0);
+            pager.close();
+        });
+        if !reached {
+            break;
+        }
+    }
+    assert_reached("a map made during a list", grew, 1);
 }

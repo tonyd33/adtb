@@ -134,6 +134,7 @@ impl<R: Runtime> Background<R> {
             first_migration(&verifier)?.unwrap_or(wall)
         };
         let rt = verifier.rt.clone();
+        let standstill = verifier.db.txns().standstill().clone();
         Ok(Arc::new(Background {
             findings: engine_relation(&schema, engine_rel::VERIFY_FINDINGS),
             jobs: engine_relation(&schema, engine_rel::JOBS),
@@ -142,8 +143,8 @@ impl<R: Runtime> Background<R> {
             born,
             engine: Lock::new(GatedWeak::new()),
             replan_owed: AtomicBool::new(false),
-            scrubber: Daemon::new(rt.clone(), Role::Background),
-            vacuumer: Daemon::new(rt.clone(), Role::Vacuum),
+            scrubber: Daemon::changing(rt.clone(), Role::Background, &standstill),
+            vacuumer: Daemon::changing(rt.clone(), Role::Vacuum, &standstill),
             rt,
             control: Lock::new(Control {
                 every: settings.scrub,

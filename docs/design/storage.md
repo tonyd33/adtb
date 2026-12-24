@@ -339,8 +339,10 @@ Postconditions:
   allocation is not undone when the transaction that made it aborts.
 - `allocated` returns, in order, every page the allocation bitmap marks
   allocated, leaving out the pager's own: pages 0 and 1, the bitmap
-  pages and the quarantine marks' page (§8). It fails
-  when an allocation bitmap page is damaged.
+  pages, the quarantine marks' page (§8), the damage list's pages and the
+  page LSN map's pages, one a checkpoint or a recycle of the log allocates
+  meanwhile included. It fails when an allocation bitmap page or a map
+  page is damaged.
 - A failed write or force, including one that grows the file, crashes
   the process ([README.md §4](README.md#4-errors)); no call returns it.
 - `wait_durable(lsn)` returns once the record at `lsn` is durable, with

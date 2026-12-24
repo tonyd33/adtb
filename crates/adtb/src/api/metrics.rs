@@ -55,9 +55,7 @@ pub(super) fn report<R: Runtime>(
     callback: MetricsCallback,
 ) -> Arc<Daemon<R>> {
     let interval = callback.interval;
-    Daemon::ticking(
-        rt,
-        Role::Metrics,
+    Daemon::new(rt, Role::Metrics).ticking(
         move || Some(interval),
         move |_| {
             let m = db.metrics(&schema);

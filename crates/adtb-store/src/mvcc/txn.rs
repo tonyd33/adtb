@@ -10,6 +10,7 @@ use adtb_sys::fatal::{contain, reraise};
 use adtb_sys::lock::{Lock, Ranked, RwLock};
 
 use crate::btree;
+use crate::daemon::Standstill;
 use crate::faults::{self, Step};
 use crate::runtime::Runtime;
 use crate::storage::{Damage, Lsn, PageError, Pager, Pid, Position, Stamp};
@@ -213,6 +214,7 @@ pub struct Shared<R: Runtime> {
     /// them open.
     unrecorded: AtomicUsize,
     vacuum: VacuumLock,
+    standstill: Arc<Standstill>,
 }
 
 impl<R: Runtime> Transactions<R> {
@@ -300,6 +302,11 @@ impl<R: Runtime> Transactions<R> {
         self.vacuum.take(&self.rt, &self.pager, self, holder)
     }
 
+    /// Returns what holds off every daemon that may change the file.
+    pub fn standstill(&self) -> &Arc<Standstill> {
+        &self.standstill
+    }
+
     fn over(rt: R, pager: &Pager<R>, clog: CommitLog) -> Transactions<R> {
         let state = State {
             next: clog.reserved(),
@@ -329,6 +336,7 @@ impl<R: Runtime> Transactions<R> {
             marked: Lock::new(Lsn::MIN),
             unrecorded: AtomicUsize::new(0),
             vacuum: VacuumLock::new(),
+            standstill: Arc::default(),
         }))
     }
 

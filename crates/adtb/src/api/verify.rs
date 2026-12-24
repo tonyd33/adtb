@@ -24,11 +24,17 @@ use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, OnWait, VerifyScope};
+use adtb_store::daemon::Still;
 use adtb_store::storage::{Damage, PageError, Pager, Pid};
 
 use super::cause::{Corruption, Failure};
 use super::text::{DynRows, rows};
 use super::{Engine, Entered, Error, OpenError, TxnId, corrupt, micros};
+
+/// The role of each daemon the checks of whole files in the process held off once it had woken.
+#[cfg(test)]
+pub(super) static HELD_OFF: std::sync::Mutex<Vec<adtb_store::daemon::Role>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// The group of the kept row holding the next run number and finding id.
 const COUNTERS: &str = "counters";
@@ -1061,8 +1067,8 @@ impl<R: Runtime> Engine<R> {
         }
         if holding {
             job.phase("the file", 0.9);
-            let inventory = self.db.structures().inventory(Some(self.db.txns()));
-            let report = verify::verify_with(&self.pager, &inventory, Depth::FILE);
+            let standstill = self.db.txns().standstill();
+            let report = self.file_report(standstill.hold(&self.rt));
             let found_of = |f| {
                 Found::of_problem(f, |o| {
                     let name = self.db.structures().name(o);
@@ -1074,6 +1080,19 @@ impl<R: Runtime> Engine<R> {
             }
         }
         Ok(())
+    }
+
+    /// Check the heaps, the large values and the allocation bitmap, which hold only while nothing
+    /// changes the file.
+    ///
+    /// Precondition: no call runs but this one.
+    fn file_report(&self, still: Still<'_, R>) -> verify::Report {
+        let inventory = self.db.structures().inventory(Some(self.db.txns()));
+        let report = verify::verify_with(&self.pager, &inventory, Depth::FILE);
+        #[cfg(test)]
+        HELD_OFF.lock().unwrap().extend(still.held_off());
+        drop(still);
+        report
     }
 
     /// Returns a finding for each version whose row of `catalog::migrations`, as `tx` reads it,

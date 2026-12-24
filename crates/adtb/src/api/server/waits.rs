@@ -157,9 +157,7 @@ fn optional(v: Option<Val>) -> Val {
 pub(in crate::api) fn sample<R: Runtime>(rt: R, activity: Arc<Activity<R>>) -> Arc<Daemon<R>> {
     let every = activity.clone();
     let wall = rt.clone();
-    Daemon::ticking(
-        rt,
-        Role::WaitSampler,
+    Daemon::new(rt, Role::WaitSampler).ticking(
         move || Some(every.waits().every()).filter(|e| !e.is_zero()),
         move |elapsed| activity.sample(micros(wall.wall()), elapsed),
     )

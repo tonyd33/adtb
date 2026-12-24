@@ -720,7 +720,8 @@ impl<R: Runtime> Database<R> {
 
     /// Run `verify` over the whole database with the checks of the allocation bitmap, the heaps
     /// and the large values that hold only with no writer, holding off vacuum, the background
-    /// worker's included, for the whole run. Returns the rows it wrote.
+    /// worker's included, for the whole run and every daemon that may change the file for those
+    /// checks. Returns the rows it wrote.
     ///
     /// Precondition: no other call runs on this database while it runs.
     pub(crate) fn verify_holding(&self) -> Result<DynRows, Error> {
@@ -1133,7 +1134,7 @@ impl<R: Runtime> Engine<R> {
             parts.compiled.shared_schema().clone(),
         );
         Ok(Engine {
-            reaper: expiry::Reaper::new(rt.clone()),
+            reaper: expiry::Reaper::new(rt.clone(), db.txns().standstill()),
             sealer: ledger::Sealer::started(&verifier, parts.compiled.shared_schema(), options),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
