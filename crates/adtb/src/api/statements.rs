@@ -158,9 +158,12 @@ impl<R: Runtime> Entered<'_, R> {
                 if nth < ran.len() {
                     continue;
                 }
-                let done = self
-                    .deployment_command(&c.command, p, (grant, bounds.confined))
-                    .map(|done| done.map_err(Refusal::own))
+                let own = Bounds {
+                    command: Some(Place::item(at).command(nth)),
+                    ..bounds.clone()
+                };
+                let done = (self.deployment_command(&c.command, p, (grant, &own))?)
+                    .map(Ok)
                     .or_else(|| self.file_command(id, run, &c.command, local, &bounds))
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));
                 match done {
@@ -175,11 +178,7 @@ impl<R: Runtime> Entered<'_, R> {
                             ran.push((at, printed.map_err(|e| Halt::Refused(Refusal::own(e)))?));
                             continue;
                         }
-                        let bounds = Bounds {
-                            command: Some(Place::item(at).command(nth)),
-                            ..bounds.clone()
-                        };
-                        ran.push((at, self.command(run, &c.command, local, bounds)?));
+                        ran.push((at, self.command(run, &c.command, local, own)?));
                     }
                 }
             }

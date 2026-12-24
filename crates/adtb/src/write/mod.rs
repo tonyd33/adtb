@@ -104,7 +104,9 @@ pub(crate) use past::position;
 pub(crate) use quarantine::{By, Mapped, Mapping, named};
 pub(crate) use query_stats::QueryTally;
 pub(crate) use query_windows::{WindowLayout, WindowRow, WindowSource};
-pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
+pub(crate) use reindex::{
+    Failure, HoldWait, OwnRows, OwnRowsHold, Rebuild, RebuildTurn, VacuumHold,
+};
 pub(crate) use rot::Rot;
 pub use stats::{CtorMetrics, Metrics};
 pub(crate) use stream::{Produced, Production};
@@ -534,8 +536,7 @@ pub(crate) struct Database<R: Runtime> {
     vacuum_yields: AtomicU64,
     /// How many times a holder that does not yield took the vacuum lock.
     vacuum_takes: AtomicU64,
-    /// The relations an offline rebuild holds writes to, with the rebuild's thread.
-    offline: Lock<BTreeMap<RelId, ThreadId>>,
+    offline: Lock<reindex::OfflineWrites>,
     /// The holder's thread each thread waiting for the vacuum lock or a rebuild's gate waits on.
     waiting: Lock<BTreeMap<ThreadId, ThreadId>>,
     /// Set once the engine closes: rebuilds stop and their gates refuse.

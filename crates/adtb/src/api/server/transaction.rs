@@ -10,7 +10,7 @@ use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
-use crate::api::entered::{Enters, Handle, WeakHandle};
+use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
 use crate::exec::{self, Entry, Priority, Refused, Resumable, Step, Stopped, Val};
 use crate::runtime::{FatalIo, Instant, Runtime};
 use crate::write::{Local, Txn, either};
@@ -396,8 +396,9 @@ impl<R: Runtime> Control<R> {
 impl<R: Runtime> Resumable for Control<R> {
     fn run(&mut self, waker: &Waker) -> Step {
         let done = match self.engine.upgrade() {
-            Some(handle) => match handle.serve() {
-                Ok(e) => self.step(&e, waker),
+            Some(handle) => match handle.step() {
+                Ok(Some(e)) => self.step(&e, waker),
+                Ok(None) => return Step::WaitUntil(self.shared.rt.now() + RETRY),
                 Err(err) => Err(err),
             },
             None => Err(Error::closed()),

@@ -30,8 +30,7 @@ mod task;
 mod tests;
 mod transaction;
 
-use crate::api::entered::{Enters, WeakHandle};
-use adtb_sys::worker::{HeldWait, OwnThread};
+use crate::api::entered::{Enters, RETRY, WeakHandle};
 use std::collections::BTreeSet;
 
 use super::text::Prepared;
@@ -163,6 +162,9 @@ impl<R: Runtime> RoleAuthority<R> {
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let name = role_name(name)?;
+        let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
+        let engine = &engine.call()?;
+        let _writer = engine.own_writer()?;
         self.access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             let grants = t.grants(e, tx)?;
@@ -227,9 +229,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let statement = revoke_statement(text)?;
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
-        let _writer = engine
-            .deployed
-            .write(&engine.rt, OwnThread::held_by(HeldWait::BundleWriter));
+        let _writer = engine.own_writer()?;
         store::run(engine, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             allowed(e, tx, &t)?;
@@ -304,6 +304,20 @@ impl<R: Runtime> RoleAuthority<R> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
         store::run(engine, write, &mut body)
+    }
+
+    /// Run `f`, a step of a connection on a worker of the database's scheduler, unless the engine
+    /// switches or an offline rebuild holds writes to a relation the step may write. Else return
+    /// how soon to try again, having run nothing.
+    ///
+    /// Postcondition: no call `f` makes of the database holds the worker for either.
+    pub fn step<T>(&self, f: impl FnOnce() -> T) -> Result<T, std::time::Duration> {
+        let handle = self.engine.upgrade();
+        let entered = handle.as_ref().map(Enters::step);
+        if let Some(Ok(None)) = entered {
+            return Err(RETRY);
+        }
+        Ok(f())
     }
 
     fn checked(

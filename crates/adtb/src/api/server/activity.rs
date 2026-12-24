@@ -151,6 +151,8 @@ pub(super) enum Wait {
     Gate(Gate),
     /// The vacuum it asked for.
     Vacuum,
+    /// Another write of the deployed bundles, or an offline rebuild.
+    BundleWriter,
     /// Capacity for its next batch.
     Capacity,
     /// The acknowledgement of its output's drain.
@@ -177,6 +179,7 @@ impl Wait {
             Wait::Gate(Gate::VacuumHolder) => internal("the vacuum lock"),
             Wait::Gate(Gate::Offline) => internal("an offline rebuild of a relation it writes"),
             Wait::Vacuum => internal("the vacuum it asked for"),
+            Wait::BundleWriter => internal("the lock of the deployed bundles' writers"),
             Wait::Capacity => internal("capacity for its next batch"),
             Wait::Drain => internal("the acknowledgement of its output's drain"),
             Wait::Claim => internal("the earlier requests of its transaction"),

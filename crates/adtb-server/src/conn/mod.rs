@@ -63,6 +63,9 @@ struct Session<R: Runtime> {
     /// The largest frame body the client accepts.
     max_frame: u32,
     streams: BTreeMap<u32, Stream<R>>,
+    /// The requests the engine has not let in yet, in order, each with the credit that arrived
+    /// since.
+    waiting: VecDeque<(StreamId, Request, u64)>,
     /// The highest stream id a request used.
     highest: u32,
     /// The stream whose frame the next round sends first.
@@ -78,10 +81,15 @@ enum Phase<R: Runtime> {
     Authenticating(Box<Hello>),
     /// A SCRAM challenge sent, waiting for the client's final message.
     Challenged(Box<Challenge>),
+    /// A SCRAM exchange ended: the role it proved with the server-final message, or why none.
+    Proven(Box<(Hello, Proven)>),
     Serving(Box<Session<R>>),
     /// Its last message queued; nothing more is read.
     Ended,
 }
+
+/// The role a mechanism proved with the SCRAM server-final message, or why it proved none.
+type Proven = Result<(String, Vec<u8>), Error>;
 
 /// The wire protocol's service of one connection.
 pub struct Wire<R: Runtime> {
@@ -200,6 +208,7 @@ impl<R: Runtime> Wire<R> {
             Phase::Serving(s) if stream.0 != 0 => {
                 self.messages.discard(stream);
                 s.streams.remove(&stream.0);
+                s.waiting.retain(|(id, ..)| *id != stream);
                 s.highest = s.highest.max(stream.0);
                 let (kind, body) = error(&malformed(detail));
                 self.ctl.push_back((stream.0, Msg::new(kind, body)));
@@ -227,11 +236,14 @@ impl<R: Runtime> Wire<R> {
                 };
                 let hello = c.hello.clone();
                 let proven = proven.map(|last| (hello.role.clone(), last));
-                self.settle(&hello, turn.origin, proven);
+                self.phase = Phase::Proven(Box::new((hello, proven)));
             }
             (Phase::Serving(_), Ok(read)) => self.serving(m.stream, read, turn),
             (_, Err(e)) => self.malformed(m.stream, e.to_string()),
-            (Phase::Preface | Phase::Authenticating(_) | Phase::Ended, Ok(_)) => {}
+            (
+                Phase::Preface | Phase::Authenticating(_) | Phase::Proven(_) | Phase::Ended,
+                Ok(_),
+            ) => {}
         }
     }
 
@@ -247,18 +259,25 @@ impl<R: Runtime> Wire<R> {
             }
             ClientMessage::Goodbye => {
                 s.streams.clear();
+                s.waiting.clear();
                 self.phase = Phase::Ended;
                 return;
             }
             ClientMessage::Credit(n) => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
-                    st.credit(n);
+                    st.credit(u64::from(n));
+                } else if let Some(w) = s.waiting.iter_mut().find(|(id, ..)| *id == stream) {
+                    w.2 = w.2.saturating_add(u64::from(n));
                 }
                 return;
             }
             ClientMessage::Cancel => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
                     st.stop(Stop::Cancel);
+                } else if let Some(at) = s.waiting.iter().position(|(id, ..)| *id == stream) {
+                    s.waiting.remove(at);
+                    let (kind, body) = error(&rejected(RejectReason::Cancelled));
+                    self.ctl.push_back((stream.0, Msg::new(kind, body)));
                 }
                 return;
             }
@@ -277,11 +296,12 @@ impl<R: Runtime> Wire<R> {
             ClientMessage::Commit(c) => Request::Commit(c),
             ClientMessage::Rollback(txn) => Request::Rollback(txn),
         };
-        self.request(stream, &request, turn);
+        self.request(stream, request, turn);
     }
 
-    /// Open `stream` with the request `r`, or answer it with its final message.
-    fn request(&mut self, stream: StreamId, r: &Request, turn: &Turn<'_>) {
+    /// Open `stream` with the request `r` once the engine lets it in, or answer it with its final
+    /// message.
+    fn request(&mut self, stream: StreamId, r: Request, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
@@ -293,37 +313,84 @@ impl<R: Runtime> Wire<R> {
             );
         }
         s.highest = id;
-        let open = s.streams.len();
-        let opened = if let Some(e) = &s.failed {
-            Err(e.clone())
-        } else if turn.draining {
-            Err(shutdown())
-        } else if open >= usize::try_from(self.config.max_streams).unwrap_or(usize::MAX) {
-            Err(Error::Retry {
+        let answered = s.failed.is_some() || turn.draining;
+        let open = s.streams.len() + s.waiting.len();
+        if !answered && open >= usize::try_from(self.config.max_streams).unwrap_or(usize::MAX) {
+            let (kind, body) = error(&Error::Retry {
                 reason: RetryReason::Overloaded {
                     retry_after: Duration::ZERO,
                 },
-            })
-        } else {
-            self.opening = Some(id);
-            let opened = (self.config.db.role_authority().stream_idle_limit())
-                .and_then(|limit| open_stream(s, r, limit));
-            self.opening = None;
-            opened
+            });
+            return self.ctl.push_back((id, Msg::new(kind, body)));
+        }
+        s.waiting.push_back((stream, r, 0));
+        self.open(turn);
+    }
+
+    /// Open the stream of each request waiting, in order, or answer it with its final message.
+    /// Returns how soon to try again where the engine lets no request in yet.
+    fn open(&mut self, turn: &Turn<'_>) -> Option<Duration> {
+        let Phase::Serving(s) = &mut self.phase else {
+            return None;
         };
-        match opened {
-            Ok(st) => {
-                s.streams.insert(id, st);
-            }
-            Err(e) => {
-                let (kind, body) = error(&e);
-                self.ctl.push_back((id, Msg::new(kind, body)));
+        while let Some((stream, r, credit)) = s.waiting.pop_front() {
+            let id = stream.0;
+            let opened = if let Some(e) = &s.failed {
+                Err(e.clone())
+            } else if turn.draining {
+                Err(shutdown())
+            } else {
+                self.opening = Some(id);
+                let authority = self.config.db.role_authority();
+                let opened = authority.step(|| {
+                    (authority.stream_idle_limit()).and_then(|limit| open_stream(s, &r, limit))
+                });
+                self.opening = None;
+                match opened {
+                    Ok(opened) => opened,
+                    Err(after) => {
+                        s.waiting.push_front((stream, r, credit));
+                        return Some(after);
+                    }
+                }
+            };
+            match opened {
+                Ok(mut st) => {
+                    st.credit(credit);
+                    s.streams.insert(id, st);
+                }
+                Err(e) => {
+                    let (kind, body) = error(&e);
+                    self.ctl.push_back((id, Msg::new(kind, body)));
+                }
             }
         }
+        None
+    }
+
+    /// Take the handshake as far as what has arrived allows. Returns how soon to try again where
+    /// the engine lets no login in yet.
+    fn handshake(&mut self, turn: &mut Turn<'_>) -> Option<Duration> {
+        self.read(turn);
+        while matches!(self.phase, Phase::Authenticating(_) | Phase::Proven(_)) {
+            let authority = self.config.db.role_authority();
+            if let Err(after) = authority.step(|| self.authenticate(turn)) {
+                return Some(after);
+            }
+            if matches!(self.phase, Phase::Authenticating(_)) {
+                return None;
+            }
+            self.read(turn);
+        }
+        None
     }
 
     /// Authenticate the Hello waiting, and bind it once its role is proven.
     fn authenticate(&mut self, turn: &Turn<'_>) {
+        if let Phase::Proven(p) = &self.phase {
+            let (hello, proven) = (**p).clone();
+            return self.settle(&hello, turn.origin, proven);
+        }
         let Phase::Authenticating(hello) = &self.phase else {
             return;
         };
@@ -375,7 +442,7 @@ impl<R: Runtime> Wire<R> {
     /// with the SCRAM server-final message, or why it proved none. Record the attempt's one
     /// `Login` row, then answer Ready once the role proven is the Hello's and has a session and
     /// its binding holds, else the refusal.
-    fn settle(&mut self, hello: &Hello, origin: &Origin, proven: Result<(String, Vec<u8>), Error>) {
+    fn settle(&mut self, hello: &Hello, origin: &Origin, proven: Proven) {
         let authority = self.config.db.role_authority();
         let session = proven.and_then(|(role, last)| {
             if role != hello.role {
@@ -496,6 +563,7 @@ impl<R: Runtime> Wire<R> {
             client: hello.client_id,
             max_frame: hello.max_frame,
             streams: BTreeMap::new(),
+            waiting: VecDeque::new(),
             highest: 0,
             turn: 0,
             failed: None,
@@ -583,16 +651,16 @@ impl<R: Runtime> Wire<R> {
 
 impl<R: Runtime> Service for Wire<R> {
     fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
-        self.read(turn);
-        if matches!(self.phase, Phase::Authenticating(_)) {
-            self.authenticate(turn);
-            self.read(turn);
-        }
-        let wake_at = self.pump(turn);
+        let after = self.handshake(turn).or_else(|| self.open(turn));
+        let again = after.map(|d| turn.now + d);
+        let wake_at = self.pump(turn).into_iter().chain(again).min();
         self.write(turn.out, turn.bound);
         let (open, failed) = match &self.phase {
-            Phase::Serving(s) => (!s.streams.is_empty(), s.failed.is_some()),
-            _ => (false, false),
+            Phase::Serving(s) => {
+                let open = !s.streams.is_empty() || !s.waiting.is_empty();
+                (open, s.failed.is_some())
+            }
+            _ => (after.is_some(), false),
         };
         let done = self.ctl.is_empty()
             && (matches!(self.phase, Phase::Ended) || !open && (turn.draining || failed));

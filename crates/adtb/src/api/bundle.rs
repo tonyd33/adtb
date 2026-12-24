@@ -13,7 +13,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin,
@@ -23,13 +23,13 @@ use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::write;
-use crate::write::Share;
+use crate::write::{self, Bounds, Halt, HoldWait, OnWait, Share};
 use adtb_store::storage::Pager;
 
 use super::cause::Corruption;
 use super::error::{Error, RejectReason};
 use super::settings::Settings;
+use super::statements::Refusal;
 use super::text::{DynRows, Prepared, rows};
 use super::{Engine, Entered, OWNER_ID, OWNER_ROLE, OpenError, corrupt};
 
@@ -1139,8 +1139,10 @@ impl<R: Runtime> Engine<R> {
 /// A [`Stored`] shared by reads, and the lock of its writers.
 pub(super) struct StoredLock {
     stored: Lock<Arc<Stored>>,
-    /// Held across every write of a row of `catalog::bundles`, so that the row a writer reads
-    /// from `stored` is the one its write replaces.
+    /// Held across every write of a call or a replan that replaces or deletes a row of
+    /// `catalog::bundles`, `settings`, `plans`, `grants`, `roles`, `credentials` or
+    /// `peer_mappings`, so that the row a writer reads from `stored` is the one its write
+    /// replaces, and none waits for another transaction's write of the row.
     writer: Ranked<()>,
 }
 
@@ -1149,6 +1151,7 @@ pub(super) struct StoredLock {
 pub(super) struct BundleWriter<'a, R: Runtime> {
     engine: &'a Engine<R>,
     _held: RankedGuard<'a, ()>,
+    _rows: Option<write::OwnRowsHold<'a, R>>,
 }
 
 impl StoredLock {
@@ -1171,24 +1174,45 @@ impl StoredLock {
 }
 
 impl<R: Runtime> Engine<R> {
-    /// Returns the writer of the deployed bundles, waiting while another holds its lock.
-    pub(super) fn bundle_writer(&self) -> BundleWriter<'_, R> {
-        BundleWriter {
-            engine: self,
-            _held: (self.deployed).write(&self.rt, OwnThread::held_by(HeldWait::BundleWriter)),
+    /// Returns the writer of the deployed bundles once no other holds its lock.
+    ///
+    /// Fail with `Blocked` for a call that suspends, while another does or an offline rebuild
+    /// holds writes.
+    pub(super) fn bundle_writer(
+        &self,
+        wait: OnWait<write::Rerun>,
+    ) -> Result<BundleWriter<'_, R>, write::Error> {
+        match wait {
+            OnWait::Park(own) => Ok(BundleWriter {
+                engine: self,
+                _held: self.deployed.write(&self.rt, own),
+                _rows: None,
+            }),
+            OnWait::Suspend(rerun) => (self.try_bundle_writer()).ok_or(write::Error::Blocked {
+                on: write::Awaited::BundleWriter,
+                rerun,
+            }),
         }
     }
 
-    /// Returns the writer of the deployed bundles unless another holds its lock.
+    /// Returns the writer of the deployed bundles, its rows waiting for no rebuild, unless another
+    /// holds its lock or an offline rebuild holds writes.
     pub(super) fn try_bundle_writer(&self) -> Option<BundleWriter<'_, R>> {
         Some(BundleWriter {
             engine: self,
+            _rows: Some(self.db.hold_own_rows(write::OwnRows::Deployed)?),
             _held: self.deployed.writer.try_lock()?,
         })
     }
 }
 
 impl<R: Runtime> Entered<'_, R> {
+    /// Returns [`Engine::bundle_writer`] for a call of the program's own.
+    pub(super) fn own_writer(&self) -> Result<BundleWriter<'_, R>, Error> {
+        let writer = self.bundle_writer(OnWait::here());
+        writer.map_err(|e| self.write_error(super::TxnId::NONE, e))
+    }
+
     /// Renew the lease of bundle `name` when a renewal is due and no other write of a bundle's
     /// row is under way.
     pub(super) fn renew(&self, name: &str) {
@@ -1216,13 +1240,13 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Supersede bundle `name` by `by`, a live bundle of its family, under the call's `grant`.
     /// Returns the row of `name`.
-    pub(super) fn supersede(
+    fn supersede(
         &self,
+        writer: &BundleWriter<'_, R>,
         name: &str,
         by: &str,
         grant: &Arc<exec::Grant>,
     ) -> Result<DynRows, Error> {
-        let writer = self.bundle_writer();
         let now = self.clock();
         let settings = *self.settings.lock(&self.rt);
         let (row, successor) = {
@@ -1265,36 +1289,42 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run `c` when it is a command on deployment state, `retire bundle`, `supersede bundle` or
     /// `register bundle`, which no transaction holds, the rows it writes charged to the
-    /// call's `grant`, a file it reads read within the file roots when `confined`, or refuse `apply
-    /// migrations`, which runs in no call. Returns its rows, `None` for any other command.
+    /// call's `grant`, a file it reads read within the file roots when `bounds` confine it, or refuse
+    /// `apply migrations`, which runs in no call. Returns its rows, `None` for any other command.
+    ///
+    /// Fail as [`Engine::bundle_writer`] does, having taken no effect.
     pub(super) fn deployment_command(
         &self,
         c: &Command,
         p: &Prepared,
-        (grant, confined): (&Arc<exec::Grant>, bool),
-    ) -> Option<Result<DynRows, Error>> {
-        match c {
-            Command::RetireBundle(b) => Some(self.retire(&bundle_name(b), p, grant)),
-            Command::RegisterBundle(path) => Some(self.register_file(path, p, (grant, confined))),
-            Command::ApplyMigrations(_) => Some(Err(Error::invalid(
-                "`apply migrations` runs only in process, as a text of its own",
-            ))),
-            Command::SupersedeBundle(b, by) => {
-                Some(self.supersede(&bundle_name(b), &bundle_name(by), grant))
+        (grant, bounds): (&Arc<exec::Grant>, &Bounds),
+    ) -> Result<Option<DynRows>, Halt<Refusal>> {
+        let writer = || self.bundle_writer(HoldWait::of(bounds).stop(self.rt.now()).wait);
+        let done = match c {
+            Command::RetireBundle(b) => self.retire(&writer()?, &bundle_name(b), p, grant),
+            Command::RegisterBundle(path) => {
+                self.register_file(&writer()?, path, p, (grant, bounds.confined))
             }
-            _ => None,
-        }
+            Command::ApplyMigrations(_) => Err(Error::invalid(
+                "`apply migrations` runs only in process, as a text of its own",
+            )),
+            Command::SupersedeBundle(b, by) => {
+                self.supersede(&writer()?, &bundle_name(b), &bundle_name(by), grant)
+            }
+            _ => return Ok(None),
+        };
+        done.map(Some).map_err(|e| Halt::Refused(Refusal::own(e)))
     }
 
     /// Retire bundle `name` for the issuer of `p`, the row and its `Retire` audit row committing
     /// together under the call's `grant`. Returns its row.
-    pub(super) fn retire(
+    fn retire(
         &self,
+        writer: &BundleWriter<'_, R>,
         name: &str,
         p: &Prepared,
         grant: &Arc<exec::Grant>,
     ) -> Result<DynRows, Error> {
-        let writer = self.bundle_writer();
         let now = self.clock();
         let row = known(&self.deployed.read(&self.rt).bundles, name)?.clone();
         let mut next = row.clone();

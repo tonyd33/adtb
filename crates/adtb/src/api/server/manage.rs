@@ -4,7 +4,6 @@
 use adtb_lang::ast::{AdhocItem, ExprKind, PeerStmt, RoleStmt};
 use adtb_lang::evolve::target_covers;
 use adtb_lang::types::{Base, Ty};
-use adtb_sys::worker::{HeldWait, OwnThread};
 use adtb_wire::scram::{ITERATIONS, SALT, Verifier};
 
 use crate::api::entered::Enters;
@@ -115,12 +114,6 @@ impl Manage {
         }
     }
 
-    /// Returns whether the statement, issued by `by`, runs only while no registration does: a
-    /// drop, or any statement of a role but the schema owner.
-    pub(super) fn excludes_registrations(&self, by: &str) -> bool {
-        matches!(self, Manage::DropRole(_)) || by != OWNER_ROLE
-    }
-
     /// Stage the statement's rows in `changes`, read in `tx`, the transaction `id`, with its
     /// `Grant` audit row naming `by`.
     ///
@@ -129,8 +122,7 @@ impl Manage {
     /// holds a privilege or grant option that no grant of `by` covers, or owns a family or a
     /// bundle that is not retired that `by` does not own.
     ///
-    /// Precondition: hold the write side of the deployed bundles when
-    /// [`Manage::excludes_registrations`] of `by`.
+    /// Precondition: hold the write side of the deployed bundles.
     pub(super) fn apply<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
@@ -337,10 +329,7 @@ impl<R: Runtime> RoleAuthority<R> {
     pub(super) fn manage_as_owner(&self, m: &Manage) -> Result<(Position, u32), Error> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
-        let _writer = (m.excludes_registrations(OWNER_ROLE)).then(|| {
-            e.deployed
-                .write(&e.rt, OwnThread::held_by(HeldWait::BundleWriter))
-        });
+        let _writer = e.own_writer()?;
         let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
             m.apply(e, (tx, id), changes, OWNER_ROLE)
         })?;

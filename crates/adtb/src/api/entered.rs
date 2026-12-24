@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adtb_store::daemon::Role;
 use adtb_sys::gated::{Gated, GatedWeak};
 use adtb_sys::panics::Inside;
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{self, VersionHash};
 use crate::runtime::Runtime;
@@ -27,6 +27,8 @@ use super::{
 pub(super) struct Entered<'e, R: Runtime> {
     engine: &'e Engine<R>,
     mapping: write::Mapping<'e, R>,
+    /// Set for a step of a worker, whose rows of the engine's own then wait for no rebuild.
+    _rows: Option<write::OwnRowsHold<'e, R>>,
     _open: std::sync::RwLockReadGuard<'e, bool>,
     _depth: Depth,
     /// Dropped last, so the mapping at the drop runs marked.
@@ -203,6 +205,9 @@ impl<R: Runtime> std::ops::Deref for Live<'_, R> {
     }
 }
 
+/// How soon work on a worker looks again whether the engine lets it in.
+pub(super) const RETRY: std::time::Duration = std::time::Duration::from_millis(5);
+
 /// Open a call on the engine of a [`Handle`].
 pub(super) trait Enters<R: Runtime> {
     /// Returns the engine held open for one call, the calling thread marked as running engine
@@ -213,6 +218,14 @@ pub(super) trait Enters<R: Runtime> {
     /// no caller's code: fail the call of a stopped database with its storage failure instead of
     /// raising it.
     fn serve(&self) -> Result<Entered<'_, R>, Error>;
+
+    /// Returns the engine held open for one step of a call or a connection on a worker as
+    /// [`Enters::serve`] does, `None`, to look again after [`RETRY`], while it switches or an
+    /// offline rebuild holds writes to a relation any such step may write.
+    ///
+    /// Postcondition: until it drops, no call within the step waits for a switch, nor its write of
+    /// such a relation for a rebuild.
+    fn step(&self) -> Result<Option<Entered<'_, R>>, Error>;
 
     /// Returns the engine held open for one call as [`Enters::serve`] does, `None` when it is
     /// closed, closing or stopped.
@@ -233,6 +246,17 @@ impl<R: Runtime> Enters<R> for Handle<R> {
         })?;
         entered.inside = Some(inside);
         Ok(entered)
+    }
+
+    fn step(&self) -> Result<Option<Entered<'_, R>>, Error> {
+        let (entered, inside) = self.opened(|engine| match engine.failed_storage() {
+            Some(failed) => Err(failed),
+            None => engine.stepped(),
+        })?;
+        Ok(entered.map(|mut entered| {
+            entered.inside = Some(inside);
+            entered
+        }))
     }
 
     fn try_serve(&self) -> Option<Entered<'_, R>> {
@@ -288,29 +312,57 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the engine held open for one call, or refuses a call of a closed database. A call
-    /// from a thread inside no other waits while a compaction waits to switch.
+    /// from a thread inside no other waits while a compaction waits to switch; on a worker, which
+    /// enters by [`Enters::step`] first, it is refused instead.
     fn held(&self) -> Result<Entered<'_, R>, Error> {
         if Depth::outermost() {
-            self.wait_for_switch(OwnThread::held_by(HeldWait::SwitchGate));
+            let Some(own) = OwnThread::here() else {
+                return self.try_held().ok_or_else(Error::closed);
+            };
+            self.wait_for_switch(own);
         }
         let open = self.open.read(&self.rt);
         if *open {
-            Ok(Entered {
-                engine: self,
-                mapping: self.db.mapping(),
-                _open: open,
-                _depth: Depth::enter(),
-                inside: None,
-            })
+            Ok(self.entered(open, None))
         } else {
             Err(Error::closed())
         }
     }
 
+    /// Returns the engine held open as [`Enters::step`] does.
+    fn stepped(&self) -> Result<Option<Entered<'_, R>>, Error> {
+        if self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let Some(rows) = self.db.hold_own_rows(write::OwnRows::Step) else {
+            return Ok(None);
+        };
+        match self.open.try_read() {
+            Some(open) if *open => Ok(Some(self.entered(open, Some(rows)))),
+            Some(_) => Err(Error::closed()),
+            None => Ok(None),
+        }
+    }
+
+    fn entered<'e>(
+        &'e self,
+        open: std::sync::RwLockReadGuard<'e, bool>,
+        rows: Option<write::OwnRowsHold<'e, R>>,
+    ) -> Entered<'e, R> {
+        Entered {
+            engine: self,
+            mapping: self.db.mapping(),
+            _rows: rows,
+            _open: open,
+            _depth: Depth::enter(),
+            inside: None,
+        }
+    }
+
     /// Hold the thread `own` while a compaction waits to switch.
-    fn wait_for_switch(&self, _own: OwnThread) {
+    fn wait_for_switch(&self, own: OwnThread) {
         while self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
-            self.rt.yield_waiting();
+            self.db.pause_a_poll(own);
         }
     }
 
@@ -329,13 +381,7 @@ impl<R: Runtime> Engine<R> {
     /// Returns the engine held open for one call, `None` when it is closed or closing.
     fn try_held(&self) -> Option<Entered<'_, R>> {
         let open = self.open.try_read()?;
-        (*open).then(|| Entered {
-            engine: self,
-            mapping: self.db.mapping(),
-            _open: open,
-            _depth: Depth::enter(),
-            inside: None,
-        })
+        (*open).then(|| self.entered(open, None))
     }
 
     /// Abandon `tx`, the transaction `id` past a limit with `cause`, held open as a call is,

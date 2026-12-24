@@ -134,6 +134,8 @@ pub enum Awaited {
     SafeSnapshot,
     /// The end of the vacuum the call asked for.
     Vacuum,
+    /// The end of another write of the deployed bundles, or of an offline rebuild.
+    BundleWriter,
 }
 
 impl From<PageError> for Error {

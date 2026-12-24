@@ -1,7 +1,7 @@
 //! The call a task runs: a self-contained transaction of its own, run in steps on the engine's
 //! workers, its output formed into batches as the task's capacity allows.
 
-use crate::api::entered::{Enters, Handle, WeakHandle};
+use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use crate::exec::{
 };
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
+
 use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::write::{
@@ -205,6 +206,8 @@ pub(super) struct Call<R: Runtime> {
     txn: Option<Claim<R>>,
     /// What the gate decided for the request id the call carries.
     request: Option<Admission<R>>,
+    /// What stopped the call, while its audit row waits.
+    stopping: Option<Error>,
 }
 
 /// How a phase of a step ended.
@@ -256,6 +259,7 @@ impl<R: Runtime> Call<R> {
             violated: None,
             txn,
             request,
+            stopping: None,
         }
     }
 
@@ -590,6 +594,7 @@ impl<R: Runtime> Call<R> {
                 let watch = asking.as_ref().map(|a| a.watch(&e.rt, waker));
                 return Ok((watch.unwrap_or(Watch::Ended), None));
             }
+            Awaited::BundleWriter => return Ok((Watch::Pending, None)),
         };
         let watched = (watch == Watch::Pending).then(|| (xid, waker.clone()));
         Ok((watch, watched))
@@ -719,6 +724,13 @@ impl<R: Runtime> Call<R> {
     /// Run the write's attempts until one commits, fails, or waits for a transaction.
     fn write(&mut self, e: &Entered<'_, R>, mut w: Writing, waker: &Waker) -> Result<Then, Error> {
         loop {
+            let managing = matches!(self.work, Work::Manage(_));
+            let writer = managing.then(|| e.try_bundle_writer());
+            if let Some(None) = writer {
+                self.shared.waits(Wait::BundleWriter);
+                self.phase = Phase::Writing(w);
+                return Ok(Then::Step(waiting(e, Awaited::BundleWriter, None)));
+            }
             let (id, tx) = match w.tx.take() {
                 Some(t) => t,
                 None => {
@@ -750,10 +762,6 @@ impl<R: Runtime> Call<R> {
                         return self.commit(e, w, id, tx, rows);
                     };
                     let m = &issued.statement;
-                    let _writer = (m.excludes_registrations(&issued.by)).then(|| {
-                        e.deployed
-                            .write(&e.rt, OwnThread::held_by(HeldWait::BundleWriter))
-                    });
                     let mut changes = Changes::default();
                     let applied = m
                         .apply(e, (&tx, id), &mut changes, &issued.by)
@@ -787,12 +795,8 @@ impl<R: Runtime> Call<R> {
                             self.shared.waits(awaited(e, on));
                             w.watched = watched;
                             w.tx = Some((id, tx));
-                            let step = match until {
-                                Some((_, at)) => Step::WaitUntil(at),
-                                None => Step::Wait,
-                            };
                             self.phase = Phase::Writing(w);
-                            return Ok(Then::Step(step));
+                            return Ok(Then::Step(waiting(e, on, until.map(|(_, at)| at))));
                         }
                         Err(f) => {
                             let err = self.abandon(e, id, tx, || f)?;
@@ -903,10 +907,7 @@ impl<R: Runtime> Call<R> {
             if let (Watch::Pending, watched) = self.watch(e, (id, None, on), waker)? {
                 self.shared.waits(awaited(e, on));
                 c.watched = watched;
-                return Ok(Then::Step(match until {
-                    Some((_, at)) => Step::WaitUntil(at),
-                    None => Step::Wait,
-                }));
+                return Ok(Then::Step(waiting(e, on, until.map(|(_, at)| at))));
             }
         }
     }
@@ -1008,7 +1009,7 @@ impl<R: Runtime> Call<R> {
                         i.lent = Some(lent);
                         self.phase = Phase::InTxn(i);
                         let at = until.map(|(_, at)| at).into_iter().chain(ends).min();
-                        Ok(Then::Step(at.map_or(Step::Wait, Step::WaitUntil)))
+                        Ok(Then::Step(waiting(e, on, at)))
                     }
                     Err(f) => Err(open.end(e, lent, f)),
                 }
@@ -1456,13 +1457,17 @@ impl<R: Runtime> Drop for Call<R> {
 
 impl<R: Runtime> Resumable for Call<R> {
     fn run(&mut self, waker: &Waker) -> Step {
-        self.shared.resumed();
         let step = match self.engine.upgrade() {
-            Some(e) => match e.serve() {
-                Ok(e) => self
-                    .readmit(&e)
-                    .and_then(|()| self.advance(&e, waker))
-                    .map_err(|err| self.audited(&e, err)),
+            Some(e) => match e.step() {
+                Ok(Some(e)) => {
+                    self.shared.resumed();
+                    match self.stopping.take() {
+                        Some(err) => Err(err),
+                        None => (self.readmit(&e)).and_then(|()| self.advance(&e, waker)),
+                    }
+                    .map_err(|err| self.audited(&e, err))
+                }
+                Ok(None) => return Step::WaitUntil(self.shared.rt.now() + RETRY),
                 Err(err) => Err(err),
             },
             None => Err(Error::closed()),
@@ -1475,14 +1480,22 @@ impl<R: Runtime> Resumable for Call<R> {
         step
     }
 
-    /// Settle the call as stopped.
+    /// Settle the call as stopped, in a later step while its audit row waits for the engine.
     fn stop(mut self: Box<Self>, why: Stopped) {
-        let mut err = stopped(why);
-        if let Some(e) = self.engine.upgrade() {
-            if let Some(failed) = e.enter().failed_storage() {
+        let mut err = self.stopping.take().unwrap_or_else(|| stopped(why));
+        if let Some(handle) = self.engine.upgrade() {
+            let entered = handle.step();
+            if let Some(failed) = handle.enter().failed_storage() {
                 err = failed;
-            } else if let Some(e) = e.try_serve() {
-                err = self.audited(&e, err);
+            } else if let Ok(Some(e)) = &entered {
+                err = self.audited(e, err);
+            } else if let (Ok(None), true) = (&entered, self.role_call.is_some())
+                && why != Stopped::ShutDown
+            {
+                self.release();
+                self.give_back_grant();
+                self.stopping = Some(err);
+                return handle.enter().scheduler().resume(self);
             }
         }
         self.end(err);
@@ -1510,6 +1523,13 @@ impl<R: Runtime> Call<R> {
     }
 }
 
+/// Returns the step of a call that waits for `on` until `until` at most, woken when `on` ends or
+/// looking again after [`RETRY`] where nothing wakes it.
+fn waiting<R: Runtime>(e: &Entered<'_, R>, on: Awaited, until: Option<Instant>) -> Step {
+    let look = (on == Awaited::BundleWriter).then(|| e.rt.now() + RETRY);
+    (look.into_iter().chain(until).min()).map_or(Step::Wait, Step::WaitUntil)
+}
+
 /// Returns what a call waiting on `on` waits for.
 fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
     match on {
@@ -1525,6 +1545,7 @@ fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
         Awaited::Gate(gate) => Wait::Gate(gate),
         Awaited::SafeSnapshot => Wait::SafeSnapshot,
         Awaited::Vacuum => Wait::Vacuum,
+        Awaited::BundleWriter => Wait::BundleWriter,
     }
 }
 

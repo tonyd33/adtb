@@ -1,7 +1,6 @@
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Build, Terms};
 use adtb_lang::types::{RelId, Ty};
-use adtb_sys::worker::{HeldWait, OwnThread};
 
 use std::sync::Arc;
 
@@ -25,8 +24,9 @@ impl Changes {
         self.rows.push((relation, false, row));
     }
 
-    /// Apply the rows in `tx`, charging the statement to `grant`, or to a grant of its own when
-    /// `None`.
+    /// Apply the rows in `tx`, charging the statement to `grant`, or when `None` to one of the
+    /// per-query bound outside the query memory budget. On a worker, fail with `Blocked` at a
+    /// wait.
     pub(super) fn apply<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
@@ -64,10 +64,7 @@ impl Changes {
             clock: e.clock(),
             caller: None,
         };
-        let bounds = Bounds {
-            grant: grant.cloned(),
-            ..Bounds::parking(OwnThread::held_by(HeldWait::AuditGrant))
-        };
+        let bounds = Bounds::here(grant.cloned().unwrap_or_else(|| e.db.engine_grant()));
         e.db.statements(Leave::system(), tx, text, &mut Local::default(), bounds)
             .map(|_| ())
             .map_err(|failure| failure.error)

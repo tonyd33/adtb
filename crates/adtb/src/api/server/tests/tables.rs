@@ -789,10 +789,12 @@ fn family_grant_over_forged_mark(seed: u64, forge: impl Fn(&mut Stored, i64)) ->
         let e = authority.engine.upgrade().unwrap();
         let e = e.enter();
         e.registered.lock(&e.rt).clear();
-        e.bundle_writer().change(|stored| {
-            let id = stored.bundles["web-1.0"].id;
-            forge(stored, id);
-        });
+        e.try_bundle_writer()
+            .expect("no other writes")
+            .change(|stored| {
+                let id = stored.bundles["web-1.0"].id;
+                forge(stored, id);
+            });
         authority.grant(&owner, "grant call web::q to bob")
     })
 }
@@ -844,10 +846,12 @@ fn bundle_of_ann<T>(seed: u64, body: impl FnOnce(&Database<SimRuntime>) -> T) ->
 
 fn forge(db: &Database<SimRuntime>, change: impl Fn(&mut Stored, i64)) {
     let e = db.tested();
-    e.bundle_writer().change(|stored| {
-        let id = stored.bundles["cat-1.0"].id;
-        change(stored, id);
-    });
+    e.try_bundle_writer()
+        .expect("no other writes")
+        .change(|stored| {
+            let id = stored.bundles["cat-1.0"].id;
+            change(stored, id);
+        });
 }
 
 #[test]

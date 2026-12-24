@@ -112,8 +112,8 @@ impl<R: Runtime> Stream<R> {
         }
     }
 
-    pub(super) fn credit(&mut self, increment: u32) {
-        self.credit = self.credit.saturating_add(u64::from(increment));
+    pub(super) fn credit(&mut self, increment: u64) {
+        self.credit = self.credit.saturating_add(increment);
     }
 
     /// Stop the call for `why`, dropping the result data not framed, the rest of a message framed

@@ -1,5 +1,4 @@
 use crate::api::entered::Enters;
-use adtb_sys::worker::{HeldWait, OwnThread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -538,9 +537,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let grantee = role_name(&statement.to.text)?;
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &e.call()?;
-        let _writer = e
-            .deployed
-            .write(&e.rt, OwnThread::held_by(HeldWait::BundleWriter));
+        let _writer = e.own_writer()?;
         store::run(e, true, &mut |e, tx, id, changes| {
             self.grant_in(e, tx, id, changes, (session, &statement, &grantee, text))
         })

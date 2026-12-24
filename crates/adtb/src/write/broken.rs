@@ -212,6 +212,7 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
             }
             Awaited::SafeSnapshot => "the statement waits for a safe snapshot".to_owned(),
             Awaited::Vacuum => "the command waits for a vacuum".to_owned(),
+            Awaited::BundleWriter => "the command waits to write the deployed bundles".to_owned(),
         },
     }
 }

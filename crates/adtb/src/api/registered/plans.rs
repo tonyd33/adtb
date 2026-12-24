@@ -11,7 +11,7 @@ use adtb_sys::worker::OwnThread;
 use crate::catalog::engine_relation;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Charge, EngineRow, Holding, Runs};
+use crate::write::{self, Charge, EngineRow, Holding, OnWait, Runs};
 
 use super::super::bundle::Header;
 use super::super::command::Old;
@@ -415,6 +415,7 @@ impl<R: Runtime> Engine<R> {
             looked.install(served, &self.db.calls_held(), at);
             return Ok(());
         }
+        let _writer = self.bundle_writer(OnWait::here())?;
         let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
         let planned = self.replan_in(&tx, (served, owed), &call_id, &mut |_, insert, row| {

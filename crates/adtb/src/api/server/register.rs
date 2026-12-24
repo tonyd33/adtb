@@ -42,7 +42,8 @@ impl<R: Runtime> RoleAuthority<R> {
             id: session.id.0,
             name: &session.name,
         };
-        e.register(by, (bundle, None), &|t, e, tx| {
+        let writer = e.own_writer()?;
+        e.register(&writer, by, (bundle, None), &|t, e, tx| {
             self.checked(session, t, e, tx)
         })
     }
@@ -57,12 +58,12 @@ impl<R: Runtime> Entered<'_, R> {
     /// a grant of their own. Returns its row of `catalog::bundles`.
     fn register(
         &self,
+        writer: &BundleWriter<'_, R>,
         by: Registrant<'_>,
         (bundle, grant): (&Registration, Option<&Arc<Grant>>),
         confirm: &Confirm<'_, R>,
     ) -> Result<DynRows, Error> {
         let e = self;
-        let writer = e.bundle_writer();
         let stored = e.deployed.read(&e.rt);
         let _spend = registered::spend(bundle)?;
         let (checked, claim) = decide(e, by, bundle, &stored)?;
@@ -128,7 +129,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         store::run_holding(e, grant, body, &mut |planned, h, at| {
             planned.install(&[&checked], h, at);
-            serve(&writer, checked.clone(), &claim);
+            serve(writer, checked.clone(), &claim);
         })?;
         Ok(e.bundle_rows(&claim.row))
     }
@@ -145,6 +146,7 @@ impl<R: Runtime> Entered<'_, R> {
     /// [`Entered::register`] fails for the role.
     pub(in crate::api) fn register_file(
         &self,
+        writer: &BundleWriter<'_, R>,
         path: &str,
         p: &Prepared,
         (grant, confined): (&Arc<Grant>, bool),
@@ -161,14 +163,14 @@ impl<R: Runtime> Entered<'_, R> {
                 id: OWNER_ID,
                 name: OWNER_ROLE,
             };
-            return self.register(owner, (&bundle, Some(grant)), &|_, _, _| Ok(()));
+            return self.register(writer, owner, (&bundle, Some(grant)), &|_, _, _| Ok(()));
         };
         let name = issuer.role.as_str();
         let id = store::run(self, false, &mut |e, tx, txn, _| {
             Ok(Tables::new(e.schema(), txn, None).role(e, tx, name)?.id)
         })?;
         let by = Registrant { id: id.0, name };
-        self.register(by, (&bundle, Some(grant)), &|t, e, tx| {
+        self.register(writer, by, (&bundle, Some(grant)), &|t, e, tx| {
             if t.role(e, tx, name)?.id == id {
                 Ok(())
             } else {

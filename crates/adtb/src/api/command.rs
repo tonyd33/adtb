@@ -1,7 +1,6 @@
 //! The commands of ad hoc text run in process, from their checked terms.
 
 use adtb_lang::capability::RootKind;
-use adtb_sys::worker::{HeldWait, OwnThread};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -798,6 +797,7 @@ impl<R: Runtime> Engine<R> {
         held: &VacuumHold<'_, R>,
     ) -> Result<DynRows, write::Error> {
         let schema = p.schema();
+        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait)?;
         let codec = Codec::<SettingRow>::new(schema);
         let settings = codec.relation();
         let def = schema.relation(settings).elem_def;
@@ -848,7 +848,6 @@ impl<R: Runtime> Engine<R> {
                 detail: format!("setting {ctor} does not take effect in this engine yet"),
             }));
         }
-        let writer = self.bundle_writer();
         if matches!(
             decoded,
             SettingRow::DefaultLease(_) | SettingRow::LeaseGrace(_)
@@ -935,10 +934,7 @@ impl<R: Runtime> Engine<R> {
             tx,
             text,
             &mut Local::default(),
-            Bounds {
-                grant: Some(grant.clone()),
-                ..Bounds::parking(OwnThread::held_by(HeldWait::AuditGrant))
-            },
+            Bounds::here(grant.clone()),
         );
         ran.map(drop).map_err(|f| f.error)
     }

@@ -41,16 +41,9 @@ pub(crate) fn mark(worker: bool) -> bool {
     WORKER.with(|w| w.replace(worker))
 }
 
-/// The waits that may still hold a worker, each until its work suspends instead.
+/// The waits that may hold a worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldWait {
-    /// The memory grant of an audit row or another row the engine writes for no call's grant, and
-    /// another transaction's write of a row the engine writes.
-    AuditGrant,
-    /// A compaction or `apply migrations` switching the engine.
-    SwitchGate,
-    /// The end of another write of the deployed bundles.
-    BundleWriter,
     /// The vacuum lock of a `verify` of a database quarantined whole.
     DamagedVerify,
     /// Any wait on a database an open, a restore or a proof holds alone: no other call can hold
@@ -68,11 +61,13 @@ impl OwnThread {
     /// Panic on a scheduler's worker, but for the program's code it runs.
     #[track_caller]
     pub fn current() -> OwnThread {
-        assert!(
-            !WORKER.with(Cell::get),
-            "work on a scheduler's worker suspends at a wait and never parks the worker"
-        );
-        OwnThread(PhantomData)
+        OwnThread::here()
+            .expect("work on a scheduler's worker suspends at a wait and never parks the worker")
+    }
+
+    /// Returns the leave [`OwnThread::current`] returns, `None` where it panics.
+    pub fn here() -> Option<OwnThread> {
+        (!WORKER.with(Cell::get)).then_some(OwnThread(PhantomData))
     }
 
     /// Returns the leave of `wait`, which may hold a worker.

@@ -9,11 +9,12 @@
 //!
 //! SIREAD locks on an index are key ranges on its root page, whose id the swap keeps.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use adtb_lang::ids::engine_rel;
 use adtb_lang::types::RelId;
 use adtb_sys::lock::HeldRank;
 use adtb_sys::worker::OwnThread;
@@ -33,7 +34,7 @@ use adtb_store::storage::{self, Damage, Lsn, Pid, Quarantine};
 
 use super::schema::{Indexed, Rel};
 use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Place, Stop, Txn};
-use crate::catalog::Retained;
+use crate::catalog::{Retained, engine_relation};
 
 /// One index to rebuild, how, and who follows it.
 pub(crate) struct Rebuild<'a> {
@@ -158,6 +159,35 @@ struct Replaced {
     found: bool,
 }
 
+/// The writes an offline rebuild holds, and those of the engine's own it waits for.
+#[derive(Default)]
+pub(super) struct OfflineWrites {
+    /// The relations an offline rebuild holds writes to, with the rebuild's thread.
+    held: BTreeMap<RelId, ThreadId>,
+    /// How many hold each of [`OwnRows`] open.
+    open: [usize; 2],
+}
+
+/// Rows the engine writes of its own on a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnRows {
+    /// Those a step of any call or connection may write: of `catalog::audit` and
+    /// `catalog::requests`.
+    Step,
+    /// Those a holder of the bundle writer lock writes, of any relation.
+    Deployed,
+}
+
+/// Holds writes of [`OwnRows`] open: no offline rebuild of a relation of them begins to hold its
+/// writes until this drops.
+pub(crate) struct OwnRowsHold<'d, R: Runtime>(&'d Database<R>, OwnRows);
+
+impl<R: Runtime> Drop for OwnRowsHold<'_, R> {
+    fn drop(&mut self) {
+        self.0.offline.lock(&self.0.rt).open[self.1 as usize] -= 1;
+    }
+}
+
 /// Remove a relation from the offline set and open the gate when dropped, a panic included.
 struct Offline<'d, R: Runtime> {
     db: &'d Database<R>,
@@ -180,7 +210,7 @@ impl<R: Runtime> Drop for Waiting<'_, R> {
 
 impl<R: Runtime> Drop for Offline<'_, R> {
     fn drop(&mut self) {
-        self.db.offline.lock(&self.db.rt).remove(&self.rel);
+        self.db.offline.lock(&self.db.rt).held.remove(&self.rel);
     }
 }
 
@@ -518,8 +548,35 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the thread of an offline rebuild that holds writes to any of `rels`.
     pub(super) fn writes_held_by(&self, mut rels: impl Iterator<Item = RelId>) -> Option<ThreadId> {
-        let held = self.offline.lock(&self.rt);
-        rels.find_map(|r| held.get(&r).copied())
+        let offline = self.offline.lock(&self.rt);
+        rels.find_map(|r| {
+            let holder = offline.held.get(&r).copied()?;
+            (!self.held_open(&offline, r)).then_some(holder)
+        })
+    }
+
+    /// Returns whether a hold on writes of the engine's own keeps writes to `rel` open.
+    fn held_open(&self, offline: &OfflineWrites, rel: RelId) -> bool {
+        offline.open[OwnRows::Deployed as usize] > 0
+            || (offline.open[OwnRows::Step as usize] > 0 && self.step_writes(rel))
+    }
+
+    fn step_writes(&self, rel: RelId) -> bool {
+        [engine_rel::AUDIT, engine_rel::REQUESTS]
+            .iter()
+            .any(|r| engine_relation(&self.schema, *r) == rel)
+    }
+
+    /// Returns a hold on `rows`, whose writes then wait for no offline rebuild; `None` while one
+    /// holds writes to a relation of them.
+    pub(crate) fn hold_own_rows(&self, rows: OwnRows) -> Option<OwnRowsHold<'_, R>> {
+        let mut offline = self.offline.lock(&self.rt);
+        let met = |r: &RelId| rows == OwnRows::Deployed || self.step_writes(*r);
+        if offline.held.keys().any(met) {
+            return None;
+        }
+        offline.open[rows as usize] += 1;
+        Some(OwnRowsHold(self, rows))
     }
 
     /// Stop every rebuild before its swap and refuse statements its gate holds, from now on.
@@ -675,13 +732,17 @@ impl<R: Runtime> Database<R> {
         let _offline = (!job.online).then(|| {
             let gated = self.session.waits().gate(Gate::Offline);
             let me = self.rt.current();
-            self.offline.lock(&self.rt).insert(job.rel, me);
+            self.offline.lock(&self.rt).held.insert(job.rel, me);
             Offline {
                 db: self,
                 rel: job.rel,
                 _gated: gated,
             }
         });
+        while !job.online && self.held_open(&self.offline.lock(&self.rt), job.rel) {
+            self.rebuild_stopped()?;
+            self.pause_a_poll(OnWait::here().parks()?);
+        }
         self.began(job, Reindex::Scan);
         let mut since = self.pager.appended();
         let snapshot = self.session.begin_reader(false)?;

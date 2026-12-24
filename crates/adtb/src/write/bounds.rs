@@ -22,6 +22,12 @@ pub(crate) enum OnWait<T> {
 }
 
 impl OnWait<Rerun> {
+    /// Returns what work of no call does at a wait: park a thread that runs its own work, and
+    /// fail with `Blocked` on a worker.
+    pub(crate) fn here() -> OnWait<Rerun> {
+        OwnThread::here().map_or(OnWait::UNMET, OnWait::Park)
+    }
+
     /// What work that waits for nothing does at a wait.
     pub(crate) const UNMET: OnWait<Rerun> = OnWait::Suspend(Rerun {
         through: Place::item(0),
@@ -84,6 +90,18 @@ impl Bounds {
             rerun: None,
             grant: None,
             confined: false,
+        }
+    }
+
+    /// Returns bounds that stop nothing, under `grant`, for rows the engine writes of its own,
+    /// which wait as [`OnWait::here`] says.
+    pub(crate) fn here(grant: Arc<exec::Grant>) -> Bounds {
+        match OwnThread::here() {
+            Some(own) => Bounds {
+                grant: Some(grant),
+                ..Bounds::parking(own)
+            },
+            None => Bounds::suspending(grant),
         }
     }
 
