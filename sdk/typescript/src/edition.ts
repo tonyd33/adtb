@@ -10,13 +10,14 @@ import {
   arrayOf,
   decimalOf,
   keyed,
+  kindOf,
   textOf,
   typeOfJson,
 } from "./types.ts";
 import { Codec, type Prelude, prelude } from "./value.ts";
 
 /** The descriptor format versions this client accepts. */
-export const FORMATS: readonly number[] = [2];
+export const FORMATS: readonly number[] = [3];
 
 const CLASSES: readonly ErrorClass[] = ["Retry", "Rejected", "Fatal"];
 
@@ -176,7 +177,9 @@ function callOf(json: unknown): BundleCall {
     const param = keyed(json, ["name", "type"], "a parameter");
     return { name: textOf(param["name"], "a name"), type: typeOfJson(param["type"]) };
   });
-  return { ordinal, name: textOf(call["name"], "name"), kind, params, result: typeOfJson(call["result"]) };
+  // The set a result is counts no level, as its elements alone have a type on the wire.
+  const result = typeOfJson(call["result"], kindOf(call["result"]) === "set" ? 0 : 1);
+  return { ordinal, name: textOf(call["name"], "name"), kind, params, result };
 }
 
 function reasons(error: SumType, cls: ErrorClass): SumType {

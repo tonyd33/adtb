@@ -138,17 +138,73 @@ fn decimal(j: &Json) -> Result<u64, String> {
     (j.as_str().and_then(|s| s.parse().ok())).ok_or_else(|| format!("{j} is no decimal string"))
 }
 
+/// Returns the kind of the type or type argument `j`.
+fn kind_of(j: &Json) -> Result<&str, String> {
+    let kind = j.get("kind").and_then(Json::as_str);
+    kind.ok_or_else(|| "a type has no kind".to_owned())
+}
+
+/// Returns the members of the type or type argument `j` of kind `kind`, refusing one whose keys
+/// beside its kind are not exactly `keys`.
+fn only<'j>(j: &'j Json, kind: &str, keys: &[&str]) -> Result<&'j Map<String, Json>, String> {
+    keyed(j, &[&["kind"], keys].concat(), &format!("type {kind}"))
+}
+
+fn array<'j>(j: &'j Json, what: &str) -> Result<&'j [Json], String> {
+    let all = j.as_array().map(Vec::as_slice);
+    all.ok_or_else(|| format!("{what} is no array"))
+}
+
+/// Check the type arguments `j` of a declared type. A wire type states none, so none is kept.
+fn arguments(j: &Json) -> Result<(), String> {
+    array(j, "args")?.iter().try_for_each(argument)
+}
+
+fn argument(j: &Json) -> Result<(), String> {
+    let kind = kind_of(j)?;
+    let only = |keys: &[&str]| only(j, kind, keys);
+    let fields = |j: &Json| {
+        array(j, "fields")?.iter().try_for_each(|f| {
+            let f = keyed(f, &["name", "type"], "a field")?;
+            text_of(&f["name"], "name")?;
+            argument(&f["type"])
+        })
+    };
+    let chosen = |j: &Json| match j {
+        Json::Null => Ok(()),
+        j => (array(j, "ctors")?.iter()).try_for_each(|c| text_of(c, "a name").map(drop)),
+    };
+    match kind {
+        "record" => fields(&only(&["fields"])?["fields"]),
+        "sum" => (array(&only(&["ctors"])?["ctors"], "ctors")?.iter()).try_for_each(|c| {
+            let c = keyed(c, &["tag", "name", "fields"], "a constructor")?;
+            decimal(&c["tag"])?;
+            text_of(&c["name"], "name")?;
+            fields(&c["fields"])
+        }),
+        "set" => argument(&only(&["element"])?["element"]),
+        "tag" => argument(&only(&["of"])?["of"]),
+        "key" => {
+            let o = only(&["relation", "ctors"])?;
+            text_of(&o["relation"], "relation")?;
+            chosen(&o["ctors"])
+        }
+        "declared" => {
+            let o = only(&["name", "args", "ctors"])?;
+            text_of(&o["name"], "name")?;
+            arguments(&o["args"])?;
+            chosen(&o["ctors"])
+        }
+        "newtype" => Err("a type argument states a newtype as declared".into()),
+        // A base type is stated as it is where it is no argument.
+        _ => ty(j).map(drop),
+    }
+}
+
 /// Returns the wire type the JSON form `j` describes.
 pub(crate) fn ty(j: &Json) -> Result<Type, String> {
-    let kind = j
-        .get("kind")
-        .and_then(Json::as_str)
-        .ok_or("a type has no kind")?;
-    let only = |keys: &[&str]| {
-        let mut all = vec!["kind"];
-        all.extend_from_slice(keys);
-        keyed(j, &all, &format!("type {kind}"))
-    };
+    let kind = kind_of(j)?;
+    let only = |keys: &[&str]| only(j, kind, keys);
     let fields = |f: &Json| -> Result<Vec<Field>, String> {
         (f.as_array().ok_or("fields is no array")?.iter())
             .map(|f| {
@@ -185,14 +241,16 @@ pub(crate) fn ty(j: &Json) -> Result<Type, String> {
             Ok(Type::Decimal(scale.ok_or("a scale is no byte")?))
         }
         "record" => {
-            let o = only(&["name", "fields"])?;
+            let o = only(&["name", "args", "fields"])?;
+            arguments(&o["args"])?;
             Ok(Type::Record {
                 name: text_of(&o["name"], "name")?,
                 fields: fields(&o["fields"])?,
             })
         }
         "sum" => {
-            let o = only(&["name", "ctors"])?;
+            let o = only(&["name", "args", "ctors"])?;
+            arguments(&o["args"])?;
             let mut ctors = Vec::new();
             for c in o["ctors"].as_array().ok_or("ctors is no array")? {
                 let c = keyed(c, &["tag", "name", "fields"], "a constructor")?;
@@ -220,7 +278,8 @@ pub(crate) fn ty(j: &Json) -> Result<Type, String> {
             })
         }
         "newtype" => {
-            let o = only(&["name", "inner"])?;
+            let o = only(&["name", "args", "inner"])?;
+            arguments(&o["args"])?;
             Ok(Type::Newtype {
                 name: text_of(&o["name"], "name")?,
                 inner: Box::new(ty(&o["inner"])?),

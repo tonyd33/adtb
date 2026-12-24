@@ -40,22 +40,37 @@ pub(crate) fn too_deep(
 }
 
 /// A constructor of a sum as a walk builds it, its fields already built.
-struct Built<O> {
-    tag: u64,
-    name: String,
-    fields: Vec<(String, O)>,
+pub(crate) struct BuiltCtor<O> {
+    pub(crate) tag: u64,
+    pub(crate) name: String,
+    pub(crate) fields: Vec<(String, O)>,
+}
+
+/// The type a record, sum or newtype is of: the qualified name of a declared one with what the
+/// walk keeps of its type arguments, an empty name and none for an anonymous one.
+pub(crate) struct TypeHead<A> {
+    pub(crate) name: String,
+    pub(crate) args: A,
 }
 
 /// What a walk of a schema type makes of each node of its wire type, from what it made of the
 /// node's fields, element, key value or wrapped type.
-trait Build {
+pub(crate) trait Build {
     type Out: Clone;
+    /// What it keeps of a declared type's arguments.
+    type Args: Default;
+    /// Returns what it keeps of the type arguments `args`, `None` when it can keep one of them not.
+    fn args(&mut self, schema: &Schema, args: &[Ty]) -> Option<Self::Args>;
     fn base(&mut self, ty: Type) -> Self::Out;
-    fn record_type(&mut self, name: String, fields: Vec<(String, Self::Out)>) -> Self::Out;
-    fn sum(&mut self, name: String, ctors: Vec<Built<Self::Out>>) -> Self::Out;
+    fn record_type(
+        &mut self,
+        head: TypeHead<Self::Args>,
+        fields: Vec<(String, Self::Out)>,
+    ) -> Self::Out;
+    fn sum(&mut self, head: TypeHead<Self::Args>, ctors: Vec<BuiltCtor<Self::Out>>) -> Self::Out;
     fn set(&mut self, elem: Self::Out) -> Self::Out;
     fn key(&mut self, relation: String, ctors: Vec<u64>, value: Self::Out) -> Self::Out;
-    fn newtype(&mut self, name: String, inner: Self::Out) -> Self::Out;
+    fn newtype(&mut self, head: TypeHead<Self::Args>, inner: Self::Out) -> Self::Out;
     /// Returns what the walk made of each type it reached, when the builder keeps it.
     fn memo(&mut self) -> Option<&mut HashMap<Ty, Option<Self::Out>>> {
         None
@@ -67,14 +82,19 @@ struct Types;
 
 impl Build for Types {
     type Out = Type;
+    type Args = ();
+
+    fn args(&mut self, _: &Schema, _: &[Ty]) -> Option<()> {
+        Some(())
+    }
 
     fn base(&mut self, ty: Type) -> Type {
         ty
     }
 
-    fn record_type(&mut self, name: String, fields: Vec<(String, Type)>) -> Type {
+    fn record_type(&mut self, head: TypeHead<()>, fields: Vec<(String, Type)>) -> Type {
         Type::Record {
-            name,
+            name: head.name,
             fields: fields
                 .into_iter()
                 .map(|(name, ty)| Field { name, ty })
@@ -82,7 +102,7 @@ impl Build for Types {
         }
     }
 
-    fn sum(&mut self, name: String, ctors: Vec<Built<Type>>) -> Type {
+    fn sum(&mut self, head: TypeHead<()>, ctors: Vec<BuiltCtor<Type>>) -> Type {
         let ctors = (ctors.into_iter())
             .map(|c| Ctor {
                 tag: c.tag,
@@ -92,7 +112,10 @@ impl Build for Types {
                     .collect(),
             })
             .collect();
-        Type::Sum { name, ctors }
+        Type::Sum {
+            name: head.name,
+            ctors,
+        }
     }
 
     fn set(&mut self, elem: Type) -> Type {
@@ -107,9 +130,9 @@ impl Build for Types {
         }
     }
 
-    fn newtype(&mut self, name: String, inner: Type) -> Type {
+    fn newtype(&mut self, head: TypeHead<()>, inner: Type) -> Type {
         Type::Newtype {
-            name,
+            name: head.name,
             inner: Box::new(inner),
         }
     }
@@ -117,16 +140,21 @@ impl Build for Types {
 
 impl Build for Depths {
     type Out = usize;
+    type Args = ();
+
+    fn args(&mut self, _: &Schema, _: &[Ty]) -> Option<()> {
+        Some(())
+    }
 
     fn base(&mut self, _: Type) -> usize {
         levels([])
     }
 
-    fn record_type(&mut self, _: String, fields: Vec<(String, usize)>) -> usize {
+    fn record_type(&mut self, _: TypeHead<()>, fields: Vec<(String, usize)>) -> usize {
         levels(fields.into_iter().map(|(_, d)| d))
     }
 
-    fn sum(&mut self, _: String, ctors: Vec<Built<usize>>) -> usize {
+    fn sum(&mut self, _: TypeHead<()>, ctors: Vec<BuiltCtor<usize>>) -> usize {
         levels(ctors.into_iter().flat_map(|c| c.fields).map(|(_, d)| d))
     }
 
@@ -138,7 +166,7 @@ impl Build for Depths {
         levels([value])
     }
 
-    fn newtype(&mut self, _: String, inner: usize) -> usize {
+    fn newtype(&mut self, _: TypeHead<()>, inner: usize) -> usize {
         levels([inner])
     }
 
@@ -149,8 +177,9 @@ impl Build for Depths {
 
 /// Returns what `b` makes of the wire type of `ty`, each anonymous record's fields and each
 /// anonymous sum's constructors in the order written, an anonymous sum's constructor tagged by
-/// its place in that order, counting from 1.
-fn walk<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
+/// its place in that order, counting from 1. Returns `None` where [`result_type`] does, and where
+/// `b` keeps not every type argument.
+pub(crate) fn walk<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
     if let Some(known) = b.memo().and_then(|m| m.get(ty)) {
         return known.clone();
     }
@@ -166,8 +195,9 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
         Ty::Base(x) => b.base(base(*x)),
         Ty::Data { def, args, ctors } => match &schema.ty(*def).kind {
             TypeDefKind::Newtype { base, .. } => {
+                let head = head(b, schema, *def, args)?;
                 let inner = walk(b, schema, &base.subst(args))?;
-                b.newtype(type_name(schema, *def), inner)
+                b.newtype(head, inner)
             }
             TypeDefKind::Sum { .. } => sum_type(b, schema, (*def, ctors.as_deref()), args, false)?,
         },
@@ -176,8 +206,8 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
             ctors,
         } => key_type(b, schema, *rel, ctors)?,
         Ty::Tag(t) => match &**t {
-            Ty::Data { def, ctors, .. } => {
-                sum_type(b, schema, (*def, ctors.as_deref()), &[], true)?
+            Ty::Data { def, args, ctors } => {
+                sum_type(b, schema, (*def, ctors.as_deref()), args, true)?
             }
             Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), true)?,
             _ => return None,
@@ -188,10 +218,10 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
         }
         Ty::Record(fs) => {
             let fields = anon_fields(b, schema, fs)?;
-            b.record_type(String::new(), fields)
+            b.record_type(anonymous(), fields)
         }
         Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), false)?,
-        Ty::Unit => b.record_type(String::new(), Vec::new()),
+        Ty::Unit => b.record_type(anonymous(), Vec::new()),
         Ty::Param(_)
         | Ty::Key {
             rel: RelRef::Ahead(_),
@@ -200,6 +230,26 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
         | Ty::Group(..)
         | Ty::Fn(..)
         | Ty::Change => return None,
+    })
+}
+
+fn anonymous<A: Default>() -> TypeHead<A> {
+    TypeHead {
+        name: String::new(),
+        args: A::default(),
+    }
+}
+
+/// Returns the head of declared type `def` with type arguments `args`.
+fn head<B: Build>(
+    b: &mut B,
+    schema: &Schema,
+    def: TypeId,
+    args: &[Ty],
+) -> Option<TypeHead<B::Args>> {
+    Some(TypeHead {
+        name: type_name(schema, def),
+        args: b.args(schema, args)?,
     })
 }
 
@@ -228,13 +278,13 @@ fn anon_sum<B: Build>(
         } else {
             anon_fields(b, schema, fs)?
         };
-        built.push(Built {
+        built.push(BuiltCtor {
             tag,
             name: name.clone(),
             fields,
         });
     }
-    Some(b.sum(String::new(), built))
+    Some(b.sum(anonymous(), built))
 }
 
 /// Returns the wire type of declared sum `def` restricted to constructors `set`, every one for
@@ -261,10 +311,10 @@ fn sum_type<B: Build>(
             .map(|f| Some((f.name.clone(), walk(b, schema, &f.ty.subst(args))?)))
             .collect()
     };
-    let name = type_name(schema, def);
+    let head = head(b, schema, def, args)?;
     if all.len() == 1 && !tags {
         let fields = payload(b, 0)?;
-        return Some(b.record_type(name, fields));
+        return Some(b.record_type(head, fields));
     }
     let members: Vec<u32> = match set {
         Some(set) => set.to_vec(),
@@ -272,13 +322,13 @@ fn sum_type<B: Build>(
     };
     let mut built = Vec::new();
     for c in members {
-        built.push(Built {
+        built.push(BuiltCtor {
             tag: wire_tag(schema, def, c)?,
             name: all.get(c as usize)?.name.clone(),
             fields: payload(b, c as usize)?,
         });
     }
-    Some(b.sum(name, built))
+    Some(b.sum(head, built))
 }
 
 /// Returns the wire type of a key of `rel` naming constructors `ctors`: its value a sequence's
@@ -304,20 +354,27 @@ fn key_type<B: Build>(b: &mut B, schema: &Schema, rel: RelId, ctors: &KeyCtors) 
             for f in declared {
                 fields.push((f.clone(), walk(b, schema, &key_field_ty(schema, rel, f))?));
             }
-            b.record_type(String::new(), fields)
+            b.record_type(anonymous(), fields)
         }
     };
-    let relation = format!("{}::{}", schema.module(r.module).name, r.name);
+    let relation = relation_name(schema, rel);
     Some(b.key(relation, listed, value))
 }
 
+/// Returns the qualified name of relation `rel`.
+pub(crate) fn relation_name(schema: &Schema, rel: RelId) -> String {
+    let r = schema.relation(rel);
+    format!("{}::{}", schema.module(r.module).name, r.name)
+}
+
 /// Returns the qualified name of declared type `def`.
-fn type_name(schema: &Schema, def: TypeId) -> String {
+pub(crate) fn type_name(schema: &Schema, def: TypeId) -> String {
     let d = schema.ty(def);
     format!("{}::{}", schema.module(d.module).name, d.name)
 }
 
-fn base(b: Base) -> Type {
+/// Returns the wire type of base type `b`.
+pub(crate) fn base(b: Base) -> Type {
     match b {
         Base::I8 => Type::I8,
         Base::I16 => Type::I16,

@@ -273,7 +273,7 @@ test("a descriptor no code is generated for is refused by what it holds, and no 
     [described([one(record("", { "a b": TEXT }))]), 'the field "a b" is no identifier'],
     [described([one(record("T", {}))]), 'the type "T" is not named MODULE::NAME'],
     [described([one(TEXT)], { edition: "2099-01" }), 'this SDK does not implement the edition "2099-01"'],
-    [described([one(TEXT)], { version: 1 }), "the descriptor's version is not one of 2"],
+    [described([one(TEXT)], { version: 2 }), "the descriptor's version is not one of 3"],
     [described([one({ kind: "Interval" } as unknown as Type)]), "a type is of no kind this client knows"],
     [described([]).replace('"True":"2"', '"True":"3"'), "the constructor ids of Bool or Option are not those of 2026-10"],
   ];

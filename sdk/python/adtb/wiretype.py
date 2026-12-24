@@ -234,8 +234,70 @@ def array_of(json: object, what: str) -> list[object]:
     return json
 
 
+_ARGUMENTS = {
+    **{base: () for base in Base.__members__},
+    "Decimal": ("scale",),
+    "record": ("fields",),
+    "sum": ("ctors",),
+    "set": ("element",),
+    "key": ("relation", "ctors"),
+    "tag": ("of",),
+    "declared": ("name", "args", "ctors"),
+}
+"""The members beside `kind` of each kind of type argument."""
+
+
+def _scale_of(json: object) -> int:
+    if type(json) is not int or not 0 <= json <= 255:
+        raise DescriptorError("a decimal's scale is no integer from 0 to 255")
+    return json
+
+
+def check_argument(json: object, depth: int) -> None:
+    """Check that `json` states a type argument, which a descriptor names and no value needs."""
+    if depth > DEPTH:
+        raise DescriptorError(f"a type nests deeper than {DEPTH} levels")
+    kind = json.get("kind") if isinstance(json, dict) else None
+    if not isinstance(kind, str) or kind not in _ARGUMENTS:
+        raise DescriptorError("a type argument is of no kind this client knows")
+    held = members(json, "a type argument", "kind", *_ARGUMENTS[kind])
+    below: list[object] = []
+    fields: list[object] = []
+    match kind:
+        case "Decimal":
+            _scale_of(held["scale"])
+        case "record":
+            fields = array_of(held["fields"], "fields")
+        case "sum":
+            for each in array_of(held["ctors"], "ctors"):
+                ctor = members(each, "a constructor", "tag", "name", "fields")
+                decimal_of(ctor["tag"], "a tag")
+                text_of(ctor["name"], "a name")
+                fields += array_of(ctor["fields"], "fields")
+        case "set":
+            below = [held["element"]]
+        case "tag":
+            below = [held["of"]]
+        case "key" | "declared":
+            text_of(held["relation" if kind == "key" else "name"], "a name")
+            if held["ctors"] is not None:
+                for name in array_of(held["ctors"], "ctors"):
+                    text_of(name, "a constructor's name")
+            if kind == "declared":
+                below = array_of(held["args"], "args")
+    for each in fields:
+        field = members(each, "a field", "name", "type")
+        text_of(field["name"], "a name")
+        below.append(field["type"])
+    for argument in below:
+        check_argument(argument, depth + 1)
+
+
 def type_of_json(json: object, depth: int = 1) -> Type:
-    """Returns the type the JSON form `json` of a descriptor describes."""
+    """
+    Returns the type the JSON form `json` of a descriptor describes, without the arguments of a
+    declared type, as a server describes it.
+    """
     if depth > DEPTH:
         raise DescriptorError(f"a type nests deeper than {DEPTH} levels")
     below = depth + 1
@@ -246,12 +308,12 @@ def type_of_json(json: object, depth: int = 1) -> Type:
     made: RecordType | SumType
     match kind:
         case "Decimal":
-            scale = members(json, "a decimal", "kind", "scale")["scale"]
-            if type(scale) is not int or not 0 <= scale <= 255:
-                raise DescriptorError("a decimal's scale is no integer from 0 to 255")
-            return DecimalType(scale)
+            return DecimalType(_scale_of(members(json, "a decimal", "kind", "scale")["scale"]))
         case "record" | "sum":
-            top = members(json, f"a {kind}", "kind", "name", "ctors" if kind == "sum" else "fields")
+            held_in = "ctors" if kind == "sum" else "fields"
+            top = members(json, f"a {kind}", "kind", "name", "args", held_in)
+            for argument in array_of(top["args"], "args"):
+                check_argument(argument, below)
             parts = [top]
             if kind == "sum":
                 held = array_of(top["ctors"], "ctors")
@@ -278,7 +340,9 @@ def type_of_json(json: object, depth: int = 1) -> Type:
             relation = text_of(key["relation"], "a relation")
             return KeyType(relation, tuple(ids), type_of_json(key["value"], below))
         case "newtype":
-            new = members(json, "a newtype", "kind", "name", "inner")
+            new = members(json, "a newtype", "kind", "name", "args", "inner")
+            for argument in array_of(new["args"], "args"):
+                check_argument(argument, below)
             return NewtypeType(text_of(new["name"], "a name"), type_of_json(new["inner"], below))
         case _:
             raise DescriptorError("a type is of no kind this client knows")

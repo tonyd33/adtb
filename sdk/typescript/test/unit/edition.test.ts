@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { written } from "../../src/bytes.ts";
 import { Edition, edition, readBundle } from "../../src/edition.ts";
 import { DescriptorError, MalformedError } from "../../src/errors.ts";
+import { typeOfJson } from "../../src/types.ts";
 import { Duration } from "../../src/value.ts";
 import { hex, shown } from "../hex.ts";
 
@@ -20,9 +21,9 @@ test("a descriptor of another format, version, key or kind is refused", () => {
     "{",
     "null",
     changed('"adtb-descriptor"', '"adtb-trace"'),
-    changed('"version": 2', '"version": 1'),
-    changed('"version": 2', '"version": "2"'),
-    changed('"version": 2', '"version": 2, "added": 0'),
+    changed('"version": 3', '"version": 2'),
+    changed('"version": 3', '"version": "3"'),
+    changed('"version": 3', '"version": 3, "added": 0'),
     changed('"edition": "2026-10",', ""),
     changed('"bundle": null', '"bundle": {}'),
     changed('"kind": "Duration"', '"kind": "Interval"'),
@@ -65,6 +66,46 @@ test("a bundle's descriptor reads as what it states, and one that states less or
     assert.throws(() => readBundle(text(changes)), DescriptorError, JSON.stringify(changes));
   }
   assert.throws(() => readBundle(TEXT), DescriptorError, "an edition's descriptor");
+  let deep: object = { kind: "I64" };
+  for (let i = 1; i < 256; i++) deep = { kind: "set", element: deep };
+  const set = { kind: "set", element: deep };
+  assert.equal(readBundle(text({ calls: [{ ...call, result: set }] })).calls.length, 1);
+  const deeper = [
+    { ...call, result: { kind: "set", element: set } },
+    { ...call, params: [{ name: "n", type: set }] },
+  ];
+  for (const one of deeper) assert.throws(() => readBundle(text({ calls: [one] })), DescriptorError);
+});
+
+test("a type reads with each argument a descriptor states, and no other", () => {
+  const text = { kind: "Text" };
+  const fields = [{ name: "a", type: text }];
+  const states: readonly { readonly [key: string]: unknown }[] = [
+    text,
+    { kind: "Decimal", scale: 2 },
+    { kind: "record", fields },
+    { kind: "sum", ctors: [{ tag: "1", name: "A", fields }] },
+    { kind: "set", element: text },
+    { kind: "key", relation: "a::r", ctors: ["A"] },
+    { kind: "tag", of: text },
+    { kind: "declared", name: "a::T", args: [text], ctors: null },
+  ];
+  const newtype = (arg: unknown): object => ({ kind: "newtype", name: "a::N", args: [arg], inner: text });
+  for (const arg of states) {
+    const spelled = JSON.stringify(typeOfJson(newtype(arg)), (_, v: unknown) => (typeof v === "bigint" ? `${v}` : v));
+    assert.deepEqual(JSON.parse(spelled), newtype(arg));
+  }
+  let deep: unknown = text;
+  for (let i = 0; i < 255; i++) deep = { kind: "set", element: deep };
+  const refused = [
+    ...[null, "Text", { kind: "Interval" }, { kind: "Decimal", scale: 256 }, deep],
+    { kind: "record", fields: [{ name: "a", type: { kind: "Interval" } }] },
+    ...states.flatMap((arg) => [{ ...arg, added: 0 }, ...Object.keys(arg).map((k) => ({ ...arg, [k]: true }))]),
+  ];
+  assert.ok(refused.length > 25, `${refused.length} refused`);
+  for (const arg of refused) {
+    assert.throws(() => typeOfJson(newtype(arg)), DescriptorError, JSON.stringify(arg).slice(0, 200));
+  }
 });
 
 test("an error reads by the edition's descriptor, and one it lacks is malformed", () => {

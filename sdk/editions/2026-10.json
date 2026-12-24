@@ -1,11 +1,12 @@
 {
   "format": "adtb-descriptor",
-  "version": 2,
+  "version": 3,
   "edition": "2026-10",
   "prelude": {
     "error": {
       "kind": "sum",
       "name": "prelude::Error",
+      "args": [],
       "ctors": [
         {
           "tag": "49",
@@ -16,6 +17,7 @@
               "type": {
                 "kind": "sum",
                 "name": "prelude::RetryReason",
+                "args": [],
                 "ctors": [
                   {
                     "tag": "59",
@@ -26,6 +28,7 @@
                         "type": {
                           "kind": "newtype",
                           "name": "prelude::TxnId",
+                          "args": [],
                           "inner": {
                             "kind": "I64"
                           }
@@ -123,6 +126,7 @@
               "type": {
                 "kind": "sum",
                 "name": "prelude::RejectReason",
+                "args": [],
                 "ctors": [
                   {
                     "tag": "66",
@@ -139,6 +143,7 @@
                         "type": {
                           "kind": "newtype",
                           "name": "prelude::Report",
+                          "args": [],
                           "inner": {
                             "kind": "Bytes"
                           }
@@ -221,6 +226,7 @@
                         "type": {
                           "kind": "sum",
                           "name": "prelude::Fault",
+                          "args": [],
                           "ctors": [
                             {
                               "tag": "22",
@@ -402,6 +408,7 @@
                         "type": {
                           "kind": "sum",
                           "name": "prelude::Limit",
+                          "args": [],
                           "ctors": [
                             {
                               "tag": "462",
@@ -459,6 +466,7 @@
                         "type": {
                           "kind": "sum",
                           "name": "prelude::Bool",
+                          "args": [],
                           "ctors": [
                             {
                               "tag": "1",
@@ -624,6 +632,7 @@
                         "type": {
                           "kind": "record",
                           "name": "prelude::Position",
+                          "args": [],
                           "fields": [
                             {
                               "name": "epoch",
@@ -651,6 +660,7 @@
                         "type": {
                           "kind": "record",
                           "name": "prelude::Position",
+                          "args": [],
                           "fields": [
                             {
                               "name": "epoch",
@@ -678,6 +688,7 @@
                         "type": {
                           "kind": "record",
                           "name": "prelude::Position",
+                          "args": [],
                           "fields": [
                             {
                               "name": "epoch",
@@ -820,6 +831,7 @@
                         "type": {
                           "kind": "record",
                           "name": "prelude::Position",
+                          "args": [],
                           "fields": [
                             {
                               "name": "epoch",
@@ -841,6 +853,7 @@
                         "type": {
                           "kind": "record",
                           "name": "prelude::Position",
+                          "args": [],
                           "fields": [
                             {
                               "name": "epoch",
@@ -956,6 +969,7 @@
               "type": {
                 "kind": "sum",
                 "name": "prelude::FatalReason",
+                "args": [],
                 "ctors": [
                   {
                     "tag": "104",
@@ -1015,6 +1029,7 @@
     "notice": {
       "kind": "sum",
       "name": "prelude::Notice",
+      "args": [],
       "ctors": [
         {
           "tag": "109",
@@ -1111,6 +1126,7 @@
     "principal": {
       "kind": "sum",
       "name": "prelude::Principal",
+      "args": [],
       "ctors": [
         {
           "tag": "38",

@@ -41,7 +41,7 @@ export type {
 export { Numbers } from "./request.ts";
 export type { CallReply, Request, TextReply, TextResult } from "./request.ts";
 export { typeOfJson } from "./types.ts";
-export type { Ctor, Field, RecordType, SumType, Type } from "./types.ts";
+export type { Argument, Ctor, Field, RecordType, SumType, Type } from "./types.ts";
 export {
   CivilDate,
   Codec,

@@ -81,20 +81,20 @@ def json_of(type: Type) -> object:
             return {"kind": type.name}
         case RecordType(name, fields):
             held = [{"name": f.name, "type": json_of(f.type)} for f in fields]
-            return {"kind": "record", "name": name, "fields": held}
+            return {"kind": "record", "name": name, "args": [], "fields": held}
         case SumType(name, ctors):
             made = []
             for c in ctors:
                 held = [{"name": f.name, "type": json_of(f.type)} for f in c.fields]
                 made.append({"tag": str(c.tag), "name": c.name, "fields": held})
-            return {"kind": "sum", "name": name, "ctors": made}
+            return {"kind": "sum", "name": name, "args": [], "ctors": made}
         case SetType(element):
             return {"kind": "set", "element": json_of(element)}
         case adtb.KeyType(relation, ids, value):
             tags = [str(i) for i in ids]
             return {"kind": "key", "relation": relation, "ctors": tags, "value": json_of(value)}
         case adtb.NewtypeType(name, inner):
-            return {"kind": "newtype", "name": name, "inner": json_of(inner)}
+            return {"kind": "newtype", "name": name, "args": [], "inner": json_of(inner)}
         case adtb.DecimalType(scale):
             return {"kind": "Decimal", "scale": scale}
 
@@ -225,6 +225,40 @@ class ValueTest(unittest.TestCase):
         for data in cases:
             with self.subTest(data), self.assertRaises(adtb.MalformedError):
                 whole(bytes.fromhex(data), read_type)
+
+    def test_a_type_reads_with_each_argument_a_descriptor_states_and_no_other(self) -> None:
+        text: dict[str, object] = {"kind": "Text"}
+        field = {"name": "a", "type": text}
+        ctor = {"tag": "1", "name": "A", "fields": [field]}
+        arguments: list[dict[str, object]] = [
+            text,
+            {"kind": "Decimal", "scale": 2},
+            {"kind": "record", "fields": [field]},
+            {"kind": "sum", "ctors": [ctor]},
+            {"kind": "set", "element": text},
+            {"kind": "key", "relation": "a::r", "ctors": ["A"]},
+            {"kind": "tag", "of": text},
+            {"kind": "declared", "name": "a::T", "args": [text], "ctors": None},
+        ]
+        refused: list[object] = [None, "Text", {"kind": "Interval"}, {"kind": "Decimal", "scale": 256}]
+        for argument in arguments:
+            refused += [{**argument, "added": 0}, *({**argument, k: True} for k in argument)]
+        refused.append({"kind": "record", "fields": [{"name": "a", "type": {"kind": "Interval"}}]})
+        deep: object = text
+        for _ in range(255):
+            deep = {"kind": "set", "element": deep}
+
+        def newtype(argument: object) -> object:
+            return {"kind": "newtype", "name": "a::N", "args": [argument], "inner": text}
+
+        for argument in arguments:
+            with self.subTest(argument):
+                want = adtb.NewtypeType("a::N", Base.Text)
+                self.assertEqual(type_of_json(newtype(argument)), want)
+        self.assertGreater(len(refused), 25)
+        for wrong in [*refused, deep]:
+            with self.subTest(wrong), self.assertRaises(adtb.DescriptorError):
+                type_of_json(newtype(wrong))
 
     def test_a_type_of_256_levels_works_under_the_interpreters_own_limit(self) -> None:
         self.assertEqual(sys.getrecursionlimit(), 1000)

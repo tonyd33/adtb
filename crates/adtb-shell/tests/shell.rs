@@ -1342,7 +1342,7 @@ fn describe_refuses_a_descriptor_format_it_does_not_write_and_writes_nothing() {
             "--edition",
             "2026-10",
             "--format",
-            "3",
+            "4",
             "--out",
             to_arg,
         ],
@@ -1352,7 +1352,7 @@ fn describe_refuses_a_descriptor_format_it_does_not_write_and_writes_nothing() {
             log.to_str().unwrap(),
             bundle.to_str().unwrap(),
             "--format",
-            "3",
+            "4",
             "--out",
             to_arg,
         ],
@@ -1365,7 +1365,7 @@ fn describe_refuses_a_descriptor_format_it_does_not_write_and_writes_nothing() {
             String::new()
         };
         assert_eq!(
-            format!("{prefix}descriptor format 3 is not one this engine writes: 1, 2\n"),
+            format!("{prefix}descriptor format 4 is not one this engine writes: 1, 2, 3\n"),
             stderr(&out),
             "{args:?}"
         );

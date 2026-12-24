@@ -7,7 +7,7 @@ from .value import Codec, Prelude
 from .wire import Reader, whole
 from .wiretype import SumType, Type, decimal_of, members, text_of, type_of_json
 
-FORMATS = (2,)
+FORMATS = (3,)
 """The descriptor format versions this client accepts."""
 
 _KINDS: tuple[ErrorKind, ...] = get_args(ErrorKind.__value__)

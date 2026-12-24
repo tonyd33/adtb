@@ -43,10 +43,11 @@ Postconditions:
   log at the pinned position.
 - The tool refuses, exiting with 2 and naming the cause, where
   `signature::bundle` refuses, where a parameter or result has no wire
-  type, where the bundle file states a hash other than the one the log
-  gives, where the bundle pins a catalog version without a hash, and
-  where the bundle names an edition the tool does not implement. It
-  writes nothing on a refusal.
+  type or nests more than 256 levels with its type arguments, where the
+  bundle file states a hash other than the one the log gives, where the
+  bundle pins a catalog version without a hash, and where the bundle
+  names an edition the tool does not implement. It writes nothing on a
+  refusal.
 - Its output is a function of its inputs: the same log and bundle give
   the same bytes.
 
@@ -80,23 +81,50 @@ descriptor, with a key `kind`:
 | `I8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Text`, `Bytes`, `Instant`, `Date`, `Time`, `DateTime`, `ZonedDateTime`, `Duration`, `Period`, `SortKey` | none | 0x01 to 0x11 |
 | `Decimal` | `scale` | 0x07 |
 | `Uuid` | none | 0x12 |
-| `record` | `name` (empty when anonymous), `fields`: array of `name` and `type` | 0x20 |
-| `sum` | `name`, `ctors`: array of `tag` (a decimal string), `name` and `fields` | 0x21 |
+| `record` | `name` (empty when anonymous), `args`, `fields`: array of `name` and `type` | 0x20 |
+| `sum` | `name`, `args`, `ctors`: array of `tag` (a decimal string), `name` and `fields` | 0x21 |
 | `set` | `element` | 0x22 |
 | `key` | `relation`, `ctors` (array of decimal strings), `value` | 0x23 |
-| `newtype` | `name`, `inner` | 0x24 |
+| `newtype` | `name`, `args`, `inner` | 0x24 |
 
 Invariant: for every type the tool writes, its JSON form and its §7.2
 bytes describe one tree, field for field and tag for tag. An SDK
 therefore decodes a ResultType and reads a descriptor into one
 representation, and its generated codecs and its ad hoc decoder agree.
 
+`args` holds the type arguments of a declared type, in the order of its
+parameters, wherever the type is reached: empty for a type that takes
+none and for an anonymous one. The bytes of §7.2 state none, so a type a
+server sent has none, and no reader compares a type's arguments with a
+server's. An argument says which type it is and not what it holds, which
+the fields of the type that takes it state where they hold it. It is an
+object with a key `kind`:
+
+| `kind` | Other keys |
+| --- | --- |
+| The base types and `Decimal` | As above |
+| `declared` | `name`; `args`, its own arguments; `ctors`, the names of the constructors its values are of, or `null` for every one |
+| `key` | `relation`; `ctors`, the names of the constructors it names, or `null` for every one |
+| `tag` | `of`, the argument whose tags are the values |
+| `set` | `element`, an argument |
+| `record` | `fields`: array of `name` and `type`, an argument; an anonymous record in the order written, `()` with none |
+| `sum` | `ctors`: array of `tag`, `name` and `fields`; an anonymous sum |
+
+An argument nests one level below the type that takes it. A type nests at
+most 256 levels, its arguments included and the set a call's result is
+left out: the tool refuses a deeper one and so does each reader.
+
 ### 1.4 Versions
 
 The format version is one integer. Any change to the format, a key
 added included, takes the next integer. The tool writes the newest
 version it implements unless `--format N` asks for another it
-implements: 1, and 2, which adds `notice` to `prelude`.
+implements: 1; 2, which adds `notice` to `prelude`; and 3, which adds
+`args` to each record, sum and newtype. Both SDKs and the corpus tools
+read 3 alone. A reader of format 2 knew a declared type by its name only,
+so it could not tell two instances of one parametric type apart: the
+TypeScript generator refused a bundle that reached two whose fields
+differ, and gave two with the same fields one type.
 
 A generator and a client accept exactly the format versions they list.
 On a descriptor whose `format` is not `adtb-descriptor`, whose

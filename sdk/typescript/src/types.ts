@@ -36,10 +36,12 @@ export type BaseKind = keyof typeof BASE;
 
 const BASE_KINDS = Object.keys(BASE) as BaseKind[];
 
-export interface Field {
+interface Of<T> {
   readonly name: string;
-  readonly type: Type;
+  readonly type: T;
 }
+
+export type Field = Of<Type>;
 
 export interface Ctor {
   readonly tag: bigint;
@@ -47,14 +49,47 @@ export interface Ctor {
   readonly fields: readonly Field[];
 }
 
-export interface RecordType {
+/**
+ * A type a declared type is applied to, as its descriptor states it: which type it is, a declared one
+ * by its name, its own arguments and its constructors, and never what it holds.
+ */
+export type Argument =
+  | { readonly kind: BaseKind }
+  | { readonly kind: "Decimal"; readonly scale: number }
+  /** An anonymous record. */
+  | { readonly kind: "record"; readonly fields: readonly Of<Argument>[] }
+  /** An anonymous sum. */
+  | {
+      readonly kind: "sum";
+      readonly ctors: readonly (Omit<Ctor, "fields"> & { readonly fields: readonly Of<Argument>[] })[];
+    }
+  | { readonly kind: "set"; readonly element: Argument }
+  /** A key, `ctors` the names of the constructors it names, null for every one. */
+  | { readonly kind: "key"; readonly relation: string; readonly ctors: readonly string[] | null }
+  /** The tags of a sum. */
+  | { readonly kind: "tag"; readonly of: Argument }
+  /** A declared type, `ctors` the names of the constructors its values are of, null for every one. */
+  | {
+      readonly kind: "declared";
+      readonly name: string;
+      readonly args: readonly Argument[];
+      readonly ctors: readonly string[] | null;
+    };
+
+/** What a type states of the declared type it is. */
+interface Applied {
+  /** The type arguments, absent from a type a server sent, which states none. */
+  readonly args?: readonly Argument[];
+}
+
+export interface RecordType extends Applied {
   readonly kind: "record";
   /** Empty for an anonymous record. */
   readonly name: string;
   readonly fields: readonly Field[];
 }
 
-export interface SumType {
+export interface SumType extends Applied {
   readonly kind: "sum";
   /** Empty for an anonymous sum. */
   readonly name: string;
@@ -74,13 +109,13 @@ export type Type =
       readonly ctors: readonly bigint[];
       readonly value: Type;
     }
-  | { readonly kind: "newtype"; readonly name: string; readonly inner: Type };
+  | ({ readonly kind: "newtype"; readonly name: string; readonly inner: Type } & Applied);
 
 /** The key of a host value that names its constructor. */
 export const CTOR = "$ctor";
 
 /** Returns why no host object holds `fields` by name, if none does. */
-function unnameable(fields: readonly Field[]): string | undefined {
+function unnameable(fields: readonly Of<unknown>[]): string | undefined {
   const names = new Set<string>([CTOR]);
   for (const f of fields) {
     if (names.has(f.name)) return "two fields have one name";
@@ -90,7 +125,7 @@ function unnameable(fields: readonly Field[]): string | undefined {
 }
 
 /** Returns why `ctors` are not the constructors of a sum, if they are not. */
-function unsummable(ctors: readonly Ctor[]): string | undefined {
+function unsummable(ctors: readonly Omit<Ctor, "fields">[]): string | undefined {
   if (ctors.length === 0) return "a sum lists no constructor";
   if (new Set(ctors.map((c) => c.tag)).size !== ctors.length) return "a sum lists one tag twice";
   if (new Set(ctors.map((c) => c.name)).size !== ctors.length) return "a sum lists one name twice";
@@ -219,72 +254,136 @@ export function arrayOf<T>(json: unknown, what: string, read: (json: unknown) =>
   return json.map(read);
 }
 
+function refused(why: string | undefined): void {
+  if (why !== undefined) throw new DescriptorError(why);
+}
+
+/** Returns the members beside `kind` of the type or argument `json`, `keys` alone. */
+function only(json: unknown, ...keys: string[]): Json {
+  return keyed(json, ["kind", ...keys], `type ${String(kindOf(json))}`);
+}
+
+export function kindOf(json: unknown): unknown {
+  return typeof json === "object" && json !== null && "kind" in json ? json.kind : undefined;
+}
+
+/** Returns the type `json` states when it holds no other. */
+function baseOf(
+  json: unknown,
+): { readonly kind: BaseKind } | { readonly kind: "Decimal"; readonly scale: number } | undefined {
+  const base = BASE_KINDS.find((k) => k === kindOf(json));
+  if (base !== undefined) {
+    only(json);
+    return { kind: base };
+  }
+  if (kindOf(json) !== "Decimal") return undefined;
+  const { scale } = only(json, "scale");
+  if (typeof scale !== "number" || !Number.isInteger(scale) || scale < 0 || scale > 255) {
+    throw new DescriptorError("a decimal's scale is no integer from 0 to 255");
+  }
+  return { kind: "Decimal", scale };
+}
+
+/** Returns the fields `json` states, the type of each read by `read`. */
+function fieldsOf<T>(json: unknown, read: (json: unknown) => T): Of<T>[] {
+  const out = arrayOf(json, "fields", (f) => {
+    const field = keyed(f, ["name", "type"], "a field");
+    return { name: textOf(field["name"], "a name"), type: read(field["type"]) };
+  });
+  refused(unnameable(out));
+  return out;
+}
+
+/** Returns the constructors `json` states, the type of each field read by `read`. */
+function ctorsOf<T>(
+  json: unknown,
+  read: (json: unknown) => T,
+): { readonly tag: bigint; readonly name: string; readonly fields: Of<T>[] }[] {
+  const out = arrayOf(json, "ctors", (c) => {
+    const ctor = keyed(c, ["tag", "name", "fields"], "a constructor");
+    return {
+      tag: decimalOf(ctor["tag"], "a tag"),
+      name: textOf(ctor["name"], "a name"),
+      fields: fieldsOf(ctor["fields"], read),
+    };
+  });
+  refused(unsummable(out));
+  return out;
+}
+
 /** Returns the type the JSON form `json` of a descriptor describes. */
 export function typeOfJson(json: unknown, depth = 1): Type {
   if (depth > DEPTH) throw new DescriptorError(`a type nests deeper than ${DEPTH} levels`);
-  const kind = typeof json === "object" && json !== null && "kind" in json ? json.kind : undefined;
-  const only = (...keys: string[]): Json => keyed(json, ["kind", ...keys], `type ${String(kind)}`);
-  const refused = (why: string | undefined): void => {
-    if (why !== undefined) throw new DescriptorError(why);
-  };
-  const fields = (all: unknown): Field[] => {
-    const out = arrayOf(all, "fields", (f) => {
-      const field = keyed(f, ["name", "type"], "a field");
-      return { name: textOf(field["name"], "a name"), type: typeOfJson(field["type"], depth + 1) };
-    });
-    refused(unnameable(out));
-    return out;
-  };
-  const base = BASE_KINDS.find((k) => k === kind);
-  if (base !== undefined) {
-    only();
-    return { kind: base };
-  }
+  const below = (json: unknown): Type => typeOfJson(json, depth + 1);
+  const args = (json: unknown): Argument[] =>
+    arrayOf(json, "args", (a) => argumentOf(a, depth + 1));
+  const base = baseOf(json);
+  if (base !== undefined) return base;
+  const kind = kindOf(json);
   switch (kind) {
-    case "Decimal": {
-      const { scale } = only("scale");
-      if (typeof scale !== "number" || !Number.isInteger(scale) || scale < 0 || scale > 255) {
-        throw new DescriptorError("a decimal's scale is no integer from 0 to 255");
-      }
-      return { kind, scale };
-    }
     case "record": {
-      const all = only("name", "fields");
-      return { kind, name: textOf(all["name"], "a name"), fields: fields(all["fields"]) };
+      const all = only(json, "name", "args", "fields");
+      const name = textOf(all["name"], "a name");
+      return { kind, name, args: args(all["args"]), fields: fieldsOf(all["fields"], below) };
     }
     case "sum": {
-      const all = only("name", "ctors");
-      const ctors = arrayOf(all["ctors"], "ctors", (c) => {
-        const ctor = keyed(c, ["tag", "name", "fields"], "a constructor");
-        return {
-          tag: decimalOf(ctor["tag"], "a tag"),
-          name: textOf(ctor["name"], "a name"),
-          fields: fields(ctor["fields"]),
-        };
-      });
-      refused(unsummable(ctors));
-      return { kind, name: textOf(all["name"], "a name"), ctors };
+      const all = only(json, "name", "args", "ctors");
+      const name = textOf(all["name"], "a name");
+      return { kind, name, args: args(all["args"]), ctors: ctorsOf(all["ctors"], below) };
     }
     case "set":
-      return { kind, element: typeOfJson(only("element")["element"], depth + 1) };
+      return { kind, element: below(only(json, "element")["element"]) };
     case "key": {
-      const all = only("relation", "ctors", "value");
+      const all = only(json, "relation", "ctors", "value");
       return {
         kind,
         relation: textOf(all["relation"], "a relation"),
         ctors: arrayOf(all["ctors"], "ctors", (c) => decimalOf(c, "a constructor id")),
-        value: typeOfJson(all["value"], depth + 1),
+        value: below(all["value"]),
       };
     }
     case "newtype": {
-      const all = only("name", "inner");
-      return {
-        kind,
-        name: textOf(all["name"], "a name"),
-        inner: typeOfJson(all["inner"], depth + 1),
-      };
+      const all = only(json, "name", "args", "inner");
+      const name = textOf(all["name"], "a name");
+      return { kind, name, args: args(all["args"]), inner: below(all["inner"]) };
     }
     default:
       throw new DescriptorError("a type is of no kind this client knows");
+  }
+}
+
+/** Returns the type argument `json` states. */
+function argumentOf(json: unknown, depth: number): Argument {
+  if (depth > DEPTH) throw new DescriptorError(`a type nests deeper than ${DEPTH} levels`);
+  const below = (json: unknown): Argument => argumentOf(json, depth + 1);
+  const chosen = (json: unknown): string[] | null =>
+    json === null ? null : arrayOf(json, "ctors", (c) => textOf(c, "a constructor's name"));
+  const base = baseOf(json);
+  if (base !== undefined) return base;
+  const kind = kindOf(json);
+  switch (kind) {
+    case "record":
+      return { kind, fields: fieldsOf(only(json, "fields")["fields"], below) };
+    case "sum":
+      return { kind, ctors: ctorsOf(only(json, "ctors")["ctors"], below) };
+    case "set":
+      return { kind, element: below(only(json, "element")["element"]) };
+    case "key": {
+      const all = only(json, "relation", "ctors");
+      return { kind, relation: textOf(all["relation"], "a relation"), ctors: chosen(all["ctors"]) };
+    }
+    case "tag":
+      return { kind, of: below(only(json, "of")["of"]) };
+    case "declared": {
+      const all = only(json, "name", "args", "ctors");
+      return {
+        kind,
+        name: textOf(all["name"], "a name"),
+        args: arrayOf(all["args"], "args", below),
+        ctors: chosen(all["ctors"]),
+      };
+    }
+    default:
+      throw new DescriptorError("a type argument is of no kind this client knows");
   }
 }

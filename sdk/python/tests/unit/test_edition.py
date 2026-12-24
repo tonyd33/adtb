@@ -17,11 +17,11 @@ class EditionTest(unittest.TestCase):
         self.assertEqual(adtb.Edition(TEXT).name, "2026-10")
         changes = [
             ('"adtb-descriptor"', '"adtb-trace"'),
-            ('"version": 2', '"version": 1'),
-            ('"version": 2', '"version": 2.0'),
-            ('"version": 2', '"version": "2"'),
-            ('"version": 2', '"version": true'),
-            ('"version": 2', '"version": 2, "added": 0'),
+            ('"version": 3', '"version": 2'),
+            ('"version": 3', '"version": 3.0'),
+            ('"version": 3', '"version": "3"'),
+            ('"version": 3', '"version": true'),
+            ('"version": 3', '"version": 3, "added": 0'),
             ('"edition": "2026-10",', ""),
             ('"bundle": null', '"bundle": {}'),
             ('"kind": "Duration"', '"kind": "Interval"'),
