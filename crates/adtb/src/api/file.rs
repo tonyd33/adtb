@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use super::OpenError;
-use crate::runtime::IoError;
+use crate::runtime::{IoError, OpenFor};
 use adtb_store::storage;
 
 /// The opens one [`Held::take`] tries while each finds its path no longer names the file it locked.
@@ -65,11 +65,12 @@ fn collide(path: &Path) {
     }
 }
 
-/// Open the file at `path`, creating it when `create` is set. Returns the file and whether this
-/// call's exclusive create made it, or `None` when the name disappears before the fallback open.
-fn open_file(path: &Path, create: bool) -> std::io::Result<Option<(File, bool)>> {
+/// Open the file at `path` for what `how` says. Returns the file and whether this call's
+/// exclusive create made it, or `None` when the name disappears before the fallback open.
+fn open_file(path: &Path, how: OpenFor) -> std::io::Result<Option<(File, bool)>> {
     let mut opening = File::options();
-    opening.read(true).write(true);
+    opening.read(true).write(how != OpenFor::Reading);
+    let create = how == OpenFor::Creating;
     if create {
         match opening.clone().create_new(true).open(path) {
             Ok(file) => return Ok(Some((file, true))),
@@ -128,17 +129,23 @@ impl Held {
     /// - The name returned names the locked inode, and keeps naming it for as long as every
     ///   other opener that renames or unlinks it does so holding the lock.
     pub(super) fn take(path: &Path, create: bool) -> Result<Taken, OpenError> {
-        Held::take_opened(path, create, || {})
+        Held::take_opened(path, OpenFor::writing(create), || {})
+    }
+
+    /// Lock the database file at `path` as [`Held::take`] does, needing permission only to read
+    /// it.
+    pub(super) fn take_reading(path: &Path) -> Result<Taken, OpenError> {
+        Held::take_opened(path, OpenFor::Reading, || {})
     }
 
     /// Run [`Held::take`], calling `opened` after each open of the file.
     fn take_opened(
         path: &Path,
-        create: bool,
+        how: OpenFor,
         mut opened: impl FnMut(),
     ) -> Result<Taken, OpenError> {
         for _ in 0..TAKE_ATTEMPTS {
-            if let Some(taken) = Held::attempt(path, create, &mut opened)? {
+            if let Some(taken) = Held::attempt(path, how, &mut opened)? {
                 return Ok(taken);
             }
         }
@@ -154,13 +161,13 @@ impl Held {
     /// Open the file and lock it. Returns `None` when `path` stopped naming the file on the way.
     fn attempt(
         path: &Path,
-        create: bool,
+        how: OpenFor,
         opened: &mut impl FnMut(),
     ) -> Result<Option<Taken>, OpenError> {
         if path.file_name().is_some_and(|n| n.to_str().is_none()) {
             return Err(no_file(path));
         }
-        let Some((file, created)) = open_file(path, create).map_err(|e| match e.kind() {
+        let Some((file, created)) = open_file(path, how).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => OpenError::NotFound,
             _ => OpenError::Io(e),
         })?
@@ -314,7 +321,7 @@ mod tests {
         let path = scratch.path("db");
         File::create(&path).expect("the file");
         let mut opens = 0;
-        let (held, _, name) = Held::take_opened(&path, false, || {
+        let (held, _, name) = Held::take_opened(&path, OpenFor::Writing, || {
             opens += 1;
             if opens == 1 {
                 scratch.replace(&path);
@@ -332,7 +339,7 @@ mod tests {
         let scratch = Scratch::new("unlinked");
         let path = scratch.path("db");
         let mut opens = 0;
-        let (held, _, _) = Held::take_opened(&path, true, || {
+        let (held, _, _) = Held::take_opened(&path, OpenFor::Creating, || {
             opens += 1;
             if opens == 1 {
                 std::fs::remove_file(&path).expect("the unlink");
@@ -349,7 +356,7 @@ mod tests {
         let scratch = Scratch::new("gone");
         let path = scratch.path("db");
         File::create(&path).expect("the file");
-        let got = Held::take_opened(&path, false, || {
+        let got = Held::take_opened(&path, OpenFor::Writing, || {
             std::fs::remove_file(&path).expect("the unlink");
         });
         assert!(matches!(got, Err(OpenError::NotFound)), "{got:?}");
@@ -361,7 +368,7 @@ mod tests {
         let path = scratch.path("db");
         File::create(&path).expect("the file");
         let mut opens = 0;
-        let got = Held::take_opened(&path, false, || {
+        let got = Held::take_opened(&path, OpenFor::Writing, || {
             opens += 1;
             scratch.replace(&path);
         });

@@ -201,9 +201,9 @@ fn archive(db: &Database<SimRuntime>, dir: &Scratch, rng: &mut Rng, seen: &Mutex
 
 /// Check that `db` verifies with no finding against its last digest alone.
 fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
-    let (s, file) = (seen.lock().unwrap(), db.ledger_gathered());
+    let s = seen.lock().unwrap();
     let last = s.digests.last().expect("a digest is exported");
-    let found = db.ledger_findings(&file, &[], last);
+    let found = db.verify_ledger(last, &[]).expect("the ledger reads");
     assert_eq!(Vec::<String>::new(), found, "{what}: alone");
 }
 

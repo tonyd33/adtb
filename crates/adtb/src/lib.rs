@@ -45,7 +45,10 @@ pub use api::{
     wire_type,
 };
 #[cfg(target_os = "linux")]
-pub use api::{VerifyFileError, compact, open, prove, restore, restore_decrypted, verify_file};
+pub use api::{
+    VerifyFileError, compact, open, prove, restore, restore_decrypted, verify_file,
+    verify_ledger_file,
+};
 pub use catalog::{Dormant, version_hash};
 pub use delta::{CheckPlan, Part as DeltaPart};
 pub use exec::HostError;

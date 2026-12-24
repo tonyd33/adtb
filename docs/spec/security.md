@@ -1009,6 +1009,12 @@ block 9912  position 3/1204411  3f9a...
 $ adtb ledger verify app.adt --digest digests/2026-10.txt
 ```
 
+`adtb ledger verify` only reads: it changes no byte of the file or its
+log, whether it finds something or not, and needs permission only to
+read them. It refuses a file that needs recovery, which its last use
+left by ending without a clean close, and exits with status 2 saying so;
+any open of the file to write recovers it.
+
 Tamper evidence detects a change to history before the last exported
 digest; it does not prevent one.
 

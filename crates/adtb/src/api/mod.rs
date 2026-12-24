@@ -9,7 +9,7 @@ mod bundle;
 mod cause;
 mod chain;
 #[cfg(test)]
-pub(crate) use chain::Gathered;
+pub(crate) use chain::{Gathered, verified_closed};
 mod command;
 mod compact;
 #[cfg(test)]
@@ -826,10 +826,40 @@ pub fn verify_file(
     Ok(rows)
 }
 
-/// Why [`verify_file`] did not finish.
+/// Recompute the chain of the ledger of the closed database file at `path` as
+/// [`Database::verify_ledger`] does, locking the file against every other open and needing
+/// permission only to read it. Returns a line for each finding.
+///
+/// Postcondition: the file and its log hold the bytes they held.
+///
+/// Fail with [`VerifyFileError::Unrecovered`] when an open would have to write the file before
+/// it reads it.
+#[cfg(target_os = "linux")]
+pub fn verify_ledger_file(
+    path: impl AsRef<std::path::Path>,
+    digest: &[u8],
+    archives: &[&str],
+) -> Result<Vec<String>, VerifyFileError> {
+    entry(|_| {
+        let (_held, dir, name) =
+            file::Held::take_reading(path.as_ref()).map_err(VerifyFileError::Open)?;
+        let options = &OpenOptions::default();
+        let options = &Sized::of(options, adtb_sys::os::host).map_err(VerifyFileError::Open)?;
+        chain::verify_closed(
+            os_runtime(&dir, options.workers()),
+            (&name, options),
+            digest,
+            archives,
+        )
+    })
+}
+
+/// Why [`verify_file`] or [`verify_ledger_file`] did not finish.
 #[derive(Debug)]
 pub enum VerifyFileError {
     Open(OpenError),
+    /// The file needs recovery, which an open to write it runs.
+    Unrecovered,
     Run(Error),
 }
 
@@ -837,6 +867,10 @@ impl std::fmt::Display for VerifyFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VerifyFileError::Open(e) => e.fmt(f),
+            VerifyFileError::Unrecovered => f.write_str(
+                "the file needs recovery, which writes it; open and close the database once, \
+                 then verify again",
+            ),
             VerifyFileError::Run(e) => e.fmt(f),
         }
     }

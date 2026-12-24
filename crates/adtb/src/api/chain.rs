@@ -3,21 +3,27 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
+use adtb_store::storage::{self, Pager};
 
-use crate::catalog::{At, AuditRow, COMMIT_POSITION, Codec, Descriptor, LedgerRead, Seal};
+use crate::catalog::{At, AuditRow, COMMIT_POSITION, Catalog, Codec, Descriptor, LedgerRead, Seal};
 use crate::exec::Val;
 use crate::runtime::Runtime;
+use crate::write;
 
 use super::backup::CATALOG_VERSION;
+use super::cause::{corrupt, unarmed};
 use super::dump::sections;
 use super::entered::Enters;
+use super::failed_open::failed_create;
 use super::ledger::{
     Digest, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash, truncates,
 };
-use super::{Database, Entered, Error, TxnId};
+use super::sized::Sized;
+use super::{Database, Entered, Error, OpenError, TxnId, VerifyFileError, migrate, setup_of};
 
 /// What a verify reads of one file: the rows of `catalog::audit` and the ledger.
 #[derive(Clone, Debug)]
@@ -36,16 +42,93 @@ impl<R: Runtime> Database<R> {
     ///
     /// Fail with `Invalid` when `digest` holds no head digest.
     pub fn verify_ledger(&self, digest: &[u8], archives: &[&str]) -> Result<Vec<String>, Error> {
-        let digest = Digest::read(digest).ok_or_else(|| {
-            Error::invalid(
-                "the digest is no head digest: a block number, an epoch and an LSN of eight \
-                 bytes each, then a 32-byte hash",
-            )
-        })?;
+        let digest = head_digest(digest)?;
         let e = &self.engine.call()?;
         let file = e.gathered()?;
         Ok(findings(e.schema(), &file, archives, &digest))
     }
+}
+
+fn head_digest(bytes: &[u8]) -> Result<Digest, Error> {
+    Digest::read(bytes).ok_or_else(|| {
+        Error::invalid(
+            "the digest is no head digest: a block number, an epoch and an LSN of eight \
+             bytes each, then a 32-byte hash",
+        )
+    })
+}
+
+/// Verify the ledger of the closed file `name` of `rt` as [`Database::verify_ledger`] does,
+/// through a pager that only reads and with no engine over it, so no thread runs that could write.
+pub(crate) fn verify_closed<R: Runtime>(
+    rt: R,
+    (name, options): (&str, &Sized<'_>),
+    digest: &[u8],
+    archives: &[&str],
+) -> Result<Vec<String>, VerifyFileError> {
+    let digest = head_digest(digest).map_err(VerifyFileError::Run)?;
+    let storage = options.storage(name).map_err(VerifyFileError::Open)?;
+    let (pager, _opening) = Pager::open_reading(rt.clone(), &storage).map_err(|e| match e {
+        storage::OpenError::Unrecovered => VerifyFileError::Unrecovered,
+        storage::OpenError::NotFound => VerifyFileError::Open(OpenError::NotFound),
+        e => VerifyFileError::Open(failed_create(e)),
+    })?;
+    let read = read_closed(rt, &pager, options);
+    pager.close();
+    let (schema, file) = read.map_err(VerifyFileError::Open)?;
+    Ok(findings(&schema, &file, archives, &digest))
+}
+
+/// Returns the schema of the file `pager` only reads, and what a verify of its ledger reads of it.
+fn read_closed<R: Runtime>(
+    rt: R,
+    pager: &Pager<R>,
+    options: &Sized<'_>,
+) -> Result<(Arc<CommittedSchema>, Gathered), OpenError> {
+    if let Some(why) = pager.unarmed() {
+        return Err(unarmed(why));
+    }
+    let (catalog, txns) = Catalog::load(rt.clone(), pager).map_err(corrupt)?;
+    let compiled = catalog.checking();
+    let schema = compiled.shared_schema().clone();
+    let normal = migrate::normal(compiled)?;
+    let setup = setup_of(&catalog, schema.clone(), normal, pager, txns, options);
+    let declared = catalog.declared_indexes();
+    let db = write::Database::new(rt, setup, (&declared, catalog.source().clone()));
+    let file = db.and_then(|db| {
+        db.admit_database()?;
+        let tx = db.begin_untracked()?;
+        let read = gathered(&db, &schema, &tx);
+        db.end_untracked(tx);
+        read
+    });
+    Ok((schema, file.map_err(corrupt)?))
+}
+
+/// Returns the rows of `catalog::audit` of `schema` and the ledger as `tx` of `db` sees them.
+fn gathered<R: Runtime>(
+    db: &write::Database<R>,
+    schema: &CommittedSchema,
+    tx: &write::Txn,
+) -> Result<Gathered, write::Error> {
+    let audit = crate::catalog::engine_relation(schema, engine_rel::AUDIT);
+    Ok(Gathered {
+        rows: db.relation_rows(tx, audit, None)?,
+        ledger: db.ledger_seen(tx)?,
+    })
+}
+
+/// Verify the ledger of the closed file `name` of `rt` as [`verify_closed`] does, under the
+/// default options.
+#[cfg(test)]
+pub(crate) fn verified_closed<R: Runtime>(
+    rt: &R,
+    name: &str,
+    digest: &[u8],
+) -> Result<Vec<String>, VerifyFileError> {
+    let options = &crate::test_world::open::options(2);
+    let options = &Sized::of(options, || rt.host()).expect("the options fit the host");
+    verify_closed(rt.clone(), (name, options), digest, &[])
 }
 
 #[cfg(test)]
@@ -80,12 +163,8 @@ impl<R: Runtime> Entered<'_, R> {
     /// Returns the rows of `catalog::audit` and the ledger, read at one snapshot.
     fn gathered(&self) -> Result<Gathered, Error> {
         let tx = self.begin_read(TxnId::NONE)?;
-        let audit = crate::catalog::engine_relation(self.schema(), engine_rel::AUDIT);
-        let read = (self.db.relation_rows(&tx, audit, None))
-            .and_then(|rows| Ok((rows, self.db.ledger_seen(&tx)?)));
-        let (rows, ledger) =
-            (self.db.abort_returning(tx, read)).map_err(|w| self.write_error(TxnId::NONE, w))?;
-        Ok(Gathered { rows, ledger })
+        let read = gathered(&self.db, self.schema(), &tx);
+        (self.db.abort_returning(tx, read)).map_err(|w| self.write_error(TxnId::NONE, w))
     }
 }
 

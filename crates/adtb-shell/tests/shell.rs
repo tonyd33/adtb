@@ -1321,6 +1321,99 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
     );
 }
 
+/// Returns the bytes of every file under `dir`, by path.
+fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(tree(&path));
+        } else {
+            out.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    out
+}
+
+/// Set the permissions of `db`, its log directory and each segment in it: `file` for the files
+/// and `dir` for the directory.
+fn permit(db: &Path, file: u32, dir: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let log = PathBuf::from(format!("{}-log", db.display()));
+    set(&log, 0o755);
+    for entry in std::fs::read_dir(&log).unwrap() {
+        set(&entry.unwrap().path(), file);
+    }
+    set(&log, dir);
+    set(db, file);
+}
+
+/// Contract: `adtb ledger verify` runs on a file its user may only read and changes no byte of
+/// the file or its log, whether it finds something or not; on a file that needs recovery it exits
+/// 2 naming the command that recovers it, and answers once that command ran.
+#[test]
+fn ledger_verify_reads_a_read_only_file_and_refuses_one_that_needs_recovery() {
+    let (dir, schema, db) = scratch("ledger-read-only");
+    create(&schema, &db);
+    let out = adtb(&["ledger", "digest", db.to_str().unwrap()], "");
+    assert!(out.status.success(), "{out:?}");
+    let line = stdout(&out).concat();
+    let (kept, last) = line.split_at(line.len() - 1);
+    let edited = format!("{kept}{}", if last == "0" { "1" } else { "0" });
+    let (good, bad) = (dir.join("good.txt"), dir.join("bad.txt"));
+    std::fs::write(&good, line).unwrap();
+    std::fs::write(&bad, edited).unwrap();
+    let verify = |db: &Path, digest: &Path| {
+        let (db, digest) = (db.to_str().unwrap(), digest.to_str().unwrap());
+        adtb(&["ledger", "verify", db, "--digest", digest], "")
+    };
+
+    permit(&db, 0o444, 0o555);
+    let before = tree(&dir);
+    for (digest, status) in [(&good, 0), (&bad, 1)] {
+        let out = verify(&db, digest);
+        assert_eq!(Some(status), out.status.code(), "{out:?}");
+        assert!(before == tree(&dir), "status {status}: a file changed");
+    }
+    permit(&db, 0o644, 0o755);
+
+    let torn = dir.join("torn.adt");
+    let options = adtb::OpenOptions::default();
+    let open = adtb::open(&db, &adtb::Log::default(), &options).unwrap();
+    open.query_text(
+        r#"insert users { name: "cy" }"#,
+        &[],
+        &adtb::CallOptions::default(),
+    )
+    .unwrap();
+    std::fs::copy(&db, &torn).unwrap();
+    let logs = |db: &Path| PathBuf::from(format!("{}-log", db.display()));
+    std::fs::create_dir(logs(&torn)).unwrap();
+    for entry in std::fs::read_dir(logs(&db)).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), logs(&torn).join(entry.file_name())).unwrap();
+    }
+    open.close().unwrap();
+    let before = tree(&dir);
+    let out = verify(&torn, &good);
+    assert_eq!(Some(2), out.status.code(), "{out:?}");
+    let at = torn.display();
+    assert_eq!(
+        format!(
+            "{at}: the file needs recovery, which writes it; run `adtb {at} -c 1` to recover it, \
+             then verify again\n"
+        ),
+        stderr(&out)
+    );
+    assert!(before == tree(&dir), "the refused verify changed a file");
+    run(&torn, "1");
+    let out = verify(&torn, &good);
+    assert_eq!(Some(0), out.status.code(), "{out:?}");
+}
+
 /// Returns the migration log directory and the bundle file `shop-1.0` of the code generator's
 /// shop fixture, which pins version 3 with that version's hash.
 fn shop() -> (PathBuf, PathBuf) {

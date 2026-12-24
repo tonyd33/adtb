@@ -280,7 +280,11 @@ old file.
 `adtb ledger verify FILE --digest D` rehashes every entry whose rows are
 present, checks each against the seal's stored entry hash, recomputes
 each root and block hash, follows the chain and compares the block D
-names with D. It reads the file at one snapshot and joins it with the
+names with D. It opens the pager to read alone
+([storage.md §2.3](storage.md#23-page-access)) with no engine over it, so
+no recovery, checkpoint, mark or seal is written and no thread runs that
+could write one, and it refuses a file that needs recovery. It reads the
+file at one snapshot and joins it with the
 archives given. Each check compares a stored value with the one
 recomputed from the stored values of the level below, so an edit is
 found at the block it edited, and an edit of a block's hash also at the

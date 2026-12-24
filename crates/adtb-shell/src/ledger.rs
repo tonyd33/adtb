@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use adtb::{CallOptions, Log, OpenOptions, Value};
+use adtb::{CallOptions, Log, OpenOptions, Value, VerifyFileError};
 use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
@@ -16,6 +16,7 @@ pub(crate) enum Tool {
     },
     /// Recompute the ledger of the database FILE, with its audit archives, and compare it with
     /// the head digest DIGEST holds, a line `adtb ledger digest` printed. Print each finding.
+    /// It only reads FILE, and refuses one that needs recovery.
     Verify {
         #[arg(value_name = "FILE", help = "the database file")]
         file: PathBuf,
@@ -142,7 +143,7 @@ fn digest(file: &Path) -> Result<bool, String> {
 }
 
 /// Run `ledger verify` on the database `file` against the digest the file `digest` holds, with
-/// the archives at `archives`, and print each finding. Returns whether it found nothing, or why
+/// the archives at `archives`, writing nothing to the database, and print each finding. Returns whether it found nothing, or why
 /// it could not run.
 fn verify(file: &Path, digest: &Path, archives: &[PathBuf]) -> Result<bool, String> {
     let read =
@@ -161,11 +162,15 @@ fn verify(file: &Path, digest: &Path, archives: &[PathBuf]) -> Result<bool, Stri
         .collect::<Result<Vec<_>, _>>()?;
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
-    let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
-    let found = db.verify_ledger(&head.bytes(), &texts);
-    let closed = db.close().map_err(|e| failed(&e));
-    let found = found.map_err(|e| failed(&e))?;
-    closed?;
+    let found = adtb::verify_ledger_file(file, &head.bytes(), &texts).map_err(|e| match e {
+        VerifyFileError::Unrecovered => {
+            let hint = format!("run `adtb {} -c 1` to recover it", file.display());
+            failed(&format!(
+                "the file needs recovery, which writes it; {hint}, then verify again"
+            ))
+        }
+        e => failed(&e),
+    })?;
     let mut out = io::stdout();
     for line in &found {
         writeln!(out, "{line}").map_err(|e| failed(&e))?;

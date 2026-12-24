@@ -503,6 +503,12 @@ naming the block or the row it is about, and nothing when the ledger
 verifies. An edit of a block sealed after the digest's block, or of an
 entry no block holds yet, can go unfound.
 
+It only reads `FILE`: it changes no byte of the file or its log, and it
+runs on a file you may read and not write. A file whose last use ended
+without a clean close may need recovery, which writes it. `adtb ledger
+verify` then prints so and exits with 2; run `adtb FILE -c 1`, which
+recovers the file and closes it, and verify again.
+
 ```sh
 $ adtb ledger digest app.adt > digest.txt
 $ adtb ledger verify app.adt --digest digest.txt --archive audit-2026-10.txt
@@ -558,7 +564,7 @@ hash is not the log's, or the edition is not one it writes.
 | 1 | `adtb ledger digest` or `adtb audit archive` was refused. |
 | 2 | `adtb ledger digest` or `adtb audit archive` could not open the file. |
 | 1 | `adtb ledger verify` found something. |
-| 2 | `adtb ledger verify` could not read the digest or an archive, the digest file holds no digest line, or the file could not be opened. |
+| 2 | `adtb ledger verify` could not read the digest or an archive, the digest file holds no digest line, or the file could not be opened or needs recovery. |
 | 0 | `adtb serve` stopped on SIGTERM or SIGINT. |
 | 1 | The shell could not connect to a server, or the server refused the connection. |
 | 2 | The arguments were wrong. |
