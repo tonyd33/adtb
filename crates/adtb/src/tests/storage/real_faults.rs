@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_lang::textual::print;
 use adtb_sys::os::{Backend, Damage, DamageKind, Faults, Lasting, OsRuntime};
@@ -12,7 +14,7 @@ use adtb_testkit::seeds::assert_reached;
 
 use crate::btree;
 use crate::runtime::FatalIo;
-use crate::testing::{Failed, Object};
+use crate::testing::{Failed, Object, Step};
 use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
 };
@@ -32,8 +34,7 @@ const TORN_P: f64 = 0.5;
 const NAMES: &str = "from c in customers select c.name";
 
 /// How many pages of `spares`, a relation no call of the workload names, a run of latent reads
-/// makes unreadable as it ends. Of each twelve runs, the three of latent reads that fail no write
-/// make six, over the floor on latent damage whatever the reads before them drew.
+/// makes unreadable as it ends, counted apart from the damage the reads before them drew.
 const PLANTED: usize = 2;
 
 const CUSTOMERS: &str = r"module shop
@@ -151,20 +152,20 @@ impl Kind {
 }
 
 /// How run `seed` is faulted. Its kind of damage goes by turns. Of each twelve runs, the first
-/// three fail writes and forces and spare the log, crashing only when a fatal I/O failure ends
-/// them, and the first and third of those have the write after their workload fail when nothing
-/// failed before; the next three spare the log, damage less, so that the reopened database may
-/// still answer, and crash; the next three damage the log too and crash; the last three spare the
-/// log and crash. A run of latent or rotting reads makes them far likelier for one read of every
-/// name, which reads pages the pool evicted; a run of latent reads keeps them for a verify after
-/// it, which reads every page. Unless a fatal I/O failure ends it, a run of latent reads ends
-/// with [`plant`].
+/// draws no fault and ends with an insert whose force fails; the next two fail writes and forces
+/// and spare the log, crashing only when a fatal I/O failure ends them; the next three spare the
+/// log, damage less, so that the reopened database may still answer, and crash; the next three
+/// damage the log too and crash; the last three spare the log and crash. A run of latent or rotting
+/// reads makes them far likelier for one read of every name, which reads pages the pool evicted; a
+/// run of latent reads draws few before it, since a read that fails ends the workload, and keeps
+/// them for a verify after it, which reads every page. Unless a fatal I/O failure ends it, a run of
+/// latent reads ends with [`plant`].
 struct Plan {
     kind: Kind,
     faults: Faults,
     burst: Faults,
     verify: Option<Faults>,
-    /// Whether the write after a workload no fatal I/O failure ended fails.
+    /// Whether the run draws no fault and fails the force of an insert after its commits.
     fails: bool,
     spare_log: bool,
     crash: bool,
@@ -174,14 +175,16 @@ impl Plan {
     fn of(seed: u64) -> Plan {
         let kind = KINDS[(seed % 3) as usize];
         let group = seed / 3 % 4;
+        let fails = group == 0 && kind == Kind::Latent;
         let mut faults = Faults {
-            fail_p: if group == 0 { 0.02 } else { 0.0 },
+            fail_p: if group == 0 && !fails { 0.05 } else { 0.0 },
             ..calm(seed)
         };
         let (mut burst, mut verify) = (faults, None);
         match kind {
+            Kind::Latent if fails => {}
             Kind::Latent => {
-                (faults.latent_p, burst.latent_p) = (0.002, 0.15);
+                (faults.latent_p, burst.latent_p) = (0.0001, 0.15);
                 verify = Some(Faults {
                     latent_p: 0.02,
                     ..calm(seed)
@@ -199,7 +202,7 @@ impl Plan {
             faults,
             burst,
             verify,
-            fails: group == 0 && kind != Kind::Corrupt,
+            fails,
             spare_log: group != 2,
             crash: group > 0,
         }
@@ -217,18 +220,21 @@ fn calm(seed: u64) -> Faults {
 
 /// What one faulted workload left: each commit acknowledged, by name, with the LSN below which
 /// the log was durable when it was; the names of the commits whose call failed, which may or may
-/// not have committed; how many fatal I/O failures there were; and whether a crash ended it.
+/// not have committed; how many fatal I/O failures there were, and how many of them were forced
+/// within an insert's commit; the damage [`plant`] caused; and whether a crash ended it.
 #[derive(Default)]
 struct Commits {
     acked: BTreeMap<String, u64>,
     refused: BTreeSet<String>,
     storage: usize,
+    forced: usize,
+    planted: Vec<Damage>,
     crashed: bool,
     marked: BTreeSet<Quarantine>,
 }
 
 /// What the search reached of one kind of damage, summed over its runs on one backend.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Tally {
     caused: usize,
     /// The pages holding lasting damage that a check found, counted at each check.
@@ -241,44 +247,64 @@ struct Tally {
     acked: usize,
 }
 
+/// Where damage came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Cause {
+    /// The faults a run draws.
+    Drawn,
+    /// [`plant`].
+    Planted,
+}
+
+impl Commits {
+    fn cause(&self, damage: &Damage) -> Cause {
+        match self.planted.contains(damage) {
+            true => Cause::Planted,
+            false => Cause::Drawn,
+        }
+    }
+}
+
 /// What the search reached, summed over its runs on one backend.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Reached {
-    kinds: BTreeMap<Kind, Tally>,
+    kinds: BTreeMap<(Cause, Kind), Tally>,
     log_damaged: usize,
-    storage: usize,
+    /// The runs a fatal I/O failure drawn ended, and those one forced within a commit did.
+    failed: usize,
+    forced: usize,
     lost: usize,
     torn: usize,
 }
 
 impl Reached {
-    fn of(&mut self, kind: Kind) -> &mut Tally {
-        self.kinds.entry(kind).or_default()
+    fn of(&mut self, of: (Cause, Kind)) -> &mut Tally {
+        self.kinds.entry(of).or_default()
     }
 
-    /// Fail unless the runs reached, on every kind of damage, damage caused, a check finding it,
-    /// a run judged with the log undamaged and an acknowledged commit read back after a crash
-    /// with the log undamaged; and a run with its log damaged, a fatal failure and a crash's
-    /// losses.
+    /// Fail unless the runs reached, on every kind of damage they drew and on the damage planted,
+    /// damage caused, a check finding it, a run judged with the log undamaged and an acknowledged
+    /// commit read back after a crash with the log undamaged; and a run with its log damaged, a
+    /// fatal failure drawn, one forced within an insert's commit and a crash's losses.
     fn assert_floors(&self) {
         let floor = |n| deep(n) as usize;
-        for kind in KINDS {
-            let t = self.kinds.get(&kind).copied().unwrap_or_default();
-            assert_reached(&format!("{kind:?} damage caused"), t.caused, floor(5));
-            assert_reached(&format!("{kind:?} damage a check found"), t.found, floor(3));
-            let strict = format!("a run causing {kind:?} damage judged with the log undamaged");
+        let drawn = KINDS.map(|kind| (Cause::Drawn, kind));
+        for of in drawn.into_iter().chain([(Cause::Planted, Kind::Latent)]) {
+            let t = self.kinds.get(&of).copied().unwrap_or_default();
+            assert_reached(&format!("{of:?} damage caused"), t.caused, floor(5));
+            assert_reached(&format!("{of:?} damage a check found"), t.found, floor(3));
+            let strict = format!("a run causing {of:?} damage judged with the log undamaged");
             assert_reached(&strict, t.strict, floor(1) + 1);
-            if READ_BESIDE.contains(&kind) {
-                let acked = format!("an acknowledged commit read back beside {kind:?} damage");
+            if READ_BESIDE.contains(&of.1) {
+                let acked = format!("an acknowledged commit read back beside {of:?} damage");
                 assert_reached(&acked, t.acked, floor(1));
             }
         }
         assert_reached("a run with its log damaged", self.log_damaged, floor(1));
-        assert_reached(
-            "a fatal I/O failure that ended a run",
-            self.storage,
-            floor(1),
-        );
+        let failed = "a fatal I/O failure drawn that ended a run";
+        assert_reached(failed, self.failed, floor(1));
+        let forced = "a fatal I/O failure forced within an insert's commit";
+        assert_reached(forced, self.forced, floor(1));
         assert_reached("an unforced write a crash dropped", self.lost, floor(300));
         assert_reached("an unforced write a crash tore", self.torn, floor(200));
     }
@@ -633,8 +659,51 @@ fn judged(
     fatal_in(seed, db, what, || judge(&on))
 }
 
-/// Insert one customer per commit, reading every name back every fifth commit, then read every
-/// name once more under `plan`'s burst, then, whether that read failed or not, verify the
+/// Have every write and force fail from when the calling thread's next commit has logged its record
+/// and is to wait for its force. Returns whether that has come.
+fn fail_next_force(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime) -> Arc<AtomicBool> {
+    let came = Arc::new(AtomicBool::new(false));
+    let (rt, seen, me) = (rt.clone(), came.clone(), std::thread::current().id());
+    db.testing().on_step(move |s| {
+        let mine = s == Step::Logged && std::thread::current().id() == me;
+        if mine && !seen.swap(true, Ordering::AcqRel) {
+            rt.set_faults(Faults {
+                fail_p: 1.0,
+                ..calm(seed)
+            });
+        }
+    });
+    came
+}
+
+/// Insert customer `i` on `db`, noting in `commits` what became of it. Returns the failure that
+/// ended it short of a fatal I/O failure, or `None` for that.
+fn insert(
+    (seed, i): (u64, usize),
+    db: &Database<OsRuntime>,
+    commits: &mut Commits,
+) -> Option<Result<(), Error>> {
+    let name = format!("\"c{i}{}\"", "x".repeat(NAME_PAD));
+    let text = format!("insert customers {{ name: {name} }}");
+    let what = format!("commit {i}");
+    few_dropped(seed, db, &format!("before {what}"));
+    let ran = call(seed, db, &what, || {
+        db.query_text(&text, &[], &CallOptions::default())
+    });
+    if let Some(Ok(_)) = &ran {
+        let durable = db.tested_pager().durable().get();
+        commits.acked.insert(name, durable);
+    } else {
+        commits.refused.insert(name);
+    }
+    if ran.is_none() {
+        commits.storage += 1;
+    }
+    ran.map(|r| r.map(drop))
+}
+
+/// Insert one customer per commit, reading every name back every fifth commit, then, when `plan`
+/// says, insert one more whose force fails, and end. Else read every name once more under `plan`'s burst, then, whether that read failed or not, verify the
 /// database under `plan`'s faults of verify when it states them. Stop at the first other call
 /// that fails. Judge each failure and each verify's findings with only `calm` faults, which
 /// stay until the next call sets its own.
@@ -648,28 +717,13 @@ fn workload(
     let failed =
         |what: &str, e: &Error| judged(seed, db, rt, what, |judge| damage_failure(judge, what, e));
     for i in 0..rows() {
-        let name = format!("\"c{i}{}\"", "x".repeat(NAME_PAD));
-        let insert = format!("insert customers {{ name: {name} }}");
-        let what = format!("commit {i}");
-        few_dropped(seed, db, &format!("before {what}"));
-        match call(seed, db, &what, || {
-            db.query_text(&insert, &[], &CallOptions::default())
-        }) {
-            Some(Ok(_)) => {
-                commits
-                    .acked
-                    .insert(name, db.tested_pager().durable().get());
-            }
+        match insert((seed, i), db, commits) {
+            Some(Ok(())) => {}
             Some(Err(e)) => {
-                commits.storage += failed(&what, &e);
-                commits.refused.insert(name);
+                commits.storage += failed(&format!("commit {i}"), &e);
                 return;
             }
-            None => {
-                commits.storage += 1;
-                commits.refused.insert(name);
-                return;
-            }
+            None => return,
         }
         if i % 5 == 4 {
             let what = format!("the read after commit {i}");
@@ -685,6 +739,18 @@ fn workload(
                 }
             }
         }
+    }
+    if plan.fails {
+        let came = fail_next_force(seed, db, rt);
+        let ended = insert((seed, rows()), db, commits);
+        let logged = came.load(Ordering::Acquire);
+        assert_eq!(
+            (true, None),
+            (logged, ended),
+            "seed {seed}: the last insert"
+        );
+        commits.forced += 1;
+        return;
     }
     rt.set_faults(plan.burst);
     let what = "the read under the burst";
@@ -715,6 +781,13 @@ fn workload(
     }
 }
 
+/// Returns the pages of the large values of constructor `ctor` of `relation`.
+fn large_pages(db: &Database<OsRuntime>, relation: &str, ctor: &str) -> Vec<Pid> {
+    let large = db.testing().large(relation, ctor);
+    let pages = db.testing().pages(large.expect("it has large values"));
+    pages.unwrap_or_else(|e| panic!("the pages of {relation}: {e:?}"))
+}
+
 /// Fill [`PLANTED`] pages of `spares`, vacuum it, so that no background vacuum writes them later.
 /// Returns the pages.
 fn fill_spares(seed: u64, db: &Database<OsRuntime>) -> Vec<Pid> {
@@ -726,20 +799,18 @@ fn fill_spares(seed: u64, db: &Database<OsRuntime>) -> Vec<Pid> {
         db.query_text(text, &[], &CallOptions::default())
             .unwrap_or_else(|e| panic!("seed {seed}: the spares: {e:?}"));
     }
-    let large = db.testing().large("shop::spares", "Spare");
-    let pages = db
-        .testing()
-        .pages(large.expect("the large values of the spares"));
-    let pages = pages.unwrap_or_else(|e| panic!("seed {seed}: the pages of the spares: {e:?}"));
+    let pages = large_pages(db, "shop::spares", "Spare");
     assert_eq!(PLANTED, pages.len(), "seed {seed}: each spare fills a page");
     pages
 }
 
 /// Make a sector of each of `pages` unreadable, and, unless the device spares the log, what a
 /// scan of it reads, by a check of each page under certain latent reads. Leave only `calm` faults.
+/// Returns the damage reported meanwhile.
 ///
 /// Precondition: the data file holds the pages.
-fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) {
+fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) -> Vec<Damage> {
+    let before = rt.damage();
     rt.set_faults(Faults {
         latent_p: 1.0,
         ..calm(seed)
@@ -750,13 +821,15 @@ fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) {
         assert_eq!(Err(PageError { pid, damage }), checked, "seed {seed}");
     }
     rt.set_faults(calm(seed));
+    let mut planted = rt.damage();
+    planted.retain(|d| !before.contains(d));
+    planted
 }
 
 /// Run [`workload`] on `db`, new on `rt`, with the background scrub and vacuum running, under
-/// the faults run `seed`'s plan states, then fail a write when the plan says and nothing failed.
-/// Unless a fatal I/O failure ended it, stop the faults, [`plant`] in a run of latent reads and
-/// judge its pages as [`judge_pages`] does. Then crash it, or close it when the plan says and no
-/// fatal failure came. Returns what the calls left.
+/// the faults run `seed`'s plan states. Unless a fatal I/O failure ended it, stop the faults,
+/// [`plant`] in a run of latent reads and judge its pages as [`judge_pages`] does. Then crash it,
+/// or close it when the plan says and no fatal failure came. Returns what the calls left.
 fn commit_under_faults(
     seed: u64,
     rt: &OsRuntime,
@@ -774,26 +847,25 @@ fn commit_under_faults(
     rt.set_faults(plan.faults);
     let mut commits = Commits::default();
     workload(seed, &db, rt, &plan, &mut commits);
-    if plan.fails && commits.storage == 0 {
-        rt.set_faults(Faults {
-            fail_p: 1.0,
-            ..calm(seed)
-        });
-        let what = "the write after the workload";
-        commits.storage += fatal_in(seed, &db, what, || db.testing().flush());
-        assert_eq!(1, commits.storage, "seed {seed}: {what} succeeds");
-    }
-    reached.storage += commits.storage;
+    reached.forced += commits.forced;
+    reached.failed += commits.storage - commits.forced;
     if commits.storage == 0 {
         rt.set_faults(calm(seed));
         let what = "the faulted database";
-        commits.storage += fatal_in(seed, &db, what, || {
+        let mut planted = Vec::new();
+        let mut ended = fatal_in(seed, &db, what, || {
             if plan.kind == Kind::Latent {
                 db.testing().flush();
-                plant(seed, &db, rt, &spares);
+                planted = plant(seed, &db, rt, &spares);
             }
-            judge_pages(seed, what, &db, rt, &BTreeSet::new(), reached);
         });
+        commits.planted = planted;
+        if ended == 0 {
+            ended = fatal_in(seed, &db, what, || {
+                judge_pages(seed, what, &db, rt, &commits, reached);
+            });
+        }
+        commits.storage += ended;
         commits.marked = db.tested_pager().quarantined();
     }
     if plan.crash || commits.storage > 0 {
@@ -817,20 +889,20 @@ fn commit_under_faults(
 /// Write every changed page of `db`, then fail unless the check of the file's pages and log, the
 /// pages the engine refused and the objects it quarantined blame only what the damage `rt`
 /// reported allows, and unless the check finds every allocated page holding damage `rt` says
-/// lasts. Count what it found in `reached`. Returns what the damage allows.
+/// lasts. Count what it found in `reached`. Returns what the damage and the marks of `left` allow.
 fn judge_pages(
     seed: u64,
     what: &str,
     db: &Database<OsRuntime>,
     rt: &OsRuntime,
-    marked: &BTreeSet<Quarantine>,
+    left: &Commits,
     reached: &mut Reached,
 ) -> Blame {
     let damage = rt.damage();
     db.testing().flush();
     let lasting = rt.lasting();
     let mut blame = Blame::of(&damage, &lasting);
-    blame.marked.clone_from(marked);
+    blame.marked.clone_from(&left.marked);
     let verified = db.testing().verify_pages();
     let mut named = BTreeSet::new();
     for finding in &verified.findings {
@@ -889,7 +961,8 @@ fn judge_pages(
                 named.contains(&page),
                 "seed {seed}: {what}: verify misses page {page}, which holds {l:?}: {verified:?}"
             );
-            reached.of(Kind::of(l.damage())).found += 1;
+            let of = (left.cause(l.damage()), Kind::of(l.damage()));
+            reached.of(of).found += 1;
         }
     }
     blame
@@ -908,10 +981,11 @@ fn judge(
     reached: &mut Reached,
 ) {
     let damage = rt.damage();
+    let of = |d: &Damage| (commits.cause(d), Kind::of(d));
     for d in &damage {
-        reached.of(Kind::of(d)).caused += 1;
+        reached.of(of(d)).caused += 1;
     }
-    let kinds: BTreeSet<Kind> = damage.iter().map(Kind::of).collect();
+    let kinds: BTreeSet<_> = damage.iter().map(of).collect();
     let mut blame = Blame::of(&damage, &rt.lasting());
     blame.marked.clone_from(&commits.marked);
     if blame.log.is_some() {
@@ -953,11 +1027,8 @@ fn judge(
                 blame.log
             );
             if commits.crashed && blame.log.is_none() {
-                let beside: BTreeSet<Kind> = damage
-                    .iter()
-                    .filter(|d| d.path() == DATA)
-                    .map(Kind::of)
-                    .collect();
+                let on_data = damage.iter().filter(|d| d.path() == DATA);
+                let beside: BTreeSet<_> = on_data.map(of).collect();
                 for kind in beside {
                     reached.of(kind).acked += commits.acked.len();
                 }
@@ -970,14 +1041,7 @@ fn judge(
         "the verify of the reopened database",
         db.verify(None),
     );
-    let blame = judge_pages(
-        seed,
-        "the reopened database",
-        &db,
-        rt,
-        &commits.marked,
-        reached,
-    );
+    let blame = judge_pages(seed, "the reopened database", &db, rt, commits, reached);
     if blame.log.is_none() {
         for kind in kinds {
             reached.of(kind).strict += 1;
