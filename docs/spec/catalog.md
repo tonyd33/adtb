@@ -2487,8 +2487,10 @@ writes every live version into a new file:
   that fails, or that the database's close stops, leaves the old file the
   database, removes what it built and records why as a `Structure`
   finding of `sys::verify_findings`; so does a compaction that stops
-  because writes outpaced the copy, or because no moment came with no
-  call running, so that the pause stays bounded; so does a failure after the switch,
+  because writes outpaced the copy, because no moment came with no
+  call running, so that the pause stays bounded, or because an entry of
+  the ledger cannot be sealed, a row of it being gone or having no wire
+  encoding ([security.md §8.3](security.md#83-ledger)); so does a failure after the switch,
   which leaves the new file the database. When the database does not
   open after a switch, every later call fails with
   `Fatal { reason: Storage {..} }` naming why.
