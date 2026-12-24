@@ -107,9 +107,9 @@ nothing. No reader maps an unknown version, key or kind to a known one.
 
 ### 1.5 Editions in an SDK
 
-Each SDK holds the edition descriptor of each edition it implements,
-as written by `adtb describe --edition`, checked in under its tree
-(§5). The client asks for one of them in an ad hoc Hello's `edition`
+`sdk/editions` holds the descriptor of each edition the SDKs implement,
+as written by `adtb describe --edition`, one tracked copy that each SDK
+reads (§5). The client asks for one of them in an ad hoc Hello's `edition`
 option and decodes every Error by the edition Ready names. A Ready
 naming an edition the SDK holds no descriptor for ends the connection
 with an error naming the edition. No SDK names a constructor id of a
@@ -182,6 +182,34 @@ wrong stream, a tag outside a value's static type
 Error whose class or reason tag the edition lacks and a non-canonical
 encoding each close the connection as malformed.
 
+The TypeScript client is asynchronous, as Node's sockets are. The Python
+client is synchronous: a call blocks its thread and returns the reply.
+Generated functions then read as any other Python function, and one
+client serves a program with threads, one without and, through
+`asyncio.to_thread`, one on an event loop; an asynchronous twin would
+double the interface and the code the generator writes. So:
+
+- Any thread may use a client. Requests of several threads run at once,
+  each on its stream, and `start_call` and `start_text` start several
+  from one thread. A thread may cancel a request another waits for.
+- The client starts no thread. It reads while some thread waits, so a
+  request started and never waited for holds its call once its credit is
+  spent. A write waits for the socket, reading meanwhile, so a server
+  that writes first cannot block it. Before a request it takes what has
+  arrived, so one made after the client could read that the server closed
+  an idle connection is known not to have been sent.
+- `Protocol` in `protocol.py` holds the state of one connection, takes
+  and gives bytes, and does no I/O: `Connection` carries it over a
+  socket, and an asynchronous client would carry the same one.
+- SCRAM binds the channel exactly when there is one: a password over TLS
+  is `SCRAM-SHA-256-PLUS`, over a Unix socket `SCRAM-SHA-256`. No option
+  asks for the other, which no listener accepts.
+- The text of an error holds nothing the server sent. A refusal's text is
+  its `detail`, and the reason's fields and the value of an Error are
+  attributes.
+- A type of 256 levels reads and writes within the interpreter's default
+  limit of 1000 frames, one frame for each level.
+
 ### 2.2 Generator
 
 Each SDK's generator reads one descriptor (§1) and writes one source
@@ -223,6 +251,27 @@ value of: an `Option` of `()`, as of an `Option`, is `Some<T>` or `null`,
 through any newtype or key. A set's encoder writes its elements in
 ascending order of their encodings, each once. The dynamic values of
 ad hoc results (§2.1) are the host values of this table.
+
+No Python source names the classes of a dynamic value, so the SDK gives
+them:
+
+- `Record` is the frozen dataclass of every record and every constructor:
+  `fields` by name and `ctor`, the constructor's name or `None`. A class
+  made for each type could not hold a field named by a keyword of Python.
+- `Choice` is the `enum.Enum` of a sum of nullary constructors, one made
+  for each result. Two of its members are equal when the names of their
+  sums, their names and their ids are. A sum of nullary constructors one
+  of whose names is no constructor name of the language is malformed. A
+  parameter takes a member of any `Enum` by its name.
+- `Key` holds a key's value and the name of its relation, and a parameter
+  takes one of its type's relation alone.
+
+A `Decimal` parameter takes any number its scale holds exactly, and a
+float parameter an `int` it holds exactly. The classes of dates and times
+convert to `datetime`, `date`, `time` and `timedelta` and from them;
+`ZonedDateTime` converts to a `datetime` of its `ZoneInfo`, which fails
+too when the host's rules of the zone give another offset, and `Period`
+converts to none, since `datetime` has no type of months.
 
 The generator refuses, writing nothing, a descriptor it does not
 accept (§1.4), one of an edition the SDK does not implement or whose
@@ -535,7 +584,9 @@ certificate and an unknown role each refused with code 2,
 from the specification: the refusal codes of
 [../spec/wire.md §3.1](../spec/wire.md#31-sequence), the byte examples
 of §4.3, §4.4 and §5.3, and the exchange of RFC 7677 §3 that
-`adtb-wire`'s tests hold.
+`adtb-wire`'s tests hold. Each SDK states them in tests of its own: the
+encoding of a value is shared but its host value is not, and what would
+make host values of a shared table is about as long as the table.
 
 ## 4. Toolchains and dependencies
 
@@ -601,16 +652,14 @@ What the dev shell holds, verified on 2026-12-23:
 ```text
 sdk/AGENTS.md, sdk/CLAUDE.md      working rules for both SDKs
 sdk/malformed.json                what a server sends and what a client then does (§2.1)
+sdk/editions/EDITION.json         edition descriptors (§1.5)
 sdk/typescript/                   package.json (no dependencies), tsconfig.json
   src/                            client, codec, SCRAM, TLS, errors
   gen/                            the generator
-  editions/EDITION.json           edition descriptors (§1.5)
   test/                           unit, end-to-end and the corpus runner
-sdk/python/
+sdk/python/                       no manifest
   adtb/                           client, codec, SCRAM, TLS, errors
-  adtb/gen/                       the generator
-  adtb/editions/EDITION.json
-  tests/
+  tests/                          unit and end-to-end
 ```
 
 `cargo xtask check` gains a stage `sdk`. It builds nothing: the build
@@ -628,6 +677,10 @@ skipped, filtered out or never ran included. Beside it run
 the TypeScript SDK's type check, its unit and its end-to-end tests, then
 its corpus runner, which takes the traces as the Rust one does, and `tsc`
 over the code it generated. The comparison for each language follows its replay.
+Beside both run the Python SDK's type check by `mypy --strict`, whose
+cache is `target/mypy`, its unit and its end-to-end tests. The Python
+generator and corpus runner are not built, so no trace is replayed in
+Python.
 
 Each runner serves its copies of the setups in the system's
 temporary directory, at most about 310 MB at once. The Rust replay
@@ -638,7 +691,7 @@ slow the tests of the suite that write files. In a whole check of 543 s on
 5 s after the suite.
  
 The stage fails when any fails, and when an edition
-descriptor under `sdk/` differs from `adtb describe --edition`. The
+descriptor of `sdk/editions` differs from `adtb describe --edition`. The
 check removes `target/sdk` before any stage starts, so nothing an
 earlier check left satisfies this one, and when the suite does not pass
 it kills the stage, or does not start it, and reports so. On fewer than
@@ -650,8 +703,9 @@ The other stages read SDK sources so:
   fails on a `package.json` under `sdk/` with a key other than those it
   lists, none of which names a package, on a file whose name ends in
   `.lock` or `.lockb`, on another manifest or lock file by the names it
-  lists, on an installed package and on a file
-  there holding an em dash.
+  lists, Python's `pyproject.toml`, `setup.py` and requirements among
+  them, on the block a Python script declares dependencies in, on an
+  installed package and on a file there holding an em dash.
 - size: counts Rust only. A source under `sdk/` past 1500 lines fails
   the repo stage, as a production source under `crates/` past it fails
   its own; an edition descriptor is no source.
@@ -699,8 +753,8 @@ Non-binding.
 | Descriptor and traces | `adtb describe` over a function `adtb` exports for the server's wire types; the export, the setup file and the comparison of §3; a Rust replayer that runs the traces through `adtb-client` against `adtb serve`; the `sdk` stage; the Node and Python packages in `devenv.nix` | The Rust replayer's observations pass the comparison over the whole corpus with the floor; for every bundle of the corpus, each call's descriptor result type is the one the server's ResultType gives for the same query |
 | TypeScript client | §2.1 in TypeScript; the edition descriptor; unit tests on the specification's examples | §3.6 passes, and every trace with no `call` operation passes the comparison |
 | TypeScript generator and runner | §2.2 and §3.3 in TypeScript; `tsc` over the SDK and the corpus' generated code | Every trace passes the comparison with the floor |
-| Python client | As the TypeScript client | As above |
-| Python generator and runner | As the TypeScript generator | As above |
+| Python client | As the TypeScript client | §3.6 passes with calls no generator wrote |
+| Python generator and runner | As the TypeScript generator | As the TypeScript generator |
 
 Each round is about 1500 lines. The two Python rounds may run beside
 the TypeScript rounds once the first round lands. The Rust replayer

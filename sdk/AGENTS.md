@@ -7,10 +7,11 @@ Clients of the wire protocol in other languages, one directory each. The contrac
   is tracked, and the type checker comes from `devenv.nix`. The repository stage fails on a
   `package.json` with a key it does not know, on every file whose name ends in `.lock` or `.lockb`, on
   each other manifest and lock file `managed` in `xtask/src/repo/sdk.rs` knows by its name, on an
-  installed package, on an em dash and on a source past 1500 lines. It knows no other manifest.
+  installed package, on the metadata block of a Python script, on an em dash and on a source past 1500
+  lines. It knows no other manifest.
 - The comment rules of the root `AGENTS.md` hold here by review: no lint reads these sources.
 - No source names a constructor id of a prelude sum. Each comes from the edition descriptors under
-  `typescript/editions`, each written by the `describe` command of the `adtb` binary; the `sdk` stage fails when
+  `editions`, which every SDK reads, each written by the `describe` command of the `adtb` binary; the `sdk` stage fails when
   one differs from what the command writes.
 - Decode by the type alone. A tag, kind, key, code or flag no table lists ends the connection as
   malformed. Check a length, count or depth read from the wire before allocating for it.
@@ -64,3 +65,20 @@ observed for the comparison. From the workspace root, with the traces of `cargo 
 is a defect of it, never a new entry of `serve-differs.txt`. The runner serves copies of the setups in the system's temporary
 directory: the servers flush their files about 26 times a trace, and on a disk that slows every test
 that writes one.
+
+## Python
+
+`python/adtb` is the client, synchronous, without a manifest. Its generator and corpus runner are not
+built. In `sdk/python`, in the dev shell, with `ADTB_BIN` and `ADTB_TLS` as above for the last:
+
+    mypy --strict --cache-dir ../../target/mypy adtb tests
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/unit -t .
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/e2e -t .
+
+- `Protocol` does no I/O and reads no clock. What waits or locks goes in `python/adtb/connection.py`.
+- Raise an error that stands for one of the runtime's after the `except` block, never in it: the
+  runtime's would be its `__context__`, and can quote the value. `python/tests/held.py` checks an error
+  for this.
+- The text of an error holds nothing read from the server, a count or a name included.
+- What reads or writes a type takes one frame of the interpreter for each level the type nests. A
+  helper between it and its own recursion takes a second, and a type of 256 levels then has too few.

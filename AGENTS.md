@@ -49,7 +49,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   tracked tree lacks, and on a page under `docs/manual`, `docs/spec` or `docs/design` that
   `docs/SUMMARY.md` omits or a path it lists that is no tracked file, and on any file named
   `*_tests.rs`, printing where the test goes instead, and, under `sdk/`, on a manifest that may declare
-  a dependency, a lock file, an installed package, an em dash and a source past 1500 lines. With REVSET it
+  a dependency, the metadata block of a Python script, a lock file, an installed package, an em dash and a source past 1500 lines. With REVSET it
   also checks the lint and structure allowlists, the size budget and the upward references
   against those of the parent of REVSET's root.
   First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and,
@@ -70,9 +70,11 @@ For a fresh clone, host prerequisites and optional editor setup, read
   not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
   start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
-  from the trace's descriptors, and `tsc` then checks all of that code. Before that replay it checks `sdk/typescript`: that each
-  edition descriptor is what `adtb describe --edition` writes, its types with `tsc`, and its unit
-  tests and its end-to-end tests against `adtb serve` with `node --test`. Each of its steps runs as a process group of its own,
+  from the trace's descriptors, and `tsc` then checks all of that code. Before that replay it checks the types of `sdk/typescript`
+  with `tsc`, and its unit tests and its end-to-end tests against `adtb serve` with `node --test`. Beside
+  both it checks `sdk/python` alike with `mypy --strict`, whose cache is `target/mypy`, and `unittest`; no trace
+  is replayed in Python. Before all of them it checks that each edition descriptor under `sdk/editions` is what
+  `adtb describe --edition` writes. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.
   In the memory scope on 8 or more cores the build runs beside clippy, which builds into
   `target/clippy`, and once it passes the suite, the damage profile and the `sdk` stage run at once, the damage
