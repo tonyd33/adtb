@@ -415,7 +415,8 @@ impl<R: Runtime> Engine<R> {
             looked.install(served, &self.db.calls_held(), at);
             return Ok(());
         }
-        let _writer = self.bundle_writer(OnWait::here())?;
+        let grant = self.db.charge(charge)?;
+        let _writer = self.bundle_writer(OnWait::here(), &grant)?;
         let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
         let planned = self.replan_in(&tx, (served, owed), &call_id, &mut |_, insert, row| {
@@ -429,7 +430,6 @@ impl<R: Runtime> Engine<R> {
         let rel = engine_relation(self.schema(), engine_rel::PLANS);
         let done = planned.and_then(|planned| {
             if !new_rows.is_empty() {
-                let grant = self.db.charge(charge)?;
                 self.swap_rows_in((&tx, &grant), self.schema(), rel, Old::Rows(old), new_rows)?;
             }
             Ok(planned)

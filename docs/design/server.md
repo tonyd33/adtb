@@ -911,9 +911,11 @@ One lock excludes each other the writes that replace rows of the deployed
 bundles, their plans, the settings, roles, grants, credentials and peer
 mappings. A served command or statement that finds it held, or finds an
 offline rebuild holding writes, takes no effect and looks again every
-5 ms; a statement limit stops a command's wait as any other. The engine's
-own rows take their memory from the call's grant, else from one outside
-the query memory budget bounded by the per-query bound.
+5 ms; a statement limit stops a command's wait as any other. Whoever
+takes the lock has its memory grant already, and asks the query memory
+budget for none while it holds the lock. The engine's own rows take their
+memory from the call's grant, else from one outside the query memory
+budget bounded by the per-query bound.
 
 `adtb_sys::worker::HeldWait` lists the waits that may hold a worker.
 `PrivateDatabase` is the only one: a database an open, a restore or a

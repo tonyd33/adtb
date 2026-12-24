@@ -1142,7 +1142,8 @@ pub(super) struct StoredLock {
     /// Held across every write of a call or a replan that replaces or deletes a row of
     /// `catalog::bundles`, `settings`, `plans`, `grants`, `roles`, `credentials` or
     /// `peer_mappings`, so that the row a writer reads from `stored` is the one its write
-    /// replaces, and none waits for another transaction's write of the row.
+    /// replaces, and none waits for another transaction's write of the row. A holder takes its
+    /// memory grant first, and asks the query memory budget for none until it lets go.
     writer: Ranked<()>,
 }
 
@@ -1174,13 +1175,15 @@ impl StoredLock {
 }
 
 impl<R: Runtime> Engine<R> {
-    /// Returns the writer of the deployed bundles once no other holds its lock.
+    /// Returns the writer of the deployed bundles once no other holds its lock, for a caller that
+    /// writes under `_grant`.
     ///
     /// Fail with `Blocked` for a call that suspends, while another does or an offline rebuild
     /// holds writes.
     pub(super) fn bundle_writer(
         &self,
         wait: OnWait<write::Rerun>,
+        _grant: &Arc<exec::Grant>,
     ) -> Result<BundleWriter<'_, R>, write::Error> {
         match wait {
             OnWait::Park(own) => Ok(BundleWriter {
@@ -1207,9 +1210,10 @@ impl<R: Runtime> Engine<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Returns [`Engine::bundle_writer`] for a call of the program's own.
+    /// Returns [`Engine::bundle_writer`] for a call of the program's own, which writes under a
+    /// grant outside the query memory budget.
     pub(super) fn own_writer(&self) -> Result<BundleWriter<'_, R>, Error> {
-        let writer = self.bundle_writer(OnWait::here());
+        let writer = self.bundle_writer(OnWait::here(), &self.db.engine_grant());
         writer.map_err(|e| self.write_error(super::TxnId::NONE, e))
     }
 
@@ -1299,7 +1303,7 @@ impl<R: Runtime> Entered<'_, R> {
         p: &Prepared,
         (grant, bounds): (&Arc<exec::Grant>, &Bounds),
     ) -> Result<Option<DynRows>, Halt<Refusal>> {
-        let writer = || self.bundle_writer(HoldWait::of(bounds).stop(self.rt.now()).wait);
+        let writer = || self.bundle_writer(HoldWait::of(bounds).stop(self.rt.now()).wait, grant);
         let done = match c {
             Command::RetireBundle(b) => self.retire(&writer()?, &bundle_name(b), p, grant),
             Command::RegisterBundle(path) => {

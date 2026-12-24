@@ -797,7 +797,7 @@ impl<R: Runtime> Engine<R> {
         held: &VacuumHold<'_, R>,
     ) -> Result<DynRows, write::Error> {
         let schema = p.schema();
-        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait)?;
+        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait, grant)?;
         let codec = Codec::<SettingRow>::new(schema);
         let settings = codec.relation();
         let def = schema.relation(settings).elem_def;

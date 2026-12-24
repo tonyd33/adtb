@@ -1,5 +1,5 @@
-//! The calls that wait for a vacuum of a server: each is answered however the thread that runs
-//! the vacuums ends.
+//! The calls that wait for a vacuum of a server and for its replan: each is answered however the
+//! thread that runs the vacuums ends, and a replan ends beside calls that hold the query memory.
 
 use super::super::stop::is_storage;
 use super::*;
@@ -133,4 +133,79 @@ fn a_fatal_failure_on_any_thread_answers_every_call_that_waits_for_a_vacuum() {
             profile::assert_reached(&format!("{text:?} beside {fails:?}"), n, 2);
         }
     }
+}
+
+/// Commands that take a grant of the query memory and then the lock of the writers of the
+/// deployed bundles.
+const HOLDERS: [&str; 2] = [
+    "set setting RetryLimit = { retries: 3 }",
+    "set setting TransactionLimit = { limit: None }",
+];
+
+/// Run a served vacuum, whose statistics replan the bundle, beside in process calls of each of
+/// [`HOLDERS`] at a budget of one call's memory, each begun while the vacuum runs, and require
+/// each ended. Returns how many plans the replan superseded.
+fn replanned(seed: u64) -> usize {
+    let (db, go) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
+    let superseded = Arc::new(Mutex::new(0));
+    let (kept, held, out) = (db.clone(), go.clone(), superseded.clone());
+    let prepare = move |rt: &SimRuntime, db: Database<SimRuntime>| {
+        let memory = Some(4 << 20);
+        let memory = (adtb::QueryMemory::default().with_budget(memory)).with_per_query(memory);
+        let db = alone(rt, unlimited(rt, db), memory);
+        let (rt, go) = (rt.clone(), held);
+        db.testing().on_step(move |s| {
+            if matches!(s, Step::Vacuum(_)) {
+                while !go.load(Ordering::Acquire) {
+                    nap(&rt, Duration::from_millis(1));
+                }
+            }
+        });
+        *kept.lock().expect("unpoisoned") = Some(db.clone());
+        db
+    };
+    served_to(seed, 20, Ending::Shutdown, prepare, move |rt, addr| {
+        let db = db.lock().expect("unpoisoned").take().expect("prepared");
+        let mut c = ready(rt, addr, None).0;
+        sent(&mut c, BEHIND[0], None);
+        nap(rt, Duration::from_millis(20));
+        let ended: Vec<_> = (HOLDERS.iter())
+            .map(|text| {
+                let (db, done) = (db.clone(), Arc::new(AtomicBool::new(false)));
+                let set = done.clone();
+                let t = rt.spawn("holder", move || {
+                    write(&db, text);
+                    set.store(true, Ordering::Release);
+                });
+                (t, done)
+            })
+            .collect();
+        nap(rt, Duration::from_millis(20));
+        go.store(true, Ordering::Release);
+        end_of(&last_within(&mut c, WAIT, &format!("seed {seed}")));
+        let by = rt.now() + WAIT;
+        for (t, done) in ended {
+            while !done.load(Ordering::Acquire) {
+                assert!(rt.now() < by, "seed {seed}: a command waits on");
+                nap(rt, Duration::from_millis(1));
+            }
+            rt.join(t);
+        }
+        let old = "from p in catalog::plans where p.state != Current select p.id";
+        *out.lock().expect("unpoisoned") = shown(&db, old);
+        c.close();
+        Vec::new()
+    });
+    let superseded = superseded.lock().expect("unpoisoned");
+    *superseded
+}
+
+/// A replan and the calls that hold the whole query memory and wait to write the deployed bundles
+/// all end.
+#[test]
+fn a_replan_ends_beside_calls_that_hold_the_query_memory() {
+    let seeds = profile::sweep(200..204);
+    let cases = (seeds.end - seeds.start) as usize;
+    let replans = seeds.filter(|seed| replanned(*seed) > 0).count();
+    profile::assert_reached("a replan that superseded a plan", replans, cases);
 }

@@ -7,6 +7,7 @@ use crate::runtime::{Instant, Runtime};
 use adtb_sys::worker::OwnThread;
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
+use crate::ranks;
 
 use super::{Bounds, Database, Error, OnWait, Stop, Txn};
 
@@ -274,7 +275,14 @@ impl<R: Runtime> Database<R> {
     ///
     /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, and with the
     /// statement limit of the queue's byte bound when the call alone passes it.
+    ///
+    /// Precondition: the calling thread does not hold the bundle writer lock, which the holder of
+    /// a grant may wait for.
     pub(crate) fn request_grant(&self, entry: &Entry, ask: &Ask) -> Result<Requested, Error> {
+        assert!(
+            !ranks::BUNDLE_WRITER.held_here(),
+            "a grant of the query memory budget is asked for under the bundle writer lock"
+        );
         self.within_byte_bound(entry.bytes)?;
         let quota = ask.bundle.as_ref().map(|(name, share)| {
             let bytes = self.quota_bytes(*share);
