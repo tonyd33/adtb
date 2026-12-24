@@ -8,6 +8,7 @@ use adtb_wire::wire::{Begin, Commit, read_txn};
 
 use super::*;
 
+const DENIED: u64 = 72;
 const TRANSACTION_EXPIRED: u64 = 82;
 const TRANSACTION_BUSY: u64 = 83;
 /// The id of the prelude's `True`.
@@ -148,6 +149,60 @@ fn a_transaction_reads_its_own_writes_in_order_and_commit_makes_them_visible() {
         );
         c.close();
         other.close();
+        Vec::new()
+    });
+}
+
+/// Texts of one transaction whose frames arrive together: each is checked against the temp
+/// relations the ones before it declared, reads none of their rows under a relation of its own,
+/// and is refused in its turn on its own stream.
+#[test]
+fn texts_sent_in_one_write_are_checked_in_the_order_received() {
+    served(38, 0, |rt, addr| {
+        let (mut c, _) = ready(rt, addr, None);
+        let t = begin(&mut c, 1, &Begin::default());
+        let sent = |stream: u32, text: &str| {
+            let call = CallText {
+                text: text.into(),
+                format: wire::Format::Rows,
+                credit: CREDIT,
+                params: Vec::new(),
+                options: inside(t),
+            };
+            framed(
+                stream,
+                Kind::CallText,
+                &call.write().expect("the CallText encodes"),
+            )
+        };
+        let batch = [
+            sent(3, "temp relation t : { n: I64 }\ninsert t { n: 7 }"),
+            sent(
+                5,
+                "temp relation u : { name: Text }\nfrom r in u select r.name\nfrom r in t select r.n",
+            ),
+            sent(7, "from r in v select r.n"),
+        ];
+        c.send(&batch.concat());
+        let got = finals(&mut c, &[3, 5, 7]);
+        assert_eq!((0, 1), (end_of(&got[&3].1).rows, end_of(&got[&5].1).rows));
+        let rows: Vec<&Message> = (got[&5].0.iter())
+            .filter(|m| m.kind == Kind::Rows)
+            .collect();
+        assert_eq!(1, rows.len(), "{rows:?}");
+        assert_eq!(vec![Value::Int(7)], rows_of(rows[0], &Type::I64));
+        let denied = text_arg("role `web` may not run this text");
+        assert_eq!(reason(REJECTED, DENIED, &denied), error_of(&got[&7].1));
+        c.send(&sent(
+            9,
+            "from r in t, s in u select r.n\nfrom r in t select r.n",
+        ));
+        assert_eq!(
+            1,
+            end_of(&until_final(&mut c, 9).1).rows,
+            "both relations stay"
+        );
+        c.close();
         Vec::new()
     });
 }

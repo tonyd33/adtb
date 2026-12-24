@@ -16,6 +16,7 @@ mod limits_search;
 mod metrics;
 mod name_oracle;
 mod network;
+mod pipeline_search;
 mod principal;
 mod registered;
 mod registry;
