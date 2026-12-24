@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use adtb::testing::{Reindex, Step};
 use adtb_testkit::profile;
 use adtb_wire::wire::{Begin, read_txn};
 
@@ -347,8 +349,8 @@ fn settled(rt: &SimRuntime, db: &Database<SimRuntime>, case: &str) {
     }
 }
 
-/// Hold a vacuum a call waits for at a budget of 0 beside a call of each of [`BEHIND`], ended in
-/// turn by each of [`ENDS`]. Every other connection is answered meanwhile, the vacuum runs while
+/// Hold a vacuum a call waits for at a budget of 0 beside two calls of each of [`BEHIND`], ended
+/// by two of [`ENDS`] in turn. Every other connection is answered meanwhile, the vacuum runs while
 /// its first call waits for it, and it stops once that call is cancelled.
 fn behind(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>) {
     let db = Arc::new(Mutex::new(None));
@@ -366,10 +368,11 @@ fn behind(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>
             let db = db.lock().expect("unpoisoned").take().expect("prepared");
             let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
             let mut first = ready(rt, addr, None).0;
-            let mut calls: Vec<(Client, &'static str, Cause)> = (0..BEHIND.len())
+            let mut calls: Vec<(Client, &'static str, Cause)> = (0..2 * BEHIND.len())
                 .map(|n| {
-                    let end = ENDS[(seed as usize + n) % ENDS.len()];
-                    (ready(rt, addr, None).0, BEHIND[n], end)
+                    let (round, nth) = (n / BEHIND.len(), n % BEHIND.len());
+                    let end = ENDS[(seed as usize + nth + round) % ENDS.len()];
+                    (ready(rt, addr, None).0, BEHIND[nth], end)
                 })
                 .collect();
             sent(&mut first, BEHIND[0], None);
@@ -615,4 +618,337 @@ fn a_worker_waiting_for_a_page_another_reads_hands_on_the_requests_it_receives()
         slowed += usize::from(*took.lock().expect("unpoisoned") >= SLOW);
     }
     assert!(slowed >= 3, "{slowed} cases waited for the slow read");
+}
+
+/// What the engine does that a call or a step of a connection must wait for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Gate {
+    /// An offline rebuild of `catalog::audit`.
+    Audit,
+    /// A compaction waiting for a call to end before it switches.
+    Switch,
+    /// Another write of the deployed bundles, waiting for the device.
+    Writer,
+}
+
+/// The handshake limit of the listener a gate is held beside.
+const HANDSHAKE: Duration = Duration::from_millis(600);
+
+const GATES: [Gate; 3] = [Gate::Audit, Gate::Switch, Gate::Writer];
+
+/// Statements that write rows of the engine's own, each naming its role or setting once.
+const MANAGED: [&str; 5] = [
+    "retire bundle tool-1.0",
+    "create role made",
+    "drop role spare",
+    "set setting RetryLimit = { retries: 3 }",
+    "map peer \"else*\" on local to web",
+];
+/// A text `web` may not run at [`Gate::Audit`], refused with a `Denied` row as it is submitted.
+const DENIED: &str = "set setting RetryLimit = { retries: 3 }";
+/// A text that does not check, refused with a `Call` row as it is submitted.
+const UNCHECKED: &str = "from c in shop::absent select c";
+
+fn texts_at(gate: Gate) -> &'static [&'static str] {
+    match gate {
+        Gate::Audit => &[
+            PLAIN,
+            "insert shop::customers { name: \"new\" }",
+            DENIED,
+            UNCHECKED,
+        ],
+        Gate::Switch => &[PLAIN, VERIFY, LATER, UNCHECKED],
+        Gate::Writer => &MANAGED,
+    }
+}
+
+/// Returns whether `m`, the last message of a call held at `gate`, is an answer wire.md gives it:
+/// its rows or, for a call that a switch stops, `Retry { Shutdown }`, or its refusal.
+fn answers(gate: Gate, text: &str, m: &Message) -> bool {
+    let refused = (gate == Gate::Audit && text == DENIED) || text == UNCHECKED;
+    let stopped = gate == Gate::Switch
+        && m.kind == Kind::Error
+        && error_of(m) == reason(RETRY, SHUTDOWN, &[]);
+    stopped || (if refused { Kind::Error } else { Kind::End }) == m.kind
+}
+
+/// Returns how many `Login` rows the audit holds.
+fn logged_in(db: &Database<SimRuntime>) -> usize {
+    shown(db, "from a in catalog::audit.Login select a.seq")
+}
+
+/// Run a call of the program's that ends once `stop` is cancelled, and wait until a compaction that
+/// waits for it lets no other in. Returns its thread, and the thread of one it holds.
+fn paused(
+    rt: &SimRuntime,
+    db: &Database<SimRuntime>,
+    stop: &adtb::CancelToken,
+    case: &str,
+) -> [ThreadId; 2] {
+    let (held, cancel) = (db.clone(), Some(stop.clone()));
+    let holder = rt.spawn("holder", move || {
+        let options = adtb::CallOptions {
+            cancel,
+            ..adtb::CallOptions::default()
+        };
+        let got = held.query_text(BEHIND[0], &[], &options).map(|_| ());
+        let reason = adtb::RejectReason::Cancelled;
+        assert_eq!(Err(adtb::Error::Rejected { reason }), got);
+    });
+    nap(rt, Duration::from_millis(5));
+    write(db, "compact into \"moved.adt\"");
+    let by = rt.now() + WAIT;
+    loop {
+        assert!(rt.now() < by, "{case}: the engine pauses its calls");
+        let done = Arc::new(AtomicBool::new(false));
+        let (db, set) = (db.clone(), done.clone());
+        let t = rt.spawn("probe", move || {
+            shown(&db, "from c in shop::customers select c");
+            set.store(true, Ordering::Release);
+        });
+        nap(rt, Duration::from_millis(20));
+        if !done.load(Ordering::Acquire) {
+            return [holder, t];
+        }
+        rt.join(t);
+    }
+}
+
+/// Returns a connection that sent a Hello `web` may make and one that sent one it may not, each
+/// with the kind of its answer.
+fn greeted(rt: &SimRuntime, addr: &Addr) -> [(Client, Kind); 2] {
+    [("web", Kind::Ready), ("spare", Kind::Error)].map(|(role, kind)| {
+        let mut c = Client::connect(rt, addr);
+        c.greet(&hello(None, "peer", role));
+        (c, kind)
+    })
+}
+
+/// A gate held shut until it is opened.
+struct Shut {
+    go: Arc<AtomicBool>,
+    stop: adtb::CancelToken,
+    threads: Vec<ThreadId>,
+}
+
+/// Shut `gate` of `db`.
+fn shut_gate(rt: &SimRuntime, db: &Database<SimRuntime>, gate: Gate, case: &str) -> Shut {
+    let (at, go) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let stop = adtb::CancelToken::new();
+    let threads = match gate {
+        Gate::Switch => paused(rt, db, &stop, case).into(),
+        Gate::Audit | Gate::Writer => {
+            let held = match gate {
+                Gate::Audit => Step::Reindex(Reindex::CatchUp),
+                _ => Step::Logged,
+            };
+            let (rt2, at2, go) = (rt.clone(), at.clone(), go.clone());
+            db.testing().on_step(move |s| {
+                if s == held && !at2.swap(true, Ordering::AcqRel) {
+                    while !go.load(Ordering::Acquire) {
+                        nap(&rt2, Duration::from_millis(5));
+                    }
+                }
+            });
+            let writer = db.clone();
+            let run = move || match gate {
+                Gate::Audit => write(&writer, "reindex catalog::audit offline"),
+                _ => (writer.role_authority().drop_role("gone")).expect("it drops"),
+            };
+            let by = rt.now() + WAIT;
+            let thread = rt.spawn("holder", run);
+            while !at.load(Ordering::Acquire) {
+                assert!(rt.now() < by, "{case}: the gate is held");
+                nap(rt, Duration::from_millis(1));
+            }
+            vec![thread]
+        }
+    };
+    Shut { go, stop, threads }
+}
+
+/// Returns the database a search of `gate` runs on.
+fn gated_db(rt: &SimRuntime, db: Database<SimRuntime>, gate: Gate) -> Database<SimRuntime> {
+    let db = match gate {
+        Gate::Switch => stalled(rt, db),
+        Gate::Audit | Gate::Writer => unlimited(rt, db),
+    };
+    let authority = db.role_authority();
+    authority.create_role("spare").expect("the role");
+    authority.create_role("gone").expect("the role");
+    if gate == Gate::Writer {
+        for c in [adtb::Capability::Schema, adtb::Capability::Configure] {
+            (authority.grant_capability("web", c, false)).expect("the capability");
+        }
+        let text = format!(
+            "bundle tool-1.0 pins {} ({}) edition \"2026-10\" lease 8d\nquery one () -> I64 = 1\n",
+            LOG.len(),
+            hex(&version_hash())
+        );
+        let web = authority.session("web").expect("the session");
+        let reg = Registration::bundle(text).expect("the bundle parses");
+        authority.register(&web, &reg).expect("it registers");
+    }
+    db
+}
+
+/// Require the Ping of the connection of each of `calls` answered. Returns whether each call waits
+/// yet.
+fn waiting_calls(calls: &mut [(Client, &'static str)], case: &str) -> Vec<bool> {
+    let is_last = |m: &Message| matches!(m.kind, Kind::End | Kind::Error);
+    let waits = calls.iter_mut().map(|(c, text)| {
+        c.message(0, Kind::Ping, &[7; 8]);
+        let by = c.rt.now() + SOON;
+        while !c.got.iter().any(|m| m.kind == Kind::Pong) && c.rt.now() < by {
+            if let Some(bytes) = c.recv(by) {
+                c.take(&bytes);
+            }
+        }
+        let at = c.got.iter().position(|m| m.kind == Kind::Pong);
+        let at = at.unwrap_or_else(|| panic!("{case}, {text:?}: the Ping of a waiting call"));
+        c.got.remove(at);
+        !c.got.iter().any(is_last)
+    });
+    waits.collect()
+}
+
+/// While the audit takes no row, require that the call of `early`, cancelled, is not answered, and
+/// that `logins` end unanswered at the handshake limit with no `Login` row past the `before`.
+fn unrecorded(
+    early: &mut Client,
+    logins: [(Client, Kind); 2],
+    (db, before): (&Database<SimRuntime>, usize),
+    case: &str,
+) {
+    early.message(1, Kind::Cancel, &[]);
+    let got = early.next_within(SOON).map(|m| m.kind);
+    assert_eq!(None, got, "{case}: a call is answered once its row commits");
+    for (mut c, _) in logins {
+        assert!(
+            c.closed_within(2 * HANDSHAKE),
+            "{case}: a login ends at the handshake limit"
+        );
+        c.close();
+    }
+    assert_eq!(
+        before,
+        logged_in(db),
+        "{case}: no login unanswered is recorded"
+    );
+}
+
+/// Hold `gate` beside calls and logins that wait for it, one call cancelled and one whose client
+/// leaves among them, and require the cancelled one, the Pings of every other connection and of each
+/// that waits answered meanwhile; then open it and require every call and
+/// login answered, with one `Login` row for each Hello answered.
+fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str), usize>>>) {
+    let db = Arc::new(Mutex::new(None));
+    let (kept, reached) = (db.clone(), reached.clone());
+    let prepare = move |rt: &SimRuntime, db: Database<SimRuntime>| {
+        let db = gated_db(rt, db, gate);
+        *kept.lock().expect("unpoisoned") = Some(db.clone());
+        db
+    };
+    let listen = |server: &Server<SimRuntime>| {
+        let at = Endpoint::Unix(PathBuf::from("/run/adtb/wire.sock"));
+        let settings = Settings {
+            handshake: HANDSHAKE,
+            ..Settings::default()
+        };
+        server.listen(at, settings).expect("it listens")
+    };
+    served_with(seed, 0, Ending::Prompt, prepare, listen, move |rt, addr| {
+        let db = db.lock().expect("unpoisoned").take().expect("prepared");
+        let case = format!("seed {seed}, {gate:?}");
+        let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
+        let texts = texts_at(gate);
+        let mut calls: Vec<(Client, &'static str)> = (0..texts.len())
+            .map(|n| {
+                (
+                    ready(rt, addr, None).0,
+                    texts[(seed as usize + n) % texts.len()],
+                )
+            })
+            .collect();
+        let mut early = ready(rt, addr, None).0;
+        let [mut cancelled, mut left] = [0; 2].map(|_| ready(rt, addr, None).0);
+        let mut w = (gate == Gate::Audit).then(|| writer(rt, addr));
+        if gate == Gate::Audit {
+            sent(&mut early, VERIFY, None);
+            nap(rt, Duration::from_millis(20));
+        }
+        let before = logged_in(&db);
+        let shut = shut_gate(rt, &db, gate, &case);
+        for (c, text) in &mut calls {
+            sent(c, text, None);
+        }
+        let mut logins = greeted(rt, addr);
+        sent(&mut cancelled, texts[0], None);
+        sent(&mut left, texts[0], None);
+        nap(rt, Duration::from_millis(50));
+        ended(cancelled, Cause::Cancel, &case);
+        ended(left, Cause::Disconnect, &case);
+        for c in &mut idle {
+            pinged(c, &case);
+        }
+        let waits = waiting_calls(&mut calls, &case);
+        if gate == Gate::Audit {
+            unrecorded(&mut early, logins, (&db, before), &case);
+            logins = greeted(rt, addr);
+        }
+        shut.go.store(true, Ordering::Release);
+        shut.stop.cancel();
+        if let Some((w, t)) = &mut w {
+            w.message(5, Kind::Rollback, &t.to_le_bytes());
+        }
+        for ((mut c, text), waited) in calls.into_iter().zip(waits) {
+            let last = last_within(&mut c, WAIT, &format!("{case}, {text:?}"));
+            assert!(answers(gate, text, &last), "{case}, {text:?}: {last:?}");
+            *(reached.lock().expect("unpoisoned"))
+                .entry((gate, text))
+                .or_default() += usize::from(waited);
+            c.close();
+        }
+        let answered = logins.len();
+        for (mut c, kind) in logins {
+            assert_eq!(kind, c.next().kind, "{case}: a login is answered");
+            c.close();
+        }
+        let recorded = logged_in(&db);
+        assert_eq!(before + answered, recorded, "{case}: one row a login");
+        if gate == Gate::Audit {
+            let last = last_within(&mut early, WAIT, &case);
+            assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "{case}");
+        }
+        shut.threads.into_iter().for_each(|t| rt.join(t));
+        drop(db);
+        (idle.into_iter().chain([early]))
+            .chain(w.map(|(w, _)| w))
+            .for_each(Client::close);
+        Vec::new()
+    });
+}
+
+/// Hold each gate, and leave a worker free for every connection but those that wait.
+#[test]
+fn calls_and_logins_waiting_for_the_engine_leave_every_other_connection_answered() {
+    let reached = Arc::new(Mutex::new(BTreeMap::new()));
+    let short = |r: &BTreeMap<(Gate, &'static str), usize>| {
+        let all = GATES
+            .iter()
+            .flat_map(|g| texts_at(*g).iter().map(|t| (*g, *t)));
+        all.filter(|k| r.get(k).copied().unwrap_or(0) < 2)
+            .collect::<Vec<_>>()
+    };
+    profile::sweep_until(160..164, &mut |seed| {
+        for gate in GATES {
+            gated(seed, gate, &reached);
+        }
+        !short(&reached.lock().expect("unpoisoned")).is_empty()
+    });
+    let reached = reached.lock().expect("unpoisoned");
+    assert_eq!(Vec::<(Gate, &str)>::new(), short(&reached), "{reached:?}");
 }
