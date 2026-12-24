@@ -139,6 +139,7 @@ impl<R: Runtime> Engine<R> {
                     done: OnceLock::new(),
                     wakers: Lock::default(),
                 });
+                v.0.retain(|a| a.strong_count() > 0);
                 v.0.push_back(Arc::downgrade(&asked));
                 asked
             });
