@@ -415,6 +415,7 @@ pub struct Struck {
     at: u64,
     kind: OpKind,
     path: Option<String>,
+    offset: Option<u64>,
 }
 
 impl Struck {
@@ -428,6 +429,11 @@ impl Struck {
 
     pub fn path(&self) -> Option<&str> {
         self.path.as_deref()
+    }
+
+    /// Returns the offset of a read or write.
+    pub fn offset(&self) -> Option<u64> {
+        self.offset
     }
 }
 
@@ -767,6 +773,10 @@ impl Planner {
             at,
             kind: op.kind(),
             path: path.map(str::to_owned),
+            offset: match op {
+                Op::Read { offset, .. } | Op::Write { offset, .. } => Some(*offset),
+                _ => None,
+            },
         });
         Some(action)
     }

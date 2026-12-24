@@ -27,8 +27,8 @@ fn an_entry_changed_past_the_stride_read_is_refused_naming_it_when_the_rest_is_c
             panic!("the entry opens");
         };
         let changed = vec![7; STRIDE];
-        fs.write(&path, file, 2 * STRIDE as u64, &changed).unwrap();
-        fs.close(&path, file).unwrap();
+        fs.write(&file, 2 * STRIDE as u64, &changed).unwrap();
+        fs.close(&file).unwrap();
         let mut entry = dump.entry("data/x").unwrap();
         let mut first = vec![0; STRIDE];
         entry.read_exact(&mut first).unwrap();
@@ -52,7 +52,7 @@ fn an_empty_entry_whose_hash_differs_from_its_manifest_is_refused_naming_it() {
         let Ok((file, _)) = fs.open_file(&path, false) else {
             panic!("the manifest opens");
         };
-        fs.write_text(&path, file, &manifest.text()).unwrap();
+        fs.write_text(&path, &file, &manifest.text()).unwrap();
         let damaged = BackupError::Damaged {
             part: "empty".to_owned(),
         };

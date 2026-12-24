@@ -305,6 +305,23 @@ fn restore_copy(rt: &SimRuntime) -> Result<(), Error> {
     got.map(|_| ())
 }
 
+/// Returns what the failure of a restore names for the op `struck`: its path, and for a read of
+/// the log the restore built the LSN of the first block read, the segment's file being named by
+/// its first LSN in hexadecimal.
+fn named(struck: &Struck) -> String {
+    let path = struck.path().unwrap_or_default();
+    let segment = path
+        .strip_prefix(&format!("{COPY}-log.partial-"))
+        .and_then(|rest| rest.split_once('/'));
+    match (struck.kind(), segment, struck.offset()) {
+        (OpKind::Read, Some((_, name)), Some(offset)) => {
+            let base = u64::from_str_radix(name, 16).expect("a segment's name");
+            format!("log block at {}", base + offset)
+        }
+        _ => path.to_owned(),
+    }
+}
+
 /// Fail each op of a restore: nothing shows, or all of it, and a retry answers by which.
 #[test]
 fn a_restore_with_any_op_failed() {
@@ -325,12 +342,12 @@ fn a_restore_with_any_op_failed() {
                 "{label}: answered success with nothing published"
             ),
             Err(_) => {
-                let path = failed.struck.path().unwrap_or_default();
+                let named = named(&failed.struck);
                 let device = match failed.struck.kind() {
                     OpKind::Write | OpKind::Allocate => "the device is full",
                     _ => "the device refused the operation",
                 };
-                let detail = format!("`{path}`: {device}");
+                let detail = format!("`{named}`: {device}");
                 adtb_testkit::refused_as(
                     got.clone(),
                     &Error::Fatal {

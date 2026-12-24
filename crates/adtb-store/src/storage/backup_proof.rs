@@ -48,7 +48,7 @@ pub fn write_proof<R: Runtime>(rt: &R, source: &str, hash: &str, proved: &Proved
         to: proof.clone(),
         replace: true,
     };
-    let done = fs.write_text(&aside, file, &sealed(body)).and_then(|()| {
+    let done = fs.write_text(&aside, &file, &sealed(body)).and_then(|()| {
         fs.run(&proof, op)?;
         fs.sync_dir(source)
     });

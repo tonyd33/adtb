@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{AlignedBuf, FileId, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, FileId, IoError, Runtime};
 
 use super::alloc::Bitmapped;
 use super::block::{
@@ -154,7 +154,7 @@ impl std::fmt::Debug for BackupRun<'_> {
     }
 }
 
-pub(super) use super::fs::{Fs, Io, io_error};
+pub(super) use super::fs::{Fs, Io, Opened, io_error};
 
 /// Returns `dir/name`, or `name` where `dir` is empty.
 pub(super) fn inside(dir: &str, name: &str) -> String {
@@ -382,7 +382,7 @@ struct PageWriter<'f, R: Runtime> {
 
 struct OpenPart {
     name: String,
-    file: FileId,
+    file: Opened,
     at: u64,
     hash: blake3::Hasher,
     chunks: usize,
@@ -404,7 +404,7 @@ impl<R: Runtime> PageWriter<'_, R> {
         };
         if self.open.is_none() {
             let name = inside(PAGES, &segment_name(first.get()));
-            let file = self.fs.create(&inside(&self.target, &name))?;
+            let file = self.fs.create(&inside(&self.target, &name))?.named(&name);
             self.open = Some(OpenPart {
                 name,
                 file,
@@ -423,9 +423,9 @@ impl<R: Runtime> PageWriter<'_, R> {
         let part = self.open.as_mut().expect("opened above");
         part.hash.update(&chunk);
         part.chunks += 1;
-        let (name, file, at) = (part.name.clone(), part.file, part.at);
+        let (file, at) = (part.file.clone(), part.at);
         part.at += chunk.len() as u64;
-        self.fs.write(&name, file, at, &chunk)?;
+        self.fs.write(&file, at, &chunk)?;
         if self.open.as_ref().is_some_and(|p| p.chunks == PART_CHUNKS) {
             self.end_part()?;
         }
@@ -434,8 +434,7 @@ impl<R: Runtime> PageWriter<'_, R> {
 
     fn end_part(&mut self) -> Io<()> {
         if let Some(part) = self.open.take() {
-            let (name, file) = (part.name.clone(), part.file);
-            self.fs.closing(&name, file, |fs| fs.sync(&name, file))?;
+            self.fs.closing(&part.file, |fs| fs.sync(&part.file))?;
             self.parts.push(Part {
                 name: part.name,
                 len: part.at,
@@ -448,7 +447,7 @@ impl<R: Runtime> PageWriter<'_, R> {
     /// Close the part being written after a failure.
     fn abandon(&mut self) -> Io<()> {
         match self.open.take() {
-            Some(part) => self.fs.close(&part.name, part.file),
+            Some(part) => self.fs.close(&part.file),
             None => Ok(()),
         }
     }
@@ -526,7 +525,7 @@ impl<R: Runtime> Pager<R> {
         let manifest = self.copy_to(fs, run, (aside, base))?;
         let path = inside(aside, MANIFEST);
         let file = fs.create(&path)?;
-        fs.write_text(&path, file, &manifest.text())?;
+        fs.write_text(&path, &file, &manifest.text())?;
         Ok(manifest)
     }
 
@@ -757,11 +756,10 @@ fn copy_segment<R: Runtime>(
     end: Lsn,
 ) -> Io<Part> {
     let name = inside(LOG, &segment_name(base));
-    let path = inside(aside, &name);
-    let file = fs.create(&path)?;
+    let file = fs.create(&inside(aside, &name))?.named(&name);
     let stop = end.get().min(base + img.segment());
     let block = img.block() as u64;
-    let hash = fs.closing(&name, file, |fs| {
+    let hash = fs.closing(&file, |fs| {
         let mut hash = blake3::Hasher::new();
         let mut at = base;
         while at < stop {
@@ -784,10 +782,10 @@ fn copy_segment<R: Runtime>(
                 }
             }
             hash.update(&bytes);
-            fs.write(&name, file, at - base, &bytes)?;
+            fs.write(&file, at - base, &bytes)?;
             at = upto;
         }
-        fs.sync(&name, file)?;
+        fs.sync(&file)?;
         Ok(hash)
     })?;
     Ok(Part {
@@ -885,7 +883,7 @@ pub(super) fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &M
             Err(IoError::NotFound | IoError::NotADirectory) => return Err(damaged()),
             Err(e) => return Err(io_error(&path)(e)),
         };
-        let hash = fs.closing(&path, file, |fs| {
+        let hash = fs.closing(&file, |fs| {
             if len != part.len {
                 return Err(damaged());
             }
@@ -893,7 +891,7 @@ pub(super) fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &M
             let mut at = 0;
             while at < len {
                 let n = IO_CHUNK.min(len - at);
-                let bytes = fs.read(&path, file, at, n as usize)?;
+                let bytes = fs.read(&file, at, n as usize)?;
                 hash.update(&bytes);
                 at += n;
             }
@@ -953,15 +951,7 @@ pub fn restore_to<R: Runtime>(
     let log_aside = fs.aside_dir(log_dir)?;
     let done = fs.aside_file(path).and_then(|(file_aside, file)| {
         let done = build_restored(
-            &mut fs,
-            rt,
-            &links,
-            &file_aside,
-            file,
-            &log_aside,
-            &manifest,
-            to.0,
-            to.1,
+            &mut fs, rt, &links, &file, &log_aside, &manifest, to.0, to.1,
         )
         .and_then(|end| {
             publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir)?;
@@ -997,15 +987,14 @@ fn build_restored<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,
     links: &[chain::Link],
-    file_aside: &str,
-    file: FileId,
+    file: &Opened,
     log_aside: &str,
     manifest: &Manifest,
     archive: Option<&str>,
     to: Point,
 ) -> Io<Position> {
     let source = links[links.len() - 1].dir();
-    fs.closing(file_aside, file, |fs| {
+    fs.closing(file, |fs| {
         let page = manifest.header.page_size as usize;
         for link in links {
             for part in link
@@ -1017,7 +1006,7 @@ fn build_restored<R: Runtime>(
                 write_pages(fs, &inside(link.dir(), &part.name), part.len, file, page)?;
             }
         }
-        fs.sync(file_aside, file)?;
+        fs.sync(file)?;
         for part in manifest.parts.iter().filter(|p| is_in(&p.name, LOG)) {
             let name = part.name.rsplit_once('/').map_or("", |(_, n)| n);
             let to = inside(log_aside, name);
@@ -1037,7 +1026,7 @@ fn build_restored<R: Runtime>(
                 part: LOG.to_owned(),
             });
         }
-        write_header(fs, rt, (file_aside, file), manifest, end)?;
+        write_header(fs, rt, file, manifest, end)?;
         Ok(end)
     })
 }
@@ -1086,12 +1075,12 @@ fn restored_log_ends<R: Runtime>(
             segment,
             file_id,
             manifest.header.page_size as usize,
-            files.clone(),
+            ids_of(&files),
         );
         log_ends(&mut img, manifest, end)
     });
     for file in files.into_values() {
-        let closed = fs.close(log_dir, file);
+        let closed = fs.close(&file);
         out = out.and_then(|ends| closed.map(|()| ends));
     }
     out
@@ -1100,7 +1089,7 @@ fn restored_log_ends<R: Runtime>(
 pub(super) fn open_segments<R: Runtime>(
     fs: &mut Fs<R>,
     log_dir: &str,
-    files: &mut BTreeMap<u64, FileId>,
+    files: &mut BTreeMap<u64, Opened>,
 ) -> Io<()> {
     for path in fs.list(log_dir)? {
         if let Some(base) = parse_segment(&path) {
@@ -1109,6 +1098,14 @@ pub(super) fn open_segments<R: Runtime>(
         }
     }
     Ok(())
+}
+
+/// Returns the id of each of `files`.
+pub(super) fn ids_of(files: &BTreeMap<u64, Opened>) -> BTreeMap<u64, FileId> {
+    files
+        .iter()
+        .map(|(&base, file)| (base, file.id()))
+        .collect()
 }
 
 /// Returns whether the log is the one recovery will accept: read from the backup's start without a
@@ -1158,23 +1155,23 @@ fn write_pages<R: Runtime>(
     fs: &mut Fs<R>,
     from: &str,
     len: u64,
-    to: FileId,
+    to: &Opened,
     page: usize,
 ) -> Io<()> {
     let (file, _) = fs.open(from, false)?;
-    fs.closing(from, file, |fs| {
+    fs.closing(&file, |fs| {
         let mut at = 0;
         while at < len {
-            let head = fs.read(from, file, at, REGION)?;
+            let head = fs.read(&file, at, REGION)?;
             let word = |i: usize| {
                 u64::from_le_bytes(head[i * 8..i * 8 + 8].try_into().expect("eight bytes"))
             };
             let count = usize::try_from(word(0)).unwrap_or(0);
-            let pages = fs.read(from, file, at + REGION as u64, count * page)?;
+            let pages = fs.read(&file, at + REGION as u64, count * page)?;
             for i in 0..count {
                 let pid = word(i + 1);
                 let bytes = &pages[i * page..(i + 1) * page];
-                fs.write(from, to, pid * page as u64, bytes)?;
+                fs.write(to, pid * page as u64, bytes)?;
             }
             at += (REGION + count * page) as u64;
         }
@@ -1191,18 +1188,18 @@ fn restore_segment<R: Runtime>(
 ) -> Io<()> {
     let from = inside(source, &part.name);
     let (input, _) = fs.open(&from, false)?;
-    fs.closing(&from, input, |fs| {
+    fs.closing(&input, |fs| {
         let file = fs.create(to)?;
-        fs.closing(to, file, |fs| {
+        fs.closing(&file, |fs| {
             let mut at = 0;
             while at < part.len {
                 let n = IO_CHUNK.min(part.len - at);
-                let bytes = fs.read(&from, input, at, n as usize)?;
-                fs.write(to, file, at, &bytes)?;
+                let bytes = fs.read(&input, at, n as usize)?;
+                fs.write(&file, at, &bytes)?;
                 at += n;
             }
-            fs.run(to, Op::Allocate { file, len: segment })?;
-            fs.sync(to, file)
+            fs.allocate(&file, segment)?;
+            fs.sync(&file)
         })
     })
 }
@@ -1210,7 +1207,7 @@ fn restore_segment<R: Runtime>(
 fn write_header<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,
-    (path, file): (&str, FileId),
+    file: &Opened,
     m: &Manifest,
     end: Position,
 ) -> Io<()> {
@@ -1223,8 +1220,8 @@ fn write_header<R: Runtime>(
     for (seq, copy) in [(1, 1u64), (2, 0)] {
         header.seq = seq;
         let offset = copy * u64::from(header.page_size);
-        fs.write(path, file, offset, &header.encode(copy))?;
-        fs.sync(path, file)?;
+        fs.write(file, offset, &header.encode(copy))?;
+        fs.sync(file)?;
     }
     Ok(())
 }

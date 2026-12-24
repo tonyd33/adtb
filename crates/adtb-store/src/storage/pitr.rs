@@ -7,7 +7,8 @@ use crate::runtime::Runtime;
 
 use super::archive::epoch_dir;
 use super::backup::{
-    BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, PARTIAL, inside, open_segments, read_failed,
+    BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, PARTIAL, ids_of, inside, open_segments,
+    read_failed,
 };
 use super::block::{LogImage, LogProblem, LogSource, Mode, Slot, batch_at, scan};
 use super::digest::hex;
@@ -103,32 +104,32 @@ fn copy_archived<R: Runtime>(
         part: from.to_owned(),
     };
     let (source, len) = fs.open(from, false)?;
-    fs.closing(from, source, |fs| {
+    fs.closing(&source, |fs| {
         if len != segment {
             return Err(refused());
         }
         let (target, _) = fs.open(to, true)?;
-        fs.closing(to, target, |fs| {
+        fs.closing(&target, |fs| {
             let mut sum = blake3::Hasher::new();
             let mut at = 0;
             while at < len {
                 let n = IO_CHUNK.min(len - at);
-                let bytes = fs.read(from, source, at, n as usize)?;
+                let bytes = fs.read(&source, at, n as usize)?;
                 sum.update(&bytes);
                 if at < prefix {
                     let k = (prefix - at).min(n) as usize;
-                    let held = fs.read(to, target, at, n as usize)?;
+                    let held = fs.read(&target, at, n as usize)?;
                     if held[..k] != bytes[..k] {
                         return Err(refused());
                     }
                 }
-                fs.write(to, target, at, &bytes)?;
+                fs.write(&target, at, &bytes)?;
                 at += n;
             }
             if hex(sum.finalize().as_bytes()) != hash {
                 return Err(refused());
             }
-            fs.sync(to, target)
+            fs.sync(&target)
         })
     })
 }
@@ -159,12 +160,12 @@ pub(super) fn cut<R: Runtime>(
             m.header.segment_size,
             m.header.file_id,
             m.header.page_size as usize,
-            files.clone(),
+            ids_of(&files),
         );
         chosen(&mut img, m, to)
     });
     for file in files.into_values() {
-        let closed = fs.close(log_dir, file);
+        let closed = fs.close(&file);
         out = out.and_then(|cut| closed.map(|()| cut));
     }
     let cut = out?;
@@ -277,9 +278,9 @@ fn write_log<R: Runtime>(
         let n = ((base + segment - lsn) as usize).min(blocks.len() - at);
         let path = inside(log_dir, &segment_name(base));
         let (file, _) = fs.open(&path, false)?;
-        fs.closing(&path, file, |fs| {
-            fs.write(&path, file, lsn - base, &blocks[at..at + n])?;
-            fs.sync(&path, file)
+        fs.closing(&file, |fs| {
+            fs.write(&file, lsn - base, &blocks[at..at + n])?;
+            fs.sync(&file)
         })?;
         at += n;
     }
@@ -300,14 +301,14 @@ fn clear_after<R: Runtime>(fs: &mut Fs<R>, log_dir: &str, segment: u64, end: Lsn
     }
     let path = inside(log_dir, &segment_name(base));
     let (file, _) = fs.open(&path, false)?;
-    fs.closing(&path, file, |fs| {
+    fs.closing(&file, |fs| {
         let zeros = vec![0; IO_CHUNK as usize];
         let mut at = end.get() - base;
         while at < segment {
             let n = IO_CHUNK.min(segment - at).min(IO_CHUNK - at % IO_CHUNK);
-            fs.write(&path, file, at, &zeros[..n as usize])?;
+            fs.write(&file, at, &zeros[..n as usize])?;
             at += n;
         }
-        fs.sync(&path, file)
+        fs.sync(&file)
     })
 }

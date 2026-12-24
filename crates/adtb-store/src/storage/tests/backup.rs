@@ -305,6 +305,22 @@ fn an_unreadable_page_is_listed() {
     });
 }
 
+/// Assert `got` failed on a full device writing the private file a restore to `path` builds, whose
+/// name ends in a drawn number of 16 digits.
+fn full_beside<T>(path: &str, got: Result<T, BackupError>) {
+    let what = match &got {
+        Err(BackupError::Io { what, .. }) => what.clone(),
+        _ => String::new(),
+    };
+    let drawn = what.strip_prefix(&format!("{path}.partial-"));
+    assert!(
+        drawn.is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit())),
+        "a private name beside {path}: {what:?}"
+    );
+    let error = IoError::Full;
+    assert_eq!(Err(BackupError::Io { what, error }), got.map(drop));
+}
+
 /// Close every file a stopped or failed backup or restore opened.
 #[test]
 fn early_returns_close_their_files() {
@@ -328,14 +344,7 @@ fn early_returns_close_their_files() {
         backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
         rt.arm(Match::kind(OpKind::Write));
         rt.plan(Plan::new().at(2, Action::Fail(IoError::Full)));
-        let got = restored_copy(&rt);
-        assert_eq!(
-            Err(BackupError::Io {
-                what: format!("{TARGET}/pages/0000000000000002"),
-                error: IoError::Full
-            }),
-            got.map(drop)
-        );
+        full_beside(COPY, restored_copy(&rt));
         assert_eq!(open, rt.files_open(), "a failed restore");
     });
 }
@@ -641,13 +650,7 @@ fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
         }
         rt.plan(Plan::new().rule(Match::kind(OpKind::Write), Action::Fail(IoError::Full)));
         let got = storage::restore_file(&rt, "up/mid/bk", "deep/er/copy.adt", "deep/er/log");
-        let (manifest, _) = storage::read_manifest(&rt, "up/mid/bk").unwrap();
-        let pages = manifest.parts.iter().find(|p| p.name.starts_with("pages/"));
-        let full = BackupError::Io {
-            what: format!("up/mid/bk/{}", pages.unwrap().name),
-            error: IoError::Full,
-        };
-        assert_eq!(Err(full), got.map(drop));
+        full_beside("deep/er/copy.adt", got);
         rt.plan(Plan::new());
         assert_eq!(Vec::<String>::new(), listed(&rt, "deep/er"));
         storage::restore_file(&rt, "up/mid/bk", "deep/er/copy.adt", "deep/er/log").unwrap();

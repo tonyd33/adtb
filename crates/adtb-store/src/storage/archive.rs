@@ -15,10 +15,10 @@ use std::time::Duration;
 use adtb_sys::lock::Lock;
 
 use crate::daemon::{Daemon, Role, Running};
-use crate::runtime::{Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{Done, IoError, Op, Runtime};
 
 use super::Lsn;
-use super::backup::{BackupError, Fs, IO_CHUNK, Io, PARTIAL, inside, io_error};
+use super::backup::{BackupError, Fs, IO_CHUNK, Io, Opened, PARTIAL, inside, io_error};
 use super::create::parent;
 use super::digest::hex;
 use super::driver::Failed;
@@ -250,17 +250,16 @@ impl<R: Runtime> Archiver<R> {
         if held.as_deref() == Some(&hex(blake3::hash(text).as_bytes())) {
             return Ok(());
         }
-        self.put(fs, EPOCH, held.as_ref(), |fs, aside, file| {
-            fs.write(aside, file, 0, text)?;
+        self.put(fs, EPOCH, held.as_ref(), |fs, file| {
+            fs.write(file, 0, text)?;
             Ok(blake3::hash(text))
         })
     }
 
     /// Copy the segment at `path`, starting at `base`, to the destination.
     fn copy(&self, fs: &mut Fs<R>, path: &str, base: u64, held: Option<&String>) -> Io<()> {
-        self.put(fs, &segment_name(base), held, |fs, aside, file| {
-            read_segment(fs, path, Some((aside, file)))?
-                .ok_or_else(|| io_error(path)(IoError::NotFound))
+        self.put(fs, &segment_name(base), held, |fs, file| {
+            read_segment(fs, path, Some(file))?.ok_or_else(|| io_error(path)(IoError::NotFound))
         })
     }
 
@@ -272,12 +271,12 @@ impl<R: Runtime> Archiver<R> {
         fs: &mut Fs<R>,
         stem: &str,
         held: Option<&String>,
-        fill: impl FnOnce(&mut Fs<R>, &str, FileId) -> Io<blake3::Hash>,
+        fill: impl FnOnce(&mut Fs<R>, &Opened) -> Io<blake3::Hash>,
     ) -> Io<()> {
         let (aside, file) = fs.aside_file(&inside(&self.dir, stem))?;
-        let hash = fs.closing(&aside, file, |fs| {
-            let hash = fill(fs, &aside, file)?;
-            fs.sync(&aside, file)?;
+        let hash = fs.closing(&file, |fs| {
+            let hash = fill(fs, &file)?;
+            fs.sync(&file)?;
             Ok(hex(hash.as_bytes()))
         })?;
         match held {
@@ -302,7 +301,7 @@ impl<R: Runtime> Archiver<R> {
 fn read_segment<R: Runtime>(
     fs: &mut Fs<R>,
     path: &str,
-    to: Option<(&str, FileId)>,
+    to: Option<&Opened>,
 ) -> Io<Option<blake3::Hash>> {
     let (source, len) = match fs.open(path, false) {
         Err(BackupError::Io {
@@ -311,15 +310,15 @@ fn read_segment<R: Runtime>(
         }) => return Ok(None),
         opened => opened?,
     };
-    fs.closing(path, source, |fs| {
+    fs.closing(&source, |fs| {
         let mut hash = blake3::Hasher::new();
         let mut at = 0;
         while at < len {
             let n = IO_CHUNK.min(len - at);
-            let bytes = fs.read(path, source, at, n as usize)?;
+            let bytes = fs.read(&source, at, n as usize)?;
             hash.update(&bytes);
-            if let Some((aside, file)) = to {
-                fs.write(aside, file, at, &bytes)?;
+            if let Some(file) = to {
+                fs.write(file, at, &bytes)?;
             }
             at += n;
         }

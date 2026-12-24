@@ -4,10 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::runtime::{FileId, IoError, Runtime};
+use crate::runtime::{IoError, Runtime};
 
 use super::backup::{
-    BackupError, Envelope, FIRST_LINE, Fs, Io, KIND as BACKUP, MANIFEST, MAX_EPOCH, Part,
+    BackupError, Envelope, FIRST_LINE, Fs, Io, KIND as BACKUP, MANIFEST, MAX_EPOCH, Opened, Part,
     final_name, inside, io_error, make_parent, name_taken, occupied, publish_restored,
 };
 use super::create::parent;
@@ -302,8 +302,7 @@ pub struct EntryId(usize);
 /// An entry being written: its bytes past the last stride written, with its length and hash so far.
 struct Entry {
     name: String,
-    path: String,
-    file: FileId,
+    file: Opened,
     /// The bytes of the file written, a multiple of [`REGION`].
     at: u64,
     held: Vec<u8>,
@@ -333,7 +332,7 @@ impl Entry {
         if n == 0 {
             return Ok(());
         }
-        fs.write(&self.path, self.file, self.at, &self.held[..n])?;
+        fs.write(&self.file, self.at, &self.held[..n])?;
         self.held.drain(..n);
         self.at += n as u64;
         Ok(())
@@ -382,11 +381,9 @@ impl<R: Runtime> DumpWriter<R> {
 
     /// Returns the entry `name`, a path inside the dump, made empty and open for writing.
     pub fn open(&mut self, name: &str) -> Result<EntryId, BackupError> {
-        let path = inside(&self.aside, name);
-        let file = self.fs.create(&path)?;
+        let file = self.fs.create(&inside(&self.aside, name))?;
         let mut entry = Entry {
             name: name.to_owned(),
-            path,
             file,
             at: 0,
             held: Vec::new(),
@@ -431,10 +428,10 @@ impl<R: Runtime> DumpWriter<R> {
             sealer.finish(&mut out);
             entry.put(&out);
         }
-        let (path, file) = (entry.path.clone(), entry.file);
-        self.fs.closing(&path, file, |fs| {
+        let file = entry.file.clone();
+        self.fs.closing(&file, |fs| {
             entry.flush(fs, true)?;
-            fs.sync(&path, file)
+            fs.sync(&file)
         })?;
         self.parts.push(Part {
             name: entry.name,
@@ -472,7 +469,7 @@ impl<R: Runtime> DumpWriter<R> {
         let file = self.fs.create(&path)?;
         let key = self.sealing.as_ref().map(|(key, _)| key);
         let text = manifest.file_text(&self.rt, key);
-        self.fs.write_text(&path, file, &text)?;
+        self.fs.write_text(&path, &file, &text)?;
         self.fs.sync_dir(&self.aside)?;
         let target = self.target.clone();
         let taken = || BackupError::Occupied(target.clone());
@@ -488,7 +485,7 @@ impl<R: Runtime> Drop for DumpWriter<R> {
             return;
         }
         for entry in self.entries.iter().flatten() {
-            self.fs.close(&entry.path, entry.file).ok();
+            self.fs.close(&entry.file).ok();
         }
         self.fs.discard(&self.aside).ok();
     }
@@ -608,7 +605,6 @@ impl<R: Runtime> DumpReader<R> {
         };
         let entry = EntryReader {
             fs: &mut self.fs,
-            path,
             file: Some(file),
             part,
             at: 0,
@@ -629,8 +625,7 @@ impl<R: Runtime> DumpReader<R> {
 /// An entry of a [`DumpReader`] being read: the plaintext of the last stride read.
 pub struct EntryReader<'d, R: Runtime> {
     fs: &'d mut Fs<R>,
-    path: String,
-    file: Option<FileId>,
+    file: Option<Opened>,
     part: Part,
     /// The bytes of the file read.
     at: u64,
@@ -664,19 +659,19 @@ impl<R: Runtime> EntryReader<'_, R> {
     fn next(&mut self) -> Result<bool, BackupError> {
         self.plain.clear();
         self.pos = 0;
-        let Some(file) = self.file else {
+        let Some(file) = self.file.clone() else {
             return Ok(false);
         };
         if self.at == self.whole {
             self.file = None;
-            self.fs.close(&self.path, file)?;
+            self.fs.close(&file)?;
             if self.whole == 0 && hex(self.hash.finalize().as_bytes()) != self.part.hash {
                 return Err(self.damaged());
             }
             return Ok(false);
         }
         let n = usize::try_from(self.whole - self.at).map_or(STRIDE, |left| left.min(STRIDE));
-        let read = self.fs.read(&self.path, file, self.at, n)?;
+        let read = self.fs.read(&file, self.at, n)?;
         let body = usize::try_from(self.part.len.saturating_sub(self.at)).map_or(n, |b| b.min(n));
         let (body, pad) = read[..n].split_at(body);
         self.at += n as u64;
@@ -741,7 +736,7 @@ impl<R: Runtime> std::io::Read for EntryReader<'_, R> {
 impl<R: Runtime> Drop for EntryReader<'_, R> {
     fn drop(&mut self) {
         if let Some(file) = self.file.take() {
-            self.fs.close(&self.path, file).ok();
+            self.fs.close(&file).ok();
         }
     }
 }
