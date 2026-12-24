@@ -32,7 +32,7 @@ pub(crate) fn observed_as(kind: &str) -> Option<&'static str> {
 
 /// The least calls whose result type the export checked against their bundle's descriptor, over the
 /// traces of every case.
-const TYPED: u64 = 228;
+const TYPED: u64 = 233;
 
 /// The file of a directory that makes it a trace.
 pub(crate) const TRACE: &str = "trace.json";

@@ -639,7 +639,7 @@ started and reaped, and fails when these differ. The Rust runner also
 fails on a message it did not send. The comparison prints which messages
 the observed files sent, with the operations compared, and fails on one
 none sent. It also fails, with every case selected, when the traces'
-`typed` counts sum to under 228.
+`typed` counts sum to under 233.
 
 ### 3.6 End-to-end tests
 

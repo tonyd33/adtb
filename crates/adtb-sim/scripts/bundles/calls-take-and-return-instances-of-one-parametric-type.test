@@ -1,0 +1,49 @@
+# A bundle's calls take and return a parametric type at several arguments, each instance with fields
+# of its own types and one nested in another.
+seed 7
+log
+  module shelter
+  add module shelter
+  add type Counted a = { n: I64, item: a }
+  add type These a b = This { value: a } | That { value: b } | Both { this: a, that: b }
+  add type Pet = { id: Key pets, name: Text, age: I64 }
+  add relation pets : Pet key id generate sequence
+bundle web-1.0 pins 1 edition "2026-10"
+  import shelter
+
+  query names () -> Set (Counted Text) =
+    from p in pets select Counted { n: p.age, item: p.name }
+  query ages () -> Set (Counted I64) =
+    from p in pets select Counted { n: p.age, item: p.age }
+  query nested () -> Set (Counted (Counted Text)) =
+    from p in pets select Counted { n: 1, item: Counted { n: p.age, item: p.name } }
+  query either (t: These Text I64, u: These I64 Bool) -> Set ({ t: These Text I64, u: These I64 Bool }) =
+    from p in pets select { t: t, u: u }
+  query rows () -> Set (Counted ({ name: Text, age: I64 })) =
+    from p in pets select Counted { n: 1, item: { name: p.name, age: p.age } }
+reopen
+
+run
+  insert pets { name: "tom", age: 4 }
+
+call web-1.0 1
+----
+Counted { n: 4, item: "tom" }
+
+call web-1.0 2
+----
+Counted { n: 4, item: 4 }
+
+call web-1.0 3
+----
+Counted { n: 1, item: Counted { n: 4, item: "tom" } }
+
+call web-1.0 4
+  These.Both { this: "a", that: 1 }
+  These.Both { this: 2, that: True }
+----
+{ t: Both { this: "a", that: 1 }, u: Both { this: 2, that: True } }
+
+call web-1.0 5
+----
+Counted { n: 1, item: { name: "tom", age: 4 } }
