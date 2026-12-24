@@ -61,7 +61,7 @@ observed for the comparison. From the workspace root, with the traces of `cargo 
     tsc -p DIR
     cargo conformance --parity --compare DIR --observed typescript
 
-Each runner prints each operation that took over 5 s, and fails on one
+Each runner prints each operation that took over 60 s, and fails on one
 `crates/adtb-conformance/replay-slow.txt` does not list with why it may; `--slow-ms` sets another
 bound. `tsc` checks the code the runner generated of every descriptor. A line that differs for this client alone
 is a defect of it, never a new entry of `serve-differs.txt`. The runner serves copies of the setups in the system's temporary

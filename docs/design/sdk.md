@@ -537,8 +537,10 @@ connection ended though the operation succeeded, and in what comes before
 the Goodbye or after it. The run over the simulated network that `--parity`
 compares, and so an export, fails alike.
 
-Each operation that takes over 5 s is printed by its trace and line. One
-that `crates/adtb-conformance/replay-slow.txt` does not list, with why it
+Each operation that takes over 60 s is printed by its trace and line. The
+bound finds a call that waits for nothing, and is far past what the
+slowest operation takes on a slow machine that runs every replay at once,
+about 11 s. One that `crates/adtb-conformance/replay-slow.txt` does not list, with why it
 may, is a problem of the replay, which goes on. The export writes what the
 list states into the trace, so every runner reads it there, and fails on a
 line listed where the trace has no operation. Each runner prints the
@@ -560,7 +562,7 @@ descriptor's.
 | `cut` | The `line` and `kind` of the step that ends the trace, or `null` |
 | `left_out` | The steps left out, by kind |
 | `typed` | How many calls of the wire run had their result type checked against their bundle's descriptor (§1.1) |
-| `slow` | An object from the line of each operation that may take over 5 s to why |
+| `slow` | An object from the line of each operation that may take over 60 s to why |
 | `ops` | The operations |
 
 An operation names its line, its connection (role, and bundle or `null` for an ad hoc

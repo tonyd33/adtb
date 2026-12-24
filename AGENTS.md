@@ -67,7 +67,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   appears through the Rust client and, beside it, through the TypeScript one of `sdk/typescript/test/corpus` and the Python one of `sdk/python/tests/corpus`, each against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
-  not list, on an operation over 5 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
+  not list, on an operation over 60 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
   start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
   from the trace's descriptors, and `tsc` then checks all of that code; the Python one by that of `sdk/python/adtb/gen`,

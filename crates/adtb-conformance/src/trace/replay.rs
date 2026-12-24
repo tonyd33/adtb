@@ -35,7 +35,7 @@ const LOOK: Duration = Duration::from_millis(250);
 const REPLY: Duration = Duration::from_secs(240);
 
 /// The longest an operation takes that `replay-slow.txt` does not list.
-const SLOW: Duration = Duration::from_secs(5);
+const SLOW: Duration = Duration::from_secs(60);
 
 /// What a replay of every trace counted.
 #[derive(Debug, Default)]

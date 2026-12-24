@@ -24,7 +24,7 @@ const OBSERVED = "observed-typescript.json";
 const PATIENCE_MS = 240_000;
 
 /** By default the longest an operation takes of which its trace does not say why it may. */
-const SLOW_MS = 5000;
+const SLOW_MS = 60_000;
 
 /** How long to wait before looking again for traces put in place. */
 const LOOK_MS = 250;

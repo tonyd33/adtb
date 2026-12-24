@@ -185,7 +185,7 @@ def main() -> int:
     patience = "how long a client waits for the server's next byte"
     parser.add_argument("--reply-ms", type=_count, default=240_000, help=patience)
     slow = "how long an operation takes whose trace does not say why it may take longer"
-    parser.add_argument("--slow-ms", type=_count, default=5000, help=slow)
+    parser.add_argument("--slow-ms", type=_count, default=60_000, help=slow)
     given = parser.parse_args()
     options = Options(
         traces=given.traces.resolve(),
