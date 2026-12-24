@@ -804,7 +804,7 @@ impl Case<'_> {
 }
 
 /// Returns the transaction a Begin answered, `None` before it answers.
-fn answered_begin(task: &Task<SimRuntime>) -> Option<TxnId> {
+pub(super) fn answered_begin(task: &Task<SimRuntime>) -> Option<TxnId> {
     loop {
         match task.observe(Waker::noop()) {
             Observation::Pending => return None,

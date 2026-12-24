@@ -13,14 +13,15 @@ use adtb_sys::lock::Lock;
 use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
 use crate::exec::{self, Entry, Priority, Refused, Resumable, Step, Stopped, Val};
 use crate::runtime::{FatalIo, Instant, Runtime};
-use crate::write::{Local, Txn, either};
+use crate::write::{Txn, either};
 
 use super::super::admitted::{CALL_BYTES, Queued};
+use super::super::carried::{Carried, Carrying, RunsAt};
 use super::super::command::outside_transaction;
 use super::super::expiry::{Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
-use super::super::txn::{RunsAt, TxnOptions, Versions, expired};
+use super::super::txn::{TxnOptions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
 use super::deferring::Deferring;
@@ -101,7 +102,7 @@ pub(super) struct Open<R: Runtime> {
     class: Priority,
     rank: Option<u8>,
     claims: Lock<Claims>,
-    held: Lock<Held>,
+    carried: Lock<Carried>,
     by: By,
 }
 
@@ -116,16 +117,6 @@ struct Claims {
     /// Each request's number and the waker of the one waiting to run.
     queue: VecDeque<(u64, Option<Waker>)>,
     next: u64,
-}
-
-/// What a transaction's calls share besides the transaction.
-#[derive(Default)]
-struct Held {
-    versions: Versions,
-    local: Local,
-    /// The schema the last text call that ended without failing was checked against, holding
-    /// the temp relations declared so far.
-    temps: Option<Compiled>,
 }
 
 impl<R: Runtime> Open<R> {
@@ -210,26 +201,20 @@ impl<R: Runtime> Open<R> {
         }
     }
 
-    /// Admit a call running at `at` as [`Versions::admit`] does.
-    pub(super) fn runs_at(&self, at: RunsAt) -> Result<(), Error> {
-        self.held.lock(&self.rt).versions.admit(at)
+    /// Returns what a call of `p` running at `at` starts from, as [`Carried::admit`] does.
+    pub(super) fn carries(&self, at: RunsAt, p: &Prepared) -> Result<Carrying, Error> {
+        self.carried.lock(&self.rt).admit(at, p)
     }
 
     /// Returns the schema holding the temp relations the transaction's calls declared, `None`
     /// before a text call ends without failing.
     pub(super) fn temps(&self) -> Option<Compiled> {
-        self.held.lock(&self.rt).temps.clone()
+        self.carried.lock(&self.rt).temps().cloned()
     }
 
-    /// Keep `compiled`, the schema a text call that ended without failing was checked against,
-    /// as the one the transaction's later text calls are checked against.
-    pub(super) fn declared(&self, compiled: Compiled) {
-        self.held.lock(&self.rt).temps = Some(compiled);
-    }
-
-    /// Returns `f` of what the transaction's temp relations and read files hold.
-    pub(super) fn with_local<T>(&self, f: impl FnOnce(&mut Local) -> T) -> T {
-        f(&mut self.held.lock(&self.rt).local)
+    /// Keep what `call`, answered with `reply`, leaves the transaction, as [`Carried::leave`] does.
+    pub(super) fn leave(&self, call: Carrying, reply: Result<(), &Error>) {
+        self.carried.lock(&self.rt).leave(call, reply);
     }
 
     /// Returns when the transaction passes its transaction limit, and the failure there.
@@ -240,8 +225,8 @@ impl<R: Runtime> Open<R> {
         })
     }
 
-    /// Start the idle limit again, as a call ends.
-    pub(super) fn rest(&self) {
+    /// Start the idle limit again, as a request ends.
+    fn rest(&self) {
         self.slot.rest(self.rt.now());
     }
 
@@ -481,7 +466,7 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
         class: b.class,
         rank: b.opts.priority,
         claims: Lock::new(Claims::default()),
-        held: Lock::new(Held::default()),
+        carried: Lock::new(Carried::default()),
         by: b.by.clone(),
     });
     let registry = &e.activity.registry;

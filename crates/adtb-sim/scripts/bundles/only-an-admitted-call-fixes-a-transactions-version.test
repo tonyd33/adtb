@@ -1,6 +1,8 @@
 # Only a call the transaction admits to run fixes the version its statements run at: a call
 # cancelled before it starts fixes none, so the next call runs at its own version, which a later
 # call at another version then mixes with. A call admitted that then fails fixes the version.
+# Over the wire a call is sent before its cancel, so the cancelled text waits on the key another
+# transaction holds, whenever its cancel arrives.
 seed 7
 use auth
 log
@@ -17,10 +19,15 @@ call web-1.0 2 committed
 ----
 users.key(1)
 
+begin holder
+
+in holder run
+  insert users { id: users.key(9), display: "held", tier: Free }
+
 begin text_first
 
 in text_first cancelled error Cancelled
-  from u in users select u.display
+  insert users { id: users.key(9), display: "never", tier: Free }
 
 in text_first call web-1.0 1
 ----
@@ -30,6 +37,8 @@ in text_first error MixedVersions
   from u in users select u.display
 
 rollback text_first
+
+rollback holder
 
 begin call_first
 

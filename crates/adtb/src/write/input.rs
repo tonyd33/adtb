@@ -2,6 +2,7 @@
 //! relations and the records of the files it scans.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use adtb_file::{Disk, Files, Record, Refused};
 use adtb_lang::evolve::Source;
@@ -21,7 +22,7 @@ use crate::catalog;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Local {
     /// The rows of each temp relation, by key.
-    temps: BTreeMap<RelId, BTreeMap<Val, Val>>,
+    temps: BTreeMap<RelId, Arc<BTreeMap<Val, Val>>>,
     /// The files each scanned path named, by name, with their BLAKE3 checksums.
     pins: BTreeMap<String, Vec<(String, [u8; 32])>>,
 }
@@ -156,7 +157,12 @@ impl Local {
     /// Returns the rows of temp relation `rel` of the constructors `ctors`, or of all.
     pub(crate) fn rows(&self, rel: RelId, ctors: Option<&CtorSet>) -> Result<BTreeSet<Val>, Error> {
         let mut out = BTreeSet::new();
-        for v in self.temps.get(&rel).into_iter().flat_map(BTreeMap::values) {
+        for v in self
+            .temps
+            .get(&rel)
+            .into_iter()
+            .flat_map(|rows| rows.values())
+        {
             if let Some(s) = ctors
                 && !s.contains(&v.ctor_of()?)
             {
@@ -215,7 +221,7 @@ impl Local {
         let mut next = self.temps.clone();
         for (r, v) in &minus {
             let k = temp_key(schema, *r, v)?;
-            let rows = next.entry(*r).or_default();
+            let rows = Arc::make_mut(next.entry(*r).or_default());
             if rows.get(&k) == Some(v) {
                 rows.remove(&k);
             }
@@ -226,7 +232,7 @@ impl Local {
             if !placed.insert((r, k.clone())) {
                 return violation(r, k);
             }
-            next.entry(r).or_default().insert(k, v);
+            Arc::make_mut(next.entry(r).or_default()).insert(k, v);
         }
         self.temps = next;
         Ok(())

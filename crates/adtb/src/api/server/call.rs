@@ -22,6 +22,7 @@ use crate::write::{
 
 use super::super::admitted::Admitted;
 use super::super::arrow::BATCH_ROWS;
+use super::super::carried::{Carrying, RunsAt};
 use super::super::command::changes_data;
 use super::super::registered::Bound;
 use super::super::statements::Progress;
@@ -41,7 +42,7 @@ use super::tables::{CallOrigin, CallRow, CommitBy};
 use super::task::{Out, Request, Shared, TaskOptions, stopped};
 use super::transaction::Claim;
 use crate::api::expiry::Lent;
-use crate::api::txn::{RunsAt, expired};
+use crate::api::txn::expired;
 
 /// What a task calls.
 pub(super) enum Work {
@@ -202,6 +203,8 @@ pub(super) struct Call<R: Runtime> {
     violated: Option<write::Violated>,
     /// The call's claim on its interactive transaction, for a call of one.
     txn: Option<Claim<R>>,
+    /// What a call of an interactive transaction carries, until its reply is decided.
+    carrying: Option<Carrying>,
     /// What the gate decided for the request id the call carries.
     request: Option<Admission<R>>,
     /// What stopped the call, while its audit row waits.
@@ -256,6 +259,7 @@ impl<R: Runtime> Call<R> {
             unrecorded: Cell::new(false),
             violated: None,
             txn,
+            carrying: None,
             request,
             stopping: None,
         }
@@ -940,12 +944,18 @@ impl<R: Runtime> Call<R> {
             Some(lent) => lent,
             None => open.take(e)?,
         };
-        open.runs_at(match &self.work {
-            Work::Registered(b) => RunsAt::Pinned(b.version()),
-            Work::Text | Work::Manage(_) => RunsAt::Snapshot,
-        })?;
         i.watched = None;
         let bounds = self.bounds(e);
+        let carrying = match &mut self.carrying {
+            Some(carrying) => carrying,
+            none => {
+                let at = match &self.work {
+                    Work::Registered(b) => RunsAt::Pinned(b.version()),
+                    Work::Text | Work::Manage(_) => RunsAt::Snapshot,
+                };
+                none.insert(open.carries(at, self.admitted.prepared())?)
+            }
+        };
         let expires = open.expires();
         let ends = expires.as_ref().map(|d| d.at);
         let bounds = write::Bounds {
@@ -966,21 +976,16 @@ impl<R: Runtime> Call<R> {
                 (s.provisional, [None, None])
             })
         };
-        let ran = open.with_local(|local| {
-            e.resumable(
-                id,
-                (lent.txn(), None, &self.asking),
-                (&self.admitted, &mut i.progress),
-                local,
-                (bounds, &mut ended),
-            )
-        });
+        let ran = e.resumable(
+            id,
+            (lent.txn(), None, &self.asking),
+            (&self.admitted, &mut i.progress),
+            &mut carrying.local,
+            (bounds, &mut ended),
+        );
         match ran {
             Ok(rows) => {
-                open.rest();
-                if let Work::Text | Work::Manage(_) = self.work {
-                    open.declared(self.admitted.prepared().compiled.clone());
-                }
+                self.leave(Ok(()));
                 let snapshot = Position::from(e.db.read_position(lent.txn()));
                 drop(lent);
                 let results = self.whole(e, rows)?;
@@ -1003,7 +1008,6 @@ impl<R: Runtime> Call<R> {
                     && at <= e.rt.now()
                 {
                     let limit = exec::Error::StatementLimit(Exceeded::Time { after });
-                    open.rest();
                     return Err(e.write_error(id, write::Error::from(limit)));
                 }
                 let tx = lent.txn();
@@ -1029,7 +1033,6 @@ impl<R: Runtime> Call<R> {
                 if f.ends || expired(&f.error) {
                     return Err(open.end(e, lent, f.error));
                 }
-                open.rest();
                 Err(f.error)
             }
         }
@@ -1378,18 +1381,27 @@ impl<R: Runtime> Call<R> {
             r.failed(&err);
         }
         self.release();
-        self.shared.defer(|s| {
+        let reply = self.shared.defer(|s| {
+            let reply = match s.request {
+                Some(r) if !self.unrecorded.get() => r.error(),
+                _ => err,
+            };
             if s.committed {
                 s.abandon();
             } else {
-                let err = match s.request {
-                    Some(r) if !self.unrecorded.get() => r.error(),
-                    _ => err,
-                };
-                s.settle(Completion::Failed(err));
+                s.settle(Completion::Failed(reply.clone()));
             }
-            ((), s.wakers())
+            (reply, s.wakers())
         });
+        self.leave(Err(&reply));
+    }
+
+    /// Leave on the call's interactive transaction what the call carries, its `reply` decided: no
+    /// request of its owner replaces it any more.
+    fn leave(&mut self, reply: Result<(), &Error>) {
+        if let (Some(carrying), Some(claim)) = (self.carrying.take(), &self.txn) {
+            claim.open().leave(carrying, reply);
+        }
     }
 
     /// Withdraw the call's waker and abort its open transaction.

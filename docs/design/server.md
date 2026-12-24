@@ -849,7 +849,10 @@ assertion, position to read after or rerun count: each is refused with
 `Invalid`. Text runs at the snapshot's version and a registered call at
 its pinned version, and a transaction refuses the second with
 `MixedVersions`. A temp relation a text call that ended without failing
-declares is known to the transaction's later text calls. A commit is
+declares is known to the transaction's later text calls. A call answered
+`Cancelled` leaves its transaction as it was for the later calls: no
+version fixed, no temp relation, no file read and no time counted
+against the idle limit. A commit is
 `local` whatever durability it names. The scheduler
 admits resumable calls within bounded queue entries and bytes, orders
 them by priority class, then the call's priority within the class,

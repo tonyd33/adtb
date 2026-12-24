@@ -184,17 +184,19 @@ impl<R: Runtime> Slot<R> {
         }
     }
 
-    /// Start the idle limit again at `now`, as a call ends.
+    /// Start the idle limit again at `now`, as a request that may not have taken the transaction
+    /// ends.
     pub(super) fn rest(&self, now: Instant) {
         self.held.lock(&self.rt).expiry.rest(now);
     }
 
-    /// Put back `tx`, taken by [`Slot::take`], and have the reaper end it at the next limit it
-    /// passes.
+    /// Put back `tx`, taken by [`Slot::take`], as its call ends, starting the idle limit again, and
+    /// have the reaper end it at the next limit it passes.
     fn put(&self, tx: Box<Txn>) {
         let due = {
             let mut h = self.held.lock(&self.rt);
             h.state = State::Open(tx);
+            h.expiry.rest(self.rt.now());
             h.expiry.due()
         };
         if let (Some(at), Some(reaper)) = (due, self.reaper.upgrade()) {

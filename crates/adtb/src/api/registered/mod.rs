@@ -32,6 +32,7 @@ use crate::runtime::Runtime;
 use super::admitted::{Authority, CALL_BYTES, Queued};
 use super::arrow::{self, ArrowStream};
 use super::bundle::{self, CallRow, Callable, EDITION, Header, Passed, Stored};
+use super::carried::RunsAt;
 use super::cause::{Broken, internal};
 use super::entered::{Entered, Enters, Handle, WeakHandle};
 use super::error::{Error, RejectReason};
@@ -43,7 +44,7 @@ use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::text::{New, messages, parse_new};
-use super::txn::{AdHocTransaction, Committed, Evaluated, RunsAt, TxnCallOptions};
+use super::txn::{AdHocTransaction, Committed, Evaluated, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;

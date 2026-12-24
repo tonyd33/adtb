@@ -3,6 +3,7 @@ mod activity_search;
 mod api;
 mod api_real_file;
 mod bundles;
+mod cancel_search;
 mod command_memory;
 mod command_rerun;
 mod commands;

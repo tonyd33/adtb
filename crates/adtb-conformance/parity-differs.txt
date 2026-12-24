@@ -8,7 +8,7 @@
 # a call naming another bundle runs the bound bundle's callable of its ordinal there, where in process it is refused
 # MixedVersions
 scripts/bundles/a-transaction-runs-every-statement-at-one-version.test: differs at line 29: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
-scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 42: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
+scripts/bundles/only-an-admitted-call-fixes-a-transactions-version.test: differs at line 51: Call: refused Rejected { reason: MixedVersions } in process, 1 results over the wire
 
 [ruling: a reader of sys::sessions and sys::calls sees every session, its own included, and its own running call; a query over the wire runs in its connection's session, one in process in the program's (catalog.md 6.1)]
 scripts/execution/activity/a-bundle-call-names-its-query-and-its-session-its-bundle.test: differs at line 35: CallText: result 1: rows [(Text("owner"), 4(), Text("in a transaction"))] in process, [(Text("owner"), 4(), Text("idle"))] over the wire

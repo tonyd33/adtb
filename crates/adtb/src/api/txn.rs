@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
 use adtb_sys::worker::OwnThread;
 
 use crate::exec::{self, Priority, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, OnWait, Txn, Writing};
+use crate::write::{self, Bounds, OnWait, Txn, Writing};
 
 use super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
+use super::carried::{Carried, RunsAt};
 use super::entered::{Enters, Handle};
 use super::error::{FatalReason, RejectReason};
 use super::expiry::{Expiry, Lent, Slot, Took};
@@ -83,7 +83,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     /// is no value of it.
     #[cfg(any(test, feature = "testing"))]
     pub fn wire_rows(&self, rows: &DynRows) -> Result<Vec<Vec<u8>>, Error> {
-        match &self.temps {
+        match self.carried.temps() {
             Some(c) => rows.wire_rows(c.schema()),
             None => rows.wire_rows(self.engine.call()?.compiled.schema()),
         }
@@ -113,42 +113,10 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     slot: Arc<Slot<R>>,
     /// The count of a read-write transaction on the thread that began it, until it ends.
     writing: Option<Writing>,
-    /// The schema extended with the temp relations the transaction's texts declared, once one
-    /// has.
-    temps: Option<Compiled>,
-    local: Local,
+    carried: Carried,
     /// The deadline and statement limit of every call of the transaction.
     deadline: Option<SystemTime>,
     limit: Option<Duration>,
-    versions: Versions,
-}
-
-/// The schema version a statement of an interactive transaction runs at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunsAt {
-    /// Ad hoc text, at the versions of the transaction's snapshot.
-    Snapshot,
-    /// A registered call, at the schema version its registration pins.
-    Pinned(u64),
-}
-
-/// The version an interactive transaction's statements run at, fixed by the first admitted.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Versions(Option<RunsAt>);
-
-impl Versions {
-    /// Admit a statement running at `at`, fixing the transaction's version unless an earlier
-    /// statement fixed it.
-    ///
-    /// Errors:
-    /// - `MixedVersions` when an earlier statement runs at another version.
-    pub(super) fn admit(&mut self, at: RunsAt) -> Result<(), Error> {
-        if self.0.is_some_and(|fixed| fixed != at) {
-            return Err(Error::rejected(RejectReason::MixedVersions));
-        }
-        self.0 = Some(at);
-        Ok(())
-    }
 }
 
 /// A call's failure, and whether it ends the transaction.
@@ -231,11 +199,9 @@ impl<R: Runtime> Database<R> {
             caller,
             slot,
             writing: (!opts.read_only).then(Writing::enter),
-            temps: None,
-            local: Local::default(),
+            carried: Carried::default(),
             deadline: opts.deadline,
             limit: opts.limit,
-            versions: Versions::default(),
         })
     }
 
@@ -329,7 +295,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     ) -> Result<Vec<DynRows>, Error> {
         let e = &self.engine.call()?;
         self.expire(e)?;
-        let compiled = self.temps.as_ref().unwrap_or(&e.compiled);
+        let compiled = self.carried.temps().unwrap_or(&e.compiled);
         let p = Prepared::new(
             &e.over(compiled),
             &e.explained(),
@@ -348,7 +314,6 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         if self.read_only && p.writes {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
-        let compiled = p.compiled.clone();
         let queued = Queued::new(
             Priority::AdHoc,
             opts.priority,
@@ -358,7 +323,6 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let admitted = if load { admitted.loading() } else { admitted };
         let rows = self.run(e, &admitted, RunsAt::Snapshot, opts, || {})?;
-        self.temps = Some(compiled);
         Ok(rows.value)
     }
 
@@ -370,8 +334,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     /// before beginning execution.
     ///
     /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
-    /// from that of the first statement admitted, once its grant is admitted. A statement refused
-    /// before then fixes no version.
+    /// from the one an earlier call fixed, once its grant is admitted. A statement refused before
+    /// then, or cancelled, fixes no version.
     pub(super) fn run(
         &mut self,
         e: &Entered<'_, R>,
@@ -388,8 +352,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         }
     }
 
-    /// Run the call as [`AdHocTransaction::run`] does on `tx`, taken for it, fixing the
-    /// transaction's version at `at` once its grant is admitted.
+    /// Run the call as [`AdHocTransaction::run`] does on `tx`, taken for it, then keep what it
+    /// leaves the transaction's later calls.
     fn run_taken(
         &mut self,
         e: &Entered<'_, R>,
@@ -428,10 +392,12 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 ends: expired(&error),
                 error,
             })?;
-        self.versions.admit(at).map_err(Failed::kept)?;
+        let carried = self.carried.admit(at, admitted.prepared());
+        let mut call = carried.map_err(Failed::kept)?;
         on_ready();
-        let ran = e.statements(self.id, tx, admitted, &mut self.local, (bounds, own));
-        self.slot.rest(e.rt.now());
+        let ran = e.statements(self.id, tx, admitted, &mut call.local, (bounds, own));
+        let reply = ran.as_ref().map(|_| ()).map_err(|failed| &failed.error);
+        self.carried.leave(call, reply);
         let value = ran.map_err(|failed| Failed {
             ends: failed.ends || expired(&failed.error),
             error: failed.error,

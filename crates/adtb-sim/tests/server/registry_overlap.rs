@@ -313,12 +313,9 @@ impl Taken {
         if sent[i].answer.as_ref().is_none_or(|got| *got == answer) {
             ways.push(ran);
         }
-        // A call whose connection was lost may never have run, or run and been taken back.
+        // A call whose connection was lost before it ended leaves the transaction as it was.
         if sent[i].answer.is_none() && !matches!(kind, Kind::Commit | Kind::Rollback) {
-            let mut back = self.clone();
-            let at = if kind == Kind::Reg { At::Reg } else { At::Text };
-            back.txn.at = back.txn.at.or(Some(at));
-            ways.extend([self.clone(), back]);
+            ways.push(self.clone());
         }
         ways.iter_mut().for_each(Taken::pop);
         ways
