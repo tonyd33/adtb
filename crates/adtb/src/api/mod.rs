@@ -964,11 +964,12 @@ impl<R: Runtime> Engine<R> {
                 Engine::unread(rt.clone(), pager.clone(), options, damage)
             })
         });
+        let owes_mend = opening.unclean();
         let opened = opened
             .and_then(|o| o.refusing_unapplied(unapplied))
             .and_then(|opened| Engine::of(opened, opening, options, name));
         if opened.is_err() {
-            pager.close();
+            pager.close_owing(owes_mend);
         }
         let opened = opened.and_then(|engine| {
             if !engine.pager.opens_unwritten() {
