@@ -22,10 +22,13 @@ const KEYS: [&str; 8] = [
 
 /// The manifests and lock files a package manager reads or writes besides a `package.json` and the
 /// names [`managed`] knows by a part.
-const MANAGED: [&str; 10] = [
+const MANAGED: [&str; 14] = [
     "Pipfile",
     "deno.json",
     "deno.jsonc",
+    "environment.yaml",
+    "environment.yml",
+    "noxfile.py",
     "npm-shrinkwrap.json",
     "package-lock.json",
     "pnpm-lock.yaml",
@@ -33,7 +36,14 @@ const MANAGED: [&str; 10] = [
     "pyproject.toml",
     "setup.cfg",
     "setup.py",
+    "tox.ini",
 ];
+
+/// The line that starts the metadata of a Python script, which can declare dependencies.
+const SCRIPT: &str = "# /// script";
+
+/// The directories a package manager installs into.
+const INSTALLED: [&str; 2] = ["node_modules", "site-packages"];
 
 /// Returns a line for each file under `sdk` that breaks a rule.
 pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
@@ -52,6 +62,13 @@ pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
             ));
             continue;
         }
+        if path
+            .iter()
+            .any(|part| INSTALLED.iter().any(|dir| part == *dir))
+        {
+            out.push(format!("{shown}: an installed package; an SDK has none"));
+            continue;
+        }
         let text = tree.read(path)?;
         if text.contains('\u{2014}') {
             out.push(format!("{shown}: holds an em dash"));
@@ -62,8 +79,11 @@ pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
         }
         if name == "package.json" {
             out.extend(declared(&text).map(|why| format!("{shown}: {why}")));
-        } else if path.iter().any(|part| part == "node_modules") {
-            out.push(format!("{shown}: an installed package; an SDK has none"));
+        }
+        if name.ends_with(".py") && text.lines().any(|line| line.trim_end() == SCRIPT) {
+            out.push(format!(
+                "{shown}: holds the metadata of a script; an SDK declares no dependency"
+            ));
         }
     }
     Ok(out)
@@ -72,7 +92,7 @@ pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
 /// Returns whether the file `name` is a manifest or lock file a package manager reads or writes.
 fn managed(name: &str) -> bool {
     MANAGED.contains(&name)
-        || ["requirements", "pylock"]
+        || ["constraints", "pylock", "requirements"]
             .iter()
             .any(|s| name.starts_with(s))
         || [".lock", ".lockb"].iter().any(|end| name.ends_with(end))

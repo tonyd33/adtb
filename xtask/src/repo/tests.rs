@@ -70,6 +70,13 @@ fn only_tracked_files_are_read_or_held_or_refused() {
         ("sdk/c/package.json", "["),
         ("sdk/c/node_modules/d/index.js", ""),
         ("sdk/c/requirements-dev.txt", ""),
+        ("sdk/d/constraints.txt", ""),
+        ("sdk/d/environment.yml", ""),
+        ("sdk/d/lib/site-packages/e.py", ""),
+        ("sdk/d/long.py", &"1\n".repeat(1501)),
+        ("sdk/d/plain.py", "# /// scripts\n"),
+        ("sdk/d/pyproject.toml", "[project]\n"),
+        ("sdk/d/script.py", "# /// script\n# ///\n"),
     ];
     let untracked = [
         ("work/AGENTS.md", "# Work **bold**\n\n`unheld_word`\n"),
@@ -112,6 +119,12 @@ fn only_tracked_files_are_read_or_held_or_refused() {
             "sdk/c/node_modules/d/index.js: an installed package; an SDK has none".to_owned(),
             "sdk/c/package.json: does not read as JSON: EOF while parsing a list at line 1 column 1".to_owned(),
             format!("sdk/c/requirements-dev.txt: {UNREAD}"),
+            format!("sdk/d/constraints.txt: {UNREAD}"),
+            format!("sdk/d/environment.yml: {UNREAD}"),
+            "sdk/d/lib/site-packages/e.py: an installed package; an SDK has none".to_owned(),
+            "sdk/d/long.py: 1501 lines, past 1500".to_owned(),
+            format!("sdk/d/pyproject.toml: {UNREAD}"),
+            "sdk/d/script.py: holds the metadata of a script; an SDK declares no dependency".to_owned(),
         ])
     );
 }
