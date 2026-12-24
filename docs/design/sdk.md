@@ -227,7 +227,9 @@ double the interface and the code the generator writes. So:
   an idle connection is known not to have been sent.
 - An exception raised in a thread that waits, such as a KeyboardInterrupt,
   stops no other thread, at whatever point it comes. It ends the
-  connection when it may have cut the moving of bytes short, and only then.
+  connection when it may have cut short the moving of bytes or a change of
+  the protocol's state, and only then. No reply that has not come is given
+  as a value.
 - `Protocol` in `protocol.py` holds the state of one connection, takes
   and gives bytes, and does no I/O: `Connection` carries it over a
   socket, and an asynchronous client would carry the same one.

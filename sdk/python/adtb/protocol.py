@@ -38,13 +38,11 @@ class Reply[T]:
         self._error, self.done = error, True
 
     def get(self) -> T:
-        """
-        Returns the reply or raises why there is none.
-
-        Preconditions: it is `done`.
-        """
+        """Returns the reply or raises why there is none, which is unknown until it is `done`."""
         if self._error is not None:
             raise self._error.with_traceback(None)
+        if not self.done:
+            raise ConnectionLostError("closed", "the reply has not come")
         return cast(T, self._value)
 
 
@@ -135,20 +133,25 @@ class Protocol:
         return self._goodbye
 
     def end(self, error: AdtbError) -> None:
-        """End the connection for `error`, which fails every request open. Only the first counts."""
+        """
+        End the connection for `error`, which fails every request open. Only the first counts, and
+        one an exception cut short is no first: the next does what it left.
+        """
         if self.ended is not None:
             return
-        self.ended = error.with_traceback(None)
-        self.outgoing.clear()
-        if self._goodbye is not None:
+        if self._goodbye is not None and not self._goodbye.done:
             if isinstance(error, ConnectionLostError) and error.reason == "closed":
                 self._goodbye.settle(None)
             else:
                 self._goodbye.fail(error)
         for reply in [*(r for _, r in self._streams.values()), *(r for _, r in self._pings)]:
-            reply.fail(error)
+            if not reply.done:
+                reply.fail(error)
         self._streams.clear()
         self._pings.clear()
+        self.outgoing.clear()
+        # Last, as it says that no reply is open.
+        self.ended = error.with_traceback(None)
 
     def receive(self, data: bytes) -> None:
         """Take the bytes `data` of the server's. Bytes that break the protocol end it."""
@@ -221,8 +224,9 @@ class Protocol:
             nonce, reply = self._pings[0]
             if whole(body, lambda r: r.unsigned(8)) != nonce:
                 raise MalformedError("the server answers a Ping with another nonce")
-            self._pings.popleft()
+            # `end` fails the replies listed, so one leaves the list once it is done.
             reply.settle(None)
+            self._pings.popleft()
 
     def _shake(self, kind: Got, body: bytes) -> None:
         """Take a message of the handshake."""

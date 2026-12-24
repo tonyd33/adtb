@@ -214,7 +214,7 @@ class Connection:
             while protocol.ended is None and self._step():
                 if protocol.waited:
                     break
-            made = do(protocol)
+            made = self._guarded(partial(do, protocol))
             self._guarded(self._send)
             if protocol.outgoing:
                 self._notice()
@@ -238,7 +238,7 @@ class Connection:
         """Do `do` and send what it is to send without waiting for the socket to take it."""
 
         def pushed() -> None:
-            do(self._protocol)
+            self._guarded(partial(do, self._protocol))
             self._guarded(self._send)
             self._notice()
 
@@ -281,6 +281,9 @@ class Connection:
                     again = False
         finally:
             self._waits.discard(wait)
+            if self._protocol.ended is not None:
+                # The thread that ended it left the socket open if this one was polling.
+                self._alone(lambda: None)
 
     def _turn(
         self, wait: object, gate: threading.Lock, done: Callable[[], bool]
@@ -305,7 +308,8 @@ class Connection:
             return None
         left = 0.0 if moved else self._since + self._timeout - monotonic()
         if not moved and left <= 0:
-            self._protocol.end(ConnectionLostError("timeout", "the server was silent for too long"))
+            lost = ConnectionLostError("timeout", "the server was silent for too long")
+            self._guarded(partial(self._protocol.end, lost))
             return None
         writes = selectors.EVENT_WRITE if self._protocol.outgoing else 0
         self._selector.modify(self._sock, selectors.EVENT_READ | writes)
@@ -319,13 +323,16 @@ class Connection:
             self._notice()
         return moved
 
-    def _guarded(self, move: Callable[[], bool]) -> bool:
+    def _guarded[T](self, do: Callable[[], T]) -> T:
         """
-        Do `move`. End the connection on an exception, such as a KeyboardInterrupt, that may leave a
-        byte moved and unaccounted for.
+        Do `do`. End the connection on an exception, such as a KeyboardInterrupt, that may leave a
+        byte moved and unaccounted for or the protocol half changed. An AdtbError is a refusal,
+        which changes nothing.
         """
         try:
-            return move()
+            return do()
+        except AdtbError:
+            raise
         except BaseException:
             why = "the client was interrupted while it moved a message"
             self._protocol.end(ConnectionLostError("closed", why))
