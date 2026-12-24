@@ -20,6 +20,9 @@ use super::text::parse_new;
 /// The descriptor format versions this engine writes, the newest last.
 pub const DESCRIPTOR_FORMATS: [u32; 2] = [1, NOTICES];
 
+/// The newest of [`DESCRIPTOR_FORMATS`].
+pub const NEWEST_DESCRIPTOR: u32 = DESCRIPTOR_FORMATS[DESCRIPTOR_FORMATS.len() - 1];
+
 /// The format that added the prelude's `Notice`.
 const NOTICES: u32 = 2;
 

@@ -100,7 +100,8 @@ pub use backup::{prove, restore, restore_decrypted};
 pub use compact::compact;
 pub use compact::{CompactError, compact_in};
 pub use describe::{
-    DESCRIPTOR_FORMATS, EDITIONS, bundle_descriptor, edition_descriptor, wire_type,
+    DESCRIPTOR_FORMATS, EDITIONS, NEWEST_DESCRIPTOR, bundle_descriptor, edition_descriptor,
+    wire_type,
 };
 pub use error::{
     ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, Report, RetryReason,

@@ -487,8 +487,7 @@ fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Re
         }
         _ => {}
     }
-    let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
-    let error = json::descriptor(&edition)?.error;
+    let error = json::error_type()?;
     let (mut served, addr) = Served::start((at, &t), adtb, slot, counts)?;
     let mut conns = Conns {
         rt: OsRuntime::new(&served.dir, Backend::Pool { threads: 2 }),

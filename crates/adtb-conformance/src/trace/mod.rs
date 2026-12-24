@@ -172,8 +172,7 @@ fn traced(
     if observed != expected.len() {
         return Ok(Err("the runs part".into()));
     }
-    let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
-    let error = json::descriptor(&edition)?.error;
+    let error = json::error_type()?;
     let mut out = Vec::new();
     let mut paired = expected.into_iter();
     let mut roles: BTreeSet<String> = setup.roles.iter().cloned().collect();
@@ -249,7 +248,7 @@ fn described(bundles: &[(Vec<String>, String)]) -> Result<Described, String> {
     let mut out = BTreeMap::new();
     for (log, text) in bundles {
         let log: Vec<&str> = log.iter().map(String::as_str).collect();
-        let Ok(d) = adtb::bundle_descriptor(&log, text, 1) else {
+        let Ok(d) = adtb::bundle_descriptor(&log, text, adtb::NEWEST_DESCRIPTOR) else {
             continue;
         };
         let read = json::descriptor(&d)?;

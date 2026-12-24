@@ -8,9 +8,6 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::parity::{Completion, Item, Outcome, hex, type_hex};
 
-/// The descriptor format versions this reader accepts.
-pub(crate) const FORMATS: [u64; 1] = [1];
-
 /// One callable of a bundle descriptor.
 #[derive(Clone, Debug)]
 pub(crate) struct Call {
@@ -27,9 +24,6 @@ pub(crate) struct Descriptor {
     pub(crate) bundle: Option<(String, u64, String, BTreeMap<u32, Call>)>,
 }
 
-/// Returns the descriptor `text` holds, refusing one whose `format` or `version` this reader
-/// does not accept, or that lacks a key its version requires or holds one or a `kind` it does
-/// not define.
 /// Returns the JSON `text` holds, nested to any depth: a descriptor or a trace nests a level or
 /// more for each level of a wire type, which nests to 256.
 pub(crate) fn parsed(text: &str) -> Result<Json, String> {
@@ -43,6 +37,15 @@ pub(crate) fn parsed(text: &str) -> Result<Json, String> {
     }
 }
 
+/// Returns the type of the prelude sum `Error` of the newest edition.
+pub(crate) fn error_type() -> Result<Type, String> {
+    let edition = adtb::edition_descriptor(adtb::EDITIONS[0], adtb::NEWEST_DESCRIPTOR)?;
+    Ok(descriptor(&edition)?.error)
+}
+
+/// Returns the descriptor `text` holds, refusing one whose `format` is another or whose `version`
+/// is not the newest, or that lacks a key that version requires or holds one or a `kind` it does
+/// not define.
 pub(crate) fn descriptor(text: &str) -> Result<Descriptor, String> {
     let all = parsed(text).map_err(|e| format!("the descriptor: {e}"))?;
     let top = keyed(
@@ -53,19 +56,20 @@ pub(crate) fn descriptor(text: &str) -> Result<Descriptor, String> {
     if top["format"] != "adtb-descriptor" {
         return Err(format!("format {} is not `adtb-descriptor`", top["format"]));
     }
-    let version = top["version"].as_u64().filter(|v| FORMATS.contains(v));
-    if version.is_none() {
+    if top["version"].as_u64() != Some(adtb::NEWEST_DESCRIPTOR.into()) {
         return Err(format!(
-            "descriptor version {} is not one this reader accepts: {FORMATS:?}",
-            top["version"]
+            "descriptor version {} is not {}",
+            top["version"],
+            adtb::NEWEST_DESCRIPTOR
         ));
     }
     text_of(&top["edition"], "edition")?;
     let prelude = keyed(
         &top["prelude"],
-        &["error", "principal", "bool", "option"],
+        &["error", "notice", "principal", "bool", "option"],
         "prelude",
     )?;
+    ty(&prelude["notice"])?;
     ty(&prelude["principal"])?;
     let bundle = match &top["bundle"] {
         Json::Null => None,
@@ -222,9 +226,7 @@ pub(crate) fn ty(j: &Json) -> Result<Type, String> {
                 inner: Box::new(ty(&o["inner"])?),
             })
         }
-        k => Err(format!(
-            "kind `{k}` is not one descriptor version 1 defines"
-        )),
+        k => Err(format!("kind `{k}` is not one a descriptor defines")),
     }
 }
 

@@ -40,7 +40,10 @@ pub use api::{
     Pins, RequestId, ResultBatch, RoleBinding, Task, TaskOptions, TxnLimits,
 };
 pub use api::{BundleDef, Callable, CtorRelation, Key, Pending, Rows, typed};
-pub use api::{DESCRIPTOR_FORMATS, EDITIONS, bundle_descriptor, edition_descriptor, wire_type};
+pub use api::{
+    DESCRIPTOR_FORMATS, EDITIONS, NEWEST_DESCRIPTOR, bundle_descriptor, edition_descriptor,
+    wire_type,
+};
 #[cfg(target_os = "linux")]
 pub use api::{VerifyFileError, compact, open, prove, restore, restore_decrypted, verify_file};
 pub use catalog::{Dormant, version_hash};

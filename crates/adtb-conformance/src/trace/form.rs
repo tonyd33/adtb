@@ -130,8 +130,7 @@ mod tests {
     /// is alike but for keys, clocks and hashes.
     #[test]
     fn a_listed_line_admits_its_run_in_process_whole_and_its_wire_form_alone() {
-        let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1).expect("the edition is known");
-        let error = json::descriptor(&edition).expect("it reads").error;
+        let error = json::error_type().expect("the edition is known");
         let two = r#"CallText: result 1: rows [(1, Text("a, b"))] in process, [(1, Text("a")), (2, Text("]"))] over the wire"#;
         let refused = "Call: 1 results in process, refused Rejected reason 73 (32490161) over the \
                        wire";

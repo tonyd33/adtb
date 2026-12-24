@@ -35,8 +35,7 @@ pub(crate) struct Args {
 
 /// Write the descriptor `args` asks for. Returns true, or why it wrote nothing.
 pub(crate) fn described(args: &Args) -> Result<bool, String> {
-    let newest = adtb::DESCRIPTOR_FORMATS[adtb::DESCRIPTOR_FORMATS.len() - 1];
-    let format = args.format.unwrap_or(newest);
+    let format = args.format.unwrap_or(adtb::NEWEST_DESCRIPTOR);
     let text = match (&args.log, &args.bundle, &args.edition) {
         (Some(log), Some(bundle), None) => {
             let log = read_log(log)?;

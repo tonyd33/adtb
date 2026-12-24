@@ -95,8 +95,7 @@ pub(crate) fn compare(
     (cases, least): (&BTreeSet<String>, u64),
     lang: &str,
 ) -> Result<(String, Vec<String>), String> {
-    let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1)?;
-    let error = json::descriptor(&edition)?.error;
+    let error = json::error_type()?;
     let all = in_place(dir)?;
     let mut problems: Vec<String> = cases.difference(&all).map(|c| absent(c)).collect();
     let other = all.difference(cases);
@@ -325,18 +324,11 @@ mod tests {
         }
     }
 
-    /// Returns the type of the prelude sum `Error`.
-    fn error() -> Type {
-        let edition = adtb::edition_descriptor(adtb::EDITIONS[0], 1).expect("the edition is known");
-        json::descriptor(&edition)
-            .expect("the descriptor reads")
-            .error
-    }
-
     fn found(case: &str, got: &[(usize, &str)], lines: &[usize]) -> usize {
         let listed = serve_listed(case, None).expect("the lists read");
+        let error = json::error_type().expect("the edition is known");
         let got: Vec<(usize, String)> = got.iter().map(|(l, m)| (*l, (*m).to_owned())).collect();
-        unlisted(&listed, &got, &replay(lines), &error()).len()
+        unlisted(&listed, &got, &replay(lines), &error).len()
     }
 
     /// A line `serve-differs.txt` lists as differing passes only with exactly its messages; one it
