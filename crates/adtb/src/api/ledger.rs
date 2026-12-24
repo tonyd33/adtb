@@ -50,6 +50,11 @@ pub(super) fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
+fn hash_position(h: &mut blake3::Hasher, p: At) {
+    h.update(&p.epoch.to_le_bytes());
+    h.update(&p.lsn.to_le_bytes());
+}
+
 /// Returns the hash of block `number` from `first` to `last` whose entries' root is `root`, the
 /// hash of the block before it `previous`.
 pub(super) fn block_hash(
@@ -61,10 +66,8 @@ pub(super) fn block_hash(
     let mut h = blake3::Hasher::new();
     h.update(previous);
     h.update(&number.to_le_bytes());
-    for p in [first, last] {
-        h.update(&p.epoch.to_le_bytes());
-        h.update(&p.lsn.to_le_bytes());
-    }
+    hash_position(&mut h, first);
+    hash_position(&mut h, last);
     h.update(root);
     *h.finalize().as_bytes()
 }
@@ -124,7 +127,7 @@ enum Sealing {
     Open,
 }
 
-/// Returns the hash of the entry of `d`: the BLAKE3-256 of the wire encoding of each row it
+/// Returns the hash of the entry of `d` as [`rows_hash`] hashes its position and each row it
 /// names, in `seq` order, `rows` holding each row of `catalog::audit` of `schema` by `seq`.
 ///
 /// Fail with `Corrupt` naming the entry's commit position and the row when a row it names is not
@@ -149,7 +152,7 @@ fn entry_hash(
             .ok_or_else(|| rot(seq, "which is gone".to_owned()))
     });
     let named = named.collect::<Result<Vec<_>, _>>()?;
-    rows_hash(schema, named)
+    rows_hash(schema, d.position, named)
         .map_err(|(seq, why)| rot(seq, format!("which has no wire encoding: {why}")))
 }
 
@@ -173,16 +176,19 @@ pub(super) fn unsealable(
     Ok(())
 }
 
-/// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` of
-/// `schema` by `seq`, one after another.
+/// Returns the hash of the entry of the commit at `position`: the BLAKE3-256 of its epoch and its
+/// LSN, each as eight little-endian bytes, then the wire encoding of each of `rows`, rows of
+/// `catalog::audit` of `schema` by `seq`, one after another.
 ///
 /// Fail with the `seq` of the first that has no wire encoding, and why.
 pub(super) fn rows_hash<'v>(
     schema: &CommittedSchema,
+    position: At,
     rows: impl IntoIterator<Item = (i64, &'v Val)>,
 ) -> Result<[u8; 32], (i64, Unencoded)> {
     let audit = engine_relation(schema, engine_rel::AUDIT);
     let mut h = blake3::Hasher::new();
+    hash_position(&mut h, position);
     for (seq, row) in rows {
         h.update(&row_encoding(schema, audit, row).map_err(|why| (seq, why))?);
     }

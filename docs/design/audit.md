@@ -195,8 +195,10 @@ Postconditions of `Transactions::commit_stamped`:
 
 An entry is one committed transaction that wrote at least one row of
 `catalog::audit` (§6): its commit position and the `seq` of each row
-it wrote. Its hash is the BLAKE3-256 of the wire encoding of those rows
-in `seq` order (§6).
+it wrote. Its hash is the BLAKE3-256 of its commit position, the epoch
+then the LSN, followed by the wire encoding of those rows in `seq` order
+(§6). The position is hashed for every entry, whether or not it holds a
+`Commit` row.
 
 ### 3.2 Descriptors
 
@@ -289,12 +291,9 @@ down the chain.
 | Rows, entries and seals rewritten consistently | D, for every block at or before D's |
 
 Not detected: an edit of a block after the last exported digest, or of
-open descriptors, as security.md §8.3 states. Also not detected: a move
-of a descriptor's position between its neighbours in its block when its
-entry holds no `Commit` row, since only a `Commit` row and the block's
-bounds state a position; and a row archived from a block the archive
-left partly in the file, written back as it was, when the archive is not
-given. A seal's
+open descriptors, as security.md §8.3 states. Also not detected: a row
+archived from a block the archive left partly in the file, written back
+as it was, when the archive is not given. A seal's
 count stored apart from its entry hashes does not decode, so the read
 fails before any check, and the command cannot run.
 
@@ -389,7 +388,9 @@ as a page rewrite with its checksum resealed would leave it once it
 decodes. `verify` must report the finding naming the block the test
 edited; the unedited copy must pass, with the archive and without.
 Floor: each edit kind once per seed and each audit constructor's row
-edit once, over three seeds in the default profile.
+edit once, over three seeds in the default profile. One kind moves the
+position of an entry with no `Commit` row to one between its neighbours
+in its block.
 
 ### 5.3 Truncate
 
@@ -404,8 +405,8 @@ partly archived.
 - A `Commit` row is written for each commit that stores a row of a user
   relation, a migration's included, and an entry for each commit writing
   an audit row; an internal commit writing none contributes no entry.
-- An entry hashes its rows in `seq` order, old rows encoded at the
-  catalog version their seal records; the root is the Merkle tree hash of
+- An entry hashes its commit position, then its rows in `seq` order, old
+  rows encoded at the catalog version their seal records; the root is the Merkle tree hash of
   RFC 6962 with BLAKE3-256, integers as little-endian `u64`.
 - `archive audit` through an `n` that splits an entry is refused, naming
   the greatest number below it that splits none.

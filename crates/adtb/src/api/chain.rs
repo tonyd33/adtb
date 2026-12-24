@@ -68,10 +68,11 @@ impl<R: Runtime> Database<R> {
         findings(self.tested().schema(), file, archives, &digest)
     }
 
-    /// Returns the hash of an entry of `rows`, rows of `catalog::audit`, in order.
-    pub(crate) fn ledger_entry_hash(&self, rows: &[&Val]) -> [u8; 32] {
-        let rows = (0..).zip(rows.iter().copied());
-        rows_hash(self.tested().schema(), rows).expect("the rows encode")
+    /// Returns the wire encoding of `row`, a row of `catalog::audit`.
+    pub(crate) fn audit_encoding(&self, row: &Val) -> Vec<u8> {
+        let schema = self.tested().schema();
+        let audit = crate::catalog::engine_relation(schema, engine_rel::AUDIT);
+        super::wire::row_encoding(schema, audit, row).expect("the row encodes")
     }
 }
 
@@ -346,7 +347,7 @@ fn entry(
         }
     }
     let p = at(d.position);
-    match rows_hash(schema, rows.iter().copied()) {
+    match rows_hash(schema, d.position, rows.iter().copied()) {
         Err(_) => out.push(format!(
             "block {b}: a row the commit at {p} wrote has no wire encoding"
         )),

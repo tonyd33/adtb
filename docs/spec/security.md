@@ -962,10 +962,11 @@ a chain of blocks:
 
 - Each commit that writes rows of `catalog::audit` contributes an
   entry, and a commit writing none contributes none. The entry's hash
-  is the BLAKE3-256 hash of the wire encodings
+  is the BLAKE3-256 hash of its commit position, the epoch then the LSN,
+  each as eight little-endian bytes, followed by the wire encodings
   ([wire.md](wire.md#4-value-encoding)) of the audit rows its commit
   wrote, one after another in `seq` order, its `Commit` row, which
-  holds the commit position and the hash of the change set, included.
+  holds the hash of the change set, included.
   Each row is encoded at the catalog version its block records.
   BLAKE3-256 is the function schema version hashes use.
 - A block holds the entries of consecutive commits in commit order, at

@@ -12,7 +12,7 @@ use adtb_testkit::profile::{assert_reached, sweep};
 use adtb_testkit::scratch::Scratch;
 
 use crate::api::Gathered;
-use crate::catalog::{At, AuditRow, Codec, Descriptor, Seal, TRUNCATE_HEAD};
+use crate::catalog::{At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, TRUNCATE_HEAD};
 use crate::exec::Val;
 use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
@@ -250,6 +250,7 @@ enum Kind {
     Truncated,
     DescriptorSeqs,
     DescriptorPosition,
+    DescriptorMoved,
     EntryHash,
     SealRoot,
     SealHash,
@@ -261,13 +262,14 @@ enum Kind {
 }
 
 /// The kinds the search draws an edit of; it edits a byte of every row of a sealed block.
-const DRAWN: [Kind; 14] = [
+const DRAWN: [Kind; 15] = [
     Kind::RowDeleted,
     Kind::RowInserted,
     Kind::RowsReordered,
     Kind::Truncated,
     Kind::DescriptorSeqs,
     Kind::DescriptorPosition,
+    Kind::DescriptorMoved,
     Kind::EntryHash,
     Kind::SealRoot,
     Kind::SealHash,
@@ -297,6 +299,8 @@ struct Copy<'l> {
     anchor: [u8; 32],
     /// The constructor of a `Truncate` row, whose removal moves the chain's start.
     truncate: u32,
+    /// The constructor of a `Commit` row.
+    commit: u32,
 }
 
 fn exact(found: Vec<String>) -> Verdict {
@@ -408,7 +412,8 @@ impl Copy<'_> {
             | Kind::RowsReordered
             | Kind::Truncated
             | Kind::DescriptorSeqs
-            | Kind::DescriptorPosition => (self.edit_rows(kind, rng), false),
+            | Kind::DescriptorPosition
+            | Kind::DescriptorMoved => (self.edit_rows(kind, rng), false),
             Kind::ArchiveCut | Kind::ArchiveSpliced => (self.edit_archive(kind, rng), true),
             _ => (self.edit_seals(kind, rng), false),
         }
@@ -504,8 +509,36 @@ impl Copy<'_> {
                     n - 1
                 )])
             }
+            Kind::DescriptorMoved => self.moved(rng),
             _ => unreachable!("{kind:?} edits no row"),
         }
+    }
+
+    /// Move the position of a descriptor whose entry holds no `Commit` row to one between its
+    /// neighbours in its block.
+    fn moved(&mut self, rng: &mut Rng) -> Verdict {
+        let commits: BTreeSet<i64> = (self.file.rows.iter())
+            .filter(|r| matches!(r, Val::Ctor(c, _) if *c == self.commit))
+            .map(seq_of)
+            .collect();
+        let mut inner = Vec::new();
+        for s in &self.seals {
+            for w in self.held(s).windows(3) {
+                let next = At {
+                    epoch: w[1].position.epoch,
+                    lsn: w[1].position.lsn + 1,
+                };
+                if next < w[2].position && w[1].seqs.iter().all(|q| !commits.contains(q)) {
+                    inner.push((s.number, w[1].clone(), next));
+                }
+            }
+        }
+        let (b, d, next) = rng.pick(&inner).clone();
+        let edited = (self.file.ledger.descriptors.iter_mut())
+            .find(|x| **x == d)
+            .unwrap();
+        edited.position = next;
+        exact(vec![entry_differs(b, edited)])
     }
 
     /// Apply an edit of seals of kind `kind` drawn by `rng`. Returns what a verify must find.
@@ -625,8 +658,13 @@ impl Copy<'_> {
             .collect();
         let mut seqs = d.seqs.clone();
         seqs.sort_unstable();
-        let entry: Vec<&Val> = seqs.iter().map(|q| &by_seq[q]).collect();
-        let hash = self.db.ledger_entry_hash(&entry);
+        let mut entry = [d.position.epoch, d.position.lsn]
+            .map(u64::to_le_bytes)
+            .concat();
+        for q in &seqs {
+            entry.extend(self.db.audit_encoding(&by_seq[q]));
+        }
+        let hash = *blake3::hash(&entry).as_bytes();
         let s = self.seals.iter().find(|s| s.number == b).unwrap().clone();
         let e = self.held(&s).iter().position(|x| *x == d).unwrap();
         let (mut previous, anchor) = (None, self.anchor);
@@ -717,6 +755,9 @@ fn ledger_verify_finds_every_edit_of_the_search_and_passes_an_unedited_ledger() 
                 anchor: archived_head(&l.archive),
                 truncate: Codec::<AuditRow>::new(l.db.tested_catalog().schema())
                     .place(TRUNCATE_HEAD.seq)
+                    .0,
+                commit: Codec::<AuditRow>::new(l.db.tested_catalog().schema())
+                    .place(COMMIT_HEAD.seq)
                     .0,
             };
             for archived in [false, true] {
