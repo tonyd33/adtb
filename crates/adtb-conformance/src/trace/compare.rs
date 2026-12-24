@@ -32,7 +32,7 @@ pub(crate) fn observed_as(kind: &str) -> Option<&'static str> {
 
 /// The least calls whose result type the export checked against their bundle's descriptor, over the
 /// traces of every case.
-pub(crate) const TYPED: u64 = 228;
+const TYPED: u64 = 228;
 
 /// The file of a directory that makes it a trace.
 pub(crate) const TRACE: &str = "trace.json";
@@ -87,20 +87,22 @@ pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
 
 /// Compare `observed-LANG.json` of each trace under `dir` with the trace. Returns the counts it
 /// prints and each problem: a case of `cases` with no trace in place, a trace of no case of them,
-/// a trace with no observed file or that differs at lines other than those listed, and with every
-/// trace compared, a message of the parity table no observed file sent and fewer than `least` calls
-/// whose result type the export checked.
+/// a trace with no observed file or that differs at lines other than those listed, a message of the
+/// parity table no observed file sent, and with every trace compared fewer than [`TYPED`] calls
+/// whose result type the export checked. `waiting` traces that need generated code may have no
+/// observed file, exactly as many with every trace compared; while any may, no message that only
+/// generated code sends is missed.
 pub(crate) fn compare(
     dir: &Path,
-    (cases, least): (&BTreeSet<String>, u64),
-    lang: &str,
+    (cases, whole): (&BTreeSet<String>, bool),
+    (lang, waiting): (&str, usize),
 ) -> Result<(String, Vec<String>), String> {
     let error = json::error_type()?;
     let all = in_place(dir)?;
     let mut problems: Vec<String> = cases.difference(&all).map(|c| absent(c)).collect();
     let other = all.difference(cases);
     problems.extend(other.map(|c| format!("{c}: a trace of no case selected that exports one")));
-    let (mut ops, mut passed, mut typed) = (0, 0, 0);
+    let (mut ops, mut passed, mut typed, mut left) = (0, 0, 0, 0);
     let mut sent: BTreeSet<Message> = BTreeSet::new();
     for case in &all {
         let at = dir.join(case);
@@ -111,20 +113,21 @@ pub(crate) fn compare(
         typed += t["typed"]
             .as_u64()
             .ok_or("the trace counts no typed calls")?;
-        let observed = match read(&at.join(format!("observed-{lang}.json"))) {
-            Ok(o) => o,
+        let path = at.join(format!("observed-{lang}.json"));
+        if t["generated"] == true && !path.exists() {
+            left += 1;
+            continue;
+        }
+        let observed = match observed(&path, lang) {
+            Ok((o, messages)) => {
+                sent.extend(messages);
+                o
+            }
             Err(e) => {
                 problems.push(format!("{case}: no observed file: {e}"));
                 continue;
             }
         };
-        for m in observed["messages"].as_array().into_iter().flatten() {
-            sent.extend(
-                Message::ALL
-                    .into_iter()
-                    .find(|x| Some(x.name()) == m.as_str()),
-            );
-        }
         let (process, replay) = match runs(&t, &observed) {
             Ok(runs) => runs,
             Err(e) => {
@@ -145,7 +148,7 @@ pub(crate) fn compare(
     }
     let mut out = format!(
         "compare {lang}: {passed} of {} traces pass, {ops} operations compared, {typed} calls \
-         whose result type is their descriptor's\n",
+         whose result type is their descriptor's, {left} traces wait for generated code\n",
         all.len()
     );
     let shown: Vec<String> = (Message::ALL.iter())
@@ -158,16 +161,23 @@ pub(crate) fn compare(
         })
         .collect();
     writeln!(out, "compare {lang}: messages: {}", shown.join(", ")).expect("a string takes text");
-    for m in Message::ALL.iter().filter(|m| !sent.contains(m)) {
+    let missed = |m: &&Message| !sent.contains(m) && (waiting == 0 || !m.generated());
+    for m in Message::ALL.iter().filter(missed) {
         problems.push(format!(
             "compare {lang}: no observed file sends {}",
             m.name()
         ));
     }
-    if typed < least {
+    if left > waiting || (whole && left < waiting) {
+        problems.push(format!(
+            "compare {lang}: {left} traces that need generated code have no observed file, not \
+             {waiting}"
+        ));
+    }
+    if whole && typed < TYPED {
         problems.push(format!(
             "compare {lang}: the export checked the result type of {typed} calls, under the floor \
-             of {least}"
+             of {TYPED}"
         ));
     }
     if all.is_empty() {
@@ -180,6 +190,32 @@ pub(crate) fn compare(
         ));
     }
     Ok((out, problems))
+}
+
+/// Returns the observed file at `path` and the messages it states its client sent, refusing one of
+/// another format, version or language than `lang` and one that states an unknown message.
+fn observed(path: &Path, lang: &str) -> Result<(Json, Vec<Message>), String> {
+    let o = read(path)?;
+    if o["format"] != "adtb-observed" || o["version"] != super::VERSION || o["lang"] != lang {
+        return Err(format!(
+            "format {} version {} of {}, not adtb-observed version {} of {lang}",
+            o["format"],
+            o["version"],
+            o["lang"],
+            super::VERSION
+        ));
+    }
+    let messages = (o["messages"]
+        .as_array()
+        .ok_or("it holds no messages")?
+        .iter())
+    .map(|m| {
+        (Message::ALL.into_iter())
+            .find(|x| Some(x.name()) == m.as_str())
+            .ok_or_else(|| format!("no message of the parity table is {m}"))
+    })
+    .collect::<Result<_, _>>()?;
+    Ok((o, messages))
 }
 
 /// Returns how the differences `got` of a replay that observed `replay` are not those `listed`

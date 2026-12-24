@@ -249,9 +249,14 @@ named by its path, holding:
 
 - `trace.json`: the operations of the wire run, each as the Rust
   client made it, paired with the outcome the run in process observed;
-- `setup.adtb`: the database file the operations start from (§3.2);
+- `setup/`: the files the operations start from, the database's among
+  them (§3.2);
+- `deploy/NN.adb`: the text of each bundle the server deploys as it
+  opens the database, numbered in the order given;
 - `bundles/NAME.json`: the descriptor of each bundle an operation binds
-  to, written by the function of §1.1.
+  to, written by the function of §1.1 in the newest format, as
+  `adtb::NEWEST_DESCRIPTOR` names it. The export reads each back by that
+  format alone, and the TypeScript runner reads each one exported.
 
 `DIR/tls/` holds a certificate authority, a server certificate and key
 for `127.0.0.1`, and a client certificate and key, as PEM files, for
@@ -283,7 +288,7 @@ those cases by name.
 A case's steps up to its first operation with a wire form are its
 setup. The export runs the setup in process on a simulator whose wall
 clock starts a minute before the export, closes the database and writes
-its file as `setup.adtb`. In simulated time no limit passes that the
+the files it leaves under `setup/`, a block of zeros as a hole. In simulated time no limit passes that the
 case does not let pass, so before the close the export lifts each file
 setting whose default a replay could outlast, `TransactionLimit` and
 `StreamIdleLimit`, by `set setting`. A case whose text names one of them
@@ -304,12 +309,6 @@ An unlisted kind cuts.
 
 A case with no operation with a wire form is not exported; the parity
 already counts it by kind as in process only, and no SDK runs it.
-The first round verifies, before building the export, that the
-simulator's wall origin can be set and that the file it writes opens as
-a real OS file `adtb serve` serves. If either fails, the setup is
-instead a dump of the setup's state, which each runner restores into
-its own directory (§6) and serves.
-
 A case `crates/adtb-conformance/parity-differs.txt` lists is exported
 and carries its listed differences, which the comparison (§3.4)
 expects of each SDK as it does of the Rust client.
@@ -334,13 +333,26 @@ stops at the operation, reports the trace and the line, and leaves no
 observed file. An operation observed as not run is a difference no list
 admits but the one stating it as not run.
 
-A trace is one JSON object: `format` `adtb-trace`, a `version` integer
-read as §1.4 reads a descriptor's, the case's path, the client id its
-Hello states, the role passwords (below), the cut line and kind or
-`null`, the steps left out by kind, `typed`, the calls of the wire run
-whose result type the export checked against their bundle's descriptor
-(§1.1), and `ops`. An operation names its
-line, its connection (role, and bundle or `null` for an ad hoc
+A trace is one JSON object. Its version is read as §1.4 reads a
+descriptor's.
+
+| Key | Value |
+| --- | --- |
+| `format`, `version` | `adtb-trace` and 4 |
+| `case` | The case's path |
+| `client_id` | The client id each Hello states, in hexadecimal |
+| `passwords` | An object from each role of the setup and of an operation to its password (below) |
+| `setup_roles` | The roles whose password the setup holds |
+| `deploy` | The path of each file of `deploy/`, which the server takes as `--bundle` in that order |
+| `database` | The database's file under `setup/` |
+| `settings` | Each open setting of the setup's last open that `adtb serve --option` takes, `NAME=VALUE` |
+| `cut` | The `line` and `kind` of the step that ends the trace, or `null` |
+| `left_out` | The steps left out, by kind |
+| `typed` | How many calls of the wire run had their result type checked against their bundle's descriptor (§1.1) |
+| `generated` | Whether an operation is a `call`, which a client makes by a function its generator writes |
+| `ops` | The operations |
+
+An operation names its line, its connection (role, and bundle or `null` for an ad hoc
 session), and one of:
 
 | Operation | Fields | SDK call |
@@ -368,13 +380,13 @@ objects by field name; a sum's value as an object of `ctor` and
 inner values.
 
 Every role authenticates by `SCRAM-SHA-256` over the Unix socket. The
-export sets each role of the setup's password in `setup.adtb`; before
+export sets each role of the setup's password in `setup/`; before
 its first connection as a role the setup did not hold, the runner sets
 that role's password as the schema owner with `alter role`, whose
 commit no operation reports and so moves no rank (§3.4).
 
-Each SDK's runner, for each trace: copies `setup.adtb`, starts `adtb
-serve --only-asked` on it (§6), generates the code of each descriptor
+Each SDK's runner, for each trace: copies `setup/`, starts `adtb
+serve --only-asked` on the copy (§6), generates the code of each descriptor
 under `bundles/` with its own generator, makes each operation through
 its client and the generated functions, and writes `observed-LANG.json`
 holding, for each operation, its outcome in the form of `expected`,
@@ -385,6 +397,29 @@ messages its client sent. Before a call, it decodes `args` with the
 generated decoders, checks their rendering against the value JSON and
 passes the decoded values to the generated function. A runner that
 cannot make an operation records why and goes on to the next trace.
+
+The runners are:
+
+```text
+cargo conformance --parity --replay DIR [--until FILE] [--adtb FILE] [--jobs N] [selection]
+node test/corpus/replay.ts --traces DIR --adtb FILE [--until FILE] [--jobs N]
+```
+
+The first replays through the Rust client, the second, run in
+`sdk/typescript`, through the TypeScript one. Each replays `N` traces at
+once, by default one for each core, and with `--until` takes each trace
+as it is put in place until that file exists. `--adtb` names an `adtb`
+binary built with the `testing` feature. The first requires the trace of
+each case selected by name; the second takes each trace in place, and the
+comparison requires them by name.
+
+The TypeScript SDK has no generator yet. Its runner reads the
+descriptors of each trace and leaves out one whose `generated` is true,
+the one rule by which a trace is left out, writing no observed file.
+It refuses a trace holding a key or a kind of operation it does not know,
+and an operation stating what it does not send: a parameter of a text, a
+request number with a Cancel, and a request number or a durability of a
+Commit. No trace states one.
 
 ### 3.4 Comparison
 
@@ -403,7 +438,13 @@ cases selected (§3.1): it fails naming each one missing and each one
 that is of no such case. It also compares each row's value JSON and
 each error's class and reason name with the trace's, and each call's
 argument bytes as the client sent them with the trace's. A trace with
-no observed file fails it. A case passes when its differences are
+no observed file fails it, but for those `--waiting N` admits: with every
+case selected exactly `N` traces, each one whose `generated` is true, may
+have none, and with fewer selected at most `N`. `lint/sdk.toml` holds `N`
+for each language without a generator, and the `sdk` stage fails when
+that count is above the one on main, so it only falls. An observed file of
+another format, version or language, or one naming a message the table
+lacks, fails it. A case passes when its differences are
 those its listed entry states, or none. A difference between
 `adtb serve` and the simulated server the parity runs on goes in a
 list of its own beside `parity-differs.txt`, under the same rules: an
@@ -429,13 +470,15 @@ list of cases known to differ have one implementation.
 The floor is the parity's: each message of the milestone 10 parity
 table (Hello binding, Call, CallText, Begin, Call with `txn`, Commit,
 Rollback, Begin in an ad hoc session, CallText with `txn`, Cancel)
-occurs in a case. Each runner counts the messages its client sent,
-where the client writes them, prints each count and, with every trace
-selected, fails when one is 0. It also prints the traces replayed, the
-operations made and the servers it started and reaped, and fails when
-these differ. The comparison prints the same counts from the observed
-files, with the operations compared, and fails on a message no
-observed file sent, and, with every case selected, when the traces'
+occurs in a case. Each runner counts the messages its client sent, one
+once the server answers it, so none that was not written, and prints each
+count with the traces replayed, the operations made and the servers it
+started and reaped, and fails when these differ. The Rust runner also
+fails on a message it did not send. The comparison prints which messages
+the observed files sent, with the operations compared, and fails on one
+none sent. While `--waiting` admits a trace, it leaves out the messages
+only a trace with a `call` sends: Call, Call with `txn` and Begin, since a
+script's transaction is on a bound connection only for a call it makes. It also fails, with every case selected, when the traces'
 `typed` counts sum to under 228.
 
 ### 3.6 End-to-end tests
@@ -539,10 +582,20 @@ its trace. The tests of the runner run the few cases they name once
 more, and write no trace the stage reads. The Rust replayer takes each
 trace as it is put in place, and once the suite passed, never before, it
 ends, failing on each case whose trace is not there: one the suite
-skipped, filtered out or never ran included. Beside it, for each SDK at
-once, run its type check and its unit and end-to-end tests; a corpus
-runner of an SDK takes the traces as the Rust one does. Then comes the
-comparison for each. The stage fails when any fails, and when an edition
+skipped, filtered out or never ran included. Beside it run
+the TypeScript SDK's type check, its unit and its end-to-end tests, then
+its corpus runner, which takes the traces as the Rust one does. The
+comparison for each language follows its replay.
+
+The TypeScript runner serves its copies of the setups in the system's
+temporary directory, at most about 310 MB at once. Measured alone, 16
+traces at once: 30 s there, and 175 s on a disk, where the servers flush
+about 26 times a trace, 39000 times in all. Those flushes slow the tests
+of the suite that write files. In a whole check of 543 s on
+2026-12-23 the stage took 537 s, most of it waiting for traces, and ended
+5 s after the suite.
+ 
+The stage fails when any fails, and when an edition
 descriptor under `sdk/` differs from `adtb describe --edition`. The
 check removes `target/sdk` before any stage starts, so nothing an
 earlier check left satisfies this one, and when the suite does not pass

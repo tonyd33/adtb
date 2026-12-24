@@ -64,12 +64,14 @@ For a fresh clone, host prerequisites and optional editor setup, read
   no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
-  appears through the Rust client against
+  appears through the Rust client and, beside it, through the TypeScript one of `sdk/typescript/test/corpus`, each against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
-  start it. Beside the replay it checks `sdk/typescript`: that each
+  start it. The TypeScript client has no generator, so it leaves out the traces with a `call`:
+  `lint/sdk.toml` holds how many, the stage fails on more or fewer, and with REVSET on an entry above the
+  one at the parent of REVSET's root. Before that replay it checks `sdk/typescript`: that each
   edition descriptor is what `adtb describe --edition` writes, its types with `tsc`, and its unit
   tests and its end-to-end tests against `adtb serve` with `node --test`. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.

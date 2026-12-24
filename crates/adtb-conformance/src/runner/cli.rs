@@ -141,6 +141,15 @@ struct Run {
         help = "the observed files' language"
     )]
     observed: Option<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = 0,
+        requires = "observed",
+        help = "how many traces with a call have no observed file, as LANG has no generator to make \
+                the call with: with every case selected exactly N, and never more"
+    )]
+    waiting: usize,
     #[arg(long, help = "print no colour")]
     no_color: bool,
 }
@@ -373,12 +382,7 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
         }
         (None, Some(dir), Some(lang)) => exporting(run).and_then(|cases| {
             let whole = run.file_name.is_empty() && run.include.is_none();
-            let least = if whole {
-                crate::trace::compare::TYPED
-            } else {
-                0
-            };
-            crate::trace::compare::compare(dir, (&cases, least), lang)
+            crate::trace::compare::compare(dir, (&cases, whole), (lang, run.waiting))
         }),
         _ => return None,
     };

@@ -123,6 +123,13 @@ impl Message {
             Message::Cancel => "Cancel",
         }
     }
+
+    /// Returns whether only a trace with a call sends the message. A script's transaction begins on a
+    /// bound connection only for a call it makes.
+    #[cfg(feature = "scripts")]
+    pub(crate) fn generated(self) -> bool {
+        matches!(self, Message::Call | Message::CallInTxn | Message::Begin)
+    }
 }
 
 #[cfg(feature = "scripts")]
