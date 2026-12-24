@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
+use std::path::Path;
 
-use super::files::{Files, Outcome, error};
+use super::files::{Files, Outcome, error, held, put};
 use crate::runtime::{
     AlignedBuf, AllocateFate, Done, Draw, Faults, FileId, ForceFate, IoError, Landing, Op,
     ReadFate, WriteFate, decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
@@ -230,6 +230,15 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
+/// Returns the contents of the file at `path`, or `None` when there is no file.
+fn whole(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 fn buffer(op: Op) -> Option<AlignedBuf> {
     match op {
         Op::Read { buf, .. } | Op::Write { buf, .. } => Some(buf),
@@ -361,8 +370,11 @@ impl Injector {
                 }
             }
             Mark::Holds(runs) => {
-                let Ok(f) = File::open(files.path(now)) else {
-                    return Vec::new();
+                let full = files.path(now);
+                let f = match File::open(&full) {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+                    Err(e) => panic!("open {full:?} to find the damage it holds: {e}"),
                 };
                 let mut out = Vec::new();
                 for (at, bytes) in runs {
@@ -370,11 +382,11 @@ impl Injector {
                     let mut from = *at;
                     while from < end {
                         let to = ((from / size + 1) * size).min(end);
-                        let held = &bytes[(from - at) as usize..(to - at) as usize];
-                        let mut found = vec![0; held.len()];
+                        let left = &bytes[(from - at) as usize..(to - at) as usize];
                         if !rewritten.contains(&(from / size))
-                            && f.read_exact_at(&mut found, from).is_ok()
-                            && found == held
+                            && held(&f, from, left.len()).unwrap_or_else(|e| {
+                                panic!("read {full:?} to find the damage it holds: {e}")
+                            }) == left
                         {
                             out.push(from..to);
                         }
@@ -557,7 +569,7 @@ impl Injector {
             Op::Remove { ref path } => Hook::Removed {
                 path: path.clone(),
                 bytes: if self.faults.lose_unsynced {
-                    fs::read(files.path(path)).ok()
+                    whole(&files.path(path)).map_err(|e| (None, Err(error(&e))))?
                 } else {
                     None
                 },
@@ -570,7 +582,9 @@ impl Injector {
                 let over = if target.is_dir() {
                     Over::EmptyDir
                 } else {
-                    fs::read(&target).map_or(Over::Nothing, Over::File)
+                    whole(&target)
+                        .map_err(|e| (None, Err(error(&e))))?
+                        .map_or(Over::Nothing, Over::File)
                 };
                 Hook::Renamed {
                     from: from.clone(),
@@ -822,16 +836,14 @@ impl Injector {
             .read(true)
             .write(true)
             .open(files.path(path))?;
-        let mut stored = vec![0; sector as usize];
-        let n = fd.read_at(&mut stored, start)?;
-        stored.truncate(n);
+        let mut stored = held(&fd, start, sector as usize)?;
         let at = usize::try_from(byte - start).expect("a sector's offsets fit a usize");
         let Some(b) = stored.get_mut(at) else {
             return Err(io::ErrorKind::UnexpectedEof.into());
         };
         *b ^= bit;
         let left = *b;
-        fd.write_all_at(&stored, start)?;
+        put(&fd, start, &AlignedBuf::from_slice(&stored))?;
         if let Some(p) = self.pending.get_mut(path) {
             if let Some(base) = p.base.get_mut(&(byte / sector)) {
                 base[at] ^= bit;
@@ -885,16 +897,21 @@ impl Injector {
             }
             WriteFate::At(target) => target,
         };
-        if target != offset {
+        let olds = if target == offset {
+            Ok(None)
+        } else {
+            held(&fd, target, buf.len())
+                .and_then(|under| Ok(Some((under, held(&fd, offset, buf.len())?))))
+        };
+        let Ok(olds) = olds else {
+            return Err((Some(buf), Err(IoError::Failed)));
+        };
+        if self.record(&fd, &path, id, target, &buf).is_err() {
+            return Err((Some(buf), Err(IoError::Failed)));
+        }
+        if let Some((under, old)) = olds {
             let landed = target..target + len;
-            let read = |at: u64| {
-                let mut old = vec![0; buf.len()];
-                let n = fd.read_at(&mut old, at).unwrap_or(0);
-                old.truncate(n);
-                old
-            };
-            let mut runs = self.differing(target, &buf, &read(target));
-            let old = read(offset);
+            let mut runs = self.differing(target, &buf, &under);
             let stale = offset..offset + old.len() as u64;
             if stale.end <= landed.start || landed.end <= stale.start {
                 runs.extend(self.differing(offset, &old, &buf));
@@ -905,9 +922,6 @@ impl Injector {
                 len,
             };
             self.cause(id, &path, kind, Mark::Holds(runs));
-        }
-        if self.record(&fd, &path, id, target, &buf).is_err() {
-            return Err((Some(buf), Err(IoError::Failed)));
         }
         let op = Op::Write {
             file,
@@ -945,10 +959,10 @@ impl Injector {
         path: &str,
         id: u64,
         offset: u64,
-        bytes: &[u8],
+        bytes: &AlignedBuf,
     ) -> io::Result<()> {
         self.record(fd, path, id, offset, bytes)?;
-        fd.write_all_at(bytes, offset)?;
+        put(fd, offset, bytes)?;
         self.rewritten(id, path, offset..offset + bytes.len() as u64);
         Ok(())
     }
@@ -973,9 +987,9 @@ impl Injector {
             if pending.base.contains_key(&s) {
                 continue;
             }
-            let mut old = AlignedBuf::zeroed(sector as usize);
-            fd.read_at(&mut old, s * sector)?;
-            pending.base.insert(s, old.to_vec());
+            let mut old = held(fd, s * sector, sector as usize)?;
+            old.resize(sector as usize, 0);
+            pending.base.insert(s, old);
         }
         pending.writes.push((id, offset, bytes.to_vec()));
         Ok(())
@@ -1165,7 +1179,10 @@ impl Injector {
             self.unended(id, &kept);
         }
         let sector = self.faults.geometry.sector();
-        let end = fd.metadata().map_or(0, |m| m.len());
+        let end = fd
+            .metadata()
+            .unwrap_or_else(|e| panic!("size {full:?} to lose its writes: {e}"))
+            .len();
         for (s, mut contents) in pending.base {
             let start = s * sector;
             if start >= end {
@@ -1180,7 +1197,7 @@ impl Injector {
                 }
             }
             let n = sector.min(end - start) as usize;
-            fd.write_all_at(&contents[..n], start)
+            put(&fd, start, &AlignedBuf::from_slice(&contents[..n]))
                 .unwrap_or_else(|e| panic!("lose the writes to {full:?}: {e}"));
         }
         fd.sync_all()

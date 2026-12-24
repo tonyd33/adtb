@@ -189,6 +189,7 @@ impl OsRuntime {
     ///
     /// Panics:
     /// - The runtime was not made by [`OsRuntime::with_faults`] or [`OsRuntime::restarted`].
+    /// - A damaged file is there and the device fails to open or read it.
     pub fn lasting(&self) -> Vec<Lasting> {
         self.backend.files.lasting()
     }

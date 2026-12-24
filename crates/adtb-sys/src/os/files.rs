@@ -35,6 +35,41 @@ fn done<T>(r: io::Result<T>, d: impl FnOnce(T) -> Done) -> Result<Done, IoError>
     r.map(d).map_err(|e| error(&e))
 }
 
+/// Fill `buf` from `offset`, stopping at the end of the file.
+///
+/// A regular file's `pread` returns short only at its end.
+fn fill(file: &File, offset: u64, buf: &mut AlignedBuf) -> io::Result<usize> {
+    loop {
+        match file.read_at(buf, offset) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            r => return r,
+        }
+    }
+}
+
+/// Returns the bytes `file` holds from `offset`, `len` of them or fewer where the file ends,
+/// reading whole blocks of [`AlignedBuf::ALIGN`] whatever `offset` and `len` are.
+///
+/// Precondition: `len` is not zero.
+pub(crate) fn held(file: &File, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    let align = AlignedBuf::ALIGN;
+    let skip = (offset % align as u64) as usize;
+    let mut blocks = AlignedBuf::zeroed((skip + len).next_multiple_of(align));
+    let n = fill(file, offset - skip as u64, &mut blocks)?;
+    Ok(blocks[..n.min(skip + len)]
+        .get(skip..)
+        .unwrap_or_default()
+        .to_vec())
+}
+
+/// Write `buf` at `offset`.
+///
+/// Precondition: `offset` and the length of `buf` are whole blocks of the device when `file` is
+/// open for direct I/O.
+pub(crate) fn put(file: &File, offset: u64, buf: &AlignedBuf) -> io::Result<()> {
+    file.write_all_at(buf, offset)
+}
+
 impl Files {
     pub(crate) fn new(root: PathBuf, faults: Option<Faults>) -> Files {
         Files {
@@ -141,7 +176,7 @@ impl Files {
             Op::CreateNew { path } => (None, self.create_new(&path)),
             Op::Read { file, offset, buf } => self.read(file, offset, buf),
             Op::Write { file, offset, buf } => {
-                let r = self.file(file).write_all_at(&buf, offset);
+                let r = put(&self.file(file), offset, &buf);
                 (Some(buf), done(r, |()| Done::Written))
             }
             Op::Size { file } => (
@@ -233,17 +268,8 @@ impl Files {
         id
     }
 
-    /// Fill `buf` from `offset`, stopping at the end of the file.
-    ///
-    /// A regular file's `pread` returns short only at its end.
     fn read(&self, file: FileId, offset: u64, mut buf: AlignedBuf) -> Outcome {
-        let file = self.file(file);
-        let r = loop {
-            match file.read_at(&mut buf, offset) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                r => break r,
-            }
-        };
+        let r = fill(&self.file(file), offset, &mut buf);
         (Some(buf), done(r, Done::Read))
     }
 
