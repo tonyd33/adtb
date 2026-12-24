@@ -236,7 +236,7 @@ is one of:
 
 ```text
 enum Op {
-  Open     { path, create }          // -> Opened { file, len }
+  Open     { path, how }             // -> Opened { file, len }; how: Reading, Writing or Creating
   CreateNew { path }                 // -> Opened { file, len: 0 }; Exists when the name is taken
   Read     { file, offset, buf }     // -> Read(n); n < buf.len() past the end of the file
   Write    { file, offset, buf }     // -> Written; the whole buffer
@@ -292,8 +292,11 @@ Postconditions every backend must meet:
   `Sync` was submitted; `SyncDir` forces every creation and removal in
   the directory that completed before it was submitted. Nothing else
   is forced by them.
-- `Open` with `create` and `CreateDir` complete with `NotFound` when
-  the parent directory is absent; `Open` without `create`, `List` and
+- `Open` for `Reading` needs no permission to write the file. A `Write`
+  to a file it opened, and an `Allocate` that would extend it, complete
+  with `Failed` and change nothing.
+- `Open` for `Creating` and `CreateDir` complete with `NotFound` when
+  the parent directory is absent; `Open` for anything else, `List` and
   `Remove` do when their path is absent.
 - An op that fails because the device or the process's quota has no
   space left completes with `Full`, never `Failed`. A `Write` that

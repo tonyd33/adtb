@@ -6,7 +6,7 @@ use std::thread;
 use super::faults::Lasting;
 use super::files::{Files, Outcome};
 use super::{Backend, LIVE, OsRuntime, Unavailable};
-use crate::runtime::{AlignedBuf, Done, Faults, FileId, IoError, Op, ThreadId, Threads};
+use crate::runtime::{AlignedBuf, Done, Faults, FileId, IoError, Op, OpenFor, ThreadId, Threads};
 
 fn runtime() -> OsRuntime {
     OsRuntime::new(std::env::temp_dir(), Backend::Pool { threads: 1 })
@@ -271,7 +271,7 @@ fn forced(files: &Files) -> FileId {
         files,
         Op::Open {
             path: "f".to_owned(),
-            create: true,
+            how: OpenFor::Creating,
         },
     ) else {
         panic!("an open answers the file")
@@ -344,7 +344,7 @@ fn a_crash_may_undo_a_creation_the_device_finished_before_its_completion() {
         let files = Files::new(dir.0.clone(), Some(faults(seed)));
         let Ok((op, _after)) = files.admit(Op::Open {
             path: "f".to_owned(),
-            create: true,
+            how: OpenFor::Creating,
         }) else {
             panic!("seed {seed}: the open is admitted")
         };
@@ -587,7 +587,7 @@ fn open(files: &Files, path: &str) -> FileId {
         files,
         Op::Open {
             path: path.to_owned(),
-            create: true,
+            how: OpenFor::Creating,
         },
     ) else {
         panic!("an open answers the file")

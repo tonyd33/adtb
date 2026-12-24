@@ -251,10 +251,10 @@ fn a_crash_tearing_a_whole_log_segment_leaves_the_same_image() {
     check(
         "segment",
         [
-            0xe1ee_5854_5a4f_eb95,
-            0x881f_c040_2558_e164,
-            0x79e9_ca4b_5620_324f,
-            0x853f_4152_5890_22f9,
+            0x1e39_79d6_dd9a_d5a2,
+            0x1e88_3bf6_e822_adbf,
+            0xa11d_bf81_6e6b_3540,
+            0x3c19_8b3b_3f96_3874,
         ],
         |seed| {
             let mut sim = Sim::new(

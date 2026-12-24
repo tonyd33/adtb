@@ -18,7 +18,7 @@ use super::host_thread;
 use super::pool::Pool;
 use super::queue::Waiter;
 use super::uring_net::{self, NetRing};
-use crate::runtime::{AlignedBuf, Done, IoError, Op};
+use crate::runtime::{AlignedBuf, Done, IoError, Op, OpenFor};
 
 /// Why the host refused an io_uring backend.
 #[derive(Debug)]
@@ -94,7 +94,7 @@ struct Pending {
 enum Work {
     Open {
         path: CString,
-        create: bool,
+        how: OpenFor,
     },
     Read {
         file: Arc<File>,
@@ -173,13 +173,10 @@ impl Work {
     fn entry(&mut self) -> squeue::Entry {
         let cwd = types::Fd(libc::AT_FDCWD);
         match self {
-            Work::Open { path, create } => {
-                let create = if *create { libc::O_CREAT } else { 0 };
-                opcode::OpenAt::new(cwd, path.as_ptr())
-                    .flags(libc::O_RDWR | libc::O_DIRECT | libc::O_CLOEXEC | create)
-                    .mode(0o666)
-                    .build()
-            }
+            Work::Open { path, how } => opcode::OpenAt::new(cwd, path.as_ptr())
+                .flags(super::beneath::access(*how) | libc::O_DIRECT | libc::O_CLOEXEC)
+                .mode(0o666)
+                .build(),
             Work::Read { file, offset, buf } => opcode::Read::new(
                 types::Fd(file.as_raw_fd()),
                 buf.as_mut_ptr(),
@@ -388,9 +385,9 @@ impl Uring {
         };
         let path = |p: &str| c_path(&self.files.path(p));
         let work = match op {
-            Op::Open { path: p, create } => Work::Open {
+            Op::Open { path: p, how } => Work::Open {
                 path: path(&p),
-                create,
+                how,
             },
             Op::Read { file, offset, buf } => Work::Read {
                 file: self.files.file(file),

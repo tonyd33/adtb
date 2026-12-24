@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use adtb_sys::runtime::{Instant, IoError, Op, OpKind, Ticket};
+use adtb_sys::runtime::{Instant, IoError, Op, OpKind, OpenFor, Ticket};
 
 /// A set of ops, chosen by kind, by the path an op names and by its other arguments.
 ///
@@ -188,7 +188,14 @@ impl Match {
             }
             _ => false,
         });
-        let creating = !self.creating || matches!(op, Op::Open { create: true, .. });
+        let creating = !self.creating
+            || matches!(
+                op,
+                Op::Open {
+                    how: OpenFor::Creating,
+                    ..
+                }
+            );
         on_path
             && from
             && at

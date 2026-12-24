@@ -862,7 +862,7 @@ impl<R: Runtime> Pager<R> {
         o: &Options,
         header: FileHeader,
         copy: u64,
-        data: FileId,
+        (data, reads_only): (FileId, bool),
     ) -> Self {
         let alloc = Allocation::new(header.bitmap_groups);
         let marks = Marks::new(header.quarantine);
@@ -882,7 +882,7 @@ impl<R: Runtime> Pager<R> {
             stall_after: o.stall_after,
             data,
             mem: PageMemory::reserve(header.page_size as usize, o.max_pages),
-            drivers: Drivers::default(),
+            drivers: Drivers::new(reads_only),
             forcing: Lock::new(Forcing(())),
             header: Header::new(header, copy),
             log: Lock::new(Appended {
@@ -948,7 +948,7 @@ impl<R: Runtime> Pager<R> {
             log_damage: Vec::new(),
             log_damage_full: false,
         };
-        let pager = Pager::assemble(rt, options, header, 1, data);
+        let pager = Pager::assemble(rt, options, header, 1, (data, false));
         pager.evidence().arm_created();
         let claimed = {
             let mut segments = pager.segments.lock(&pager.rt);
@@ -995,6 +995,11 @@ impl<R: Runtime> Pager<R> {
 
     pub fn rt(&self) -> &R {
         &self.rt
+    }
+
+    /// Returns whether this open writes nothing at all to the file or its log.
+    pub(crate) fn reads_only(&self) -> bool {
+        self.drivers.reads_only()
     }
 
     pub fn stop(&self) -> &Stop {
@@ -1485,6 +1490,9 @@ impl<R: Runtime> Pager<R> {
     /// Close as [`Pager::close`] does, logging no closed record when `owing`.
     pub fn close_owing(&self, owing: bool) {
         self.closed.store(true, Ordering::Release);
+        if self.reads_only() {
+            return self.close_files();
+        }
         self.stop_checkpointer();
         self.flush_log();
         self.flush_pages(usize::MAX);

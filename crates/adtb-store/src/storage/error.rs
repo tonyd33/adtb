@@ -108,6 +108,8 @@ pub enum OpenError {
     LogUnread(LogUnread),
     /// A page opening needs, an allocation bitmap page or the quarantine marks', is damaged.
     Page(PageError),
+    /// The file is opened only to read, and its last use left it for an open to recover.
+    Unrecovered,
     /// Settling the compaction the file header names failed.
     Settle(Box<super::BackupError>),
 }
@@ -264,6 +266,7 @@ impl fmt::Display for OpenError {
             OpenError::Log(finding) => write!(f, "{finding}"),
             OpenError::LogUnread(unread) => write!(f, "{unread}"),
             OpenError::Page(e) => write!(f, "{e}"),
+            OpenError::Unrecovered => f.write_str("the file needs recovery, which writes it"),
             OpenError::Settle(e) => write!(f, "settling an interrupted compaction: {e:?}"),
         }
     }

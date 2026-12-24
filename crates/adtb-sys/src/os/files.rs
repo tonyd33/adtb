@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use super::faults::{After, Damage, Injector, Lasting, Loss};
 use crate::runtime::Faults;
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor};
 
 /// The files one process has open, under its database directory.
 #[derive(Debug)]
@@ -137,7 +137,7 @@ impl Files {
     /// Run `op` to completion on the calling thread.
     pub(crate) fn perform(&self, op: Op) -> Outcome {
         match op {
-            Op::Open { path, create } => (None, self.open(&path, create)),
+            Op::Open { path, how } => (None, self.open(&path, how)),
             Op::CreateNew { path } => (None, self.create_new(&path)),
             Op::Read { file, offset, buf } => self.read(file, offset, buf),
             Op::Write { file, offset, buf } => {
@@ -198,18 +198,21 @@ impl Files {
         })
     }
 
-    fn open(&self, path: &str, create: bool) -> Result<Done, IoError> {
-        self.opened(path, OpenOptions::new().create(create))
+    fn open(&self, path: &str, how: OpenFor) -> Result<Done, IoError> {
+        let mut options = OpenOptions::new();
+        options
+            .write(how != OpenFor::Reading)
+            .create(how == OpenFor::Creating);
+        self.opened(path, &mut options)
     }
 
     fn create_new(&self, path: &str) -> Result<Done, IoError> {
-        self.opened(path, OpenOptions::new().create_new(true))
+        self.opened(path, OpenOptions::new().write(true).create_new(true))
     }
 
     fn opened(&self, path: &str, options: &mut OpenOptions) -> Result<Done, IoError> {
         let file = options
             .read(true)
-            .write(true)
             .custom_flags(libc::O_DIRECT)
             .open(self.path(path))
             .map_err(|e| error(&e))?;

@@ -1,6 +1,6 @@
 //! File operations of a backup, a dump and their readers, naming the file each failure is about.
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, Runtime};
 
 use super::PageError;
 use super::backup::{BackupError, PARTIAL};
@@ -114,7 +114,8 @@ impl<R: Runtime> Fs<R> {
     /// Returns the file at `path` opened, creating it when `create` and absent.
     pub(super) fn open_file(&mut self, path: &str, create: bool) -> Result<(FileId, u64), Failed> {
         let path = path.to_owned();
-        self.opened(Op::Open { path, create })
+        let how = OpenFor::writing(create);
+        self.opened(Op::Open { path, how })
     }
 
     fn create_new(&mut self, path: &str) -> Result<(FileId, u64), Failed> {

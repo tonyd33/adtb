@@ -12,7 +12,7 @@ use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
     AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, HostSize, HostUnread, Instant,
-    Io, IoError, Op, Runtime, ThreadId, Threads, Ticket,
+    Io, IoError, Op, OpenFor, Runtime, ThreadId, Threads, Ticket,
 };
 
 use crate::Trace;
@@ -127,6 +127,8 @@ struct State {
     held: Vec<Event>,
     rings: Vec<VecDeque<Completion>>,
     handles: Vec<Option<(Ino, String)>>,
+    /// The files opened to read alone, by the id their open took.
+    reading: BTreeSet<FileId>,
     /// The path of each root held open, by the id its open took among the handles.
     roots: BTreeMap<FileId, String>,
     next_ticket: u64,
@@ -236,6 +238,7 @@ impl Sim {
             held: Vec::new(),
             rings: Vec::new(),
             handles: Vec::new(),
+            reading: BTreeSet::new(),
             roots: BTreeMap::new(),
             next_ticket: 0,
             daemons_alone: 0,
@@ -356,6 +359,7 @@ impl Sim {
             st.daemons_alone = 0;
             st.rings.clear();
             st.handles.clear();
+            st.reading.clear();
             st.roots.clear();
             let process = st.process;
             st.net.end_process(process);
@@ -817,9 +821,13 @@ impl State {
     /// Run `op` on the disk. Returns its buffer and result.
     fn perform(&mut self, op: Op, upto: u64) -> (Option<AlignedBuf>, Result<Done, IoError>) {
         match op {
-            Op::Open { path, create } => {
-                let r = self.disk.open(&path, create);
-                (None, r.map(|(ino, len)| self.opened(ino, path, len)))
+            Op::Open { path, how } => {
+                let r = self.disk.open(&path, how == OpenFor::Creating);
+                let r = r.map(|(ino, len)| self.opened(ino, path, len));
+                if let (OpenFor::Reading, Ok(Done::Opened { file, .. })) = (how, &r) {
+                    self.reading.insert(*file);
+                }
+                (None, r)
             }
             Op::CreateNew { path } => {
                 let r = self.disk.create_new(&path);
@@ -834,6 +842,14 @@ impl State {
                 let (disk, cx) = self.ctx();
                 let r = disk.read(ino, offset, &mut buf, cx).map(Done::Read);
                 (Some(buf), r)
+            }
+            Op::Write { file, buf, .. } if self.reading.contains(&file) => {
+                (Some(buf), Err(IoError::Failed))
+            }
+            Op::Allocate { file, len }
+                if self.reading.contains(&file) && len > self.disk.size(self.ino(file)) =>
+            {
+                (None, Err(IoError::Failed))
             }
             Op::Write { file, offset, buf } => {
                 let ino = self.ino(file);
@@ -946,9 +962,9 @@ impl State {
     fn beneath(&self, root: FileId, op: Op) -> Result<Op, IoError> {
         let at = |p: &str| self.joined(root, p);
         Ok(match op {
-            Op::Open { path, create } => Op::Open {
+            Op::Open { path, how } => Op::Open {
                 path: at(&path)?,
-                create,
+                how,
             },
             Op::CreateNew { path } => Op::CreateNew { path: at(&path)? },
             Op::SyncDir { dir } => Op::SyncDir { dir: at(&dir)? },

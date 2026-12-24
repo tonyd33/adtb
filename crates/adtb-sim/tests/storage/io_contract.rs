@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::runtime::{
-    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, Threads, Ticket,
+    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, OpenFor, Runtime, Threads, Ticket,
 };
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_sys::os::{Backend, Faults, OsRuntime};
@@ -38,8 +38,17 @@ fn file_at<R: Runtime>(
     path: &str,
     create: bool,
 ) -> Result<(FileId, u64), IoError> {
+    file_for(rt, io, path, OpenFor::writing(create))
+}
+
+fn file_for<R: Runtime>(
+    rt: &R,
+    io: &mut R::Io,
+    path: &str,
+    how: OpenFor,
+) -> Result<(FileId, u64), IoError> {
     let path = path.into();
-    match done(rt, io, Op::Open { path, create })? {
+    match done(rt, io, Op::Open { path, how })? {
         Done::Opened { file, len } => Ok((file, len)),
         other => panic!("open completed as {other:?}"),
     }
@@ -107,6 +116,32 @@ fn an_open_reports_the_length<R: Runtime>(rt: &R) {
         vec![7; BLOCK],
         read(rt, &mut io, again, BLOCK as u64, BLOCK)
     );
+}
+
+fn an_open_to_read_alone_reads_and_refuses_every_write<R: Runtime>(rt: &R) {
+    let mut io = rt.io();
+    let absent = file_for(rt, &mut io, "f", OpenFor::Reading).map(drop);
+    assert_eq!(Err(IoError::NotFound), absent);
+    let (file, _) = file_at(rt, &mut io, "f", true).unwrap();
+    write(rt, &mut io, file, 0, &block(1));
+    let (reading, len) = file_for(rt, &mut io, "f", OpenFor::Reading).unwrap();
+    assert_eq!(BLOCK as u64, len);
+    let buf = AlignedBuf::from_slice(&block(2));
+    let op = Op::Write {
+        file: reading,
+        offset: 0,
+        buf,
+    };
+    assert_eq!(Err(IoError::Failed), done(rt, &mut io, op));
+    let op = Op::Allocate {
+        file: reading,
+        len: 2 * BLOCK as u64,
+    };
+    assert_eq!(Err(IoError::Failed), done(rt, &mut io, op));
+    assert_eq!(BLOCK as u64, size(rt, &mut io, file));
+    assert_eq!(block(1), read(rt, &mut io, reading, 0, BLOCK));
+    write(rt, &mut io, file, 0, &block(3));
+    assert_eq!(block(3), read(rt, &mut io, reading, 0, BLOCK));
 }
 
 fn short_read_past_the_end<R: Runtime>(rt: &R) {
@@ -628,6 +663,7 @@ macro_rules! contract {
 contract!(
     write_then_read,
     an_open_reports_the_length,
+    an_open_to_read_alone_reads_and_refuses_every_write,
     short_read_past_the_end,
     allocate_extends_with_zeros,
     size_counts_completed_writes,

@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::files::{Files, Outcome, error};
-use crate::runtime::{Done, IoError, Op};
+use crate::runtime::{Done, IoError, Op, OpenFor};
 
 /// Returns whether `e` is the failure of a path that leaves its root or passes a symbolic link.
 pub(crate) fn is_outside(e: &io::Error) -> bool {
@@ -102,11 +102,11 @@ pub(super) fn open_root(path: &std::path::Path) -> io::Result<OwnedFd> {
 /// - `op` is not a path op.
 pub(super) fn perform(files: &Files, root: &File, op: Op) -> Outcome {
     let result = match op {
-        Op::Open { path, create } => {
-            let flags = if create { libc::O_CREAT } else { 0 };
+        Op::Open { path, how } => open_file(files, root, &path, access(how)),
+        Op::CreateNew { path } => {
+            let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
             open_file(files, root, &path, flags)
         }
-        Op::CreateNew { path } => open_file(files, root, &path, libc::O_CREAT | libc::O_EXCL),
         Op::SyncDir { dir } => io(resolve(root, &dir, libc::O_RDONLY | libc::O_DIRECTORY)
             .and_then(|fd| File::from(fd).sync_all()))
         .map(|()| Done::Synced),
@@ -211,8 +211,17 @@ fn leaf(root: &File, path: &str) -> io::Result<(OwnedFd, CString)> {
     Ok((dir, c_str(name.as_bytes())?))
 }
 
+/// Returns the access flags of an open for `how`.
+pub(super) fn access(how: OpenFor) -> libc::c_int {
+    match how {
+        OpenFor::Reading => libc::O_RDONLY,
+        OpenFor::Writing => libc::O_RDWR,
+        OpenFor::Creating => libc::O_RDWR | libc::O_CREAT,
+    }
+}
+
 fn open_file(files: &Files, root: &File, path: &str, flags: libc::c_int) -> Result<Done, IoError> {
-    let fd = io(resolve(root, path, flags | libc::O_RDWR | libc::O_DIRECT))?;
+    let fd = io(resolve(root, path, flags | libc::O_DIRECT))?;
     let file = File::from(fd);
     let len = file.metadata().map_err(|e| error(&e))?.len();
     Ok(Done::Opened {

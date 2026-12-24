@@ -435,6 +435,7 @@ impl Corruption {
                 | O::FormatTooOld(_)
                 | O::Log(_)
                 | O::LogUnread(_)
+                | O::Unrecovered
                 | O::Settle(_),
             )
             | Corruption::Normal(_)

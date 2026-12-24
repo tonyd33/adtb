@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adtb::runtime::{AlignedBuf, Done, Io, IoError, Op, OpKind, Runtime, Threads};
+use adtb::runtime::{AlignedBuf, Done, Io, IoError, Op, OpKind, OpenFor, Runtime, Threads};
 use adtb::testing::{
     Damage, Gate, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing,
 };
@@ -240,7 +240,7 @@ pub(super) fn edit_files(rt: &SimRuntime, step: &Step, edit: &FileEdit) -> Resul
             }
             let open = Op::Open {
                 path: path.clone(),
-                create: false,
+                how: OpenFor::Writing,
             };
             let Done::Opened { file, .. } = done(open)?.0 else {
                 return Err(Differs::at(step, "the open answers no file"));
@@ -917,7 +917,7 @@ impl State {
         let mut done = |op| complete(rt, &mut io, op);
         let Done::Opened { file, .. } = done(Op::Open {
             path: self.opened.file.clone(),
-            create: false,
+            how: OpenFor::Writing,
         })?
         .0
         else {

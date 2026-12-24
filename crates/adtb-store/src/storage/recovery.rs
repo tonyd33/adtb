@@ -5,7 +5,7 @@ use crate::runtime::{IoError, Runtime};
 
 use super::arming::Arming;
 use super::block::{
-    LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, misplaced_below, scan,
+    LogFinding, LogImage, LogProblem, LogSource, Mode, Scan, batch_at, misplaced_below, scan,
 };
 use super::compaction::{self, Header};
 use super::create::check_options;
@@ -115,8 +115,28 @@ impl<R: Runtime> Pager<R> {
 
     /// Open an existing database and recover it from its log. Returns the pager and its open.
     pub fn open(rt: R, options: &Options) -> Result<(Pager<R>, Opening), OpenError> {
+        Pager::open_as(rt, options, false)
+    }
+
+    /// Open an existing database to read it alone, needing no permission to write it. Returns the
+    /// pager and its open.
+    ///
+    /// Postcondition: nothing of the file, its log or their directories changes, now or at the
+    /// close: a mark or a damage record holds in memory alone.
+    ///
+    /// Fail with [`OpenError::Unrecovered`] when [`Pager::open`] would replay a record of a page,
+    /// clear the log's tail, settle a compaction or record a stale block of the log.
+    pub fn open_reading(rt: R, options: &Options) -> Result<(Pager<R>, Opening), OpenError> {
+        Pager::open_as(rt, options, true)
+    }
+
+    fn open_as(
+        rt: R,
+        options: &Options,
+        reads_only: bool,
+    ) -> Result<(Pager<R>, Opening), OpenError> {
         check_options(options)?;
-        let mut drv = Driver::alone(rt.clone());
+        let mut drv = Driver::alone(rt.clone()).only_reading(reads_only);
         let (data, _) = drv
             .open(&options.name, false)
             .map_err(Failed::cause)
@@ -135,14 +155,17 @@ impl<R: Runtime> Pager<R> {
                 return Err(OpenError::Page(e));
             }
         };
-        let settled = header::opened_format(&header)
-            .and_then(|()| noted.map_or(Ok(()), |c| compaction::settle(&rt, options, &c)));
+        let settled = header::opened_format(&header).and_then(|()| match noted {
+            Some(_) if reads_only => Err(OpenError::Unrecovered),
+            Some(c) => compaction::settle(&rt, options, &c),
+            None => Ok(()),
+        });
         if let Err(e) = settled {
             drv.close(data);
             return Err(e);
         }
         header.atomic_page_writes = options.atomic_page_writes;
-        let pager = Pager::assemble(rt, options, header, copy, data);
+        let pager = Pager::assemble(rt, options, header, copy, (data, reads_only));
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
             Ok(recovery) => {
@@ -164,6 +187,9 @@ impl<R: Runtime> Pager<R> {
         }
         self.refuse_cut_pages(pages);
         let marks = self.quarantine_page();
+        if marks == Pid::NONE && self.reads_only() {
+            return Err(OpenError::Unrecovered);
+        }
         if marks == Pid::NONE {
             let (new, marks) = self.reserve_marks()?;
             self.format_marks(new, marks)?;
@@ -172,7 +198,9 @@ impl<R: Runtime> Pager<R> {
         }
         self.load_damage_list(opening)?;
         self.start_recording();
-        self.checkpoint();
+        if !self.reads_only() {
+            self.checkpoint();
+        }
         if let Err(e) = self.check_map() {
             self.map_open_fault(e, Holder::LsnMap, opening);
         }
@@ -213,6 +241,9 @@ impl<R: Runtime> Pager<R> {
         }
         if s.first != Some(from) || s.end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
+        }
+        if self.reads_only() && !self.recovered(&mut img, &s, (from, redo)) {
+            return Err(OpenError::Unrecovered);
         }
         self.log()
             .resume(s.end, s.last_seq.expect("a batch was accepted") + 1);
@@ -270,11 +301,9 @@ impl<R: Runtime> Pager<R> {
             self.damage(pid, damage);
         }
         self.keep_log_findings(&s.findings);
-        {
-            let mut segments = self.segments().lock(self.rt());
-            self.io(|d| segments.clear_tail(d, &mut img, s.end));
+        if !self.reads_only() {
+            self.write_replayed(&mut img, s.end);
         }
-        self.flush_pages(usize::MAX);
         assert!(
             self.dirty_table().snapshot().is_empty(),
             "recovery left a dirty page"
@@ -289,6 +318,37 @@ impl<R: Runtime> Pager<R> {
             closed,
         };
         Ok((recovery, pages, armed))
+    }
+
+    /// Clear the log past `end` and write every page replayed.
+    fn write_replayed<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) {
+        {
+            let mut segments = self.segments().lock(self.rt());
+            self.io(|d| segments.clear_tail(d, img, end));
+        }
+        self.flush_pages(usize::MAX);
+    }
+
+    /// Returns whether recovery has nothing to write: the log `s` accepted from `from` holds no
+    /// record of a page at or past `redo` and nothing past its end, and the file header holds
+    /// every stale block found.
+    fn recovered<S: LogSource>(
+        &self,
+        img: &mut LogImage<S>,
+        s: &Scan,
+        (from, redo): (Lsn, Lsn),
+    ) -> bool {
+        let block = img.block();
+        let mut replays = false;
+        scan(img, from, Mode::Recovery, |batch, _| {
+            replays |= batch.start() < s.end
+                && (batch.records(block))
+                    .any(|r| r.is_ok_and(|(lsn, r)| lsn >= redo && r.page().is_some()));
+        });
+        let stale = (s.findings.iter()).filter(|f| f.problem == LogProblem::Stale);
+        !replays
+            && self.segments().lock(self.rt()).tail_clear(img, s.end)
+            && !self.header().keep_log_findings(self.rt(), stale)
     }
 
     /// Add the stale blocks of `findings` to those the file header holds, the lowest that fit,

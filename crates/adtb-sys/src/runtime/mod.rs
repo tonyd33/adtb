@@ -129,16 +129,37 @@ impl Ticket {
     }
 }
 
+/// What an [`Op::Open`] opens a file for: reads alone, which needs no permission to write the
+/// file, reads and writes, or those with the file created empty when it is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenFor {
+    Reading,
+    Writing,
+    Creating,
+}
+
+impl OpenFor {
+    /// Returns an open for reads and writes, creating an absent file when `create`.
+    pub fn writing(create: bool) -> OpenFor {
+        if create {
+            OpenFor::Creating
+        } else {
+            OpenFor::Writing
+        }
+    }
+}
+
 /// A request to the I/O backend.
 ///
 /// Paths are relative to the database directory and separated by `/`.
 /// Offsets and lengths of `Read` and `Write` are multiples of the device's logical block size.
 #[derive(Debug)]
 pub enum Op {
-    /// Open the file at `path`, creating it empty when `create` is set and it is absent.
+    /// Open the file at `path` for what `how` says. A `Write` to a file opened to read alone, and
+    /// an `Allocate` that would extend it, fail with `Failed`, changing nothing.
     Open {
         path: String,
-        create: bool,
+        how: OpenFor,
     },
     /// Create and open the empty file `path`, failing with `Exists` when an entry of any kind has
     /// that name, a dangling symbolic link included.

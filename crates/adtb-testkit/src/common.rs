@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_sim::{Finding, FindingKind, Ledger, Recovered, SimIo, SimRuntime};
-use adtb_sys::runtime::{AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, Threads};
+use adtb_sys::runtime::{
+    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, OpenFor, Runtime, Threads,
+};
 
 pub const SECTOR: usize = 512;
 
@@ -29,7 +31,7 @@ pub fn open(
         io,
         Op::Open {
             path: path.into(),
-            create,
+            how: OpenFor::writing(create),
         },
     )
     .result?

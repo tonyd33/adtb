@@ -5,7 +5,8 @@ use adtb_sys::lock::Lock;
 use adtb_sys::worker;
 
 use crate::runtime::{
-    AlignedBuf, Completion, Done, FatalIo, FileId, Io, IoError, Op, Runtime, ThreadId, Ticket,
+    AlignedBuf, Completion, Done, FatalIo, FileId, Io, IoError, Op, OpenFor, Runtime, ThreadId,
+    Ticket,
 };
 
 /// A failed storage operation.
@@ -28,22 +29,28 @@ impl Failed {
 pub(crate) struct Drivers<R: Runtime> {
     idle: Lock<BTreeMap<ThreadId, Driver<R>>>,
     stop: Stop,
-}
-
-impl<R: Runtime> Default for Drivers<R> {
-    fn default() -> Self {
-        Drivers {
-            idle: Lock::new(BTreeMap::new()),
-            stop: Stop::default(),
-        }
-    }
+    reads_only: bool,
 }
 
 impl<R: Runtime> Drivers<R> {
+    /// Returns the drivers of a database opening, each submitting nothing that changes a file
+    /// when `reads_only`.
+    pub(crate) fn new(reads_only: bool) -> Self {
+        Drivers {
+            idle: Lock::new(BTreeMap::new()),
+            stop: Stop::default(),
+            reads_only,
+        }
+    }
+
+    pub(crate) fn reads_only(&self) -> bool {
+        self.reads_only
+    }
+
     /// Returns the idle driver of thread `me`, or a new one.
     pub(crate) fn take(&self, rt: &R, me: ThreadId) -> Driver<R> {
         let taken = self.idle.lock(rt).remove(&me);
-        taken.unwrap_or_else(|| Driver::new(rt.clone(), self.stop.clone()))
+        taken.unwrap_or_else(|| self.drives(rt).driver())
     }
 
     /// Keep `drv` as the idle driver of thread `me`.
@@ -60,6 +67,7 @@ impl<R: Runtime> Drivers<R> {
         Drives {
             rt: rt.clone(),
             stop: self.stop.clone(),
+            reads_only: self.reads_only,
         }
     }
 }
@@ -70,6 +78,7 @@ impl<R: Runtime> Drivers<R> {
 pub struct Drives<R: Runtime> {
     rt: R,
     stop: Stop,
+    reads_only: bool,
 }
 
 impl<R: Runtime> Drives<R> {
@@ -79,12 +88,13 @@ impl<R: Runtime> Drives<R> {
         Drives {
             rt,
             stop: Stop::default(),
+            reads_only: false,
         }
     }
 
     /// Returns a driver over a new I/O queue.
     pub fn driver(&self) -> Driver<R> {
-        Driver::new(self.rt.clone(), self.stop.clone())
+        Driver::new(self.rt.clone(), self.stop.clone()).only_reading(self.reads_only)
     }
 
     pub fn rt(&self) -> &R {
@@ -102,6 +112,7 @@ pub struct Driver<R: Runtime> {
     io: R::Io,
     ready: BTreeMap<Ticket, Completion>,
     stop: Stop,
+    reads_only: bool,
 }
 
 impl<R: Runtime> Driver<R> {
@@ -114,6 +125,7 @@ impl<R: Runtime> Driver<R> {
             io,
             ready: BTreeMap::new(),
             stop,
+            reads_only: false,
         }
     }
 
@@ -123,13 +135,18 @@ impl<R: Runtime> Driver<R> {
         Driver::new(rt, Stop::default())
     }
 
+    /// Returns the driver as one that submits nothing that changes a file, when `reads_only`.
+    pub(crate) fn only_reading(self, reads_only: bool) -> Self {
+        Driver { reads_only, ..self }
+    }
+
     pub(crate) fn rt(&self) -> &R {
         &self.rt
     }
 
     /// Returns a driver over a new I/O queue that stops the same database.
     pub(crate) fn fork(&self) -> Self {
-        Driver::new(self.rt.clone(), self.stop.clone())
+        Driver::new(self.rt.clone(), self.stop.clone()).only_reading(self.reads_only)
     }
 
     /// Stop the driver's database with `cause`, a failure of the operation `context` names, as a
@@ -150,7 +167,21 @@ impl<R: Runtime> Driver<R> {
         matches!(op, Op::Close { .. }) || self.stop.refuse().is_ok()
     }
 
+    /// Submit `op`.
+    ///
+    /// Panics:
+    /// - The driver only reads, and `op` could change a file or a directory.
     fn submit(&mut self, op: Op) -> Ticket {
+        let changes = match &op {
+            Op::Open { how, .. } => *how != OpenFor::Reading,
+            Op::Read { .. } | Op::Size { .. } | Op::List { .. } | Op::Close { .. } => false,
+            _ => true,
+        };
+        assert!(
+            !(self.reads_only && changes),
+            "an open that only reads submits no {:?}",
+            op.kind()
+        );
         self.io.submit(op)
     }
 
@@ -213,9 +244,16 @@ impl<R: Runtime> Driver<R> {
         }
     }
 
+    /// Open the file at `path`, to read alone when the driver only reads, else creating it when
+    /// `create` and absent. Returns it and its length.
     pub fn open(&mut self, path: &str, create: bool) -> Result<(FileId, u64), Failed> {
         let path = path.to_owned();
-        match self.attempt(Op::Open { path, create })? {
+        let how = if self.reads_only {
+            OpenFor::Reading
+        } else {
+            OpenFor::writing(create)
+        };
+        match self.attempt(Op::Open { path, how })? {
             Done::Opened { file, len } => Ok((file, len)),
             other => unreachable!("open completed as {other:?}"),
         }

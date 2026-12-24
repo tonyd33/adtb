@@ -550,6 +550,8 @@ impl<R: Runtime> Pager<R> {
     /// Read the marks from their page into memory. A damaged page, or one that does not decode
     /// under its exclusive latch, is refused and quarantines the database.
     ///
+    /// An open that only reads keeps later marks in memory, as one left unarmed does.
+    ///
     /// Fail, marking nothing, if the page cannot be read.
     pub(crate) fn load_marks(&self, page: Pid) -> Result<(), PageError> {
         let read = self.read_decoded(page, |p| decode(p).ok_or(Shape::Frame));
@@ -562,7 +564,7 @@ impl<R: Runtime> Pager<R> {
             let mark = policy::mark(Fault::Page(e.damage), Holder::MarksPage, Phase::Opening);
             (e, mark.durable().into_iter().collect())
         });
-        let checked = self.evidence().proven();
+        let checked = self.evidence().proven() && !self.reads_only();
         self.marks().load(self.rt(), page, read, checked);
         Ok(())
     }
@@ -589,16 +591,16 @@ impl<R: Runtime> Pager<R> {
         self.evidence().proven()
     }
 
-    /// Returns whether this open writes nothing past recovery and its checkpoint: the database is
-    /// refused whole, or the read-in gate is unarmed.
+    /// Returns whether this open writes nothing past recovery and its checkpoint: it only reads,
+    /// the database is refused whole, or the read-in gate is unarmed.
     pub fn opens_unwritten(&self) -> bool {
-        self.refused_whole() || self.unarmed().is_some()
+        self.reads_only() || self.refused_whole() || self.unarmed().is_some()
     }
 
     /// Returns whether this open keeps its damage records in memory only, writes no damage list
-    /// and recycles no log: the database is marked, or the read-in gate is unarmed.
+    /// and recycles no log: it only reads, the database is marked, or the read-in gate is unarmed.
     pub(crate) fn withholds(&self) -> bool {
-        self.marks().unarmed() || self.database_marked()
+        self.reads_only() || self.marks().unarmed() || self.database_marked()
     }
 
     /// Returns whether the database is marked, set or held, with no regard to damage of the

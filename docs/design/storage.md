@@ -242,6 +242,7 @@ pager.catalog_root() -> Pid
 pager.set_catalog_root(pid)
 pager.wall() -> SystemTime
 pager.close()
+Pager::open_reading(rt, options) -> Result<(Pager, Opening), OpenError>
 PageError { pid, damage: Checksum | Unreadable | Stale { expected, found } | Shape(Shape) }
 Shape: Blank | Kind | Owner | Frame | Format
 ```
@@ -366,6 +367,16 @@ Postconditions:
   forces a closed record, then closes the data file and every log
   segment the pager opened. An open after it replays no page record.
   `close_owing(true)` closes the same way but logs no closed record.
+- `open_reading` opens a database to read it alone: every file it opens
+  is open for reads, and nothing of the file, its log or their
+  directories changes, now or at `close`. A mark or a damage record it
+  makes holds in memory alone. It fails with `Unrecovered`, having
+  written nothing, when `open` would settle a compaction, replay a page
+  record, clear the log's tail, record a stale block of the log or
+  allocate the quarantine marks' page. A log ending at a checkpoint that
+  owes no page needs none of these, closed record or not. Enforcer: the
+  one function that submits a pager's I/O panics on an op that could
+  change a file.
 - An open's `unclean` is true exactly when its recovery found the log
   ending at a record other than a closed record.
 - A `create` or `open` that fails leaves no file of the database open.

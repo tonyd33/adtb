@@ -237,14 +237,14 @@ impl<R: Runtime> Transactions<R> {
     ///   progress or does not prove the status of one on a status page that lost a write, the
     ///   database is quarantined.
     /// - A file with a damaged status page, a log that cannot settle an id in progress, the
-    ///   database's mark or an unarmed read-in gate has nothing written, and an id running at
-    ///   the crash still reads as in progress.
+    ///   database's mark or an unarmed read-in gate, or opened only to read, has nothing written,
+    ///   and an id running at the crash still reads as in progress.
     ///
     /// Fail if the commit log's root or a directory page is damaged, or a status page cannot
     /// be read.
     pub fn open(rt: R, pager: &Pager<R>, root: Pid) -> Result<Transactions<R>, PageError> {
         let mut clog = CommitLog::load(pager, root)?;
-        let damage = if pager.database_marked() || pager.unarmed().is_some() {
+        let damage = if pager.withholds() {
             clog.unresolved(pager).err()
         } else {
             clog.settle_unresolved(pager).err()

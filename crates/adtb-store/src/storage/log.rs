@@ -524,6 +524,38 @@ impl Segments {
         ))
     }
 
+    /// Returns the LSN of the last nonzero block past `end` of the segment holding it, when `img`
+    /// holds that segment.
+    fn tail_end<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) -> Option<u64> {
+        let base = end.get() - end.get() % self.segment;
+        if !img.bases().contains(&base) {
+            return None;
+        }
+        let mut last = None;
+        let mut at = end;
+        while at.get() < base + self.segment {
+            let run = img.blank_run(at);
+            if run > 0 {
+                at = at.plus(run);
+                continue;
+            }
+            if let Slot::Bytes(b) = img.slot(at)
+                && !blank(&b)
+            {
+                last = Some(at.get());
+            }
+            at = at.plus(self.block as u64);
+        }
+        last
+    }
+
+    /// Returns whether [`Segments::clear_tail`] would find no block to zero and no segment to
+    /// remove.
+    pub(crate) fn tail_clear<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) -> bool {
+        let base = end.get() - end.get() % self.segment;
+        img.bases().iter().all(|&b| b <= base) && self.tail_end(img, end).is_none()
+    }
+
     /// Zero every nonzero block of the log past `end` and remove later segments, then force both.
     pub(crate) fn clear_tail<R: Runtime, S: LogSource>(
         &mut self,
@@ -532,23 +564,8 @@ impl Segments {
         end: Lsn,
     ) {
         let base = end.get() - end.get() % self.segment;
-        let present = img.bases().contains(&base);
-        if present {
-            let mut last = None;
-            let mut at = end;
-            while at.get() < base + self.segment {
-                let run = img.blank_run(at);
-                if run > 0 {
-                    at = at.plus(run);
-                    continue;
-                }
-                if let Slot::Bytes(b) = img.slot(at)
-                    && !blank(&b)
-                {
-                    last = Some(at.get());
-                }
-                at = at.plus(self.block as u64);
-            }
+        if img.bases().contains(&base) {
+            let last = self.tail_end(img, end);
             let file = self.segment_file(drv, base);
             if let Some(last) = last {
                 let from = end.get() - base;
