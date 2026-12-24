@@ -1561,49 +1561,65 @@ fn a_mark_before_commit_refuses_both_commits_on_a_real_file() {
     a_mark_before_commit_refuses_both_commits(&rt);
 }
 
+fn damage_commit_log<R: Runtime>(db: &Database<R>) {
+    let t = db.testing();
+    let page = *t.commit_log().status().values().next_back().unwrap();
+    let damage = adtb::testing::Damage::Checksum;
+    t.plant(Plant::Refuse { page, damage }).unwrap();
+}
+
+/// Require `text` refused for the quarantine of the database whole.
+fn refused_whole<R: Runtime>(rt: &R, f: &Fixture<R>, text: &str) {
+    let err = match f.owner.submit_text(text, &[], read_opts()) {
+        Ok(task) => match drive(rt, &task).1 {
+            Completion::Failed(e) => e,
+            other => panic!("{text}: {other:?}"),
+        },
+        Err(e) => e,
+    };
+    let quarantined = Error::Fatal {
+        reason: adtb::FatalReason::Quarantined {
+            what: "the database".to_owned(),
+        },
+    };
+    adtb_testkit::refused_as(
+        Err::<(), _>(err),
+        &quarantined,
+        "fatal: the database is quarantined",
+    );
+}
+
 /// Check that `verify` as a task runs under commit log damage and any other text fails.
 fn a_verify_task_runs_on_a_damaged_commit_log<R: Runtime>(rt: &R) {
     let f = fixture(rt, 1, 2);
-    let status = *f
-        .db
-        .testing()
-        .commit_log()
-        .status()
-        .values()
-        .next_back()
-        .unwrap();
-    f.db.testing()
-        .plant(Plant::Refuse {
-            page: status,
-            damage: adtb::testing::Damage::Checksum,
-        })
-        .unwrap();
-    let refused = |text: &str| {
-        let got = f.owner.submit_text(text, &[], read_opts());
-        let err = match got {
-            Ok(task) => match drive(rt, &task).1 {
-                Completion::Failed(e) => e,
-                other => panic!("{text}: {other:?}"),
-            },
-            Err(e) => e,
-        };
-        let quarantined = Error::Fatal {
-            reason: adtb::FatalReason::Quarantined {
-                what: "the database".to_owned(),
-            },
-        };
-        adtb_testkit::refused_as(
-            Err::<(), _>(err),
-            &quarantined,
-            "fatal: the database is quarantined",
-        );
-    };
-    refused("from i in items select i");
-    refused("from nothing in nowhere select 1");
+    damage_commit_log(&f.db);
+    refused_whole(rt, &f, "from i in items select i");
+    refused_whole(rt, &f, "from nothing in nowhere select 1");
     let task = f.owner.submit_text("verify", &[], read_opts()).unwrap();
     let (rows, done) = drive(rt, &task);
     assert!(matches!(done, Completion::Read { .. }), "{done:?}");
     assert!(!rows.is_empty());
+}
+
+/// A `verify` under commit log damage runs while another holds the vacuum lock.
+#[test]
+fn a_verify_of_a_damaged_commit_log_waits_for_no_vacuum_lock() {
+    sim_once(|rt| {
+        let f = fixture(rt, 1, 2);
+        damage_commit_log(&f.db);
+        refused_whole(rt, &f, "from i in items select i");
+        let held = f.db.testing().hold_vacuum();
+        let task = f.owner.submit_text("verify", &[], read_opts()).unwrap();
+        task.supply(usize::MAX);
+        sleep(rt, Duration::from_secs(1));
+        let (_, waker) = wakes(rt);
+        let seen = task.observe(&waker);
+        assert!(matches!(seen, Observation::Layout(_)), "{seen:?}");
+        drop(held);
+        let (rows, done) = drive(rt, &task);
+        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+        assert!(!rows.is_empty());
+    });
 }
 
 #[test]
