@@ -1293,3 +1293,6 @@ mod peer;
 
 #[path = "wire_waits.rs"]
 mod waits;
+
+#[path = "wire_requests.rs"]
+mod requests;

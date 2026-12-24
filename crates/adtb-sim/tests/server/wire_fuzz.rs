@@ -23,16 +23,9 @@ const QUIET: Duration = Duration::from_millis(100);
 /// The nonce of the Ping sent after an input.
 const LAST_PING: u64 = 0x5EED;
 
-/// Returns every message kind, of either side.
-fn kinds() -> impl Iterator<Item = Kind> {
-    (0..=u8::MAX).filter_map(|b| Kind::try_from(b).ok())
-}
-
 /// Returns the kinds a client may send, with the ones the server does not serve.
 fn client_kinds() -> Vec<Kind> {
-    let sent =
-        |k: &Kind| ClientMessage::read(*k, &[]) != Err(wire::Error::WrongDirection(*k as u8));
-    kinds().filter(sent).collect()
+    requests::sent_by_clients().into_values().collect()
 }
 
 /// Returns the kinds whose bodies the server decodes.
