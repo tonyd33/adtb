@@ -85,8 +85,10 @@ fn setup(script: &Script, dir: &Path) -> Run {
             Err(why) => out.stopped = Some(why),
             Ok((db, _)) => {
                 out.database = Some(FILE.to_owned());
-                let said = format!("{script:?}");
-                match prepared(&db, &said).and_then(|r| Ok((r, open_settings(&db)?))) {
+                let bodies: Vec<_> = (script.directives().iter())
+                    .map(|d| d.body().to_owned())
+                    .collect();
+                match prepared(&db, &bodies).and_then(|r| Ok((r, open_settings(&db)?))) {
                     Ok((roles, settings)) => (out.roles, out.settings) = (roles, settings),
                     Err(why) => out.stopped = Some(why),
                 }

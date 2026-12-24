@@ -35,8 +35,8 @@ pub(super) struct Parity {
     /// The wall clock's origin of a setup run, which sets every role's password at each close
     /// and keeps the files the run leaves.
     pub(super) setup: Option<SystemTime>,
-    /// The text of the whole case, for a setup run.
-    said: String,
+    /// The text of each step of the whole case, for a setup run.
+    bodies: Vec<String>,
 }
 
 /// What a step reads of the script around it.
@@ -69,12 +69,12 @@ enum Form {
 }
 
 impl Parity {
-    /// Returns a setup run of the case whose text is `said`, on a simulator whose wall clock starts
-    /// at `at`.
-    pub(super) fn setup(at: SystemTime, said: String) -> Parity {
+    /// Returns a setup run of the case whose steps are `steps`, on a simulator whose wall clock
+    /// starts at `at`.
+    pub(super) fn setup(at: SystemTime, steps: &[Step]) -> Parity {
         Parity {
             setup: Some(at),
-            said,
+            bodies: steps.iter().map(|s| s.body.clone()).collect(),
             ..Parity::default()
         }
     }
@@ -94,7 +94,7 @@ impl Parity {
         self.wire.leg.closing();
         self.wire.txns.clear();
         if self.setup.is_some() {
-            match prepared(db, &self.said).and_then(|r| Ok((r, open_settings(db)?))) {
+            match prepared(db, &self.bodies).and_then(|r| Ok((r, open_settings(db)?))) {
                 Ok((roles, settings)) => (self.run.roles, self.run.settings) = (roles, settings),
                 Err(e) => self.run.stopped = Some(e),
             }

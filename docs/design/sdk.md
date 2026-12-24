@@ -380,20 +380,22 @@ those cases by name.
 
 ### 3.2 Setup and cut
 
-A case's steps up to its first operation with a wire form are its
-setup. The export runs the setup in process on a simulator whose wall
-clock starts a minute before the export, closes the database and writes
-the files it leaves under `setup/`, a block of zeros as a hole. In simulated time no limit passes that the
-case does not let pass, so before the close the export lifts each file
-setting whose default a replay could outlast, `TransactionLimit` and
-`StreamIdleLimit`, by `set setting`. A case whose text names one of them
-keeps it as the case leaves it. The simulated clock can run ahead of the
-host's, so a case whose setup ends past the host's clock fails: a server
-started on a setup in place reads a time after each one it holds. A setup step of a kind outside a listed set
-(schema, roles, grants, registrations, reopens and seeds) leaves the
-case unexported, counted by that kind: a knob, a host function, a
-planted fault or a clock step changes what the server does in ways
-`adtb serve` cannot reproduce.
+A case's steps up to its first operation with a wire form are its setup.
+The export runs the setup in process on a simulator whose wall clock
+starts a minute before the export, closes the database and writes the
+files it leaves under `setup/`, a block of zeros as a hole. In simulated
+time no limit passes that the case does not let pass, so before the
+close the export lifts each file setting whose default a replay could
+outlast, `TransactionLimit` and `StreamIdleLimit`, by `set setting`. A
+case one of whose steps sets one of them, or reads `catalog::settings`,
+keeps it as the case leaves it, so no step observes that the export
+lifted it. The simulated clock can run ahead of the host's, so a case
+whose setup ends past the host's clock fails: a server started on a
+setup in place reads a time after each one it holds. A setup step of a
+kind outside a listed set (schema, roles, grants, registrations, reopens
+and seeds) leaves the case unexported, counted by that kind: a knob, a
+host function, a planted fault or a clock step changes what the server
+does in ways `adtb serve` cannot reproduce.
 
 After the setup, a step with no wire form ends the trace, as a step
 acting on the database's pages, I/O or processes ends the parity's

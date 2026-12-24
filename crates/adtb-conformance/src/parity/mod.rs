@@ -230,14 +230,26 @@ const CLOCKED: [(&str, &str); 2] = [
 ];
 
 #[cfg(feature = "scripts")]
-/// Make `db`, which a setup run leaves, ready to serve to a replay of the case whose text is
-/// `said`: set each role its password, and lift each limit of [`CLOCKED`] the case does not name.
-/// Returns the roles, or why it is not ready.
+/// Returns whether one of `bodies`, the texts of a case's steps, sets the file setting `name` or
+/// reads the file settings, and so observes the value it has.
+fn observes(bodies: &[String], name: &str) -> bool {
+    bodies.iter().any(|body| {
+        let (tokens, _) = adtb_lang::lex::lex(body);
+        let words: Vec<&str> = tokens.iter().map(|t| &body[t.span.range()]).collect();
+        (words.windows(3))
+            .any(|w| w == ["set", "setting", name] || w == ["catalog", "::", "settings"])
+    })
+}
+
+#[cfg(feature = "scripts")]
+/// Make `db`, which a setup run leaves, ready to serve to a replay of the case whose steps hold the
+/// texts `bodies`: set each role its password, and lift each limit of [`CLOCKED`] whose value the
+/// case does not observe. Returns the roles, or why it is not ready.
 pub(crate) fn prepared<R: adtb::runtime::Runtime>(
     db: &adtb::Database<R>,
-    said: &str,
+    bodies: &[String],
 ) -> Result<Vec<String>, String> {
-    for (setting, value) in CLOCKED.iter().filter(|(name, _)| !said.contains(name)) {
+    for (setting, value) in CLOCKED.iter().filter(|(name, _)| !observes(bodies, name)) {
         let text = format!("set setting {setting} = {value}");
         db.query_text(&text, &[], &adtb::CallOptions::default())
             .map_err(|e| format!("`{text}` is refused: {}", crate::refusal_text(&e)))?;
