@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use adtb::runtime::{Clock, Entropy, Runtime, Threads};
 use adtb::{
-    CallOptions, Database, Error, Log, OpenOptions, RejectReason, TxnCallOptions, TxnOptions,
+    CallOptions, Database, Error, Log, OpenError, OpenOptions, RejectReason, TxnCallOptions,
+    TxnOptions,
 };
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
@@ -673,5 +674,46 @@ fn the_engine_starts_no_thread_whose_work_its_knobs_hold() {
             })
             .collect();
         assert_eq!(starts, started, "{knobs:?}");
+    }
+}
+
+/// An open whose knobs hold the engine's own work refuses a file a crash left, which owes a mend
+/// pass, until another open has run the pass and closed it.
+#[test]
+fn an_open_that_does_no_work_of_its_own_refuses_a_file_that_owes_a_mend_pass() {
+    let mut sim = Sim::new(3, Config::default());
+    let outcome = crash::run_process(
+        &mut sim,
+        Box::new(|rt| {
+            let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
+            fill(&db, 100);
+            rt.crash_after(Duration::ZERO);
+            sleep(&rt, 1000);
+        }),
+    );
+    assert_eq!(Outcome::Crashed, outcome);
+    let owes = "its last process did not close it, so it owes a mend pass, which this open holds";
+    for (knobs, refused) in [
+        (Knobs::without_own_work(), Some(owes)),
+        (Knobs::without_own_work(), Some(owes)),
+        (Knobs::default(), None),
+        (Knobs::without_own_work(), None),
+    ] {
+        let got = process::run(&mut sim, |rt| {
+            let options = OpenOptions {
+                testing: knobs.clone(),
+                ..pooled()
+            };
+            match Database::open_in(rt.clone(), NAME, &Log::new([SCHEMA]), &options) {
+                Ok(db) => {
+                    sleep(&rt, 5000);
+                    db.close().expect("the database closes");
+                    None
+                }
+                Err(OpenError::Io(e)) => Some(e.to_string()),
+                Err(e) => panic!("{knobs:?}: {e:?}"),
+            }
+        });
+        assert_eq!(refused, got.as_deref(), "{knobs:?}");
     }
 }

@@ -1079,7 +1079,7 @@ impl<R: Runtime> Engine<R> {
             &parts.settings,
         )?
         .working(options)
-        .owing(owed, !pager.opens_unwritten());
+        .owing(owed, !pager.opens_unwritten())?;
         let archiver = storage::Archiver::bounding(&pager, options.archive_dir());
         if let Some(a) = &archiver {
             db.set_archive(a.clone());

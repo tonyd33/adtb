@@ -505,13 +505,15 @@ with `adtb serve --only-asked`, a switch of `adtb-shell`'s `testing`
 feature that the shipped binary refuses. The engine then starts no
 thread that works of its own, as the clock passes or once what the calls
 before left makes it due: no background vacuum with its statistics,
-scrub, query window, ledger seal, wait sample or log archiving.
-`Role::work` in `adtb-store` states when each thread the engine starts
-works, so a new one states it too. The runs in process hold the
-background vacuum by the same table; the others work there as the
-simulated clock passes, which an `advance` step moves, and that step
-ends the trace. The switch also puts no limit a replay can reach on a
-connection's handshake and close. Work a statement starts runs as ever.
+scrub, query window, ledger seal, wait sample or log archiving. A file
+its last process did not close owes a mend pass, work of the engine's
+own, so the open fails, naming the file. `Role::work` in `adtb-store`
+states when each thread the engine starts works, so a new one states it
+too. The runs in process hold the background vacuum by the same table;
+the others work there as the simulated clock passes, which an `advance`
+step moves, and that step ends the trace. The switch also puts no limit a
+replay can reach on a connection's handshake and close. Work a statement
+starts runs as ever.
 A wait of the runner's own, for a server to listen or for a reply, ends
 in a problem of the replay, never in an answer: the replay of that trace
 stops at the operation, reports the trace and the line, and leaves no

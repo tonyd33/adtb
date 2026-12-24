@@ -96,7 +96,8 @@ impl Knobs {
     }
 
     /// Returns the knobs of [`Knobs::without_background_vacuum`] that also start no thread working
-    /// of its own as the clock passes, so no work but a call's changes what a call returns.
+    /// of its own as the clock passes, so no work but a call's changes what a call returns. An open
+    /// of a file that owes a mend pass, which would be such work, fails.
     pub fn without_own_work() -> Knobs {
         Knobs {
             held: &[Work::Due, Work::Timed],

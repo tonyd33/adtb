@@ -162,12 +162,20 @@ impl<R: Runtime> Background<R> {
 
     /// Returns the workers owing the file a mend pass when `owed`, which the worker runs first
     /// when `mends`.
-    pub(super) fn owing(self: Arc<Self>, owed: bool, mends: bool) -> Arc<Self> {
+    ///
+    /// Fail with `Io` when they would run it and [`Background::working`] holds the worker.
+    pub(super) fn owing(self: Arc<Self>, owed: bool, mends: bool) -> Result<Arc<Self>, OpenError> {
         let mut c = self.control.lock(&self.rt);
         c.owed = owed;
         c.mends = owed && mends;
+        let held = c.mends && !c.scrubs;
         drop(c);
-        self
+        if held {
+            let why =
+                "its last process did not close it, so it owes a mend pass, which this open holds";
+            return Err(OpenError::Io(std::io::Error::other(why)));
+        }
+        Ok(self)
     }
 
     /// Returns the workers, starting the scrub and the vacuum worker only as `options` say, and
