@@ -32,6 +32,8 @@ enum Doing {
     Statement(usize),
     /// The Commit of this connection logged its record and has yet to answer.
     Commit(usize),
+    /// The Rollback of this connection is to log its record and has yet to answer.
+    Rollback(usize),
 }
 
 /// A request sent, and what became of it.
@@ -68,6 +70,8 @@ struct Met {
     statement: usize,
     /// Requests of one connection sent while the other's Commit ran.
     commit: usize,
+    /// Requests of one connection sent while the other's Rollback ran.
+    rollback: usize,
     /// Connections lost while a statement of their call ran.
     lost: usize,
     /// Requests admitted to a transaction that another connection's request had ended.
@@ -90,16 +94,14 @@ impl Round {
         self.sent.lock().expect("unpoisoned")
     }
 
-    /// Returns the connection whose requests alone have no answer, and whether they are one
-    /// Commit.
-    fn holder(&self) -> Option<(usize, bool)> {
+    /// Returns the connection whose requests alone have no answer, and the kind of the request
+    /// when they are one.
+    fn holder(&self) -> Option<(usize, Option<Kind>)> {
         let sent = self.sent();
         let open: Vec<&Sent> = sent.iter().filter(|s| s.answer.is_none()).collect();
         let conn = open.first()?.conn;
-        let commit = open.len() == 1 && open[0].kind == Kind::Commit;
-        open.iter()
-            .all(|s| s.conn == conn)
-            .then_some((conn, commit))
+        let lone = (open.len() == 1).then(|| open[0].kind);
+        open.iter().all(|s| s.conn == conn).then_some((conn, lone))
     }
 
     /// Show what `step` says the engine does, for as long as other threads take [`LINGER`]
@@ -110,7 +112,8 @@ impl Round {
         }
         let doing = match (step, self.holder()) {
             (Step::WriteChanged(_), Some((conn, _))) => Doing::Statement(conn),
-            (Step::Logged, Some((conn, true))) => Doing::Commit(conn),
+            (Step::Logged, Some((conn, Some(Kind::Commit)))) => Doing::Commit(conn),
+            (Step::Recording, Some((conn, Some(Kind::Rollback)))) => Doing::Rollback(conn),
             _ => return,
         };
         *self.doing.lock().expect("unpoisoned") = doing;
@@ -127,7 +130,7 @@ impl Round {
     }
 
     /// Send a request of `kind` on `txn` from `conn`, numbered `c`. One sent and answered while
-    /// a statement or the Commit of another connection runs is busy.
+    /// a statement, the Commit or the Rollback of another connection runs is busy.
     fn send(
         &self,
         (conn, c): (&Conn, usize),
@@ -151,6 +154,7 @@ impl Round {
         let of = match before {
             Doing::Statement(of) if of != c => Some(&mut met.statement),
             Doing::Commit(of) if of != c => Some(&mut met.commit),
+            Doing::Rollback(of) if of != c => Some(&mut met.rollback),
             _ => None,
         };
         if let Some(n) = of.filter(|_| before == self.doing()) {
@@ -467,13 +471,16 @@ fn overlapping_requests_of_a_transaction_answer_as_some_order_of_them_does() {
         eprintln!("seed {seed}: {m:?}");
         all.statement += m.statement;
         all.commit += m.commit;
+        all.rollback += m.rollback;
         all.lost += m.lost;
         all.late += m.late;
     }
     for (what, got, per_case) in [
         ("requests during another's statement", all.statement, 3),
         ("requests during another's Commit", all.commit, 3),
+        ("requests during another's Rollback", all.rollback, 1),
         ("connections lost during their statement", all.lost, 3),
+        ("requests admitted late", all.late, 1),
     ] {
         assert_reached(what, got, per_case * cases);
     }
