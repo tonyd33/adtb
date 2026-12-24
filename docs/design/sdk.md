@@ -509,9 +509,11 @@ scrub, query window, ledger seal, wait sample or log archiving. A file
 its last process did not close owes a mend pass, work of the engine's
 own, so the open fails, naming the file. `Role::work` in `adtb-store`
 states when each thread the engine starts works, so a new one states it
-too. The runs in process hold the background vacuum by the same table;
-the others work there as the simulated clock passes, which an `advance`
-step moves, and that step ends the trace. The switch also puts no limit a
+too. The runs in process that a replay or the parity compares hold the
+background vacuum by the same table; the others work there as the
+simulated clock passes, which an `advance` step moves, and that step ends
+the trace. `cargo conformance` without `--parity` runs the conformance
+files beside the background vacuum. The switch also puts no limit a
 replay can reach on a connection's handshake and close. Work a statement
 starts runs as ever.
 A wait of the runner's own, for a server to listen or for a reply, ends

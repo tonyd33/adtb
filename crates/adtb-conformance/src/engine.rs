@@ -28,9 +28,9 @@ pub fn run_engine<R: Runtime>(rt: R, script: &Script) -> Vec<Difference> {
     run_engine_in(rt, script, Path::new(""))
 }
 
-/// Returns the options every run of a conformance file opens its database with, relative paths read
-/// against `dir`. With the `scripts` feature no run has a background vacuum, as no engine script
-/// has.
+/// Returns the options a run of a conformance file opens its database with, relative paths read
+/// against `dir`. With the `scripts` feature a run compared with another has no background vacuum,
+/// as no engine script has.
 pub(crate) fn options(dir: &Path) -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
@@ -58,6 +58,16 @@ pub fn run_engine_in<R: Runtime>(rt: R, script: &Script, dir: &Path) -> Vec<Diff
         directives = rest;
     }
     let options = options(dir);
+    crate::parity::at(Some(0));
+    #[cfg(feature = "scripts")]
+    let options = OpenOptions {
+        testing: if crate::parity::noting() {
+            options.testing
+        } else {
+            adtb::testing::Knobs::default()
+        },
+        ..options
+    };
     let db = match Database::open_in(rt, FILE, &log, &options) {
         Ok(db) => db,
         Err(e) => {
