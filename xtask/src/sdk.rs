@@ -8,17 +8,10 @@ use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
+use crate::step;
 use crate::workspace::Workspace;
-use crate::{ratchet, step};
 
 pub(crate) const STEP: &str = "sdk";
-
-/// How many traces the client of each language without a generator leaves out, from the workspace
-/// root.
-const PATH: &str = "lint/sdk.toml";
-
-/// The one row of [`PATH`].
-const WAITING: &str = "waiting";
 
 /// Build the binaries the stage runs in the test profile: the conformance runner with its scripts,
 /// the `adtb` binary as shipped, and one the replay serves with, which can hold the engine's own
@@ -98,15 +91,14 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
 
 /// Replay each trace the suite writes through the Rust and the TypeScript client as the suite puts it
 /// in place, until the suite passed, and compare what each observed with the run in process. Before
-/// its replay check the TypeScript SDK. Each step is a process group of its own that is killed once the step ends.
-/// Remove the traces once every step passes. Fails when a step fails, its floor included, when the
-/// suite left out the trace of a case, and with `base` when a client leaves out more traces than
-/// `lint/sdk.toml` holds at that revision.
+/// its replay check the TypeScript SDK, and after it the types of all the code its generator wrote
+/// of the traces' descriptors. Each step is a process group of its own that is killed once the step ends.
+/// Remove the traces once every step passes. Fails when a step fails, its floor included, and when
+/// the suite left out the trace of a case.
 ///
 /// Preconditions:
 /// - Whoever runs the suite kills this stage when the suite does not pass, since the replay waits.
-pub(crate) fn run(workspace: &Workspace, base: Option<&str>) -> Result<(), String> {
-    let waiting = waiting(&workspace.root, base)?.to_string();
+pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     let runner = workspace.target.join("debug").join("adtb-conformance");
     let traces = traces(workspace);
     let passed = suite_passed(workspace);
@@ -129,8 +121,10 @@ pub(crate) fn run(workspace: &Workspace, base: Option<&str>) -> Result<(), Strin
                 .args(["--traces", dir, "--until", passed, "--adtb", server])
                 .current_dir(sources(workspace));
             grouped(node)?;
-            let compare = ["--parity", "--compare", dir, "--observed", "typescript"];
-            corpus(&[&compare[..], &["--waiting", &waiting]].concat())
+            let mut types = Command::new("tsc");
+            types.args(["-p", dir]).current_dir(sources(workspace));
+            grouped(types)?;
+            corpus(&["--parity", "--compare", dir, "--observed", "typescript"])
         });
         let replay = [
             "--parity", "--replay", dir, "--until", passed, "--adtb", server,
@@ -146,32 +140,6 @@ pub(crate) fn run(workspace: &Workspace, base: Option<&str>) -> Result<(), Strin
         (rust, typescript) => rust.and(typescript)?,
     }
     clear(workspace)
-}
-
-/// Returns how many traces the TypeScript client leaves out, as `lint/sdk.toml` states it. Fails on
-/// any other entry and, with `base`, on a rise since that revision.
-fn waiting(root: &Path, base: Option<&str>) -> Result<u64, String> {
-    let text =
-        std::fs::read_to_string(root.join(PATH)).map_err(|e| format!("{STEP}: {PATH}: {e}"))?;
-    let listed = ratchet::parse(&text).map_err(|e| format!("{STEP}: {PATH}: {e}"))?;
-    if let Some(revision) = base
-        && let Some(before) = ratchet::at(STEP, root, revision, PATH)?
-        && let Some((_, rise)) = ratchet::rises(&listed, &before, PATH, revision).first()
-    {
-        return Err(format!("{STEP}: {rise}"));
-    }
-    let mut count = 0;
-    for (row, languages) in &listed {
-        for (language, &n) in languages {
-            if row != WAITING || language != "typescript" {
-                return Err(format!(
-                    "{STEP}: {PATH}: [{row}] {language} names no client replayed"
-                ));
-            }
-            count = n;
-        }
-    }
-    Ok(count)
 }
 
 /// Returns the directory of the TypeScript SDK.

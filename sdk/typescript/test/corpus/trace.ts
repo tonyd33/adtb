@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type Json as Members, arrayOf, decimalOf, keyed, textOf } from "../../src/types.ts";
 
 /** The trace format version this runner reads. */
-export const VERSION = 4;
+export const VERSION = 5;
 
 /** What every operation states. */
 interface Made {
@@ -39,6 +39,19 @@ export type Op = Made &
         readonly readOnly: boolean;
         readonly deferrable: boolean;
       }
+    | {
+        readonly op: "call";
+        /** Null for an ordinal its bundle lacks. */
+        readonly name: string | null;
+        readonly ordinal: number;
+        /** The arguments' encodings in hexadecimal, null for a call of no arguments known. */
+        readonly args: string | null;
+        /** The value JSON of the arguments by name. */
+        readonly argsValue: unknown;
+        readonly txn: string | null;
+        readonly request: bigint | null;
+        readonly cancel: boolean;
+      }
     | { readonly op: "commit" | "rollback"; readonly txn: string }
   );
 
@@ -52,8 +65,7 @@ export interface Trace {
   readonly database: string;
   /** The open settings of the server, `NAME=VALUE`. */
   readonly settings: readonly string[];
-  /** The operations, none when one is made by a function a generator writes. */
-  readonly ops: readonly Op[] | "generated";
+  readonly ops: readonly Op[];
 }
 
 function flag(json: unknown, what: string): boolean {
@@ -82,6 +94,14 @@ function bindOf(json: unknown): Bind | null {
   };
 }
 
+/** Returns how the call or text `o` is sent. */
+function askedOf(o: Members): Pick<Op & { op: "text" }, "txn" | "request" | "cancel"> {
+  const request = o["request"] === null ? null : decimalOf(o["request"], "a request number");
+  const cancel = flag(o["cancel"], "cancel");
+  if (cancel && request !== null) throw new Error("an operation states a request number and a Cancel");
+  return { txn: maybe(o["txn"], "a transaction"), request, cancel };
+}
+
 /** Returns the operation `json` states, refusing a kind or a key this runner does not know. */
 function opOf(json: unknown): Op {
   const all = (typeof json === "object" ? json : null) as Members | null;
@@ -106,11 +126,14 @@ function opOf(json: unknown): Op {
     case "text": {
       const o = only("text", "params", "txn", "request", "cancel");
       unasked(o["params"], "parameters");
-      const request = o["request"] === null ? null : decimalOf(o["request"], "a request number");
-      const cancel = flag(o["cancel"], "cancel");
-      if (cancel && request !== null) throw new Error("a text states a request number and a Cancel");
-      const [text, txn] = [textOf(o["text"], "a text"), maybe(o["txn"], "a transaction")];
-      return { ...made(o), op: kind, text, txn, request, cancel };
+      return { ...made(o), op: kind, text: textOf(o["text"], "a text"), ...askedOf(o) };
+    }
+    case "call": {
+      const o = only("name", "ordinal", "args", "args_value", "txn", "request", "cancel");
+      const { ordinal } = o;
+      if (typeof ordinal !== "number") throw new Error("an ordinal is no number");
+      const [name, args] = [maybe(o["name"], "a call's name"), maybe(o["args"], "arguments")];
+      return { ...made(o), op: kind, name, ordinal, args, argsValue: o["args_value"], ...askedOf(o) };
     }
     case "begin": {
       const o = only("txn", "read_only", "deferrable");
@@ -143,7 +166,7 @@ export function readTrace(path: string): Trace {
     json,
     [
       ...["format", "version", "case", "client_id", "passwords", "setup_roles", "deploy"],
-      ...["database", "settings", "cut", "left_out", "typed", "generated", "ops"],
+      ...["database", "settings", "cut", "left_out", "typed", "ops"],
     ],
     "a trace",
   );
@@ -155,6 +178,6 @@ export function readTrace(path: string): Trace {
     deploy: texts("deploy"),
     database: textOf(all["database"], "database"),
     settings: texts("settings"),
-    ops: flag(all["generated"], "generated") ? "generated" : arrayOf(all["ops"], "ops", opOf),
+    ops: arrayOf(all["ops"], "ops", opOf),
   };
 }

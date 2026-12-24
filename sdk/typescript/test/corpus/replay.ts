@@ -1,18 +1,19 @@
-// Replay each trace of the conformance corpus under `--traces DIR` that needs no generated code
-// through the client, each against a server `--adtb FILE` starts over a copy of its setup, and
+// Replay each trace of the conformance corpus under `--traces DIR` through the client and the code
+// generated from the trace's descriptors, each against a server `--adtb FILE` starts over a copy of its setup, and
 // write `observed-typescript.json` beside it. With `--until FILE`, take each trace as it is put in
 // place, until FILE exists. `--jobs N` bounds the traces replayed at once, and `--reply-ms N` how
-// long a client waits for the server's next byte.
+// long a client waits for the server's next byte. At the end write `DIR/tsconfig.json`, by which
+// `tsc -p DIR` checks all the generated code.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { type Bundle, readBundle } from "../../src/index.ts";
 import { removed } from "../scratch.ts";
 import { Home } from "../served.ts";
 import { Conns } from "./conns.ts";
+import { type Generated, bundlesOf, checkable } from "./generated.ts";
 import { type Trace, VERSION, readTrace } from "./trace.ts";
 
 const TRACE = "trace.json";
@@ -55,7 +56,9 @@ const replyMs = count("reply-ms", PATIENCE_MS);
 const home = new Home();
 const messages = new Map<string, number>();
 const problems: string[] = [];
-let [taken, replayed, generated, descriptors, ops] = [0, 0, 0, 0, 0];
+/** The files of generated code. */
+const code: string[] = [];
+let [taken, replayed, ops, calls] = [0, 0, 0, 0];
 
 /** Returns the directory of each trace in place under `dir`. A name with a dot first holds none. */
 function* placed(dir: string): Generator<string> {
@@ -67,28 +70,12 @@ function* placed(dir: string): Generator<string> {
   }
 }
 
-/** Returns the bundles whose descriptors the trace at `at` holds, by name. */
-function bundlesOf(at: string): Map<string, Bundle> {
-  const dir = join(at, "bundles");
-  const out = new Map<string, Bundle>();
-  for (const file of existsSync(dir) ? readdirSync(dir) : []) {
-    const bundle = readBundle(readFileSync(join(dir, file), "utf8"));
-    if (file !== `${bundle.name}.json`) throw new Error(`${file} describes ${bundle.name}`);
-    out.set(bundle.name, bundle);
-    descriptors += 1;
-  }
-  return out;
-}
-
 /** Replay the trace at `at` in a directory named `name`, leaving no observed file when it fails. */
 async function replay(at: string, name: string): Promise<void> {
   removed(join(at, OBSERVED));
-  const bundles = bundlesOf(at);
   const trace = readTrace(join(at, TRACE));
-  if (trace.ops === "generated") {
-    generated += 1;
-    return;
-  }
+  const bundles = await bundlesOf(at);
+  for (const name of bundles.keys()) code.push(join(at, "generated-typescript", `${name}.ts`));
   const copy = join(home.path, name);
   try {
     await home.run("cp", [
@@ -104,7 +91,7 @@ async function replay(at: string, name: string): Promise<void> {
     const { addresses, stop } = await home.serve(args, 1, serving);
     let observed;
     try {
-      observed = await made(addresses[0] ?? "", trace, trace.ops, bundles);
+      observed = await made(addresses[0] ?? "", trace, bundles);
     } finally {
       await stop();
     }
@@ -115,21 +102,20 @@ async function replay(at: string, name: string): Promise<void> {
   }
 }
 
-/** Make `all`, the operations of `trace`, on the server at `unix`. Returns the observed file. */
+/** Make the operations of `trace` on the server at `unix`. Returns the observed file. */
 async function made(
   unix: string,
   trace: Trace,
-  all: Exclude<Trace["ops"], "generated">,
-  bundles: ReadonlyMap<string, Bundle>,
+  bundles: ReadonlyMap<string, Generated>,
 ): Promise<object> {
   const conns = new Conns({ unix }, trace, bundles, replyMs);
   const observed = [];
   try {
-    for (const op of all) {
+    for (const op of trace.ops) {
       ops += 1;
       try {
-        const outcome = await conns.made(op);
-        if (op.observed) observed.push({ line: op.line, op: op.op, outcome });
+        const made = await conns.made(op);
+        if (op.observed) observed.push({ line: op.line, op: op.op, ...made });
       } catch (e) {
         throw new Error(`the ${op.op} at line ${op.line} has no outcome: ${said(e)}`, { cause: e });
       }
@@ -138,6 +124,7 @@ async function made(
   } finally {
     conns.closed();
   }
+  calls += conns.calls;
   for (const m of conns.sent) messages.set(m, (messages.get(m) ?? 0) + 1);
   return {
     format: "adtb-observed",
@@ -177,13 +164,14 @@ try {
   await home.removed();
 }
 
+checkable(traces, code.sort());
 if (taken === 0) problems.push(`${basename(traces)} holds no trace`);
 const counted = [...messages].sort().map(([name, n]) => `${name} ${n}`);
 process.stdout.write(
   [
     `replay typescript: ${replayed} traces, ${ops} operations, ${home.started} servers started, ` +
-      `${home.reaped} reaped, ${jobs} at once, ${generated} traces left out for generated code, ` +
-      `${descriptors} descriptors read`,
+      `${home.reaped} reaped, ${jobs} at once, ${code.length} files of code generated, ` +
+      `${calls} calls made by it`,
     `replay typescript: messages sent: ${counted.join(", ")}`,
     ...problems.sort(),
     "",

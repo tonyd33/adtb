@@ -1,9 +1,0 @@
-# The sdk stage of `cargo xtask check` replays each trace of the conformance corpus through the client
-# of each language. A trace with a `call` needs the function the language's generator writes of the
-# call. [waiting] holds, for each language without a generator, how many traces it leaves out for that:
-# the stage fails when it leaves out more or fewer, or one that holds no `call`. Entries only fall: with
-# a REVSET the stage fails on an entry above the one this file holds at the base, so a rise is a
-# maintainer's act on main.
-
-[waiting]
-"typescript" = 74

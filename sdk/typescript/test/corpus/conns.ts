@@ -1,24 +1,36 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { written } from "../../src/bytes.ts";
 import {
   type Address,
   AdtbError,
-  type Bundle,
+  type Binding,
+  type CallOptions,
   Client,
+  EDITIONS,
   type ClientOptions,
   ConnectError,
   ConnectionError,
   type End,
+  IncompleteError,
   Numbers,
   RefusedError,
   ServerError,
   type TextResult,
+  type Type,
+  type Value,
+  version,
 } from "../../src/index.ts";
+import { edition } from "../../src/edition.ts";
 import { writeType } from "../../src/types.ts";
 import { hex, shown } from "../hex.ts";
+import type { Generated } from "./generated.ts";
 import { type Json, encoded, render } from "./render.ts";
 import type { Op, Trace } from "./trace.ts";
 
 type Key = string;
+
+const UNIT: Type = { kind: "record", name: "", fields: [] };
 
 /** The outcome of an operation, as the run in process states it in a trace. */
 type Outcome = Json;
@@ -63,10 +75,12 @@ function done(items: readonly Json[], end: End): Outcome {
 export class Conns {
   /** The messages written, by the names of the parity table. */
   readonly sent = new Set<string>();
+  /** The calls made by generated code. */
+  calls = 0;
   readonly #address: Address;
   readonly #replyMs: number;
   readonly #trace: Trace;
-  readonly #bundles: ReadonlyMap<string, Bundle>;
+  readonly #bundles: ReadonlyMap<string, Generated>;
   readonly #open = new Map<Key, Client>();
   /** The outcome of each connect that failed. */
   readonly #failed = new Map<Key, Outcome>();
@@ -78,7 +92,7 @@ export class Conns {
   constructor(
     address: Address,
     trace: Trace,
-    bundles: ReadonlyMap<string, Bundle>,
+    bundles: ReadonlyMap<string, Generated>,
     replyMs: number,
   ) {
     this.#address = address;
@@ -88,8 +102,17 @@ export class Conns {
     this.#proven = new Set(trace.setupRoles);
   }
 
-  /** Make `op`. Returns its outcome, throwing when it has no reply in time. */
-  async made(op: Op): Promise<Outcome> {
+  /**
+   * Make `op`. Returns its outcome and, of a call, the encoding of the arguments sent. Throws when
+   * it has no reply in time and when generated code reads its arguments otherwise than it states.
+   */
+  async made(op: Op): Promise<{ readonly outcome: Outcome; readonly args?: string | null }> {
+    if (op.op !== "call") return { outcome: await this.#made(op) };
+    const { args, make } = this.#called(op);
+    return { args, outcome: await this.#inTxn(op, make) };
+  }
+
+  async #made(op: Exclude<Op, { op: "call" }>): Promise<Outcome> {
     const key = JSON.stringify([op.role, op.bundle]);
     switch (op.op) {
       case "connect":
@@ -108,12 +131,8 @@ export class Conns {
           this.#txns.set(op.txn, { id, key });
           return "opened";
         });
-      case "text": {
-        if (op.txn === null) return this.#on(key, (client) => this.#text(client, op, undefined));
-        const txn = this.#txns.get(op.txn);
-        if (txn === undefined) return unrun(`no transaction ${op.txn} is open`);
-        return this.#on(txn.key, (client) => this.#text(client, op, txn.id));
-      }
+      case "text":
+        return this.#inTxn(op, (client, options) => this.#text(client, op, options));
       case "commit":
       case "rollback": {
         const txn = this.#txns.get(op.txn);
@@ -161,18 +180,90 @@ export class Conns {
       count();
       return got;
     } catch (e) {
-      if (e instanceof ServerError || e instanceof RefusedError) count();
+      const kinds = [ServerError, RefusedError, IncompleteError];
+      if (kinds.some((kind) => e instanceof kind)) count();
       throw e;
     }
   }
 
-  async #text(client: Client, op: Op & { op: "text" }, txn: bigint | undefined): Promise<Outcome> {
-    const options = txn === undefined ? {} : { txn };
+  /** Returns the outcome of `run` on the connection of `op`, given the transaction it names. */
+  async #inTxn(
+    op: Op & { op: "text" | "call" },
+    run: (client: Client, options: CallOptions) => Promise<Outcome>,
+  ): Promise<Outcome> {
+    if (op.txn === null) {
+      return this.#on(JSON.stringify([op.role, op.bundle]), (client) => run(client, {}));
+    }
+    const txn = this.#txns.get(op.txn);
+    if (txn === undefined) return unrun(`no transaction ${op.txn} is open`);
+    return this.#on(txn.key, (client) => run(client, { txn: txn.id }));
+  }
+
+  /** Returns the encoding of the arguments of `op` and what makes it with them. */
+  #called(op: Op & { op: "call" }): {
+    readonly args: string | null;
+    readonly make: (client: Client, options: CallOptions) => Promise<Outcome>;
+  } {
+    const messages = [op.txn === null ? "Call" : "Call with txn", ...(op.cancel ? ["Cancel"] : [])];
+    const found = this.#bundle(op.bundle ?? "").calls.get(op.ordinal);
+    if (found?.stated.name !== (op.name ?? undefined)) {
+      throw new Error(`the ordinal ${op.ordinal} is ${found?.stated.name}, not ${op.name}`);
+    }
+    if (found === undefined) {
+      // No code is generated for a call its bundle lacks, which the server is to refuse.
+      const unknown = async (client: Client, options: CallOptions): Promise<Outcome> => {
+        const sent = hex(op.args ?? "");
+        const { reply } = client.startCall(op.ordinal, sent, UNIT, options, op.cancel);
+        await this.#written(messages, reply);
+        return unrun("a call its bundle lacks is answered");
+      };
+      return { args: op.args, make: unknown };
+    }
+    const { stated, callable } = found;
+    const codec = edition(callable.binding.edition)?.codec;
+    if (codec === undefined) throw new Error("the generated code is of an unknown edition");
+    const args = callable.args.decode(hex(op.args ?? ""));
+    const params: Type = { kind: "record", name: "", fields: stated.params };
+    const read = render(codec, params, args as Value);
+    if (!isDeepStrictEqual(read, op.argsValue)) {
+      throw new Error(`the arguments read ${JSON.stringify(read)}, not ${JSON.stringify(op.argsValue)}`);
+    }
+    const make = async (client: Client, options: CallOptions): Promise<Outcome> => {
+      this.calls += 1;
+      const reply = op.cancel
+        ? client.start(callable, args, options, true).reply
+        : op.request === null
+          ? callable(client, args, options)
+          : client.send(client.request(new Numbers(op.request - 1n), callable, args, options));
+      const element = (type: Type): Type => (type.kind === "set" ? type.element : type);
+      const own = element(callable.result.type);
+      const item = (rows: readonly Value[]): Json => ({
+        ...{ result_type: null, ordered: null, type: described(own, false), unread: null },
+        rows: rowsOf(client, own, element(stated.result), rows),
+      });
+      try {
+        const { value, end } = await this.#written(messages, reply);
+        return done([item((stated.result.kind === "set" ? value : [value]) as Value[])], end);
+      } catch (e) {
+        if (e instanceof IncompleteError) return done([item(e.rows)], e.end);
+        throw e;
+      }
+    };
+    return { args: shown(callable.args.encode(args)), make };
+  }
+
+  #bundle(name: string): Generated {
+    const found = this.#bundles.get(name);
+    if (found === undefined) throw new Error(`the trace describes no bundle ${name}`);
+    return found;
+  }
+
+  async #text(client: Client, op: Op & { op: "text" }, options: CallOptions): Promise<Outcome> {
     const reply =
       op.request === null
         ? client.startText(op.text, [], options, op.cancel).reply
         : client.send(client.textRequest(new Numbers(op.request - 1n), op.text, [], options));
-    const messages = [txn === undefined ? "CallText" : "CallText with txn"];
+    const messages = [op.txn === null ? "CallText" : "CallText with txn"];
     const { results, end } = await this.#written(op.cancel ? [...messages, "Cancel"] : messages, reply);
     return done(results.map((r) => item(client, r)), end);
   }
@@ -202,11 +293,22 @@ export class Conns {
     }
   }
 
-  #binding(bind: { bundle: string; pins: string; hash: string }): ClientOptions["binding"] & {} {
-    const described = this.#bundles.get(bind.bundle);
-    if (described === undefined) throw new Error(`the trace describes no bundle ${bind.bundle}`);
-    const pins = { position: BigInt(bind.pins), hash: hex(bind.hash) };
-    return { bundle: bind.bundle, pins, edition: described.edition };
+  /**
+   * Returns the generated binding of the bundle `bind` names, which is to be at its version, or what
+   * `bind` states of a bundle no server has, for which nothing is generated.
+   */
+  #binding(bind: { bundle: string; pins: string; hash: string }): Binding {
+    const found = this.#bundles.get(bind.bundle);
+    if (found === undefined) {
+      const pins = version(BigInt(bind.pins), bind.hash);
+      return { bundle: bind.bundle, pins, edition: EDITIONS.at(-1)?.name ?? "" };
+    }
+    const { binding } = found;
+    const { position, hash } = binding.pins;
+    if (String(position) !== bind.pins || shown(hash) !== bind.hash) {
+      throw new Error(`the generated code binds ${bind.bundle} at another version than the trace`);
+    }
+    return binding;
   }
 
   #options(role: string): ClientOptions {
@@ -249,24 +351,29 @@ async function left(client: Client): Promise<void> {
   }
 }
 
+/** Returns the body of a ResultType of `type` in hexadecimal. */
+function described(type: Type, ordered: boolean): string {
+  return shown(
+    written((w) => {
+      writeType(w, type);
+      w.u8(ordered ? 1 : 0);
+    }),
+  );
+}
+
+/** Returns `rows` as an outcome states them, encoded as `type` and rendered as `stated`. */
+function rowsOf(client: Client, type: Type, stated: Type, rows: readonly Value[]): Json {
+  const { codec } = client.edition;
+  return rows.map((row) => ({
+    bytes: shown(encoded(codec, type, row)),
+    value: render(codec, stated, row),
+  }));
+}
+
 /** Returns `result` as an outcome states it, each part made of what the client decoded. */
 function item(client: Client, { type, ordered, rows }: TextResult): Json {
-  const { codec } = client.edition;
-  const described = (ordered: boolean): string =>
-    shown(
-      written((w) => {
-        writeType(w, type);
-        w.u8(ordered ? 1 : 0);
-      }),
-    );
   return {
-    result_type: described(ordered),
-    ordered,
-    type: described(false),
-    unread: null,
-    rows: rows.map((row) => ({
-      bytes: shown(encoded(codec, type, row)),
-      value: render(codec, type, row),
-    })),
+    ...{ result_type: described(type, ordered), ordered, type: described(type, false), unread: null },
+    rows: rowsOf(client, type, type, rows),
   };
 }

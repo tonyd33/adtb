@@ -225,8 +225,51 @@ ascending order of their encodings, each once. The dynamic values of
 ad hoc results (§2.1) are the host values of this table.
 
 The generator refuses, writing nothing, a descriptor it does not
-accept (§1.4), two items that take one name in the target language,
-and a type outside §1.3.
+accept (§1.4), one of an edition the SDK does not implement or whose
+`Bool` or `Option` has other constructor ids than that edition's, an
+item whose name the target language reserves or generated code uses, two
+items that take one name in the target language, and a type outside §1.3.
+The refusal names the item, and both of two. It renames none.
+
+The TypeScript generator is run so, in `sdk/typescript`:
+
+```text
+node gen/main.ts DESCRIPTOR [--sdk SPECIFIER] [--out FILE]
+```
+
+It writes to `FILE`, else to standard output, code that imports the SDK
+by `SPECIFIER`, by default `adtb`, and exits with 2 on a refusal. The
+file holds the binding, then each call in ordinal order, each after the
+types it is the first to reach and each type after those it names. The
+same descriptor gives the same bytes. `src/host.ts` holds what the code
+is made of:
+
+- Each type has one name for its host type and for its host, the value
+  whose `encode` and `decode` are its encoder and decoder. `tsc` checks
+  that the two agree.
+- A declared type takes its name without its module, and the key of a
+  relation `pets` the name `PetsKey`. An anonymous record or sum takes the
+  name of where it is written: `Row` after the call's name for an element
+  of a result, `Value` for any other result, the parameter's name and
+  `Arg`, and a field's name after the name of the type that holds it.
+- A declared sum reached with some of its constructors in one place and
+  others in another has one type, of every constructor reached. A place
+  that takes fewer takes the part of it they make, `Extract` of a union
+  or `PetsKey<1030n>` of a key. The names alone of the constructors of a
+  type whose fields are reached too are a union of literals without a name.
+- A descriptor does not state the type arguments of a declared type, so
+  two instances of one parametric type whose fields differ are two items
+  of one name, which refuse.
+- A key and a newtype carry their type, and `of` makes one of a value of
+  the wrapped type. A `null` carries none, so a newtype over an `Option`
+  takes a bare `null`.
+- A call is a function of a client and the call's arguments, an object by
+  parameter name, `null` for none. It returns the result's host value
+  and the End. On a connection that does not bind the code's bundle at its
+  version it refuses before sending. It throws an `IncompleteError`, which
+  states the End and the elements that came, when the call took effect but
+  its result was cut off. `Client.start` and `Client.request` make the same
+  call with a Cancel and under a request number.
 
 ## 3. The corpus through the SDKs
 
@@ -256,7 +299,8 @@ named by its path, holding:
 - `bundles/NAME.json`: the descriptor of each bundle an operation binds
   to, written by the function of §1.1 in the newest format, as
   `adtb::NEWEST_DESCRIPTOR` names it. The export reads each back by that
-  format alone, and the TypeScript runner reads each one exported.
+  format alone, and the TypeScript runner generates code from each one
+  exported.
 
 `DIR/tls/` holds a certificate authority, a server certificate and key
 for `127.0.0.1`, and a client certificate and key, as PEM files, for
@@ -338,7 +382,7 @@ descriptor's.
 
 | Key | Value |
 | --- | --- |
-| `format`, `version` | `adtb-trace` and 4 |
+| `format`, `version` | `adtb-trace` and 5 |
 | `case` | The case's path |
 | `client_id` | The client id each Hello states, in hexadecimal |
 | `passwords` | An object from each role of the setup and of an operation to its password (below) |
@@ -349,7 +393,6 @@ descriptor's.
 | `cut` | The `line` and `kind` of the step that ends the trace, or `null` |
 | `left_out` | The steps left out, by kind |
 | `typed` | How many calls of the wire run had their result type checked against their bundle's descriptor (§1.1) |
-| `generated` | Whether an operation is a `call`, which a client makes by a function its generator writes |
 | `ops` | The operations |
 
 An operation names its line, its connection (role, and bundle or `null` for an ad hoc
@@ -413,10 +456,15 @@ binary built with the `testing` feature. The first requires the trace of
 each case selected by name; the second takes each trace in place, and the
 comparison requires them by name.
 
-The TypeScript SDK has no generator yet. Its runner reads the
-descriptors of each trace and leaves out one whose `generated` is true,
-the one rule by which a trace is left out, writing no observed file.
-It refuses a trace holding a key or a kind of operation it does not know,
+The TypeScript runner writes the code of each trace's descriptors into
+`generated-typescript/` beside its `bundles/`, connects with the binding
+that code holds, and makes each `call` by the function it holds. The value
+JSON of the arguments and rows is rendered by the types of the descriptor,
+never by those of the generated code. An ordinal the descriptor lacks, which
+the server is to refuse, has no function and is sent as it is, as is a bind of a bundle
+with no descriptor. At its end the runner writes a `tsconfig.json`
+naming every file it generated under `DIR`, and `tsc -p DIR` checks them
+all under the SDK's own settings. The runner refuses a trace holding a key or a kind of operation it does not know,
 and an operation stating what it does not send: a parameter of a text, a
 request number with a Cancel, and a request number or a durability of a
 Commit. No trace states one.
@@ -438,11 +486,7 @@ cases selected (§3.1): it fails naming each one missing and each one
 that is of no such case. It also compares each row's value JSON and
 each error's class and reason name with the trace's, and each call's
 argument bytes as the client sent them with the trace's. A trace with
-no observed file fails it, but for those `--waiting N` admits: with every
-case selected exactly `N` traces, each one whose `generated` is true, may
-have none, and with fewer selected at most `N`. `lint/sdk.toml` holds `N`
-for each language without a generator, and the `sdk` stage fails when
-that count is above the one on main, so it only falls. An observed file of
+no observed file fails it. An observed file of
 another format, version or language, or one naming a message the table
 lacks, fails it. A case passes when its differences are
 those its listed entry states, or none. A difference between
@@ -476,9 +520,7 @@ count with the traces replayed, the operations made and the servers it
 started and reaped, and fails when these differ. The Rust runner also
 fails on a message it did not send. The comparison prints which messages
 the observed files sent, with the operations compared, and fails on one
-none sent. While `--waiting` admits a trace, it leaves out the messages
-only a trace with a `call` sends: Call, Call with `txn` and Begin, since a
-script's transaction is on a bound connection only for a call it makes. It also fails, with every case selected, when the traces'
+none sent. It also fails, with every case selected, when the traces'
 `typed` counts sum to under 228.
 
 ### 3.6 End-to-end tests
@@ -584,14 +626,14 @@ trace as it is put in place, and once the suite passed, never before, it
 ends, failing on each case whose trace is not there: one the suite
 skipped, filtered out or never ran included. Beside it run
 the TypeScript SDK's type check, its unit and its end-to-end tests, then
-its corpus runner, which takes the traces as the Rust one does. The
-comparison for each language follows its replay.
+its corpus runner, which takes the traces as the Rust one does, and `tsc`
+over the code it generated. The comparison for each language follows its replay.
 
-The TypeScript runner serves its copies of the setups in the system's
-temporary directory, at most about 310 MB at once. Measured alone, 16
-traces at once: 30 s there, and 175 s on a disk, where the servers flush
-about 26 times a trace, 39000 times in all. Those flushes slow the tests
-of the suite that write files. In a whole check of 543 s on
+Each runner serves its copies of the setups in the system's
+temporary directory, at most about 310 MB at once. The Rust replay
+of 1581 traces, 16 at once, took 41 s there and 181 s on a disk, where
+the servers flushed about 26 times a trace, 41000 times in all. Those flushes
+slow the tests of the suite that write files. In a whole check of 543 s on
 2026-12-23 the stage took 537 s, most of it waiting for traces, and ended
 5 s after the suite.
  

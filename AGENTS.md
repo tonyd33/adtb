@@ -69,9 +69,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
-  start it. The TypeScript client has no generator, so it leaves out the traces with a `call`:
-  `lint/sdk.toml` holds how many, the stage fails on more or fewer, and with REVSET on an entry above the
-  one at the parent of REVSET's root. Before that replay it checks `sdk/typescript`: that each
+  start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
+  from the trace's descriptors, and `tsc` then checks all of that code. Before that replay it checks `sdk/typescript`: that each
   edition descriptor is what `adtb describe --edition` writes, its types with `tsc`, and its unit
   tests and its end-to-end tests against `adtb serve` with `node --test`. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.
