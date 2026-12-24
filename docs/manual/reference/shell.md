@@ -503,7 +503,9 @@ every archive `adtb audit archive` wrote, it starts at block 0 and checks
 the archived rows and blocks too. It prints one line for each finding,
 naming the block or the row it is about, and nothing when the ledger
 verifies. An edit of a block sealed after the digest's block, or of an
-entry no block holds yet, can go unfound.
+entry no block holds yet, can go unfound. So can one more when you give no
+`--archive`: every row of a commit deleted, and their numbers in the ledger
+changed to those of archived rows. Give the archives to find it.
 
 It only reads `FILE`: it changes no byte of the file or its log, and it
 runs on a file you may read and not write. A file whose last use ended

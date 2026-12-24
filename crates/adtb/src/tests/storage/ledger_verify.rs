@@ -166,6 +166,7 @@ fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
         .flat_map(|d| d.seqs.clone())
         .max()
         .expect("block 0 holds a row");
+    sleep(rt, 1100);
     run(
         &db,
         &format!(r#"archive audit through {through} to "a.txt""#),
@@ -254,6 +255,15 @@ enum Kind {
     RowsReordered,
     Truncated,
     DescriptorSeqs,
+    /// A commit's rows deleted, and its descriptor left naming none.
+    NumbersDropped,
+    /// A row edited, and an archived row's number added to its descriptor.
+    NumberAdded,
+    /// A commit's one row deleted, and its number in its descriptor changed to an archived row's,
+    /// verified with the archive.
+    NumberChanged,
+    /// The same verified without the archive, which finds nothing.
+    NumberChangedUnseen,
     DescriptorPosition,
     DescriptorMoved,
     EntryHash,
@@ -269,13 +279,17 @@ enum Kind {
 }
 
 /// The kinds the search draws an edit of; it edits a byte of every row of a sealed block.
-const DRAWN: [Kind; 17] = [
+const DRAWN: [Kind; 21] = [
     Kind::RowDeleted,
     Kind::RowHidden,
     Kind::RowInserted,
     Kind::RowsReordered,
     Kind::Truncated,
     Kind::DescriptorSeqs,
+    Kind::NumbersDropped,
+    Kind::NumberAdded,
+    Kind::NumberChanged,
+    Kind::NumberChangedUnseen,
     Kind::DescriptorPosition,
     Kind::DescriptorMoved,
     Kind::EntryHash,
@@ -333,6 +347,30 @@ fn entry_differs(b: u64, d: &Descriptor) -> String {
         "block {b}: the entry of the commit at {} differs from its hash in the seal",
         at(d.position)
     )
+}
+
+/// Returns the finding of the entry of `d` of block `b` that lacks rows `gone` alone, `None` when
+/// it lacks every row.
+fn split(b: u64, d: &Descriptor, gone: &[i64]) -> Option<String> {
+    let listed = |mut seqs: Vec<i64>| {
+        seqs.sort_unstable();
+        seqs.iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let held: Vec<i64> = (d.seqs.iter().copied())
+        .filter(|q| !gone.contains(q))
+        .collect();
+    (!held.is_empty()).then(|| {
+        format!(
+            "block {b}: the commit at {} lacks rows {} and holds rows {}, and an archive takes \
+             every row of a commit or none",
+            at(d.position),
+            listed(gone.to_vec()),
+            listed(held)
+        )
+    })
 }
 
 fn hash_differs(b: u64) -> String {
@@ -397,6 +435,33 @@ impl Copy<'_> {
         (self.file.ledger.seals.iter_mut())
             .find(|s| s.number == n)
             .expect("the block is sealed")
+    }
+
+    fn descriptor_mut(&mut self, d: &Descriptor) -> &mut Descriptor {
+        (self.file.ledger.descriptors.iter_mut())
+            .find(|x| *x == d)
+            .expect("the ledger holds the descriptor")
+    }
+
+    /// Returns the number of each row the archive holds.
+    fn archived_seqs(&self) -> Vec<i64> {
+        (self.archive.split("seq: audit.key(").skip(1))
+            .map(|rest| {
+                let (seq, _) = rest.split_once(')').expect("a key closes");
+                seq.parse().expect("an audit key is a number")
+            })
+            .collect()
+    }
+
+    /// Returns the block that holds the `Truncate` row the archive wrote.
+    fn truncate_block(&self) -> u64 {
+        (self.sealed_rows().into_iter())
+            .find(|(seq, ..)| {
+                let row = &self.file.rows[self.row_index(*seq)];
+                matches!(row, Val::Ctor(c, _) if *c == self.truncate)
+            })
+            .map(|(_, b, _)| b)
+            .expect("the archive's row is sealed")
     }
 
     /// Returns the blocks drawn by `rng` at or before the digest's.
@@ -474,8 +539,12 @@ impl Copy<'_> {
             | Kind::RowsReordered
             | Kind::Truncated
             | Kind::DescriptorSeqs
+            | Kind::NumbersDropped
+            | Kind::NumberAdded
+            | Kind::NumberChangedUnseen
             | Kind::DescriptorPosition
             | Kind::DescriptorMoved => (self.edit_rows(kind, rng), false),
+            Kind::NumberChanged => (self.edit_rows(kind, rng), true),
             Kind::ArchiveCut | Kind::ArchiveSpliced => (self.edit_archive(kind, rng), true),
             _ => (self.edit_seals(kind, rng), false),
         }
@@ -490,10 +559,12 @@ impl Copy<'_> {
                 let (seq, b, d) = rng.pick(&rows).clone();
                 let i = self.row_index(seq);
                 let row = self.file.rows.remove(i);
-                let gone = vec![format!(
-                    "block {b}: row {seq}, which the commit at {} wrote, is gone",
-                    at(d.position)
-                )];
+                let gone = vec![split(b, &d, &[seq]).unwrap_or_else(|| {
+                    format!(
+                        "block {b}: row {seq}, which the commit at {} wrote, is gone",
+                        at(d.position)
+                    )
+                })];
                 if matches!(row, Val::Ctor(c, _) if c == self.truncate) {
                     within(gone)
                 } else {
@@ -536,17 +607,11 @@ impl Copy<'_> {
                 self.file.rows.retain(|r| !gone.contains(&seq_of(r)));
                 within(vec![no_block(self.digest)])
             }
-            Kind::DescriptorSeqs => {
-                let several: Vec<&(i64, u64, Descriptor)> =
-                    rows.iter().filter(|(_, _, d)| d.seqs.len() >= 2).collect();
-                let (_, b, d) = (*rng.pick(&several)).clone();
-                let dropped = *d.seqs.last().unwrap();
-                let edited = (self.file.ledger.descriptors.iter_mut())
-                    .find(|x| **x == d)
-                    .unwrap();
-                edited.seqs.pop();
-                exact(vec![entry_differs(b, &d), unnamed(dropped)])
-            }
+            Kind::DescriptorSeqs
+            | Kind::NumbersDropped
+            | Kind::NumberAdded
+            | Kind::NumberChanged
+            | Kind::NumberChangedUnseen => self.edit_numbers(kind, rng),
             Kind::DescriptorPosition => {
                 let (_, b, d) = rng.pick(&rows).clone();
                 let s = self.seals.iter().find(|s| s.number == b).unwrap().clone();
@@ -577,6 +642,57 @@ impl Copy<'_> {
         }
     }
 
+    /// Apply an edit of the numbers a descriptor lists, of kind `kind` drawn by `rng`. Returns what
+    /// a verify must find.
+    fn edit_numbers(&mut self, kind: Kind, rng: &mut Rng) -> Verdict {
+        let rows = self.sealed_rows();
+        match kind {
+            Kind::DescriptorSeqs => {
+                let several: Vec<&(i64, u64, Descriptor)> =
+                    rows.iter().filter(|(_, _, d)| d.seqs.len() >= 2).collect();
+                let (_, b, d) = (*rng.pick(&several)).clone();
+                let dropped = *d.seqs.last().unwrap();
+                let edited = (self.file.ledger.descriptors.iter_mut())
+                    .find(|x| **x == d)
+                    .unwrap();
+                edited.seqs.pop();
+                exact(vec![entry_differs(b, &d), unnamed(dropped)])
+            }
+            Kind::NumbersDropped => {
+                let (_, b, d) = rng.pick(&rows).clone();
+                self.file.rows.retain(|r| !d.seqs.contains(&seq_of(r)));
+                self.descriptor_mut(&d).seqs.clear();
+                within(vec![entry_differs(b, &d)])
+            }
+            Kind::NumberAdded => {
+                let (seq, b, d) = rng.pick(&rows).clone();
+                let archived = *rng.pick(&self.archived_seqs());
+                let i = self.row_index(seq);
+                self.file.rows[i] = flipped(&self.file.rows[i]);
+                let edited = self.descriptor_mut(&d);
+                edited.seqs.push(archived);
+                exact(split(b, edited, &[archived]).into_iter().collect())
+            }
+            Kind::NumberChanged | Kind::NumberChangedUnseen => {
+                let covered = self.truncate_block();
+                let alone: Vec<_> = (rows.iter())
+                    .filter(|(_, b, d)| *b < covered && d.seqs.len() == 1)
+                    .collect();
+                let (seq, b, d) = (*rng.pick(&alone)).clone();
+                let archived = *rng.pick(&self.archived_seqs());
+                let i = self.row_index(seq);
+                self.file.rows.remove(i);
+                self.descriptor_mut(&d).seqs = vec![archived];
+                if kind == Kind::NumberChanged {
+                    within(vec![entry_differs(b, &d)])
+                } else {
+                    exact(Vec::new())
+                }
+            }
+            _ => unreachable!("{kind:?} edits no number"),
+        }
+    }
+
     /// Delete a row of a block at or before the digest's behind a `Truncate` row that reaches it.
     fn hidden(&mut self, rng: &mut Rng) -> Verdict {
         let rows = self.sealed_rows();
@@ -584,14 +700,16 @@ impl Copy<'_> {
         let reached: Vec<_> = (rows.iter())
             .filter(|(_, b, _)| *b <= self.digest)
             .collect();
-        let (seq, b, _) = (*rng.pick(&reached)).clone();
+        let (seq, b, d) = (*rng.pick(&reached)).clone();
         self.forge(if latest { self.top_seq() } else { seq }, None);
         let i = self.row_index(seq);
         self.file.rows.remove(i);
-        let hidden = format!(
-            "block {b}: 1 of its entries lack a row, the first gone row {seq}, and {}",
-            uncovered()
-        );
+        let hidden = split(b, &d, &[seq]).unwrap_or_else(|| {
+            format!(
+                "block {b}: 1 of its entries lack a row, the first gone row {seq}, and {}",
+                uncovered()
+            )
+        });
         let mut found = vec![hidden];
         if self.archived_to() == 0 {
             let last = self.seals[0].number - 1;

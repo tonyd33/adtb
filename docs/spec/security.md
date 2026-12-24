@@ -1022,6 +1022,12 @@ block numbered at most the digest's. What only a later `Truncate` row
 accounts for, the deletion of a row or a block an editor hides behind a
 row of its own among them, is a finding that says that the digest does
 not cover the archive: give the archives, or a digest exported after it.
+A commit of which some rows are gone and some are left is a finding
+whatever `Truncate` row covers it, since an archive takes every row of a
+commit or none. One change stays hidden when the archives are not given:
+every row of a commit is deleted from a block before that of a `Truncate`
+row the digest covers, and their numbers in the ledger are changed to
+those of archived rows. Give the archives to find it.
 
 Rulings: security/audit/auth, security/audit/ops, security/audit/calls, security/audit/writes, security/audit-store/relation, security/tamper/ledger, spec/audit-relation/seq, security/dump-key-audit/param-only-omitted
 

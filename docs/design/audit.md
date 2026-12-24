@@ -294,7 +294,7 @@ down the chain.
 | Edit | Detected by |
 | --- | --- |
 | A byte of a row in a sealed entry | entry hash differs from the seal's |
-| A row deleted | a descriptor names a `seq` with no row and no `Truncate` row D covers reaches it |
+| A row deleted | a descriptor names a `seq` with no row and either a row that is left, or no `Truncate` row D covers that reaches it |
 | A row or a block deleted, and a `Truncate` row that reaches it added | that row's block, past D's |
 | A row inserted | a row no descriptor names |
 | A descriptor's `seq` list or position | entry hash or block hash differs |
@@ -312,6 +312,13 @@ the row's block closed before the block of the `Truncate` row. A seal's
 count stored apart from its entry hashes does not decode, so the read
 fails before any check, and the command cannot run.
 
+A third such edit, when the archives are not given: every row of an entry
+deleted, in a block before that of a `Truncate` row D covers, and the
+descriptor's numbers changed to archived ones. The descriptors that named
+those numbers left with their blocks, and the entry counts by its stored
+hash. With the archives, two descriptors name the archived rows and the
+entry's hash differs.
+
 A row the file holds that no descriptor names, a row two descriptors
 name, a commit two descriptors describe differently, a block two seals
 number differently, a block whose count or bounds differ from the
@@ -319,9 +326,14 @@ descriptors it holds, a `Commit` row whose position differs from its
 descriptor's, a gap in the block numbers, and a descriptor before the
 last sealed position that no block holds are each a finding.
 
-Without the archives, an entry whose row is gone counts by its stored
-hash when a `Truncate` row whose `through` is at least the row's `seq`
-lies in a later block numbered at most D's. An archive holds off the
+`archive audit` never splits an entry, so an entry of which some rows are
+gone and some are left is a finding, with the archives or without and
+whatever `Truncate` row reaches the rows gone. It names the block, the
+commit, the rows gone and the rows left.
+
+Without the archives, an entry whose every row is gone counts by its
+stored hash when, for each row, a `Truncate` row whose `through` is at
+least the row's `seq` lies in a later block numbered at most D's. An archive holds off the
 sealer and removes rows of sealed blocks alone, so each block it took a
 row of comes before its own row's. When only a `Truncate` row in a block
 past D's, or in none yet, reaches the row, no digest vouches for that
