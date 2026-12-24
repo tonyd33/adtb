@@ -44,11 +44,10 @@ pub(crate) fn mark(worker: bool) -> bool {
 /// The waits that may still hold a worker, each until its work suspends instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldWait {
-    /// A command or item after the first command of a text, for whatever it waits for.
-    LaterCommand,
     /// The sleep between the steps of a paced vacuum.
     VacuumPace,
-    /// The memory grant of an audit row or another row the engine writes for no call's grant.
+    /// The memory grant of an audit row or another row the engine writes for no call's grant, and
+    /// another transaction's write of a row the engine writes.
     AuditGrant,
     /// A compaction or `apply migrations` switching the engine.
     SwitchGate,

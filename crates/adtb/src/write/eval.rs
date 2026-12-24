@@ -24,6 +24,7 @@ use super::input::{self, Input, Local, is_temp, temp_key};
 use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
 use super::{Broken, Counts, Database, Done, Error, Rejection, TermKind, Txn};
+use adtb_sys::lock::Lock;
 
 pub(super) type Env = BTreeMap<Var, Val>;
 
@@ -110,6 +111,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     spill: exec::Spill<R>,
     pub store: Arc<exec::Store<R>>,
     drawn: RefCell<Held<BTreeMap<(Arena, Val), Val>>>,
+    /// The values the runs of its item keep, and the item's position.
+    kept: Option<(Arc<Kept>, usize)>,
     load: Cell<Option<i64>>,
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
@@ -130,6 +133,28 @@ impl Rel {
         } else {
             Val::record(at.iter().map(|i| fs[*i].clone()).collect())
         })
+    }
+}
+
+/// The values the items of a text drew, each by its item and its placeholder, which a rerun of the
+/// text draws again.
+#[derive(Debug, Default)]
+pub(crate) struct Kept(Lock<BTreeMap<(usize, (Arena, Val)), Val>>);
+
+impl Kept {
+    /// Returns the value kept at `at`, else what `draw` draws, kept there from now on.
+    fn drawn<R: Runtime>(
+        &self,
+        rt: &R,
+        at: (usize, (Arena, Val)),
+        draw: impl FnOnce() -> Result<Val, Error>,
+    ) -> Result<Val, Error> {
+        if let Some(v) = self.0.lock(rt).get(&at) {
+            return Ok(v.clone());
+        }
+        let v = draw()?;
+        self.0.lock(rt).insert(at, v.clone());
+        Ok(v)
     }
 }
 
@@ -187,6 +212,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             grant,
             store: db.store(tx),
             drawn: RefCell::new(rows_in.held()),
+            kept: None,
             undo: RefCell::new(UndoLog::new(&rows_in)),
             changes: RefCell::new(super::compacting::StmtRows::of(db)),
             rows_in,
@@ -204,6 +230,15 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     pub(super) fn metering(self) -> Self {
         Stmt {
             meters: Some(exec::Meters::default()),
+            ..self
+        }
+    }
+
+    /// Returns the statement drawing the values `kept` holds for item `item` and keeping there each
+    /// other one it draws.
+    pub(super) fn keeping(self, kept: Arc<Kept>, item: usize) -> Self {
+        Stmt {
+            kept: Some((kept, item)),
             ..self
         }
     }
@@ -271,6 +306,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 exec::Stop::default(),
             ),
             drawn: RefCell::new(grant.held()),
+            kept: None,
             undo: RefCell::new(UndoLog::new(&grant)),
             rows_in: grant.clone(),
             grant,
@@ -634,7 +670,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 return Ok(v.clone());
             }
             let (g, r) = occurrences[&occ];
-            let v = self.draw(g, r)?;
+            let v = match &self.kept {
+                Some((kept, item)) => {
+                    kept.drawn(&self.db.rt, (*item, key.clone()), || self.draw(g, r))?
+                }
+                None => self.draw(g, r)?,
+            };
             self.drawn.borrow_mut().insert(key, v.clone())?;
             Ok(v)
         };

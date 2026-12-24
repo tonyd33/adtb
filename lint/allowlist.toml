@@ -91,7 +91,7 @@
 "crates/adtb/src/write/schema.rs" = 1
 
 [held_wait_kinds]
-"crates/adtb-sys/src/worker.rs" = 7
+"crates/adtb-sys/src/worker.rs" = 6
 
 [held_waits]
 "crates/adtb/src/api/bundle.rs" = 1
@@ -103,9 +103,9 @@
 "crates/adtb/src/api/server/manage.rs" = 1
 "crates/adtb/src/api/server/mod.rs" = 1
 "crates/adtb/src/api/server/store.rs" = 1
-"crates/adtb/src/api/statements.rs" = 2
+"crates/adtb/src/api/statements.rs" = 1
 "crates/adtb/src/api/verify.rs" = 1
-"crates/adtb/src/write/mod.rs" = 3
+"crates/adtb/src/write/mod.rs" = 1
 "crates/adtb/src/write/restore.rs" = 3
 "crates/adtb/src/write/restore_whole.rs" = 1
 "crates/adtb/src/write/vacuums.rs" = 1

@@ -32,7 +32,7 @@ use crate::vacuum::{Busy, Holder, Vacuuming};
 use adtb_store::storage::{self, Damage, Lsn, Pid, Quarantine};
 
 use super::schema::{Indexed, Rel};
-use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Rerun, Stop, Txn};
+use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Place, Stop, Txn};
 use crate::catalog::Retained;
 
 /// One index to rebuild, how, and who follows it.
@@ -61,51 +61,28 @@ pub(super) const GATE_POLL: Duration = Duration::from_millis(5);
 
 /// What stops a call that waits for the vacuum lock.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct HoldWait<'b> {
-    bounds: Result<&'b Bounds, OwnThread>,
-    /// The position among the call's items of the command that waits.
-    at: usize,
-}
+pub(crate) struct HoldWait<'b>(Result<&'b Bounds, OwnThread>);
 
 impl<'b> HoldWait<'b> {
-    /// Returns the wait of the command at `at`, stopped by `bounds`.
-    pub(crate) fn of(bounds: &'b Bounds, at: usize) -> HoldWait<'b> {
-        HoldWait {
-            bounds: Ok(bounds),
-            at,
-        }
+    /// Returns the wait of the command `bounds` name, stopped by them.
+    pub(crate) fn of(bounds: &'b Bounds) -> HoldWait<'b> {
+        HoldWait(Ok(bounds))
     }
 
     /// Returns a wait of the thread `own` that only a close stops.
     pub(crate) fn unbounded(own: OwnThread) -> HoldWait<'static> {
-        HoldWait {
-            bounds: Err(own),
-            at: 0,
-        }
+        HoldWait(Err(own))
     }
 
     /// Returns what stops the wait, from `now`.
     pub(crate) fn stop(&self, now: Instant) -> Stop {
-        let bounds = match self.bounds {
-            Ok(bounds) => bounds,
-            Err(own) => return Stop::parking(own),
-        };
-        let rerun = match bounds.rerun {
-            Some(r) if self.at <= r.through => r,
-            _ => Rerun {
-                through: self.at,
-                since: now,
-            },
-        };
-        let limited = self.at >= rerun.through;
-        Stop::of(
-            bounds,
-            limited.then_some(rerun.since),
-            match bounds.wait {
-                OnWait::Suspend(()) => OnWait::Suspend(rerun),
-                OnWait::Park(own) => OnWait::Park(own),
-            },
-        )
+        match self.0 {
+            Ok(bounds) => {
+                let place = bounds.command.unwrap_or(Place::item(0));
+                bounds.stop_at(place, now, Duration::ZERO)
+            }
+            Err(own) => Stop::parking(own),
+        }
     }
 }
 

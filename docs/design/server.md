@@ -869,14 +869,20 @@ woken when the limit runs out: a statement's wait counts toward its
 limit, and a deferrable read, which waits before its statement starts,
 waits at most the limit and then has the whole of it. A `verify` keeps
 the safe snapshot it waited for when it then waits for the vacuum lock.
+A call that waits runs its text again from the start once the wait ends:
+a write in its transaction, and a read in a new one until a command of
+its text has run. A command that has run does not run again and answers
+the rows it answered. Every item reads the clock of the first run, and
+an item of a text with a command draws the generated keys its first run
+drew, which the call holds outside its memory grant. A command runs every statement it needs
+under the call's memory grant and asks for no other.
 I/O waits, commit's wait for durability among them, block their worker,
 which hands on the completions it receives.
 
 These waits still hold a worker, or a connection's step, one variant of
-`adtb_sys::worker::HeldWait` each: whatever a command or item after the
-first command of a text waits for; the sleep between the steps of a
-paced vacuum; the memory grant of a statement a command runs beside its
-call's, and of an audit row; a compaction or `apply migrations`
+`adtb_sys::worker::HeldWait` each: the sleep between the steps of a
+paced vacuum; the memory grant of an audit row, and another
+transaction's write of a row the engine writes; a compaction or `apply migrations`
 switching the engine; another write of the deployed bundles; and the
 vacuum lock of a `verify` of a database quarantined whole. A database an open, a restore or a proof holds alone may be
 waited for on any thread, since no other call holds anything of it.

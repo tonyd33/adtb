@@ -4,6 +4,7 @@ mod api;
 mod api_real_file;
 mod bundles;
 mod command_memory;
+mod command_rerun;
 mod commands;
 mod embedding;
 mod entry_paths;

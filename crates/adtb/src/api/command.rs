@@ -334,14 +334,6 @@ fn field_path(e: &ast::Expr) -> bool {
     }
 }
 
-/// Returns whether `c` waits for the vacuum lock when it runs.
-pub(super) fn holds_off_vacuum(c: &Command) -> bool {
-    matches!(
-        c,
-        Command::Verify(_) | Command::Vacuum(_) | Command::SetSetting { .. }
-    )
-}
-
 /// A prepared text `p` running in transaction `tx`.
 #[derive(Clone, Copy)]
 pub(super) struct Running<'a> {
@@ -921,7 +913,7 @@ impl<R: Runtime> Engine<R> {
             &mut Local::default(),
             Bounds {
                 grant: Some(grant.clone()),
-                ..Bounds::parking(OwnThread::held_by(HeldWait::LaterCommand))
+                ..Bounds::parking(OwnThread::held_by(HeldWait::AuditGrant))
             },
         );
         ran.map(drop).map_err(|f| f.error)
@@ -949,7 +941,7 @@ impl<R: Runtime> Entered<'_, R> {
     pub(super) fn command(
         &self,
         run: Running<'_>,
-        (c, at): (&Command, usize),
+        c: &Command,
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
@@ -999,9 +991,9 @@ impl<R: Runtime> Entered<'_, R> {
                 let (document, text) = (node.document(&[]), node.text());
                 Ok(explained(schema, &document, &text, change))
             }
-            Command::Vacuum(rel) => self.vacuumed(schema, *rel, (HoldWait::of(&bounds, at), grant)),
+            Command::Vacuum(rel) => self.vacuumed(schema, *rel, (HoldWait::of(&bounds), grant)),
             Command::Verify(rel) => {
-                let found = self.verified(schema, *rel, (HoldWait::of(&bounds, at), safe))?;
+                let found = self.verified(schema, *rel, (HoldWait::of(&bounds), safe))?;
                 if let Some(issuer) = &p.issuer {
                     self.refuse_witnesses(schema, issuer, &found)?;
                 }
@@ -1016,7 +1008,7 @@ impl<R: Runtime> Entered<'_, R> {
                 self.reindex_job(schema, *relation, at.as_deref(), *online)
             }
             Command::SetSetting { setting, value } => {
-                let held = self.db.hold_vacuum(HoldWait::of(&bounds, at))?;
+                let held = self.db.hold_vacuum(HoldWait::of(&bounds))?;
                 self.set_setting(run, (*setting, *value), local, bounds, &held)
             }
             Command::CancelCall(key) => self.cancel_call(run, *key, local, bounds),

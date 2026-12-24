@@ -23,8 +23,9 @@ use crate::write::{
 
 use super::super::admitted::Admitted;
 use super::super::arrow::BATCH_ROWS;
-use super::super::command::{changes_data, holds_off_vacuum};
+use super::super::command::changes_data;
 use super::super::registered::Bound;
+use super::super::statements::Progress;
 use super::super::text::{DynRows, Prepared};
 use super::super::{
     Closes, Engine, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId,
@@ -99,7 +100,9 @@ impl<R: Runtime> Phase<R> {
     fn began(&self) -> Option<Instant> {
         match self {
             Phase::Deferring(d) => Some(d.tx.began()),
-            Phase::Writing(w) => w.tx.as_ref().map(|(_, tx)| tx.began()),
+            Phase::Writing(Writing { tx, .. }) | Phase::Commanding(Commanding { tx, .. }) => {
+                tx.as_ref().map(|(_, tx)| tx.began())
+            }
             Phase::InTxn(i) => Some(i.began),
             _ => None,
         }
@@ -112,6 +115,7 @@ struct Writing {
     tx: Option<(TxnId, Txn)>,
     attempts: u32,
     rerun: Option<Rerun>,
+    progress: Progress,
     /// The transaction the waker is registered on.
     watched: Option<(Xid, Waker)>,
 }
@@ -121,14 +125,19 @@ struct Interactive<R: Runtime> {
     began: Instant,
     lent: Option<Lent<R>>,
     rerun: Option<Rerun>,
+    progress: Progress,
     /// The transaction the waker is registered on.
     watched: Option<(Xid, Waker)>,
 }
 
-/// A read whose commands may wait for the vacuum lock.
+/// A read with commands, which may wait.
 #[derive(Default)]
 struct Commanding {
+    /// Its transaction, kept over a wait once a command has run, so that every item reads at one
+    /// snapshot.
+    tx: Option<(TxnId, Txn)>,
     rerun: Option<Rerun>,
+    progress: Progress,
     /// The transaction the waker is registered on.
     watched: Option<(Xid, Waker)>,
 }
@@ -450,6 +459,7 @@ impl<R: Runtime> Call<R> {
                 began: claim.open().began(),
                 lent: None,
                 rerun: None,
+                progress: Progress::default(),
                 watched: None,
             });
             return Ok(Then::Next);
@@ -484,7 +494,7 @@ impl<R: Runtime> Call<R> {
             let d = Deferring::begin(e, e.txn_id())?;
             self.tag(e, d.id, &d.tx);
             Phase::Deferring(d)
-        } else if p.commands().iter().any(|c| holds_off_vacuum(&c.command)) {
+        } else if !p.commands().is_empty() {
             Phase::Commanding(Commanding::default())
         } else {
             let id = e.txn_id();
@@ -720,6 +730,7 @@ impl<R: Runtime> Call<R> {
                 None => {
                     self.opts.call.stops().check(&e.rt)?;
                     w.rerun = None;
+                    w.progress = Progress::default();
                     let id = e.txn_id();
                     let tx = e.begin(id)?;
                     self.tag(e, id, &tx);
@@ -736,7 +747,7 @@ impl<R: Runtime> Call<R> {
             match e.resumable(
                 id,
                 (&tx, None),
-                &self.admitted,
+                (&self.admitted, &mut w.progress),
                 local,
                 (bounds, &mut || true),
             ) {
@@ -791,7 +802,8 @@ impl<R: Runtime> Call<R> {
                         }
                         Err(f) => {
                             let err = self.abandon(e, id, tx, || f)?;
-                            self.retry(&mut w, err, false)?;
+                            let commanded = w.progress.commanded();
+                            self.retry(&mut w, err, commanded)?;
                         }
                     }
                 }
@@ -804,13 +816,30 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Run a read with commands, waiting without the worker while its first command waits for the
-    /// vacuum lock. Each run has a transaction of its own. A later command polls with its stops,
-    /// so a command that took effect runs once.
+    /// Run a read with commands, waiting without the worker while a command waits, and running each
+    /// command once. Each run until a command has run has a transaction of its own.
     fn commanding(
         &mut self,
         e: &Entered<'_, R>,
         mut c: Commanding,
+        waker: &Waker,
+    ) -> Result<Then, Error> {
+        match (self.run_commands(e, &mut c, waker), c.tx.take()) {
+            (Err(err), Some((id, tx))) => Err(either(self.abandon(e, id, tx, || err))),
+            (Ok(Then::Step(step)), tx) => {
+                self.phase = Phase::Commanding(Commanding { tx, ..c });
+                Ok(Then::Step(step))
+            }
+            (done, _) => done,
+        }
+    }
+
+    /// Run the read as [`Call::commanding`] does. Returns the step that waits, or the next phase
+    /// set. On a failure, `c` holds the transaction still open, if any.
+    fn run_commands(
+        &mut self,
+        e: &Entered<'_, R>,
+        c: &mut Commanding,
         waker: &Waker,
     ) -> Result<Then, Error> {
         loop {
@@ -821,13 +850,19 @@ impl<R: Runtime> Call<R> {
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
-            let id = e.txn_id();
-            let tx = e.begin_read(id)?;
-            self.tag(e, id, &tx);
+            let (id, tx) = match c.tx.take() {
+                Some(t) => t,
+                None => {
+                    let id = e.txn_id();
+                    let tx = e.begin_read(id)?;
+                    self.tag(e, id, &tx);
+                    (id, tx)
+                }
+            };
             let (on, rerun) = match e.resumable(
                 id,
                 (&tx, self.safe()),
-                &self.admitted,
+                (&self.admitted, &mut c.progress),
                 &mut Local::default(),
                 (bounds, &mut || true),
             ) {
@@ -849,11 +884,15 @@ impl<R: Runtime> Call<R> {
                     return Err(either(self.abandon(e, id, tx, || f.error)));
                 }
                 Err(Halted::Blocked { on, rerun }) => {
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "permanent: a read blocked on a wait ends with no failure and reruns"
-                    )]
-                    e.abort(id, tx)?;
+                    if c.progress.commanded() {
+                        c.tx = Some((id, tx));
+                    } else {
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "permanent: a read blocked on a wait ends with no failure and reruns"
+                        )]
+                        e.abort(id, tx)?;
+                    }
                     (on, rerun)
                 }
             };
@@ -869,7 +908,6 @@ impl<R: Runtime> Call<R> {
             if let (Watch::Pending, watched) = self.watch(e, (id, None, on), waker)? {
                 self.shared.waits(awaited(e, on));
                 c.watched = watched;
-                self.phase = Phase::Commanding(c);
                 return Ok(Then::Step(match until {
                     Some((_, at)) => Step::WaitUntil(at),
                     None => Step::Wait,
@@ -926,7 +964,7 @@ impl<R: Runtime> Call<R> {
             e.resumable(
                 id,
                 (lent.txn(), None),
-                &self.admitted,
+                (&self.admitted, &mut i.progress),
                 local,
                 (bounds, &mut ended),
             )
@@ -1368,7 +1406,7 @@ impl<R: Runtime> Call<R> {
                 if let Some((on, waker)) = &c.watched {
                     e.db.withdraw(None, *on, waker);
                 }
-                None
+                c.tx
             }
             Phase::InTxn(i) => {
                 if let (Some(lent), Some((on, waker))) = (&i.lent, &i.watched) {

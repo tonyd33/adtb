@@ -93,6 +93,7 @@ pub(crate) use compacting::KEPT_LIMIT;
 pub(crate) use compacting::{Busy, ChangeRows};
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
+pub(crate) use eval::Kept;
 pub(crate) use finish::{Recorded, either};
 pub(crate) use grant::{Ask, Charge, Share};
 pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
@@ -412,11 +413,32 @@ pub(crate) enum Stopped<E> {
     Refused(E),
 }
 
-/// Where the statement limit of a rerun of suspended statements starts.
+/// The place of an item of a text, or of a command that runs before it, in the order they run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place {
+    item: usize,
+    /// The command's position among the text's, past every one for the item itself.
+    nth: usize,
+}
+
+impl Place {
+    pub(crate) const fn item(item: usize) -> Place {
+        Place {
+            item,
+            nth: usize::MAX,
+        }
+    }
+
+    /// Returns the place of the text's command `nth`, which runs before this item.
+    pub(crate) fn command(self, nth: usize) -> Place {
+        Place { nth, ..self }
+    }
+}
+
+/// Where the statement limit of a rerun of suspended items and commands starts.
 ///
-/// A rerun runs the statements before the latest one an earlier run reached without the limit,
-/// and limits that latest one from its first start, later by the time the rerun took to reach
-/// it.
+/// A rerun runs the items before the latest place an earlier run reached without the limit, and
+/// limits that latest one from its first start, later by the time the rerun took to reach it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(any(test, feature = "testing")),
@@ -426,7 +448,7 @@ pub(crate) enum Stopped<E> {
     )
 )]
 pub struct Rerun {
-    through: usize,
+    through: Place,
     since: Instant,
 }
 
@@ -434,7 +456,7 @@ pub struct Rerun {
 impl Rerun {
     pub(crate) fn at_start() -> Rerun {
         Rerun {
-            through: 0,
+            through: Place::item(0),
             since: Instant::from_nanos(0),
         }
     }
@@ -786,7 +808,7 @@ impl<R: Runtime> Database<R> {
         outside_writer()?;
         let mut tx = self.begin_deferrable()?;
         let mut io = None;
-        let own = stop.wait.leave(HeldWait::LaterCommand);
+        let own = stop.wait.parks();
         loop {
             match self.defer(tx)? {
                 Deferral::Safe(t) => return Ok(t),
@@ -1117,36 +1139,15 @@ impl<R: Runtime> Database<R> {
             ..self.options
         };
         let now = self.rt.now();
-        let (rerun, limited) = match bounds.rerun {
-            Some(r) if item < r.through => (r, false),
-            Some(r) if item == r.through => (
-                Rerun {
-                    through: item,
-                    since: r.since + now.saturating_since(started),
-                },
-                true,
-            ),
-            _ => (
-                Rerun {
-                    through: item,
-                    since: now,
-                },
-                true,
-            ),
-        };
-        let stop = Stop::of(
-            bounds,
-            limited.then_some(rerun.since),
-            match bounds.wait {
-                OnWait::Suspend(()) if bounds.polls_from.is_none_or(|from| item < from) => {
-                    OnWait::Suspend(rerun)
-                }
-                wait => OnWait::Park(wait.leave(HeldWait::LaterCommand)),
-            },
-        );
+        let place = bounds.command.unwrap_or(Place::item(item));
+        let stop = bounds.stop_at(place, now, now.saturating_since(started));
         let grant = self.grant_of(tx, bounds)?;
         let rows = rows.cloned().unwrap_or_else(|| grant.clone());
-        eval::Stmt::new(self, tx, text, t, options, (stop, grant, rows))
+        let s = eval::Stmt::new(self, tx, text, t, options, (stop, grant, rows))?;
+        Ok(match (&bounds.kept, bounds.command) {
+            (Some(kept), None) => s.keeping(kept.clone(), item),
+            _ => s,
+        })
     }
 
     /// Take back the statements of `ran` when the class of `failed` takes them back. Returns

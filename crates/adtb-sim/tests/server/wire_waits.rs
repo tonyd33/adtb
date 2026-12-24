@@ -25,7 +25,11 @@ const TIME: u64 = 462;
 const VERIFY: &str = "verify";
 const DEFERRABLE: &str = "transact read_only deferrable\n  \
                           return count(c for c in shop::customers)";
-const TEXTS: [&str; 2] = [VERIFY, DEFERRABLE];
+const LATER: &str = "explain from c in shop::customers select c\nverify";
+const LAST: &str = "explain from c in shop::customers select c\n\
+                    explain from c in shop::customers select c.name\nverify shop::customers";
+/// Each text with the rows it answers once its wait has ended.
+const TEXTS: [(&str, u64); 4] = [(VERIFY, 0), (DEFERRABLE, 1), (LATER, 1), (LAST, 2)];
 
 /// What ends the wait of a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -154,14 +158,14 @@ fn waits(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>
             let (mut w, t) = writer(rt, addr);
             let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
             let mut begun = ready(rt, addr, None).0;
-            let mut calls: Vec<(Client, &'static str, Cause)> = (0..WAITERS)
+            let mut calls: Vec<(Client, (&'static str, u64), Cause)> = (0..WAITERS)
                 .map(|n| {
                     let nth = seed as usize * WAITERS + n;
                     let end = CAUSES[nth / TEXTS.len() % CAUSES.len()];
                     (ready(rt, addr, None).0, TEXTS[nth % TEXTS.len()], end)
                 })
                 .collect();
-            for (c, text, end) in &mut calls {
+            for (c, (text, _), end) in &mut calls {
                 sent(c, text, (*end == Cause::Limit).then_some(LIMIT));
             }
             let deferrable = Begin {
@@ -191,13 +195,13 @@ fn waits(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>
             );
 
             let mut left = Vec::new();
-            for (c, text, end) in calls {
+            for (c, (text, rows), end) in calls {
                 let case = format!("{case}, {text:?} ended by {end:?}");
                 *(reached.lock().expect("unpoisoned"))
                     .entry((text, end))
                     .or_default() += 1;
                 if end == Cause::Rollback {
-                    left.push((c, case));
+                    left.push((c, rows, case));
                 } else {
                     ended(c, end, &case);
                 }
@@ -215,8 +219,8 @@ fn waits(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>
 
             w.message(5, Kind::Rollback, &t.to_le_bytes());
             end_of(&last_within(&mut w, SOON, &format!("{case}: the Rollback")));
-            for (c, case) in &mut left {
-                end_of(&last_within(c, WAIT, case));
+            for (c, rows, case) in &mut left {
+                assert_eq!(*rows, end_of(&last_within(c, WAIT, case)).rows, "{case}");
             }
             assert_eq!(
                 Kind::TxnOpened,
@@ -224,7 +228,7 @@ fn waits(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>
                 "{case}: the deferrable Begin"
             );
             drop(db);
-            (left.into_iter().map(|(c, _)| c))
+            (left.into_iter().map(|(c, ..)| c))
                 .chain(idle)
                 .chain([w, late, begun])
                 .for_each(Client::close);
@@ -237,7 +241,7 @@ fn waits(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>
 fn more_calls_than_workers_wait_for_a_writer_and_every_other_connection_is_answered() {
     let reached = Arc::new(Mutex::new(BTreeMap::new()));
     let short = |r: &BTreeMap<(&'static str, Cause), usize>| {
-        let all = TEXTS.iter().flat_map(|t| CAUSES.map(|e| (*t, e)));
+        let all = TEXTS.iter().flat_map(|(t, _)| CAUSES.map(|e| (*t, e)));
         all.filter(|k| r.get(k).copied().unwrap_or(0) < 2)
             .collect::<Vec<_>>()
     };
@@ -353,7 +357,7 @@ fn a_parked_wait_in_process_ends_at_its_limit_and_its_cancellation() {
     served_to(110, 0, Ending::Shutdown, prepare, move |rt, addr| {
         let db = db.lock().expect("unpoisoned").take().expect("prepared");
         let (w, _) = writer(rt, addr);
-        for text in TEXTS {
+        for (text, _) in TEXTS {
             let limited = adtb::CallOptions {
                 limit: Some(LIMIT),
                 ..adtb::CallOptions::default()

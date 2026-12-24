@@ -170,7 +170,7 @@ impl<R: Runtime> Database<R> {
         match &bounds.grant {
             Some(g) => Ok(g.clone()),
             None => {
-                let own = bounds.wait.for_grant();
+                let own = bounds.wait.parks();
                 let stop = Stop::of(bounds, None, OnWait::Park(own));
                 self.admit_grant(Priority::AdHoc, (tx.began(), tx.xid()), &stop)
             }
@@ -216,7 +216,7 @@ impl<R: Runtime> Database<R> {
             waits.queued(x);
             Queued { waits, me: x }
         });
-        let own = stop.wait.for_grant();
+        let own = stop.wait.parks();
         loop {
             if let Some(g) = ticket.poll(Waker::noop()) {
                 return Ok(g);

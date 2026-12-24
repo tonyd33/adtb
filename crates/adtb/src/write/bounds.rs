@@ -9,7 +9,8 @@ use adtb_sys::worker::{HeldWait, OwnThread};
 use crate::exec;
 use crate::runtime::Instant;
 
-use super::Rerun;
+use super::eval::Kept;
+use super::{Place, Rerun};
 
 /// What statements do where they must wait for another transaction, a lock holder or time.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +24,7 @@ pub(crate) enum OnWait<T> {
 impl OnWait<Rerun> {
     /// What work that waits for nothing does at a wait.
     pub(crate) const UNMET: OnWait<Rerun> = OnWait::Suspend(Rerun {
-        through: 0,
+        through: Place::item(0),
         since: Instant::from_nanos(0),
     });
 }
@@ -37,14 +38,15 @@ impl<T> OnWait<T> {
         }
     }
 
-    /// Returns the leave of the thread that waits for the call's memory grant.
+    /// Returns the leave of the thread a memory grant or a safe snapshot is waited for on.
     ///
     /// Panics:
-    /// - The call suspends at a wait: it takes its grant before its statements run, and every
-    ///   statement run for it takes that grant.
-    pub(crate) fn for_grant(&self) -> OwnThread {
+    /// - The call suspends at a wait: it holds both before it runs what needs them.
+    pub(crate) fn parks(&self) -> OwnThread {
         match self {
-            OnWait::Suspend(_) => panic!("a call that suspends runs under the grant it holds"),
+            OnWait::Suspend(_) => {
+                panic!("a call that suspends holds its grant and its safe snapshot before it runs")
+            }
             OnWait::Park(own) => *own,
         }
     }
@@ -64,8 +66,10 @@ pub(crate) struct Bounds {
     /// interactive transaction they run in.
     pub deadline: Option<exec::Deadline>,
     pub wait: OnWait<()>,
-    /// The first item that parks its thread at a wait although `wait` suspends.
-    pub polls_from: Option<usize>,
+    /// The command of the call's text that runs the statements, `None` for its items.
+    pub command: Option<Place>,
+    /// The generated values the items of a call of text keep from one run to the next.
+    pub kept: Option<Arc<Kept>>,
     /// The `rerun` of the `Blocked` failure of an earlier run of the same statements.
     pub rerun: Option<Rerun>,
     /// The grant every execution of the statements takes its memory from, else one admitted
@@ -84,7 +88,8 @@ impl Bounds {
             cancel: None,
             deadline: None,
             wait: OnWait::Park(own),
-            polls_from: None,
+            command: None,
+            kept: None,
             rerun: None,
             grant: None,
             confined: false,
@@ -99,11 +104,37 @@ impl Bounds {
             cancel: None,
             deadline: None,
             wait: OnWait::Suspend(()),
-            polls_from: None,
+            command: None,
+            kept: None,
             rerun: None,
             grant: Some(grant),
             confined: false,
         }
+    }
+}
+
+impl Bounds {
+    /// Returns what stops the item or command at `place`, which starts at `now`, `spent` after its
+    /// run of the text did.
+    pub(super) fn stop_at(&self, place: Place, now: Instant, spent: Duration) -> Stop {
+        let fresh = Rerun {
+            through: place,
+            since: now,
+        };
+        let rerun = match self.rerun {
+            Some(r) if place < r.through => r,
+            Some(r) if place == r.through => Rerun {
+                since: r.since + spent,
+                ..r
+            },
+            _ => fresh,
+        };
+        let since = (place >= rerun.through).then_some(rerun.since);
+        let wait = match self.wait {
+            OnWait::Suspend(()) => OnWait::Suspend(rerun),
+            OnWait::Park(own) => OnWait::Park(own),
+        };
+        Stop::of(self, since, wait)
     }
 }
 

@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
+use adtb_sys::worker::HeldWait;
+
 use crate::exec;
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Halt, Local, OnWait, Stopped, Text, Txn};
-use adtb_sys::worker::HeldWait;
+use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Place, Stopped, Text, Txn};
 
 use super::admitted::Admitted;
 use super::command::Running;
@@ -16,6 +19,25 @@ pub(super) enum Halted {
         rerun: write::Rerun,
     },
     Failed(Failure),
+}
+
+/// What a text keeps from one run of its items and commands to the next while its call waits in
+/// between.
+#[derive(Default)]
+pub(super) struct Progress {
+    /// The rows of each command that has run, the first ones of the text, with the item each comes
+    /// before.
+    ran: Vec<(usize, DynRows)>,
+    /// The instant every `generate clock` of its items takes, from its first run on.
+    clock: Option<i64>,
+    kept: Arc<Kept>,
+}
+
+impl Progress {
+    /// Returns whether a command has run.
+    pub(super) fn commanded(&self) -> bool {
+        !self.ran.is_empty()
+    }
 }
 
 /// How a statement or commit of an attempt failed.
@@ -94,15 +116,15 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Run the items of `admitted` as [`statements`](Engine::statements) does, except that a
-    /// statement suspending on a transaction wait halts with `Blocked`. A command after the first,
-    /// and an item after a command, polls with its stops instead. Once every item and command
-    /// has run, ask `ended` whether their effects stand: on `false` take them back and fail
+    /// statement or command suspending on a wait halts with `Blocked`. A rerun with the same
+    /// `progress` runs no command again that had run, and draws the values and the clock its items
+    /// had drawn. Once every item and command has run, ask `ended` whether their effects stand: on `false` take them back and fail
     /// with `Cancelled`. A `verify` that suspends reads at the snapshot of `safe`.
     pub(super) fn resumable(
         &self,
         id: TxnId,
         (tx, safe): (&Txn, Option<&Txn>),
-        admitted: &Admitted,
+        (admitted, progress): (&Admitted, &mut Progress),
         local: &mut Local,
         (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
     ) -> Result<Vec<DynRows>, Halted> {
@@ -118,17 +140,20 @@ impl<R: Runtime> Entered<'_, R> {
             terms: p.terms(),
             items: p.roots(),
             params: p.params(),
-            clock: self.clock(),
+            clock: *progress.clock.get_or_insert_with(|| self.clock()),
             caller: Some(p.caller()),
         };
         let items = Bounds {
-            polls_from: p.commands().iter().map(|c| c.at).min(),
+            kept: (!p.commands().is_empty()).then(|| progress.kept.clone()),
             ..bounds.clone()
         };
-        let mut ran: Vec<(usize, DynRows)> = Vec::new();
+        let ran = &mut progress.ran;
         let mut between = |at: usize, local: &mut Local| -> Result<(), Halt<Refusal>> {
             let commands = p.commands().iter().enumerate();
             for (nth, c) in commands.filter(|(_, c)| c.at == at) {
+                if nth < ran.len() {
+                    continue;
+                }
                 let done = self
                     .deployment_command(&c.command, p, (grant, bounds.confined))
                     .map(|done| done.map_err(Refusal::own))
@@ -146,17 +171,11 @@ impl<R: Runtime> Entered<'_, R> {
                             ran.push((at, printed.map_err(|e| Halt::Refused(Refusal::own(e)))?));
                             continue;
                         }
-                        let c = (&c.command, at);
-                        let bounds = if nth == 0 {
-                            bounds.clone()
-                        } else {
-                            Bounds {
-                                wait: OnWait::Park(bounds.wait.leave(HeldWait::LaterCommand)),
-                                rerun: None,
-                                ..bounds.clone()
-                            }
+                        let bounds = Bounds {
+                            command: Some(Place::item(at).command(nth)),
+                            ..bounds.clone()
                         };
-                        ran.push((at, self.command(run, c, local, bounds)?));
+                        ran.push((at, self.command(run, &c.command, local, bounds)?));
                     }
                 }
             }
@@ -173,7 +192,7 @@ impl<R: Runtime> Entered<'_, R> {
             let micros = self.rt.now().saturating_since(began).as_micros();
             t.ran(&self.rt, u64::try_from(micros).unwrap_or(u64::MAX));
         }
-        let commanded = !ran.is_empty();
+        let commanded = progress.commanded();
         let failed = |error, ends, violated| {
             Halted::Failed(Failure {
                 error,
@@ -185,7 +204,7 @@ impl<R: Runtime> Entered<'_, R> {
         match done {
             Err(Stopped::Refused(r)) => Err(failed(r.error, r.ends, None)),
             Ok(outcomes) => p
-                .results(schema, outcomes, ran)
+                .results(schema, outcomes, std::mem::take(&mut progress.ran))
                 .map_err(|e| failed(e, true, None)),
             Err(Stopped::Failed(write::Failed {
                 error: write::Error::Blocked { on, rerun },
@@ -219,13 +238,19 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: Bounds,
     ) -> Result<Vec<DynRows>, Failure> {
         let bounds = Bounds {
-            wait: OnWait::Park(bounds.wait.leave(HeldWait::LaterCommand)),
+            wait: OnWait::Park(bounds.wait.leave(HeldWait::AuditGrant)),
             ..bounds
         };
-        self.resumable(id, (tx, None), admitted, local, (bounds, &mut || true))
-            .map_err(|f| match f {
-                Halted::Blocked { .. } => unreachable!("a run that parks never suspends"),
-                Halted::Failed(failure) => failure,
-            })
+        self.resumable(
+            id,
+            (tx, None),
+            (admitted, &mut Progress::default()),
+            local,
+            (bounds, &mut || true),
+        )
+        .map_err(|f| match f {
+            Halted::Blocked { .. } => unreachable!("a run that parks never suspends"),
+            Halted::Failed(failure) => failure,
+        })
     }
 }
