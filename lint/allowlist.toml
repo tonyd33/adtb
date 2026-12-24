@@ -104,7 +104,7 @@
 "crates/adtb/src/api/server/manage.rs" = 1
 "crates/adtb/src/api/server/mod.rs" = 1
 "crates/adtb/src/api/server/store.rs" = 1
-"crates/adtb/src/api/statements.rs" = 1
+"crates/adtb/src/api/statements.rs" = 2
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/write/grant.rs" = 2
 "crates/adtb/src/write/held.rs" = 1
