@@ -47,13 +47,6 @@ pub(crate) struct Replayed {
     held: (u64, u64),
 }
 
-/// Where one replay keeps its files: a directory for the copy of the setup and one for the
-/// socket, short enough for a socket's path.
-struct Slot {
-    dir: PathBuf,
-    sock: PathBuf,
-}
-
 /// The traces a replay has left to take, each a case's.
 struct Awaited<'t> {
     dir: &'t Path,
@@ -96,7 +89,7 @@ impl Awaited<'_> {
 /// Replay the trace of each case of `cases` under `dir`, `jobs` at once, against a server `adtb`
 /// starts over a copy of its setup, writing `observed-rust.json` beside it. With `until`, take each
 /// trace as it is put in place, until the file `until` exists. Each copy and socket lies in a
-/// directory this replay makes and removes. Returns the counts it prints and each problem: a case
+/// directory this replay makes in the system's temporary directory and removes. Returns the counts it prints and each problem: a case
 /// whose trace is not in place, a trace it could not replay, a server not reaped and a message of
 /// the parity table never sent.
 pub(crate) fn replay(
@@ -114,16 +107,12 @@ pub(crate) fn replay(
             ready: Vec::new(),
         }),
     };
-    let dirs = Dirs::made(dir)?;
-    let (work, socks) = (&dirs.work, &dirs.socks);
+    let home = Home::made(&std::env::temp_dir())?;
     let counts = Mutex::new(Replayed::default());
     let problems = Mutex::new(Vec::new());
     thread::scope(|s| {
         for n in 0..jobs.max(1) {
-            let slot = Slot {
-                dir: work.join(n.to_string()),
-                sock: socks.join(n.to_string()),
-            };
+            let slot = home.path.join(n.to_string());
             let (awaited, counts, problems) = (&awaited, &counts, &problems);
             s.spawn(move || {
                 while let Some(at) = awaited.next() {
@@ -135,7 +124,7 @@ pub(crate) fn replay(
             });
         }
     });
-    dirs.removed()?;
+    home.removed()?;
     let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
     let mut problems = problems
         .into_inner()
@@ -174,73 +163,48 @@ pub(crate) fn replay(
     Ok((out, problems))
 }
 
-/// The directories one replay keeps its copies and sockets in, removed when dropped, a panic's
-/// unwinding included.
-struct Dirs {
-    /// The directory of copies, in the directory of the traces, named for this process.
-    work: PathBuf,
-    /// The directory of sockets, in the system's temporary directory, named for this process and
-    /// a count, short enough for a socket's path.
-    socks: PathBuf,
+/// The directory one replay keeps its copies of setups and its sockets in, short enough for a
+/// socket's path, removed when dropped, a panic's unwinding included.
+struct Home {
+    path: PathBuf,
     removed: bool,
 }
 
-/// The prefix of a replay's directory of sockets.
-const SOCKS: &str = "adtb-replay-";
-/// The prefix of a replay's directory of copies.
-const WORK: &str = ".replay-";
+/// The prefix of a replay's directory, which its process and a count name.
+const HOME: &str = "adtb-replay-";
 
-impl Dirs {
-    /// Make the directories of a replay of the traces under `traces`, removing first each a replay
-    /// whose process is gone left there or in the temporary directory.
-    fn made(traces: &Path) -> Result<Dirs, String> {
-        let temp = std::env::temp_dir();
-        stale_removed(&temp, SOCKS)?;
-        stale_removed(traces, WORK)?;
+impl Home {
+    /// Make a replay's directory in `dir`, removing first each one there of a replay whose process
+    /// is gone.
+    fn made(dir: &Path) -> Result<Home, String> {
+        stale_removed(dir, HOME)?;
         let pid = std::process::id();
-        let work = traces.join(format!("{WORK}{pid}"));
-        fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-        let mut dirs = Dirs {
-            work,
-            socks: PathBuf::new(),
-            removed: false,
-        };
         for n in 0.. {
-            let socks = temp.join(format!("{SOCKS}{pid}-{n}"));
-            match fs::create_dir(&socks) {
+            let path = dir.join(format!("{HOME}{pid}-{n}"));
+            match fs::create_dir(&path) {
                 Ok(()) => {
-                    dirs.socks = socks;
-                    return Ok(dirs);
+                    return Ok(Home {
+                        path,
+                        removed: false,
+                    });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(format!("{}: {e}", socks.display())),
+                Err(e) => return Err(format!("{}: {e}", path.display())),
             }
         }
-        Err("no name for a directory of sockets is free".to_owned())
+        Err("no name for a replay's directory is free".to_owned())
     }
 
-    /// Remove both directories.
     fn removed(mut self) -> Result<(), String> {
         self.removed = true;
-        for d in [&self.work, &self.socks] {
-            if d.as_os_str().is_empty() {
-                continue;
-            }
-            fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-        Ok(())
+        fs::remove_dir_all(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))
     }
 }
 
-impl Drop for Dirs {
+impl Drop for Home {
     fn drop(&mut self) {
-        if self.removed {
-            return;
-        }
-        for d in [&self.work, &self.socks] {
-            if !d.as_os_str().is_empty() && fs::remove_dir_all(d).is_err() {
-                // The next replay removes what is left once this process is gone.
-            }
+        if !self.removed && fs::remove_dir_all(&self.path).is_err() {
+            // The next replay removes what is left once this process is gone.
         }
     }
 }
@@ -269,13 +233,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A server this replayer started, stopped and reaped, and its slot's directories removed, when
-/// dropped.
+/// A server this replayer started, stopped and reaped, and its directory removed, when dropped.
 struct Served<'c> {
     child: Option<Child>,
-    /// The directory of the copy of the setup the server serves.
+    /// The copy of the setup the server serves, which holds its socket too.
     dir: PathBuf,
-    sock: PathBuf,
     /// The bytes on disk of the copy.
     bytes: u64,
     counts: &'c Mutex<Replayed>,
@@ -287,23 +249,19 @@ impl<'c> Served<'c> {
     fn start(
         (at, trace): (&Path, &Json),
         adtb: &Path,
-        slot: &Slot,
+        slot: &Path,
         counts: &'c Mutex<Replayed>,
     ) -> Result<(Served<'c>, Addr), String> {
-        for d in [&slot.dir, &slot.sock] {
-            if d.exists() {
-                fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-            }
+        if slot.exists() {
+            fs::remove_dir_all(slot).map_err(|e| format!("{}: {e}", slot.display()))?;
         }
-        fs::create_dir_all(&slot.sock).map_err(|e| format!("{}: {e}", slot.sock.display()))?;
         let mut served = Served {
             child: None,
-            dir: slot.dir.clone(),
-            sock: slot.sock.clone(),
+            dir: slot.to_path_buf(),
             bytes: 0,
             counts,
         };
-        let bytes = copied(&at.join("setup"), &slot.dir)?;
+        let bytes = copied(&at.join("setup"), slot)?;
         served.bytes = bytes.held;
         {
             let mut c = lock(counts);
@@ -312,11 +270,11 @@ impl<'c> Served<'c> {
             c.held.1 = c.held.1.max(c.held.0);
         }
         let file = (trace["database"].as_str())
-            .map(|f| slot.dir.join(f))
+            .map(|f| slot.join(f))
             .ok_or("the trace names no database file")?;
-        let out = slot.dir.join("serve.out");
+        let out = slot.join("serve.out");
         let printed = fs::File::create(&out).map_err(|e| e.to_string())?;
-        let err = fs::File::create(slot.dir.join("serve.err")).map_err(|e| e.to_string())?;
+        let err = fs::File::create(slot.join("serve.err")).map_err(|e| e.to_string())?;
         let mut args: Vec<std::ffi::OsString> = Vec::new();
         for d in (trace["deploy"].as_array().into_iter().flatten()).filter_map(Json::as_str) {
             args.extend(["--bundle".into(), at.join(d).into_os_string()]);
@@ -331,8 +289,8 @@ impl<'c> Served<'c> {
             .arg("--only-asked")
             .args(args)
             .arg("--unix")
-            .arg(slot.sock.join("s.sock"))
-            .current_dir(&slot.dir)
+            .arg(slot.join("s.sock"))
+            .current_dir(slot)
             .stdin(Stdio::null())
             .stdout(printed)
             .stderr(err)
@@ -395,10 +353,8 @@ impl<'c> Served<'c> {
 impl Drop for Served<'_> {
     fn drop(&mut self) {
         self.stop();
-        for dir in [&self.dir, &self.sock] {
-            if fs::remove_dir_all(dir).is_err() {
-                // The replay removes the slot's directories with the rest at its end.
-            }
+        if fs::remove_dir_all(&self.dir).is_err() {
+            // The replay removes it with the rest at its end.
         }
         lock(self.counts).held.0 -= self.bytes;
     }
@@ -472,7 +428,7 @@ struct Conns<'t> {
 /// Replay the trace at `at` in `slot`, writing its observed file and leaving none of an earlier
 /// replay. Fails at the first operation that takes as long as a client waits for the server, as
 /// neither then says what the operation's outcome is.
-fn replayed(at: &Path, adtb: &Path, slot: &Slot, counts: &Mutex<Replayed>) -> Result<(), String> {
+fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Result<(), String> {
     let t = trace(at)?;
     let path = at.join("observed-rust.json");
     match fs::remove_file(&path) {
@@ -794,30 +750,29 @@ fn answered<T>(got: &Result<T, ClientError>) -> bool {
 mod tests {
     use super::*;
 
-    /// A replay's directories go when it unwinds from a panic, and a directory another replay left
-    /// goes only once that replay's process is gone.
+    /// A replay's directory goes when it unwinds from a panic, and one another replay left goes
+    /// only once that replay's process is gone.
     #[test]
-    fn a_replay_removes_its_directories_on_a_panic_and_a_dead_replays_only() {
-        let traces = Dirs::made(&std::env::temp_dir()).expect("a directory is made");
-        let root = traces.socks.clone();
-        let made = Dirs::made(&root).expect("the directories are made");
-        let (work, socks) = (made.work.clone(), made.socks.clone());
+    fn a_replay_removes_its_directory_on_a_panic_and_a_dead_replays_only() {
+        let root = Home::made(&std::env::temp_dir()).expect("a directory is made");
+        let made = Home::made(&root.path).expect("the directory is made");
+        let path = made.path.clone();
         let returned = std::panic::catch_unwind(move || {
             let _held = made;
             panic!("a replay thread panics");
         });
         assert_eq!(None, returned.ok(), "the replay panicked");
-        assert_eq!((false, false), (work.exists(), socks.exists()));
+        assert!(!path.exists());
         let mut gone = Command::new("true").spawn().expect("a child starts");
         gone.wait().expect("the child is reaped");
-        let dead = root.join(format!("{WORK}{}", gone.id()));
-        let live = root.join(format!("{WORK}{}", std::process::id()));
+        let dead = root.path.join(format!("{HOME}{}-0", gone.id()));
+        let live = root.path.join(format!("{HOME}{}-0", std::process::id()));
         for d in [&dead, &live] {
             fs::create_dir(d).expect("a directory is made");
         }
-        stale_removed(&root, WORK).expect("the stale directories are removed");
+        let next = Home::made(&root.path).expect("the next replay's directory is made");
         assert_eq!((false, true), (dead.exists(), live.exists()));
-        fs::remove_dir(&live).expect("the live directory is removed");
-        traces.removed().expect("the directories are removed");
+        next.removed().expect("the directory is removed");
+        root.removed().expect("the directory is removed");
     }
 }
