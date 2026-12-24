@@ -23,30 +23,23 @@ pub(crate) struct Args {
         help = "describe this edition alone"
     )]
     edition: Option<String>,
-    #[arg(
-        long,
-        value_name = "N",
-        help = "the descriptor format version, else the newest"
-    )]
-    format: Option<u32>,
     #[arg(long, value_name = "FILE", help = "write to FILE, else to stdout")]
     out: Option<PathBuf>,
 }
 
 /// Write the descriptor `args` asks for. Returns true, or why it wrote nothing.
 pub(crate) fn described(args: &Args) -> Result<bool, String> {
-    let format = args.format.unwrap_or(adtb::NEWEST_DESCRIPTOR);
     let text = match (&args.log, &args.bundle, &args.edition) {
         (Some(log), Some(bundle), None) => {
             let log = read_log(log)?;
             let log: Vec<&str> = log.iter().map(String::as_str).collect();
             let text = std::fs::read_to_string(bundle)
                 .map_err(|e| format!("{}: {e}", bundle.display()))?;
-            let described = adtb::bundle_descriptor(&log, &text, format)
+            let described = adtb::bundle_descriptor(&log, &text)
                 .and_then(|d| pinned_as_logged(&log, &text).map(|()| d));
             described.map_err(|e| format!("{}: {e}", bundle.display()))?
         }
-        (None, None, Some(edition)) => adtb::edition_descriptor(edition, format)?,
+        (None, None, Some(edition)) => adtb::edition_descriptor(edition)?,
         _ => return Err("describe takes --log DIR BUNDLE or --edition EDITION".to_owned()),
     };
     match &args.out {

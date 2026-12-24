@@ -267,7 +267,7 @@ fn described(bundles: &[(Vec<String>, String)]) -> Result<Described, String> {
     let mut out = BTreeMap::new();
     for (log, text) in bundles {
         let log: Vec<&str> = log.iter().map(String::as_str).collect();
-        let Ok(d) = adtb::bundle_descriptor(&log, text, adtb::NEWEST_DESCRIPTOR) else {
+        let Ok(d) = adtb::bundle_descriptor(&log, text) else {
             continue;
         };
         let read = json::descriptor(&d)?;

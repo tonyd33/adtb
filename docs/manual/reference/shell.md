@@ -540,11 +540,10 @@ generator reads in place of the schema language: the bundle file
 (each `.adt` file, in file name order), with each callable's ordinal
 and the wire form of each type it takes and returns, as JSON.
 `adtb describe --edition EDITION` writes the descriptor of an edition
-alone. `--out FILE` writes to `FILE` in place of standard output, and
-`--format N` asks for descriptor format `N`. It writes nothing and
-exits with 2 when the log does not replay, the bundle does not check,
-a type has no wire form, the bundle's pinned hash is not the log's, or
-the edition or format is not one it writes.
+alone. `--out FILE` writes to `FILE` in place of standard output. It
+writes nothing and exits with 2 when the log does not replay, the
+bundle does not check, a type has no wire form, the bundle's pinned
+hash is not the log's, or the edition is not one it writes.
 
 ## Exit status
 

@@ -1,4 +1,4 @@
-use super::{NEWEST_DESCRIPTOR, bundle_descriptor};
+use super::bundle_descriptor;
 
 const SCHEMA: &str = "module app
 add module app
@@ -61,7 +61,7 @@ const ARGUMENTS: [(&str, &str); 14] = [
 ];
 
 /// Contract: a descriptor states the arguments of each declared type, as the table of type
-/// arguments gives them, where the type is reached and in its order; formats 1 and 2 state none.
+/// arguments gives them, where the type is reached and in its order.
 #[test]
 fn a_descriptor_states_each_type_argument_as_its_table_gives_it() {
     let hash = "0a".repeat(32);
@@ -70,22 +70,16 @@ fn a_descriptor_states_each_type_argument_as_its_table_gives_it() {
             "bundle web-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n\
              query q (p: Pair (Tagged {written}) I64) -> Set I64 = from x in pets select 1\n"
         );
-        let described = |format| {
-            let text = bundle_descriptor(&[SCHEMA], &bundle, format)
-                .unwrap_or_else(|e| panic!("{written}: {e}"));
-            text.split_whitespace().collect::<String>()
-        };
-        let newest = described(NEWEST_DESCRIPTOR);
+        let text =
+            bundle_descriptor(&[SCHEMA], &bundle).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let described: String = text.split_whitespace().collect();
         let tagged = format!(
             r#"{{"kind":"record","name":"app::Tagged","args":[{stated}],"fields":[{{"name":"n""#
         );
-        assert!(newest.contains(&tagged), "{written}: {newest}");
+        assert!(described.contains(&tagged), "{written}: {described}");
         let pair = format!(
             r#""name":"app::Pair","args":[{{"kind":"declared","name":"app::Tagged","args":[{stated}],"ctors":null}},{{"kind":"I64"}}]"#
         );
-        assert!(newest.contains(&pair), "{written}: {newest}");
-        for format in [1, 2] {
-            assert!(!described(format).contains(r#""args""#), "{written}");
-        }
+        assert!(described.contains(&pair), "{written}: {described}");
     }
 }

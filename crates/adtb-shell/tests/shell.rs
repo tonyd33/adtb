@@ -1331,49 +1331,6 @@ fn shop() -> (PathBuf, PathBuf) {
 const SHOP_HASH: &str = "22906797ba63eccd8495de3d1dc2122e8b2a406b98e10522994f222b14bb572b";
 
 #[test]
-fn describe_refuses_a_descriptor_format_it_does_not_write_and_writes_nothing() {
-    let dir = Scratch::new("shell", "describe-format");
-    let to = dir.join("edition.json");
-    let (log, bundle) = shop();
-    let to_arg = to.to_str().unwrap();
-    for args in [
-        vec![
-            "describe",
-            "--edition",
-            "2026-10",
-            "--format",
-            "4",
-            "--out",
-            to_arg,
-        ],
-        vec![
-            "describe",
-            "--log",
-            log.to_str().unwrap(),
-            bundle.to_str().unwrap(),
-            "--format",
-            "4",
-            "--out",
-            to_arg,
-        ],
-    ] {
-        let out = adtb(&args, "");
-        assert_eq!(Some(2), out.status.code(), "{args:?}: {out:?}");
-        let prefix = if args[1] == "--log" {
-            format!("{}: ", bundle.display())
-        } else {
-            String::new()
-        };
-        assert_eq!(
-            format!("{prefix}descriptor format 4 is not one this engine writes: 1, 2, 3\n"),
-            stderr(&out),
-            "{args:?}"
-        );
-        assert!(!to.exists(), "{args:?} writes no descriptor");
-    }
-}
-
-#[test]
 fn describe_refuses_a_bundle_pinning_a_hash_its_log_does_not_give_and_writes_nothing() {
     let dir = Scratch::new("shell", "describe-hash");
     let (log, bundle) = shop();

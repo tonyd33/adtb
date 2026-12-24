@@ -39,7 +39,7 @@ pub(crate) fn parsed(text: &str) -> Result<Json, String> {
 
 /// Returns the type of the prelude sum `Error` of the newest edition.
 pub(crate) fn error_type() -> Result<Type, String> {
-    let edition = adtb::edition_descriptor(adtb::EDITIONS[0], adtb::NEWEST_DESCRIPTOR)?;
+    let edition = adtb::edition_descriptor(adtb::EDITIONS[0])?;
     Ok(descriptor(&edition)?.error)
 }
 
