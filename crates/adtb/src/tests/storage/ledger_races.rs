@@ -128,6 +128,9 @@ struct Reached {
     lower: usize,
     /// The rows an archive passed over that a later one held.
     late_archived: usize,
+    /// The rows an archive passed over that a sealed block of the file held after it, each deleted
+    /// from a copy.
+    late_deleted: usize,
     /// The blocks a compacted file sealed after its switch.
     after_switch: usize,
     /// The archives taken before a switch.
@@ -247,6 +250,38 @@ fn nothing_lost(file: &Gathered, seen: &Seen, what: &str) {
     }
 }
 
+/// Check that deleting a row of a sealed block of `file` that an archive of `seen` passed over is
+/// found. Returns how many it deleted, each from a copy.
+fn deletions_found(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) -> usize {
+    let (s, file) = (seen.lock().unwrap(), db.ledger_gathered());
+    let through = s.archives.iter().map(|a| a.through).max().unwrap_or(0);
+    let last = s.digests.last().expect("a digest is exported");
+    let mut deleted = 0;
+    for (i, seq) in file.rows.iter().map(seq_of).enumerate() {
+        if seq > through {
+            continue;
+        }
+        let d = (file.ledger.descriptors.iter())
+            .find(|d| d.seqs.contains(&seq))
+            .unwrap_or_else(|| panic!("{what}: an entry names row {seq}"));
+        let sealed =
+            (file.ledger.seals.iter()).find(|s| s.first <= d.position && d.position <= s.last);
+        let Some(s) = sealed else {
+            continue;
+        };
+        let mut edited = file.clone();
+        edited.rows.remove(i);
+        let gone = format!(
+            "block {}: row {seq}, which the commit at {}/{} wrote, is gone",
+            s.number, d.position.epoch, d.position.lsn
+        );
+        let found = db.ledger_findings(&edited, &[], last);
+        assert_eq!(vec![gone], found, "{what}: row {seq} deleted");
+        deleted += 1;
+    }
+    deleted
+}
+
 /// Count into `reached` the rows of the archives `seen` holds that an earlier one passed over.
 fn passed_over(seen: &Seen, reached: &mut Reached) {
     let mut through = 0;
@@ -286,6 +321,7 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
     for round in 0..rounds {
         sleep(rt, 300 + rng.below(900));
         export(&db, &seen, &what);
+        reached.late_deleted += deletions_found(&db, &seen, &what);
         for _ in 0..DRAWS {
             if archive(&db, dir, &mut rng, &seen) {
                 break;
@@ -370,6 +406,16 @@ fn search(name: &str, seeds: std::ops::Range<u64>, compacts: bool) -> Reached {
     assert_reached("archives", reached.archives, 2 * reached.seeds);
     assert_reached("digests", reached.digests, 4 * reached.seeds);
     reached
+}
+
+/// Contract: a row whose number an archive passed over, since its commit came after, is verified,
+/// is archived by a later archive and is lost by none, and its deletion is a finding.
+#[test]
+fn a_row_committed_after_an_archive_passed_its_number_is_verified_archived_and_never_lost() {
+    let r = search("ledger-late", 300..304, false);
+    assert_reached("an archive through a lower number", r.lower, 1);
+    assert_reached("a late row in a later archive", r.late_archived, 3);
+    assert_reached("a late row deleted", r.late_deleted, 3);
 }
 
 /// Contract: a compacted file keeps the source's block boundaries, so every digest exported and

@@ -15,7 +15,7 @@ use super::backup::CATALOG_VERSION;
 use super::dump::sections;
 use super::entered::Enters;
 use super::ledger::{
-    Digest, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash,
+    Digest, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash, truncates,
 };
 use super::{Database, Entered, Error, TxnId};
 
@@ -207,8 +207,11 @@ fn findings(
         Some(a) if archives.is_empty() => (a.number + 1, a.hash),
         _ => (0, [0; 32]),
     };
-    let through = truncated.map(|(t, _)| t).filter(|_| archives.is_empty());
-    walk(schema, &j, (start, through), &mut out);
+    let reaches: Vec<(u64, i64)> = (truncates(schema, &file.rows))
+        .filter(|_| archives.is_empty())
+        .map(|(seq, through, _)| (block_of(&j, seq), through))
+        .collect();
+    walk(schema, &j, start, &reaches, &mut out);
     if let Some(a) = anchor.filter(|_| !archives.is_empty()) {
         let reached = j.seals.iter().find(|s| s.number == a.number);
         if reached.is_none_or(|s| Digest::of(s) != a) {
@@ -244,13 +247,26 @@ fn named(j: &Joined<'_>, out: &mut Vec<String>) {
     }
 }
 
+/// Returns the number of the block of `j` that holds the entry naming row `seq`, `u64::MAX` when
+/// no sealed block does.
+fn block_of(j: &Joined<'_>, seq: i64) -> u64 {
+    (j.descriptors.iter())
+        .find(|d| d.seqs.contains(&seq))
+        .and_then(|d| (j.seals.iter()).find(|s| s.first <= d.position && d.position <= s.last))
+        .map_or(u64::MAX, |s| s.number)
+}
+
 /// Add to `out` each finding of the blocks of `j` from `start`, the number and the previous hash
-/// of the first, each entry holding a row numbered at most `through` that is gone counted by its
-/// hash in the seal, and each descriptor before the last sealed position that no block holds.
+/// of the first, and each descriptor before the last sealed position that no block holds.
+///
+/// `reaches` holds the block of each `Truncate` row and its `through`. An archive takes rows of
+/// the blocks sealed before its own row's alone, so an entry whose gone row one of a later block
+/// reaches counts by its hash in the seal.
 fn walk(
     schema: &CommittedSchema,
     j: &Joined<'_>,
-    ((mut next, mut previous), through): ((u64, [u8; 32]), Option<i64>),
+    (mut next, mut previous): (u64, [u8; 32]),
+    reaches: &[(u64, i64)],
     out: &mut Vec<String>,
 ) {
     let mut held = BTreeSet::new();
@@ -282,6 +298,10 @@ fn walk(
                 s.version
             ));
         } else {
+            let through = (reaches.iter())
+                .filter(|(at, _)| *at > b)
+                .map(|(_, through)| *through)
+                .max();
             for (d, stored) in entries.iter().zip(&s.entries) {
                 entry(schema, j, (b, d, stored), through, out);
             }

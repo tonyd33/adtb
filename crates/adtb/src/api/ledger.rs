@@ -215,24 +215,32 @@ pub(super) fn last_truncate<'v>(
     schema: &CommittedSchema,
     stored: &'v [Val],
 ) -> Option<(i64, &'v [u8])> {
+    (truncates(schema, stored))
+        .max_by_key(|(seq, ..)| *seq)
+        .map(|(_, through, digest)| (through, digest))
+}
+
+/// Returns the `seq`, `through` and `digest` of each `Truncate` row of `stored`, rows of
+/// `catalog::audit` of `schema`.
+pub(super) fn truncates<'v>(
+    schema: &CommittedSchema,
+    stored: &'v [Val],
+) -> impl Iterator<Item = (i64, i64, &'v [u8])> {
     let codec = Codec::<AuditRow>::new(schema);
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
     let (_, through) = codec.place(TRUNCATE_THROUGH);
     let (_, digest) = codec.place(TRUNCATE_DIGEST);
-    (stored.iter())
-        .filter_map(|v| match v {
-            Val::Ctor(c, fields) if *c == ctor => {
-                match (fields.get(seq), fields.get(through), fields.get(digest)) {
-                    (Some(&Val::Int(seq)), Some(&Val::Int(through)), Some(Val::Bytes(digest))) => {
-                        Some((seq, (through, &digest[..])))
-                    }
-                    _ => None,
+    stored.iter().filter_map(move |v| match v {
+        Val::Ctor(c, fields) if *c == ctor => {
+            match (fields.get(seq), fields.get(through), fields.get(digest)) {
+                (Some(&Val::Int(seq)), Some(&Val::Int(through)), Some(Val::Bytes(digest))) => {
+                    Some((seq, through, &digest[..]))
                 }
+                _ => None,
             }
-            _ => None,
-        })
-        .max_by_key(|(seq, _)| *seq)
-        .map(|(_, t)| t)
+        }
+        _ => None,
+    })
 }
 
 /// Returns the `Export` row of `stored`, rows of `catalog::audit` of `schema`, with the greatest

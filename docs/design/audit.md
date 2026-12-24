@@ -298,9 +298,12 @@ down the chain.
 | Rows, entries and seals rewritten consistently | D, for every block at or before D's |
 
 Not detected: an edit of a block after the last exported digest, or of
-open descriptors, as security.md §8.3 states. Also not detected: a row
-archived from a block the archive left partly in the file, written back
-as it was, when the archive is not given. A seal's
+open descriptors, as security.md §8.3 states. Also not detected, when
+the archives are not given: a row archived from a block the archive left
+partly in the file, written back as it was; and the deletion of a row
+numbered at most an archive's `through` whose commit came while that
+archive ran, when more than 1024 entries were open as it committed and
+the row's block closed before the block of the `Truncate` row. A seal's
 count stored apart from its entry hashes does not decode, so the read
 fails before any check, and the command cannot run.
 
@@ -310,6 +313,12 @@ number differently, a block whose count or bounds differ from the
 descriptors it holds, a `Commit` row whose position differs from its
 descriptor's, a gap in the block numbers, and a descriptor before the
 last sealed position that no block holds are each a finding.
+
+Without the archives, an entry whose row is gone counts by its stored
+hash when a `Truncate` row whose `through` is at least the row's `seq`
+lies in a later block, or in none yet; else the row gone is a finding.
+An archive holds off the sealer and removes rows of sealed blocks alone,
+so each block it took a row of comes before its own row's.
 
 ## 4. The `Truncate` row
 
@@ -347,11 +356,13 @@ latest `Truncate` row's digest when no seal is left.
 
 `verify` starts the chain at the latest `Truncate` row's digest, so
 block `A + 1`'s previous hash must equal it. An entry of a later block
-whose rows are archived counts by its stored hash. A row with `seq` at
-most `through` still present is no finding by itself: an audit row's
-`seq` is drawn outside the transaction that writes it, so a row numbered
-at most `n` may commit after an archive through `n`; its entry is
-checked as any. Given the archive files, every one of them, it starts the chain
+whose rows are archived counts by its stored hash (§3.5). A row with
+`seq` at most `through` still present is no finding by itself: an audit
+row's `seq` is drawn outside the transaction that writes it, so a row
+numbered at most `n` may commit after an archive through `n`. Its entry
+is checked as any, its deletion is a finding, and a later archive
+through its number or above, one below `n` included, takes it once its
+block is sealed and exported. Given the archive files, every one of them, it starts the chain
 at block 0, rehashes their rows and seals and checks that the block the
 anchor names is in them with the anchor's digest.
 
@@ -406,6 +417,27 @@ passes without and with the archive, fails on an edited archive with
 it, and the two refusals of §4 are asserted by reason. Floor: per seed,
 one truncation that archives a whole block and one that leaves a block
 partly archived.
+
+### 5.4 Races
+
+Three writers commit while a client exports and archives through drawn
+numbers, some below an earlier archive's, once beside commits held
+between the draw of their `Commit` row's number and their commit, and
+once beside an online compaction. Expected values come from the
+positions the commits returned and the text of the archives:
+
+- `verify` passes after each archive without the archives, and at the end
+  against every digest exported with every archive;
+- each row of each acknowledged commit lies in the file or in one
+  archive;
+- each row an archive passed over that a sealed block holds is a finding
+  once deleted from a copy;
+- no block of the compacted file holds commits of both epochs.
+
+Floors: two archives and four digests per seed, one archive through a
+number below an earlier one's, three rows archived by a later archive than
+the one that passed them over, three such rows deleted, one archive before
+the switch and one block sealed after it.
 
 ## 6. Rulings of the design
 
