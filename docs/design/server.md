@@ -881,8 +881,9 @@ vacuums asked for in turn, and its call waits for it as for a
 transaction. Calls that ask for a vacuum of one relation before it
 begins share it. A vacuum stops once no call waits for it, and at a
 close or a compaction's switch, where the call that waits for it is
-answered `Retry { Shutdown }`; in process, `vacuum` runs on the
-program's thread.
+answered `Retry { Shutdown }`; a fatal I/O failure on any thread wakes
+each call that waits for one, begun or not, to meet it. In process,
+`vacuum` runs on the program's thread.
 I/O waits, commit's wait for durability among them, block their worker,
 which hands on the completions it receives.
 

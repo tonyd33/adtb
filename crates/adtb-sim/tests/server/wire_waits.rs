@@ -1065,3 +1065,6 @@ fn calls_and_logins_waiting_for_the_engine_leave_every_other_connection_answered
     let reached = reached.lock().expect("unpoisoned");
     assert_eq!(Vec::<(Gate, &str)>::new(), short(&reached), "{reached:?}");
 }
+
+#[path = "wire_vacuums.rs"]
+mod vacuums;

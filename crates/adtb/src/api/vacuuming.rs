@@ -28,7 +28,7 @@ pub(super) struct Vacuums(Lock<(VecDeque<Weak<Asked>>, bool)>);
 pub(super) struct Asked {
     rel: RelId,
     stop: Arc<AtomicBool>,
-    /// What it did, `None` when a panic ended it.
+    /// What it did, `None` when a fatal I/O failure or a panic ended the thread that runs it.
     done: OnceLock<Option<Result<Vacuumed, write::Error>>>,
     wakers: Lock<Vec<Waker>>,
 }
@@ -54,25 +54,47 @@ impl Asked {
     }
 }
 
-/// A vacuum the thread runs, ended when a panic drops it.
-struct Ending<'e, R: Runtime>(&'e R, Weak<Asked>);
+/// The thread that runs the vacuums asked for, and the one it runs. When a fatal I/O failure or a
+/// panic ends the thread, that one and each asked for behind it end.
+struct Serving<'e, R: Runtime> {
+    engine: &'e Engine<R>,
+    taken: Weak<Asked>,
+}
 
-impl<R: Runtime> Ending<'_, R> {
-    /// End it as `done`, unless it has ended, and wake every call that waits for it.
-    fn end(&self, done: Option<Result<Vacuumed, write::Error>>) {
-        let Some(asked) = self.1.upgrade() else {
+impl<R: Runtime> Serving<'_, R> {
+    /// Take the next vacuum asked for. Returns whether one was.
+    fn take(&mut self) -> bool {
+        let mut v = self.engine.reindexing.vacuums.0.lock(&self.engine.rt);
+        let next = v.0.pop_front();
+        v.1 = next.is_some();
+        self.taken = next.unwrap_or_default();
+        v.1
+    }
+
+    /// End `asked` as `done`, unless it has ended, and wake every call that waits for it.
+    fn end(&self, asked: &Weak<Asked>, done: Option<Result<Vacuumed, write::Error>>) {
+        let Some(asked) = asked.upgrade() else {
             return;
         };
         asked.done.get_or_init(|| done);
-        let wakers = std::mem::take(&mut *asked.wakers.lock(self.0));
+        let wakers = std::mem::take(&mut *asked.wakers.lock(&self.engine.rt));
         wakers.into_iter().for_each(Waker::wake);
     }
 }
 
-impl<R: Runtime> Drop for Ending<'_, R> {
+impl<R: Runtime> Drop for Serving<'_, R> {
     fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.end(None);
+        let failed = self.engine.pager.stop().stopped().is_some();
+        if !failed && !std::thread::panicking() {
+            return;
+        }
+        let behind = {
+            let mut v = self.engine.reindexing.vacuums.0.lock(&self.engine.rt);
+            v.1 = false;
+            std::mem::take(&mut v.0)
+        };
+        for asked in behind.iter().chain([&self.taken]) {
+            self.end(asked, None);
         }
     }
 }
@@ -81,13 +103,15 @@ impl<R: Runtime> Engine<R> {
     /// Returns what `take` makes of what a vacuum of `rel` did that began after the call asked
     /// for it through `asking`, asking for one when it waits for none.
     ///
-    /// Fail with `Blocked` until that vacuum has ended, and as it failed.
+    /// Fail with `Blocked` until that vacuum has ended, and as it failed. Raise the fatal I/O
+    /// failure that stopped the database again once one has.
     pub(super) fn vacuum_asked<T>(
         &self,
         rel: RelId,
         (asking, rerun): (&Asking, Rerun),
         take: impl FnOnce(&Vacuumed) -> T,
     ) -> Result<T, write::Error> {
+        self.pager.stop().check();
         let mut asking = asking.borrow_mut();
         let ended = asking.take_if(|a| a.done.get().is_some());
         if let Some(Some(done)) = ended.as_ref().and_then(|a| a.done.get()) {
@@ -130,18 +154,12 @@ impl<R: Runtime> Engine<R> {
     /// Run the vacuums asked for, each in turn, until none is left. Once the engine closes or hands
     /// over, end no other: the scheduler that shuts down then stops the calls that wait.
     fn run_vacuums(&self) {
-        loop {
-            let next = {
-                let mut v = self.reindexing.vacuums.0.lock(&self.rt);
-                let next = v.0.pop_front();
-                v.1 = next.is_some();
-                next
-            };
-            let Some(next) = next else {
-                return;
-            };
-            let run = next.upgrade().map(|a| (a.rel, a.stop.clone()));
-            let ending = Ending(&self.rt, next);
+        let mut serving = Serving {
+            engine: self,
+            taken: Weak::new(),
+        };
+        while serving.take() {
+            let run = serving.taken.upgrade().map(|a| (a.rel, a.stop.clone()));
             if let Some((rel, stop)) = run {
                 let own = OwnThread::current();
                 let bounds = Bounds {
@@ -152,7 +170,7 @@ impl<R: Runtime> Engine<R> {
                 if self.db.rebuild_stopped().is_err() {
                     return;
                 }
-                ending.end(Some(done));
+                serving.end(&serving.taken, Some(done));
             }
         }
     }

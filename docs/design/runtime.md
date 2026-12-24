@@ -42,7 +42,8 @@ Postconditions every runtime must meet:
 - `park` blocks the calling thread until its wake token is set, then
   clears the token. `unpark` sets a thread's token. A token set before
   the `park` is not lost; `park` may also return spuriously.
-  `unpark` of a thread that has returned does nothing.
+  `unpark` of a thread that has returned does nothing. One by a thread
+  that unwinds sets the token too.
 - `join` returns once the thread has returned from its body.
 - `spawn_daemon` starts a thread as `spawn` does. Real threads need
   nothing more: a host process ends without them. Only the simulator

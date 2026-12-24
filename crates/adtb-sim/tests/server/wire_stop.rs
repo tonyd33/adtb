@@ -74,7 +74,7 @@ fn send(c: &mut Client, stream: u32, r: Req) {
 }
 
 /// Returns whether `m` is `Fatal { Storage }` with some detail.
-fn is_storage(m: &Message) -> bool {
+pub(super) fn is_storage(m: &Message) -> bool {
     m.kind == Kind::Error && has_detail(m, FATAL, STORAGE)
 }
 

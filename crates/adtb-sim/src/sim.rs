@@ -1300,6 +1300,13 @@ impl Threads for SimRuntime {
     }
 
     fn unpark(&self, thread: ThreadId) {
+        if thread::panicking() {
+            let mut st = lock(&self.shared.state);
+            if matches!(st.phase, Phase::Running) && st.process == self.process {
+                st.unpark(thread.get() as usize);
+            }
+            return;
+        }
         let Some(mut st) = self.enter() else { return };
         st.unpark(thread.get() as usize);
         drop(self.reschedule(st));
