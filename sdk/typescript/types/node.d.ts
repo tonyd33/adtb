@@ -43,6 +43,7 @@ declare const process: {
   readonly execPath: string;
   exitCode: number | undefined;
   readonly stdout: { write(text: string): boolean };
+  readonly stderr: { write(text: string): boolean };
   memoryUsage(): { readonly heapUsed: number; readonly arrayBuffers: number };
   exit(code: number): never;
   kill(pid: number, signal: "SIGKILL"): void;
@@ -213,7 +214,12 @@ declare module "node:assert/strict" {
 declare module "node:util" {
   export function parseArgs(config: {
     options: { readonly [name: string]: { type: "string" } };
-  }): { readonly values: { readonly [name: string]: string | undefined } };
+    allowPositionals?: boolean;
+  }): {
+    readonly values: { readonly [name: string]: string | undefined };
+    readonly positionals: readonly string[];
+  };
+  export function isDeepStrictEqual(a: unknown, b: unknown): boolean;
   export function inspect(
     value: unknown,
     options?: { depth?: number | null; showHidden?: boolean },

@@ -19,5 +19,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "test", "types"]
+  "include": ["src", "gen", "test", "types"]
 }

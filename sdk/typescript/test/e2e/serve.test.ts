@@ -9,6 +9,7 @@ import {
   type Address,
   type Auth,
   type Binding,
+  type Callable,
   Client,
   type ClientOptions,
   CivilDate,
@@ -24,8 +25,8 @@ import {
   type Type,
   type Value,
   ZonedDateTime,
-  typeOfJson,
 } from "../../src/index.ts";
+import { generated } from "../corpus/generated.ts";
 import { hex } from "../hex.ts";
 import { Home, adtb, given } from "../served.ts";
 
@@ -51,7 +52,9 @@ const tls = (name: string): string => readFileSync(join(given("ADTB_TLS"), name)
 let unix: Address;
 let tcp: Extract<Address, { host: string }>;
 let binding: Binding;
-const calls = new Map<string, { ordinal: number; result: Type }>();
+/** The functions generated for the bundle. */
+let named: Callable<{ readonly n: string }, readonly { readonly name: string }[]>;
+let addFree: Callable<{ readonly n: string }, null>;
 
 function auth(mechanism: "SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS", secret = password): Auth {
   return { mechanism, password: secret };
@@ -88,15 +91,11 @@ before(async () => {
   const hash = adtb([db, "-c", log]).trim().replace(/^0x/, "");
   const header = `bundle web-1.0 pins 1 (${hash}) edition "2026-10"\nimport test\n`;
   const bundle = home.file("web.adb", header + BUNDLE);
-  const described = JSON.parse(adtb(["describe", "--log", home.path, bundle]));
-  binding = {
-    bundle: described.bundle.name,
-    pins: { position: BigInt(described.bundle.pins.position), hash: hex(described.bundle.pins.hash) },
-    edition: described.edition,
-  };
-  for (const call of described.bundle.calls) {
-    calls.set(call.name, { ordinal: call.ordinal, result: typeOfJson(call.result) });
-  }
+  const described = adtb(["describe", "--log", home.path, bundle]);
+  const code = await generated(described, join(home.path, "web.ts"));
+  ({ binding } = code);
+  named = code.calls.get(1)?.callable as typeof named;
+  addFree = code.calls.get(2)?.callable as typeof addFree;
   adtb([db, "-c", "create role web"]);
   adtb([db, "-c", `map peer "${userInfo().username}" on local to owner`]);
   const certificates = given("ADTB_TLS");
@@ -123,13 +122,6 @@ before(async () => {
 });
 
 after(() => home.removed());
-
-
-/** Returns the ordinal and result type of the call `name`, and its one argument `n` encoded. */
-function call(client: Client, name: string, n: string): [number, Uint8Array, Type] {
-  const { ordinal, result } = calls.get(name) ?? assert.fail(`no call ${name}`);
-  return [ordinal, client.encode(TEXT, n), result];
-}
 
 test("each mechanism connects as its role over the transport that takes it", async () => {
   const ways: readonly Partial<ClientOptions>[] = [
@@ -209,27 +201,25 @@ test("a value of each type a parameter takes comes back from the server as it wa
 
 test("a bound connection's calls and transactions take effect as they are answered", async () => {
   const clientId = randomBytes(16);
-  const names = async (c: Client, n: string): Promise<unknown[]> => {
-    const { rows } = await c.call(...call(c, "named", n));
-    return rows.map((r) => (r as Fields)["name"]);
-  };
+  const names = async (c: Client, n: string): Promise<string[]> =>
+    (await named(c, { n })).value.map((r) => r.name);
   await using({ binding, clientId, address: tcp, auth: auth("SCRAM-SHA-256-PLUS") }, async (c) => {
     assert.deepEqual(await names(c, "a"), ["a"]);
-    const added = await c.call(...call(c, "add_free", "b"));
-    assert.deepEqual([added.rows, added.end.attempts], [[null], 1n]);
+    const added = await addFree(c, { n: "b" });
+    assert.deepEqual([added.value, added.end.attempts], [null, 1n]);
     assert.ok(added.end.commit, "a transaction's End has its commit position");
     assert.deepEqual(await names(c, "b"), ["b"]);
-    await assert.rejects(c.call(...call(c, "add_free", "b")), { class: "Rejected", reason: "Violated" });
+    await assert.rejects(addFree(c, { n: "b" }), { class: "Rejected", reason: "Violated" });
 
     const rolled = await c.begin();
-    await c.call(...call(c, "add_free", "c"), { txn: rolled });
+    await addFree(c, { n: "c" }, { txn: rolled });
     await c.rollback(rolled);
     assert.deepEqual(await names(c, "c"), []);
     await assert.rejects(c.commit(rolled), { reason: "UnknownTransaction" });
 
     const { value, attempts } = await c.transact({ attempts: 2 }, async (txn) => {
-      await c.call(...call(c, "add_free", "c"), { txn });
-      return (await c.call(...call(c, "named", "c"), { txn })).rows.length;
+      await addFree(c, { n: "c" }, { txn });
+      return (await named(c, { n: "c" }, { txn })).value.length;
     });
     assert.deepEqual([value, attempts, await names(c, "c")], [1, 1, ["c"]]);
     await c.ping();
@@ -239,7 +229,7 @@ test("a bound connection's calls and transactions take effect as they are answer
 test("a write sent again under its request number takes effect once", async () => {
   const clientId = randomBytes(16);
   const make = (c: Client): Promise<unknown> => {
-    const request = c.callRequest(new Numbers(0n), ...call(c, "add_free", "once"));
+    const request = c.request(new Numbers(0n), addFree, { n: "once" });
     return c.send(request).then(async (first) => {
       await using({ binding, clientId }, async (again) => {
         assert.deepEqual((await again.send(request)).end.commit, first.end.commit);
