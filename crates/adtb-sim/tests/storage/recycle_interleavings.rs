@@ -293,10 +293,11 @@ fn judged(racer: Racer, what: &str, l: &Left) -> Vec<String> {
     broken
 }
 
-/// Returns the boundaries `racer` reaches run alone.
+/// Returns the boundaries `racer` reaches run alone, an append's last its insert of its `Commit`
+/// row.
 fn alone(racer: Racer) -> Vec<Step> {
     match racer {
-        Racer::Append => vec![Step::VersionRead, Step::WriteInserted],
+        Racer::Append => vec![Step::VersionRead, Step::WriteInserted, Step::WriteInserted],
         Racer::Checkpoint => [Checkpoint::Folded, Checkpoint::Forced]
             .map(Step::Checkpoint)
             .to_vec(),

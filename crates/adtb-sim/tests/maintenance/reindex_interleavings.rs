@@ -567,14 +567,15 @@ fn declared(stops: &[Step], runs: &dyn Fn(usize) -> Runs) -> Vec<Pair> {
     pairs
 }
 
-/// Returns the boundaries `racer` reaches run alone in `search`. In a retirement search the
-/// begin of its transaction maps the damage planted on the old tree's leaf: a read finds the
-/// index quarantined and reads the heap, and an append is refused before any boundary.
+/// Returns the boundaries `racer` reaches run alone in `search`, an append's last its insert of
+/// its `Commit` row. In a retirement search the begin of its transaction maps the damage planted
+/// on the old tree's leaf: a read finds the index quarantined and reads the heap, and an append is
+/// refused before any boundary.
 fn alone(search: Search, racer: Racer) -> Vec<Step> {
     let read = Step::VersionRead;
     match racer {
         Racer::Append if search == Search::Retire => vec![],
-        Racer::Append => vec![read, read, read, Step::WriteInserted],
+        Racer::Append => vec![read, read, read, Step::WriteInserted, Step::WriteInserted],
         Racer::Read => vec![read; 3],
         Racer::Mapper => vec![read],
         Racer::Descent(_) => vec![Step::Descended],
@@ -678,7 +679,7 @@ fn a_rebuild_raced_at_each_phase_leaves_the_index_one_built_fresh_would() {
 /// tree is free only once the rebuild freed it, a write fails as quarantined while the index's
 /// mark stands, set by the begin of a transaction that maps the planted damage or by the rebuild
 /// before the swap, a read runs as alone, and the swap leaves nothing marked. A write waits for
-/// the index's write lock the sweep of the old tree holds.
+/// the index's write lock the sweep of the old tree holds, before its `Commit` row.
 #[test]
 fn a_retired_tree_raced_at_each_boundary_frees_its_pages_after_the_swap_and_leaves_no_mark() {
     let stops = RETIRE;
@@ -687,7 +688,9 @@ fn a_retired_tree_raced_at_each_boundary_frees_its_pages_after_the_swap_and_leav
             match (first, racer, i) {
                 (First::Rebuild, Racer::Append, 1) => (vec![], Second::Whole),
                 (First::Rebuild, Racer::Append, 2) => {
-                    (alone(Search::Phases, racer), Second::Blocked)
+                    let mut waits = alone(Search::Phases, racer);
+                    waits.pop();
+                    (waits, Second::Blocked)
                 }
                 (First::Rebuild, _, _) => (alone(Search::Phases, racer), Second::Whole),
                 (First::Racer, _, _) => (stops.to_vec(), Second::Whole),
