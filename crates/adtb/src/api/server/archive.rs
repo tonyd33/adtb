@@ -2,6 +2,7 @@
 //! covers it to a file, then removes them, and `ledger digest`, which exports the head digest.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use adtb_file::{After, Refused, Undone};
 use adtb_lang::check::Command;
@@ -176,7 +177,9 @@ impl<R: Runtime> Entered<'_, R> {
         let by = (role, run.p.caller());
         let (through, path) = match c {
             Command::ArchiveAudit { through, path } => (through, path),
-            Command::LedgerDigest => return Some(self.export_digest(by).map_err(Refusal::own)),
+            Command::LedgerDigest => {
+                return Some(self.export_digest(by, run.grant).map_err(Refusal::own));
+            }
             _ => return None,
         };
         let through = match self.value_of(run, *through, local, bounds.clone()) {
@@ -189,23 +192,22 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let archived = self
             .sealer
-            .excluding(|| self.archive(through, path, by, bounds.confined));
+            .excluding(|| self.archive((through, path), by, (run.grant, bounds.confined)));
         Some(archived.map_err(Refusal::own))
     }
 
     /// Archive to `path` the rows of `catalog::audit` through `n` and the ledger that covers
-    /// them, then remove them and record it as `by`, in a transaction of its own. Returns the
-    /// command's row.
+    /// them, then remove them and record it as `by`, in a transaction of its own under the call's
+    /// `grant`. Returns the command's row.
     ///
     /// Postconditions:
     /// - The file appears at `path` only once the transaction commits, written beside it first.
     /// - When the transaction does not commit, the file written beside `path` is removed.
     fn archive(
         &self,
-        n: i64,
-        path: &str,
+        (n, path): (i64, &str),
         by: (&str, &Val),
-        confined: bool,
+        (grant, confined): (&Arc<exec::Grant>, bool),
     ) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
@@ -250,7 +252,7 @@ impl<R: Runtime> Entered<'_, R> {
                 changes.delete(t.audit_relation(), row);
             }
             t.audit_truncate(self, &mut changes, by, (n, &digest))?;
-            changes.apply(self, &tx, None).map_err(failed)?;
+            changes.apply(self, &tx, Some(grant)).map_err(failed)?;
             let gone = LedgerRead {
                 descriptors: cut.counted,
                 seals: cut.closed,
@@ -287,11 +289,11 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Export the head digest of the last sealed block, or of the latest `Truncate` row when no
     /// seal is left, and record the export as `by` in an `Export` row, in a transaction of its
-    /// own. Returns the command's row.
+    /// own under the call's `grant`. Returns the command's row.
     ///
     /// Fail, before anything is written, with `Storage` naming the entry and the row when an
     /// entry past the head cannot be sealed, and with `Invalid` when there is no head.
-    fn export_digest(&self, by: (&str, &Val)) -> Result<DynRows, Error> {
+    fn export_digest(&self, by: (&str, &Val), grant: &Arc<exec::Grant>) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
         }
@@ -320,7 +322,7 @@ impl<R: Runtime> Entered<'_, R> {
             let digest = head.bytes();
             let mut changes = Changes::default();
             t.audit_export(self, &mut changes, by, &digest)?;
-            changes.apply(self, &tx, None).map_err(failed)?;
+            changes.apply(self, &tx, Some(grant)).map_err(failed)?;
             Ok(digest)
         })();
         let digest = match done {

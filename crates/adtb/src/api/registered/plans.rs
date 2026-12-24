@@ -6,11 +6,12 @@ use std::sync::Arc;
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
+use adtb_sys::worker::OwnThread;
 
 use crate::catalog::engine_relation;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, EngineRow, Holding, Runs};
+use crate::write::{self, Charge, EngineRow, Holding, Runs};
 
 use super::super::bundle::Header;
 use super::super::command::Old;
@@ -308,10 +309,10 @@ impl<R: Runtime> Engine<R> {
 
     /// Replan each stored plan of a served bundle whose plan changed, as
     /// [`Engine::replanned`] does.
-    pub(in super::super) fn replan(&self) -> Result<(), write::Error> {
+    pub(in super::super) fn replan(&self, charge: Charge<'_>) -> Result<(), write::Error> {
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
         let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
-        self.replanned(&served, Owed::Changed)
+        self.replanned(&served, Owed::Changed, charge)
     }
 
     /// Record `release` in place of the engine's in each `Current` row of `catalog::plans`, as
@@ -327,7 +328,13 @@ impl<R: Runtime> Engine<R> {
             let new = (stored.values())
                 .map(|s| layout.with(&s.row, 2, Val::text(release)))
                 .collect();
-            self.swap_rows_in(&tx, schema, rel, Old::Rows(old), new)
+            self.swap_rows_in(
+                (&tx, &self.db.engine_grant()),
+                schema,
+                rel,
+                Old::Rows(old),
+                new,
+            )
         });
         match done {
             Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
@@ -341,13 +348,14 @@ impl<R: Runtime> Engine<R> {
     /// Fail with `RegistrationRefused` naming the registration whose planning failed.
     pub(in super::super) fn plan_served(&self) -> Result<(), OpenError> {
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
+        let own = OwnThread::current();
         for c in &served {
             let refused = |reason| OpenError::RegistrationRefused {
                 bundle: c.name.clone(),
                 reason,
             };
             let e = self.enter().map_err(refused)?;
-            e.replanned(&[&**c], Owed::Shape)
+            e.replanned(&[&**c], Owed::Shape, Charge::Own(own))
                 .map_err(|err| refused(e.write_error(TxnId::NONE, err)))?;
         }
         Ok(())
@@ -357,18 +365,24 @@ impl<R: Runtime> Engine<R> {
     /// rows in a transaction of its own only when a row is owed. Hold what each callable runs,
     /// as one step with the commit of its rows, as current at the place of the read or the
     /// commit in the order of replans. Plan again, up to the engine's retries, while the
-    /// transaction fails with a serialization failure.
+    /// transaction fails with a serialization failure. Write the rows under the grant
+    /// `charge` names.
     ///
     /// Postconditions: when no row is owed, no transaction began, so no id was taken and nothing
     /// was logged.
-    fn replanned(&self, served: &[&Checked], owed: Owed) -> Result<(), write::Error> {
+    fn replanned(
+        &self,
+        served: &[&Checked],
+        owed: Owed,
+        charge: Charge<'_>,
+    ) -> Result<(), write::Error> {
         if served.is_empty() {
             return Ok(());
         }
         let retries = self.settings.lock(&self.rt).retries;
         let mut attempt = 0;
         loop {
-            match self.replanned_once(served, owed) {
+            match self.replanned_once(served, owed, charge) {
                 Err(
                     write::Error::Serialization { .. }
                     | write::Error::Exec(exec::Error::Serialization(_)),
@@ -384,7 +398,12 @@ impl<R: Runtime> Engine<R> {
     ///
     /// Fail with a serialization failure when another replan or registration committed after
     /// the transaction began.
-    fn replanned_once(&self, served: &[&Checked], owed: Owed) -> Result<(), write::Error> {
+    fn replanned_once(
+        &self,
+        served: &[&Checked],
+        owed: Owed,
+        charge: Charge<'_>,
+    ) -> Result<(), write::Error> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
         let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
@@ -409,7 +428,8 @@ impl<R: Runtime> Engine<R> {
         let rel = engine_relation(self.schema(), engine_rel::PLANS);
         let done = planned.and_then(|planned| {
             if !new_rows.is_empty() {
-                self.swap_rows_in(&tx, self.schema(), rel, Old::Rows(old), new_rows)?;
+                let grant = self.db.charge(charge)?;
+                self.swap_rows_in((&tx, &grant), self.schema(), rel, Old::Rows(old), new_rows)?;
             }
             Ok(planned)
         });
@@ -468,7 +488,10 @@ impl<R: Runtime> Engine<R> {
         {
             let served: Vec<_> = self.registered.lock(&self.rt).clone();
             let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
-            if self.replanned(&served, Owed::Shape).is_ok() {
+            if self
+                .replanned(&served, Owed::Shape, Charge::Call(&self.db.engine_grant()))
+                .is_ok()
+            {
                 return held().ok_or_else(|| checked.unheld(at));
             }
         }

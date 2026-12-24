@@ -48,8 +48,6 @@ pub enum HeldWait {
     LaterCommand,
     /// The sleep between the steps of a paced vacuum.
     VacuumPace,
-    /// The memory grant of a statement a command runs beside the call's own grant.
-    InnerGrant,
     /// The memory grant of an audit row or another row the engine writes for no call's grant.
     AuditGrant,
     /// A compaction or `apply migrations` switching the engine.

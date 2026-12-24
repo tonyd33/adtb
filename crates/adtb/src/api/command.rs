@@ -20,7 +20,7 @@ use crate::exec::{self, Val};
 use crate::plan::Node;
 use crate::runtime::Runtime;
 use crate::write::{
-    self, Bounds, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
+    self, Bounds, Charge, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
 };
 
 use super::settings::{Effect, Settings};
@@ -349,6 +349,8 @@ pub(super) struct Running<'a> {
     pub(super) p: &'a Prepared,
     /// A transaction whose snapshot is safe, which a `verify` that suspends reads at.
     pub(super) safe: Option<&'a Txn>,
+    /// The call's grant, which every statement a command runs takes its memory from.
+    pub(super) grant: &'a Arc<exec::Grant>,
 }
 
 /// Where a command would run inside a transaction.
@@ -731,7 +733,7 @@ impl<R: Runtime> Engine<R> {
         &self,
         schema: &Schema,
         rel: RelId,
-        waiting: HoldWait<'_>,
+        (waiting, grant): (HoldWait<'_>, &Arc<exec::Grant>),
     ) -> Result<DynRows, write::Error> {
         let ctors = engine_relation(schema, engine_rel::CONSTRUCTORS);
         let ty = Ty::Record(Fields::new([
@@ -747,7 +749,7 @@ impl<R: Runtime> Engine<R> {
         ]));
         let done = self.db.vacuum(rel, waiting)?;
         if done.gathered() {
-            self.replan()?;
+            self.replan(Charge::Call(grant))?;
         }
         let chunks = done.report.chunks;
         let out = (done.ctors.into_iter())
@@ -773,7 +775,7 @@ impl<R: Runtime> Engine<R> {
     /// of the engine reads yet is refused.
     fn set_setting(
         &self,
-        Running { tx, p, .. }: Running<'_>,
+        Running { tx, p, grant, .. }: Running<'_>,
         (setting, value): (u32, Tm),
         local: &mut Local,
         bounds: Bounds,
@@ -837,7 +839,8 @@ impl<R: Runtime> Engine<R> {
         ) {
             writer.latch_expired()?;
         }
-        self.swap_rows(schema, settings, Old::Ctor(setting), [row.clone()].into())?;
+        let new = [row.clone()].into();
+        self.swap_rows(schema, settings, (Old::Ctor(setting), new), grant)?;
         let (window, stats) = {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
@@ -858,25 +861,25 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Replace the rows `old` names of `rel` by `rows`, in a transaction of its own of the
-    /// engine's deployment state.
+    /// engine's deployment state, its memory taken from `grant`.
     pub(super) fn swap_rows(
         &self,
         schema: &Committed,
         rel: RelId,
-        old: Old,
-        rows: BTreeSet<Val>,
+        (old, rows): (Old, BTreeSet<Val>),
+        grant: &Arc<exec::Grant>,
     ) -> Result<(), write::Error> {
         let tx = self.db.begin()?;
-        match self.swap_rows_in(&tx, schema, rel, old, rows) {
+        match self.swap_rows_in((&tx, grant), schema, rel, old, rows) {
             Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }
 
-    /// Replace the rows `old` names of `rel` by `rows` in `tx`.
+    /// Replace the rows `old` names of `rel` by `rows` in `tx`, its memory taken from `grant`.
     pub(super) fn swap_rows_in(
         &self,
-        tx: &Txn,
+        (tx, grant): (&Txn, &Arc<exec::Grant>),
         schema: &Committed,
         rel: RelId,
         old: Old,
@@ -916,7 +919,10 @@ impl<R: Runtime> Engine<R> {
             tx,
             text,
             &mut Local::default(),
-            Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
+            Bounds {
+                grant: Some(grant.clone()),
+                ..Bounds::parking(OwnThread::held_by(HeldWait::LaterCommand))
+            },
         );
         ran.map(drop).map_err(|f| f.error)
     }
@@ -947,7 +953,7 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
-        let Running { tx, p, safe } = run;
+        let Running { tx, p, safe, grant } = run;
         let schema = p.schema();
         match c {
             Command::Explain { analyze, target } => {
@@ -993,7 +999,7 @@ impl<R: Runtime> Entered<'_, R> {
                 let (document, text) = (node.document(&[]), node.text());
                 Ok(explained(schema, &document, &text, change))
             }
-            Command::Vacuum(rel) => self.vacuumed(schema, *rel, HoldWait::of(&bounds, at)),
+            Command::Vacuum(rel) => self.vacuumed(schema, *rel, (HoldWait::of(&bounds, at), grant)),
             Command::Verify(rel) => {
                 let found = self.verified(schema, *rel, (HoldWait::of(&bounds, at), safe))?;
                 if let Some(issuer) = &p.issuer {

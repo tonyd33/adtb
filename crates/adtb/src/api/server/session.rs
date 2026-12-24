@@ -142,8 +142,9 @@ impl<R: Runtime> BundleWriter<'_, R> {
         bundles: RelId,
         (old, new): (Val, Val),
         (who, bundle): ((&str, &Val), &str),
-        grant: Option<&Arc<Grant>>,
+        grant: &Arc<Grant>,
     ) -> Result<(), Error> {
+        let grant = Some(grant);
         store::run_under(e, true, grant, &mut |e, _, id, changes| {
             changes.delete(bundles, old.clone());
             changes.insert(bundles, new.clone());

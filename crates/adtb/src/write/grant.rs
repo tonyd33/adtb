@@ -4,7 +4,7 @@ use std::task::Waker;
 
 use crate::exec::{self, Budget, Declined, Entry, Priority, Quota, Requested};
 use crate::runtime::{Instant, Runtime};
-use adtb_sys::worker::HeldWait;
+use adtb_sys::worker::OwnThread;
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 
@@ -83,14 +83,45 @@ impl<R: Runtime> Drop for PeakNoted<'_, R> {
     }
 }
 
+/// What a statement the engine runs itself takes its memory from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Charge<'a> {
+    /// The grant of the call it runs for.
+    Call(&'a Arc<exec::Grant>),
+    /// A grant from the budget, parking the thread that runs it for no call while it waits.
+    Own(OwnThread),
+}
+
 /// Returns a grant of no limit.
 pub(super) fn unbounded() -> Arc<exec::Grant> {
-    Budget::new(usize::MAX)
-        .admit(usize::MAX)
+    outside(usize::MAX)
+}
+
+/// Returns a grant of `bytes` outside the query memory budget.
+fn outside(bytes: usize) -> Arc<exec::Grant> {
+    Budget::new(bytes)
+        .admit(bytes)
         .expect("a budget admits its whole limit")
 }
 
 impl<R: Runtime> Database<R> {
+    /// Returns a grant outside the query memory budget, of the per-query bound, for rows the
+    /// engine writes of its own where no call holds a grant and none may wait for one.
+    pub(crate) fn engine_grant(&self) -> Arc<exec::Grant> {
+        outside(self.grant)
+    }
+
+    /// Returns the grant `charge` names. Fail with `Cancelled` once the engine closes.
+    pub(crate) fn charge(&self, charge: Charge<'_>) -> Result<Arc<exec::Grant>, Error> {
+        match charge {
+            Charge::Call(grant) => Ok(grant.clone()),
+            Charge::Own(own) => {
+                let began = (self.rt.now(), None);
+                self.admit_grant(Priority::AdHoc, began, &Stop::parking(own))
+            }
+        }
+    }
+
     /// Returns `bounds` with its grant, else one admitted from the budget for the statements of
     /// `tx`, and what notes the grant's peak once the statements end.
     pub(super) fn granted(
@@ -139,7 +170,7 @@ impl<R: Runtime> Database<R> {
         match &bounds.grant {
             Some(g) => Ok(g.clone()),
             None => {
-                let own = bounds.wait.leave(HeldWait::InnerGrant);
+                let own = bounds.wait.for_grant();
                 let stop = Stop::of(bounds, None, OnWait::Park(own));
                 self.admit_grant(Priority::AdHoc, (tx.began(), tx.xid()), &stop)
             }
@@ -185,7 +216,7 @@ impl<R: Runtime> Database<R> {
             waits.queued(x);
             Queued { waits, me: x }
         });
-        let own = stop.wait.leave(HeldWait::InnerGrant);
+        let own = stop.wait.for_grant();
         loop {
             if let Some(g) = ticket.poll(Waker::noop()) {
                 return Ok(g);

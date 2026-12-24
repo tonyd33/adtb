@@ -1400,7 +1400,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
                 &tx,
                 text,
                 &mut Local::default(),
-                Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
+                Bounds::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
             )
             .map_err(|f| f.error)
             .and_then(|_| {

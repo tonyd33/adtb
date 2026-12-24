@@ -1206,13 +1206,22 @@ impl<R: Runtime> Entered<'_, R> {
         let mut next = row.clone();
         next.renewed = now;
         // A renewal that fails leaves the lease as it was, for a later call to renew.
-        if writer.replace_bundle(self, &row, &next).is_ok() {
+        if writer
+            .replace_bundle(self, (&row, &next), &self.db.engine_grant())
+            .is_ok()
+        {
             writer.put(next);
         }
     }
 
-    /// Supersede bundle `name` by `by`, a live bundle of its family. Returns the row of `name`.
-    pub(super) fn supersede(&self, name: &str, by: &str) -> Result<DynRows, Error> {
+    /// Supersede bundle `name` by `by`, a live bundle of its family, under the call's `grant`.
+    /// Returns the row of `name`.
+    pub(super) fn supersede(
+        &self,
+        name: &str,
+        by: &str,
+        grant: &Arc<exec::Grant>,
+    ) -> Result<DynRows, Error> {
         let writer = self.bundle_writer();
         let now = self.clock();
         let settings = *self.settings.lock(&self.rt);
@@ -1238,7 +1247,7 @@ impl<R: Runtime> Entered<'_, R> {
         let mut next = row.clone();
         if row.state == State::Active {
             next.state = State::Superseded(now);
-            writer.replace_bundle(self, &row, &next)?;
+            writer.replace_bundle(self, (&row, &next), grant)?;
         }
         let out = self.bundle_rows(&next);
         writer.put(next);
@@ -1255,23 +1264,23 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Run `c` when it is a command on deployment state, `retire bundle`, `supersede bundle` or
-    /// `register bundle`, which no transaction holds, its audit row charged to the call's
-    /// `grant`, a file it reads read within the file roots when `confined`, or refuse `apply
+    /// `register bundle`, which no transaction holds, the rows it writes charged to the
+    /// call's `grant`, a file it reads read within the file roots when `confined`, or refuse `apply
     /// migrations`, which runs in no call. Returns its rows, `None` for any other command.
     pub(super) fn deployment_command(
         &self,
         c: &Command,
         p: &Prepared,
-        (grant, confined): (Option<&Arc<exec::Grant>>, bool),
+        (grant, confined): (&Arc<exec::Grant>, bool),
     ) -> Option<Result<DynRows, Error>> {
         match c {
             Command::RetireBundle(b) => Some(self.retire(&bundle_name(b), p, grant)),
-            Command::RegisterBundle(path) => Some(self.register_file(path, p, confined)),
+            Command::RegisterBundle(path) => Some(self.register_file(path, p, (grant, confined))),
             Command::ApplyMigrations(_) => Some(Err(Error::invalid(
                 "`apply migrations` runs only in process, as a text of its own",
             ))),
             Command::SupersedeBundle(b, by) => {
-                Some(self.supersede(&bundle_name(b), &bundle_name(by)))
+                Some(self.supersede(&bundle_name(b), &bundle_name(by), grant))
             }
             _ => None,
         }
@@ -1283,7 +1292,7 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         name: &str,
         p: &Prepared,
-        grant: Option<&Arc<exec::Grant>>,
+        grant: &Arc<exec::Grant>,
     ) -> Result<DynRows, Error> {
         let writer = self.bundle_writer();
         let now = self.clock();
@@ -1360,14 +1369,21 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
         });
     }
 
-    /// Replace the row `old` of `catalog::bundles` by `new`, in a transaction of its own.
-    fn replace_bundle(&self, e: &Entered<'_, R>, old: &Row, new: &Row) -> Result<(), Error> {
+    /// Replace the row `old` of `catalog::bundles` by `new`, in a transaction of its own under
+    /// `grant`.
+    fn replace_bundle(
+        &self,
+        e: &Entered<'_, R>,
+        (old, new): (&Row, &Row),
+        grant: &Arc<exec::Grant>,
+    ) -> Result<(), Error> {
+        let old = super::command::Old::Rows([Tables::of(e.schema()).bundle_value(old)].into());
         let t = Tables::of(e.schema());
         e.swap_rows(
             e.schema(),
             t.bundles,
-            super::command::Old::Rows([t.bundle_value(old)].into()),
-            [t.bundle_value(new)].into(),
+            (old, [t.bundle_value(new)].into()),
+            grant,
         )
         .map_err(|err| e.write_error(super::TxnId::NONE, err))
     }

@@ -9,9 +9,9 @@ use std::time::Duration;
 use crate::exec::{self, Exceeded, Priority, Resumable, Scheduler, Step, Stopped, Val};
 use crate::mvcc::{Cause, Watch, Xid};
 use crate::runtime::{FatalIo, Runtime, Threads};
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
-use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, OnWait, Text, Txn};
+use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, Text, Txn};
 use crate::{CallOptions, CreateOptions, Log as SchemaLog, OpenOptions, Registration};
 use crate::{TxnCallOptions, TxnOptions, Value};
 use adtb_lang::check::check_adhoc;
@@ -173,10 +173,7 @@ impl<R: Runtime> Items<R> {
 }
 
 fn suspending() -> Bounds {
-    Bounds {
-        wait: OnWait::Suspend(()),
-        ..Bounds::parking(OwnThread::held_by(HeldWait::LaterCommand))
-    }
+    Bounds::suspending(write::grant::unbounded())
 }
 
 fn ints(ns: &[i64]) -> Val {

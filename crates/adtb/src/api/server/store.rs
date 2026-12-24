@@ -124,14 +124,16 @@ pub(super) fn run_committed<R: Runtime, T>(
 
 /// Run `body` as [`run`] does in a write transaction begun in the order of replans, committing
 /// it with the hold on what registered calls run held, and passing its value, that hold and the
-/// commit's place in that order to `install` once it commits.
+/// commit's place in that order to `install` once it commits, its changes charged as
+/// [`Changes::apply`] charges them to `grant`.
 pub(super) fn run_holding<R: Runtime, T>(
     e: &Entered<'_, R>,
+    grant: Option<&Arc<Grant>>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
     install: &mut impl FnMut(&T, &Holding<'_, R>, Replan),
 ) -> Result<T, Error> {
     let begin = &mut |e: &Entered<'_, R>, id| e.db.begin_ordered(|| e.begin(id));
-    run_committing(e, None, body, begin, &mut |e, begun, value| {
+    run_committing(e, grant, body, begin, &mut |e, begun, value| {
         (e.db).commit_holding(begun, Recorded::EngineOnly, |h, at| install(value, h, at))
     })
 }

@@ -94,7 +94,7 @@ pub(crate) use compacting::{Busy, ChangeRows};
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::{Recorded, either};
-pub(crate) use grant::{Ask, Share};
+pub(crate) use grant::{Ask, Charge, Share};
 pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
 use holders::Tag;
 pub(crate) use input::Local;
@@ -1067,10 +1067,7 @@ impl<R: Runtime> Database<R> {
                 text,
                 t,
                 0,
-                (
-                    &Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
-                    None,
-                ),
+                (&Bounds::suspending(grant::unbounded()), None),
                 self.rt.now(),
             )?
             .explain();

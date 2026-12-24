@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::api::entered::Enters;
 use crate::catalog::Origin;
+use crate::exec::Grant;
 use crate::runtime::Runtime;
 use crate::write::Txn;
 
@@ -41,7 +42,9 @@ impl<R: Runtime> RoleAuthority<R> {
             id: session.id.0,
             name: &session.name,
         };
-        e.register(by, bundle, &|t, e, tx| self.checked(session, t, e, tx))
+        e.register(by, (bundle, None), &|t, e, tx| {
+            self.checked(session, t, e, tx)
+        })
     }
 }
 
@@ -50,12 +53,12 @@ type Confirm<'c, R> = dyn Fn(&Tables<'_>, &Entered<'_, R>, &Txn) -> Result<(), E
 
 impl<R: Runtime> Entered<'_, R> {
     /// Register the bundle file `bundle` as [`RoleAuthority::register`] does, as the role `by`,
-    /// once `confirm` passes in the registration's transaction. Returns its row of
-    /// `catalog::bundles`.
+    /// once `confirm` passes in the registration's transaction, its rows charged to `grant`, or to
+    /// a grant of their own. Returns its row of `catalog::bundles`.
     fn register(
         &self,
         by: Registrant<'_>,
-        bundle: &Registration,
+        (bundle, grant): (&Registration, Option<&Arc<Grant>>),
         confirm: &Confirm<'_, R>,
     ) -> Result<DynRows, Error> {
         let e = self;
@@ -123,7 +126,7 @@ impl<R: Runtime> Entered<'_, R> {
                 .map_err(|err| e.catalog_error(id, err))?;
             Ok(planned)
         };
-        store::run_holding(e, body, &mut |planned, h, at| {
+        store::run_holding(e, grant, body, &mut |planned, h, at| {
             planned.install(&[&checked], h, at);
             serve(&writer, checked.clone(), &claim);
         })?;
@@ -133,8 +136,8 @@ impl<R: Runtime> Entered<'_, R> {
 
 impl<R: Runtime> Entered<'_, R> {
     /// Register the bundle file at `path` as the role issuing `p`, the schema owner when no role
-    /// issues it, the file read within the file roots when `confined`. Returns its row of
-    /// `catalog::bundles`.
+    /// issues it, under the call's `grant`, the file read within the file roots when `confined`.
+    /// Returns its row of `catalog::bundles`.
     ///
     /// Fail as [`Engine::read_text`] fails; with `Invalid` naming `path` when the file is no
     /// bundle file this engine registers; with `Denied` when the issuing role no longer exists or
@@ -144,7 +147,7 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         path: &str,
         p: &Prepared,
-        confined: bool,
+        (grant, confined): (&Arc<Grant>, bool),
     ) -> Result<DynRows, Error> {
         let text = self.read_text(path, confined)?;
         let bundle = Registration::bundle(text.as_str()).map_err(|e| match e {
@@ -158,14 +161,14 @@ impl<R: Runtime> Entered<'_, R> {
                 id: OWNER_ID,
                 name: OWNER_ROLE,
             };
-            return self.register(owner, &bundle, &|_, _, _| Ok(()));
+            return self.register(owner, (&bundle, Some(grant)), &|_, _, _| Ok(()));
         };
         let name = issuer.role.as_str();
         let id = store::run(self, false, &mut |e, tx, txn, _| {
             Ok(Tables::new(e.schema(), txn, None).role(e, tx, name)?.id)
         })?;
         let by = Registrant { id: id.0, name };
-        self.register(by, &bundle, &|t, e, tx| {
+        self.register(by, (&bundle, Some(grant)), &|t, e, tx| {
             if t.role(e, tx, name)?.id == id {
                 Ok(())
             } else {

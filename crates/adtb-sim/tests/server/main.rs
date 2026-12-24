@@ -3,6 +3,7 @@ mod activity_search;
 mod api;
 mod api_real_file;
 mod bundles;
+mod command_memory;
 mod commands;
 mod embedding;
 mod entry_paths;

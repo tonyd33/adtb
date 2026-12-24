@@ -36,6 +36,18 @@ impl<T> OnWait<T> {
             OnWait::Park(own) => *own,
         }
     }
+
+    /// Returns the leave of the thread that waits for the call's memory grant.
+    ///
+    /// Panics:
+    /// - The call suspends at a wait: it takes its grant before its statements run, and every
+    ///   statement run for it takes that grant.
+    pub(crate) fn for_grant(&self) -> OwnThread {
+        match self {
+            OnWait::Suspend(_) => panic!("a call that suspends runs under the grant it holds"),
+            OnWait::Park(own) => *own,
+        }
+    }
 }
 
 /// What bounds the statements of one call, past the database's own bounds.
@@ -75,6 +87,21 @@ impl Bounds {
             polls_from: None,
             rerun: None,
             grant: None,
+            confined: false,
+        }
+    }
+
+    /// Returns bounds that stop nothing, failing with `Blocked` at a wait, under `grant`.
+    pub(crate) fn suspending(grant: Arc<exec::Grant>) -> Bounds {
+        Bounds {
+            fix_rounds: None,
+            limit: None,
+            cancel: None,
+            deadline: None,
+            wait: OnWait::Suspend(()),
+            polls_from: None,
+            rerun: None,
+            grant: Some(grant),
             confined: false,
         }
     }

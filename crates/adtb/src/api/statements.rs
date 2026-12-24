@@ -107,7 +107,8 @@ impl<R: Runtime> Entered<'_, R> {
         (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
     ) -> Result<Vec<DynRows>, Halted> {
         let p = admitted.prepared();
-        let run = Running { tx, p, safe };
+        let grant = (bounds.grant.as_ref()).expect("a call runs its items under its grant");
+        let run = Running { tx, p, safe, grant };
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
         tx.count_in(p.tally().cloned());
@@ -129,7 +130,7 @@ impl<R: Runtime> Entered<'_, R> {
             let commands = p.commands().iter().enumerate();
             for (nth, c) in commands.filter(|(_, c)| c.at == at) {
                 let done = self
-                    .deployment_command(&c.command, p, (bounds.grant.as_ref(), bounds.confined))
+                    .deployment_command(&c.command, p, (grant, bounds.confined))
                     .map(|done| done.map_err(Refusal::own))
                     .or_else(|| self.file_command(id, run, &c.command, local, &bounds))
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));

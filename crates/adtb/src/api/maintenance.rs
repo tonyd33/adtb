@@ -13,12 +13,13 @@ use adtb_lang::types::RelId;
 use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
+use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{self, Codec, MigrationRow, Rot, engine_relation, saturated};
 use crate::exec::{self, F64};
 use crate::runtime::Runtime;
 use crate::verify::Mended;
-use crate::write::{self, Due, Found, Target};
+use crate::write::{self, Charge, Due, Found, Target};
 use adtb_store::storage::{Pid, RetainedLog, Unread};
 
 use super::Engine;
@@ -344,7 +345,7 @@ impl<R: Runtime> Background<R> {
         if (gathered || self.replan_owed.load(Ordering::Acquire))
             && let Some(e) = &engine
         {
-            let failed = e.enter().replan().is_err();
+            let failed = e.enter().replan(Charge::Own(OwnThread::current())).is_err();
             self.replan_owed.store(failed, Ordering::Release);
         }
         Ok(done)

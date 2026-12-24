@@ -10,7 +10,6 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
 use adtb_lang::schema::Committed;
 use adtb_sys::lock::{Lock, RankedGuard};
-use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::exec;
 use crate::mvcc::{Conflict, On, Xid};
@@ -211,10 +210,7 @@ impl<R: Runtime> Database<R> {
             text,
             t,
             0,
-            (
-                &Bounds::parking(OwnThread::held_by(HeldWait::InnerGrant)),
-                None,
-            ),
+            (&Bounds::suspending(super::grant::unbounded()), None),
             self.rt.now(),
         )?;
         s.hold_plans();

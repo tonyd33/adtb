@@ -198,7 +198,7 @@ impl Wake for Unpark {
     }
 }
 
-fn sleep(rt: &SimRuntime, d: Duration) {
+pub(super) fn sleep(rt: &SimRuntime, d: Duration) {
     let mut io = rt.io();
     let ticket = io.submit(Op::Timer { at: rt.now() + d });
     loop {
