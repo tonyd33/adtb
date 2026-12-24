@@ -458,27 +458,7 @@ impl<R: Runtime> Scheduler<R> {
             if let Some(reason) = refusal {
                 return Err(Refused { reason });
             }
-            let id = c.next;
-            c.next = CallId(id.0 + 1);
-            let waker = Waker::from(Arc::new(Wakeup {
-                rt: self.rt.clone(),
-                inner: Arc::downgrade(&self.inner),
-                id,
-            }));
-            c.slots.insert(
-                id,
-                Slot {
-                    entry,
-                    state: State::Queued,
-                    call: Some(call),
-                    waker,
-                    alarm: None,
-                },
-            );
-            c.queued += 1;
-            c.queued_bytes += entry.bytes;
-            let order = c.order(id);
-            c.ready.insert(order);
+            let id = self.queue(&mut c, entry, call);
             (id, c.watch_deadline(id))
         };
         self.inner.unpark_idle(&self.rt);
@@ -490,6 +470,51 @@ impl<R: Runtime> Scheduler<R> {
             inner: Arc::downgrade(&self.inner),
             id,
         })
+    }
+
+    /// Queue `call` in `c` at `entry`. Returns its id.
+    fn queue(&self, c: &mut Calls, entry: Entry, call: Box<dyn Resumable>) -> CallId {
+        let id = c.next;
+        c.next = CallId(id.0 + 1);
+        let waker = Waker::from(Arc::new(Wakeup {
+            rt: self.rt.clone(),
+            inner: Arc::downgrade(&self.inner),
+            id,
+        }));
+        let slot = Slot {
+            entry,
+            state: State::Queued,
+            call: Some(call),
+            waker,
+            alarm: None,
+        };
+        c.slots.insert(id, slot);
+        c.queued += 1;
+        c.queued_bytes += entry.bytes;
+        let order = c.order(id);
+        c.ready.insert(order);
+        id
+    }
+
+    /// Queue `call`, stopped before it could end, to end in steps, outside the admission bounds.
+    /// Stop it with `ShutDown` once the scheduler has shut down.
+    pub fn resume(&self, call: Box<dyn Resumable>) {
+        let entry = Entry {
+            priority: Priority::Regular,
+            rank: u8::MAX,
+            start: self.rt.now(),
+            bytes: 0,
+            deadline: None,
+        };
+        {
+            let mut c = self.inner.calls.lock(&self.rt);
+            if c.closed {
+                drop(c);
+                return call.stop(Stopped::ShutDown);
+            }
+            self.queue(&mut c, entry, call);
+        }
+        self.inner.unpark_idle(&self.rt);
     }
 
     /// Run one queued task on the calling thread. Returns false when the queue was empty.
