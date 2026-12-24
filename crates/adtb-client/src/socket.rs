@@ -326,11 +326,24 @@ impl<R: Runtime> Socket<R> {
     /// Receive until at least one frame has come, granting each data frame's bytes back as
     /// credit.
     ///
+    /// Errors: those of [`arrived`](Socket::arrived) and of sending.
+    fn receive(&mut self) -> Result<(), Error> {
+        for (stream, bytes) in self.arrived()? {
+            let increment = u32::try_from(bytes).unwrap_or(u32::MAX);
+            let bytes = self.framed(stream, Kind::Credit, &increment.to_le_bytes());
+            self.send(&bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Receive until at least one frame has come. Returns the bytes of the data frames that came,
+    /// by stream.
+    ///
     /// Errors: `TimedOut` when none came within the wait, `Closed` once the server has closed,
     /// `Io` when the connection fails, `Tls` when its TLS session fails, `Malformed` for bytes
     /// that are no frame or join to no message, and those of [`Streams::takes`] and
     /// [`Streams::admit`].
-    fn receive(&mut self) -> Result<(), Error> {
+    fn arrived(&mut self) -> Result<BTreeMap<u32, u64>, Error> {
         let by = self.rt.now() + self.wait;
         let mut first = self.frame()?;
         while first.is_none() {
@@ -354,25 +367,25 @@ impl<R: Runtime> Socket<R> {
                 self.inbox.push_back(m);
             }
         }
-        for (stream, bytes) in owed {
-            let increment = u32::try_from(bytes).unwrap_or(u32::MAX);
-            let bytes = self.framed(stream, Kind::Credit, &increment.to_le_bytes());
-            self.send(&bytes)?;
-        }
-        Ok(())
+        Ok(owed)
     }
 
-    /// Receive and drop what arrives until the server closes the connection.
+    /// Receive and drop what arrives until the server ends the connection.
+    ///
+    /// Errors: those of [`arrived`](Socket::arrived) but `Closed` and `Ended`.
     pub(crate) fn drain(&mut self) -> Result<(), Error> {
         loop {
-            let by = self.rt.now() + self.wait;
-            while self.frame()?.is_some() {}
-            match self.pull(by) {
-                Ok(()) => {}
-                Err(Error::Closed) => return Ok(()),
+            match self.arrived() {
+                Ok(_) => self.inbox.clear(),
+                Err(Error::Closed | Error::Ended(_)) => return Ok(()),
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Returns why the server ended the connection, once what it sent did.
+    pub(crate) fn failed(&self) -> Option<&Error> {
+        self.failed.as_ref()
     }
 
     /// Release the socket. No op of it is in flight between the client's calls.

@@ -27,6 +27,7 @@ enum Phase {
     /// After a CallText and the ResultType of its first item.
     Described,
     Ping,
+    Goodbye,
 }
 
 impl Phase {
@@ -44,6 +45,7 @@ impl Phase {
             "Commit" => Phase::Asked(Kind::Commit),
             "Rollback" => Phase::Asked(Kind::Rollback),
             "Ping" => Phase::Ping,
+            "Goodbye" => Phase::Goodbye,
             name => panic!("no phase is named {name}"),
         }
     }
@@ -56,6 +58,7 @@ impl Phase {
             Phase::Asked(kind) => kind,
             Phase::Described => Kind::CallText,
             Phase::Ping => Kind::Ping,
+            Phase::Goodbye => Kind::Goodbye,
         }
     }
 
@@ -268,6 +271,8 @@ fn ended(c: &mut Conn, row: &Row, case: &str) {
         assert_eq!(row.malformed, malformed(&first, case), "{case}: {first:?}");
     }
     assert_eq!(Err(closed), c.ping(), "{case}: the connection is closed");
+    let why = c.failed().unwrap_or_else(|| panic!("{case}: why it ended"));
+    assert_eq!(row.malformed, why.is_malformed(), "{case}: {why:?}");
 }
 
 fn connected(
@@ -322,6 +327,13 @@ fn judge(rt: &SimRuntime, addr: &Addr, row: &Row, phase: Phase, password: &str) 
             return;
         }
     };
+    if phase == Phase::Goodbye {
+        assert!(closes, "{case}: the server goes on after Goodbye");
+        let failed = c.goodbye().err();
+        let broke = failed.as_ref().is_some_and(|e| malformed(e, &case));
+        assert_eq!(row.malformed, broke, "{case}: {failed:?}");
+        return;
+    }
     if !phase.handshake() && phase != Phase::Idle {
         judge_request(row, phase, ask(&mut c, phase), &case);
     }

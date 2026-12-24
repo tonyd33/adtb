@@ -127,6 +127,11 @@ impl Error {
             | Error::Unsettled { .. } => true,
         }
     }
+
+    /// Returns whether the server broke the protocol, which ended the connection.
+    pub fn is_malformed(&self) -> bool {
+        matches!(self, Error::Malformed(_) | Error::Unexpected { .. })
+    }
 }
 
 impl From<wire::Error> for Error {

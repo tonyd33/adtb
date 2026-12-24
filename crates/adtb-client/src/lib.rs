@@ -552,12 +552,19 @@ impl<R: Runtime> Client<R> {
         Ok(())
     }
 
-    /// Send Goodbye, wait for the server to close the connection and release the socket.
+    /// Returns what the server ended the connection with: an Error on stream 0, or a message that
+    /// breaks the protocol, which may have come after the last reply taken.
+    pub fn failed(&self) -> Option<&Error> {
+        self.socket.failed()
+    }
+
+    /// Send Goodbye, wait for the server to end the connection and release the socket.
+    ///
+    /// Errors: those of receiving but `Ended`, a message that breaks the protocol among them.
     pub fn goodbye(mut self) -> Result<(), Error> {
         let bytes = self.socket.framed(0, Kind::Goodbye, &[]);
-        self.socket.send(&bytes)?;
-        self.socket.drain()?;
-        self.socket.close()
+        let drained = self.socket.send(&bytes).and_then(|()| self.socket.drain());
+        drained.and(self.socket.close())
     }
 
     /// Release the socket without Goodbye.

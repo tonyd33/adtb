@@ -62,6 +62,7 @@ const PHASES = {
   Commit: { asked: Sent.Commit, ask: (c) => c.commitRequest(numbers(), 42n) },
   Rollback: { asked: Sent.Rollback, ask: (c) => c.rollback(42n) },
   Ping: { asked: Sent.Ping, ask: (c) => c.ping() },
+  Goodbye: { asked: Sent.Goodbye, ask: (c) => c.goodbye() },
 } as const satisfies { readonly [phase: string]: Way };
 type Phase = keyof typeof PHASES;
 
@@ -171,6 +172,7 @@ async function run(row: Row, phase: Phase): Promise<void> {
         assert.equal(known, row.settled ?? true, `${what}: ${String(e)}`);
       }
       if (row.settled === null) assert.equal(e, undefined, what);
+      if (phase === "Goodbye") assert.equal(e instanceof MalformedError, row.malformed, `${what}: ${String(e)}`);
       if (!row.closes) return c.ping();
       await ended(c, row.malformed, what);
       await closed;

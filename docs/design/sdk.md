@@ -166,17 +166,17 @@ names the parameter, field or option it is about and the reason, and
 holds nothing of the value the caller passed, which may be a password.
 
 `sdk/malformed.json` states what a server may send in each phase of a
-connection, a request of each kind open among them, and for each row
-whether the bytes break the protocol, whether the client closes the
-connection and whether the outcome of the request open is then known.
-Its values come from the section of
+connection, a request of each kind open and a Goodbye sent among them,
+and for each row whether the bytes break the protocol, whether the
+client closes the connection and whether the outcome of the request open
+is then known. Its values come from the section of
 [../spec/wire.md](../spec/wire.md) each row names. Each SDK's unit
 tests, and those of `adtb-client`, send every row to their client and
 fail on one they cannot send. A row marked `typed` holds elements that
 do not read at their type, their count as it should be: `adtb-client`
-leaves them to its caller, who gives the type, and goes on. A count needs
-no type, so every client closes the connection on one that does not read
-or that is more than one and more than the bytes after it.
+leaves them to its caller, who gives the type, and goes on. A count
+needs no type, so every client closes the connection on one that does
+not read or that is more than one and more than the bytes after it.
 
 The client fails closed: an unknown message kind, a message on the
 wrong stream, a tag outside a value's static type

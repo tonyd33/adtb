@@ -63,6 +63,7 @@ PHASES = {
         Sent.ROLLBACK, lambda c: c.rollback(42), last=frame(Got.END, 1, END)
     ),
     "Ping": Phase(Sent.PING, adtb.Client.ping),
+    "Goodbye": Phase(Sent.GOODBYE, adtb.Client.goodbye),
 }
 
 
@@ -155,6 +156,8 @@ class MalformedTest(unittest.TestCase):
             self.assertEqual(known, row["settled"] is not False, failed)
         if row["settled"] is None:
             self.assertIsNone(failed)
+        if phase.answers == Sent.GOODBYE:
+            self.assertEqual(isinstance(failed, adtb.MalformedError), row["malformed"], failed)
         if not row["closes"]:
             return c.ping()
         with self.assertRaises(adtb.AdtbError) as caught:
