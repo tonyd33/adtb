@@ -35,6 +35,8 @@ mod migration_searches;
 mod migrations;
 #[path = "differential/schemas.rs"]
 mod schemas;
+#[path = "differential/violations.rs"]
+mod violations;
 
 /// Cases per default run, [`profile::deep`] sized, unless `ADTB_DIFF_CASES` says otherwise.
 const CASES: u64 = 12;
