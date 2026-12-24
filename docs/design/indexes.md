@@ -295,6 +295,10 @@ Postconditions of a rebuild, for subsystems reading or writing the index:
   that suspends suspends on the reserved transaction `u64::MAX`, ended when
   the gate opens, and any other looks at the gate, its stops and the close
   every few milliseconds. A close refuses it with `Cancelled`.
+- An offline rebuild begins to hold the writes of its relation, then waits
+  for the steps of served calls and connections that may write it to end
+  before it scans; none starts meanwhile
+  ([server.md §5.1](server.md#51-implementation-status)).
 - A call that waits for the vacuum lock, `vacuum`, `verify` or a change of a
   setting, while a rebuild or another holder has it, holds no worker either: a
   call whose first command waits suspends on the reserved transaction

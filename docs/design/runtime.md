@@ -472,9 +472,10 @@ Postconditions of the scheduler:
   lets go, a holder that waits for the device included.
 - A step parks its worker for nothing else. Work that must wait for a
   transaction, a lock's holder or time registers its waker and returns
-  waiting; a wait that parks its thread takes an `OwnThread`, whose
-  constructor panics on a worker. `HeldWait` lists the waits that may
-  still hold a worker ([server.md §5.1](server.md#51-implementation-status)).
+  waiting, or asks to be woken a few milliseconds later to look again; a
+  wait that parks its thread takes an `OwnThread`, which a worker cannot
+  take. `HeldWait` lists the waits that may hold a worker, those on a
+  database held alone ([server.md §5.1](server.md#51-implementation-status)).
 - A step that raises a fatal I/O failure ends its connection, not its
   worker: the connection's later steps enter the engine no more, end it
   and close its socket once no op it submitted is in flight. A step that returns holding a page

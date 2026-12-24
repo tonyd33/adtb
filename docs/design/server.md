@@ -880,18 +880,43 @@ A `vacuum` through a session runs on one engine thread, which runs the
 vacuums asked for in turn, and its call waits for it as for a
 transaction. Calls that ask for a vacuum of one relation before it
 begins share it. A vacuum stops once no call waits for it, and at a
-close or a compaction's switch; in process, `vacuum` runs on the
+close or a compaction's switch, where the call that waits for it is
+answered `Retry { Shutdown }`; in process, `vacuum` runs on the
 program's thread.
 I/O waits, commit's wait for durability among them, block their worker,
 which hands on the completions it receives.
 
-These waits still hold a worker, or a connection's step, one variant of
-`adtb_sys::worker::HeldWait` each: the memory grant of an audit row, and
-another transaction's write of a row the engine writes; a compaction or
-`apply migrations` switching the engine; another write of the deployed
-bundles; and the vacuum lock of a `verify` of a database quarantined
-whole. A database an open, a restore or a proof holds alone may be
-waited for on any thread, since no other call holds anything of it.
+A step of a call runs, and a connection's step enters the engine, only
+under one hold of the engine, which neither gets while a compaction or
+`apply migrations` waits to switch or switches, nor while an offline
+rebuild holds writes to `catalog::audit` or `catalog::requests`; it looks
+again every 5 ms, holding no worker. While a step holds it no switch
+starts, and a rebuild of either relation waits for the step's end before
+it holds writes, so no audit row a step writes waits for one. During such
+a rebuild every step of a served call waits, a read's too, since its
+`Call` row commits before it settles. A call stopped meanwhile settles
+once its row commits, except at a shutdown, which writes none.
+
+A login's `Login` row commits before its `Ready` or `AuthFailed`, and one
+step writes the row and queues the answer: a login answered has its one
+row, and one the handshake limit closes unanswered has none. A request
+the engine does not let in waits in its connection, in order, within the
+stream bound and with the credit that arrives for it. A Cancel answers it
+`Cancelled` with no audit row, since its call never started; the
+connection's other frames are consumed meanwhile.
+
+One lock excludes each other the writes that replace rows of the deployed
+bundles, their plans, the settings, roles, grants, credentials and peer
+mappings. A served command or statement that finds it held, or finds an
+offline rebuild holding writes, takes no effect and looks again every
+5 ms; a statement limit stops a command's wait as any other. The engine's
+own rows take their memory from the call's grant, else from one outside
+the query memory budget bounded by the per-query bound.
+
+`adtb_sys::worker::HeldWait` lists the waits that may hold a worker.
+`PrivateDatabase` is the only one: a database an open, a restore or a
+proof holds alone may be waited for on any thread, since no other call
+holds anything of it. A `verify` checks its pages and rows within one step.
 
 The memory grant does not yet decide when the queue's head runs. The synchronous facade must retain
 its public behavior while the providers are added.

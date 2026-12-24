@@ -91,18 +91,10 @@
 "crates/adtb/src/write/schema.rs" = 1
 
 [held_wait_kinds]
-"crates/adtb-sys/src/worker.rs" = 5
+"crates/adtb-sys/src/worker.rs" = 1
 
 [held_waits]
-"crates/adtb/src/api/bundle.rs" = 1
-"crates/adtb/src/api/command.rs" = 1
 "crates/adtb/src/api/dump.rs" = 1
-"crates/adtb/src/api/entered.rs" = 1
-"crates/adtb/src/api/server/call.rs" = 2
-"crates/adtb/src/api/server/grant.rs" = 1
-"crates/adtb/src/api/server/manage.rs" = 1
-"crates/adtb/src/api/server/mod.rs" = 1
-"crates/adtb/src/api/server/store.rs" = 1
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/write/mod.rs" = 1
 "crates/adtb/src/write/restore.rs" = 3
@@ -273,7 +265,6 @@
 "crates/adtb-store/src/storage/log.rs" = 1
 "crates/adtb-store/src/storage/pager.rs" = 2
 "crates/adtb/src/api/compact/online.rs" = 2
-"crates/adtb/src/api/entered.rs" = 1
 "crates/adtb/src/api/expiry.rs" = 2
 "crates/adtb/src/api/server/task.rs" = 2
 "crates/adtb/src/write/reindex.rs" = 1

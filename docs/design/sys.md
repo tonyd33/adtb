@@ -172,6 +172,7 @@ device:
 worker::begin(on)                 // the calling thread is a worker for life; hand_on runs `on`
 worker::hand_on()                 // hand on the completions on the worker's queue; nothing off a worker
 OwnThread::current() -> OwnThread // the leave to park; panics on a worker outside the embedder's code
+OwnThread::here() -> Option<OwnThread>      // that leave, or `None` where `current` panics
 OwnThread::held_by(HeldWait) -> OwnThread   // the leave of a listed wait, on any thread
 ```
 
