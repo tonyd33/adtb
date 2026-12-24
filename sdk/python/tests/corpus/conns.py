@@ -16,6 +16,10 @@ type _Make = Callable[[adtb.Client, dict[str, Any]], Json]
 """Makes a request on a client with its options. Returns its outcome."""
 
 
+class _UnsentError(Exception):
+    """The client refused a request before it sent any of it."""
+
+
 def _broke(error: BaseException | None) -> bool:
     """Returns whether the server broke the protocol, which `error` or what caused it says."""
     return error is not None and (
@@ -38,8 +42,6 @@ def _refused(error: adtb.AdtbError) -> Json:
             return {"failed": {"value": value, "class": error.kind, "reason": error.reason}}
         case adtb.RefusedError():
             return {"unbound": error.reason}
-        case adtb.EncodeError():
-            return "unsent"
         case _:
             raise error
 
@@ -140,13 +142,20 @@ class Conns:
             return self._failed[key]
         try:
             return run(client)
+        except _UnsentError:
+            return "unsent"
         except adtb.AdtbError as e:
             return _refused(e)
 
     def _answered[T](self, messages: list[str], ask: Callable[[], T]) -> T:
-        """Do `ask`, counting `messages` once the server answers what they make up."""
+        """
+        Make the request `ask` makes, counting `messages` once the server answers what they make up.
+        Raises an _UnsentError when the client refuses it.
+        """
         try:
             got = ask()
+        except adtb.EncodeError as e:
+            raise _UnsentError from e
         except (adtb.ServerError, adtb.RefusedError, adtb.IncompleteError):
             self.sent.update(messages)
             raise
@@ -224,10 +233,10 @@ class Conns:
             # No code is generated for a call its bundle lacks, which the server is to refuse.
             def unknown(c: adtb.Client, options: dict[str, Any]) -> Json:
                 unit = adtb.RecordType("", ())
-                sent = c.start_call(
-                    op.ordinal, op.args or b"", unit, cancelled=op.cancel, **options
+                sent, asked = op.args or b"", {"cancelled": op.cancel, **options}
+                self._answered(
+                    messages, lambda: c.start_call(op.ordinal, sent, unit, **asked).result()
                 )
-                self._answered(messages, sent.result)
                 raise ValueError("a call its bundle lacks is answered")
 
             return None if op.args is None else op.args.hex(), unknown
@@ -277,12 +286,15 @@ class Conns:
         self._prove(role)
         try:
             if bind is None:
-                self._open[key] = self._dial(role)
+                self._open[key] = self._answered([], lambda: self._dial(role))
             else:
                 binding = self._binding(bind)
                 self._open[key] = self._answered(
                     ["Hello binding"], lambda: self._dial(role, binding)
                 )
+        except _UnsentError:
+            self._failed[key] = "unsent"
+            return "unsent"
         except adtb.AdtbError as e:
             self._failed[key] = _refused(e)
             return self._failed[key]

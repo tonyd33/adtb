@@ -9,12 +9,17 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+import adtb
 from adtb import Base
+from adtb.messages import Got, Sent
 
+from ..corpus.conns import Conns
 from ..corpus.replay import GENERATED, OBSERVED
+from ..corpus.trace import Text, read_trace
 from ..described import call, described
-from ..fake import PATIENCE
+from ..fake import PATIENCE, Asked, Fake, end, frame
 
 SDK = Path(__file__).parents[2]
 
@@ -200,6 +205,38 @@ class ReplayTest(unittest.TestCase):
         for name in ["good", "early", "late", "closed"]:
             self.assertEqual((self.at(name) / OBSERVED).exists(), name == "good", name)
         self.wait_for_gone()
+
+    def test_only_a_request_the_client_refuses_to_send_is_unsent(self) -> None:
+        def answer(asked: Asked) -> bytes:
+            if asked.kind != Sent.CALL_TEXT:
+                return b""
+            result = frame(Got.RESULT_TYPE, asked.stream, b"\x08\0")
+            row = frame(Got.ROWS, asked.stream, b"\1\1a")
+            return result + row + frame(Got.END, asked.stream, end(1))
+
+        def text(text: str) -> Text:
+            return Text(
+                kind="text",
+                line=7,
+                role="web",
+                bundle=None,
+                observed=True,
+                txn=None,
+                request=None,
+                cancel=False,
+                text=text,
+            )
+
+        (self.path / "trace.json").write_text(json.dumps(trace()))
+        with Fake(answer) as fake:
+            conns = Conns(fake.path, read_trace(self.path / "trace.json"), {}, PATIENCE)
+            conns._open["web", None] = fake.connect()
+            self.assertEqual(conns.made(text("\ud800")), {"outcome": "unsent"})
+            self.assertEqual(conns.sent, set())
+            refuses = mock.patch.object(adtb.Client, "encode", side_effect=adtb.EncodeError("no"))
+            with refuses, self.assertRaises(adtb.EncodeError):
+                conns.made(text("t"))
+            self.assertEqual(conns.sent, {"CallText"})
 
     def test_a_runner_asked_to_end_stops_each_server_and_removes_its_copies(self) -> None:
         self.place("one", trace(CONNECT), "mute")
