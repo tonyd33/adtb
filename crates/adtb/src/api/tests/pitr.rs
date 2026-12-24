@@ -21,6 +21,7 @@ use adtb_testkit::profile::{assert_reached, every_case, spread, sweep};
 use adtb_testkit::search::{self, Files};
 
 const FILE: &str = "src.adt";
+const PAGE: usize = 8192;
 const TARGET: &str = "bk";
 const DEST: &str = "store";
 const SEGMENT: u64 = 1 << 14;
@@ -310,18 +311,11 @@ fn restored_at(
 ) -> Result<BTreeSet<i64>, Error> {
     let target = ArchiveTarget::path(TARGET).unwrap();
     restore_in(rt.clone(), &target, name, point, options)?;
-    let got = held_users(rt, name, version);
-    let db = open::opened(rt, name, &Log::default(), &copy_options());
-    assert!(
-        db.testing().verify_holding().unwrap().next().is_none(),
-        "{name} verifies clean"
-    );
-    db.close().unwrap();
-    Ok(got)
+    Ok(held_users(rt, name, version))
 }
 
-/// Open the file `name` given no migrations, assert it holds migrations 1 to `version`, and
-/// return the users it holds.
+/// Open the file `name` given no migrations, assert it holds migrations 1 to `version` and
+/// verifies clean, and return the users it holds.
 fn held_users(rt: &SimRuntime, name: &str, version: u64) -> BTreeSet<i64> {
     let db = open::opened(rt, name, &Log::default(), &copy_options());
     let held: Vec<u64> = api::query(&db, "from m in catalog::migrations select m.version")
@@ -340,8 +334,70 @@ fn held_users(rt: &SimRuntime, name: &str, version: u64) -> BTreeSet<i64> {
         "{name}: its migrations"
     );
     let got = users(&db);
+    assert!(
+        db.testing().verify_holding().unwrap().next().is_none(),
+        "{name} verifies clean"
+    );
     db.close().unwrap();
     got
+}
+
+/// Returns whether the restored files `a` and `b` of `sim` hold the same bytes, their logs
+/// included, but for an epoch, which each restore draws, and a checksum in each header copy.
+fn alike(sim: &Sim, a: &str, b: &str) -> bool {
+    let held = |name: &str| -> Files {
+        let files = sim.files_where(&|path| path.starts_with(name));
+        let files = files.into_iter();
+        files
+            .map(|(path, bytes)| (path[name.len()..].to_owned(), bytes))
+            .collect()
+    };
+    let (mut a, mut b) = (held(a), held(b));
+    let (Some(x), Some(y)) = (a.remove(""), b.remove("")) else {
+        return false;
+    };
+    let headers = 2 * PAGE;
+    let drawn = |copy: usize| {
+        let at = copy * PAGE..(copy + 1) * PAGE;
+        let bytes = x[at.clone()].iter().zip(&y[at]);
+        bytes.filter(|(m, n)| m != n).count() <= size_of::<u64>() + size_of::<u32>()
+    };
+    a == b && x[headers..] == y[headers..] && drawn(0) && drawn(1)
+}
+
+/// Restore the backup in `files` to commit `at` as one file and to the instant `after` as another,
+/// and return the users each holds at schema version `version`, checked as [`held_users`] does.
+/// The second is not opened when it is [`alike`] to the first.
+fn restored_twice(
+    files: &Files,
+    seed: u64,
+    (at, after, version): (Position, Option<i64>, u64),
+) -> [Option<Result<BTreeSet<i64>, Error>>; 2] {
+    let names = ["p.adt", "t.adt"];
+    let points = [
+        Some(RestorePoint::Position(at)),
+        after.map(RestorePoint::Instant),
+    ];
+    let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+    let made = process::run(&mut sim, |rt| {
+        let target = ArchiveTarget::path(TARGET).unwrap();
+        [0, 1].map(|i| {
+            let options = restore_options();
+            points[i].map(|p| restore_in(rt.clone(), &target, names[i], p, &options).map(drop))
+        })
+    });
+    let once = made == [Some(Ok(())), Some(Ok(()))] && alike(&sim, names[0], names[1]);
+    process::run(&mut sim, |rt| {
+        let [first, second] = made;
+        let holds = |i: usize| held_users(&rt, names[i], version);
+        let first = first.map(|r| r.map(|()| holds(0)));
+        let second = if once {
+            first.clone()
+        } else {
+            second.map(|r| r.map(|()| holds(1)))
+        };
+        [first, second]
+    })
 }
 
 /// Assert a restore to `point` of a commit whose record is at `at` yields `want`, or is refused as
@@ -400,24 +456,36 @@ fn before_versions(rt: &SimRuntime, acked: &[Acked], migrated: [usize; 2], end: 
     2
 }
 
-/// Restore a chain of backups and the archive at each commit acknowledged after the chain, by its
-/// position and by the instant it returned at, and before each schema version, the source crashing
-/// with its archive failing in half the seeds: each restored file verifies clean and holds the
-/// migrations and users the test kept at that point. The chain restores to its end with and
-/// without the archive.
 #[test]
 fn each_commit_past_a_backup_restores_by_position_and_instant_as_the_source_held_it() {
+    restores_each_commit(false);
+}
+
+#[test]
+fn each_commit_past_a_backup_restores_by_position_and_instant_when_the_source_crashed() {
+    restores_each_commit(true);
+}
+
+/// Restore a chain of backups and the archive at each commit acknowledged after the chain, by its
+/// position and by the instant it returned at, and before each schema version, the source crashing
+/// with its archive failing when `crashes`: each restored file verifies clean and holds the
+/// migrations and users the test kept at that point, one restored by instant opened only when its
+/// bytes differ from the one by position. The chain restores to its end with and without the
+/// archive.
+fn restores_each_commit(crashes: bool) {
     let (mut by_position, mut by_instant, mut crashed, mut shared) = (0, 0, 0, 0);
     let (mut chained, mut by_version, mut held) = (0, 0, 0);
-    for seed in sweep(0..4) {
+    // A source of an even seed crashes.
+    let seeds: Vec<u64> = (sweep(0..2).map(|n| 2 * n + u64::from(!crashes))).collect();
+    for &seed in &seeds {
         let run = source(seed);
         crashed += usize::from(run.crashed);
         held += usize::from(run.held);
         let end = archived_end(&run.files);
         let acked = run.acked;
         let indices: Vec<usize> = (0..acked.len()).collect();
-        let mut sim = Sim::with_files(seed, Config::default(), run.files);
-        process::run(&mut sim, |rt| {
+        let mut sim = Sim::with_files(seed, Config::default(), run.files.clone());
+        let drawn = process::run(&mut sim, |rt| {
             let (manifest, _) = adtb_store::storage::read_chain(&rt, TARGET).unwrap();
             let block = u64::from(manifest.header.log_block);
             let mut drawn = if every_case() {
@@ -450,32 +518,34 @@ fn each_commit_past_a_backup_restores_by_position_and_instant_as_the_source_held
                 chained += 1;
             }
             by_version += before_versions(&rt, &acked, run.migrated, chain_end);
-            for &k in &drawn {
-                let a = acked[k];
-                let next = acked.get(k + 1).map_or(a.at, |n| n.at);
-                shared += usize::from(sharing(&k));
-                let label = format!("seed {seed} commit {k} at {:?}", a.at);
-                let want = users_after(&acked, |b| b.at <= a.at);
-                let version = version_at(run.migrated, k);
-                let point = RestorePoint::Position(a.at);
-                let got = restored(&rt, &format!("p{k}.adt"), (point, version));
-                by_position += usize::from(assert_restores(got, &want, (a.at, a.at), end, &label));
-                let Some(want) = users_at(&acked, a.after) else {
-                    continue;
-                };
-                let point = RestorePoint::Instant(a.after);
-                let got = restored(&rt, &format!("t{k}.adt"), (point, version));
+            shared += drawn.iter().filter(|k| sharing(k)).count();
+            drawn
+        });
+        for k in drawn {
+            let a = acked[k];
+            let next = acked.get(k + 1).map_or(a.at, |n| n.at);
+            let label = format!("seed {seed} commit {k} at {:?}", a.at);
+            let version = version_at(run.migrated, k);
+            let at_instant = users_at(&acked, a.after);
+            let point = (a.at, at_instant.is_some().then_some(a.after), version);
+            let [position, instant] = restored_twice(&run.files, seed, point);
+            let want = users_after(&acked, |b| b.at <= a.at);
+            let got = position.expect("a restore by position");
+            by_position += usize::from(assert_restores(got, &want, (a.at, a.at), end, &label));
+            if let Some((want, got)) = at_instant.zip(instant) {
                 by_instant += usize::from(assert_restores(got, &want, (a.at, next), end, &label));
             }
-        });
+        }
     }
-    let seeds = sweep(0..4).count();
+    let seeds = seeds.len();
     assert_reached("a restore of the chain", chained, 2 * seeds);
     assert_reached("a restore before a schema version", by_version, 2 * seeds);
-    assert_reached("a crash the archive could not keep up with", held, 1);
     assert_reached("a restore by position", by_position, seeds);
     assert_reached("a restore by instant", by_instant, seeds);
-    assert_reached("a source crashed among its commits", crashed, 1);
+    assert_eq!(if crashes { seeds } else { 0 }, crashed, "sources crashed");
+    if crashes {
+        assert_reached("a crash the archive could not keep up with", held, 1);
+    }
     assert_reached(
         "a target sharing its log block with the next commit",
         shared,
