@@ -11,7 +11,7 @@ export interface Collector<T> {
   /** Returns whether a message of `kind` may come next. */
   takes(kind: GotKind): boolean;
   /** Takes a message of a kind that may come. Returns the reply once one completes it. */
-  take(kind: GotKind, body: Uint8Array): { readonly reply: T } | undefined;
+  take(kind: GotKind, body: Uint8Array): { readonly reply: T | Promise<T> } | undefined;
 }
 
 /** The reply to a Call: each element of its result, one for a result that is no set. */
@@ -38,14 +38,23 @@ function rowsOf(codec: Codec, type: Type, body: Uint8Array): Value[] {
   return whole(body, (r) => r.list(() => codec.decode(type, r)));
 }
 
-/** Returns a collector of a Call's reply, `result` the type its signature gives. */
+/**
+ * Returns a collector of a Call's reply, `result` the type its signature gives. It refuses a result
+ * that is no set and yet no one element, unless the End says that it is incomplete.
+ */
 export function called(codec: Codec, result: Type): Collector<CallReply> {
   const type = result.kind === "set" ? result.element : result;
   const rows: Value[] = [];
   return {
     takes: (kind) => kind === Got.Rows || kind === Got.End,
     take(kind, body) {
-      if (kind === Got.End) return { reply: { rows, end: endOf(body, rows.length) } };
+      if (kind === Got.End) {
+        const end = endOf(body, rows.length);
+        if (result.kind !== "set" && rows.length !== 1 && !end.incomplete) {
+          throw new MalformedError(`a result that is no set has ${rows.length} elements`);
+        }
+        return { reply: { rows, end } };
+      }
       for (const row of rowsOf(codec, type, body)) rows.push(row);
       return undefined;
     },

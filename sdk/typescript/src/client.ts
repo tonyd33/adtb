@@ -13,6 +13,7 @@ import {
 } from "./errors.ts";
 import { Got, type GotKind, HANDSHAKE_FRAME, MOST_BUFFERED, Sent, type SentKind } from "./frames.ts";
 import type { End } from "./end.ts";
+import { type Callable, type Returned, argsOf, bindsAlike, returned } from "./host.ts";
 import {
   type BeginOptions,
   type Binding,
@@ -152,6 +153,8 @@ export class Client {
   readonly #connection: Connection;
   readonly #credit: number;
   readonly #clientId: string;
+  /** The bundle bound, undefined on an ad hoc session. */
+  readonly #binding: Binding | undefined;
 
   private constructor(
     connection: Connection,
@@ -159,12 +162,14 @@ export class Client {
     known: Edition,
     credit: number,
     clientId: string,
+    binding: Binding | undefined,
   ) {
     this.#connection = connection;
     this.ready = ready;
     this.edition = known;
     this.#credit = credit;
     this.#clientId = clientId;
+    this.#binding = binding;
   }
 
   /**
@@ -213,7 +218,8 @@ export class Client {
         throw new ConnectError("edition", `the server serves the edition ${ready.edition}`);
       }
       connection.ready(ready.maxFrame, known);
-      return new Client(connection, ready, known, credit, Buffer.from(clientId).toString("hex"));
+      const id = Buffer.from(clientId).toString("hex");
+      return new Client(connection, ready, known, credit, id, o.binding);
     } catch (e) {
       connection.close();
       const why = e instanceof UnwrittenError && e.cause instanceof AdtbError ? e.cause : e;
@@ -280,6 +286,25 @@ export class Client {
     return this.startCall(ordinal, args, result, options).reply;
   }
 
+  /** Send `call` with the arguments `args`, with Cancel in the same write when `cancelled`. */
+  start<A, R>(
+    call: Callable<A, R>,
+    args: A,
+    options: CallOptions = {},
+    cancelled = false,
+  ): Pending<Returned<R>> {
+    const body = writeCall(call.ordinal, this.#args(call, args), this.#credit, options);
+    return this.#start(Sent.Call, body, returned(this.edition.codec, call), cancelled);
+  }
+
+  /** Returns the encoding of `args`, refusing a call of a bundle this connection does not bind. */
+  #args<A, R>(call: Callable<A, R>, args: A): Uint8Array {
+    if (this.#binding === undefined || !bindsAlike(this.#binding, call.binding)) {
+      throw new EncodeError(`the connection does not bind ${call.binding.bundle} as the call's code does`);
+    }
+    return argsOf(call, args);
+  }
+
   /** Send ad hoc `text`, with Cancel in the same write when `cancelled`. */
   startText(
     text: string,
@@ -322,6 +347,19 @@ export class Client {
   ): Request<CallReply> {
     return this.#numbered(numbers, Sent.Call, (codec) => called(codec, result), (n) =>
       writeCall(ordinal, args, this.#credit, options, n),
+    );
+  }
+
+  /** Returns `call` of `args` as `start` sends it, under the next of `numbers`. */
+  request<A, R>(
+    numbers: Numbers,
+    call: Callable<A, R>,
+    args: A,
+    options: CallOptions = {},
+  ): Request<Returned<R>> {
+    const held = this.#args(call, args);
+    return this.#numbered(numbers, Sent.Call, (codec) => returned(codec, call), (n) =>
+      writeCall(call.ordinal, held, this.#credit, options, n),
     );
   }
 

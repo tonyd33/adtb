@@ -135,15 +135,21 @@ export interface Prelude {
   readonly Some: bigint;
 }
 
+/** Which host values a sum has, by its constructors. */
+export type SumForm =
+  | { readonly form: "bool" | "literals" | "objects" }
+  /** `held` is the type of the value `Some` holds, undefined when the sum lists `None` alone. */
+  | { readonly form: "option"; readonly held: Type | undefined };
+
 const NAN_32 = 0x7fc0_0000;
 const NAN_64 = 0x7ff8_0000_0000_0000n;
 
 /** Reads and writes values of a type by the type alone, given the prelude's constructor ids. */
 export class Codec {
-  readonly #prelude: Prelude;
+  readonly prelude: Prelude;
 
   constructor(prelude: Prelude) {
-    this.#prelude = prelude;
+    this.prelude = prelude;
   }
 
   /** Returns whether `type` is the prelude sum of the ids `a` and `b`, or one constructor of it. */
@@ -152,29 +158,30 @@ export class Codec {
     return type.name !== "" && type.ctors.every((c) => c.tag === a || c.tag === b);
   }
 
-  #isBool(type: SumType): boolean {
-    return this.#is(type, this.#prelude.False, this.#prelude.True);
-  }
-
-  /** Returns the type of the value `Some` holds, if any, when `type` is the prelude's `Option`. */
-  #option(type: SumType): { readonly held: Type | undefined } | undefined {
-    if (!this.#is(type, this.#prelude.None, this.#prelude.Some)) return undefined;
-    const some = type.ctors.find((c) => c.tag === this.#prelude.Some);
-    if (some !== undefined && some.fields.length !== 1) return undefined;
-    return { held: some?.fields[0]?.type };
+  /** Returns the form of the host values of `type`. */
+  form(type: SumType): SumForm {
+    const { False, True, None, Some } = this.prelude;
+    if (this.#is(type, False, True)) return { form: "bool" };
+    if (this.#is(type, None, Some)) {
+      const some = type.ctors.find((c) => c.tag === Some);
+      if (some === undefined || some.fields.length === 1) {
+        return { form: "option", held: some?.fields[0]?.type };
+      }
+    }
+    return { form: type.ctors.every((c) => c.fields.length === 0) ? "literals" : "objects" };
   }
 
   /** Returns whether `null` is a host value of `type`. */
-  #nullable(type: Type): boolean {
+  nullable(type: Type): boolean {
     switch (type.kind) {
       case "record":
         return type.name === "" && type.fields.length === 0;
       case "sum":
-        return this.#option(type) !== undefined;
+        return this.form(type).form === "option";
       case "key":
-        return this.#nullable(type.value);
+        return this.nullable(type.value);
       case "newtype":
-        return this.#nullable(type.inner);
+        return this.nullable(type.inner);
       default:
         return false;
     }
@@ -219,7 +226,7 @@ export class Codec {
       case "Period":
         return new Period(r.i32(), r.i32());
       case "record":
-        return this.#nullable(type) ? null : this.#fields(type.fields, r, {});
+        return this.nullable(type) ? null : this.#fields(type.fields, r, {});
       case "sum":
         return this.#sum(type, r);
       case "set": {
@@ -261,16 +268,20 @@ export class Codec {
 
   #sum(type: SumType, r: Reader): Value {
     const ctor = this.#read(type, r);
-    if (this.#isBool(type)) return ctor.tag === this.#prelude.True;
-    const option = this.#option(type);
-    if (option !== undefined) {
-      const { held } = option;
-      if (ctor.tag === this.#prelude.None || held === undefined) return null;
-      const value = this.decode(held, r);
-      return this.#nullable(held) ? new Some(value) : value;
+    const as = this.form(type);
+    switch (as.form) {
+      case "bool":
+        return ctor.tag === this.prelude.True;
+      case "option": {
+        if (ctor.tag === this.prelude.None || as.held === undefined) return null;
+        const value = this.decode(as.held, r);
+        return this.nullable(as.held) ? new Some(value) : value;
+      }
+      case "literals":
+        return ctor.name;
+      case "objects":
+        return this.#fields(ctor.fields, r, { [CTOR]: ctor.name });
     }
-    if (enumerated(type)) return ctor.name;
-    return this.#fields(ctor.fields, r, { [CTOR]: ctor.name });
   }
 
   /** Returns the constructor and fields of the value of `type` that `r` holds next. */
@@ -344,7 +355,7 @@ export class Codec {
         return w.i32(p.days);
       }
       case "record":
-        if (this.#nullable(type)) {
+        if (this.nullable(type)) {
           if (value !== null) throw new EncodeError("the value of () is null");
           return;
         }
@@ -413,23 +424,26 @@ export class Codec {
 
   /** Returns the constructor of `type` that `value` is of, throwing an EncodeError when it is none. */
   chosen(type: SumType, value: Value): Chosen {
-    const { False, True, None } = this.#prelude;
-    if (this.#isBool(type)) {
-      if (typeof value !== "boolean") throw new EncodeError("the value is no boolean");
-      return { ctor: picked(type, (c) => c.tag === (value ? True : False)), fields: {} };
+    const { False, True, None } = this.prelude;
+    switch (this.form(type).form) {
+      case "bool":
+        if (typeof value !== "boolean") throw new EncodeError("the value is no boolean");
+        return { ctor: picked(type, (c) => c.tag === (value ? True : False)), fields: {} };
+      case "option": {
+        const ctor = picked(type, (c) => (c.tag === None) === (value === null));
+        const [held] = ctor.fields;
+        if (ctor.tag === None || held === undefined) return { ctor, fields: {} };
+        const inner = this.nullable(held.type) ? of(Some<Value>, value).value : value;
+        return { ctor, fields: { [held.name]: inner } };
+      }
+      case "literals":
+        return { ctor: picked(type, (c) => c.name === value), fields: {} };
+      case "objects": {
+        const object = typeof value === "object" && value !== null && Object.hasOwn(value, CTOR);
+        const name = object ? (value as Fields)[CTOR] : undefined;
+        return { ctor: picked(type, (c) => c.name === name), fields: value as Fields };
+      }
     }
-    const option = this.#option(type);
-    if (option !== undefined) {
-      const ctor = picked(type, (c) => (c.tag === None) === (value === null));
-      const [held] = ctor.fields;
-      if (ctor.tag === None || held === undefined) return { ctor, fields: {} };
-      const inner = this.#nullable(held.type) ? of(Some<Value>, value).value : value;
-      return { ctor, fields: { [held.name]: inner } };
-    }
-    if (enumerated(type)) return { ctor: picked(type, (c) => c.name === value), fields: {} };
-    const object = typeof value === "object" && value !== null && Object.hasOwn(value, CTOR);
-    const name = object ? (value as Fields)[CTOR] : undefined;
-    return { ctor: picked(type, (c) => c.name === name), fields: value as Fields };
   }
 }
 
@@ -440,11 +454,6 @@ function picked(type: SumType, is: (ctor: Ctor) => boolean): Ctor {
     throw new EncodeError(`the sum ${JSON.stringify(type.name)} has no such constructor`);
   }
   return ctor;
-}
-
-/** Returns whether each constructor of `type` is nullary, so its name alone is its host value. */
-function enumerated(type: SumType): boolean {
-  return type.ctors.every((c) => c.fields.length === 0);
 }
 
 function of<T>(cls: abstract new (...args: never[]) => T, value: unknown): T {

@@ -241,7 +241,7 @@ export function writeCall(
   request?: bigint,
 ): Uint8Array {
   return written((w) => {
-    w.uvarint(integer(ordinal, 1, 0xffff_ffff, "an ordinal"));
+    w.uvarint(integer(ordinal, 0, 0xffff_ffff, "an ordinal"));
     w.u8(0);
     w.u64(BigInt(credit));
     w.bytes(args);

@@ -1,5 +1,6 @@
+import type { End } from "./end.ts";
 import type { Request } from "./request.ts";
-import type { Fields } from "./value.ts";
+import type { Fields, Value } from "./value.ts";
 
 export abstract class AdtbError extends Error {
   /**
@@ -127,6 +128,21 @@ export class ServerError extends AdtbError {
   /** True for `Retry { Shutdown }`, which answers a call stopped while its commit was being made. */
   get unsettled(): boolean {
     return this.class === "Retry" && this.reason === "Shutdown";
+  }
+}
+
+/** The call took effect, but its reply was cut off before all of its result was sent. */
+export class IncompleteError extends AdtbError {
+  override readonly name = "IncompleteError";
+  readonly unsettled = false;
+  /** The elements of the result that arrived. */
+  readonly rows: readonly Value[];
+  readonly end: End;
+
+  constructor(rows: readonly Value[], end: End) {
+    super(`the call took effect and ${rows.length} elements of its result arrived, not all`);
+    this.rows = rows;
+    this.end = end;
   }
 }
 

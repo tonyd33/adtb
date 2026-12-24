@@ -13,7 +13,7 @@ import {
   textOf,
   typeOfJson,
 } from "./types.ts";
-import { Codec, prelude } from "./value.ts";
+import { Codec, type Prelude, prelude } from "./value.ts";
 
 /** The descriptor format versions this client accepts. */
 export const FORMATS: readonly number[] = [2];
@@ -128,15 +128,27 @@ export interface Bundle {
 export function readBundle(text: string): Bundle {
   const top = descriptor(text);
   // An edition's descriptor differs from a bundle's by its member `bundle` alone.
-  new Edition(JSON.stringify({ ...top, bundle: null }));
+  const stated = new Edition(JSON.stringify({ ...top, bundle: null }));
+  const known = edition(stated.name);
+  if (known !== undefined && !sameIds(known.codec.prelude, stated.codec.prelude)) {
+    throw new DescriptorError(`the constructor ids of Bool or Option are not those of ${known.name}`);
+  }
   const all = keyed(top["bundle"], ["name", "pins", "catalog", "calls"], "bundle");
+  const calls = arrayOf(all["calls"], "calls", callOf);
+  if (calls.some((c, i) => c.ordinal <= (calls[i - 1]?.ordinal ?? 0))) {
+    throw new DescriptorError("the calls are not in ordinal order");
+  }
   return {
     name: textOf(all["name"], "name"),
     edition: textOf(top["edition"], "edition"),
     pins: versionOf(all["pins"], "pins"),
     catalog: all["catalog"] === null ? undefined : versionOf(all["catalog"], "catalog"),
-    calls: arrayOf(all["calls"], "calls", callOf),
+    calls,
   };
+}
+
+function sameIds(a: Prelude, b: Prelude): boolean {
+  return a.False === b.False && a.True === b.True && a.None === b.None && a.Some === b.Some;
 }
 
 function versionOf(json: unknown, what: string): Version {

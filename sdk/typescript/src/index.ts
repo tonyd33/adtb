@@ -16,6 +16,7 @@ export {
   ConnectionError,
   DescriptorError,
   EncodeError,
+  IncompleteError,
   MalformedError,
   RefusedError,
   ServerError,
@@ -24,6 +25,8 @@ export {
 } from "./errors.ts";
 export type { ConnectReason, ErrorClass } from "./errors.ts";
 export type { End } from "./end.ts";
+export { Host, KeyHost, Mark, SumHost, Wire, version } from "./host.ts";
+export type { BaseHosts, Callable, Key, Newtype, Returned } from "./host.ts";
 export type {
   BeginOptions,
   Binding,
