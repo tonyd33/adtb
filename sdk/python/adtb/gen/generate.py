@@ -1,5 +1,4 @@
 import ast
-import json
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -23,7 +22,7 @@ from ..wiretype import (
 )
 from .descriptor import BundleCall, read_bundle
 from .layout import WIDTH, Doc, Group, flat, laid
-from .names import USED, Names, RefusedError, applied, camel, local, names_of, spelled
+from .names import USED, Names, RefusedError, applied, camel, local, names_of, spelled, written
 
 _HEADER = '"""The bundle {}, written by the generator of adtb\'s Python SDK. Do not edit."""\n'
 
@@ -89,8 +88,8 @@ def _by_tag(ctors: Iterable[Ctor]) -> list[Ctor]:
     return sorted(ctors, key=lambda c: c.tag)
 
 
-def _quoted(text: str) -> str:
-    return json.dumps(text, ensure_ascii=False)
+def _quoted(name: str) -> str:
+    return f'"{written(name)}"'
 
 
 def _call(to: str, *args: Doc) -> Doc:
@@ -435,7 +434,7 @@ def generate(text: str) -> str:
     binding = _bound(bundle.binding)
     if bundle.calls:
         binding += "\n\n_wire = adtb.Wire(BINDING)"
-    code = "\n".join([_HEADER.format(bundle.binding.bundle), *imports, "", binding])
+    code = "\n".join([_HEADER.format(written(bundle.binding.bundle)), *imports, "", binding])
     for item in module.items:
         apart = 1 if _is_plain(item) and _is_plain(code.rpartition("\n\n")[2]) else 2
         code += "\n" * (apart + 1) + item.rstrip()

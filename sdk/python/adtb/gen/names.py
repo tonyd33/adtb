@@ -1,3 +1,4 @@
+import json
 import keyword
 import re
 
@@ -13,6 +14,16 @@ USED = frozenset(
     + ["BINDING", "Decimal", "Literal", "NewType", "dataclass", "enum"]
 )
 """The names generated code uses beside those of its own items."""
+
+
+def written(name: str) -> str:
+    """
+    Returns `name` as code or a comment holds it, refusing one with a character that no name of a
+    descriptor has and that could end the text it is written into.
+    """
+    if not re.fullmatch("[A-Za-z0-9_:.-]*", name):
+        raise RefusedError(f"the name {json.dumps(name)} is no name of a descriptor")
+    return name
 
 
 def local(qualified: str, what: str) -> str:

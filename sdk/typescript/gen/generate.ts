@@ -5,7 +5,7 @@ import type { Argument, BaseKind, Ctor, Field, RecordType, SumType, Type } from 
 import type { Codec } from "../src/value.ts";
 import { applied as instance, local, suffix } from "./argument.ts";
 import { type Doc, laid, union } from "./layout.ts";
-import { Names, camel, identifier } from "./names.ts";
+import { Names, camel, identifier, quoted } from "./names.ts";
 
 const HEADER = `// Written by the generator of adtb's TypeScript SDK from the descriptor of a bundle. Do not edit.
 `;
@@ -63,7 +63,8 @@ interface Relation {
   readonly named: Set<number>;
 }
 
-const quoted = (text: string): string => JSON.stringify(text);
+/** Returns `text` as a message states it. */
+const shown = (text: string): string => JSON.stringify(text);
 const key = (type: Type | Named): string =>
   JSON.stringify(type, (_, v: unknown) => (typeof v === "bigint" ? String(v) : v));
 /** Returns what tells the type `named` from every other: its name and each of its arguments whole. */
@@ -115,7 +116,7 @@ class Module {
       case "key": {
         const none = { value: type.value, ctors: new Set<bigint>(), named: new Set<number>() };
         const known = this.#relations.get(type.relation) ?? none;
-        alike(known.value, type.value, `the key of ${quoted(type.relation)}`);
+        alike(known.value, type.value, `the key of ${shown(type.relation)}`);
         for (const c of type.ctors) known.ctors.add(c);
         known.named.add(new Set(type.ctors).size);
         this.#relations.set(type.relation, known);
@@ -125,7 +126,7 @@ class Module {
       case "record": {
         if (type.name !== "") {
           const known = this.#type(type, type);
-          const what = quoted(instance(type.name, type.args));
+          const what = shown(instance(type.name, type.args));
           alike(known.one ?? type, type, what);
           if (known.objects.size > 0) throw new DescriptorError(`${what} names two types`);
         }
@@ -136,7 +137,7 @@ class Module {
         const { form } = this.#codec.form(type);
         if (type.name !== "" && (form === "literals" || form === "objects")) {
           const known = this.#type(type, undefined);
-          const what = quoted(instance(type.name, type.args));
+          const what = shown(instance(type.name, type.args));
           for (const c of type.ctors) {
             const tagged = [...known[form].values()].find((other) => other.tag === c.tag);
             const other = known[form].get(c.name) ?? tagged ?? c;
@@ -164,7 +165,7 @@ class Module {
 
   /** Returns the name of the item of the declared type `named`, as `#item` does. */
   #typed(named: Named, write: (name: string) => void): string {
-    const described = `the type ${quoted(instance(named.name, named.args))}`;
+    const described = `the type ${shown(instance(named.name, named.args))}`;
     const name = (): string => local(named.name, described) + suffix(named.args ?? []);
     return this.#item(identity(named), described, name, write);
   }
@@ -331,7 +332,7 @@ class Module {
     const ids = (some: Iterable<bigint>): string[] => [...some].sort(byId).map((c) => `${c}n`);
     const own = ids(new Set(ctors));
     const every = ids(known.ctors);
-    const described = `the key of ${quoted(relation)}`;
+    const described = `the key of ${shown(relation)}`;
     const base = (): string => `${camel(local(relation, described))}Key`;
     const name = this.#item(`key of ${relation}`, described, base, (name) => {
       const value = this.#coded(known.value, `${name}Value`);
@@ -351,7 +352,7 @@ class Module {
 
   /** Write the callable of `call`. */
   call(call: BundleCall): void {
-    const name = this.#names.take(call.name, `the ${call.kind} ${quoted(call.name)}`);
+    const name = this.#names.take(call.name, `the ${call.kind} ${shown(call.name)}`);
     const types: Doc[] = [];
     const hosts: Doc[] = [];
     const params = new Set<string>();
@@ -388,7 +389,7 @@ export function generate(text: string, sdk = "adtb"): string {
   const bundle: Bundle = readBundle(text);
   const codec = edition(bundle.edition)?.codec;
   if (codec === undefined) {
-    throw new DescriptorError(`this SDK does not implement the edition ${quoted(bundle.edition)}`);
+    throw new DescriptorError(`this SDK does not implement the edition ${shown(bundle.edition)}`);
   }
   const module = new Module(codec, bundle.calls);
   for (const call of bundle.calls) module.call(call);
@@ -401,6 +402,6 @@ export function generate(text: string, sdk = "adtb"): string {
   ];
   const binding = `${laid(["export const BINDING: adtb.Binding = ", braces(members, ","), ";"])}\n`;
   const wire = bundle.calls.length === 0 ? [] : ["const wire = new adtb.Wire(BINDING);\n"];
-  const imported = `import * as adtb from ${quoted(sdk)};\n`;
+  const imported = `import * as adtb from ${JSON.stringify(sdk)};\n`;
   return [HEADER + "\n" + imported, binding, ...wire, ...module.items].join("\n");
 }

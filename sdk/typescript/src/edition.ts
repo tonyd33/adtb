@@ -139,8 +139,12 @@ export function readBundle(text: string): Bundle {
   if (calls.some((c, i) => c.ordinal <= (calls[i - 1]?.ordinal ?? 0))) {
     throw new DescriptorError("the calls are not in ordinal order");
   }
+  const name = textOf(all["name"], "name");
+  if (!/^[a-z][a-z0-9_-]*-[0-9][0-9.]*$/.test(name)) {
+    throw new DescriptorError(`the bundle's name ${JSON.stringify(name)} is no FAMILY-VERSION`);
+  }
   return {
-    name: textOf(all["name"], "name"),
+    name,
     edition: textOf(top["edition"], "edition"),
     pins: versionOf(all["pins"], "pins"),
     catalog: all["catalog"] === null ? undefined : versionOf(all["catalog"], "catalog"),

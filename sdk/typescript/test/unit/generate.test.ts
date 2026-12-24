@@ -348,6 +348,17 @@ test("a descriptor no code is generated for is refused by what it holds, and no 
     [described([one(TEXT)], { edition: "2099-01" }), 'this SDK does not implement the edition "2099-01"'],
     [described([one(TEXT)], { version: 2 }), "the descriptor's version is not one of 3"],
     [described([one({ kind: "Interval" } as unknown as Type)]), "a type is of no kind this client knows"],
+    [
+      described([one({ kind: "sum", name: "prelude::Bool", ctors: [{ tag: 2n, name: 'T"', fields: [] }] })]),
+      'the name "T\\"" is no name of a descriptor',
+    ],
+    ...['web-1.0\n*/', "web", "web-", "Web-1", "1-1", "web-1.x", ""].map(
+      (name) =>
+        [
+          described([]).replace('"web-1.0"', () => JSON.stringify(name)),
+          `the bundle's name ${JSON.stringify(name)} is no FAMILY-VERSION`,
+        ] as const,
+    ),
     [described([]).replace('"True":"2"', '"True":"3"'), "the constructor ids of Bool or Option are not those of 2026-10"],
   ];
   for (const [text, why] of refused) {

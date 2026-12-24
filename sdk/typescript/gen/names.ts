@@ -22,6 +22,17 @@ export function identifier(name: string, what: string): string {
   return name;
 }
 
+/**
+ * Returns `name` as code states it, a string, refusing one with a character that no name of a
+ * descriptor has: a type applied to its arguments has the punctuation of the schema language too.
+ */
+export function quoted(name: string): string {
+  if (!/^[A-Za-z0-9_:.\- ,|(){}]*$/.test(name)) {
+    throw new DescriptorError(`the name ${JSON.stringify(name)} is no name of a descriptor`);
+  }
+  return `"${name}"`;
+}
+
 /** Returns `name` in upper camel case: each part between underscores capitalised. */
 export function camel(name: string): string {
   return name

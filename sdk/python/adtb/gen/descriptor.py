@@ -71,8 +71,11 @@ def read_bundle(text: str) -> Bundle:
     calls = tuple([_call_of(each) for each in array_of(held["calls"], "calls")])
     if any(a.ordinal >= b.ordinal for a, b in pairwise(calls)):
         raise DescriptorError("the calls are not in ordinal order")
+    name = text_of(held["name"], "name")
+    if not re.fullmatch("[a-z][a-z0-9_-]*-[0-9][0-9.]*", name):
+        raise RefusedError(f"the bundle's name {json.dumps(name)} is no FAMILY-VERSION")
     binding = Binding(
-        text_of(held["name"], "name"),
+        name,
         _version_of(held["pins"], "pins"),
         known.name,
         None if held["catalog"] is None else _version_of(held["catalog"], "catalog"),

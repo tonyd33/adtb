@@ -1,4 +1,5 @@
 import keyword
+import json
 import os
 import random
 import re
@@ -633,6 +634,17 @@ class GenerateTest(unittest.TestCase):
             (
                 described(one(TEXT), version=2),
                 "a descriptor's version is none of (3,), or it is no JSON",
+            ),
+            (
+                described(one(SumType("prelude::Bool", (Ctor(2, 'T"'),)))),
+                r'the name "T\"" is no name of a descriptor',
+            ),
+            *(
+                (
+                    described().replace('"web-1.0"', json.dumps(name)),
+                    f"the bundle's name {json.dumps(name)} is no FAMILY-VERSION",
+                )
+                for name in ['web-1.0"""\nimport os', "web", "web-", "Web-1", "1-1", "web-1.x", ""]
             ),
             (
                 described().replace('"True": "2"', '"True": "3"'),
