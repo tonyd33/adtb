@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use adtb_sys::worker::HeldWait;
+use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::exec;
 use crate::runtime::Runtime;
@@ -9,6 +9,7 @@ use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Place, Stopped, Text
 use super::admitted::Admitted;
 use super::command::Running;
 use super::text::DynRows;
+use super::vacuuming::Asking;
 use super::{Entered, Error, TxnId};
 
 /// Why [`Engine::resumable`] stopped short.
@@ -118,30 +119,33 @@ impl<R: Runtime> Entered<'_, R> {
     /// Run the items of `admitted` as [`statements`](Engine::statements) does, except that a
     /// statement or command suspending on a wait halts with `Blocked`. A rerun with the same
     /// `progress` runs no command again that had run, and draws the values and the clock its items
-    /// had drawn. Once every item and command has run, ask `ended` whether their effects stand: on `false` take them back and fail
-    /// with `Cancelled`. A `verify` that suspends reads at the snapshot of `safe`.
+    /// had drawn. Once every item and command has run, ask `ended` whether their effects stand: on
+    /// `false` take them back and fail with `Cancelled`. A `verify` that suspends reads at the
+    /// snapshot of `safe`, and a `vacuum` waits for the one `asking` holds.
     pub(super) fn resumable(
         &self,
         id: TxnId,
-        (tx, safe): (&Txn, Option<&Txn>),
+        (tx, safe, asking): (&Txn, Option<&Txn>, &Asking),
         (admitted, progress): (&Admitted, &mut Progress),
         local: &mut Local,
         (bounds, ended): (Bounds, &mut dyn FnMut() -> bool),
     ) -> Result<Vec<DynRows>, Halted> {
         let p = admitted.prepared();
         let grant = (bounds.grant.as_ref()).expect("a call runs its items under its grant");
-        let run = Running { tx, p, safe, grant };
+        let run = Running {
+            tx,
+            p,
+            safe,
+            grant,
+            asking,
+        };
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
         tx.count_in(p.tally().cloned());
         let schema = p.schema();
         let text = Text {
-            schema,
-            terms: p.terms(),
-            items: p.roots(),
-            params: p.params(),
             clock: *progress.clock.get_or_insert_with(|| self.clock()),
-            caller: Some(p.caller()),
+            ..self.text(p)
         };
         let items = Bounds {
             kept: (!p.commands().is_empty()).then(|| progress.kept.clone()),
@@ -238,12 +242,15 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: Bounds,
     ) -> Result<Vec<DynRows>, Failure> {
         let bounds = Bounds {
-            wait: OnWait::Park(bounds.wait.leave(HeldWait::AuditGrant)),
+            wait: OnWait::Park(match bounds.wait {
+                OnWait::Park(own) => own,
+                OnWait::Suspend(()) => OwnThread::held_by(HeldWait::AuditGrant),
+            }),
             ..bounds
         };
         self.resumable(
             id,
-            (tx, None),
+            (tx, None, &Asking::default()),
             (admitted, &mut Progress::default()),
             local,
             (bounds, &mut || true),

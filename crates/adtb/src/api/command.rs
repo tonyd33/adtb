@@ -20,11 +20,13 @@ use crate::exec::{self, Val};
 use crate::plan::Node;
 use crate::runtime::Runtime;
 use crate::write::{
-    self, Bounds, Charge, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
+    self, Bounds, Charge, HoldWait, Items, Local, OnWait, Outcome, Rejection, Text, Txn,
+    VacuumHold, Vacuumed,
 };
 
 use super::settings::{Effect, Settings};
 use super::text::{DynRows, Issuer, Prepared, rows};
+use super::vacuuming::Asking;
 use super::{Capability, Engine, Entered, Error, unsupported};
 
 /// The rows [`Engine::swap_rows`] replaces.
@@ -343,6 +345,8 @@ pub(super) struct Running<'a> {
     pub(super) safe: Option<&'a Txn>,
     /// The call's grant, which every statement a command runs takes its memory from.
     pub(super) grant: &'a Arc<exec::Grant>,
+    /// The vacuum a `vacuum` that suspends waits for.
+    pub(super) asking: &'a Asking,
 }
 
 /// Where a command would run inside a transaction.
@@ -616,14 +620,22 @@ impl<R: Runtime> Engine<R> {
         Ok(rows(schema, ty, vec![row]))
     }
 
-    pub(super) fn text_of<'a>(&self, p: &'a Prepared, items: &'a [Tm]) -> Text<'a> {
+    /// Returns every item of `p` as the statements of one call.
+    pub(super) fn text<'a>(&self, p: &'a Prepared) -> Text<'a> {
         Text {
             schema: p.schema(),
             terms: p.terms(),
-            items: p.roots().over(items),
+            items: p.roots(),
             params: p.params(),
             clock: self.clock(),
             caller: Some(p.caller()),
+        }
+    }
+
+    pub(super) fn text_of<'a>(&self, p: &'a Prepared, items: &'a [Tm]) -> Text<'a> {
+        Text {
+            items: p.roots().over(items),
+            ..self.text(p)
         }
     }
 
@@ -720,13 +732,29 @@ impl<R: Runtime> Engine<R> {
         )))
     }
 
-    /// Vacuum `rel`. Returns one row per constructor relation.
+    /// Run the `vacuum` of `rel` in the text of `run`: on the calling thread, or on the engine's for
+    /// a call that suspends. Returns its rows.
     fn vacuumed(
         &self,
-        schema: &Schema,
+        Running {
+            p, grant, asking, ..
+        }: Running<'_>,
         rel: RelId,
-        (waiting, grant): (HoldWait<'_>, &Arc<exec::Grant>),
+        bounds: &Bounds,
     ) -> Result<DynRows, write::Error> {
+        let rows = |done: &Vacuumed| self.vacuumed_rows(p.schema(), done);
+        let waiting = HoldWait::of(bounds);
+        match waiting.stop(self.rt.now()).wait {
+            OnWait::Suspend(rerun) => self.vacuum_asked(rel, (asking, rerun), rows),
+            OnWait::Park(_) => {
+                let done = self.vacuum(rel, (waiting, Charge::Call(grant)))?;
+                Ok(rows(&done))
+            }
+        }
+    }
+
+    /// Returns the rows of a vacuum that did `done`, one per constructor relation.
+    fn vacuumed_rows(&self, schema: &Schema, done: &Vacuumed) -> DynRows {
         let ctors = engine_relation(schema, engine_rel::CONSTRUCTORS);
         let ty = Ty::Record(Fields::new([
             (
@@ -739,12 +767,8 @@ impl<R: Runtime> Engine<R> {
             ("freed".into(), Ty::Base(Base::Text)),
             ("removed".into(), Ty::Base(Base::I64)),
         ]));
-        let done = self.db.vacuum(rel, waiting)?;
-        if done.gathered() {
-            self.replan(Charge::Call(grant))?;
-        }
         let chunks = done.report.chunks;
-        let out = (done.ctors.into_iter())
+        let out = (done.ctors.iter())
             .map(|(id, heap)| {
                 Val::record(vec![
                     Val::Int(i64::from(id.get())),
@@ -756,7 +780,7 @@ impl<R: Runtime> Engine<R> {
                 ])
             })
             .collect();
-        Ok(rows(schema, ty, out))
+        rows(schema, ty, out)
     }
 
     /// Replace the row of constructor `setting` of `catalog::settings` by one holding the
@@ -945,7 +969,7 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
-        let Running { tx, p, safe, grant } = run;
+        let Running { tx, p, safe, .. } = run;
         let schema = p.schema();
         match c {
             Command::Explain { analyze, target } => {
@@ -991,7 +1015,7 @@ impl<R: Runtime> Entered<'_, R> {
                 let (document, text) = (node.document(&[]), node.text());
                 Ok(explained(schema, &document, &text, change))
             }
-            Command::Vacuum(rel) => self.vacuumed(schema, *rel, (HoldWait::of(&bounds), grant)),
+            Command::Vacuum(rel) => self.vacuumed(run, *rel, &bounds),
             Command::Verify(rel) => {
                 let found = self.verified(schema, *rel, (HoldWait::of(&bounds), safe))?;
                 if let Some(issuer) = &p.issuer {

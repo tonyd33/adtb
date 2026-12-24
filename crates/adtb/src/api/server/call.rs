@@ -18,7 +18,7 @@ use crate::runtime::{FatalIo, Instant, Runtime};
 use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::write::{
-    self, Awaited, Local, OnWait, Outcome, Produced, Production, Rerun, Text, Txn, either,
+    self, Awaited, Local, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
 };
 
 use super::super::admitted::Admitted;
@@ -26,7 +26,8 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::changes_data;
 use super::super::registered::Bound;
 use super::super::statements::Progress;
-use super::super::text::{DynRows, Prepared};
+use super::super::text::DynRows;
+use super::super::vacuuming::Asking;
 use super::super::{
     Closes, Engine, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId,
 };
@@ -193,6 +194,8 @@ pub(super) struct Call<R: Runtime> {
     phase: Phase<R>,
     /// The read whose safe snapshot a `verify` of the call reads at, begun once one waits for it.
     safe: Option<Deferring>,
+    /// The vacuum a `vacuum` of the call waits for.
+    asking: Asking,
     /// Set once an abort record of the call's transaction failed: that failure is then the
     /// call's reply, and no request of its owner replaces it.
     unrecorded: Cell<bool>,
@@ -248,6 +251,7 @@ impl<R: Runtime> Call<R> {
             grant: None,
             phase: Phase::Start,
             safe: None,
+            asking: Asking::default(),
             unrecorded: Cell::new(false),
             violated: None,
             txn,
@@ -581,6 +585,11 @@ impl<R: Runtime> Call<R> {
                 let watch = if d.safe { Watch::Ended } else { Watch::Pending };
                 return Ok((watch, None));
             }
+            Awaited::Vacuum => {
+                let asking = self.asking.borrow();
+                let watch = asking.as_ref().map(|a| a.watch(&e.rt, waker));
+                return Ok((watch.unwrap_or(Watch::Ended), None));
+            }
         };
         let watched = (watch == Watch::Pending).then(|| (xid, waker.clone()));
         Ok((watch, watched))
@@ -608,17 +617,6 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    fn text<'a>(&self, e: &Entered<'_, R>, p: &'a Prepared) -> Text<'a> {
-        Text {
-            schema: p.schema(),
-            terms: p.terms(),
-            items: p.roots(),
-            params: p.params(),
-            clock: e.clock(),
-            caller: Some(p.caller()),
-        }
-    }
-
     /// Start the output of the read `tx`, the transaction `id`: produced a unit at a time for
     /// one set-valued query, else formed whole.
     fn read(&mut self, e: &Entered<'_, R>, id: TxnId, tx: Txn) -> Result<Output<R>, Error> {
@@ -628,7 +626,7 @@ impl<R: Runtime> Call<R> {
             && matches!(p.terms().ty(p.items()[0]), Ty::Set(_) | Ty::NonEmpty(_));
         tx.count_in(p.tally().cloned());
         let produced = if streams {
-            e.db.produce(self.admitted.leave(), &tx, self.text(e, p), &self.bounds(e))
+            e.db.produce(self.admitted.leave(), &tx, e.text(p), &self.bounds(e))
         } else {
             Ok(None)
         };
@@ -746,7 +744,7 @@ impl<R: Runtime> Call<R> {
             let local = &mut Local::default();
             match e.resumable(
                 id,
-                (&tx, None),
+                (&tx, None, &self.asking),
                 (&self.admitted, &mut w.progress),
                 local,
                 (bounds, &mut || true),
@@ -861,7 +859,7 @@ impl<R: Runtime> Call<R> {
             };
             let (on, rerun) = match e.resumable(
                 id,
-                (&tx, self.safe()),
+                (&tx, self.safe(), &self.asking),
                 (&self.admitted, &mut c.progress),
                 &mut Local::default(),
                 (bounds, &mut || true),
@@ -963,7 +961,7 @@ impl<R: Runtime> Call<R> {
         let ran = open.with_local(|local| {
             e.resumable(
                 id,
-                (lent.txn(), None),
+                (lent.txn(), None, &self.asking),
                 (&self.admitted, &mut i.progress),
                 local,
                 (bounds, &mut ended),
@@ -1529,6 +1527,7 @@ fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
         )),
         Awaited::Gate(gate) => Wait::Gate(gate),
         Awaited::SafeSnapshot => Wait::SafeSnapshot,
+        Awaited::Vacuum => Wait::Vacuum,
     }
 }
 

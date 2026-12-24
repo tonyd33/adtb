@@ -110,7 +110,7 @@ pub(super) struct Stmt<'a, R: Runtime> {
     /// The spill file of the statement's own reads.
     spill: exec::Spill<R>,
     pub store: Arc<exec::Store<R>>,
-    drawn: RefCell<Held<BTreeMap<(Arena, Val), Val>>>,
+    drawn: RefCell<Held<Drawn>>,
     /// The values the runs of its item keep, and the item's position.
     kept: Option<(Arc<Kept>, usize)>,
     load: Cell<Option<i64>>,
@@ -136,24 +136,30 @@ impl Rel {
     }
 }
 
+/// The value drawn for each placeholder of each arena.
+type Drawn = BTreeMap<(Arena, Val), Val>;
+
 /// The values the items of a text drew, each by its item and its placeholder, which a rerun of the
 /// text draws again.
 #[derive(Debug, Default)]
-pub(crate) struct Kept(Lock<BTreeMap<(usize, (Arena, Val)), Val>>);
+pub(crate) struct Kept(Lock<BTreeMap<usize, Drawn>>);
 
 impl Kept {
-    /// Returns the value kept at `at`, else what `draw` draws, kept there from now on.
+    /// Returns the value of placeholder `p` kept for item `item`, else what `draw` draws, kept for
+    /// it from now on.
     fn drawn<R: Runtime>(
         &self,
         rt: &R,
-        at: (usize, (Arena, Val)),
+        (item, p): (usize, &(Arena, Val)),
         draw: impl FnOnce() -> Result<Val, Error>,
     ) -> Result<Val, Error> {
-        if let Some(v) = self.0.lock(rt).get(&at) {
+        let mut items = self.0.lock(rt);
+        let kept = items.entry(item).or_default();
+        if let Some(v) = kept.get(p) {
             return Ok(v.clone());
         }
         let v = draw()?;
-        self.0.lock(rt).insert(at, v.clone());
+        kept.insert(p.clone(), v.clone());
         Ok(v)
     }
 }
@@ -671,9 +677,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
             let (g, r) = occurrences[&occ];
             let v = match &self.kept {
-                Some((kept, item)) => {
-                    kept.drawn(&self.db.rt, (*item, key.clone()), || self.draw(g, r))?
-                }
+                Some((kept, item)) => kept.drawn(&self.db.rt, (*item, &key), || self.draw(g, r))?,
                 None => self.draw(g, r)?,
             };
             self.drawn.borrow_mut().insert(key, v.clone())?;

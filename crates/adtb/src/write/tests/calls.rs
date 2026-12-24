@@ -255,7 +255,9 @@ impl<R: Runtime> Resumable for Write<R> {
                         Awaited::Gate(gate) => {
                             (Ok(items.db.watch_gate(tx.xid(), gate, waker)), gate.xid())
                         }
-                        Awaited::SafeSnapshot => panic!("a write waits for no safe snapshot"),
+                        Awaited::SafeSnapshot | Awaited::Vacuum => {
+                            panic!("a write waits for no safe snapshot and no vacuum")
+                        }
                     };
                     match watched {
                         Ok(Watch::Ended) => {}

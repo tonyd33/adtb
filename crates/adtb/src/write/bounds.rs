@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
 use crate::exec;
 use crate::runtime::Instant;
@@ -30,22 +30,16 @@ impl OnWait<Rerun> {
 }
 
 impl<T> OnWait<T> {
-    /// Returns the leave to park for `wait`, which holds the thread even where others suspend.
-    pub(crate) fn leave(&self, wait: HeldWait) -> OwnThread {
-        match self {
-            OnWait::Suspend(_) => OwnThread::held_by(wait),
-            OnWait::Park(own) => *own,
-        }
-    }
-
-    /// Returns the leave of the thread a memory grant or a safe snapshot is waited for on.
+    /// Returns the leave of the thread that waits for a memory grant, for a safe snapshot or for
+    /// a vacuum's pace.
     ///
     /// Panics:
-    /// - The call suspends at a wait: it holds both before it runs what needs them.
+    /// - The call suspends at a wait: it holds its grant and its snapshot before it runs what needs
+    ///   them, and asks another thread to vacuum.
     pub(crate) fn parks(&self) -> OwnThread {
         match self {
             OnWait::Suspend(_) => {
-                panic!("a call that suspends holds its grant and its safe snapshot before it runs")
+                panic!("a call that suspends waits for no grant, safe snapshot or pace on a thread")
             }
             OnWait::Park(own) => *own,
         }

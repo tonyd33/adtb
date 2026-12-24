@@ -149,6 +149,8 @@ pub(super) enum Wait {
     /// names.
     Writer(String),
     Gate(Gate),
+    /// The vacuum it asked for.
+    Vacuum,
     /// Capacity for its next batch.
     Capacity,
     /// The acknowledgement of its output's drain.
@@ -174,6 +176,7 @@ impl Wait {
             Wait::Writer(of) => Reason::Internal(format!("a concurrent writer of {of}")),
             Wait::Gate(Gate::VacuumHolder) => internal("the vacuum lock"),
             Wait::Gate(Gate::Offline) => internal("an offline rebuild of a relation it writes"),
+            Wait::Vacuum => internal("the vacuum it asked for"),
             Wait::Capacity => internal("capacity for its next batch"),
             Wait::Drain => internal("the acknowledgement of its output's drain"),
             Wait::Claim => internal("the earlier requests of its transaction"),

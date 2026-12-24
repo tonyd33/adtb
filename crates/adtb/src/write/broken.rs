@@ -211,6 +211,7 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
                 format!("the statement waits for transaction {}", gate.xid().get())
             }
             Awaited::SafeSnapshot => "the statement waits for a safe snapshot".to_owned(),
+            Awaited::Vacuum => "the command waits for a vacuum".to_owned(),
         },
     }
 }

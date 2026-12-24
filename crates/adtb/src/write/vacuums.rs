@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_lang::types::RelId;
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
 use adtb_store::daemon::Poke;
 use adtb_sys::lock::Lock;
@@ -114,7 +114,7 @@ impl<R: Runtime> Database<R> {
             .pacer
             .charge(&self.rt, *began)
             .map(|gap| self.rt.now() + gap);
-        let slept = self.sleep_until(stop, until, io, stop.wait.leave(HeldWait::VacuumPace));
+        let slept = self.sleep_until(stop, until, io, stop.wait.parks());
         *began = self.rt.now();
         slept
     }

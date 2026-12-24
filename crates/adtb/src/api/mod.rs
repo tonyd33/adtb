@@ -50,6 +50,7 @@ mod text;
 mod txn;
 mod txn_id;
 pub mod typed;
+mod vacuuming;
 mod value;
 mod verify;
 mod windows;

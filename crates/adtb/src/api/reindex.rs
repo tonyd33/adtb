@@ -18,6 +18,7 @@ use crate::write::{self, Failure, Found, Rebuild};
 
 use super::Engine;
 use super::text::{DynRows, rows};
+use super::vacuuming::Vacuums;
 use super::verify::{Job, Started};
 
 /// What the running rebuild jobs need of the engine.
@@ -26,6 +27,7 @@ pub(super) struct Jobs<R: Runtime> {
     pub(super) threads: Lock<Vec<ThreadId>>,
     /// The jobs whose threads are about to return.
     finished: Lock<Vec<ThreadId>>,
+    pub(super) vacuums: Vacuums,
 }
 
 impl<R: Runtime> Default for Jobs<R> {
@@ -34,6 +36,7 @@ impl<R: Runtime> Default for Jobs<R> {
             me: Lock::new(GatedWeak::new()),
             threads: Lock::default(),
             finished: Lock::default(),
+            vacuums: Vacuums::default(),
         }
     }
 }

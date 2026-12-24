@@ -91,7 +91,7 @@
 "crates/adtb/src/write/schema.rs" = 1
 
 [held_wait_kinds]
-"crates/adtb-sys/src/worker.rs" = 6
+"crates/adtb-sys/src/worker.rs" = 5
 
 [held_waits]
 "crates/adtb/src/api/bundle.rs" = 1
@@ -108,7 +108,6 @@
 "crates/adtb/src/write/mod.rs" = 1
 "crates/adtb/src/write/restore.rs" = 3
 "crates/adtb/src/write/restore_whole.rs" = 1
-"crates/adtb/src/write/vacuums.rs" = 1
 
 [id_from_raw]
 "crates/adtb-exec/src/exec/layout.rs" = 1
@@ -222,6 +221,7 @@
 "crates/adtb/src/api/maintenance.rs" = 1
 "crates/adtb/src/api/registered/plans.rs" = 1
 "crates/adtb/src/api/txn.rs" = 2
+"crates/adtb/src/api/vacuuming.rs" = 1
 "crates/adtb/src/write/mod.rs" = 3
 "crates/adtb/src/write/reindex.rs" = 2
 
@@ -607,7 +607,7 @@
 "crates/adtb/src/write/apply.rs" = 4
 "crates/adtb/src/write/change.rs" = 5
 "crates/adtb/src/write/check.rs" = 6
-"crates/adtb/src/write/eval.rs" = 20
+"crates/adtb/src/write/eval.rs" = 21
 "crates/adtb/src/write/input.rs" = 14
 "crates/adtb/src/write/insert.rs" = 9
 "crates/adtb/src/write/keyed.rs" = 5

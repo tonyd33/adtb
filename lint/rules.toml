@@ -811,7 +811,7 @@ exclude = [
 [rule.rows.held_wait_kinds]
 kind = "ratchet"
 why = "Each variant is a wait that holds a scheduler's worker, and with every worker held the server answers no one."
-fix = "Make the wait suspend its call, then delete its variant. VacuumPace, AuditGrant, SwitchGate, BundleWriter and DamagedVerify go with the ticket served-waits-hold-workers; PrivateDatabase stays, since no other call can hold what it waits for. A variant that comes to cover a second wait does not count."
+fix = "Make the wait suspend its call, then delete its variant. AuditGrant, SwitchGate, BundleWriter and DamagedVerify go with the ticket served-waits-hold-workers; PrivateDatabase stays, since no other call can hold what it waits for. A variant that comes to cover a second wait does not count."
 
 [rule.rows.held_waits]
 kind = "ratchet"

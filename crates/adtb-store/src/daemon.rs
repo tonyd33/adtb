@@ -77,6 +77,8 @@ roles! {
     Background = "background", daemon: true, latches: true, work: Timed;
     /// The background vacuum.
     Vacuum = "vacuum", daemon: true, latches: true, work: Due;
+    /// The thread running the vacuums calls of a server wait for.
+    ServedVacuum = "served vacuum", daemon: false, latches: true, work: Asked;
     /// The reaper of transactions past their limits.
     Reaper = "transaction reaper", daemon: true, latches: true, work: Asked;
     /// The closer of each window of query statistics, writing it to the file.

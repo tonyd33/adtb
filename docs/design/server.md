@@ -814,8 +814,8 @@ unit at a time under supplied capacity when the query reads no temp,
 volatile or file rows, generates no values, and compiles to a root
 query forming a set. Every other result is formed whole, bounded only
 by the call's grant, a write's after its commit, and handed out in
-batches as capacity allows. Ad hoc commands run within one step and
-may occupy its worker.
+batches as capacity allows. An ad hoc command but `vacuum` does its work
+within one step and may occupy its worker.
 The statement limit of a produced read counts only the time its units
 run, not its waits for capacity; a slow reader meets the stream idle
 limit instead.
@@ -876,15 +876,21 @@ the rows it answered. Every item reads the clock of the first run, and
 an item of a text with a command draws the generated keys its first run
 drew, which the call holds outside its memory grant. A command runs every statement it needs
 under the call's memory grant and asks for no other.
+A `vacuum` through a session runs on one engine thread, which runs the
+vacuums asked for in turn, and its call waits for it as for a
+transaction. Calls that ask for a vacuum of one relation before it
+begins share it. A vacuum stops once no call waits for it, and at a
+close or a compaction's switch; in process, `vacuum` runs on the
+program's thread.
 I/O waits, commit's wait for durability among them, block their worker,
 which hands on the completions it receives.
 
 These waits still hold a worker, or a connection's step, one variant of
-`adtb_sys::worker::HeldWait` each: the sleep between the steps of a
-paced vacuum; the memory grant of an audit row, and another
-transaction's write of a row the engine writes; a compaction or `apply migrations`
-switching the engine; another write of the deployed bundles; and the
-vacuum lock of a `verify` of a database quarantined whole. A database an open, a restore or a proof holds alone may be
+`adtb_sys::worker::HeldWait` each: the memory grant of an audit row, and
+another transaction's write of a row the engine writes; a compaction or
+`apply migrations` switching the engine; another write of the deployed
+bundles; and the vacuum lock of a `verify` of a database quarantined
+whole. A database an open, a restore or a proof holds alone may be
 waited for on any thread, since no other call holds anything of it.
 
 The memory grant does not yet decide when the queue's head runs. The synchronous facade must retain

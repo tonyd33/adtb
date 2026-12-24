@@ -132,6 +132,8 @@ pub enum Awaited {
     Gate(Gate),
     /// A snapshot no read-write transaction can make unsafe, for a `verify` to read.
     SafeSnapshot,
+    /// The end of the vacuum the call asked for.
+    Vacuum,
 }
 
 impl From<PageError> for Error {

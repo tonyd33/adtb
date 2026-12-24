@@ -85,14 +85,19 @@ fn sent(c: &mut Client, text: &str, limit: Option<Duration>) {
     c.message(1, Kind::CallText, &body.write().expect("the text encodes"));
 }
 
-/// Returns how many calls the database shows waiting for a safe snapshot.
-fn waiting(db: &Database<SimRuntime>) -> usize {
-    let text = "from c in sys::calls where c.state == Waiting { on: SafeSnapshot } select c.id";
-    let shown = (db.query_text(text, &[], &adtb::CallOptions::default())).expect("the calls read");
+/// Returns how many rows the one query `text` answers.
+fn shown(db: &Database<SimRuntime>, text: &str) -> usize {
+    let shown = (db.query_text(text, &[], &adtb::CallOptions::default())).expect("the rows read");
     let rows: Vec<adtb::Value> = (shown.items.into_iter().flatten())
         .collect::<Result<_, _>>()
         .expect("each row reads");
     rows.len()
+}
+
+/// Returns how many calls the database shows waiting for a safe snapshot.
+fn waiting(db: &Database<SimRuntime>) -> usize {
+    let text = "from c in sys::calls where c.state == Waiting { on: SafeSnapshot } select c.id";
+    shown(db, text)
 }
 
 #[track_caller]
@@ -280,16 +285,183 @@ fn a_command_after_a_deferrable_read_is_answered() {
     }
 }
 
-/// A server that shuts down beside a waiting verify, the transaction it waits for without a
-/// limit, returns, whether the verify's client has left or waits for its answer, which is then
-/// `Retry { Shutdown }`.
+/// Texts that wait for a vacuum that does not end, each as a text's first command and as a later
+/// one.
+const BEHIND: [&str; 6] = [
+    "vacuum shop::customers",
+    "explain from c in shop::customers select c\nvacuum shop::customers",
+    "verify shop::customers",
+    "explain from c in shop::customers select c\nverify shop::customers",
+    "set setting RetryLimit = { retries: 3 }",
+    "explain from c in shop::customers select c\nset setting RetryLimit = { retries: 3 }",
+];
+
+/// What ends a call that waits for a vacuum that does not end.
+const ENDS: [Cause; 3] = [Cause::Cancel, Cause::Limit, Cause::Disconnect];
+
+/// Returns the database `web` may maintain, with 200 dead rows and no vacuum making progress.
+fn stalled(rt: &SimRuntime, db: Database<SimRuntime>) -> Database<SimRuntime> {
+    let db = unlimited(rt, db);
+    let authority = db.role_authority();
+    (authority.grant_capability("web", adtb::Capability::Configure, false))
+        .expect("the capability");
+    let inserts: Vec<String> = (0..200)
+        .map(|i| format!("insert shop::customers {{ name: \"{}\" }}", name(i)))
+        .collect();
+    write(&db, &inserts.join("\n"));
+    write(&db, "delete c in shop::customers where true");
+    write(&db, "set setting VacuumBudget = { io: 0.0, cpu: 1.0 }");
+    db
+}
+
+/// Returns how many relations `sys::vacuums` shows a vacuum of.
+fn vacuumed(db: &Database<SimRuntime>) -> usize {
+    shown(db, "from v in sys::vacuums select v.relation")
+}
+
+/// Wait until no call runs, each of them waiting or ended.
+fn settled(rt: &SimRuntime, db: &Database<SimRuntime>, case: &str) {
+    let by = rt.now() + WAIT;
+    while shown(
+        db,
+        "from c in sys::calls where c.state == Running select c.id",
+    ) > 0
+    {
+        assert!(rt.now() < by, "{case}: a call runs on");
+        nap(rt, Duration::from_millis(10));
+    }
+}
+
+/// Hold a vacuum a call waits for at a budget of 0 beside a call of each of [`BEHIND`], ended in
+/// turn by each of [`ENDS`]. Every other connection is answered meanwhile, the vacuum runs while
+/// its first call waits for it, and it stops once that call is cancelled.
+fn behind(seed: u64, reached: &Arc<Mutex<BTreeMap<(&'static str, Cause), usize>>>) {
+    let db = Arc::new(Mutex::new(None));
+    let (kept, reached) = (db.clone(), reached.clone());
+    served_to(
+        seed,
+        0,
+        Ending::Prompt,
+        move |rt, db| {
+            let db = stalled(rt, db);
+            *kept.lock().expect("unpoisoned") = Some(db.clone());
+            db
+        },
+        move |rt, addr| {
+            let db = db.lock().expect("unpoisoned").take().expect("prepared");
+            let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
+            let mut first = ready(rt, addr, None).0;
+            let mut calls: Vec<(Client, &'static str, Cause)> = (0..BEHIND.len())
+                .map(|n| {
+                    let end = ENDS[(seed as usize + n) % ENDS.len()];
+                    (ready(rt, addr, None).0, BEHIND[n], end)
+                })
+                .collect();
+            sent(&mut first, BEHIND[0], None);
+            nap(rt, Duration::from_millis(20));
+            for (c, text, end) in &mut calls {
+                sent(c, text, (*end == Cause::Limit).then_some(LIMIT));
+            }
+            nap(rt, Duration::from_millis(50));
+            let case = format!("seed {seed}");
+            settled(rt, &db, &case);
+            let left = calls
+                .iter()
+                .filter(|(_, _, end)| *end != Cause::Limit)
+                .count();
+            assert!(
+                shown(&db, "from c in sys::calls select c.id") > left,
+                "{case}: the calls wait"
+            );
+            for c in &mut idle {
+                pinged(c, &case);
+            }
+            for (c, text, end) in calls {
+                let case = format!("{case}, {text:?} ended by {end:?}");
+                *(reached.lock().expect("unpoisoned"))
+                    .entry((text, end))
+                    .or_default() += 1;
+                ended(c, end, &case);
+            }
+            nap(rt, Duration::from_millis(200));
+            assert_eq!(1, vacuumed(&db), "{case}: the first call's vacuum runs on");
+            first.message(1, Kind::Cancel, &[]);
+            let last = last_within(&mut first, SOON, &case);
+            assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "{case}");
+            nap(rt, Duration::from_millis(200));
+            assert_eq!(
+                0,
+                vacuumed(&db),
+                "{case}: no vacuum runs that no call waits for"
+            );
+            drop(db);
+            idle.into_iter().chain([first]).for_each(Client::close);
+            Vec::new()
+        },
+    );
+}
+
 #[test]
-fn a_shutdown_beside_a_waiting_verify_returns() {
-    for (seed, stays) in profile::sweep(90..94).flat_map(|s| [(s, false), (s, true)]) {
-        served_to(seed, 0, Ending::Prompt, unlimited, move |rt, addr| {
+fn every_command_that_waits_for_a_vacuum_leaves_every_other_connection_answered() {
+    let reached = Arc::new(Mutex::new(BTreeMap::new()));
+    let short = |r: &BTreeMap<(&'static str, Cause), usize>| {
+        let all = BEHIND.iter().flat_map(|t| ENDS.map(|e| (*t, e)));
+        all.filter(|k| r.get(k).copied().unwrap_or(0) < 2)
+            .collect::<Vec<_>>()
+    };
+    profile::sweep_until(120..126, &mut |seed| {
+        behind(seed, &reached);
+        !short(&reached.lock().expect("unpoisoned")).is_empty()
+    });
+    let reached = reached.lock().expect("unpoisoned");
+    assert_eq!(Vec::<(&str, Cause)>::new(), short(&reached), "{reached:?}");
+}
+
+/// A vacuum that does not end lets a compaction switch: the vacuum stops, and the call that waits
+/// for it ends as each call does whose scheduler shuts down, with `Retry { Shutdown }`.
+#[test]
+fn a_compaction_switches_beside_a_call_that_waits_for_its_vacuum() {
+    let db = Arc::new(Mutex::new(None));
+    let kept = db.clone();
+    let prepare = move |rt: &SimRuntime, db: Database<SimRuntime>| {
+        let db = stalled(rt, db);
+        *kept.lock().expect("unpoisoned") = Some(db.clone());
+        db
+    };
+    served_to(130, 0, Ending::Prompt, prepare, move |rt, addr| {
+        let db = db.lock().expect("unpoisoned").take().expect("prepared");
+        let mut c = ready(rt, addr, None).0;
+        sent(&mut c, BEHIND[0], None);
+        nap(rt, Duration::from_millis(50));
+        write(&db, "compact into \"moved.adt\"");
+        let by = rt.now() + WAIT;
+        while shown(&db, "from j in sys::jobs select j.id") > 0 {
+            assert!(rt.now() < by, "the compaction ends");
+            nap(rt, Duration::from_millis(10));
+        }
+        let last = last_within(&mut c, LIMIT, "the call at the switch");
+        assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&last));
+        assert_eq!(0, vacuumed(&db), "no vacuum is left running");
+        c.close();
+        Vec::new()
+    });
+}
+
+/// A server that shuts down beside a call waiting for a transaction without a limit or for a
+/// vacuum that does not end returns, whether the call's client has left or waits for its answer,
+/// which is then `Retry { Shutdown }`.
+#[test]
+fn a_shutdown_beside_a_waiting_call_returns() {
+    let texts = [VERIFY, BEHIND[0], BEHIND[1]];
+    let cases = texts.into_iter().flat_map(|t| [(t, false), (t, true)]);
+    for (seed, (text, stays)) in
+        profile::sweep(90..93).flat_map(|s| cases.clone().map(move |c| (s, c)))
+    {
+        let prepare = if text == VERIFY { unlimited } else { stalled };
+        served_to(seed, 0, Ending::Prompt, prepare, move |rt, addr| {
             let (w, _) = writer(rt, addr);
             let mut v = ready(rt, addr, None).0;
-            sent(&mut v, VERIFY, None);
+            sent(&mut v, text, None);
             nap(rt, Duration::from_millis(50));
             if !stays {
                 v.close();
