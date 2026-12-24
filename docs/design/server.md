@@ -762,7 +762,8 @@ cover is refused with `Denied` ``role `NAME` may not run this text``,
 and a command whose requirement the role lacks with `Denied` naming
 the requirement. The embedded owner's role runs any text. The engine decides a command from the parsed text at
 submit, before checking it against the schema, and decides the same
-again when the task leaves the queue, before it runs: a revoke or role
+again when the task leaves the queue, before it runs; text of an
+interactive transaction it judges once, in its turn (below). A revoke or role
 drop while queued stops the task with `Denied`. A revoke or drop while
 the statement runs does not stop it. A refusal for a lack of privilege, also
 of `verify` rows holding a `Violation` witness, writes a `Denied` row of
@@ -829,9 +830,28 @@ requests of one session are queued, running or draining, a request of
 another is refused `TransactionBusy` at the submit, and requests of one
 session run in the order submitted, each waiting without a worker for
 the one before it to let go of the transaction. A request lets go when
-its task ends: once drained, cancelled or dropped. A call settles
-`Provisional`, with the position of the transaction's snapshot, when
-its statements end; a later cancel, drop or idle expiry abandons its
+its task ends: once drained, cancelled or dropped. `submit_text_in`
+decides at the submit only the caller, the transaction, the options and
+the admission: text is parsed, judged and checked in its turn, against
+the temp relations the requests before it left, and what refuses it
+there is its task's completion. A client so has the refusal of an ill-
+formed text no sooner than the answers to the requests of the
+transaction it sent before it. The check runs in one step on a worker
+and is part of the call: a deadline or a transaction limit that has
+passed when the turn comes refuses the text unchecked, one that passes
+during the check refuses a text the check admits, as the call then
+starts, and nothing cuts the check short but the budget of compiling the
+text. The statement limit counts from the first statement, after the
+check. A text not yet checked counts against the admission queue's
+bounds, one entry with the bytes of its text and its parameters, from
+its submit until its turn comes, however long the transaction is busy,
+so it is refused `Overloaded` at the submit as any call is; one whose
+checked form alone passes the byte bound is refused in its turn. Its row
+of `sys::calls` is `Queued` with a fingerprint of eight zero bytes. A
+call settles `Provisional`, with the position of the transaction's
+snapshot, once its statements have ended, its results are formed and its
+`Call` row is written; a failure of any of the three takes back its
+effects. A later cancel, drop or idle expiry abandons its
 remaining output, marks the completion incomplete and leaves its
 effects. Cancelling or dropping a
 Begin, Commit or Rollback does not stop it, and none of them takes a

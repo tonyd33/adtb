@@ -538,10 +538,10 @@ impl<R: Runtime> Entered<'_, R> {
         let Some(id) = opts.request else {
             return Ok(None);
         };
-        let malformed = |what: &str| Err(Error::malformed(format!("a request number on {what}")));
         if txn.is_some() {
-            return malformed("a call of an interactive transaction, whose Commit carries it");
+            return Err(numbered_in_txn());
         }
+        let malformed = |what: &str| Err(Error::malformed(format!("a request number on {what}")));
         let statement = match work {
             Work::Manage(issued) => Some(issued.statement.word()),
             Work::Text | Work::Registered(_) => p.commands().first().map(|c| word(&c.command)),
@@ -561,6 +561,13 @@ impl<R: Runtime> Entered<'_, R> {
         let hash = call_hash(&call.role, &call.origin, &call.args);
         self.admit_request(id, hash).map(Some)
     }
+}
+
+/// Returns the refusal of a request number on a call of an interactive transaction.
+pub(super) fn numbered_in_txn() -> Error {
+    Error::malformed(
+        "a request number on a call of an interactive transaction, whose Commit carries it",
+    )
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ use super::requests::{self, Admission};
 use super::result::{Completion, Layout};
 use super::store::Changes;
 use super::tables::{CallOrigin, CallRow, CommitBy};
-use super::task::{Out, Request, Shared, TaskOptions, stopped};
+use super::task::{Ending, Out, Request, Shared, TaskOptions, stop, wake_ended};
 use super::transaction::{Claim, Open};
 use crate::api::expiry::Lent;
 use crate::api::txn::expired;
@@ -351,7 +351,7 @@ impl<R: Runtime> Call<R> {
     /// call queues for it again, ordered by its transaction's start, before the phase resumes.
     fn advance(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
         loop {
-            if self.txn.as_ref().is_some_and(|c| !c.ready(waker)) {
+            if self.txn.as_ref().is_some_and(|c| c.turn(waker).is_none()) {
                 self.shared.waits(Wait::Claim);
                 let deadline = self.admitted.entry().deadline;
                 return Ok(deadline.map_or(Step::Wait, Step::WaitUntil));
@@ -1524,46 +1524,48 @@ impl<R: Runtime> Resumable for Call<R> {
         step
     }
 
-    /// Settle the call as stopped, in a later step while its audit row waits for the engine.
-    fn stop(mut self: Box<Self>, why: Stopped) {
-        let mut err = self.stopping.take().unwrap_or_else(|| stopped(why));
-        if let Some(handle) = self.engine.upgrade() {
-            let entered = handle.step();
-            if let Some(failed) = handle.enter().failed_storage() {
-                err = failed;
-            } else if let Ok(Some(e)) = &entered {
-                err = self.audited(e, err);
-            } else if let (Ok(None), true) = (&entered, self.role_call.is_some())
-                && why != Stopped::ShutDown
-            {
-                self.release();
-                self.give_back_grant();
-                self.stopping = Some(err);
-                return handle.enter().scheduler().resume(self);
-            }
-        }
-        self.end(err);
+    fn stop(self: Box<Self>, why: Stopped) {
+        stop(self, why);
     }
 
     fn fatal(mut self: Box<Self>, failure: FatalIo) {
-        self.end(Error::stopped(&failure));
+        wake_ended(&mut *self, Error::stopped(&failure));
     }
 }
 
-impl<R: Runtime> Call<R> {
-    /// Settle the call as failed with `err`. While the engine closes, its observer is woken once
-    /// the close has ended.
-    fn end(&mut self, err: Error) {
-        self.fail(err);
-        let wakers = self.shared.deferred();
-        let now = match self.close.lock(&self.shared.rt).as_mut() {
-            Some(c) => {
-                c.kept.extend(wakers);
-                Vec::new()
-            }
-            None => wakers,
-        };
-        now.into_iter().for_each(Waker::wake);
+impl<R: Runtime> Ending<R> for Call<R> {
+    fn engine(&self) -> Option<Handle<R>> {
+        self.engine.upgrade()
+    }
+
+    fn close(&self) -> &Closes {
+        &self.close
+    }
+
+    fn shared(&self) -> &Arc<Shared<R>> {
+        &self.shared
+    }
+
+    fn stopping(&mut self) -> Option<Error> {
+        self.stopping.take()
+    }
+
+    fn unrecorded(&self) -> bool {
+        self.role_call.is_some()
+    }
+
+    fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
+        Call::audited(self, e, err)
+    }
+
+    fn give_back(&mut self, err: Error) {
+        self.stopping = Some(err);
+        self.release();
+        self.give_back_grant();
+    }
+
+    fn fail(&mut self, err: Error) {
+        Call::fail(self, err);
     }
 }
 

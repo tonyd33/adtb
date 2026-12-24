@@ -29,6 +29,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 mod transaction;
+mod unchecked;
 
 use crate::api::entered::{Enters, RETRY, WeakHandle};
 use std::collections::BTreeSet;

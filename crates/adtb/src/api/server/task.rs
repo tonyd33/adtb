@@ -14,17 +14,19 @@ use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::saturated;
-use crate::exec::{self, Grant, Refusal, Refused, Stopped, Val};
+use crate::exec::{self, Entry, Grant, Refusal, Refused, Resumable, Stopped, Val};
 use crate::runtime::Runtime;
 
 use super::super::admitted::Admitted;
-use super::super::{CallOptions, CancelToken, Error, Limit, RejectReason, RetryReason};
+use super::super::{
+    CallOptions, CancelToken, Closes, Entered, Error, Limit, RejectReason, RetryReason,
+};
 use super::RoleSession;
 use super::activity::{Facts, Wait};
 use super::call::{Call, RoleCall, Work};
 use super::requests::RequestId;
 use super::result::{Completion, Format, Layout, ResultBatch};
-use super::transaction::Claim;
+use super::transaction::{Claim, Place};
 
 /// The options of a submitted call.
 #[derive(Clone, Debug, Default)]
@@ -200,6 +202,12 @@ impl<R: Runtime> Shared<R> {
         let s = self.state.lock(&self.rt);
         let grant = s.grant.upgrade().filter(|_| s.granted);
         (s.started, s.waiting.clone(), grant.map_or(0, |g| g.limit()))
+    }
+
+    /// Fail with what the call's owner asked, once it has asked the call to stop.
+    pub(super) fn requested(&self) -> Result<(), Error> {
+        let requested = self.state.lock(&self.rt).request;
+        requested.map_or(Ok(()), |r| Err(r.error()))
     }
 
     /// Record that the call waits for `wait`, keeping the instant it queued for its grant.
@@ -599,24 +607,51 @@ pub(super) fn submit<R: Runtime>(
     handle: &Handle<R>,
     (admitted, work): (Admitted, Work),
     role_call: Option<RoleCall<R>>,
-    mut opts: TaskOptions,
+    opts: TaskOptions,
     txn: Option<Claim<R>>,
 ) -> Result<Task<R>, Error> {
     let request =
         (handle.call()?).admit_call(admitted.prepared(), &work, role_call.as_ref(), &opts, &txn)?;
+    let entry = admitted.entry();
+    let facts = role_call.as_ref().map(|c| {
+        let (query, fingerprint) = admitted.prepared().fingerprint();
+        let clock = handle.enter().clock();
+        let deadline = opts.call.deadline.map(super::super::micros);
+        let facts = Facts::new(c.session.clone(), query, clock, entry.priority, deadline);
+        facts.checked(fingerprint);
+        Arc::new(facts)
+    });
+    launch(
+        handle,
+        (entry, None),
+        facts.clone(),
+        opts,
+        |shared, opts| {
+            Box::new(Call::new(
+                handle,
+                shared,
+                (admitted, work),
+                (role_call, facts),
+                opts,
+                (txn, request),
+            ))
+        },
+    )
+}
+
+/// Admit the call `make` makes of its shared state and its options to the scheduler as a task
+/// queued at `entry`, not to start before the turn of the place given comes. `facts` describe a
+/// role's call.
+pub(super) fn launch<R: Runtime>(
+    handle: &Handle<R>,
+    (entry, place): (Entry, Option<Place<R>>),
+    facts: Option<Arc<Facts>>,
+    mut opts: TaskOptions,
+    make: impl FnOnce(Arc<Shared<R>>, TaskOptions) -> Box<dyn Resumable>,
+) -> Result<Task<R>, Error> {
     let e = handle.enter();
     let sched = e.scheduler();
     let rt = &e.rt;
-    let entry = admitted.entry();
-    let facts = role_call.as_ref().map(|c| {
-        Arc::new(Facts::new(
-            c.session.clone(),
-            admitted.prepared().fingerprint(),
-            e.clock(),
-            entry.priority,
-            opts.call.deadline.map(super::super::micros),
-        ))
-    });
     let shared = Arc::new(Shared {
         rt: rt.clone(),
         state: Lock::new(State::default()),
@@ -638,21 +673,24 @@ pub(super) fn submit<R: Runtime>(
         let id = t.on_cancel(Waker::from(stopper.clone()));
         (t, id)
     });
-    let call = Call::new(
-        handle,
-        shared.clone(),
-        (admitted, work),
-        (role_call, facts),
-        opts,
-        (txn, request),
-    );
-    match sched.admit(entry, Box::new(call)) {
+    let call = make(shared.clone(), opts);
+    let queued = match &place {
+        Some(_) => sched.admit_held(entry, call),
+        None => sched.admit(entry, call),
+    };
+    match queued {
         Ok(admitted) => {
             if stopper.admitted.set(admitted.clone()).is_err() {
                 panic!("a call is admitted once");
             }
             if caller.as_ref().is_some_and(|(t, _)| t.is_cancelled()) {
                 stopper.wake_by_ref();
+            }
+            if let Some(place) = place {
+                let waker = admitted.waker();
+                if place.first(&waker) {
+                    waker.wake();
+                }
             }
             Ok(Task {
                 parts: Gated::new(Parts { shared, admitted }),
@@ -687,6 +725,67 @@ pub(super) fn refusal(reason: Refusal, bound: usize) -> Error {
             reason: RetryReason::Shutdown,
         },
     }
+}
+
+/// A call that settles as failed, its audit row written first.
+pub(super) trait Ending<R: Runtime>: Resumable + Sized {
+    fn engine(&self) -> Option<Handle<R>>;
+
+    fn close(&self) -> &Closes;
+
+    fn shared(&self) -> &Arc<Shared<R>>;
+
+    /// Take what stopped the call, given to [`Ending::give_back`] while its audit row waits.
+    fn stopping(&mut self) -> Option<Error>;
+
+    /// Returns whether its audit row is still to be written.
+    fn unrecorded(&self) -> bool;
+
+    /// Record the failure `err`, or the owner's request that replaces it. Returns the error to
+    /// settle with.
+    fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error;
+
+    /// Let go of what the call holds of its transaction and the budget, `err` its answer once its
+    /// audit row is written.
+    fn give_back(&mut self, err: Error);
+
+    /// Settle the call as failed with `err`, keeping the wakers to wake for [`Shared::notify`].
+    fn fail(&mut self, err: Error);
+}
+
+/// Settle `call` as stopped, in a later step while its audit row waits for the engine.
+pub(super) fn stop<R: Runtime, C: Ending<R>>(mut call: Box<C>, why: Stopped) {
+    let mut err = call.stopping().unwrap_or_else(|| stopped(why));
+    if let Some(handle) = call.engine() {
+        let entered = handle.step();
+        if let Some(failed) = handle.enter().failed_storage() {
+            err = failed;
+        } else if let Ok(Some(e)) = &entered {
+            err = call.audited(e, err);
+        } else if let (Ok(None), true) = (&entered, call.unrecorded())
+            && why != Stopped::ShutDown
+        {
+            call.give_back(err);
+            return handle.enter().scheduler().resume(call);
+        }
+    }
+    wake_ended(&mut *call, err);
+}
+
+/// Settle `call` as failed with `err`. While the engine closes, its observer is woken once the
+/// close has ended.
+pub(super) fn wake_ended<R: Runtime>(call: &mut impl Ending<R>, err: Error) {
+    call.fail(err);
+    let shared = call.shared();
+    let wakers = shared.deferred();
+    let now = match call.close().lock(&shared.rt).as_mut() {
+        Some(c) => {
+            c.kept.extend(wakers);
+            Vec::new()
+        }
+        None => wakers,
+    };
+    now.into_iter().for_each(Waker::wake);
 }
 
 /// Returns the error of a call the scheduler stopped for `why`.

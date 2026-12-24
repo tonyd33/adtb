@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::exec::{self, Entry, Priority};
-use crate::runtime::Runtime;
+use crate::runtime::{Instant, Runtime};
 use crate::write::{Ask, Bounds, Leave, OnWait, Stop, Txn};
 
 use super::server::Judged;
@@ -32,6 +32,17 @@ impl Admitted {
     pub(super) fn loading(self) -> Admitted {
         Admitted {
             leave: Leave::loading(),
+            ..self
+        }
+    }
+
+    /// Returns the call queued as one admitted at `start`.
+    pub(super) fn queued_since(self, start: Instant) -> Admitted {
+        Admitted {
+            entry: Entry {
+                start,
+                ..self.entry
+            },
             ..self
         }
     }

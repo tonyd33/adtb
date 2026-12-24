@@ -30,6 +30,7 @@ use super::result::Completion;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CommitBy, RoleId, service};
 use super::task::{Shared, State, Task, TaskOptions, refusal, served, stopped, submit};
+use super::unchecked;
 
 /// Whose a transaction is: the role that began it, and the registration and versions it was
 /// bound to, none for an ad hoc session.
@@ -141,10 +142,10 @@ impl<R: Runtime> Open<R> {
         let seq = c.next;
         c.next += 1;
         c.queue.push_back((seq, None));
-        Ok(Claim {
+        Ok(Claim(Place {
             open: self.clone(),
             seq,
-        })
+        }))
     }
 
     /// Returns the options of a call of the transaction: its principal, and the earlier of the
@@ -172,7 +173,7 @@ impl<R: Runtime> Open<R> {
 
     /// Refuse a call `p` the transaction cannot run, with `Invalid`: a command, a deferrable
     /// block, or a write of a read-only transaction.
-    fn admits(&self, p: &Prepared) -> Result<(), Error> {
+    pub(super) fn admits(&self, p: &Prepared) -> Result<(), Error> {
         for c in p.commands() {
             outside_transaction(&c.command)?;
         }
@@ -206,12 +207,6 @@ impl<R: Runtime> Open<R> {
         self.carried.lock(&self.rt).admit(at, p)
     }
 
-    /// Returns the schema holding the temp relations the transaction's calls declared, `None`
-    /// before a text call ends without failing.
-    pub(super) fn temps(&self) -> Option<Compiled> {
-        self.carried.lock(&self.rt).temps().cloned()
-    }
-
     /// Keep what `call`, answered with `reply`, leaves the transaction, as [`Carried::leave`] does.
     pub(super) fn leave(&self, call: Carrying, reply: Result<(), &Error>) {
         self.carried.lock(&self.rt).leave(call, reply);
@@ -241,19 +236,48 @@ impl<R: Runtime> Open<R> {
 }
 
 /// A request's place in its transaction's claim, released when dropped.
-pub(super) struct Claim<R: Runtime> {
+pub(super) struct Claim<R: Runtime>(Place<R>);
+
+/// Where a request stands in its transaction's claim, which it does not hold.
+#[derive(Clone)]
+pub(super) struct Place<R: Runtime> {
     open: Arc<Open<R>>,
     seq: u64,
 }
 
+/// The turn of the request holding a claim: every request received before it has let go, and
+/// none after it runs while the claim is held.
+pub(super) struct Turn<'c, R: Runtime>(&'c Claim<R>);
+
+impl<R: Runtime> Turn<'_, R> {
+    /// Returns the schema holding the temp relations the transaction's calls declared, `None`
+    /// before a text call ends without failing.
+    pub(super) fn temps(&self) -> Option<Compiled> {
+        let open = self.0.open();
+        open.carried.lock(&open.rt).temps().cloned()
+    }
+}
+
 impl<R: Runtime> Claim<R> {
     pub(super) fn open(&self) -> &Arc<Open<R>> {
-        &self.open
+        &self.0.open
     }
 
-    /// Returns whether every request received before this one has let go of the claim; else
-    /// register `waker` to be woken once they have.
-    pub(super) fn ready(&self, waker: &Waker) -> bool {
+    pub(super) fn place(&self) -> &Place<R> {
+        &self.0
+    }
+
+    /// Returns the request's turn once every request received before it has let go of the claim;
+    /// else register `waker` to be woken once they have.
+    pub(super) fn turn(&self, waker: &Waker) -> Option<Turn<'_, R>> {
+        self.0.first(waker).then_some(Turn(self))
+    }
+}
+
+impl<R: Runtime> Place<R> {
+    /// Returns whether it is the request's turn; else register `waker` as [`Claim::turn`] does,
+    /// unless the claim was released.
+    pub(super) fn first(&self, waker: &Waker) -> bool {
         let mut c = self.open.claims.lock(&self.open.rt);
         let mut queue = c.queue.iter_mut();
         if queue.next().is_some_and(|(seq, _)| *seq == self.seq) {
@@ -268,15 +292,16 @@ impl<R: Runtime> Claim<R> {
 
 impl<R: Runtime> Drop for Claim<R> {
     fn drop(&mut self) {
+        let Place { open, seq: own } = &self.0;
         let next = {
-            let mut c = self.open.claims.lock(&self.open.rt);
-            c.queue.retain(|(seq, _)| *seq != self.seq);
+            let mut c = open.claims.lock(&open.rt);
+            c.queue.retain(|(seq, _)| seq != own);
             if c.queue.is_empty() {
                 c.owner = None;
             }
             c.queue.front_mut().and_then(|(_, w)| w.take())
         };
-        self.open.rest();
+        open.rest();
         if let Some(w) = next {
             w.wake();
         }
@@ -324,7 +349,7 @@ impl<R: Runtime> Control<R> {
                 commit,
                 request,
             } => {
-                if !claim.ready(waker) {
+                if claim.turn(waker).is_none() {
                     return Ok(None);
                 }
                 let ended = end(e, claim.open(), *commit, request.as_mut());
@@ -659,11 +684,10 @@ impl<R: Runtime> Through<'_, R> {
         let e = self.engine()?;
         let claim = self.claimed(&e, txn, Naming::Call)?;
         let opts = claim.open().options(opts)?;
-        let temps = claim.open().temps();
-        let (admitted, work, call, _open) =
-            (self.session).admit_text(&e, (text, temps.as_ref(), false), params, &opts)?;
-        claim.open().admits(admitted.prepared())?;
-        submit(&e, (admitted, work), Some(call), opts, Some(claim))
+        if opts.request.is_some() {
+            return Err(requests::numbered_in_txn());
+        }
+        unchecked::submit(&e, self.session, claim, (text, params), opts)
     }
 }
 
@@ -708,11 +732,12 @@ impl<R: Runtime> RoleSession<R> {
     /// Submit ad hoc `text` as a call of transaction `txn`, as
     /// [`submit_text`](RoleSession::submit_text) submits it outside one.
     ///
-    /// The call runs once every request of the transaction received before it has let go of
-    /// the transaction. A call that fails, or is cancelled or dropped before its statements end,
-    /// takes back its effects and leaves the transaction open, except that a failure ending the
-    /// transaction, such as a serialization failure, aborts it. One cancelled or dropped after
-    /// its statements end keeps its effects and abandons its remaining output.
+    /// The call is checked and runs once every request of the transaction received before it has
+    /// let go of the transaction: text the check refuses completes the task as failed. A call that
+    /// fails, or is cancelled or dropped before its statements end, takes back its effects and
+    /// leaves the transaction open, except that a failure ending the transaction, such as a
+    /// serialization failure, aborts it. One cancelled or dropped after its statements end keeps
+    /// its effects and abandons its remaining output.
     ///
     /// Errors:
     /// - `UnknownTransaction` for a transaction that does not exist, has ended other than at a

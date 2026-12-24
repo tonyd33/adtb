@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use adtb_lang::ids::{CatCtorId, CatRelId, engine_ctor as k, engine_field as f, engine_rel};
@@ -59,7 +59,7 @@ pub(in crate::api) struct Live {
     /// The wall instant it was issued, in microseconds.
     started: i64,
     /// The row of `catalog::bundles` of the bundle it last bound.
-    bundle: std::sync::OnceLock<i64>,
+    bundle: OnceLock<i64>,
     terminated: AtomicBool,
     whose: Whose,
 }
@@ -70,7 +70,7 @@ impl Live {
             id,
             principal: principal.to_owned(),
             started,
-            bundle: std::sync::OnceLock::new(),
+            bundle: OnceLock::new(),
             terminated: AtomicBool::new(false),
             whose,
         }
@@ -104,7 +104,8 @@ impl Live {
 pub(super) struct Facts {
     session: Arc<Live>,
     query: Option<i64>,
-    fingerprint: [u8; 8],
+    /// Unset for a text not yet checked.
+    fingerprint: OnceLock<[u8; 8]>,
     started: i64,
     priority: Priority,
     deadline: Option<i64>,
@@ -113,7 +114,7 @@ pub(super) struct Facts {
 impl Facts {
     pub(super) fn new(
         session: Arc<Live>,
-        (query, fingerprint): (Option<i64>, [u8; 8]),
+        query: Option<i64>,
         started: i64,
         priority: Priority,
         deadline: Option<i64>,
@@ -121,11 +122,21 @@ impl Facts {
         Facts {
             session,
             query,
-            fingerprint,
+            fingerprint: OnceLock::new(),
             started,
             priority,
             deadline,
         }
+    }
+
+    /// Record the fingerprint of the call, once it is checked.
+    pub(super) fn checked(&self, fingerprint: [u8; 8]) {
+        self.fingerprint.get_or_init(|| fingerprint);
+    }
+
+    /// Returns the call's fingerprint, eight zero bytes while its text is not yet checked.
+    fn fingerprint(&self) -> [u8; 8] {
+        self.fingerprint.get().copied().unwrap_or_default()
     }
 
     pub(super) fn session(&self) -> &Live {
@@ -320,7 +331,7 @@ impl<R: Runtime> Activity<R> {
                         None => return None,
                         Some(w) => w.reason(),
                     };
-                    Some((id, facts.session.id, facts.query, facts.fingerprint, on))
+                    Some((id, facts.session.id, facts.query, facts.fingerprint(), on))
                 })
                 .collect()
         };
@@ -398,7 +409,7 @@ impl<R: Runtime> Activity<R> {
                 Val::Int(id),
                 Val::Int(saturated(facts.session.id)),
                 (facts.query).map_or_else(Val::none, |q| Val::some(Val::Int(q))),
-                Val::Bytes(facts.fingerprint.as_slice().into()),
+                Val::Bytes(facts.fingerprint().as_slice().into()),
                 Val::Instant(facts.started),
                 state,
                 engine_value(schema, priority(facts.priority), Vec::new())?,

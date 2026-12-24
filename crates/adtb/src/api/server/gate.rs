@@ -15,7 +15,7 @@ use super::super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::super::bundle::bundle_name;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::{Callee, Registered};
-use super::super::text::{Issuer, Prepared, TextError, declared};
+use super::super::text::{Issuer, Parsed, Prepared, TextError, declared};
 use super::super::{Entered, Error, OWNER_ROLE, RejectReason};
 use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
@@ -114,19 +114,10 @@ impl<R: Runtime> RoleSession<R> {
             let err = Error::invalid(format!("parameter `{name}` has no type of the schema"));
             return Err(failed(&names_hash(&names), err));
         }
-        let args = match parsed.as_ref().ok().and_then(|p| passphrases(p.items())) {
-            Some(secret) => {
-                let typed: Vec<_> = params
-                    .iter()
-                    .filter(|(n, ..)| !secret.contains(n))
-                    .map(|(n, t, v)| (*n, t, v))
-                    .collect();
-                match args_hash(e.schema(), &typed) {
-                    Ok(args) => args,
-                    Err(err) => return Err(failed(&names_hash(&names), err)),
-                }
-            }
-            None => names_hash(&names),
+        let given = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
+        let args = match text_args(e.schema(), parsed.as_ref().ok().map(Parsed::items), given) {
+            Ok(args) => args,
+            Err(err) => return Err(failed(&names_hash(&names), err)),
         };
         let capability_only = parsed
             .as_ref()
@@ -305,7 +296,7 @@ impl<R: Runtime> RoleAuthority<R> {
     /// role and a role lacking `adhoc`, or `assert` when `assertion` is given, with `Denied`
     /// recorded in the audit. A database quarantined whole has no grants to read, and the embedded
     /// owner holds `adhoc` without them.
-    fn admit_caller(
+    pub(super) fn admit_caller(
         &self,
         session: &RoleSession<R>,
         text: &[u8; 32],
@@ -664,6 +655,42 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
         }
     }
     out
+}
+
+/// Returns the audit's arguments hash of a text of `items`, `None` when it does not parse, with
+/// `params` as parameters: that of the names alone unless each passphrase it gives is known.
+///
+/// Preconditions: every declaration a type of `params` names is one of `schema`.
+fn text_args(
+    schema: &Schema,
+    items: Option<&[AdhocItem]>,
+    mut params: Vec<(&str, &Ty, &Val)>,
+) -> Result<[u8; 32], Error> {
+    let Some(secret) = items.and_then(passphrases) else {
+        let names: Vec<String> = params.iter().map(|(n, ..)| (*n).to_owned()).collect();
+        return Ok(names_hash(&names));
+    };
+    params.retain(|(n, ..)| !secret.contains(n));
+    args_hash(schema, &params)
+}
+
+/// Returns the audit's arguments hash of `text` with `params`, stopped before its check, as its
+/// check would have.
+pub(super) fn unchecked_args(
+    schema: &Schema,
+    text: &str,
+    params: &[(String, Ty, Val)],
+) -> [u8; 32] {
+    let parsed = Prepared::parsed(text);
+    let items = parsed.as_ref().ok().map(Parsed::items);
+    let given = params.iter().map(|(n, t, v)| (n.as_str(), t, v)).collect();
+    (params.iter().all(|(_, ty, _)| declared(schema, ty)))
+        .then(|| text_args(schema, items, given).ok())
+        .flatten()
+        .unwrap_or_else(|| {
+            let names: Vec<String> = params.iter().map(|(n, ..)| n.clone()).collect();
+            names_hash(&names)
+        })
 }
 
 /// Returns the audit's arguments hash of a text whose values do not print: that of their names.
