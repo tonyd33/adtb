@@ -586,7 +586,7 @@ class ClockTest(unittest.TestCase):
             waits = threading.Thread(target=wait)
             waits.start()
             until = time.monotonic() + PATIENCE
-            while not c._connection._polling and time.monotonic() < until:
+            while not c._connection._gate.locked() and time.monotonic() < until:
                 time.sleep(0.001)
             for _ in range(3):
                 self.now += 33

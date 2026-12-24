@@ -4,9 +4,10 @@ import selectors
 import socket
 import ssl
 import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from time import monotonic
 from typing import Any
@@ -155,6 +156,10 @@ class Connection:
     """
     Carries `protocol` over `sock`, within the calls of its threads: it starts none of its own, and
     reads while a thread waits. One thread at a time moves the bytes of all.
+
+    An interrupt leaves none of its locks held: each is a lock of `threading` that a `with` takes,
+    which Python interrupts only before it is taken or after it is let go. What tells that a thread
+    polls is such a lock too.
     """
 
     def __init__(self, sock: socket.socket, protocol: Protocol, timeout: float) -> None:
@@ -162,12 +167,15 @@ class Connection:
         self._protocol = protocol
         self._timeout = timeout
         self._since = monotonic()
-        # Guards every field below, the protocol and the socket. A thread that polls lets go of it.
-        self._turn = threading.Condition()
-        # Held while a thread waits for its turn, so that one that polls again at once goes behind.
+        # Guards every field below, the protocol and the socket. `_alone` takes it.
+        self._lock = threading.Lock()
+        # Held while a thread waits for the lock, so that one that takes it again at once goes
+        # behind.
         self._door = threading.Lock()
-        self._polling = False
-        self._waiting = 0
+        # Held by the thread that polled last until its poll ends. Any other sleeps until then.
+        self._gate = threading.Lock()
+        # One object for each wait under way.
+        self._waits: set[object] = set()
         sock.setblocking(False)
         self._wake, self._woken = socket.socketpair()
         self._wake.setblocking(False)
@@ -180,53 +188,65 @@ class Connection:
     def ended(self) -> bool:
         return self._protocol.ended is not None
 
-    @contextmanager
-    def _held(self) -> Iterator[Protocol]:
-        """Lend the protocol to this thread alone. Close the socket once the connection ended."""
-        with self._door:
-            self._turn.acquire()
-        try:
-            yield self._protocol
-        finally:
-            if self._protocol.ended is not None:
-                self._close()
-            self._turn.release()
+    def _alone[T](self, do: Callable[[], T], *, again: bool = False) -> T:
+        """
+        Do `do` while no other thread moves bytes or touches the protocol, after every thread that
+        waits to when `again`. Close the socket once the connection ended.
+        """
+        if again:
+            with self._door:
+                pass
+        with nullcontext() if again else self._door, self._lock:
+            try:
+                return do()
+            finally:
+                if self._protocol.ended is not None:
+                    self._close()
 
-    @contextmanager
-    def acting(self) -> Iterator[Protocol]:
+    def act[T](self, do: Callable[[Protocol], T]) -> T:
         """
-        Lend the protocol, brought up to date with what has arrived, then write what it is to send.
+        Do `do` with the protocol brought up to date with what has arrived, then write what it is to
+        send.
         """
-        with self._held() as protocol:
-            while not self._polling and protocol.ended is None and self._step():
+        protocol = self._protocol
+
+        def acted() -> T:
+            while protocol.ended is None and self._step():
                 if protocol.waited:
                     break
-            yield protocol
-            self._flush()
+            made = do(protocol)
+            self._guarded(self._send)
+            if protocol.outgoing:
+                self._notice()
+            return made
+
+        made = self._alone(acted)
+        if protocol.outgoing:
+            self._until(lambda: not protocol.outgoing)
+        return made
 
     def wait(self, reply: Reply[Any]) -> None:
         """Return once `reply` is done."""
-        with self._held():
-            self._until(lambda: reply.done)
+        self._until(lambda: reply.done)
 
     def handshake(self) -> None:
         """Return once the server is Ready or the connection ended."""
-        with self.acting() as protocol:
-            self._until(lambda: protocol.ready is not None or protocol.ended is not None)
+        protocol = self._protocol
+        self._until(lambda: protocol.ready is not None or protocol.ended is not None)
 
-    def push(self, act: Callable[[Protocol], None]) -> None:
-        """Do `act` and send what it is to send without waiting for the socket to take it."""
-        with self._held() as protocol:
-            act(protocol)
-            if protocol.outgoing:
-                with self._guarded():
-                    self._send()
-            if self._polling:
-                self._notice()
+    def push(self, do: Callable[[Protocol], None]) -> None:
+        """Do `do` and send what it is to send without waiting for the socket to take it."""
+
+        def pushed() -> None:
+            do(self._protocol)
+            self._guarded(self._send)
+            self._notice()
+
+        self._alone(pushed)
 
     def _close(self) -> None:
         """Close the socket, or wake the thread that polls it, which then does."""
-        if self._polling:
+        if self._gate.locked():
             self._notice()
             return
         self._selector.close()
@@ -234,73 +254,78 @@ class Connection:
             sock.close()
 
     def _notice(self) -> None:
-        """Wake the thread that polls."""
-        try:
-            self._wake.send(b"\0")
-        except BlockingIOError:
-            pass
-
-    def _flush(self) -> None:
-        with self._guarded():
-            self._send()
-        if self._protocol.outgoing:
-            if self._polling:
-                self._notice()
-            self._until(lambda: not self._protocol.outgoing)
+        """Wake the thread that polls, if one does, to look at what has changed."""
+        if self._gate.locked():
+            try:
+                self._wake.send(b"\0")
+            except BlockingIOError:
+                pass
 
     def _until(self, done: Callable[[], bool]) -> None:
-        """Move bytes, or wait while another thread does, until `done`."""
-        if self._waiting == 0:
-            self._since = monotonic()
-        self._waiting += 1
+        """Move bytes, or sleep while another thread polls, until `done`."""
+        wait = object()
+        again = False
         try:
-            while not done():
-                if self._polling:
-                    self._turn.wait()
-                    continue
-                moved = self._step()
-                if moved:
-                    self._turn.notify_all()
-                if not done():
-                    self._poll(again=moved)
+            while True:
+                gate = threading.Lock()
+                with gate:
+                    turn = self._alone(partial(self._turn, wait, gate, done), again=again)
+                    if turn is None:
+                        return
+                    at, left = turn
+                    if at is gate:
+                        self._selector.select(left)
+                        again = left == 0
+                        continue
+                with at:
+                    again = False
         finally:
-            self._waiting -= 1
-            self._turn.notify_all()
+            self._waits.discard(wait)
 
-    def _poll(self, *, again: bool) -> None:
-        """Let other threads have their turn until the socket may move, or at once `again`."""
-        left = 0.0 if again else self._since + self._timeout - monotonic()
-        if not again and left <= 0:
-            self._protocol.end(ConnectionLostError("timeout", "the server was silent for too long"))
-            return
-        writes = selectors.EVENT_WRITE if self._protocol.outgoing else 0
-        self._selector.modify(self._sock, selectors.EVENT_READ | writes)
-        self._polling = True
-        self._turn.release()
-        try:
-            self._selector.select(left)
-        finally:
-            with self._door:
-                self._turn.acquire()
-            self._polling = False
+    def _turn(
+        self, wait: object, gate: threading.Lock, done: Callable[[], bool]
+    ) -> tuple[threading.Lock, float] | None:
+        """
+        Move the bytes the socket takes and has now for `wait`. Returns None once `done`, `gate` and
+        for how long to poll while holding it, or the gate of the thread that polls.
+        """
+        if done():
+            return None
+        if not self._waits:
+            self._since = monotonic()
+        self._waits.add(wait)
+        if self._gate.locked():
+            return self._gate, 0
         try:
             self._woken.recv(_CHUNK)
         except BlockingIOError:
             pass
+        moved = self._step()
+        if done():
+            return None
+        left = 0.0 if moved else self._since + self._timeout - monotonic()
+        if not moved and left <= 0:
+            self._protocol.end(ConnectionLostError("timeout", "the server was silent for too long"))
+            return None
+        writes = selectors.EVENT_WRITE if self._protocol.outgoing else 0
+        self._selector.modify(self._sock, selectors.EVENT_READ | writes)
+        self._gate = gate
+        return gate, left
 
     def _step(self) -> bool:
         """Send and receive what the socket takes and has now. Returns whether a byte moved."""
-        with self._guarded():
-            return self._moved()
+        moved = self._guarded(self._moved)
+        if moved:
+            self._notice()
+        return moved
 
-    @contextmanager
-    def _guarded(self) -> Iterator[None]:
+    def _guarded(self, move: Callable[[], bool]) -> bool:
         """
-        End the connection on an exception, such as a KeyboardInterrupt, that may leave a byte moved
-        and unaccounted for.
+        Do `move`. End the connection on an exception, such as a KeyboardInterrupt, that may leave a
+        byte moved and unaccounted for.
         """
         try:
-            yield
+            return move()
         except BaseException:
             why = "the client was interrupted while it moved a message"
             self._protocol.end(ConnectionLostError("closed", why))

@@ -263,8 +263,9 @@ class Client:
     def _start[T](
         self, kind: Sent, body: bytes, collector: Collector[T], *, cancelled: bool = False
     ) -> Pending[T]:
-        with self._connection.acting() as protocol:
-            stream, reply = protocol.request(kind, body, collector, cancelled=cancelled)
+        stream, reply = self._connection.act(
+            lambda protocol: protocol.request(kind, body, collector, cancelled=cancelled)
+        )
         return Pending(self._connection, stream, reply)
 
     def start_call(
@@ -440,8 +441,7 @@ class Client:
         self._answered(Protocol.goodbye)
 
     def _answered(self, ask: Callable[[Protocol], Reply[None]]) -> None:
-        with self._connection.acting() as protocol:
-            reply = ask(protocol)
+        reply = self._connection.act(ask)
         self._connection.wait(reply)
         reply.get()
 
