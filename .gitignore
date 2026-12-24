@@ -13,6 +13,9 @@ devenv.local.yaml
 
 /target
 
+# Written by a test of the Python SDK run by hand
+__pycache__/
+
 # Local maintainer repository
 /work/
 /CLAUDE.local.md
