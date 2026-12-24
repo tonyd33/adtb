@@ -286,7 +286,12 @@ export class Wire {
     return new KeyHost({ kind: "key", relation, ctors, value: value.type }, this.#codec);
   }
 
-  newtype<const N extends string, V>(name: N, inner: Host<V>): Mark<Newtype<N, V>, V> {
+  /** Returns the host of the newtype `name`, whose values `_mark` tells from those of any other type. */
+  newtype<const N extends string, V, const M extends string = N>(
+    name: N,
+    inner: Host<V>,
+    _mark?: M,
+  ): Mark<Newtype<M, V>, V> {
     return new Mark({ kind: "newtype", name, inner: inner.type }, this.#codec);
   }
 

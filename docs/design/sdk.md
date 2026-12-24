@@ -310,6 +310,29 @@ item whose name the target language reserves or generated code uses, two
 items that take one name in the target language, and a type outside §1.3.
 The refusal names the item, and both of two. It renames none.
 
+Each generator names an instance of a parametric type by one rule: the
+declared name without its module, then the name of each argument in
+order, with nothing between, so `Page Pet` is `PagePet` and
+`These Text (Option I64)` is `TheseTextOptionI64`. The name of a field or
+a relation is put in upper camel case, each part between underscores
+capitalised. The name of an argument is:
+
+| Argument | Name |
+| --- | --- |
+| A base type | Its kind, `I64`; `Decimal s` is `Decimal` and the scale, `Decimal2` |
+| A declared type | Its name by this rule, then the names of its constructors when it is of some of them alone, `PetCatDog` |
+| `Key r.S` | The relation's name and `Key`, then the names of the constructors when it names some alone, `PetsKeyCat` |
+| `Tag T`, `Set T` | `Tag` or `Set`, then the name of `T` |
+| `()` | `Unit` |
+| An anonymous record, which has no name of its own | The names of its fields in the order written, `IdFullName` |
+| An anonymous sum, which has none either | The names of its constructors in the order written |
+
+Two instances are one item when their names and every argument are the
+same, whatever the arguments' names here. Two that differ and yet take
+one name, as `Box ({ a: I64 })` and `Box ({ a: Text })` do, or an instance
+and a declared type of its name, are two items of one name, which refuse,
+naming both with their arguments.
+
 The TypeScript generator is run so, in `sdk/typescript`:
 
 ```text
@@ -327,21 +350,20 @@ is made of:
   whose `encode` and `decode` are its encoder and decoder. `tsc` checks
   that the two agree.
 - A declared type takes its name without its module, and the key of a
-  relation `pets` the name `PetsKey`. An anonymous record or sum takes the
-  name of where it is written: `Row` after the call's name for an element
-  of a result, `Value` for any other result, the parameter's name and
-  `Arg`, and a field's name after the name of the type that holds it.
+  relation `pets` the name `PetsKey`. An instance of a parametric type
+  takes the name of the type and then the name of each argument (below).
+  An anonymous record or sum takes the name of where it is written:
+  `Row` after the call's name for an element of a result, `Value` for
+  any other result, the parameter's name and `Arg`, and a field's name
+  after the name of the type that holds it.
 - A declared sum reached with some of its constructors in one place and
   others in another has one type, of every constructor reached. A place
   that takes fewer takes the part of it they make, `Extract` of a union
   or `PetsKey<1030n>` of a key. The names alone of the constructors of a
   type whose fields are reached too are a union of literals without a name.
-- A descriptor does not state the type arguments of a declared type, so
-  two instances of one parametric type whose fields differ are two items
-  of one name, which refuse.
-- A key and a newtype carry their type, and `of` makes one of a value of
-  the wrapped type. A `null` carries none, so a newtype over an `Option`
-  takes a bare `null`.
+- A key and a newtype carry their type, a newtype its arguments too, and
+  `of` makes one of a value of the wrapped type. A `null` carries none,
+  so a newtype over an `Option` takes a bare `null`.
 - A call is a function of a client and the call's arguments, an object by
   parameter name, `null` for none. It returns the result's host value
   and the End. On a connection that does not bind the code's bundle at its

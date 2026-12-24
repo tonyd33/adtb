@@ -1,8 +1,9 @@
 import type { Version } from "../src/bytes.ts";
 import { type Bundle, type BundleCall, edition, readBundle } from "../src/edition.ts";
 import { DescriptorError } from "../src/errors.ts";
-import type { BaseKind, Ctor, Field, RecordType, SumType, Type } from "../src/types.ts";
+import type { Argument, BaseKind, Ctor, Field, RecordType, SumType, Type } from "../src/types.ts";
 import type { Codec } from "../src/value.ts";
+import { applied as instance, local, suffix } from "./argument.ts";
 import { type Doc, laid, union } from "./layout.ts";
 import { Names, camel, identifier } from "./names.ts";
 
@@ -38,7 +39,13 @@ interface Coded {
   readonly loose?: boolean;
 }
 
-/** What the calls reach of one declared type, over every place they reach it. */
+/** A declared type, applied to its arguments when it takes any. */
+interface Named {
+  readonly name: string;
+  readonly args?: readonly Argument[];
+}
+
+/** What the calls reach of one declared type at its arguments, over every place they reach it. */
 interface Declared {
   /** The type, of a record or newtype. */
   readonly one: Type | undefined;
@@ -57,8 +64,10 @@ interface Relation {
 }
 
 const quoted = (text: string): string => JSON.stringify(text);
-const key = (type: Type): string =>
+const key = (type: Type | Named): string =>
   JSON.stringify(type, (_, v: unknown) => (typeof v === "bigint" ? String(v) : v));
+/** Returns what tells the type `named` from every other: its name and each of its arguments whole. */
+const identity = ({ name, args = [] }: Named): string => `type ${key({ name, args })}`;
 const byId = (a: bigint, b: bigint): number => (a < b ? -1 : a > b ? 1 : 0);
 const byTag = (a: Ctor, b: Ctor): number => byId(a.tag, b.tag);
 
@@ -69,13 +78,6 @@ function braces(items: readonly Doc[], separator: "," | ";"): Doc {
 function applied(to: string, args: readonly Doc[], brackets: "()" | "<>" | "[]" = "()"): Doc {
   const [open, close] = [`${to}${brackets.charAt(0)}`, brackets.charAt(1)];
   return { open, items: args, close, separator: "," };
-}
-
-/** Returns NAME of the name `qualified`, `MODULE::NAME`. */
-function local(qualified: string, what: string): string {
-  const [, name] = /^[a-z][A-Za-z0-9_]*::([A-Za-z][A-Za-z0-9_]*)$/.exec(qualified) ?? [];
-  if (name === undefined) throw new DescriptorError(`${what} is not named MODULE::NAME`);
-  return name;
 }
 
 /** Returns the type of the values of the sum `name` whose constructors are `ctors`. */
@@ -90,7 +92,7 @@ class Module {
   readonly #names = new Names();
   readonly #declared = new Map<string, Declared>();
   readonly #relations = new Map<string, Relation>();
-  /** The declared types and relations whose items are written, by qualified name. */
+  /** The names of the items written, by the type's `identity` or the relation. */
   readonly #written = new Map<string, string>();
   readonly items: string[] = [];
 
@@ -102,7 +104,7 @@ class Module {
     }
   }
 
-  /** Record what `type` names, refusing two types of one qualified name. */
+  /** Record what `type` names, refusing two types of one name and the same arguments. */
   #reach(type: Type): void {
     const alike = (a: Type, b: Type, what: string): void => {
       if (key(a) !== key(b)) throw new DescriptorError(`${what} names two types`);
@@ -122,9 +124,10 @@ class Module {
       case "newtype":
       case "record": {
         if (type.name !== "") {
-          const known = this.#type(type.name, type);
-          alike(known.one ?? type, type, quoted(type.name));
-          if (known.objects.size > 0) throw new DescriptorError(`${quoted(type.name)} names two types`);
+          const known = this.#type(type, type);
+          const what = quoted(instance(type.name, type.args));
+          alike(known.one ?? type, type, what);
+          if (known.objects.size > 0) throw new DescriptorError(`${what} names two types`);
         }
         if (type.kind === "newtype") return this.#reach(type.inner);
         return type.fields.forEach((f) => this.#reach(f.type));
@@ -132,15 +135,16 @@ class Module {
       case "sum": {
         const { form } = this.#codec.form(type);
         if (type.name !== "" && (form === "literals" || form === "objects")) {
-          const known = this.#type(type.name, undefined);
+          const known = this.#type(type, undefined);
+          const what = quoted(instance(type.name, type.args));
           for (const c of type.ctors) {
             const tagged = [...known[form].values()].find((other) => other.tag === c.tag);
             const other = known[form].get(c.name) ?? tagged ?? c;
-            alike({ ...type, ctors: [other] }, { ...type, ctors: [c] }, quoted(type.name));
+            alike({ ...type, ctors: [other] }, { ...type, ctors: [c] }, what);
             known[form].set(c.name, c);
           }
           if (known.one !== undefined && form === "objects") {
-            throw new DescriptorError(`${quoted(type.name)} names two types`);
+            throw new DescriptorError(`${what} names two types`);
           }
         }
         return type.ctors.forEach((c) => c.fields.forEach((f) => this.#reach(f.type)));
@@ -150,21 +154,27 @@ class Module {
     }
   }
 
-  #type(name: string, one: Type | undefined): Declared {
-    const known = this.#declared.get(name) ?? { one, objects: new Map(), literals: new Map() };
+  #type(named: Named, one: Type | undefined): Declared {
+    const of = identity(named);
+    const known = this.#declared.get(of) ?? { one, objects: new Map(), literals: new Map() };
     const all = { ...known, one: known.one ?? one };
-    this.#declared.set(name, all);
+    this.#declared.set(of, all);
     return all;
   }
 
-  /** Returns the name of the item of `qualified`, writing it with `write` the first time. */
-  #item(qualified: string, what: string, suffix: string, write: (name: string) => void): string {
-    const known = this.#written.get(`${what} ${qualified}`);
+  /** Returns the name of the item of the declared type `named`, as `#item` does. */
+  #typed(named: Named, write: (name: string) => void): string {
+    const described = `the type ${quoted(instance(named.name, named.args))}`;
+    const name = (): string => local(named.name, described) + suffix(named.args ?? []);
+    return this.#item(identity(named), described, name, write);
+  }
+
+  /** Returns the name of the item `what`, taking `named` and writing it with `write` the first time. */
+  #item(what: string, described: string, named: () => string, write: (name: string) => void): string {
+    const known = this.#written.get(what);
     if (known !== undefined) return known;
-    const described = `the ${what} ${quoted(qualified)}`;
-    const base = local(qualified, described);
-    const name = this.#names.take(suffix === "" ? base : camel(base) + suffix, described);
-    this.#written.set(`${what} ${qualified}`, name);
+    const name = this.#names.take(named(), described);
+    this.#written.set(what, name);
     write(name);
     return name;
   }
@@ -179,7 +189,7 @@ class Module {
         const name =
           type.name === ""
             ? this.#record(this.#names.take(site, "an anonymous record"), type)
-            : this.#item(type.name, "type", "", (name) => this.#record(name, type));
+            : this.#typed(type, (name) => this.#record(name, type));
         return { type: name, host: name };
       }
       case "sum":
@@ -195,11 +205,12 @@ class Module {
       case "key":
         return this.#key(type.relation, type.ctors);
       case "newtype": {
-        const name = this.#item(type.name, "type", "", (name) => {
+        const name = this.#typed(type, (name) => {
           const inner = this.#coded(type.inner, `${name}Value`);
           const text = quoted(type.name);
-          const host = applied("wire.newtype", [text, inner.host]);
-          const marked = applied("adtb.Newtype", [text, inner.type], "<>");
+          const mark = quoted(instance(type.name, type.args));
+          const host = applied("wire.newtype", [text, inner.host, ...(mark === text ? [] : [mark])]);
+          const marked = applied("adtb.Newtype", [mark, inner.type], "<>");
           this.#pair(name, marked, [`export const ${name} = `, host, ";"]);
         });
         return { type: name, host: name };
@@ -258,10 +269,8 @@ class Module {
           this.#objects(name, type);
           return { type: name, host: name };
         }
-        const ctors = [...(this.#declared.get(type.name)?.objects.values() ?? [])].sort(byTag);
-        const name = this.#item(type.name, "type", "", (name) =>
-          this.#objects(name, { ...type, ctors }),
-        );
+        const ctors = [...(this.#declared.get(identity(type))?.objects.values() ?? [])].sort(byTag);
+        const name = this.#typed(type, (name) => this.#objects(name, { ...type, ctors }));
         if (ctors.length === type.ctors.length) return { type: name, host: name };
         const names = type.ctors.map((c) => quoted(c.name));
         return { type: narrowed(name, type.ctors), host: applied(`${name}.only`, names) };
@@ -280,7 +289,7 @@ class Module {
     };
     const own = written(type.ctors);
     const loose = own.names.length > 1;
-    const known = this.#declared.get(type.name);
+    const known = this.#declared.get(identity(type));
     if (known !== undefined && (known.one !== undefined || known.objects.size > 0)) {
       const some = own.names.join(" | ");
       return { type: some, host: [`wire.literals<${some}>(`, own.host, ")"], loose };
@@ -296,7 +305,7 @@ class Module {
       return { type: name, host: name };
     }
     const ctors = [...(known?.literals.values() ?? [])].sort(byTag);
-    const name = this.#item(type.name, "type", "", (name) => write(name, ctors));
+    const name = this.#typed(type, (name) => write(name, ctors));
     if (ctors.length === type.ctors.length) return { type: name, host: name };
     return { type: own.names.join(" | "), host: applied(`${name}.only`, own.names), loose };
   }
@@ -322,7 +331,9 @@ class Module {
     const ids = (some: Iterable<bigint>): string[] => [...some].sort(byId).map((c) => `${c}n`);
     const own = ids(new Set(ctors));
     const every = ids(known.ctors);
-    const name = this.#item(relation, "key of", "Key", (name) => {
+    const described = `the key of ${quoted(relation)}`;
+    const base = (): string => `${camel(local(relation, described))}Key`;
+    const name = this.#item(`key of ${relation}`, described, base, (name) => {
       const value = this.#coded(known.value, `${name}Value`);
       const all = every.join(" | ") || "never";
       const apart = known.named.size > 1 || !known.named.has(every.length);

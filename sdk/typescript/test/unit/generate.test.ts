@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { generate } from "../../gen/generate.ts";
-import { type Callable, DescriptorError, type Host, type Type, type Value } from "../../src/index.ts";
+import { type Argument, type Callable, DescriptorError, type Host, type Type, type Value } from "../../src/index.ts";
 import { generated, checkable } from "../corpus/generated.ts";
 import { type Stated, described } from "../described.ts";
 import { hex, shown } from "../hex.ts";
@@ -207,6 +207,79 @@ test("a key or a newtype is taken only where its own type is due", async () => {
     const { stdout } = ran("tsc", ["-p", directory]);
     for (const [i, [what]] of wrong.entries()) assert.ok(stdout.includes(`wrong${i}.ts(`), `${what}: ${stdout}`);
   });
+});
+
+/** Each type argument, what it adds to the name of a type applied to it, and the type so written. */
+const ARGUMENTS: readonly (readonly [Argument, string, string])[] = [
+  [{ kind: "I64" }, "I64", "I64"],
+  [{ kind: "Decimal", scale: 2 }, "Decimal2", "(Decimal 2)"],
+  [{ kind: "record", fields: [] }, "Unit", "()"],
+  [
+    { kind: "record", fields: [{ name: "id", type: { kind: "I64" } }, { name: "full_name", type: { kind: "Text" } }] },
+    "IdFullName",
+    "({ id: I64, full_name: Text })",
+  ],
+  [
+    {
+      kind: "sum",
+      ctors: [
+        { tag: 1n, name: "Found", fields: [{ name: "id", type: { kind: "I64" } }] },
+        { tag: 2n, name: "Lost", fields: [] },
+      ],
+    },
+    "FoundLost",
+    "(Found { id: I64 } | Lost)",
+  ],
+  [{ kind: "set", element: { kind: "Text" } }, "SetText", "(Set Text)"],
+  [{ kind: "key", relation: "a::old_pets", ctors: null }, "OldPetsKey", "(Key a::old_pets)"],
+  [{ kind: "key", relation: "a::pets", ctors: ["Cat"] }, "PetsKeyCat", "(Key a::pets.Cat)"],
+  [{ kind: "tag", of: declared("a::Pet") }, "TagPet", "(Tag a::Pet)"],
+  [declared("prelude::Bool"), "Bool", "prelude::Bool"],
+  [declared("a::Pet", [], ["Cat", "Dog"]), "PetCatDog", "(a::Pet.(Cat | Dog))"],
+  [declared("a::Box", [declared("prelude::Option", [{ kind: "Text" }])]), "BoxOptionText", "(a::Box (prelude::Option Text))"],
+];
+
+function declared(name: string, args: readonly Argument[] = [], ctors: readonly string[] | null = null): Argument {
+  return { kind: "declared", name, args, ctors };
+}
+
+test("each instance of a parametric type takes its name and its arguments' names, in order", async () => {
+  await within((directory) => {
+    const page = (args: readonly Argument[], held: Type): Type => ({ ...record("a::Page", { held }), args }) as Type;
+    const calls = ARGUMENTS.map(([arg], i): Stated => ({
+      name: `q${i}`,
+      result: page([arg, { kind: "Text" }], i % 2 === 0 ? I64 : TEXT),
+    }));
+    const id = (arg: Argument): Type => ({ kind: "newtype", name: "a::Id", args: [arg], inner: I64 });
+    const ids = record("", { cat: id(declared("a::Cat")), dog: id(declared("a::Dog")) });
+    const code = generate(
+      described([...calls, { name: "adopt", params: [{ name: "of", type: ids }], result: I64 }]),
+      join(SDK, "src/index.ts"),
+    );
+    for (const [i, [, name]] of ARGUMENTS.entries()) {
+      const held = i % 2 === 0 ? "bigint" : "string";
+      assert.ok(code.includes(`export interface Page${name}Text {\n  readonly held: ${held};\n}\n`), name);
+      assert.ok(code.includes(`export const q${i}: adtb.Callable<null, Page${name}Text> =`), name);
+    }
+    writeFileSync(join(directory, "pages.ts"), code);
+    const uses = (cat: string): string =>
+      `import { AdoptOfArg, IdCat, IdDog } from "./pages.ts";\n` +
+      `export const of: AdoptOfArg = { cat: ${cat}.of(1n), dog: IdDog.of(2n) };\nvoid IdCat;\n`;
+    writeFileSync(join(directory, "right.ts"), uses("IdCat"));
+    typed(directory, ["pages.ts", "right.ts"]);
+    writeFileSync(join(directory, "wrong.ts"), uses("IdDog"));
+    checkable(directory, [join(directory, "wrong.ts")]);
+    const { stdout } = ran("tsc", ["-p", directory]);
+    assert.ok(/wrong\.ts\(\d+,\d+\): error TS2322: /.test(stdout), stdout);
+  });
+  for (const [arg, name, written] of ARGUMENTS) {
+    const applied = { ...record("a::Box", { a: TEXT }), args: [arg] } as Type;
+    const both = record("", { one: applied, other: record(`b::Box${name}`, {}) });
+    assert.throws(() => generate(described([{ name: "q", result: both }])), {
+      name: "DescriptorError",
+      message: `the type "a::Box ${written}" and the type "b::Box${name}" both take the name Box${name}`,
+    });
+  }
 });
 
 /** The reserved words of ECMAScript and the words TypeScript gives a meaning. */
