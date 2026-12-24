@@ -52,6 +52,8 @@ pub(crate) struct WireLeg {
     pub(crate) sent: Vec<Json>,
     /// The line of the step making operations.
     pub(crate) line: usize,
+    /// How the server first broke the protocol on a connection that has ended, which fails the run.
+    pub(crate) broken: Option<String>,
 }
 
 /// What [`client`] sends once it holds the connection.
@@ -93,10 +95,7 @@ impl WireLeg {
     /// Close every connection and shut the server down, before its database closes.
     pub(crate) fn closing(&mut self) {
         for (conn, c) in std::mem::take(&mut self.conns) {
-            self.record(&conn, json!({"op": "close"}), false);
-            if c.goodbye().is_err() {
-                // The connection already ended: the server closed it, as on a fatal failure.
-            }
+            self.leave(&conn, c);
         }
         if let Some(server) = self.server.take() {
             server.shutdown(DRAIN);
@@ -114,7 +113,8 @@ impl WireLeg {
     /// crash ends it: their threads and sockets went with it.
     #[cfg(feature = "scripts")]
     pub(crate) fn lost(&mut self) {
-        for (_, c) in std::mem::take(&mut self.conns) {
+        for (conn, c) in std::mem::take(&mut self.conns) {
+            self.note(&conn, unbroken(&c));
             std::mem::forget(c);
         }
         if let Some(server) = self.server.take() {
@@ -126,10 +126,21 @@ impl WireLeg {
     /// Close connection `conn`, if open.
     pub(crate) fn forget(&mut self, conn: &Conn) {
         if let Some(c) = self.conns.remove(conn) {
-            self.record(conn, json!({"op": "close"}), false);
-            if c.goodbye().is_err() {
-                // The connection already ended.
-            }
+            self.leave(conn, c);
+        }
+    }
+
+    /// Say Goodbye on the connection `conn` of `c`.
+    fn leave(&mut self, conn: &Conn, c: Client<SimRuntime>) {
+        self.record(conn, json!({"op": "close"}), false);
+        self.note(conn, left(c));
+    }
+
+    fn note(&mut self, conn: &Conn, ended: Result<(), String>) {
+        if let Err(why) = ended {
+            let on = conn.bundle.as_deref().unwrap_or("no bundle");
+            let broken = || format!("the connection of {} bound to {on}: {why}", conn.role);
+            self.broken.get_or_insert_with(broken);
         }
     }
 
@@ -205,6 +216,26 @@ pub(crate) fn client<'l>(
         .conns
         .get_mut(conn)
         .expect("the connection was just made"))
+}
+
+/// Fail when the server broke the protocol on the connection of `c`.
+pub(crate) fn unbroken<R: Runtime>(c: &Client<R>) -> Result<(), String> {
+    match c.failed() {
+        Some(e) if e.is_malformed() => Err(format!("the server broke the protocol: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// Say Goodbye on the connection of `c`, which the server may have ended before. Fails when it
+/// broke the protocol, before the Goodbye or after, and when it does not close the connection.
+pub(crate) fn left<R: Runtime>(c: Client<R>) -> Result<(), String> {
+    unbroken(&c)?;
+    match c.goodbye() {
+        Err(e) if e.is_malformed() || e == ClientError::TimedOut => {
+            Err(format!("the Goodbye fails: {e}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Returns the outcome of error `e` in process.

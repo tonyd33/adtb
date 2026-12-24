@@ -126,6 +126,7 @@ impl Parity {
     pub(super) fn finished(self) -> Run {
         Run {
             sent: self.wire.leg.sent,
+            stopped: self.run.stopped.or(self.wire.leg.broken),
             ..self.run
         }
     }

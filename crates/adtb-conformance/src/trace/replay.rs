@@ -18,7 +18,7 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_wire::wire::{self, Bind, Commit, Param, Type, Value, Version};
 use serde_json::{Value as Json, json};
 
-use crate::parity::{Message, Outcome, ended, refused, replied};
+use crate::parity::{Message, Outcome, ended, left, refused, replied, unbroken};
 
 use super::compare::{TRACE, absent, read, trace};
 use super::json::{self, unhex};
@@ -758,26 +758,6 @@ impl Conns<'_> {
             Ok(end) => ended(Vec::new(), &end),
             Err(e) => replied(Err(e), None),
         }
-    }
-}
-
-/// Fail when the server broke the protocol on the connection of `c`.
-fn unbroken(c: &Client<OsRuntime>) -> Result<(), String> {
-    match c.failed() {
-        Some(e) if e.is_malformed() => Err(format!("the server broke the protocol: {e}")),
-        _ => Ok(()),
-    }
-}
-
-/// Say Goodbye on the connection of `c`, which the server may have ended before. Fails when it
-/// broke the protocol, before the Goodbye or after, and when it does not close the connection.
-fn left(c: Client<OsRuntime>) -> Result<(), String> {
-    unbroken(&c)?;
-    match c.goodbye() {
-        Err(e) if e.is_malformed() || e == ClientError::TimedOut => {
-            Err(format!("the Goodbye fails: {e}"))
-        }
-        _ => Ok(()),
     }
 }
 

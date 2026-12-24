@@ -193,6 +193,9 @@ fn ran(rt: &SimRuntime, script: &Script, dir: &Path, out: &mut Run) {
     }
     wire.leg.closing();
     out.sent = std::mem::take(&mut wire.leg.sent);
+    if let Some(why) = wire.leg.broken {
+        out.stopped.get_or_insert(why);
+    }
     if let Err(e) = db.close() {
         out.stopped = Some(format!(
             "the database does not close: {}",
