@@ -32,8 +32,8 @@ struct Asked {
     kind: Kind,
     /// Whether a ResultType came.
     described: bool,
-    /// The rows its whole messages count, none once a count did not read.
-    rows: Option<u64>,
+    /// The rows its whole messages count.
+    rows: u64,
 }
 
 impl Asked {
@@ -52,7 +52,7 @@ impl Asked {
     /// Check that `body`, of the End that answers it, reads and is the End of what came before.
     fn ended(&self, body: &[u8]) -> Result<(), wire::Error> {
         let end = End::read(body)?;
-        if self.rows.is_some_and(|n| n != end.rows) {
+        if self.rows != end.rows {
             return Err(wire::Error::InvalidField("rows"));
         }
         if self.kind == Kind::Commit && end.commit.is_none() {
@@ -60,6 +60,21 @@ impl Asked {
         }
         Ok(())
     }
+}
+
+/// Returns the count that starts the Rows message `r` holds. A set holds at most one element of no
+/// bytes, so a count of more elements than bytes follow it is refused, a count of 1 aside.
+fn counted(r: &mut Reader<'_>) -> Result<u64, wire::Error> {
+    let count = r.uvarint()?;
+    let max = r.remaining().len().max(1) as u64;
+    if count > max {
+        return Err(wire::Error::Limit {
+            resource: "rows",
+            actual: count,
+            max,
+        });
+    }
+    Ok(count)
 }
 
 /// The one gate every frame and message of the server passes.
@@ -93,7 +108,7 @@ impl Streams {
         let asked = Asked {
             kind,
             described: false,
-            rows: Some(0),
+            rows: 0,
         };
         self.asked.insert(stream, asked);
     }
@@ -165,8 +180,7 @@ impl Streams {
         let mut r = Reader::new(body, limits);
         match m.kind {
             Kind::Rows => {
-                let count = r.uvarint().ok();
-                asked.rows = asked.rows.zip(count).and_then(|(a, b)| a.checked_add(b));
+                asked.rows += counted(&mut r)?;
                 return Ok(true);
             }
             Kind::ResultType => {

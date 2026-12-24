@@ -153,19 +153,25 @@ fn result_type(ty: &Type) -> Vec<u8> {
     w.into_bytes()
 }
 
-/// Read `body` as one Rows message of elements of `ty`: its count, at most one past its bytes
-/// since a set holds one element of no bytes at most, then the elements to its end.
-fn rows(ty: &Type, body: &[u8]) -> Result<Vec<Value>, wire::Error> {
-    let mut r = reader(body);
-    let count = r.uvarint()?;
-    if count > body.len() as u64 + 1 {
+/// Read the count of the Rows message `r` holds: at most as many as the bytes after it, or one,
+/// since a set holds one element of no bytes at most.
+fn count(r: &mut Reader<'_>) -> Result<u64, wire::Error> {
+    let actual = r.uvarint()?;
+    let max = r.remaining().len().max(1) as u64;
+    if actual > max {
         return Err(wire::Error::Limit {
-            resource: "items",
-            actual: count,
-            max: body.len() as u64 + 1,
+            resource: "rows",
+            actual,
+            max,
         });
     }
-    let read = (0..count)
+    Ok(actual)
+}
+
+/// Read `body` as one Rows message of elements of `ty`: its count, then the elements to its end.
+fn rows(ty: &Type, body: &[u8]) -> Result<Vec<Value>, wire::Error> {
+    let mut r = reader(body);
+    let read = (0..count(&mut r)?)
         .map(|_| wire::decode(ty, &mut r))
         .collect::<Result<_, _>>()?;
     r.finish()?;
@@ -254,8 +260,8 @@ fn unread(of: Decoded, whole: &[u8], body: &[u8]) -> Option<wire::Error> {
             let mut r = reader(body);
             ResultType::read(&mut r).and_then(|_| r.finish()).err()
         }
-        // A client reads rows when its caller asks for them at a type.
-        Decoded::Rows => None,
+        // A client reads the elements when its caller asks for them at a type.
+        Decoded::Rows => count(&mut reader(body)).err(),
         Decoded::End => unended(whole, body),
         Decoded::Refusal => Refused::read(body).err(),
         Decoded::Error | Decoded::Ending => client::Failure::read(body).err(),
@@ -699,8 +705,7 @@ fn every_altered_body_gives_its_reply_or_a_typed_error_and_each_decoder_is_reach
                     &mut reached.unread
                 };
                 *all.entry(of).or_default() += 1;
-                let count = reader(&body).uvarint().unwrap_or(0);
-                let past = count > body.len() as u64 + 1;
+                let past = matches!(count(&mut reader(&body)), Err(wire::Error::Limit { .. }));
                 reached.counts += usize::from(of == Decoded::Rows && past);
             }
             reached.floors().iter().any(|(_, n)| *n < FLOOR)
