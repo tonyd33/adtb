@@ -61,7 +61,7 @@ observed for the comparison. From the workspace root, with the traces of `cargo 
     tsc -p DIR
     cargo conformance --parity --compare DIR --observed typescript
 
-A runner prints each operation that took over 5 s, and fails on one
+Each runner prints each operation that took over 5 s, and fails on one
 `crates/adtb-conformance/replay-slow.txt` does not list with why it may; `--slow-ms` sets another
 bound. `tsc` checks the code the runner generated of every descriptor. A line that differs for this client alone
 is a defect of it, never a new entry of `serve-differs.txt`. The runner serves copies of the setups in the system's temporary
@@ -70,14 +70,39 @@ that writes one.
 
 ## Python
 
-`python/adtb` is the client, synchronous, without a manifest. Its generator and corpus runner are not
-built. In `sdk/python`, in the dev shell, with `ADTB_BIN` and `ADTB_TLS` as above for the last:
+`python/adtb` is the client, synchronous, without a manifest. In `sdk/python`, in the dev shell, with
+`ADTB_BIN` and `ADTB_TLS` as above for the last:
 
     mypy --strict --cache-dir ../../target/mypy adtb tests
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/unit -t .
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/e2e -t .
 
+`python/adtb/gen` is the generator, which writes the code of the bundle a descriptor states:
+
+    python3 -m adtb.gen DESCRIPTOR --out FILE
+
+- The code names what `python/adtb/host.py` gives it. `mypy` over generated code fails when the host
+  type of a field and its host differ, and the stage runs it with `--disallow-any-expr`.
+- Which host values a sum has is `form` of `Codec` alone, and whether `None` is one of a type is its
+  `nullable`. The codec, the hosts and the generator ask them.
+- A name that generated code begins to use goes in `USED` of `python/adtb/gen/names.py`. What the code
+  names for itself begins with an underscore, as no name of a schema does.
+- `python/tests/unit/test_generate.py` holds the text of one bundle's code. Read its difference as you
+  would any change of the code of a user.
+
+`python/tests/corpus/replay.py` replays the traces as the TypeScript runner does. In `sdk/python`:
+
+    python3 -m tests.corpus.replay --traces DIR --adtb SERVER
+    mypy --strict --disallow-any-expr --follow-imports=silent DIR/generated-python
+    cargo conformance --parity --compare DIR --observed python
+
+It replays in threads of one process: most of the work is the servers', and sharing it among processes
+took longer.
+
 - `Protocol` does no I/O and reads no clock. What waits or locks goes in `python/adtb/connection.py`.
+- Take a lock with a `with` of the lock itself, never through a function, a condition or a bare call:
+  an interrupt between the two would leave it held. A flag another thread waits on is such a lock.
+  `python/tests/unit/test_interrupt.py` interrupts a wait at each point Python can.
 - Raise an error that stands for one of the runtime's after the `except` block, never in it: the
   runtime's would be its `__context__`, and can quote the value. `python/tests/held.py` checks an error
   for this.

@@ -60,7 +60,7 @@ A descriptor is one JSON object (RFC 8259) in UTF-8:
 | `format` | The string `adtb-descriptor` |
 | `version` | The descriptor format version, an integer (§1.4) |
 | `edition` | The edition whose prelude sums the bundle's connections receive |
-| `prelude` | An object: `error`, the type of the prelude sum `Error` at the edition; from version 2, `notice`, the type of the prelude sum `Notice` at the edition; `principal`, the type of the schema's `Principal` (the prelude's default for an edition descriptor); `bool` and `option`, each an object from constructor name to constructor id |
+| `prelude` | An object: `error`, the type of the prelude sum `Error` at the edition; `notice`, the type of the prelude sum `Notice` at the edition; `principal`, the type of the schema's `Principal` (the prelude's default for an edition descriptor); `bool` and `option`, each an object from constructor name to constructor id |
 | `bundle` | `null` for an edition descriptor; otherwise an object: `name` (`FAMILY-VERSION`), `pins` (a version), `catalog` (a version or `null`), `calls` (an array) |
 
 A version is an object of `position`, the log position as a decimal
@@ -117,14 +117,11 @@ left out: the tool refuses a deeper one and so does each reader.
 ### 1.4 Versions
 
 The format version is one integer. Any change to the format, a key
-added included, takes the next integer. The tool writes the newest
-version it implements unless `--format N` asks for another it
-implements: 1; 2, which adds `notice` to `prelude`; and 3, which adds
-`args` to each record, sum and newtype. Both SDKs and the corpus tools
-read 3 alone. A reader of format 2 knew a declared type by its name only,
-so it could not tell two instances of one parametric type apart: the
-TypeScript generator refused a bundle that reached two whose fields
-differ, and gave two with the same fields one type.
+added included, takes the next integer. The one format is 3: the tool
+writes it alone, and both SDKs and the corpus tools read it alone. No
+release wrote 1 or 2. A change that takes 4 comes with every reader
+here, with what the tool writes and with each file of `sdk/editions`; it
+keeps the code that writes 3 only when a release has.
 
 A generator and a client accept exactly the format versions they list.
 On a descriptor whose `format` is not `adtb-descriptor`, whose
@@ -228,6 +225,9 @@ double the interface and the code the generator writes. So:
   that writes first cannot block it. Before a request it takes what has
   arrived, so one made after the client could read that the server closed
   an idle connection is known not to have been sent.
+- An exception raised in a thread that waits, such as a KeyboardInterrupt,
+  stops no other thread, at whatever point it comes. It ends the
+  connection when it may have cut the moving of bytes short, and only then.
 - `Protocol` in `protocol.py` holds the state of one connection, takes
   and gives bytes, and does no I/O: `Connection` carries it over a
   socket, and an asynchronous client would carry the same one.
@@ -267,10 +267,10 @@ Host types:
 | `Set T` | `readonly T[]` | `list[T]` |
 | `()` | `null` | `None` |
 | A record | a readonly interface | a frozen dataclass |
-| A sum of nullary constructors only | a union of string literals | an `enum.Enum` |
-| Any other sum | a union of readonly interfaces, each with `$ctor` naming its constructor | a union of frozen dataclasses, one per constructor |
+| A sum of nullary constructors only | a union of string literals | an `enum.Enum`, each member's value its id |
+| Any other sum | a union of readonly interfaces, each with `$ctor` naming its constructor | a union of frozen dataclasses, one per constructor, named for the sum and then the constructor |
 | `Key r.S` | a branded type over the key value's host type | a generated class per relation holding the key value |
-| A newtype | a branded type over the wrapped type's host type | `typing.NewType` of the wrapped type's host type |
+| A newtype | a branded type over the wrapped type's host type | `typing.NewType` of the wrapped type's host type, or an alias of one that is no class |
 
 `Bool` and `Option` are the sums with a name whose constructor ids are
 all among the descriptor's `prelude.bool` or `prelude.option`: an
@@ -372,6 +372,44 @@ is made of:
   its result was cut off. `Client.start` and `Client.request` make the same
   call with a Cancel and under a request number.
 
+The Python generator is run so, where `adtb` is importable:
+
+```text
+python3 -m adtb.gen DESCRIPTOR [--out FILE]
+```
+
+It writes a module that imports `adtb`, in the order of the TypeScript
+one and under the same two promises: an exit with 2 that writes nothing,
+and the same bytes for the same descriptor. `adtb/host.py` holds what the
+code is made of:
+
+- A type `Pet` has its host type under its name and its host, whose
+  `encode` and `decode` are its encoder and decoder, under `_Pet`, which
+  no code but the module's own needs. A record's host is made of an
+  instance of its class that holds the host of each field in the field's
+  place, so `mypy` checks that the two agree.
+- The names are those of the TypeScript generator, but a constructor with
+  its own class, `PetCat`, takes a name too, and so does the sum of the
+  tags of a type whose values are reached also, `TagPet`. A place that
+  takes fewer constructors than the type has takes a union of their
+  classes, or a `Literal` of the members of an `Enum`.
+- A key's class is its relation's, whatever constructors a place names:
+  the checker does not tell a key of a cat from one of a dog.
+- `NewType` wraps a class alone, so a newtype over `()`, an `Option`, or a
+  sum of which a constructor has fields is an alias of the host type.
+- A name is refused that is a keyword of Python and, of a call, a type or
+  a field, one that generated code uses: `adtb`, `dataclass`, `enum`,
+  `BINDING`, `Decimal`, `Literal`, `NewType`, and the built-in types of the
+  table. So is a type whose code nests more brackets than Python reads,
+  about 200 sets of sets.
+- A call is a function of a client and the call's arguments by keyword,
+  `adopt(client, pet=pet)`. It returns the result's host value and the
+  End, and refuses and raises as the TypeScript one does. `adopt.of(pet=pet)`
+  is the call not yet made, which `Client.run` makes with options, a
+  transaction among them, `Client.start` with a Cancel and
+  `Client.request` under a request number. The options are apart from the
+  arguments, so a parameter may have the name of any of them.
+
 ## 3. The corpus through the SDKs
 
 The SDKs run the cases `cargo conformance --parity` runs
@@ -400,7 +438,7 @@ named by its path, holding:
 - `bundles/NAME.json`: the descriptor of each bundle an operation binds
   to, written by the function of §1.1 in the newest format, as
   `adtb::NEWEST_DESCRIPTOR` names it. The export reads each back by that
-  format alone, and the TypeScript runner generates code from each one
+  format alone, and the runner of each SDK generates code from each one
   exported.
 
 `DIR/tls/` holds a certificate authority, a server certificate and key
@@ -486,7 +524,8 @@ one outcome in every language, compared whole.
 A replay also ends so when the server broke the protocol on a connection
 of it, whenever that shows: in what an operation returns, in why the
 connection ended though the operation succeeded, and in what comes before
-the Goodbye or after it.
+the Goodbye or after it. The run over the simulated network that `--parity`
+compares, and so an export, fails alike.
 
 Each operation that takes over 5 s is printed by its trace and line. One
 that `crates/adtb-conformance/replay-slow.txt` does not list, with why it
@@ -564,25 +603,31 @@ The runners are:
 ```text
 cargo conformance --parity --replay DIR [--until FILE] [--adtb FILE] [--jobs N] [selection]
 node test/corpus/replay.ts --traces DIR --adtb FILE [--until FILE] [--jobs N] [--reply-ms N] [--slow-ms N]
+python3 -m tests.corpus.replay --traces DIR --adtb FILE [--until FILE] [--jobs N] [--reply-ms N] [--slow-ms N]
 ```
 
 The first replays through the Rust client, the second, run in
-`sdk/typescript`, through the TypeScript one. Each replays `N` traces at
+`sdk/typescript`, through the TypeScript one, the third, run in
+`sdk/python`, through the Python one. Each replays `N` traces at
 once, by default one for each core, and with `--until` takes each trace
 as it is put in place until that file exists. `--adtb` names an `adtb`
 binary built with the `testing` feature. The first requires the trace of
-each case selected by name; the second takes each trace in place, and the
+each case selected by name; the others take each trace in place, and the
 comparison requires them by name.
 
-The TypeScript runner writes the code of each trace's descriptors into
-`generated-typescript/` beside its `bundles/`, connects with the binding
-that code holds, and makes each `call` by the function it holds. The value
+The runner of an SDK writes the code of each trace's descriptors, the
+TypeScript one into `generated-typescript/` beside its `bundles/` and the
+Python one into `DIR/generated-python/`, each file named for its trace, as
+`mypy` takes no two modules of one name. It connects with the binding that
+code holds, and makes each `call` by the function it holds. The value
 JSON of the arguments and rows is rendered by the types of the descriptor,
 never by those of the generated code. An ordinal the descriptor lacks, which
 the server is to refuse, has no function and is sent as it is, as is a bind of a bundle
-with no descriptor. At its end the runner writes a `tsconfig.json`
+with no descriptor. At its end the TypeScript runner writes a `tsconfig.json`
 naming every file it generated under `DIR`, and `tsc -p DIR` checks them
-all under the SDK's own settings. The runner refuses a trace holding a key or a kind of operation it does not know,
+all under the SDK's own settings. `mypy --strict --disallow-any-expr` checks
+the directory of the Python one, and so that no expression there has a type
+that holds `Any`. A runner refuses a trace holding a key or a kind of operation it does not know,
 and an operation stating what it does not send: a parameter of a text, a
 request number with a Cancel, and a request number or a durability of a
 Commit. No trace states one.
@@ -728,7 +773,8 @@ sdk/typescript/                   package.json (no dependencies), tsconfig.json
   test/                           unit, end-to-end and the corpus runner
 sdk/python/                       no manifest
   adtb/                           client, codec, SCRAM, TLS, errors
-  tests/                          unit and end-to-end
+  adtb/gen/                       the generator
+  tests/                          unit, end-to-end and the corpus runner
 ```
 
 `cargo xtask check` gains a stage `sdk`. It builds nothing: the build
@@ -745,11 +791,11 @@ ends, failing on each case whose trace is not there: one the suite
 skipped, filtered out or never ran included. Beside it run
 the TypeScript SDK's type check, its unit and its end-to-end tests, then
 its corpus runner, which takes the traces as the Rust one does, and `tsc`
-over the code it generated. The comparison for each language follows its replay.
-Beside both run the Python SDK's type check by `mypy --strict`, whose
-cache is `target/mypy`, its unit and its end-to-end tests. The Python
-generator and corpus runner are not built, so no trace is replayed in
-Python.
+over the code it generated. Beside both run the same of the Python SDK:
+its type check by `mypy --strict`, whose cache is `target/mypy`, its unit
+and its end-to-end tests, its corpus runner, and `mypy` once over the code
+it generated of the whole corpus. The comparison for each language follows
+its replay.
 
 Each runner serves its copies of the setups in the system's
 temporary directory, at most about 310 MB at once. The Rust replay

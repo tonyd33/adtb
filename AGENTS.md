@@ -64,16 +64,16 @@ For a fresh clone, host prerequisites and optional editor setup, read
   no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
-  appears through the Rust client and, beside it, through the TypeScript one of `sdk/typescript/test/corpus`, each against
+  appears through the Rust client and, beside it, through the TypeScript one of `sdk/typescript/test/corpus` and the Python one of `sdk/python/tests/corpus`, each against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
-  not list, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
+  not list, on an operation over 5 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
   start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
-  from the trace's descriptors, and `tsc` then checks all of that code. Before that replay it checks the types of `sdk/typescript`
-  with `tsc`, and its unit tests and its end-to-end tests against `adtb serve` with `node --test`. Beside
-  both it checks `sdk/python` alike with `mypy --strict`, whose cache is `target/mypy`, and `unittest`; no trace
-  is replayed in Python. Before all of them it checks that each edition descriptor under `sdk/editions` is what
+  from the trace's descriptors, and `tsc` then checks all of that code; the Python one by that of `sdk/python/adtb/gen`,
+  which `mypy --strict` checks. Before the replay of each it checks the types of `sdk/typescript`
+  with `tsc`, and its unit tests and its end-to-end tests against `adtb serve` with `node --test`, and
+  `sdk/python` alike with `mypy --strict`, whose cache is `target/mypy`, and `unittest`. Before all of them it checks that each edition descriptor under `sdk/editions` is what
   `adtb describe --edition` writes. Each of its steps runs as a process group of its own,
   killed when the step ends, and it removes the traces once it passes.
   In the memory scope on 8 or more cores the build runs beside clippy, which builds into
