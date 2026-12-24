@@ -44,8 +44,6 @@ pub(crate) fn mark(worker: bool) -> bool {
 /// The waits that may hold a worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldWait {
-    /// The vacuum lock of a `verify` of a database quarantined whole.
-    DamagedVerify,
     /// Any wait on a database an open, a restore or a proof holds alone: no other call can hold
     /// what it waits for.
     PrivateDatabase,

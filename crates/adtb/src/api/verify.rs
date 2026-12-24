@@ -1225,7 +1225,8 @@ impl<R: Runtime> Entered<'_, R> {
     /// Run `verify` over `rel`, or the whole database, at the snapshot of `safe` when given.
     /// Returns the rows it wrote.
     ///
-    /// Fail with `Blocked`, checking nothing, for a call that suspends and gives no `safe`.
+    /// Fail with `Blocked`, checking nothing, for a call that suspends and gives no `safe`, unless
+    /// the commit log's damage leaves no snapshot to wait for.
     pub(super) fn verified(
         &self,
         schema: &Schema,
@@ -1233,7 +1234,9 @@ impl<R: Runtime> Entered<'_, R> {
         (waiting, safe): (HoldWait<'_>, Option<&write::Txn>),
     ) -> Result<DynRows, write::Error> {
         write::outside_writer()?;
-        if let (OnWait::Suspend(rerun), None) = (waiting.stop(self.rt.now()).wait, safe) {
+        if let (OnWait::Suspend(rerun), None) = (waiting.stop(self.rt.now()).wait, safe)
+            && self.pager.whole_cause().is_none()
+        {
             return Err(write::Error::Blocked {
                 on: write::Awaited::SafeSnapshot,
                 rerun,

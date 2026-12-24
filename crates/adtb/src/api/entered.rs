@@ -463,12 +463,12 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the run of `verify` that `p` is, when `p` is nothing else and the commit log's
-    /// damage refuses every transaction, parking the thread `own` at a wait.
+    /// damage refuses every transaction, waiting as `waiting` says.
     pub(super) fn verify_without_transaction(
         &self,
         p: &Prepared,
-        own: OwnThread,
-    ) -> Option<Result<DynRows, Error>> {
+        waiting: write::HoldWait<'_>,
+    ) -> Option<Result<DynRows, write::Error>> {
         self.pager.whole_cause()?;
         let ([], [c]) = (p.items(), p.commands()) else {
             return None;
@@ -476,10 +476,7 @@ impl<R: Runtime> Entered<'_, R> {
         let adtb_lang::check::Command::Verify(rel) = c.command else {
             return None;
         };
-        Some(
-            self.verified(p.schema(), rel, (write::HoldWait::unbounded(own), None))
-                .map_err(|e| self.write_error(TxnId::NONE, e)),
-        )
+        Some(self.verified(p.schema(), rel, (waiting, None)))
     }
 
     /// Run `admitted` in `tx`, the transaction `id`, bounded by `bounds`, and commit it, or abort it on
@@ -557,7 +554,8 @@ impl<R: Runtime> Entered<'_, R> {
         let bounds = stops.bounds(self, opts.fix_rounds, OnWait::Park(own));
         let bounds = self.granted(admitted, None, bounds)?;
         on_ready();
-        if let Some(rows) = self.verify_without_transaction(p, own) {
+        if let Some(rows) = self.verify_without_transaction(p, write::HoldWait::unbounded(own)) {
+            let rows = rows.map_err(|e| self.write_error(TxnId::NONE, e));
             return rows.map(|rows| Committed {
                 value: vec![rows],
                 position: Position::from(self.pager.position(self.pager.durable())),

@@ -16,10 +16,8 @@ use crate::exec::{
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
 
-use adtb_sys::worker::{HeldWait, OwnThread};
-
 use crate::write::{
-    self, Awaited, Local, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
+    self, Awaited, HoldWait, Local, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
 };
 
 use super::super::admitted::Admitted;
@@ -479,11 +477,23 @@ impl<R: Runtime> Call<R> {
         {
             return Err(marked);
         }
-        if let Some(rows) =
-            e.verify_without_transaction(p, OwnThread::held_by(HeldWait::DamagedVerify))
-        {
+        let bounds = self.bounds(e);
+        if let Some(rows) = e.verify_without_transaction(p, HoldWait::of(&bounds)) {
+            let rows = match rows {
+                Ok(rows) => rows,
+                Err(write::Error::Blocked { on, .. }) => {
+                    self.phase = Phase::Start;
+                    let (watch, _) = self.watch(e, (TxnId::NONE, None, on), waker)?;
+                    self.shared.waits(awaited(e, on));
+                    return Ok(match watch {
+                        Watch::Ended => Then::Next,
+                        Watch::Pending => Then::Step(waiting(e, on, None)),
+                    });
+                }
+                Err(err) => return Err(e.write_error(TxnId::NONE, err)),
+            };
             self.phase = Phase::Output(Output {
-                results: self.whole(e, vec![rows?])?,
+                results: self.whole(e, vec![rows])?,
                 announced: false,
                 tx: None,
             });
