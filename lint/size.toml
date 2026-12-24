@@ -33,14 +33,14 @@
 "crates/adtb-store" = 119395
 "crates/adtb-sys" = 31831
 "crates/adtb-tree-sitter" = 107
-"xtask" = 33283
+"xtask" = 33095
 
 [test]
 "crates/adtb-client" = 7
 "crates/adtb" = 192064
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4578
-"crates/adtb-conformance" = 85374
+"crates/adtb-conformance" = 85041
 "crates/adtb-exec" = 22784
 "crates/adtb-file" = 1513
 "crates/adtb-heap" = 64709
