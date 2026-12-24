@@ -202,7 +202,8 @@ impl<R: Runtime> Client<R> {
         let mut exchange = scram.map(|((c, _), p)| (c, p));
         let mut handshake = || -> Result<Ready, Error> {
             let mut bytes = PREFACE.to_vec();
-            bytes.extend(socket.framed(0, Kind::Hello, &hello.write()?));
+            let hello = hello.write().map_err(Error::Unencoded)?;
+            bytes.extend(socket.framed(0, Kind::Hello, &hello));
             socket.send(&bytes)?;
             loop {
                 let m = socket.next(0)?;
@@ -304,7 +305,7 @@ impl<R: Runtime> Client<R> {
             args,
             options,
         };
-        Ok(call.write()?)
+        call.write().map_err(Error::Unencoded)
     }
 
     /// Send CallText of `text` with `params`. Returns the stream's id.
@@ -343,7 +344,7 @@ impl<R: Runtime> Client<R> {
             params,
             options,
         };
-        Ok(call.write()?)
+        call.write().map_err(Error::Unencoded)
     }
 
     /// Returns Call of `ordinal` with `args` under the next number of `numbers`, granting this

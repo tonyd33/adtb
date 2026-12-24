@@ -77,6 +77,8 @@ pub enum Error {
     Closed,
     /// Nothing arrived within the client's wait.
     TimedOut,
+    /// The request states what has no encoding, such as text not in NFC. Nothing of it was sent.
+    Unencoded(wire::Error),
     /// The server's bytes break the protocol.
     Malformed(wire::Error),
     /// The server sent a message no request takes, which closes the connection.
@@ -113,6 +115,7 @@ impl Error {
         match self {
             Error::Server(f) => f.is_shutdown(),
             Error::Unwritten(_)
+            | Error::Unencoded(_)
             | Error::Handshake(_)
             | Error::Scram(_)
             | Error::Plaintext

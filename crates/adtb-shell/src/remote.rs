@@ -261,6 +261,7 @@ fn failure(e: &Error) -> String {
         }
         Error::TimedOut => "the server did not answer".to_owned(),
         Error::Io(e) | Error::Unwritten(e) => format!("the connection failed: {e:?}"),
+        Error::Unencoded(e) => format!("the request has no encoding: {e}"),
         Error::Malformed(e) => format!("the server's reply is malformed: {e}"),
         Error::Unexpected { stream, kind } => {
             format!("the server sent {kind:?} on stream {stream}, which does not take it")
