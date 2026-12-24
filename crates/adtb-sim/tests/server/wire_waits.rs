@@ -249,6 +249,33 @@ fn more_calls_than_workers_wait_for_a_writer_and_every_other_connection_is_answe
     assert_eq!(Vec::<(&str, Cause)>::new(), short(&reached), "{reached:?}");
 }
 
+/// A command after the query of a deferrable read is answered, and the server serves on, beside a
+/// writer that ends while the command waits too.
+#[test]
+fn a_command_after_a_deferrable_read_is_answered() {
+    for (seed, held) in profile::sweep(120..122).flat_map(|s| [(s, false), (s, true)]) {
+        served_to(seed, 0, Ending::Prompt, unlimited, move |rt, addr| {
+            for command in ["verify", "verify shop::customers", "vacuum shop::customers"] {
+                let case = format!("seed {seed}, held {held}: {command}");
+                let mut c = ready(rt, addr, None).0;
+                let text = format!("{DEFERRABLE}\n{command}");
+                let w = held.then(|| writer(rt, addr));
+                sent(&mut c, &text, None);
+                if let Some((mut w, t)) = w {
+                    nap(rt, Duration::from_millis(50));
+                    w.message(5, Kind::Rollback, &t.to_le_bytes());
+                    end_of(&last_within(&mut w, SOON, &case));
+                    w.close();
+                }
+                end_of(&last_within(&mut c, WAIT, &case));
+                pinged(&mut c, &case);
+                c.close();
+            }
+            Vec::new()
+        });
+    }
+}
+
 /// A server that shuts down beside a waiting verify, the transaction it waits for without a
 /// limit, returns, whether the verify's client has left or waits for its answer, which is then
 /// `Retry { Shutdown }`.

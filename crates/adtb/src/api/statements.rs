@@ -207,9 +207,8 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Run the items of `admitted` as statements of `tx`, the transaction `id`, over `local`. Returns
-    /// the rows of each item that yields a result, or the failure.
-    ///
-    /// Precondition: `bounds` parks at a wait, or the items only read.
+    /// the rows of each item that yields a result, or the failure. A wait parks the calling thread,
+    /// a worker too.
     pub(super) fn statements(
         &self,
         id: TxnId,
@@ -218,11 +217,13 @@ impl<R: Runtime> Entered<'_, R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<Vec<DynRows>, Failure> {
+        let bounds = Bounds {
+            wait: OnWait::Park(bounds.wait.leave(HeldWait::LaterCommand)),
+            ..bounds
+        };
         self.resumable(id, (tx, None), admitted, local, (bounds, &mut || true))
             .map_err(|f| match f {
-                Halted::Blocked { .. } => {
-                    unreachable!("a run that parks, or only reads, never suspends")
-                }
+                Halted::Blocked { .. } => unreachable!("a run that parks never suspends"),
                 Halted::Failed(failure) => failure,
             })
     }
