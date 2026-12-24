@@ -459,13 +459,14 @@ fn without(read: &LedgerRead, other: &LedgerRead) -> LedgerRead {
     let held: BTreeMap<At, &Descriptor> = (other.descriptors.iter())
         .map(|d| (d.position, d))
         .collect();
+    let sealed: BTreeMap<u64, &Seal> = other.seals.iter().map(|s| (s.number, s)).collect();
     LedgerRead {
         descriptors: (read.descriptors.iter())
             .filter(|d| held.get(&d.position) != Some(d))
             .cloned()
             .collect(),
         seals: (read.seals.iter())
-            .filter(|s| !other.seals.contains(s))
+            .filter(|s| sealed.get(&s.number) != Some(s))
             .cloned()
             .collect(),
     }
