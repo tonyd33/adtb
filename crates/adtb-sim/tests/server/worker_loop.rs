@@ -13,7 +13,7 @@ use adtb::runtime::{
     Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, Runtime, Shut,
     SocketId, ThreadId, Threads, Ticket,
 };
-use adtb_exec::exec::{Entry, Priority, Resumable, Scheduler, Step, Stopped};
+use adtb_exec::exec::{Connection, Cx, Entry, Priority, Resumable, Scheduler, Step, Stopped};
 use adtb_server::{Bounds, Endpoint, Served, Server, Service, Settings, Turn};
 use adtb_sim::{Config, NetFaults, Node, Sim, SimRuntime};
 use adtb_sys::os::{Backend, OsRuntime};
@@ -697,4 +697,76 @@ fn the_loop_serves_a_real_connection_and_shuts_down_clean_on_each_backend() {
         let sockets = Scratch::short("worker-loop");
         real(backend, &dir, Endpoint::Unix(sockets.socket("s.sock")));
     }
+}
+
+/// A connection whose first step submits ops before, between and after waits for the device, each
+/// wait handing on the completions that arrived, and which ends once every op has completed.
+struct Waits {
+    rt: SimRuntime,
+    /// The waits of the first step, `true` for a wait and `false` for an op.
+    order: Vec<bool>,
+    sent: Option<usize>,
+    done: usize,
+    ended: Arc<AtomicUsize>,
+    main: ThreadId,
+}
+
+impl Connection<SimRuntime> for Waits {
+    fn step(&mut self, cx: &mut Cx<'_, SimRuntime>) -> bool {
+        self.done += cx.completions().len();
+        if self.sent.is_none() {
+            let mut device = Q::new(&self.rt);
+            for wait in &self.order {
+                if *wait {
+                    sleep(&mut device, 4 * STALL);
+                    adtb_sys::worker::hand_on();
+                } else {
+                    cx.submit(Op::Timer {
+                        at: cx.now() + STALL,
+                    });
+                }
+            }
+            self.sent = Some(self.order.iter().filter(|w| !**w).count());
+        }
+        let ended = self.sent == Some(self.done);
+        if ended {
+            self.ended.fetch_add(1, Ordering::AcqRel);
+            self.rt.unpark(self.main);
+        }
+        ended
+    }
+
+    fn fatal(&mut self, failure: FatalIo) {
+        panic!("no op of the connection fails: {failure}");
+    }
+}
+
+/// The ops of a connection complete whatever the order in which its step submits them and waits
+/// for the device.
+#[test]
+fn a_step_submits_ops_and_waits_for_the_device_in_any_order() {
+    const LENGTH: u32 = 4;
+    let mut early = 0;
+    for bits in 0..1u32 << LENGTH {
+        let order: Vec<bool> = (0..LENGTH).map(|i| bits >> i & 1 == 1).collect();
+        early += usize::from(order.windows(2).any(|w| w == [false, true]));
+        let outcome = Sim::new(u64::from(bits), Config::default()).run(move |rt| {
+            let sched = Scheduler::start(rt.clone(), 2);
+            let ended = Arc::new(AtomicUsize::new(0));
+            let conn = Waits {
+                rt: rt.clone(),
+                order,
+                sent: None,
+                done: 0,
+                ended: ended.clone(),
+                main: rt.current(),
+            };
+            let attached = sched.attach(Box::new(conn));
+            let _linked = attached.unwrap_or_else(|_| panic!("the scheduler has shut down"));
+            await_count(&rt, &ended, 1);
+            sched.shutdown();
+        });
+        assert_eq!(adtb_sim::Outcome::Finished, outcome, "order {bits:04b}");
+    }
+    profile::assert_reached("an op submitted before a wait", early, 8);
 }

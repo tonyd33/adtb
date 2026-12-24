@@ -45,10 +45,9 @@ pub struct Submitted {
 pub struct Cx<'a, R: Runtime> {
     rt: &'a R,
     worker: usize,
-    queue: &'a Ranked<Queue<R>>,
+    links: &'a Links<R>,
     id: ConnId,
     done: Vec<(Submitted, Completion)>,
-    submitted: usize,
     closing: bool,
 }
 
@@ -72,10 +71,11 @@ impl<R: Runtime> Cx<'_, R> {
     /// Submit `op` on the queue of the worker running the step. Its completion wakes the
     /// connection and reaches it in a later step, which may run on another worker.
     pub fn submit(&mut self, op: Op) -> Submitted {
-        let mut q = self.queue.lock(self.rt);
+        self.links.submits(self.rt, self.id);
+        let mut q = self.links.queues[self.worker].lock(self.rt);
         let ticket = q.io.submit(op);
         q.routes.insert(ticket, self.id);
-        self.submitted += 1;
+        drop(q);
         Submitted {
             worker: self.worker,
             ticket,
@@ -109,6 +109,7 @@ struct Slot<R: Runtime> {
     /// `None` while it runs.
     conn: Option<Box<dyn Connection<R>>>,
     inbox: Vec<(Submitted, Completion)>,
+    /// The ops it submitted whose completions have not reached its inbox.
     in_flight: usize,
 }
 
@@ -245,6 +246,14 @@ impl<R: Runtime> Links<R> {
         ready
     }
 
+    /// Count an op connection `id`, whose step runs, is about to submit, before its completion can
+    /// arrive.
+    fn submits(&self, rt: &R, id: ConnId) {
+        let mut t = self.table.lock(rt);
+        let slot = t.slots.get_mut(&id);
+        slot.expect("a running connection has a slot").in_flight += 1;
+    }
+
     /// Returns whether a connection is ready.
     pub(super) fn has_ready(&self, rt: &R) -> bool {
         !self.table.lock(rt).ready.is_empty()
@@ -308,10 +317,9 @@ impl<R: Runtime> Links<R> {
         let mut cx = Cx {
             rt,
             worker: i,
-            queue: &self.queues[i],
+            links: self,
             id,
             done,
-            submitted: 0,
             closing,
         };
         let ran = contain(AssertUnwindSafe(|| conn.step(&mut cx)));
@@ -326,13 +334,12 @@ impl<R: Runtime> Links<R> {
                 (false, true)
             }
         };
-        let (submitted, unseen) = (cx.submitted, cx.done.len());
+        let unseen = cx.done.len();
         let mut t = self.table.lock(rt);
         let slot = t
             .slots
             .get_mut(&id)
             .expect("a running connection has a slot");
-        slot.in_flight += submitted;
         let State::Running { woken } = slot.state else {
             unreachable!("only the worker running a connection changes it from running");
         };
