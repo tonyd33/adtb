@@ -188,7 +188,7 @@ function reasons(error: SumType, cls: ErrorClass): SumType {
   return reason.type;
 }
 
-const DIRECTORY = new URL("../editions/", import.meta.url);
+const DIRECTORY = new URL("../../editions/", import.meta.url);
 
 /** The editions this client implements, oldest first. */
 export const EDITIONS: readonly Edition[] = readdirSync(DIRECTORY)

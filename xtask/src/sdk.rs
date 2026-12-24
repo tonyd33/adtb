@@ -152,7 +152,7 @@ fn sources(workspace: &Workspace) -> PathBuf {
 fn typescript(workspace: &Workspace, traces: &Path) -> Result<(), String> {
     let root = sources(workspace);
     let adtb = workspace.target.join("debug").join("adtb");
-    editions(&root.join("editions"), &adtb)?;
+    editions(&workspace.root.join("sdk/editions"), &adtb)?;
     let mut types = Command::new("tsc");
     types.args(["-p", "."]).current_dir(&root);
     grouped(types)?;

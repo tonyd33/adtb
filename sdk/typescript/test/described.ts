@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import type { Type } from "../src/index.ts";
 
-const EDITION = readFileSync(new URL("../editions/2026-10.json", import.meta.url), "utf8");
+const EDITION = readFileSync(new URL("../../editions/2026-10.json", import.meta.url), "utf8");
 
 /** A call of a descriptor, its ordinal its place from 1. */
 export interface Stated {

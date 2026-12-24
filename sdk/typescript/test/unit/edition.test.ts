@@ -8,7 +8,7 @@ import { DescriptorError, MalformedError } from "../../src/errors.ts";
 import { Duration } from "../../src/value.ts";
 import { hex, shown } from "../hex.ts";
 
-const TEXT = readFileSync(new URL("../../editions/2026-10.json", import.meta.url), "utf8");
+const TEXT = readFileSync(new URL("../../../editions/2026-10.json", import.meta.url), "utf8");
 
 test("a descriptor of another format, version, key or kind is refused", () => {
   assert.equal(new Edition(TEXT).name, "2026-10");
