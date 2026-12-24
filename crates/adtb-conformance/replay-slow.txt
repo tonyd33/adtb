@@ -1,0 +1,10 @@
+# Each operation of a trace that a replay against `adtb serve` may take over 5 s for, with why. A
+# replay prints each that does and fails on one not listed here. A line listed holds an operation
+# of the trace.
+
+scripts/api/verify-or-deferrable-read-on-a-thread-holding-a-writer-is-refused.test: line 11: over the wire the verify waits for the transaction the case holds open, which ends only at the limit of 5 s the case sets
+
+# About 1.3 s each on an idle machine and up to 5.7 s beside the other stages of a check.
+conformance/queries/11-fix-bounded.test: line 10: a server runs the endless fixpoint to its own bound of 10000 rounds, where the run in process stops it at the 200 of its fix_rounds
+conformance/queries/11-fix-bounded.test: line 12: a server runs the endless fixpoint to its own bound of 10000 rounds, where the run in process stops it at the 200 of its fix_rounds
+conformance/queries/11-fix-bounded.test: line 15: a server runs the endless fixpoint to its own bound of 10000 rounds, where the run in process stops it at the 200 of its fix_rounds

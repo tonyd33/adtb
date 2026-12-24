@@ -56,6 +56,7 @@ export type Op = Made &
   );
 
 export interface Trace {
+  readonly case: string;
   readonly clientId: string;
   readonly passwords: { readonly [role: string]: unknown };
   /** The roles whose password the setup holds. */
@@ -65,6 +66,8 @@ export interface Trace {
   readonly database: string;
   /** The open settings of the server, `NAME=VALUE`. */
   readonly settings: readonly string[];
+  /** Why an operation may take long, by its line. */
+  readonly slow: Members;
   readonly ops: readonly Op[];
 }
 
@@ -166,12 +169,16 @@ export function readTrace(path: string): Trace {
     json,
     [
       ...["format", "version", "case", "client_id", "passwords", "setup_roles", "deploy"],
-      ...["database", "settings", "cut", "left_out", "typed", "ops"],
+      ...["database", "settings", "cut", "left_out", "typed", "slow", "ops"],
     ],
     "a trace",
   );
   const texts = (key: string): string[] => arrayOf(all[key], key, (j) => textOf(j, `one of ${key}`));
+  const slow = all["slow"] as Members;
+  for (const line of Object.keys(slow)) textOf(slow[line], "why an operation is slow");
   return {
+    case: textOf(all["case"], "case"),
+    slow,
     clientId: textOf(all["client_id"], "client_id"),
     passwords: all["passwords"] as Trace["passwords"],
     setupRoles: texts("setup_roles"),

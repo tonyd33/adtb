@@ -25,6 +25,9 @@ const REACH: &str = include_str!("../../parity-reach.txt");
 /// Each case `--export` leaves out of the traces, with why.
 const UNEXPORTED: &str = include_str!("../../export-unexported.txt");
 
+/// Each operation a replay may take long over, with why.
+const SLOW: &str = include_str!("../../replay-slow.txt");
+
 /// How far the parity of a case that `parity-reach.txt` does not list compares.
 const EVERY: &str = "every operation";
 
@@ -134,6 +137,8 @@ struct Lists {
     reach: BTreeMap<&'static str, &'static str>,
     /// Why `--export` leaves out each case it names.
     unexported: BTreeMap<&'static str, &'static str>,
+    /// Why a replay may take long over an operation, by case and line.
+    slow: BTreeMap<&'static str, BTreeMap<usize, &'static str>>,
 }
 
 fn read_lists() -> Result<Lists, String> {
@@ -155,6 +160,7 @@ fn read_lists() -> Result<Lists, String> {
         serve,
         reach: read_reach()?,
         unexported: read_unexported()?,
+        slow: read_slow()?,
     })
 }
 
@@ -276,6 +282,27 @@ fn read_unexported() -> Result<BTreeMap<&'static str, &'static str>, String> {
     Ok(out)
 }
 
+/// Returns why a replay may take long over each operation `replay-slow.txt` lists, by case and
+/// line, or the first line it cannot read.
+///
+/// A line is blank, a comment starting `#`, or `CASE: line N: WHY`.
+fn read_slow() -> Result<BTreeMap<&'static str, BTreeMap<usize, &'static str>>, String> {
+    let mut out: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+    for (line, unread) in entries("replay-slow.txt", SLOW) {
+        let read = line.split_once(": line ").and_then(|(case, rest)| {
+            let (at, why) = rest.split_once(": ")?;
+            Some((case, at.parse().ok()?, why))
+        });
+        let Some((case, at, why)) = read else {
+            return Err(unread("no `CASE: line N: WHY`"));
+        };
+        if out.entry(case).or_default().insert(at, why).is_some() {
+            return Err(unread("a line listed twice"));
+        }
+    }
+    Ok(out)
+}
+
 fn lists() -> Result<&'static Lists, &'static str> {
     LISTS.as_ref().map_err(String::as_str)
 }
@@ -337,13 +364,21 @@ pub(crate) fn serve_questions() -> Result<BTreeSet<&'static str>, &'static str> 
         .collect())
 }
 
-/// Returns the name of each case `parity-differs.txt`, `serve-differs.txt`, `parity-reach.txt`
-/// or `export-unexported.txt` lists, as the runner names a case, or the first line they cannot
-/// read.
+/// Returns why a replay of case `case` may take long over the operations at each line
+/// `replay-slow.txt` lists, or the first line the lists cannot read.
+#[cfg(feature = "scripts")]
+pub(crate) fn slow(case: &str) -> Result<BTreeMap<usize, &'static str>, &'static str> {
+    Ok(lists()?.slow.get(case).cloned().unwrap_or_default())
+}
+
+/// Returns the name of each case `parity-differs.txt`, `serve-differs.txt`, `parity-reach.txt`,
+/// `export-unexported.txt` or `replay-slow.txt` lists, as the runner names a case, or the first
+/// line they cannot read.
 pub fn listed_cases() -> Result<BTreeSet<&'static str>, &'static str> {
     let l = lists()?;
     let differ = l.differs.iter().chain(&l.serve).map(|d| d.case);
-    let named = l.reach.keys().chain(l.unexported.keys()).copied();
+    let named = l.reach.keys().chain(l.unexported.keys());
+    let named = named.chain(l.slow.keys()).copied();
     Ok(differ.chain(named).collect())
 }
 

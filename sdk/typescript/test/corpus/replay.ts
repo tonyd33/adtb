@@ -1,8 +1,9 @@
 // Replay each trace of the conformance corpus under `--traces DIR` through the client and the code
 // generated from the trace's descriptors, each against a server `--adtb FILE` starts over a copy of its setup, and
 // write `observed-typescript.json` beside it. With `--until FILE`, take each trace as it is put in
-// place, until FILE exists. `--jobs N` bounds the traces replayed at once, and `--reply-ms N` how
-// long a client waits for the server's next byte. At the end write `DIR/tsconfig.json`, by which
+// place, until FILE exists. `--jobs N` bounds the traces replayed at once, `--reply-ms N` how
+// long a client waits for the server's next byte, and `--slow-ms N` how long an operation takes whose
+// trace does not say why it may take longer. At the end write `DIR/tsconfig.json`, by which
 // `tsc -p DIR` checks all the generated code.
 
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
@@ -14,13 +15,16 @@ import { removed } from "../scratch.ts";
 import { Home } from "../served.ts";
 import { Conns } from "./conns.ts";
 import { type Generated, bundlesOf, checkable } from "./generated.ts";
-import { type Trace, VERSION, readTrace } from "./trace.ts";
+import { type Op, type Trace, VERSION, readTrace } from "./trace.ts";
 
 const TRACE = "trace.json";
 const OBSERVED = "observed-typescript.json";
 
 /** How long a server has to listen, and by default a client waits for its next byte. */
 const PATIENCE_MS = 240_000;
+
+/** By default the longest an operation takes of which its trace does not say why it may. */
+const SLOW_MS = 5000;
 
 /** How long to wait before looking again for traces put in place. */
 const LOOK_MS = 250;
@@ -32,6 +36,7 @@ const { values } = parseArgs({
     until: { type: "string" },
     jobs: { type: "string" },
     "reply-ms": { type: "string" },
+    "slow-ms": { type: "string" },
   },
 });
 
@@ -51,6 +56,7 @@ const [traces, adtb] = [option("traces"), option("adtb")];
 const until = values["until"];
 const jobs = count("jobs", availableParallelism());
 const replyMs = count("reply-ms", PATIENCE_MS);
+const slowMs = count("slow-ms", SLOW_MS);
 
 /** The servers, their sockets and the copies of the setups they serve. */
 const home = new Home();
@@ -58,7 +64,9 @@ const messages = new Map<string, number>();
 const problems: string[] = [];
 /** The files of generated code. */
 const code: string[] = [];
-let [taken, replayed, ops, calls] = [0, 0, 0, 0];
+let [taken, replayed, ops, calls, longest] = [0, 0, 0, 0, 0];
+/** Each operation that took longer than `slowMs`. */
+const slow: string[] = [];
 
 /** Returns the directory of each trace in place under `dir`. A name with a dot first holds none. */
 function* placed(dir: string): Generator<string> {
@@ -113,11 +121,14 @@ async function made(
   try {
     for (const op of trace.ops) {
       ops += 1;
+      const asked = performance.now();
       try {
         const made = await conns.made(op);
         if (op.observed) observed.push({ line: op.line, op: op.op, ...made });
       } catch (e) {
         throw new Error(`the ${op.op} at line ${op.line} has no outcome: ${said(e)}`, { cause: e });
+      } finally {
+        timed(trace, op, performance.now() - asked);
       }
     }
     await conns.left();
@@ -133,6 +144,17 @@ async function made(
     ops: observed,
     messages: [...conns.sent],
   };
+}
+
+/** Note that `op` of `trace` took `ms`, a problem when that is long and the trace says no reason. */
+function timed(trace: Trace, op: Op, ms: number): void {
+  const why = trace.slow[op.line];
+  if (why === undefined) longest = Math.max(longest, ms);
+  if (ms <= slowMs) return;
+  const seconds = (ms / 1000).toFixed(1);
+  const what = `${trace.case}: the ${op.op} at line ${op.line} took ${seconds} s: `;
+  slow.push(what + String(why ?? "replay-slow.txt does not list it"));
+  if (why === undefined) problems.push(slow.at(-1) as string);
 }
 
 function said(e: unknown): string {
@@ -169,10 +191,12 @@ if (taken === 0) problems.push(`${basename(traces)} holds no trace`);
 const counted = [...messages].sort().map(([name, n]) => `${name} ${n}`);
 process.stdout.write(
   [
-    `replay typescript: ${replayed} traces, ${ops} operations, ${home.started} servers started, ` +
+    `replay typescript: ${replayed} traces, ${ops} operations, the longest not listed ${Math.round(longest)} ms, ` +
+      `${home.started} servers started, ` +
       `${home.reaped} reaped, ${jobs} at once, ${code.length} files of code generated, ` +
       `${calls} calls made by it`,
     `replay typescript: messages sent: ${counted.join(", ")}`,
+    ...slow.sort().map((what) => `replay typescript: slow: ${what}`),
     ...problems.sort(),
     "",
   ].join("\n"),

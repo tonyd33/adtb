@@ -33,6 +33,8 @@ declare function setTimeout(run: () => void, ms: number): Timeout;
 declare function setImmediate(run: () => void): void;
 declare function clearTimeout(timer: Timeout | undefined): void;
 
+declare const performance: { now(): number };
+
 interface ErrorOptions {
   cause?: unknown;
 }

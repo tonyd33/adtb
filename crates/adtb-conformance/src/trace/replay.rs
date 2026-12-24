@@ -3,6 +3,7 @@
 //! `observed-rust.json`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,9 @@ const LOOK: Duration = Duration::from_millis(250);
 /// the other replays and a check's other stages.
 const REPLY: Duration = Duration::from_secs(240);
 
+/// The longest an operation takes that `replay-slow.txt` does not list.
+const SLOW: Duration = Duration::from_secs(5);
+
 /// What a replay of every trace counted.
 #[derive(Debug, Default)]
 pub(crate) struct Replayed {
@@ -41,6 +45,10 @@ pub(crate) struct Replayed {
     pub(crate) started: usize,
     pub(crate) reaped: usize,
     pub(crate) sent: BTreeMap<Message, usize>,
+    /// The longest an operation that `replay-slow.txt` does not list took.
+    longest: Duration,
+    /// Each operation that took longer than [`SLOW`], and whether that file lists it.
+    slow: Vec<(String, bool)>,
     /// The bytes of every setup copy.
     copied: Bytes,
     /// The bytes on disk of the setup copies held at once, now and at most.
@@ -138,12 +146,13 @@ pub(crate) fn replay(
     let sent: Vec<String> = (Message::ALL.iter())
         .map(|m| format!("{} {}", m.name(), counts.sent.get(m).copied().unwrap_or(0)))
         .collect();
-    let out = format!(
-        "replay rust: {} traces, {} operations, {} servers started, {} reaped, {jobs} at once, \
-         {} bytes of setups copied, {} of them on disk, at most {} at once\n\
+    let mut out = format!(
+        "replay rust: {} traces, {} operations, the longest not listed {:?}, {} servers started, {} reaped, \
+         {jobs} at once, {} bytes of setups copied, {} of them on disk, at most {} at once\n\
          replay rust: messages sent: {}\n",
         counts.traces,
         counts.ops,
+        counts.longest,
         counts.started,
         counts.reaped,
         counts.copied.long,
@@ -151,6 +160,12 @@ pub(crate) fn replay(
         counts.held.1,
         sent.join(", ")
     );
+    for (slow, listed) in counts.slow {
+        writeln!(out, "replay rust: slow: {slow}").expect("a string takes text");
+        if !listed {
+            problems.push(slow);
+        }
+    }
     if counts.started != counts.reaped {
         problems.push(format!(
             "replay rust: {} servers started and {} reaped",
@@ -470,6 +485,16 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
                 op["op"], op["line"]
             ));
         }
+        {
+            let mut c = lock(counts);
+            let (said, listed) = timed(&t, op, took);
+            if !listed {
+                c.longest = c.longest.max(took);
+            }
+            if took > SLOW {
+                c.slow.push((said, listed));
+            }
+        }
         let out = out
             .and_then(|out| conns.unbroken().map(|()| out))
             .map_err(|why| format!("the {} at line {}: {why}", op["op"], op["line"]))?;
@@ -499,6 +524,20 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
     });
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Returns what a replay says of operation `op` of trace `t`, which took `took`, when that is
+/// long, and whether the trace states why it may be.
+fn timed(t: &Json, op: &Json, took: Duration) -> (String, bool) {
+    let why = t["slow"][op["line"].to_string()].as_str();
+    let said = format!(
+        "{}: the {} at line {} took {took:?}: {}",
+        t["case"].as_str().unwrap_or_default(),
+        op["op"].as_str().unwrap_or_default(),
+        op["line"],
+        why.unwrap_or("replay-slow.txt does not list it")
+    );
+    (said, why.is_some())
 }
 
 impl Conns<'_> {

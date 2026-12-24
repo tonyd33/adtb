@@ -436,6 +436,13 @@ of it, whenever that shows: in what an operation returns, in why the
 connection ended though the operation succeeded, and in what comes before
 the Goodbye or after it.
 
+Each operation that takes over 5 s is printed by its trace and line. One
+that `crates/adtb-conformance/replay-slow.txt` does not list, with why it
+may, is a problem of the replay, which goes on. The export writes what the
+list states into the trace, so every runner reads it there, and fails on a
+line listed where the trace has no operation. Each runner prints the
+longest any other operation took.
+
 A trace is one JSON object. Its version is read as §1.4 reads a
 descriptor's.
 
@@ -452,6 +459,7 @@ descriptor's.
 | `cut` | The `line` and `kind` of the step that ends the trace, or `null` |
 | `left_out` | The steps left out, by kind |
 | `typed` | How many calls of the wire run had their result type checked against their bundle's descriptor (§1.1) |
+| `slow` | An object from the line of each operation that may take over 5 s to why |
 | `ops` | The operations |
 
 An operation names its line, its connection (role, and bundle or `null` for an ad hoc
@@ -503,7 +511,7 @@ The runners are:
 
 ```text
 cargo conformance --parity --replay DIR [--until FILE] [--adtb FILE] [--jobs N] [selection]
-node test/corpus/replay.ts --traces DIR --adtb FILE [--until FILE] [--jobs N]
+node test/corpus/replay.ts --traces DIR --adtb FILE [--until FILE] [--jobs N] [--reply-ms N] [--slow-ms N]
 ```
 
 The first replays through the Rust client, the second, run in

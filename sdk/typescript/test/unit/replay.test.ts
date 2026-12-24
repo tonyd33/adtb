@@ -30,7 +30,7 @@ function trace(ops: readonly object[]): object {
   return {
     ...{ format: "adtb-trace", version: 6, case: "c", client_id: "00".repeat(16), passwords: { owner: "p" } },
     ...{ setup_roles: ["owner"], deploy: [], database: "db", settings: [], cut: null, left_out: {} },
-    ...{ typed: 0, ops },
+    ...{ typed: 0, slow: {}, ops },
   };
 }
 
@@ -118,6 +118,84 @@ test("a trace that gets no reply or states what is unknown ends by its name with
       assert.ok(!existsSync(join(at(name), "observed-typescript.json")), name);
     }
     assert.ok(readdirSync(join(home.path, "pids")).every(gone), "the server is gone");
+  } finally {
+    child.kill("SIGKILL");
+    await ended;
+    await home.removed();
+  }
+});
+
+/** A server that proves it holds the password `p`, then answers as the trace's setup says. */
+const SCRIPTED = `
+import { existsSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { concat } from "${new URL("../../src/bytes.ts", import.meta.url).pathname}";
+import { challenge, frame, proof, ready } from "${new URL("../fake.ts", import.meta.url).pathname}";
+const at = process.argv[process.argv.indexOf("--unix") + 1];
+writeFileSync(process.env.MUTE_PIDS + "/" + process.pid, "");
+const rows = frame(0x51, 1, new Uint8Array([1, 1, 97]));
+createServer((socket) => {
+  let held = Buffer.alloc(0);
+  let hello;
+  socket.on("error", () => {});
+  socket.on("data", (chunk) => {
+    held = Buffer.concat([held, chunk]);
+    if (hello === undefined) held = held.subarray(4);
+    while (held.length >= 12) {
+      const one = { kind: held[8], stream: held.readUInt32LE(4), body: held.subarray(12, 12 + held.readUInt32LE(0)) };
+      held = held.subarray(12 + one.body.length);
+      if (hello === undefined) {
+        hello = one;
+        socket.write(challenge(hello));
+      } else if (one.kind === 0x06) {
+        if (existsSync("late")) socket.write(rows);
+        else socket.end();
+      } else {
+        const greeting = frame(0x41, 0, ready("2026-10", 0, proof("p", hello)));
+        socket.write(existsSync("early") ? concat([greeting, rows]) : greeting);
+      }
+    }
+  });
+}).listen(at, () => console.log("listening on adt://" + at));
+`;
+
+test("a replay fails on a server that breaks the protocol after its last reply, and on a slow one its trace does not list", async () => {
+  const home = new Home();
+  placed(home, {
+    good: trace([CONNECT]),
+    early: trace([CONNECT]),
+    late: trace([CONNECT]),
+    closed: trace([CONNECT, { op: "close", line: 9, role: "owner", bundle: null }]),
+    listed: { ...trace([CONNECT]), case: "listed", slow: { 7: "the server waits" } },
+  });
+  writeFileSync(join(home.path, "mute.mjs"), SCRIPTED);
+  const at = (name: string): string => join(home.path, "traces", name);
+  for (const [name, does] of [["early", "early"], ["late", "late"], ["closed", "late"]] as const) {
+    writeFileSync(join(at(name), "setup", does), "");
+  }
+  // The handshake derives a key over 4096 rounds, so no connect takes under 1 ms.
+  const { child, ended } = started(home, "--slow-ms", "1");
+  try {
+    const printed = await ended;
+    assert.equal(child.exitCode, 1, printed);
+    const lines = printed.split("\n");
+    const failed = lines.filter((line) => line.startsWith(at("")));
+    const broke = "stream 1 does not take the kind 0x51 now";
+    assert.deepEqual(failed, [
+      `${at("closed")}: the close at line 9 has no outcome: ${broke}`,
+      `${at("early")}: the connection has ended: ${broke}`,
+      `${at("late")}: ${broke}`,
+    ], printed);
+    const took = (line: string): boolean => / took \d+\.\d s: /.test(line);
+    const slow = lines.filter((line) => took(line) && line.startsWith("replay typescript: slow: "));
+    const problems = lines.filter((line) => took(line) && !line.startsWith("replay typescript: "));
+    assert.ok(slow.some((line) => /: listed: the connect at line 7 .*: the server waits$/.test(line)), printed);
+    const unlisted = /^c: the connect at line 7 .*: replay-slow\.txt does not list it$/;
+    assert.ok(problems.length > 0 && problems.every((line) => !line.startsWith("listed: ")), printed);
+    assert.ok(problems.some((line) => unlisted.test(line)), printed);
+    for (const [name, is] of [["good", true], ["early", false], ["late", false], ["closed", false]] as const) {
+      assert.equal(existsSync(join(at(name), "observed-typescript.json")), is, name);
+    }
   } finally {
     child.kill("SIGKILL");
     await ended;

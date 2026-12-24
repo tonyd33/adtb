@@ -21,6 +21,7 @@ use adtb_sys::os::{Backend, OsRuntime};
 use serde_json::{Map, Value as Json, json};
 
 use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
+use crate::runner::slow;
 
 /// The trace format version this writes.
 pub(crate) const VERSION: u64 = 6;
@@ -199,6 +200,7 @@ fn traced(
         }
         out.push(Json::Object(op));
     }
+    let slow = slow_of(case.name, &out)?;
     let at = dir.join(case.name);
     if at.exists() {
         fs::remove_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
@@ -233,11 +235,27 @@ fn traced(
         "cut": case.cut.as_ref().map(|(line, kind)| json!({"line": line, "kind": kind})),
         "left_out": case.left_out,
         "typed": typed,
+        "slow": slow,
         "ops": out,
     });
     let text = serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?;
     written(&at.join(compare::TRACE), text.as_bytes())?;
     Ok(Ok(trace["ops"].as_array().map_or(0, Vec::len)))
+}
+
+/// Returns why a replay of `case` may take long over an operation of `ops`, by its line. Fails on a
+/// line listed where none is.
+fn slow_of(case: &str, ops: &[Json]) -> Result<Json, String> {
+    let mut out = Map::new();
+    for (line, why) in slow(case)? {
+        if !ops.iter().any(|op| op["line"] == line) {
+            return Err(format!(
+                "replay-slow.txt lists line {line}, where the trace has no operation"
+            ));
+        }
+        out.insert(line.to_string(), json!(why));
+    }
+    Ok(Json::Object(out))
 }
 
 /// The descriptor of each bundle by name: its text and what it reads as.

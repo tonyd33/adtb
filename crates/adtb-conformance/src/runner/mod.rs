@@ -32,7 +32,7 @@ pub use adtb_script::shown;
 pub use child::{decode, encode};
 pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
 #[cfg(feature = "scripts")]
-pub(crate) use parity::{ServeLine, serve_listed, serve_questions, traced};
+pub(crate) use parity::{ServeLine, serve_listed, serve_questions, slow, traced};
 
 /// The directory of conformance files, relative to the workspace root.
 pub const CONFORMANCE: &str = "conformance";
