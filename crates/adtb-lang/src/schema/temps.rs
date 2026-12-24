@@ -104,8 +104,7 @@ impl Schema {
             defs.modules[module.0 as usize]
                 .values
                 .insert(t.name.clone(), ValueDef::Relation(rel));
-            let id = TempRelId::after(out.temps.values().max().copied());
-            out.temps.insert(rel, id);
+            out.temps.insert(rel, TempRelId::fresh());
             declared.push(rel);
         }
         (out, declared)

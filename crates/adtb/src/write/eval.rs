@@ -20,7 +20,7 @@ use super::apply::UndoLog;
 use super::change::ChangeSet;
 use super::fresh::{self, Occurrences};
 use super::held::{HeldTerms, Planning, Runs};
-use super::input::{self, Input, Local, is_temp, temp_key};
+use super::input::{self, Input, Local, temp_key};
 use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
 use super::{Broken, Counts, Database, Done, Error, Rejection, TermKind, Txn};
@@ -376,7 +376,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 });
             }
         };
-        let temps = effects.split_off_where(|e| is_temp(self.schema, e.rel()));
+        let temps = effects.split_off_where(|e| self.schema.temp_id(e.rel()).is_some());
         let (mut inserted, mut deleted) = self.boundary(effects)?;
         self.local.borrow_mut().apply(self.schema, temps.iter())?;
         let mut set = ChangeSet::new(&self.rows_in);
@@ -417,8 +417,8 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         };
         for (v, input) in &self.inputs {
             match input {
-                Input::Temp { rel, ctors } => {
-                    let rows = self.local.borrow().rows(*rel, ctors.as_ref())?;
+                Input::Temp { id, ctors, .. } => {
+                    let rows = self.local.borrow().rows(*id, ctors.as_ref())?;
                     hold(env, *v, rows)?;
                 }
                 Input::Volatile { rel, ctors } => {
@@ -928,7 +928,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Returns the key of `row`, a row of `rel`.
     pub(super) fn key_of(&self, rel: RelId, row: &Val) -> Result<Val, Error> {
-        if is_temp(self.schema, rel) {
+        if self.schema.temp_id(rel).is_some() {
             return temp_key(self.schema, rel, row);
         }
         self.rel(rel).key_of(row)
@@ -1014,8 +1014,8 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// Returns whether `v` is a row of `rel` the statement's reads see.
     fn in_snapshot(&self, rel: RelId, v: &Val) -> Result<bool, Error> {
         let k = self.key_of(rel, v)?;
-        if is_temp(self.schema, rel) {
-            return Ok(self.local.borrow().by_key(rel, &k) == Some(v));
+        if let Some(id) = self.schema.temp_id(rel) {
+            return Ok(self.local.borrow().by_key(id, &k) == Some(v));
         }
         Ok(self.by_key(rel, &k)?.is_some_and(|(_, _, u)| u == *v))
     }

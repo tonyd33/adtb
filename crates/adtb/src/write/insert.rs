@@ -8,7 +8,7 @@ use crate::exec::{self, Footprint, Held, Val};
 use crate::runtime::Runtime;
 
 use super::eval::{Eff, Effects, Env, Stmt, bind};
-use super::input::{Input, is_temp};
+use super::input::Input;
 use super::{Broken, Error, TermKind};
 
 /// A record of a source that an insert with `rejects into` rejected.
@@ -193,10 +193,10 @@ impl<R: Runtime> Stmt<'_, R> {
             .iter()
             .position(|n| n == "load")
             .expect("`RejectedRow` has a `load`");
-        let rows: Vec<Val> = if is_temp(self.schema(), into) {
+        let rows: Vec<Val> = if let Some(id) = self.schema().temp_id(into) {
             self.local()
                 .borrow()
-                .rows(into, None)?
+                .rows(id, None)?
                 .into_iter()
                 .collect()
         } else {
@@ -306,18 +306,12 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Returns the rows of `rel` in the snapshot whose values of `on` equal those of `n`.
     fn conflicts(&self, rel: RelId, on: Conflict, n: &Val) -> Result<Vec<Val>, Error> {
         match on {
-            Conflict::Key if is_temp(self.schema(), rel) => {
-                let k = self.key_of(rel, n)?;
-                Ok(self
-                    .local()
-                    .borrow()
-                    .by_key(rel, &k)
-                    .cloned()
-                    .into_iter()
-                    .collect())
-            }
             Conflict::Key => {
                 let k = self.key_of(rel, n)?;
+                if let Some(id) = self.schema().temp_id(rel) {
+                    let held = self.local().borrow().by_key(id, &k).cloned();
+                    return Ok(held.into_iter().collect());
+                }
                 Ok(self
                     .by_key(rel, &k)?
                     .into_iter()

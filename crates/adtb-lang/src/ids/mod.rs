@@ -1,6 +1,7 @@
 //! Catalog id kinds, the engine's fixed ids, and the catalog ids of a schema's objects by handle.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::refs::{CtorRef, FieldRef};
 use crate::types::*;
@@ -127,15 +128,16 @@ from_raw!(
 #[cfg(test)]
 from_raw!(CatIndexId, CatConstraintId);
 
-/// The id of a temp relation of ad hoc text, from a space of its own: never stored, and never
-/// a catalog id.
+/// The id of one declaration of a temp relation of ad hoc text, from a space of its own: never
+/// stored, never a catalog id, and shared by no two declarations of the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TempRelId(u32);
+pub struct TempRelId(u64);
 
 impl TempRelId {
-    /// Returns the id after `last`, the first when `None`.
-    pub(crate) fn after(last: Option<TempRelId>) -> TempRelId {
-        TempRelId(last.map_or(0, |t| t.0 + 1))
+    /// Returns an id no declaration has.
+    pub(crate) fn fresh() -> TempRelId {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        TempRelId(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
 

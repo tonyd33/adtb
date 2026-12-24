@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use adtb_file::{Disk, Files, Record, Refused};
 use adtb_lang::evolve::Source;
+use adtb_lang::ids::TempRelId;
 use adtb_lang::kernel::{Build, FileFormat, Prim, StatedVersion, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
@@ -21,8 +22,8 @@ use crate::catalog;
 /// the files its scans read.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Local {
-    /// The rows of each temp relation, by key.
-    temps: BTreeMap<RelId, Arc<BTreeMap<Val, Val>>>,
+    /// The rows of each temp relation, by its declaration and by key.
+    temps: BTreeMap<TempRelId, Arc<BTreeMap<Val, Val>>>,
     /// The files each scanned path named, by name, with their BLAKE3 checksums.
     pins: BTreeMap<String, Vec<(String, [u8; 32])>>,
 }
@@ -30,8 +31,12 @@ pub(crate) struct Local {
 /// What a variable [`rewrite`] introduced stands for.
 #[derive(Clone, Debug)]
 pub(super) enum Input {
-    /// The rows of temp relation `rel` of the constructors `ctors`, or of all.
-    Temp { rel: RelId, ctors: Option<CtorSet> },
+    /// The rows of temp relation `rel`, declared as `id`, of the constructors `ctors`, or of all.
+    Temp {
+        rel: RelId,
+        id: TempRelId,
+        ctors: Option<CtorSet>,
+    },
     /// The rows the engine holds for volatile relation `rel` of the constructors `ctors`, or of
     /// all.
     Volatile { rel: RelId, ctors: Option<CtorSet> },
@@ -43,11 +48,6 @@ pub(super) enum Input {
         row: Ty,
         pins: Option<u64>,
     },
-}
-
-/// Returns whether `rel` is a temp relation of `schema`.
-pub(super) fn is_temp(schema: &Schema, rel: RelId) -> bool {
-    schema.temp_id(rel).is_some()
 }
 
 /// Returns each read of a temp or volatile relation and each file scan reachable from `root`,
@@ -63,8 +63,8 @@ pub(super) fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input
         let kind = terms.kind(t);
         let input = if let Some((rel, s)) = kind.as_rel() {
             let ctors = s.clone();
-            if is_temp(schema, rel) {
-                Some(Input::Temp { rel, ctors })
+            if let Some(id) = schema.temp_id(rel) {
+                Some(Input::Temp { rel, id, ctors })
             } else if schema.relation(rel).volatile {
                 Some(Input::Volatile { rel, ctors })
             } else {
@@ -154,12 +154,16 @@ impl Local {
         self.temps = before.temps;
     }
 
-    /// Returns the rows of temp relation `rel` of the constructors `ctors`, or of all.
-    pub(crate) fn rows(&self, rel: RelId, ctors: Option<&CtorSet>) -> Result<BTreeSet<Val>, Error> {
+    /// Returns the rows of temp relation `id` of the constructors `ctors`, or of all.
+    pub(super) fn rows(
+        &self,
+        id: TempRelId,
+        ctors: Option<&CtorSet>,
+    ) -> Result<BTreeSet<Val>, Error> {
         let mut out = BTreeSet::new();
         for v in self
             .temps
-            .get(&rel)
+            .get(&id)
             .into_iter()
             .flat_map(|rows| rows.values())
         {
@@ -173,12 +177,12 @@ impl Local {
         Ok(out)
     }
 
-    /// Returns the row of temp relation `rel` with key `key`.
-    pub(crate) fn by_key(&self, rel: RelId, key: &Val) -> Option<&Val> {
-        self.temps.get(&rel).and_then(|rows| rows.get(key))
+    /// Returns the row of temp relation `id` with key `key`.
+    pub(super) fn by_key(&self, id: TempRelId, key: &Val) -> Option<&Val> {
+        self.temps.get(&id).and_then(|rows| rows.get(key))
     }
 
-    /// Apply the effects of `effects` on temp relations as one change set.
+    /// Apply `effects` on temp relations of `schema` as one change set.
     ///
     /// Errors:
     /// - `KeyViolation`, changing nothing, when an inserted row's key is held by a row
@@ -206,13 +210,16 @@ impl Local {
                 }
             }
         }
+        let id = |rel: RelId| {
+            (schema.temp_id(rel)).expect("the effects applied here are of temp relations")
+        };
         let violation = |relation: RelId, key: Val| {
             Err(Error::Rejected(Rejection::KeyViolation { relation, key }))
         };
         for (r, v) in &inserted {
             let k = temp_key(schema, *r, v)?;
             if self
-                .by_key(*r, &k)
+                .by_key(id(*r), &k)
                 .is_some_and(|held| !minus.contains(&(*r, held.clone())))
             {
                 return violation(*r, k);
@@ -221,7 +228,7 @@ impl Local {
         let mut next = self.temps.clone();
         for (r, v) in &minus {
             let k = temp_key(schema, *r, v)?;
-            let rows = Arc::make_mut(next.entry(*r).or_default());
+            let rows = Arc::make_mut(next.entry(id(*r)).or_default());
             if rows.get(&k) == Some(v) {
                 rows.remove(&k);
             }
@@ -232,7 +239,7 @@ impl Local {
             if !placed.insert((r, k.clone())) {
                 return violation(r, k);
             }
-            Arc::make_mut(next.entry(r).or_default()).insert(k, v);
+            Arc::make_mut(next.entry(id(r)).or_default()).insert(k, v);
         }
         self.temps = next;
         Ok(())

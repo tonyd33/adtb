@@ -108,7 +108,10 @@ Postconditions on an `Adhoc`:
   every declaration a term names from it. A temp relation has no
   catalog id. Checking the next text of the same interactive
   transaction against `Adhoc::schema(schema)` keeps the earlier
-  texts' temp relations in scope.
+  texts' temp relations in scope. Each declaration has a `TempRelId` of its
+  own, which no other declaration of the process has, in any text or
+  transaction, and which a later text's schema keeps: rows kept by it are
+  never read under another declaration.
 
 A term is a `Tm`, its position among the terms of its arena, the
 terms of an arena it extends first; each node has a `kind` and a `ty`. `Terms::extending(base)` returns an arena that
