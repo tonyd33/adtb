@@ -1,6 +1,6 @@
 //! The `sdk` stage: the traces the suite's parity tests write of the conformance corpus, replayed
-//! through the Rust and the TypeScript client against `adtb serve`, then compared with the runs in
-//! process; and the SDKs' edition descriptors, and the type check and the tests of each.
+//! through the Rust, the TypeScript and the Python client against `adtb serve`, then compared with
+//! the runs in process; and the SDKs' edition descriptors, and the type check and the tests of each.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -89,11 +89,11 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
         .map_err(|e| format!("{STEP}: writing {}: {e}", told.display()))
 }
 
-/// Replay each trace the suite writes through the Rust and the TypeScript client as the suite puts it
-/// in place, until the suite passed, and compare what each observed with the run in process. Before
-/// its replay check the TypeScript SDK, and after it the types of all the code its generator wrote
-/// of the traces' descriptors. Beside both check the Python SDK, and before all the edition
-/// descriptors they share. Each step is a process group of its own that is killed once the step ends.
+/// Replay each trace the suite writes through the Rust, the TypeScript and the Python client as the
+/// suite puts it in place, until the suite passed, and compare what each observed with the run in
+/// process. Before the replay of an SDK check the SDK, and after it the types of all the code its
+/// generator wrote of the traces' descriptors. Before all check the edition descriptors they share.
+/// Each step is a process group of its own that is killed once the step ends.
 /// Remove the traces once every step passes. Fails when a step fails, its floor included, and when
 /// the suite left out the trace of a case.
 ///
@@ -116,7 +116,20 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     corpus(&["certs", dir])?;
     editions(&workspace.root.join("sdk/editions"), &shipped(workspace))?;
     let ended = thread::scope(|s| {
-        let python = s.spawn(|| python(workspace, &traces));
+        let python = s.spawn(|| {
+            python(workspace, &traces)?;
+            let mut replay = python3(workspace);
+            replay
+                .args(["-m", "tests.corpus.replay"])
+                .args(["--traces", dir, "--until", passed, "--adtb", server]);
+            grouped(replay)?;
+            let mut types = mypy(workspace);
+            types
+                .args(["--disallow-any-expr", "--follow-imports=silent"])
+                .arg(traces.join("generated-python"));
+            grouped(types)?;
+            corpus(&["--parity", "--compare", dir, "--observed", "python"])
+        });
         let typescript = s.spawn(|| {
             typescript(workspace, &traces)?;
             let mut node = Command::new("node");
@@ -174,23 +187,34 @@ fn typescript(workspace: &Workspace, traces: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Check the Python SDK as [`typescript`] does the TypeScript one. No step writes bytecode beside
-/// the sources.
-fn python(workspace: &Workspace, traces: &Path) -> Result<(), String> {
-    let root = workspace.root.join("sdk").join("python");
+/// Returns `mypy --strict` in the directory of the Python SDK, with the cache every run shares.
+fn mypy(workspace: &Workspace) -> Command {
     let mut types = Command::new("mypy");
     types
         .args(["--strict", "--cache-dir"])
         .arg(workspace.target.join("mypy"))
-        .args(["adtb", "tests"])
-        .current_dir(&root);
+        .current_dir(workspace.root.join("sdk").join("python"));
+    types
+}
+
+/// Returns `python3` in the directory of the Python SDK, writing no bytecode beside the sources.
+fn python3(workspace: &Workspace) -> Command {
+    let mut python = Command::new("python3");
+    python
+        .current_dir(workspace.root.join("sdk").join("python"))
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    python
+}
+
+/// Check the Python SDK as [`typescript`] does the TypeScript one.
+fn python(workspace: &Workspace, traces: &Path) -> Result<(), String> {
+    let mut types = mypy(workspace);
+    types.args(["adtb", "tests"]);
     grouped(types)?;
     for tests in ["tests/unit", "tests/e2e"] {
-        let mut python = Command::new("python3");
+        let mut python = python3(workspace);
         python
             .args(["-m", "unittest", "discover", "-s", tests, "-t", "."])
-            .current_dir(&root)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("ADTB_BIN", shipped(workspace))
             .env("ADTB_TLS", traces.join("tls"));
         grouped(python)?;
