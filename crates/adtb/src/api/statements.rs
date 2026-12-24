@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use adtb_sys::worker::{HeldWait, OwnThread};
+use adtb_sys::worker::OwnThread;
 
 use crate::exec;
 use crate::runtime::Runtime;
@@ -231,33 +231,33 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Run the items of `admitted` as statements of `tx`, the transaction `id`, over `local`. Returns
-    /// the rows of each item that yields a result, or the failure. A wait parks the calling thread,
-    /// a worker too.
+    /// the rows of each item that yields a result, or the failure.
+    /// Park the thread `own` at a wait, whatever `bounds` say.
     pub(super) fn statements(
         &self,
         id: TxnId,
         tx: &Txn,
         admitted: &Admitted,
         local: &mut Local,
-        bounds: Bounds,
+        (bounds, own): (Bounds, OwnThread),
     ) -> Result<Vec<DynRows>, Failure> {
-        let bounds = Bounds {
-            wait: OnWait::Park(match bounds.wait {
-                OnWait::Park(own) => own,
-                OnWait::Suspend(()) => OwnThread::held_by(HeldWait::AuditGrant),
-            }),
+        let progress = &mut Progress::default();
+        let mut bounds = Bounds {
+            wait: OnWait::Park(own),
             ..bounds
         };
-        self.resumable(
-            id,
-            (tx, None, &Asking::default()),
-            (admitted, &mut Progress::default()),
-            local,
-            (bounds, &mut || true),
-        )
-        .map_err(|f| match f {
-            Halted::Blocked { .. } => unreachable!("a run that parks never suspends"),
-            Halted::Failed(failure) => failure,
-        })
+        loop {
+            let txns = (tx, None, &Asking::default());
+            let text = (admitted, &mut *progress);
+            let ended = &mut || true;
+            match self.resumable(id, txns, text, local, (bounds.clone(), ended)) {
+                Err(Halted::Blocked { rerun, .. }) => {
+                    bounds.rerun = Some(rerun);
+                    self.db.pause_a_poll(own);
+                }
+                Err(Halted::Failed(failure)) => return Err(failure),
+                Ok(rows) => return Ok(rows),
+            }
+        }
     }
 }

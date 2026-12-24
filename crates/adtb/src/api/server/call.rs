@@ -131,11 +131,11 @@ struct Interactive<R: Runtime> {
     watched: Option<(Xid, Waker)>,
 }
 
-/// A read with commands, which may wait.
+/// A read whose items run whole, and its commands, which may wait.
 #[derive(Default)]
 struct Commanding {
-    /// Its transaction, kept over a wait once a command has run, so that every item reads at one
-    /// snapshot.
+    /// Its transaction, kept over a wait when it is deferrable or a command has run, so that every
+    /// item reads at one snapshot, the safe one of a deferrable read.
     tx: Option<(TxnId, Txn)>,
     rerun: Option<Rerun>,
     progress: Progress,
@@ -504,7 +504,7 @@ impl<R: Runtime> Call<R> {
             let id = e.txn_id();
             let tx = e.begin_read(id)?;
             self.tag(e, id, &tx);
-            Phase::Output(self.read(e, id, tx)?)
+            self.read(e, id, tx)?
         };
         Ok(Then::Next)
     }
@@ -545,7 +545,7 @@ impl<R: Runtime> Call<R> {
     fn defer(&mut self, e: &Entered<'_, R>, d: Deferring, waker: &Waker) -> Result<Then, Error> {
         let d = d.poll(e, waker)?;
         if d.safe {
-            self.phase = Phase::Output(self.read(e, d.id, d.tx)?);
+            self.phase = self.read(e, d.id, d.tx)?;
             return Ok(Then::Next);
         }
         let (id, until) = (d.id, self.limit.map(|after| (after, d.since + after)));
@@ -617,9 +617,9 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Start the output of the read `tx`, the transaction `id`: produced a unit at a time for
-    /// one set-valued query, else formed whole.
-    fn read(&mut self, e: &Entered<'_, R>, id: TxnId, tx: Txn) -> Result<Output<R>, Error> {
+    /// Returns the phase of the read `tx`, the transaction `id`: the output of one set-valued query
+    /// produced a unit at a time, else the run of its items and commands, where any may wait.
+    fn read(&mut self, e: &Entered<'_, R>, id: TxnId, tx: Txn) -> Result<Phase<R>, Error> {
         let p = self.admitted.prepared();
         let streams = p.commands().is_empty()
             && p.items().len() == 1
@@ -641,24 +641,20 @@ impl<R: Runtime> Call<R> {
                 p.results(p.schema(), vec![outcome], Vec::new())
                     .and_then(|rows| self.whole(e, rows))
             }
-            Ok(None) => e
-                .statements(
-                    id,
-                    &tx,
-                    &self.admitted,
-                    &mut Local::default(),
-                    self.bounds(e),
-                )
-                .map_err(|f| f.error)
-                .and_then(|rows| self.whole(e, rows)),
+            Ok(None) => {
+                return Ok(Phase::Commanding(Commanding {
+                    tx: Some((id, tx)),
+                    ..Commanding::default()
+                }));
+            }
             Err(err) => Err(e.write_error(id, err)),
         };
         match results {
-            Ok(results) => Ok(Output {
+            Ok(results) => Ok(Phase::Output(Output {
                 results,
                 announced: false,
                 tx: Some((id, tx)),
-            }),
+            })),
             Err(err) => Err(either(self.abandon(e, id, tx, || err))),
         }
     }
@@ -814,8 +810,9 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Run a read with commands, waiting without the worker while a command waits, and running each
-    /// command once. Each run until a command has run has a transaction of its own.
+    /// Run a read's items and commands, waiting without the worker while a command waits, and
+    /// running each command once. Each run of a read that is not deferrable has a transaction of its
+    /// own until a command has run.
     fn commanding(
         &mut self,
         e: &Entered<'_, R>,
@@ -882,7 +879,7 @@ impl<R: Runtime> Call<R> {
                     return Err(either(self.abandon(e, id, tx, || f.error)));
                 }
                 Err(Halted::Blocked { on, rerun }) => {
-                    if c.progress.commanded() {
+                    if c.progress.commanded() || self.admitted.prepared().deferrable {
                         c.tx = Some((id, tx));
                     } else {
                         #[expect(

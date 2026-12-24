@@ -561,7 +561,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Block the calling thread, `own`, until `GATE_POLL` has passed.
-    pub(super) fn pause_a_poll(&self, own: OwnThread) {
+    pub(crate) fn pause_a_poll(&self, own: OwnThread) {
         self.nap(&mut self.rt.io(), GATE_POLL, own);
     }
 

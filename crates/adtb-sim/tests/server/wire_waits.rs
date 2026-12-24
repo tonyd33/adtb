@@ -28,8 +28,18 @@ const DEFERRABLE: &str = "transact read_only deferrable\n  \
 const LATER: &str = "explain from c in shop::customers select c\nverify";
 const LAST: &str = "explain from c in shop::customers select c\n\
                     explain from c in shop::customers select c.name\nverify shop::customers";
+const DEFERRED: &str = "transact read_only deferrable\n  \
+                        return count(c for c in shop::customers)\nverify shop::customers";
+const PLAIN: &str = "count(c for c in shop::customers)\nverify shop::customers";
 /// Each text with the rows it answers once its wait has ended.
-const TEXTS: [(&str, u64); 4] = [(VERIFY, 0), (DEFERRABLE, 1), (LATER, 1), (LAST, 2)];
+const TEXTS: [(&str, u64); 6] = [
+    (VERIFY, 0),
+    (DEFERRABLE, 1),
+    (LATER, 1),
+    (LAST, 2),
+    (DEFERRED, 1),
+    (PLAIN, 1),
+];
 
 /// What ends the wait of a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -250,7 +260,7 @@ fn more_calls_than_workers_wait_for_a_writer_and_every_other_connection_is_answe
         all.filter(|k| r.get(k).copied().unwrap_or(0) < 2)
             .collect::<Vec<_>>()
     };
-    profile::sweep_until(60..66, &mut |seed| {
+    profile::sweep_until(60..69, &mut |seed| {
         waits(seed, &reached);
         !short(&reached.lock().expect("unpoisoned")).is_empty()
     });
@@ -287,13 +297,18 @@ fn a_command_after_a_deferrable_read_is_answered() {
 
 /// Texts that wait for a vacuum that does not end, each as a text's first command and as a later
 /// one.
-const BEHIND: [&str; 6] = [
+const BEHIND: [&str; 9] = [
     "vacuum shop::customers",
     "explain from c in shop::customers select c\nvacuum shop::customers",
     "verify shop::customers",
     "explain from c in shop::customers select c\nverify shop::customers",
     "set setting RetryLimit = { retries: 3 }",
     "explain from c in shop::customers select c\nset setting RetryLimit = { retries: 3 }",
+    DEFERRED,
+    "transact read_only deferrable\n  return count(c for c in shop::customers)\n\
+     vacuum shop::customers",
+    "transact read_only deferrable\n  return count(c for c in shop::customers)\n\
+     set setting RetryLimit = { retries: 3 }",
 ];
 
 /// What ends a call that waits for a vacuum that does not end.
@@ -557,4 +572,47 @@ fn a_parked_wait_in_process_ends_at_its_limit_and_its_cancellation() {
         w.close();
         Vec::new()
     });
+}
+
+/// While one worker reads a page slowly and another waits for the page's latch, the requests
+/// either has on its queue are answered by a third.
+#[test]
+fn a_worker_waiting_for_a_page_another_reads_hands_on_the_requests_it_receives() {
+    const SLOW: Duration = Duration::from_millis(300);
+    /// Each of the first reads of the two calls is the slow one in turn.
+    const READS: u64 = 6;
+    let cold = |rt: &SimRuntime, db: Database<SimRuntime>| {
+        db.close().expect("it closes");
+        let log = Log::new(LOG.iter().copied());
+        open::opened(rt, "wire.adt", &log, &open::options(3))
+    };
+    let mut slowed = 0;
+    for (seed, at) in profile::sweep(140..141).flat_map(|s| (0..READS).map(move |at| (s, at))) {
+        let took = Arc::new(Mutex::new(Duration::ZERO));
+        let out = took.clone();
+        served_to(seed, 100, Ending::Shutdown, cold, move |rt, addr| {
+            let case = format!("seed {seed}, read {at} slow");
+            let mut idle: Vec<Client> = (0..3 * IDLERS).map(|_| ready(rt, addr, None).0).collect();
+            let mut calls = [0; 2].map(|_| ready(rt, addr, None).0);
+            nap(rt, Duration::from_millis(5));
+            rt.arm(Match::kind(OpKind::Read));
+            rt.plan(Plan::new().at(at, Action::Slow(SLOW)));
+            let asked = rt.now();
+            for c in &mut calls {
+                sent(c, "count(c for c in shop::customers)", None);
+            }
+            nap(rt, Duration::from_millis(50));
+            for c in &mut idle {
+                pinged(c, &case);
+            }
+            for c in &mut calls {
+                assert_eq!(1, end_of(&until_final(c, 1).1).rows, "{case}");
+            }
+            *out.lock().expect("unpoisoned") = rt.now().saturating_since(asked);
+            idle.into_iter().chain(calls).for_each(Client::close);
+            Vec::new()
+        });
+        slowed += usize::from(*took.lock().expect("unpoisoned") >= SLOW);
+    }
+    assert!(slowed >= 3, "{slowed} cases waited for the slow read");
 }

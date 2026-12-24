@@ -179,7 +179,7 @@ fn a_text_that_waits_after_its_commands_runs_each_once_and_keeps_its_first_keys_
             // An `explain` runs in no interactive transaction.
             if !explains(&shape) {
                 once(seed, |rt| {
-                    reran(&rt, shape, true, &format!("{case}, interactive"))
+                    reran(&rt, shape, true, &format!("{case}, interactive"));
                 });
                 within += 1;
             }

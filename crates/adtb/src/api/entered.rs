@@ -443,14 +443,14 @@ impl<R: Runtime> Entered<'_, R> {
         id: TxnId,
         tx: Txn,
         admitted: &Admitted,
-        bounds: Bounds,
+        (bounds, own): (Bounds, OwnThread),
     ) -> Result<(Vec<DynRows>, Position), Failure> {
         let p = admitted.prepared();
         let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline.clone());
         let grant = bounds.grant.clone();
         let past_commands = |error| Failure::new(error, true, !p.commands().is_empty());
         let rows = self
-            .statements(id, &tx, admitted, &mut Local::default(), bounds)
+            .statements(id, &tx, admitted, &mut Local::default(), (bounds, own))
             .and_then(|rows| {
                 if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
                     Err(past_commands(Error::rejected(RejectReason::Cancelled)))
@@ -527,7 +527,7 @@ impl<R: Runtime> Entered<'_, R> {
                 self.begin_read(id)?
             };
             return self
-                .run(id, tx, admitted, bounds)
+                .run(id, tx, admitted, (bounds, own))
                 .map(|(value, position)| Committed {
                     value,
                     position,
@@ -541,7 +541,7 @@ impl<R: Runtime> Entered<'_, R> {
             stops.check(&self.rt)?;
             let id = self.txn_id();
             let tx = self.begin(id)?;
-            match self.run(id, tx, admitted, bounds.clone()) {
+            match self.run(id, tx, admitted, (bounds.clone(), own)) {
                 Err(f) if super::reruns_after(p, reruns, attempts, &f.error, f.commanded) => {
                     attempts += 1;
                 }
