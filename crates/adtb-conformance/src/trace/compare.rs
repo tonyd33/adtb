@@ -247,6 +247,9 @@ fn runs(t: &Json, observed: &Json) -> Result<(Run, Run), String> {
             continue;
         };
         process.observed.push(observation(op, expected)?);
+        let mut sent = op.clone();
+        sent["expected"] = Json::Null;
+        process.state(&sent.to_string());
     }
     let mut replay = Run::default();
     for o in observed["ops"]

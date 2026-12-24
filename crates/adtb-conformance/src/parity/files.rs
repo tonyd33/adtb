@@ -36,6 +36,9 @@ pub(crate) fn checked(
         None => found,
     };
     process.stopped = stopped;
+    for d in script.directives() {
+        process.state(d.body());
+    }
     let schemas = (script.directives().iter()).filter(|d| *d.kind() == Kind::Schema);
     for _ in schemas {
         process.skip("schema");

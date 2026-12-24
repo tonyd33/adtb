@@ -5,7 +5,7 @@
 //! positions the run's operations reported. The two runs read the clock at other times and draw
 //! other ids, which promise no order among themselves, and the server's audit rows of the wire run's calls commit where the in-process
 //! run does not, so these compare by label or order and not by value. A key both
-//! runs observed was given, not generated, and compares by value. The time an operator of an explain
+//! runs observed, or that the case's text states, was given, not generated, and compares by value. The time an operator of an explain
 //! analyze took is measured apart in each run and is left out.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,16 @@ type Uuid = [u8; 16];
 
 /// Where a row was observed: the index of its operation, and of its result there.
 type Place = (usize, usize);
+
+/// Returns the `Uuid`s `text` states, each in its hyphenated form.
+pub(super) fn stated(text: &str) -> BTreeSet<Uuid> {
+    (0..text.len())
+        .filter_map(|at| text.get(at..at + 36))
+        .filter(|word| word.as_bytes()[8] == b'-')
+        .filter_map(adtb_lang::textual::parse_uuid)
+        .filter_map(|bytes| bytes.try_into().ok())
+        .collect()
+}
 
 /// Returns the `Uuid`s the outcomes of `observed` hold.
 pub(super) fn uuids(observed: &[Observed]) -> BTreeSet<Uuid> {

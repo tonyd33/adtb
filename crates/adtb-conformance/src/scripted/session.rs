@@ -1094,6 +1094,9 @@ fn wire_parity(
     export: Option<&Path>,
 ) -> Tally {
     process.stopped = stopped;
+    for step in steps {
+        process.state(&step.body);
+    }
     for kind in steps.iter().filter_map(|s| unformed(s, steps)) {
         process.skip(&kind);
     }

@@ -192,6 +192,8 @@ pub(crate) struct Observed {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Run {
     pub(crate) observed: Vec<Observed>,
+    /// The keys the texts of the case state.
+    pub(crate) given: BTreeSet<[u8; 16]>,
     /// The steps with no wire form, by kind.
     pub(crate) skipped: BTreeMap<String, usize>,
     pub(crate) messages: BTreeSet<Message>,
@@ -311,6 +313,11 @@ pub(crate) fn open_settings<R: adtb::runtime::Runtime>(
 
 #[cfg(feature = "scripts")]
 impl Run {
+    /// Take `text`, one of the case's, for the keys it states.
+    pub(crate) fn state(&mut self, text: &str) {
+        self.given.extend(canon::stated(text));
+    }
+
     pub(crate) fn observe(&mut self, line: usize, op: &'static str, outcome: Outcome) {
         self.observed.push(Observed { line, op, outcome });
     }
@@ -383,7 +390,8 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
                 .push((0, format!("the run {side} stops: {why}")));
         }
     }
-    let given = &canon::uuids(&process.observed) & &canon::uuids(&wire.observed);
+    let both = &canon::uuids(&process.observed) & &canon::uuids(&wire.observed);
+    let given = &both | &process.given;
     let ps = ranked(&process.observed, &given);
     let ws = ranked(&wire.observed, &given);
     for i in 0..ps.len().max(ws.len()) {

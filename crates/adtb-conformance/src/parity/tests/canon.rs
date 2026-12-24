@@ -117,6 +117,15 @@ fn runs_compare_equal_exactly_up_to_a_renaming_of_their_generated_keys() {
                 canon(&swapped, &all),
                 "seed {seed}: a given key compares by value in {rows:?}"
             );
+            let hex: String = least.iter().map(|b| format!("{b:02x}")).collect();
+            let word = [(0, 8), (8, 12), (12, 16), (16, 20), (20, 32)].map(|(a, b)| &hex[a..b]);
+            let stated = stated(&format!("get(uuid(\"{}\")) é", word.join("-")));
+            assert_eq!(BTreeSet::from([*least]), stated, "seed {seed}");
+            assert_ne!(
+                canon(&rows, &stated),
+                canon(&swapped, &stated),
+                "seed {seed}: a key the text states and one run alters compares by value in {rows:?}"
+            );
         }
     }
     assert_reached("runs holding a key twice", shared, runs / 2);
