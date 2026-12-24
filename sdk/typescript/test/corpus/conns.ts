@@ -11,8 +11,10 @@ import {
   type ClientOptions,
   ConnectError,
   ConnectionError,
+  EncodeError,
   type End,
   IncompleteError,
+  MalformedError,
   Numbers,
   RefusedError,
   ServerError,
@@ -35,27 +37,24 @@ const UNIT: Type = { kind: "record", name: "", fields: [] };
 /** The outcome of an operation, as the run in process states it in a trace. */
 type Outcome = Json;
 
-/** What an operation the client could not make is observed as, which no list admits. */
-function unrun(why: string): Outcome {
-  return { unrun: why };
-}
-
 /** Returns whether the server answered nothing for as long as the client waits. */
 function stalled(e: unknown): boolean {
   return (e instanceof ConnectionError || e instanceof ConnectError) && e.reason === "timeout";
 }
 
-/**
- * Returns the outcome of an operation that threw `e`. Throws `e` when the server gave no reply in
- * time, as nothing then says what the outcome is, and when it is no error of the client's.
- */
+/** Returns whether the server broke the protocol, which `e` or what caused it says. */
+function broke(e: unknown): boolean {
+  return e instanceof MalformedError || (e instanceof Error && broke(e.cause));
+}
+
+/** Returns the outcome of an operation that threw `e`. Throws `e` when it says of none. */
 function refused(e: unknown): Outcome {
-  if (!(e instanceof AdtbError) || stalled(e)) throw e;
   if (e instanceof ServerError) {
     return { failed: { value: shown(e.value), class: e.class, reason: e.reason } };
   }
   if (e instanceof RefusedError) return { unbound: e.reason };
-  return unrun(`the request fails: ${e.message}`);
+  if (e instanceof EncodeError) return "unsent";
+  throw e;
 }
 
 function done(items: readonly Json[], end: End): Outcome {
@@ -118,9 +117,7 @@ export class Conns {
       case "connect":
         return this.#connect(key, op);
       case "close": {
-        const client = this.#open.get(key);
-        this.#open.delete(key);
-        if (client !== undefined) await left(client);
+        await this.#leave(key);
         return "bound";
       }
       case "begin":
@@ -137,7 +134,7 @@ export class Conns {
       case "rollback": {
         const txn = this.#txns.get(op.txn);
         this.#txns.delete(op.txn);
-        if (txn === undefined) return unrun(`no transaction ${op.txn} is open`);
+        if (txn === undefined) throw new Error(`no transaction ${op.txn} is open`);
         return this.#on(txn.key, async (client) => {
           const [message, end] =
             op.op === "commit"
@@ -147,6 +144,13 @@ export class Conns {
         });
       }
     }
+  }
+
+  /** Say Goodbye on the connection `key`, if it is open. */
+  async #leave(key: Key): Promise<void> {
+    const client = this.#open.get(key);
+    this.#open.delete(key);
+    if (client !== undefined) await left(client);
   }
 
   /** Say Goodbye on every connection open. */
@@ -164,7 +168,11 @@ export class Conns {
   /** Returns the outcome of `run` on the connection `key`, or that of the connect that failed. */
   async #on(key: Key, run: (client: Client) => Promise<Outcome>): Promise<Outcome> {
     const client = this.#open.get(key);
-    if (client === undefined) return this.#failed.get(key) ?? unrun("no connection is open");
+    if (client === undefined) {
+      const failed = this.#failed.get(key);
+      if (failed === undefined) throw new Error("no connection is open");
+      return failed;
+    }
     try {
       return await run(client);
     } catch (e) {
@@ -195,7 +203,7 @@ export class Conns {
       return this.#on(JSON.stringify([op.role, op.bundle]), (client) => run(client, {}));
     }
     const txn = this.#txns.get(op.txn);
-    if (txn === undefined) return unrun(`no transaction ${op.txn} is open`);
+    if (txn === undefined) throw new Error(`no transaction ${op.txn} is open`);
     return this.#on(txn.key, (client) => run(client, { txn: txn.id }));
   }
 
@@ -215,7 +223,7 @@ export class Conns {
         const sent = hex(op.args ?? "");
         const { reply } = client.startCall(op.ordinal, sent, UNIT, options, op.cancel);
         await this.#written(messages, reply);
-        return unrun("a call its bundle lacks is answered");
+        throw new Error("a call its bundle lacks is answered");
       };
       return { args: op.args, make: unknown };
     }
@@ -269,15 +277,9 @@ export class Conns {
   }
 
   async #connect(key: Key, op: Op & { op: "connect" }): Promise<Outcome> {
-    this.#open.get(key)?.close();
-    this.#open.delete(key);
+    await this.#leave(key);
     this.#failed.delete(key);
-    try {
-      await this.#proved(op.role);
-    } catch (e) {
-      if (!(e instanceof AdtbError) || stalled(e)) throw e;
-      return unrun(`the password of ${op.role} is not set: ${e.message}`);
-    }
+    await this.#proved(op.role);
     try {
       const options = this.#options(op.role);
       const connected =
@@ -342,12 +344,15 @@ export class Conns {
   }
 }
 
-/** Say Goodbye on `client`, whose connection may have ended before. */
+/**
+ * Say Goodbye on `client`, whose connection the server may have ended before. Throws when the server
+ * broke the protocol, before the Goodbye or after, and when it does not close the connection.
+ */
 async function left(client: Client): Promise<void> {
   try {
     await client.goodbye();
   } catch (e) {
-    if (!(e instanceof AdtbError) || stalled(e)) throw e;
+    if (!(e instanceof AdtbError) || stalled(e) || broke(e)) throw e;
   }
 }
 

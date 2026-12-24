@@ -327,9 +327,10 @@ pub(crate) fn error_names(error: &Type, value: &[u8]) -> Option<(String, String)
 }
 
 /// Returns the JSON of outcome `o`, each row with its value rendered and each error with its
-/// class and reason named by `error`, the prelude sum's type.
-pub(crate) fn outcome(o: &Outcome, error: &Type) -> Json {
-    match o {
+/// class and reason named by `error`, the prelude sum's type; or why the operation was not made,
+/// which is no outcome of it.
+pub(crate) fn outcome(o: &Outcome, error: &Type) -> Result<Json, String> {
+    Ok(match o {
         Outcome::Failed { value, .. } => {
             let names = error_names(error, value);
             json!({"failed": {
@@ -341,7 +342,8 @@ pub(crate) fn outcome(o: &Outcome, error: &Type) -> Json {
         Outcome::Unbound(r) => json!({"unbound": r}),
         Outcome::Bound => json!("bound"),
         Outcome::Opened => json!("opened"),
-        Outcome::Unrun(why) => json!({"unrun": why}),
+        Outcome::Unsent => json!("unsent"),
+        Outcome::Unrun(why) => return Err(why.clone()),
         Outcome::Done {
             items,
             completion,
@@ -360,7 +362,7 @@ pub(crate) fn outcome(o: &Outcome, error: &Type) -> Json {
                 "attempts": attempts,
             }})
         }
-    }
+    })
 }
 
 fn item(i: &Item) -> Json {
@@ -389,6 +391,7 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
     Ok(match j {
         Json::String(s) if s == "bound" => Outcome::Bound,
         Json::String(s) if s == "opened" => Outcome::Opened,
+        Json::String(s) if s == "unsent" => Outcome::Unsent,
         Json::Object(o) => match o.iter().next() {
             Some((k, f)) if k == "failed" && o.len() == 1 => Outcome::Failed {
                 value: hexed(&f["value"])?,
@@ -396,7 +399,6 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
                     .map_or_else(|| format!("{} {}", f["class"], f["reason"]), str::to_owned),
             },
             Some((k, Json::String(r))) if k == "unbound" => Outcome::Unbound(r.clone()),
-            Some((k, Json::String(r))) if k == "unrun" => Outcome::Unrun(r.clone()),
             Some((k, d)) if k == "done" => {
                 let pos = |p: &Json| -> Option<(u64, u64)> {
                     let at = |i: usize| p.get(i)?.as_str()?.parse().ok();

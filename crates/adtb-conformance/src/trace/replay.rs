@@ -17,7 +17,7 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_wire::wire::{self, Bind, Commit, Param, Type, Value, Version};
 use serde_json::{Value as Json, json};
 
-use crate::parity::{Message, Outcome, ended, replied};
+use crate::parity::{Message, Outcome, ended, refused, replied};
 
 use super::compare::{TRACE, absent, read, trace};
 use super::json::{self, unhex};
@@ -427,7 +427,8 @@ struct Conns<'t> {
 
 /// Replay the trace at `at` in `slot`, writing its observed file and leaving none of an earlier
 /// replay. Fails at the first operation that takes as long as a client waits for the server, as
-/// neither then says what the operation's outcome is.
+/// neither then says what the operation's outcome is, at one it could not make, and once the server
+/// broke the protocol on a connection of the replay.
 fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Result<(), String> {
     let t = trace(at)?;
     let path = at.join("observed-rust.json");
@@ -457,7 +458,8 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
         lock(counts).ops += 1;
         let asked = conns.rt.now();
         let out = conns.made(at, op);
-        if conns.rt.now().saturating_since(asked) >= REPLY {
+        let took = conns.rt.now().saturating_since(asked);
+        if took >= REPLY {
             for (_, c) in std::mem::take(&mut conns.open) {
                 if c.close().is_err() {
                     // The server is stopped next, whatever the socket's end.
@@ -468,6 +470,9 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
                 op["op"], op["line"]
             ));
         }
+        let out = out
+            .and_then(|out| conns.unbroken().map(|()| out))
+            .map_err(|why| format!("the {} at line {}: {why}", op["op"], op["line"]))?;
         if op.get("expected").is_some() {
             let mut o = json!({"line": op["line"], "op": op["op"], "outcome": out});
             if op["op"] == "call" {
@@ -477,9 +482,7 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
         }
     }
     for (_, c) in std::mem::take(&mut conns.open) {
-        if c.goodbye().is_err() {
-            // The server already closed the connection.
-        }
+        left(c)?;
     }
     let messages: Vec<&str> = conns.sent.iter().map(|m| m.name()).collect();
     for m in &conns.sent {
@@ -499,20 +502,23 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
 }
 
 impl Conns<'_> {
-    /// Make operation `op` of the trace at `at`. Returns its outcome as an observed file states it.
-    fn made(&mut self, at: &Path, op: &Json) -> Json {
+    /// Fail when the server broke the protocol on a connection open, whatever its operations
+    /// returned.
+    fn unbroken(&self) -> Result<(), String> {
+        self.open.values().try_for_each(unbroken)
+    }
+
+    /// Make operation `op` of the trace at `at`. Returns its outcome as an observed file states it,
+    /// or why it was not made.
+    fn made(&mut self, at: &Path, op: &Json) -> Result<Json, String> {
         let key = (
             op["role"].as_str().unwrap_or_default().to_owned(),
             op["bundle"].as_str().map(str::to_owned),
         );
         let out = match op["op"].as_str().unwrap_or_default() {
-            "connect" => self.connect(&key, &op["bind"]),
+            "connect" => self.connect(&key, &op["bind"])?,
             "close" => {
-                if let Some(c) = self.open.remove(&key)
-                    && c.goodbye().is_err()
-                {
-                    // The server already closed the connection.
-                }
+                self.open.remove(&key).map_or(Ok(()), left)?;
                 Outcome::Bound
             }
             "text" | "call" | "begin" => self.request(at, &key, op),
@@ -526,14 +532,12 @@ impl Conns<'_> {
 
     /// Connect as `key`'s role, bound as `bind` states, setting the role's password first when
     /// the setup did not.
-    fn connect(&mut self, key: &(String, Option<String>), bind: &Json) -> Outcome {
-        self.open.remove(key);
+    fn connect(&mut self, key: &(String, Option<String>), bind: &Json) -> Result<Outcome, String> {
+        self.open.remove(key).map_or(Ok(()), left)?;
         self.failed.remove(key);
         let role = &key.0;
         if !self.proven.contains(role) {
-            if let Err(why) = self.password_set(role) {
-                return Outcome::Unrun(why);
-            }
+            self.password_set(role)?;
             self.proven.insert(role.clone());
         }
         let binding = bind.is_object().then(|| {
@@ -554,20 +558,17 @@ impl Conns<'_> {
         if bind.is_object() && matches!(connected, Ok(_) | Err(ClientError::Handshake(_))) {
             self.sent.insert(Message::HelloBinding);
         }
-        match connected {
+        Ok(match connected {
             Ok(c) => {
                 self.open.insert(key.clone(), c);
                 Outcome::Bound
             }
             Err(e) => {
-                let out = match e {
-                    ClientError::Handshake(r) => Outcome::Unbound(format!("{:?}", r.reason)),
-                    e => Outcome::Unrun(format!("the connection fails: {e}")),
-                };
+                let out = refused(e, "the connection");
                 self.failed.insert(key.clone(), out.clone());
                 out
             }
-        }
+        })
     }
 
     fn options(&self, role: &str, binding: Option<Bind>) -> Options {
@@ -596,11 +597,8 @@ impl Conns<'_> {
         };
         let text = format!("alter role {role} password p");
         let set = owner.call_text(&text, vec![p], wire::CallOptions::default());
-        if owner.goodbye().is_err() {
-            // The server already closed the connection.
-        }
-        set.map(drop)
-            .map_err(|e| format!("the password of `{role}` is not set: {e}"))
+        set.map_err(|e| format!("the password of `{role}` is not set: {e}"))?;
+        left(owner)
     }
 
     /// Make the request `op` of connection `key`: a call, ad hoc text or a Begin.
@@ -724,6 +722,26 @@ impl Conns<'_> {
     }
 }
 
+/// Fail when the server broke the protocol on the connection of `c`.
+fn unbroken(c: &Client<OsRuntime>) -> Result<(), String> {
+    match c.failed() {
+        Some(e) if e.is_malformed() => Err(format!("the server broke the protocol: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// Say Goodbye on the connection of `c`, which the server may have ended before. Fails when it
+/// broke the protocol, before the Goodbye or after, and when it does not close the connection.
+fn left(c: Client<OsRuntime>) -> Result<(), String> {
+    unbroken(&c)?;
+    match c.goodbye() {
+        Err(e) if e.is_malformed() || e == ClientError::TimedOut => {
+            Err(format!("the Goodbye fails: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Count in `sent` the messages request `op` sent, `in_txn` when it names an open transaction.
 fn counted(sent: &mut BTreeSet<Message>, op: &Json, in_txn: bool) {
     let m = match (op["op"].as_str(), in_txn, op["bundle"].is_string()) {
@@ -748,7 +766,53 @@ fn answered<T>(got: &Result<T, ClientError>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+
     use super::*;
+
+    /// Contract: a client's connection ends on a message that breaks the protocol, and a replay
+    /// whose connection ended so fails, when the message came before the Goodbye or after it.
+    #[test]
+    fn a_goodbye_fails_once_the_server_broke_the_protocol_before_or_after_it() {
+        let ready = "31000000 00000000 41 00 0000 0100 0000 00 00 00400000 08000000 \
+                     0100000000000000 05 7461626c65 07 323032362d3130 00 00 80c3c90100000000 00 00 00";
+        let rows = "03000000 01000000 51 00 0000 01 01 61";
+        let bytes = |frame: &str| unhex(&frame.replace(' ', "")).expect("the frame is spelled");
+        let root = Home::made(&std::env::temp_dir()).expect("a directory is made");
+        let at = root.path.join("s.sock");
+        let broke = |what: &str| Err(format!("{what}: Unexpected {{ stream: 1, kind: Rows }}"));
+        for (early, late, want) in [
+            ("", "", Ok(())),
+            (rows, "", broke("the server broke the protocol")),
+            ("", rows, broke("the Goodbye fails")),
+        ] {
+            let listener = UnixListener::bind(&at).expect("the server listens");
+            let got = thread::scope(|s| {
+                s.spawn(|| {
+                    let (mut stream, _) = listener.accept().expect("the client connects");
+                    let mut buf = [0; 4096];
+                    for reply in [[bytes(ready), bytes(early)].concat(), bytes(late)] {
+                        // The client writes each message at once, and none on a connection it ended.
+                        let read = stream.read(&mut buf).expect("the client writes or closes");
+                        if read > 0 {
+                            stream.write_all(&reply).expect("the client reads");
+                        }
+                    }
+                });
+                let rt = OsRuntime::new(&root.path, Backend::Pool { threads: 2 });
+                let options = Options {
+                    wait: Duration::from_secs(20),
+                    ..Options::peer("web", None)
+                };
+                let c = Client::connect(&rt, &Addr::Unix(at.clone()), &options);
+                left(c.expect("the handshake ends in Ready"))
+            });
+            assert_eq!(want, got, "{early:?}, {late:?}");
+            fs::remove_file(&at).expect("the socket is removed");
+        }
+        root.removed().expect("the directory is removed");
+    }
 
     /// A replay's directory goes when it unwinds from a panic, and one another replay left goes
     /// only once that replay's process is gone.

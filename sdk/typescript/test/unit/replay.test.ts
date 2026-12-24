@@ -28,7 +28,7 @@ const CALL = {
 
 function trace(ops: readonly object[]): object {
   return {
-    ...{ format: "adtb-trace", version: 5, case: "c", client_id: "00".repeat(16), passwords: { owner: "p" } },
+    ...{ format: "adtb-trace", version: 6, case: "c", client_id: "00".repeat(16), passwords: { owner: "p" } },
     ...{ setup_roles: ["owner"], deploy: [], database: "db", settings: [], cut: null, left_out: {} },
     ...{ typed: 0, ops },
   };

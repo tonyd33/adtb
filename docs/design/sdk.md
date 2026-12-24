@@ -425,15 +425,23 @@ connection's handshake and close. Work a statement starts runs as ever.
 A wait of the runner's own, for a server to listen or for a reply, ends
 in a problem of the replay, never in an answer: the replay of that trace
 stops at the operation, reports the trace and the line, and leaves no
-observed file. An operation observed as not run is a difference no list
-admits but the one stating it as not run.
+observed file. An operation the runner could not make, for a lost
+connection as for a transaction that is not open, ends so too, never in an
+outcome. A request the client refuses before it sends any of it is
+observed as `unsent`, which states no reason of the client's and so is
+one outcome in every language, compared whole.
+
+A replay also ends so when the server broke the protocol on a connection
+of it, whenever that shows: in what an operation returns, in why the
+connection ended though the operation succeeded, and in what comes before
+the Goodbye or after it.
 
 A trace is one JSON object. Its version is read as §1.4 reads a
 descriptor's.
 
 | Key | Value |
 | --- | --- |
-| `format`, `version` | `adtb-trace` and 5 |
+| `format`, `version` | `adtb-trace` and 6 |
 | `case` | The case's path |
 | `client_id` | The client id each Hello states, in hexadecimal |
 | `passwords` | An object from each role of the setup and of an operation to its password (below) |
@@ -461,17 +469,16 @@ session), and one of:
 
 Each operation carries `expected`, the in-process outcome in the form
 the parity notes it: result items (ResultType bytes, ordered flag, row
-bytes and row value JSON), completion and attempts; or the Error
-value's bytes with its class and reason name and, as `shown`, the text
-the parity prints of it; or a refusal before Ready by reason; or bound
-or opened. A value JSON is the rendering of a wire
-value by its type: integers of at most 32 bits and `Date` as JSON
-numbers; `I64`, decimal unscaled values and the microsecond counts as
-decimal strings; floats as the hexadecimal of their bits;
-`Bytes`, `SortKey` and `Uuid` as lowercase hexadecimal; records as
-objects by field name; a sum's value as an object of `ctor` and
-`fields`; sets as arrays in wire order; keys and newtypes as their
-inner values.
+bytes and row value JSON), completion and attempts; or the Error value's
+bytes with its class and reason name and, as `shown`, the text the
+parity prints of it; or a refusal before Ready by reason; or bound,
+opened or `unsent`. A value JSON is the rendering of a wire value by its
+type: integers of at most 32 bits and `Date` as JSON numbers; `I64`,
+decimal unscaled values and the microsecond counts as decimal strings;
+floats as the hexadecimal of their bits; `Bytes`, `SortKey` and `Uuid`
+as lowercase hexadecimal; records as objects by field name; a sum's
+value as an object of `ctor` and `fields`; sets as arrays in wire order;
+keys and newtypes as their inner values.
 
 Every role authenticates by `SCRAM-SHA-256` over the Unix socket. The
 export sets each role of the setup's password in `setup/`; before

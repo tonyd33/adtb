@@ -162,5 +162,5 @@ scripts/api/verify-or-deferrable-read-on-a-thread-holding-a-writer-is-refused.te
 scripts/api/verify-or-deferrable-read-on-a-thread-holding-a-writer-is-refused.test: differs at line 16: CallText: refused Rejected { reason: Invalid { detail: "this thread holds an open read-write transaction, which a verify or a deferrable read would wait for" } } in process, 1 results over the wire
 
 [ruling: text on the wire is NFC, and the client refuses text not in NFC (wire.md, the table of encodings)]
-conformance/model/03-primitives-over-rows.test: differs at line 84: CallText: 1 results in process, not run: the request fails: Malformed(NonNfcText) over the wire
-conformance/model/03-text-nfc.test: differs at line 14: CallText: 1 results in process, not run: the request fails: Malformed(NonNfcText) over the wire
+conformance/model/03-primitives-over-rows.test: differs at line 84: CallText: 1 results in process, refused by the client before it is sent over the wire
+conformance/model/03-text-nfc.test: differs at line 14: CallText: 1 results in process, refused by the client before it is sent over the wire

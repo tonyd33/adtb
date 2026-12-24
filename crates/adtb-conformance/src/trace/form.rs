@@ -20,7 +20,6 @@ enum Form<'a> {
     Rows(usize),
     /// Completed at a commit, at a snapshot or at neither.
     Completes(&'a str),
-    Unrun,
     /// Any other, whole.
     Other(&'a str),
 }
@@ -50,9 +49,6 @@ fn form<'a>(wire: &'a str, error: &Type) -> Form<'a> {
     }
     if let Some(completion) = wire.strip_prefix("Some(").and_then(|w| w.strip_suffix(')')) {
         return Form::Completes(completion.split('(').next().unwrap_or_default());
-    }
-    if wire.starts_with("not run: ") {
-        return Form::Unrun;
     }
     other
 }
@@ -136,7 +132,8 @@ mod tests {
                        wire";
         let position = "Commit: completes Some(Commit((0, 0))) in process, Some(Commit((1, 0))) \
                         over the wire";
-        let unrun = "Call: 1 results in process, not run: a over the wire";
+        let unsent = "Call: 1 results in process, refused by the client before it is sent over the \
+                      wire";
         let bind = "Hello: bound in process, refused before Ready with Denied over the wire";
         for (listed, got, admitted) in [
             (
@@ -189,10 +186,11 @@ mod tests {
                 "Commit: completes Some(Commit((0, 0))) in process, Some(Read((1, 0))) over the wire",
                 false,
             ),
+            (unsent, unsent, true),
             (
-                unrun,
-                "Call: 1 results in process, not run: b over the wire",
-                true,
+                unsent,
+                "Call: 1 results in process, not run: the request fails over the wire",
+                false,
             ),
             (
                 bind,
@@ -204,9 +202,9 @@ mod tests {
             let line = ServeLine::Parity(vec![listed]);
             assert_eq!(admitted, admits(&line, &[got], &error), "{got}");
         }
-        let both = ServeLine::Parity(vec![refused, unrun]);
-        assert!(admits(&both, &[unrun, refused], &error));
-        assert!(!admits(&both, &[unrun, unrun], &error));
+        let both = ServeLine::Parity(vec![refused, unsent]);
+        assert!(admits(&both, &[unsent, refused], &error));
+        assert!(!admits(&both, &[unsent, unsent], &error));
         assert!(!admits(&both, &[refused], &error));
     }
 }

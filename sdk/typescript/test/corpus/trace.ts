@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type Json as Members, arrayOf, decimalOf, keyed, textOf } from "../../src/types.ts";
 
 /** The trace format version this runner reads. */
-export const VERSION = 5;
+export const VERSION = 6;
 
 /** What every operation states. */
 interface Made {

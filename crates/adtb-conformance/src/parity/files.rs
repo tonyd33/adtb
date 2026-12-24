@@ -206,10 +206,7 @@ pub(crate) fn in_txn(ops: &mut Ops<'_>, opts: &TxnOptions, texts: &[&str]) {
         return;
     }
     for t in texts {
-        if matches!(
-            ops.text(t, Some(TXN), false),
-            Outcome::Failed { .. } | Outcome::Unrun(_)
-        ) {
+        if !matches!(ops.text(t, Some(TXN), false), Outcome::Done { .. }) {
             break;
         }
     }

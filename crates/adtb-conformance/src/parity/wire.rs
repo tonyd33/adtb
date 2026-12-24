@@ -165,10 +165,7 @@ impl WireLeg {
         let mut opts = Options::peer(role, bind);
         opts.database = "app".into();
         opts.client_id = super::CLIENT;
-        Client::connect(rt, &addr, &opts).map_err(|e| match e {
-            ClientError::Handshake(r) => Outcome::Unbound(format!("{:?}", r.reason)),
-            e => Outcome::Unrun(format!("the connection fails: {e}")),
-        })
+        Client::connect(rt, &addr, &opts).map_err(|e| refused(e, "the connection"))
     }
 }
 
@@ -221,24 +218,31 @@ pub(crate) fn failed(e: &Error) -> Outcome {
     }
 }
 
+/// Returns the outcome of `what`, a request or a connection, that failed with `e`.
+pub(crate) fn refused(e: ClientError, what: &str) -> Outcome {
+    match e {
+        ClientError::Server(f) => Outcome::Failed {
+            shown: format!(
+                "{:?} reason {} ({})",
+                f.class,
+                f.reason,
+                super::hex(&f.value)
+            ),
+            value: f.value,
+        },
+        ClientError::Handshake(r) => Outcome::Unbound(format!("{:?}", r.reason)),
+        ClientError::Unencoded(_) => Outcome::Unsent,
+        e => Outcome::Unrun(format!("{what} fails: {e}")),
+    }
+}
+
 /// Returns the outcome of a reply over the wire: of a registered call when `ty`, its one result's
 /// rows read at `ty` across every Rows message, none for an empty result; else of ad hoc text,
 /// one result for each ResultType.
 pub(crate) fn replied(r: Result<Reply, ClientError>, ty: Option<&Type>) -> Outcome {
     let reply = match r {
         Ok(reply) => reply,
-        Err(ClientError::Server(f)) => {
-            return Outcome::Failed {
-                shown: format!(
-                    "{:?} reason {} ({})",
-                    f.class,
-                    f.reason,
-                    super::hex(&f.value)
-                ),
-                value: f.value,
-            };
-        }
-        Err(e) => return Outcome::Unrun(format!("the request fails: {e}")),
+        Err(e) => return refused(e, "the request"),
     };
     if let Some(ty) = ty {
         let mut rows = Vec::new();

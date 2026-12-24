@@ -23,7 +23,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
 
 /// The trace format version this writes.
-pub(crate) const VERSION: u64 = 5;
+pub(crate) const VERSION: u64 = 6;
 
 /// The kinds of step a setup may hold: schemas, roles, grants, registrations, bundles deployed at
 /// an open, reopens and seeds.
@@ -187,7 +187,8 @@ fn traced(
             let o = paired
                 .next()
                 .ok_or("an operation observed past the run in process")?;
-            let mut expected = json::outcome(&o.outcome, &error);
+            let mut expected = json::outcome(&o.outcome, &error)
+                .map_err(|why| format!("line {}: not run in process: {why}", o.line))?;
             if let Outcome::Failed { shown, .. } = &o.outcome {
                 expected["failed"]["shown"] = json!(shown);
             }
