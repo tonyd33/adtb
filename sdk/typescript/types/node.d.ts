@@ -33,11 +33,19 @@ declare function setTimeout(run: () => void, ms: number): Timeout;
 declare function setImmediate(run: () => void): void;
 declare function clearTimeout(timer: Timeout | undefined): void;
 
+interface ErrorOptions {
+  cause?: unknown;
+}
+
 declare const process: {
   readonly env: { readonly [name: string]: string | undefined };
   readonly pid: number;
+  readonly execPath: string;
+  exitCode: number | undefined;
+  readonly stdout: { write(text: string): boolean };
   memoryUsage(): { readonly heapUsed: number; readonly arrayBuffers: number };
   exit(code: number): never;
+  kill(pid: number, signal: "SIGKILL"): void;
   on(event: "exit" | "SIGINT" | "SIGTERM", run: () => void): void;
   off(event: "exit" | "SIGINT" | "SIGTERM", run: () => void): void;
 };
@@ -118,18 +126,26 @@ declare module "node:fs" {
   export function readFileSync(path: string | URL, encoding: "utf8"): string;
   export function existsSync(path: string): boolean;
   export function readdirSync(path: string | URL): string[];
-  export function writeFileSync(path: string, text: string): void;
+  export function readdirSync(
+    path: string,
+    options: { withFileTypes: true },
+  ): { readonly name: string; isDirectory(): boolean }[];
+  export function writeFileSync(path: string, text: string, options?: { mode: number }): void;
+  export function mkdirSync(path: string, options: { recursive: true }): void;
   export function mkdtempSync(prefix: string): string;
   export function rmSync(path: string, options: { recursive: true; force: true }): void;
 }
 
 declare module "node:os" {
   export function tmpdir(): string;
+  export function availableParallelism(): number;
   export function userInfo(): { readonly username: string };
 }
 
 declare module "node:path" {
+  export function basename(path: string): string;
   export function join(...parts: string[]): string;
+  export function resolve(path: string): string;
 }
 
 declare module "node:child_process" {
@@ -138,18 +154,24 @@ declare module "node:child_process" {
     on(event: "data", run: (text: string) => void): this;
   }
   export interface ChildProcess {
+    /** Undefined when the program did not start. */
+    readonly pid: number | undefined;
     readonly exitCode: number | null;
     readonly signalCode: string | null;
     readonly stdout: Output;
     readonly stderr: Output;
     kill(signal: "SIGTERM" | "SIGKILL"): boolean;
-    on(event: "exit", run: () => void): this;
+    on(event: "exit" | "close", run: () => void): this;
     on(event: "error", run: (error: Error) => void): this;
   }
   export function spawn(
     program: string,
     args: readonly string[],
-    options: { stdio: ["ignore", "pipe", "pipe"] },
+    options: {
+      stdio: readonly ["ignore", "pipe", "pipe"];
+      cwd?: string;
+      env?: { readonly [name: string]: string | undefined };
+    },
   ): ChildProcess;
   export function spawnSync(
     program: string,
@@ -189,6 +211,9 @@ declare module "node:assert/strict" {
 }
 
 declare module "node:util" {
+  export function parseArgs(config: {
+    options: { readonly [name: string]: { type: "string" } };
+  }): { readonly values: { readonly [name: string]: string | undefined } };
   export function inspect(
     value: unknown,
     options?: { depth?: number | null; showHidden?: boolean },

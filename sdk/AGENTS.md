@@ -37,3 +37,15 @@ which need `ADTB_BIN` naming the `adtb` binary and `ADTB_TLS` the directory `tls
     tsc -p .
     node --test 'test/unit/*.test.ts'
     node --test 'test/e2e/*.test.ts'
+
+`typescript/test/corpus/replay.ts` replays traces of the conformance corpus through the client and writes what each
+observed for the comparison. From the workspace root, with the traces of `cargo conformance --parity
+--export DIR` and SERVER an `adtb` built with the `testing` feature of `adtb-shell`:
+
+    node sdk/typescript/test/corpus/replay.ts --traces DIR --adtb SERVER
+    cargo conformance --parity --compare DIR --observed typescript --waiting N
+
+N is the count of `lint/sdk.toml`. A line that differs for this client alone is a defect of it, never a
+new entry of `serve-differs.txt`. The runner serves copies of the setups in the system's temporary
+directory: the servers flush their files about 26 times a trace, and on a disk that slows every test
+that writes one.

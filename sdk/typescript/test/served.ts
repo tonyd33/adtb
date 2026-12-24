@@ -27,12 +27,31 @@ export function adtb(args: readonly string[], input = ""): string {
   return out.stdout;
 }
 
-/** A fresh directory and the servers over the files in it, until `removed`. */
+/** A server that listens. */
+export interface Serving {
+  /** The address of each listener, in the order of the options that name them. */
+  readonly addresses: readonly string[];
+  /** Stop and reap it. */
+  stop(): Promise<void>;
+}
+
+export interface ServeOptions {
+  /** The `adtb` binary, by default the one `ADTB_BIN` names. */
+  readonly program?: string;
+  readonly cwd?: string;
+  /** How long it has to print its addresses. */
+  readonly patienceMs?: number;
+}
+
+/** A fresh directory and every child started, until `removed`. */
 export class Home {
   readonly path = scratch();
-  readonly #servers = new Set<ChildProcess>();
+  /** The servers started and those reaped. */
+  started = 0;
+  reaped = 0;
+  readonly #children = new Set<ChildProcess>();
   readonly #atExit = (): void => {
-    for (const server of this.#servers) server.kill("SIGKILL");
+    for (const child of this.#children) child.kill("SIGKILL");
     removed(this.path);
   };
   readonly #interrupted = (): void => process.exit(1);
@@ -50,24 +69,59 @@ export class Home {
     return path;
   }
 
-  /** Start `adtb serve ARGS` and return the address of each of its `listeners` in order. */
-  async serve(args: readonly string[], listeners: number): Promise<string[]> {
-    const child = spawn(given("ADTB_BIN"), ["serve", ...args], { stdio: ["ignore", "pipe", "pipe"] });
-    this.#servers.add(child);
+  /** Start `program ARGS`, held until it is reaped. */
+  #spawned(program: string, args: readonly string[], cwd: string | undefined): ChildProcess {
+    const stdio = ["ignore", "pipe", "pipe"] as const;
+    const child = spawn(program, args, cwd === undefined ? { stdio } : { stdio, cwd });
+    if (child.pid !== undefined) {
+      this.#children.add(child);
+      child.on("exit", () => this.#children.delete(child));
+    }
+    return child;
+  }
+
+  /** Run `program ARGS` to its end, failing unless it exits with 0. */
+  async run(program: string, args: readonly string[]): Promise<void> {
+    const child = this.#spawned(program, args, undefined);
+    let failed = "";
+    child.stderr.setEncoding("utf8").on("data", (text) => {
+      failed += text;
+    });
+    return new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", () => {
+        if (child.exitCode === 0) resolve();
+        else reject(new Error(`${program} ${args.join(" ")} fails: ${failed}`));
+      });
+    });
+  }
+
+  /** Start `adtb serve ARGS` and wait until each of its `listeners` listens. */
+  async serve(
+    args: readonly string[],
+    listeners: number,
+    options: ServeOptions = {},
+  ): Promise<Serving> {
+    const { program = given("ADTB_BIN"), cwd, patienceMs = PATIENCE_MS } = options;
+    const child = this.#spawned(program, ["serve", ...args], cwd);
+    if (child.pid !== undefined) {
+      this.started += 1;
+      child.on("exit", () => {
+        this.reaped += 1;
+      });
+    }
     let printed = "";
     let failed = "";
-    return new Promise((resolve, reject) => {
+    const listening = new Promise<string[]>((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error(`adtb serve prints no address within ${PATIENCE_MS} ms: ${failed}`));
-      }, PATIENCE_MS);
+        reject(new Error(`adtb serve prints no address within ${patienceMs} ms: ${failed}`));
+      }, patienceMs);
       child.on("error", (e) => {
         clearTimeout(timer);
-        this.#servers.delete(child);
         reject(e);
       });
       child.on("exit", () => {
         clearTimeout(timer);
-        this.#servers.delete(child);
         reject(new Error(`adtb serve exits: ${failed}`));
       });
       child.stderr.setEncoding("utf8").on("data", (text) => {
@@ -81,27 +135,35 @@ export class Home {
         resolve(lines.map((line) => line.replace("listening on adt://", "")));
       });
     });
+    const stop = (): Promise<void> => this.#stopped(child);
+    try {
+      return { addresses: await listening, stop };
+    } catch (e) {
+      await stop();
+      throw e;
+    }
   }
 
-  /** Stop and reap every server, then remove the directory. */
+  /** Ask `child` to exit, kill it once it has not for a while, and wait until it is reaped. */
+  #stopped(child: ChildProcess): Promise<void> {
+    return new Promise((resolve) => {
+      if (!this.#children.has(child)) return resolve();
+      const timer = setTimeout(() => child.kill("SIGKILL"), PATIENCE_MS);
+      child.on("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.kill("SIGTERM");
+    });
+  }
+
+  /** Stop and reap every child, then remove the directory. */
   async removed(): Promise<void> {
-    await Promise.all([...this.#servers].map(stopped));
-    assert.equal(this.#servers.size, 0, "every server started is reaped");
+    await Promise.all([...this.#children].map((child) => this.#stopped(child)));
+    assert.equal(this.reaped, this.started, "every server started is reaped");
     removed(this.path);
     process.off("exit", this.#atExit);
     process.off("SIGINT", this.#interrupted);
     process.off("SIGTERM", this.#interrupted);
   }
-}
-
-/** Ask `server` to exit, kill it once it has not for a while, and wait until it is reaped. */
-function stopped(server: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => server.kill("SIGKILL"), PATIENCE_MS);
-    server.on("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    server.kill("SIGTERM");
-  });
 }

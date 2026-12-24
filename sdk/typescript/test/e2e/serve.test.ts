@@ -100,7 +100,7 @@ before(async () => {
   adtb([db, "-c", "create role web"]);
   adtb([db, "-c", `map peer "${userInfo().username}" on local to owner`]);
   const certificates = given("ADTB_TLS");
-  const [socket, address] = await home.serve(
+  const { addresses } = await home.serve(
     [
       db,
       ...["--bundle", bundle],
@@ -110,6 +110,7 @@ before(async () => {
     ],
     2,
   );
+  const [socket, address] = addresses;
   assert.ok(socket !== undefined && address !== undefined);
   unix = { unix: socket };
   const [host, port] = address.split(":");
