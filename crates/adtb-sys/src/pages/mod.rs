@@ -327,6 +327,7 @@ impl PageMemory {
             {
                 return g;
             }
+            crate::worker::hand_on();
             threads.yield_now();
         }
     }
@@ -356,6 +357,7 @@ impl PageMemory {
                 EVICTED => return None,
                 n if n < MAX_SHARED => n + 1,
                 _ => {
+                    crate::worker::hand_on();
                     threads.yield_now();
                     continue;
                 }

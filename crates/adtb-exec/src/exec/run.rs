@@ -654,6 +654,7 @@ impl<R: Runtime> Ctx<R> {
         self.fan_out(pool, run, jobs);
         while run.pending.load(Ordering::Acquire) > 0 {
             if !pool.help() {
+                adtb_sys::worker::hand_on();
                 self.rt.yield_now();
             }
         }
