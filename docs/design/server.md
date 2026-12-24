@@ -905,7 +905,8 @@ the engine does not let in waits in its connection, in order, within the
 stream bound and with the credit that arrives for it. A Cancel answers a
 call that waits so `Cancelled` with no audit row, since it never started,
 and is ignored on a Begin, a Commit or a Rollback; the connection's other
-frames are consumed meanwhile.
+frames are consumed meanwhile. A Goodbye or a disconnect drops each
+request that waits so, a Commit too, as one that never arrived.
 
 One lock excludes each other the writes that replace rows of the deployed
 bundles, their plans, the settings, roles, grants, credentials and peer
