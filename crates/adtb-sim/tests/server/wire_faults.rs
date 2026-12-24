@@ -124,6 +124,8 @@ struct Settled {
     never: Vec<String>,
     sent: Instant,
     settled: Instant,
+    /// When a transaction's client sent each of its requests.
+    asked: Vec<Instant>,
     got: Got,
     /// Whether a Cancel was sent on the stream of a write that commits before its answer was
     /// read.
@@ -469,13 +471,22 @@ fn cancel_add(
     step
 }
 
-fn transact(c: &mut Conn, numbers: &mut client::Numbers, names: &[String]) -> Step {
+fn transact(
+    rt: &SimRuntime,
+    (c, numbers): (&mut Conn, &mut client::Numbers),
+    names: &[String],
+    asked: &mut Vec<Instant>,
+) -> Step {
     let mut wrong = None;
+    asked.push(rt.now());
     let ran = c.transact(&Begin::default(), ATTEMPTS, Some(numbers), |c, txn| {
+        asked.push(rt.now());
         c.call(NAMED, text_arg(&names[0]), inside(txn))?;
         for n in names {
+            asked.push(rt.now());
             add_in(c, n, txn, &mut wrong)?;
         }
+        asked.push(rt.now());
         Ok(())
     });
     let mut step = match ran {
@@ -524,8 +535,10 @@ fn interactive(
     c: &mut Conn,
     cancel: Option<Duration>,
     names: &[String],
+    asked: &mut Vec<Instant>,
 ) -> Step {
     let refusals = [SERIALIZATION, TRANSACTION_EXPIRED];
+    asked.push(rt.now());
     let txn = match c.begin(&Begin::default()) {
         Ok(txn) => txn,
         Err(e) => return Step::new(failed(e, &refusals, false), names),
@@ -533,14 +546,17 @@ fn interactive(
     let mut wrong = None;
     let (last, first) = names.split_last().expect("a transaction adds a name");
     for n in first {
+        asked.push(rt.now());
         if let Err(e) = add_in(c, n, txn, &mut wrong) {
             return abandon(c, txn, failed(e, &refusals, false), names);
         }
     }
+    asked.push(rt.now());
     let Some(after) = cancel else {
         if let Err(e) = add_in(c, last, txn, &mut wrong) {
             return abandon(c, txn, failed(e, &refusals, false), names);
         }
+        asked.push(rt.now());
         let step = commit(c, txn, true, names);
         return Step {
             got: wrong.map_or(step.got.clone(), Got::Wrong),
@@ -577,6 +593,7 @@ fn interactive(
         .filter(|n| !never.contains(n))
         .cloned()
         .collect();
+    asked.push(rt.now());
     let mut step = commit(c, txn, false, &kept);
     step.got = wrong.map_or(step.got, Got::Wrong);
     step.never = never;
@@ -589,13 +606,14 @@ fn step(
     (c, numbers): (&mut Conn, &mut client::Numbers),
     ask: Ask,
     names: &[String],
+    asked: &mut Vec<Instant>,
 ) -> Step {
     match ask {
         Ask::Add | Ask::Pair | Ask::Read | Ask::ReadText => single(c, numbers, ask, names),
         Ask::CancelAdd(after) => cancel_add(rt, io, c, after, names),
-        Ask::Txn => transact(c, numbers, names),
-        Ask::CommitCancel => interactive(rt, io, c, None, names),
-        Ask::CancelInside(after) => interactive(rt, io, c, Some(after), names),
+        Ask::Txn => transact(rt, (c, numbers), names, asked),
+        Ask::CommitCancel => interactive(rt, io, c, None, names, asked),
+        Ask::CancelInside(after) => interactive(rt, io, c, Some(after), names, asked),
     }
 }
 
@@ -728,9 +746,10 @@ fn client(
             None => connect(rt, addr, opts),
         };
         let sent = rt.now();
+        let mut asked = Vec::new();
         let mut s = match c {
             Ok(mut c) => {
-                let s = step(rt, &mut io, (&mut c, &mut numbers), ask, &names);
+                let s = step(rt, &mut io, (&mut c, &mut numbers), ask, &names, &mut asked);
                 if s.alive {
                     conn = Some(c);
                 } else if c.close().is_err() {
@@ -749,6 +768,7 @@ fn client(
             never: s.never,
             sent,
             settled: rt.now(),
+            asked,
             got: s.got,
             cancelled: s.cancelled,
             attempts: s.attempts,
@@ -943,23 +963,34 @@ fn partitioned(parts: &[(Instant, Instant)], from: Instant, to: Instant) -> Dura
         .sum()
 }
 
+/// Returns a bound on how long a transaction of `s` was idle at the server: the longest time from
+/// the client's send of one request, before which the server had not ended it, to the reply to the
+/// next, by which the server had received that one.
+fn idled(s: &Settled) -> Duration {
+    let ends = s.asked.iter().skip(2).chain([&s.settled]);
+    (s.asked.iter().zip(ends))
+        .map(|(&from, &to)| to.saturating_since(from))
+        .max()
+        .unwrap_or_default()
+}
+
 /// Check each refusal and loss of `run` against the faults that can explain it, and count what
 /// it reached.
 fn judge_requests(seed: u64, run: &Run, reached: &mut Reached) {
-    let slack = Duration::from_millis(1);
     for s in &run.settled {
         let at = format!("seed {seed} client {} {:?} {:?}", s.client, s.ask, s.names);
         let cut = partitioned(&run.partitions, s.sent, s.settled);
         match &s.got {
             Got::Wrong(why) => panic!("{at}: {why}"),
             Got::Refused(STREAM_IDLE) => assert!(
-                cut + slack >= IDLE,
+                !cut.is_zero() && s.settled.saturating_since(s.sent) >= IDLE,
                 "{at}: StreamIdle with the network cut {cut:?}"
             ),
             Got::Refused(TRANSACTION_EXPIRED) => {
+                let idle = idled(s);
                 assert!(
-                    cut + slack >= TXN_IDLE,
-                    "{at}: TransactionExpired with the network cut {cut:?}"
+                    !cut.is_zero() && idle >= TXN_IDLE,
+                    "{at}: TransactionExpired idle at most {idle:?} with the network cut {cut:?}"
                 );
                 reached.past_idle += usize::from(s.ask.interactive());
             }
