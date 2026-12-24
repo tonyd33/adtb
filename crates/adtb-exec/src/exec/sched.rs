@@ -457,7 +457,7 @@ impl<R: Runtime> Scheduler<R> {
     /// with `Overloaded` when the calls admitted and not yet started would pass the admission
     /// bounds.
     pub fn admit(&self, entry: Entry, call: Box<dyn Resumable>) -> Result<Admitted<R>, Refused> {
-        self.admit_as(State::Queued, entry, call)
+        self.admit_as((State::Queued, self.inner.admission), entry, call)
     }
 
     /// Queue `call` as [`Scheduler::admit`] does, not to start before the first wake of
@@ -468,16 +468,31 @@ impl<R: Runtime> Scheduler<R> {
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        self.admit_as(State::Held, entry, call)
+        self.admit_as((State::Held, self.inner.admission), entry, call)
+    }
+
+    /// Queue `call` as [`Scheduler::admit`] does, past the admission bounds, against which it
+    /// counts until it starts. Refuse it only with `ShutDown`.
+    ///
+    /// Preconditions: the caller bounds how many calls it admits so.
+    pub fn admit_past(
+        &self,
+        entry: Entry,
+        call: Box<dyn Resumable>,
+    ) -> Result<Admitted<R>, Refused> {
+        let none = Admission {
+            entries: usize::MAX,
+            bytes: usize::MAX,
+        };
+        self.admit_as((State::Queued, none), entry, call)
     }
 
     fn admit_as(
         &self,
-        state: State,
+        (state, bound): (State, Admission),
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        let bound = self.inner.admission;
         let (id, early) = {
             let mut c = self.inner.calls.lock(&self.rt);
             let refusal = if c.closed {

@@ -118,6 +118,9 @@ struct Claims {
     /// Each request's number and the waker of the one waiting to run.
     queue: VecDeque<(u64, Option<Waker>)>,
     next: u64,
+    /// Set once a Commit, and once a Rollback, was admitted past the admission bounds.
+    committing: bool,
+    rolling_back: bool,
 }
 
 impl<R: Runtime> Open<R> {
@@ -146,6 +149,19 @@ impl<R: Runtime> Open<R> {
             open: self.clone(),
             seq,
         }))
+    }
+
+    /// Returns whether to admit a Commit when `commit`, else a Rollback, of the transaction past
+    /// the admission bounds: once for each. The requests past the bounds so number at most two
+    /// for each transaction of the registry, which its Begin passed the bounds to enter.
+    fn admits_past(&self, commit: bool) -> bool {
+        let mut c = self.claims.lock(&self.rt);
+        let admitted = if commit {
+            &mut c.committing
+        } else {
+            &mut c.rolling_back
+        };
+        !std::mem::replace(admitted, true)
     }
 
     /// Returns the options of a call of the transaction: its principal, and the earlier of the
@@ -632,7 +648,7 @@ impl<R: Runtime> Through<'_, R> {
             class: entry.priority,
             deferring: None,
         };
-        control(&handle, entry, Act::Begin(Box::new(begin)))
+        control(&handle, (entry, false), Act::Begin(Box::new(begin)))
     }
 
     fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
@@ -652,7 +668,7 @@ impl<R: Runtime> Through<'_, R> {
                     Admission::Resent(resent) => {
                         let queued = Queued::new(Priority::AdHoc, None, None, CALL_BYTES);
                         let entry = queued.entry(&handle.enter().rt);
-                        return control(&handle, entry, Act::Resent(resent));
+                        return control(&handle, (entry, false), Act::Resent(resent));
                     }
                 }
             }
@@ -667,12 +683,13 @@ impl<R: Runtime> Through<'_, R> {
             bytes: CALL_BYTES,
             deadline: None,
         };
+        let past = open.admits_past(commit);
         let act = Act::End {
             claim,
             commit,
             request,
         };
-        control(&handle, entry, act)
+        control(&handle, (entry, past), act)
     }
 
     fn submit_text(
@@ -691,20 +708,29 @@ impl<R: Runtime> Through<'_, R> {
     }
 }
 
-/// Admit `act` to the scheduler as a task queued at `entry`.
-fn control<R: Runtime>(handle: &Handle<R>, entry: Entry, act: Act<R>) -> Result<Task<R>, Error> {
+/// Admit `act` to the scheduler as a task queued at `entry`, past the admission bounds when `past`.
+fn control<R: Runtime>(
+    handle: &Handle<R>,
+    (entry, past): (Entry, bool),
+    act: Act<R>,
+) -> Result<Task<R>, Error> {
     let e = handle.call()?;
     let sched = e.scheduler();
     let shared = Arc::new(Shared {
         rt: e.rt.clone(),
         state: Lock::new(State::control()),
     });
-    let control = Control {
+    let control = Box::new(Control {
         engine: handle.downgrade(),
         shared: shared.clone(),
         act,
+    });
+    let queued = if past {
+        sched.admit_past(entry, control)
+    } else {
+        sched.admit(entry, control)
     };
-    match sched.admit(entry, Box::new(control)) {
+    match queued {
         Ok(admitted) => Ok(Task::owned(shared, admitted)),
         Err(Refused { reason, .. }) => Err(refusal(reason, sched.admission().bytes)),
     }

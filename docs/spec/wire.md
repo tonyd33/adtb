@@ -1098,7 +1098,13 @@ StatementLimit { limit: Memory { bytes } } }`, `bytes` the byte bound,
 never with `Retry`, and is not executed. A waiting call keeps its stream open
 and may be cancelled. A text of an interactive transaction that waits for
 the transaction's earlier requests counts against these bounds until its
-turn comes.
+turn comes. The first Commit and the first Rollback sent for a
+transaction are admitted past these bounds, whether or not the Commit
+carries a request number and whether or not they wait for the
+transaction's earlier requests, so the calls waiting for a transaction
+never refuse the request that ends it. A further Commit or Rollback of
+the transaction, and a Commit sent again under its request number, are
+refused as a call is.
 
 Rulings: net/admission/connections, net/admission/queue, net/admission/classes
 

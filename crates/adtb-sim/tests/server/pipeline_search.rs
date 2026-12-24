@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use adtb::runtime::{Clock, Runtime, Threads};
 use adtb::{
-    CallOptions, Completion, Database, Error, Limit, Log, Observation, OpenOptions, Pins,
-    QueryMemory, Registration, RejectReason, RetryReason, RoleBinding, Task, TaskOptions, TxnId,
-    TxnOptions, Value,
+    CallOptions, Completion, ConflictOn, Database, Error, Limit, Log, Observation, OpenOptions,
+    Pins, QueryMemory, Registration, RejectReason, RequestId, RetryReason, RoleBinding,
+    RoleSession, Task, TaskOptions, TxnId, TxnOptions, Value,
 };
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -24,7 +24,7 @@ use adtb_simkit::open::{FILE, open, options};
 use adtb_testkit::Rng;
 use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
-use adtb_testkit::profile::{assert_reached, sweep};
+use adtb_testkit::profile::{assert_reached, every_case, sweep};
 
 use crate::registry::answered_begin;
 
@@ -854,12 +854,7 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
         let waiting: Vec<_> = (0..7).map(|n| send().map_err(|e| (n, e))).collect();
         rt.yield_now();
         sleep(rt, &mut rt.io(), Duration::from_millis(5));
-        let overloaded = Error::Retry {
-            reason: RetryReason::Overloaded {
-                retry_after: Duration::ZERO,
-            },
-        };
-        assert_eq!(Some(overloaded), send().err());
+        assert_eq!(Some(overloaded()), send().err());
         let one = |v| Answer::Ended {
             rows: vec![format!("{v:?}")],
             cut: false,
@@ -873,4 +868,153 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
         assert_eq!(one(Value::bool(true)), answer(rt, &last));
         db.close().expect("the database closes");
     });
+}
+
+/// How the transaction that the held texts wait for ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Commit,
+    Numbered,
+    Rollback,
+}
+
+fn overloaded() -> Error {
+    Error::Retry {
+        reason: RetryReason::Overloaded {
+            retry_after: Duration::ZERO,
+        },
+    }
+}
+
+/// Send texts of transaction `id` through `by` until the admission queue refuses the smallest:
+/// at 1024 calls, or before at 64 MiB when `by_bytes`. Returns them.
+fn filled(by: &RoleSession<SimRuntime>, id: TxnId, by_bytes: bool) -> Vec<Task<SimRuntime>> {
+    let send = |bytes: usize| match bytes {
+        0 => by.submit_text_in(id, "True", &[], TaskOptions::default()),
+        _ => {
+            let text = Value::Text("x".repeat(bytes).into());
+            let params = [("p", Ty::Base(Base::Text), text)];
+            by.submit_text_in(id, "p == p", &params, TaskOptions::default())
+        }
+    };
+    let mut texts = Vec::new();
+    let sizes = (0..=23).rev().map(|bit| 1 << bit).filter(|_| by_bytes);
+    for bytes in sizes.chain([0]) {
+        let full = loop {
+            match send(bytes) {
+                Ok(task) => texts.push(task),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(
+            overloaded(),
+            full,
+            "{bytes} bytes past {} texts",
+            texts.len()
+        );
+    }
+    assert_eq!(by_bytes, texts.len() < 1024, "{} texts", texts.len());
+    texts
+}
+
+/// Send a Commit and a Rollback of transaction `id` through `by`, whose texts hold it and fill the
+/// queue, then more of each. Returns the first two.
+fn ended_once(by: &RoleSession<SimRuntime>, id: TxnId) -> [Task<SimRuntime>; 2] {
+    let first = [by.commit(id, None, None), by.rollback(id)]
+        .map(|task| task.expect("a transaction's first Commit and Rollback pass the bounds"));
+    for _ in 0..3 {
+        for further in [by.commit(id, None, None), by.rollback(id)] {
+            assert_eq!(Some(overloaded()), further.err());
+        }
+    }
+    first
+}
+
+/// Fill the queue with texts of a transaction that waits for a writer's, by bytes when
+/// `by_bytes`, end the writer's by `end` and check each answer.
+fn ending(rt: &SimRuntime, end: End, by_bytes: bool) {
+    let db = open(rt, FILE, &Log::new([APP]), &options(1)).expect("the database opens");
+    results(&db, "set setting TransactionLimit = { limit: None }");
+    results(&db, "insert a { id: a.key(1), v: 0 }");
+    let [writer, waiter] = [(); 2].map(|()| {
+        let session = db.role_authority().session("owner");
+        session.expect("a session")
+    });
+    let [held, waits] = [&writer, &waiter].map(|s| {
+        let begin = s.begin(&TxnOptions::default());
+        begun(rt, &begin.expect("it is admitted"))
+    });
+    let bump = |s: &RoleSession<SimRuntime>, id| {
+        let text = Item::Bump(1, 7).text();
+        (s.submit_text_in(id, &text, &[], TaskOptions::default())).expect("it is sent")
+    };
+    let done = Answer::Ended {
+        rows: Vec::new(),
+        cut: false,
+    };
+    assert_eq!(done, answer(rt, &bump(&writer, held)));
+    let blocked = bump(&waiter, waits);
+    sleep(rt, &mut rt.io(), Duration::from_millis(5));
+    let texts = filled(&waiter, waits, by_bytes);
+
+    let busy = rejected(RejectReason::TransactionBusy);
+    let others = [writer.commit(waits, None, None), writer.rollback(waits)];
+    assert_eq!([Some(busy.clone()), Some(busy)], others.map(Result::err));
+    let own = ended_once(&waiter, waits);
+
+    let number = RequestId::new([7; 16], 1).expect("a client id is not all zeros");
+    let ended = match end {
+        End::Commit => writer.commit(held, None, None),
+        End::Numbered => writer.commit(held, None, Some(number)),
+        End::Rollback => writer.rollback(held),
+    };
+    let ended = ended.expect("the end the queue waits for passes its bounds");
+    assert_eq!(done, answer(rt, &ended));
+
+    let unknown = Answer::Failed(rejected(RejectReason::UnknownTransaction));
+    let (first, text, last) = if end == End::Rollback {
+        let read = Answer::Ended {
+            rows: vec![format!("{:?}", Value::bool(true))],
+            cut: false,
+        };
+        (done.clone(), read, [done, unknown])
+    } else {
+        let conflict = Error::Retry {
+            reason: RetryReason::Serialization {
+                txn: waits,
+                on: ConflictOn::Relation("app::a.Item".to_owned()),
+            },
+        };
+        (Answer::Failed(conflict), unknown.clone(), [unknown, done])
+    };
+    assert_eq!(first, answer(rt, &blocked));
+    for task in &texts {
+        assert_eq!(text, answer(rt, task));
+    }
+    assert_eq!(last, own.map(|task| answer(rt, &task)));
+    db.close().expect("the database closes");
+}
+
+/// Contract: a transaction's Commit and Rollback are admitted while texts that wait for it fill
+/// the admission queue, by count or by bytes, as are those a transaction's own texts are held
+/// before; one of each for each transaction, a further one refused as any call is, and one of a
+/// transaction another connection uses refused as busy.
+#[test]
+fn a_commit_and_a_rollback_pass_the_queue_that_waits_for_them_once_each() {
+    for (n, (end, by_bytes, always)) in [
+        (End::Commit, false, true),
+        (End::Numbered, true, true),
+        (End::Rollback, true, true),
+        (End::Commit, true, false),
+        (End::Numbered, false, false),
+        (End::Rollback, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if always || every_case() {
+            eprintln!("{end:?}, the queue full by bytes: {by_bytes}");
+            once(5310 + n as u64, |rt| ending(&rt, end, by_bytes));
+        }
+    }
 }

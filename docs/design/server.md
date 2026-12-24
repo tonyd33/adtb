@@ -846,7 +846,9 @@ check. A text not yet checked counts against the admission queue's
 bounds, one entry with the bytes of its text and its parameters, from
 its submit until its turn comes, however long the transaction is busy,
 so it is refused `Overloaded` at the submit as any call is; one whose
-checked form alone passes the byte bound is refused in its turn. Its row
+checked form alone passes the byte bound is refused in its turn. The
+first Commit and the first Rollback of a transaction are admitted past
+the bounds, at most two requests for each transaction of the registry. Its row
 of `sys::calls` is `Queued` with a fingerprint of eight zero bytes. A
 call settles `Provisional`, with the position of the transaction's
 snapshot, once its statements have ended, its results are formed and its
