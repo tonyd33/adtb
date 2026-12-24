@@ -12,7 +12,10 @@ use adtb_testkit::profile::{assert_reached, sweep};
 use adtb_testkit::scratch::Scratch;
 
 use crate::api::Gathered;
-use crate::catalog::{At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, TRUNCATE_HEAD};
+use crate::catalog::{
+    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, TRUNCATE_DIGEST, TRUNCATE_HEAD,
+    TRUNCATE_THROUGH,
+};
 use crate::exec::Val;
 use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
@@ -245,6 +248,8 @@ fn stated_root(leaves: &[[u8; 32]]) -> [u8; 32] {
 enum Kind {
     RowByte,
     RowDeleted,
+    /// A row deleted behind a `Truncate` row the editor adds in an open entry.
+    RowHidden,
     RowInserted,
     RowsReordered,
     Truncated,
@@ -255,6 +260,8 @@ enum Kind {
     SealRoot,
     SealHash,
     BlockRemoved,
+    /// The file's first blocks removed behind a `Truncate` row the editor adds in an open entry.
+    BlocksHidden,
     BlocksReordered,
     Rewritten,
     ArchiveCut,
@@ -262,8 +269,9 @@ enum Kind {
 }
 
 /// The kinds the search draws an edit of; it edits a byte of every row of a sealed block.
-const DRAWN: [Kind; 15] = [
+const DRAWN: [Kind; 17] = [
     Kind::RowDeleted,
+    Kind::RowHidden,
     Kind::RowInserted,
     Kind::RowsReordered,
     Kind::Truncated,
@@ -274,6 +282,7 @@ const DRAWN: [Kind; 15] = [
     Kind::SealRoot,
     Kind::SealHash,
     Kind::BlockRemoved,
+    Kind::BlocksHidden,
     Kind::BlocksReordered,
     Kind::Rewritten,
     Kind::ArchiveCut,
@@ -299,6 +308,8 @@ struct Copy<'l> {
     anchor: [u8; 32],
     /// The constructor of a `Truncate` row, whose removal moves the chain's start.
     truncate: u32,
+    /// The places of the `through` and `digest` fields of a `Truncate` row.
+    reach: [usize; 2],
     /// The constructor of a `Commit` row.
     commit: u32,
 }
@@ -330,6 +341,12 @@ fn hash_differs(b: u64) -> String {
 
 fn unnamed(seq: i64) -> String {
     format!("row {seq}: no entry names it")
+}
+
+/// Returns the end of a finding of what only a `Truncate` row the digest does not cover explains.
+fn uncovered() -> &'static str {
+    "only a `Truncate` row past the block of the digest given accounts for that, so the digest \
+     does not cover the archive: give the archives, or a digest exported after it"
 }
 
 fn no_block(n: u64) -> String {
@@ -403,11 +420,56 @@ impl Copy<'_> {
         self.file.rows.retain(|r| !gone.contains(&seq_of(r)));
     }
 
+    /// Add a `Truncate` row reaching row `through` and stating `digest`, or the latest one's when
+    /// `None`, and the entry naming it past the last commit.
+    fn forge(&mut self, through: i64, digest: Option<Vec<u8>>) {
+        let latest = (self.file.rows.iter())
+            .filter(|r| matches!(r, Val::Ctor(c, _) if *c == self.truncate))
+            .max_by_key(|r| seq_of(r))
+            .expect("the archive wrote a row")
+            .clone();
+        let seq = self.top_seq() + 1;
+        let Val::Ctor(c, fields) = renumbered(&latest, seq) else {
+            unreachable!("an audit row is a constructor")
+        };
+        let mut fields = fields.to_vec();
+        fields[self.reach[0]] = Val::Int(through);
+        if let Some(digest) = digest {
+            fields[self.reach[1]] = Val::Bytes(digest.into());
+        }
+        self.file.rows.push(Val::Ctor(c, fields.into()));
+        let last = (self.file.ledger.descriptors.iter())
+            .map(|d| d.position)
+            .max()
+            .expect("an entry is open");
+        self.file.ledger.descriptors.push(Descriptor {
+            position: At {
+                epoch: last.epoch,
+                lsn: last.lsn + 1,
+            },
+            seqs: vec![seq],
+        });
+    }
+
+    /// Returns the first block that no `Truncate` row but one [`Copy::forge`] added says is
+    /// archived.
+    fn archived_to(&self) -> u64 {
+        let truncates = (self.file.rows.iter())
+            .filter(|r| matches!(r, Val::Ctor(c, _) if *c == self.truncate))
+            .count();
+        if truncates > 1 {
+            self.seals[0].number
+        } else {
+            0
+        }
+    }
+
     /// Apply an edit of kind `kind` drawn by `rng`. Returns what a verify must find and whether
     /// it reads the archive.
     fn edit(&mut self, kind: Kind, rng: &mut Rng) -> (Verdict, bool) {
         match kind {
             Kind::RowDeleted
+            | Kind::RowHidden
             | Kind::RowInserted
             | Kind::RowsReordered
             | Kind::Truncated
@@ -438,6 +500,7 @@ impl Copy<'_> {
                     exact(gone)
                 }
             }
+            Kind::RowHidden => self.hidden(rng),
             Kind::RowInserted => {
                 let seq = self.top_seq() + 1;
                 let row = renumbered(rng.pick(&self.file.rows), seq);
@@ -512,6 +575,32 @@ impl Copy<'_> {
             Kind::DescriptorMoved => self.moved(rng),
             _ => unreachable!("{kind:?} edits no row"),
         }
+    }
+
+    /// Delete a row of a block at or before the digest's behind a `Truncate` row that reaches it.
+    fn hidden(&mut self, rng: &mut Rng) -> Verdict {
+        let rows = self.sealed_rows();
+        let latest = rng.below(2) == 0;
+        let reached: Vec<_> = (rows.iter())
+            .filter(|(_, b, _)| *b <= self.digest)
+            .collect();
+        let (seq, b, _) = (*rng.pick(&reached)).clone();
+        self.forge(if latest { self.top_seq() } else { seq }, None);
+        let i = self.row_index(seq);
+        self.file.rows.remove(i);
+        let hidden = format!(
+            "block {b}: 1 of its entries lack a row, the first gone row {seq}, and {}",
+            uncovered()
+        );
+        let mut found = vec![hidden];
+        if self.archived_to() == 0 {
+            let last = self.seals[0].number - 1;
+            found.push(format!(
+                "blocks 0 to {last}: they are gone, and {}",
+                uncovered()
+            ));
+        }
+        exact(found)
     }
 
     /// Move the position of a descriptor whose entry holds no `Commit` row to one between its
@@ -589,6 +678,32 @@ impl Copy<'_> {
                     found.push(no_block(b));
                 }
                 within(found)
+            }
+            Kind::BlocksHidden => {
+                let to = self.drawn_block(rng);
+                let gone: Vec<u64> = (self.seals.iter())
+                    .map(|s| s.number)
+                    .filter(|&n| n <= to.number)
+                    .collect();
+                let through = (gone.iter())
+                    .flat_map(|&n| self.held(&self.seals[(n - self.seals[0].number) as usize]))
+                    .flat_map(|d| d.seqs)
+                    .max()
+                    .expect("a block holds a row");
+                let mut head = [to.number, to.last.epoch, to.last.lsn]
+                    .map(u64::to_le_bytes)
+                    .concat();
+                head.extend(to.hash);
+                self.forge(through, Some(head));
+                for b in gone {
+                    self.remove_block(b);
+                }
+                let from = self.archived_to();
+                exact(vec![format!(
+                    "blocks {from} to {}: they are gone, and {}",
+                    to.number,
+                    uncovered()
+                )])
             }
             Kind::BlocksReordered => {
                 let pairs: Vec<u64> = (self.seals.iter())
@@ -756,6 +871,11 @@ fn ledger_verify_finds_every_edit_of_the_search_and_passes_an_unedited_ledger() 
                 truncate: Codec::<AuditRow>::new(l.db.tested_catalog().schema())
                     .place(TRUNCATE_HEAD.seq)
                     .0,
+                reach: [TRUNCATE_THROUGH, TRUNCATE_DIGEST].map(|field| {
+                    Codec::<AuditRow>::new(l.db.tested_catalog().schema())
+                        .place(field)
+                        .1
+                }),
                 commit: Codec::<AuditRow>::new(l.db.tested_catalog().schema())
                     .place(COMMIT_HEAD.seq)
                     .0,

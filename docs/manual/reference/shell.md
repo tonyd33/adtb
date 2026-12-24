@@ -496,7 +496,9 @@ and compares it with the head digest the file `DIGEST` holds, the line
 and checks it against its block's seal, recomputes each block's root and
 hash, follows the chain from block to block and compares the block the
 digest names with the digest. With no `--archive`, the chain starts at the
-block the latest archive removed last. With `--archive PATH`, repeated for
+block the latest archive removed last, and what an archive removed after
+the digest was exported is a finding: give the archives, or a digest
+exported after the archive. With `--archive PATH`, repeated for
 every archive `adtb audit archive` wrote, it starts at block 0 and checks
 the archived rows and blocks too. It prints one line for each finding,
 naming the block or the row it is about, and nothing when the ledger

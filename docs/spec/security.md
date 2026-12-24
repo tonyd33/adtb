@@ -1016,7 +1016,12 @@ left by ending without a clean close, and exits with status 2 saying so;
 any open of the file to write recovers it.
 
 Tamper evidence detects a change to history before the last exported
-digest; it does not prevent one.
+digest; it does not prevent one. What an archive removed counts as
+archived, when the archives are not given, only by a `Truncate` row in a
+block numbered at most the digest's. What only a later `Truncate` row
+accounts for, the deletion of a row or a block an editor hides behind a
+row of its own among them, is a finding that says that the digest does
+not cover the archive: give the archives, or a digest exported after it.
 
 Rulings: security/audit/auth, security/audit/ops, security/audit/calls, security/audit/writes, security/audit-store/relation, security/tamper/ledger, spec/audit-relation/seq, security/dump-key-audit/param-only-omitted
 

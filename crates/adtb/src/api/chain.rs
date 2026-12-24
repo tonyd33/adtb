@@ -37,8 +37,9 @@ impl<R: Runtime> Database<R> {
     /// are `archives`, and compare it with the head digest `digest`, laid out as the `digest` of
     /// an `Export` row. Returns a line for each finding, none when the ledger verifies.
     ///
-    /// Given no archive, the chain starts at the digest of the latest `Truncate` row; given any,
-    /// it starts at block 0, so every archive must be given.
+    /// Given no archive, the chain starts at the digest of the latest `Truncate` row, and what an
+    /// archive removed is a finding when its `Truncate` row lies past the block of `digest`; given
+    /// any, it starts at block 0, so every archive must be given.
     ///
     /// Fail with `Invalid` when `digest` holds no head digest.
     pub fn verify_ledger(&self, digest: &[u8], archives: &[&str]) -> Result<Vec<String>, Error> {
@@ -286,11 +287,27 @@ fn findings(
         Some(a) if archives.is_empty() => (a.number + 1, a.hash),
         _ => (0, [0; 32]),
     };
-    let reaches: Vec<(u64, i64)> = (truncates(schema, &file.rows))
-        .filter(|_| archives.is_empty())
-        .map(|(seq, through, _)| (block_of(&j, seq), through))
-        .collect();
-    walk(schema, &j, start, &reaches, &mut out);
+    let excused = Excused {
+        covered: digest.number,
+        reaches: (truncates(schema, &file.rows))
+            .filter(|_| archives.is_empty())
+            .map(|(seq, through, _)| (block_of(&j, seq), through))
+            .collect(),
+    };
+    if let Some(a) = anchor.filter(|_| archives.is_empty()) {
+        let covered = (truncates(schema, &file.rows))
+            .filter(|(seq, ..)| block_of(&j, *seq) <= digest.number)
+            .max_by_key(|(seq, ..)| *seq)
+            .and_then(|(.., bytes)| Digest::read(bytes))
+            .map_or(0, |d| d.number + 1);
+        if covered <= a.number {
+            out.push(format!(
+                "blocks {covered} to {}: they are gone, and only {UNCOVERED}",
+                a.number
+            ));
+        }
+    }
+    walk(schema, &j, start, &excused, &mut out);
     if let Some(a) = anchor.filter(|_| !archives.is_empty()) {
         let reached = j.seals.iter().find(|s| s.number == a.number);
         if reached.is_none_or(|s| Digest::of(s) != a) {
@@ -335,17 +352,56 @@ fn block_of(j: &Joined<'_>, seq: i64) -> u64 {
         .map_or(u64::MAX, |s| s.number)
 }
 
+/// What accounts for a row gone that no digest covers, and what to give instead.
+const UNCOVERED: &str = "a `Truncate` row past the block of the digest given accounts for that, \
+                         so the digest does not cover the archive: give the archives, or a digest \
+                         exported after it";
+
+/// The `Truncate` rows that can account for the rows gone from a file given without its archives.
+struct Excused {
+    /// The block of the digest given.
+    covered: u64,
+    /// The block of each `Truncate` row, `u64::MAX` for one no sealed block holds, and its
+    /// `through`.
+    reaches: Vec<(u64, i64)>,
+}
+
+/// What accounts for a row gone from the file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// An archive whose `Truncate` row the digest given covers.
+    Archived,
+    /// Only a `Truncate` row past the block of the digest given.
+    Uncovered,
+    Unexplained,
+}
+
+impl Excused {
+    /// Returns what accounts for row `seq` of block `b` being gone. An archive takes rows of the
+    /// blocks sealed before its own row's alone.
+    fn gone(&self, b: u64, seq: i64) -> Gone {
+        let mut out = Gone::Unexplained;
+        for &(at, through) in &self.reaches {
+            if at > b && seq <= through {
+                if at <= self.covered {
+                    return Gone::Archived;
+                }
+                out = Gone::Uncovered;
+            }
+        }
+        out
+    }
+}
+
 /// Add to `out` each finding of the blocks of `j` from `start`, the number and the previous hash
 /// of the first, and each descriptor before the last sealed position that no block holds.
 ///
-/// `reaches` holds the block of each `Truncate` row and its `through`. An archive takes rows of
-/// the blocks sealed before its own row's alone, so an entry whose gone row one of a later block
-/// reaches counts by its hash in the seal.
+/// An entry with a row gone that `excused` holds archived counts by its hash in the seal.
 fn walk(
     schema: &CommittedSchema,
     j: &Joined<'_>,
     (mut next, mut previous): (u64, [u8; 32]),
-    reaches: &[(u64, i64)],
+    excused: &Excused,
     out: &mut Vec<String>,
 ) {
     let mut held = BTreeSet::new();
@@ -377,12 +433,16 @@ fn walk(
                 s.version
             ));
         } else {
-            let through = (reaches.iter())
-                .filter(|(at, _)| *at > b)
-                .map(|(_, through)| *through)
-                .max();
+            let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                entry(schema, j, (b, d, stored), through, out);
+                uncovered.extend(entry(schema, j, (b, d, stored), excused, out));
+            }
+            if let Some(first) = uncovered.iter().min() {
+                out.push(format!(
+                    "block {b}: {} of its entries lack a row, the first gone row {first}, and only \
+                     {UNCOVERED}",
+                    uncovered.len()
+                ));
             }
         }
         let bounds = (entries.first(), entries.last());
@@ -421,28 +481,32 @@ fn walk(
 }
 
 /// Add to `out` each finding of the entry of `d`, of block `b`, whose hash the seal stores as
-/// `stored`; an entry holding a row numbered at most `through` that is gone counts by `stored`.
+/// `stored`; an entry with a row gone that `excused` holds archived counts by `stored`. Returns
+/// a row gone that only a `Truncate` row past the digest's block accounts for.
 fn entry(
     schema: &CommittedSchema,
     j: &Joined<'_>,
     (b, d, stored): (u64, &Descriptor, &[u8; 32]),
-    through: Option<i64>,
+    excused: &Excused,
     out: &mut Vec<String>,
-) {
+) -> Option<i64> {
     let mut seqs = d.seqs.clone();
     seqs.sort_unstable();
     let mut rows = Vec::with_capacity(seqs.len());
     for seq in seqs {
         match j.rows.get(&seq) {
             Some(row) => rows.push((seq, *row)),
-            None if through.is_some_and(|t| seq <= t) => return,
-            None => {
-                out.push(format!(
-                    "block {b}: row {seq}, which the commit at {} wrote, is gone",
-                    at(d.position)
-                ));
-                return;
-            }
+            None => match excused.gone(b, seq) {
+                Gone::Archived => return None,
+                Gone::Uncovered => return Some(seq),
+                Gone::Unexplained => {
+                    out.push(format!(
+                        "block {b}: row {seq}, which the commit at {} wrote, is gone",
+                        at(d.position)
+                    ));
+                    return None;
+                }
+            },
         }
     }
     let p = at(d.position);
@@ -477,6 +541,7 @@ fn entry(
             ));
         }
     }
+    None
 }
 
 /// Add to `out` a finding when `digest` is not the head digest of its block in `j`, or of the

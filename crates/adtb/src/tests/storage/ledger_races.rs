@@ -135,6 +135,8 @@ struct Reached {
     after_switch: usize,
     /// The archives taken before a switch.
     before_switch: usize,
+    /// The archives verified against a digest exported before them.
+    uncovered: usize,
 }
 
 /// Insert users into `db` as writer `w` of seed `seed` until `ended`, recording each
@@ -205,6 +207,21 @@ fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
     let last = s.digests.last().expect("a digest is exported");
     let found = db.verify_ledger(last, &[]).expect("the ledger reads");
     assert_eq!(Vec::<String>::new(), found, "{what}: alone");
+}
+
+/// Check that `db`, an archive just taken, verifies against its last digest alone, exported
+/// before the archive, with findings that each say that the digest does not cover the archive.
+fn uncovered(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
+    let s = seen.lock().unwrap();
+    let last = s.digests.last().expect("a digest is exported");
+    let found = db.verify_ledger(last, &[]).expect("the ledger reads");
+    let says = "only a `Truncate` row past the block of the digest given accounts for that, so \
+                the digest does not cover the archive: give the archives, or a digest exported \
+                after it";
+    assert!(!found.is_empty(), "{what}: the archive's rows are missed");
+    for line in found {
+        assert!(line.ends_with(says), "{what}: {line}");
+    }
 }
 
 /// Check that `db` verifies with no finding against each digest of `seen` with every archive.
@@ -324,6 +341,10 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
         reached.late_deleted += deletions_found(&db, &seen, &what);
         for _ in 0..DRAWS {
             if archive(&db, dir, &mut rng, &seen) {
+                uncovered(&db, &seen, &what);
+                reached.uncovered += 1;
+                sleep(rt, 1100);
+                export(&db, &seen, &what);
                 break;
             }
         }
@@ -405,6 +426,11 @@ fn search(name: &str, seeds: std::ops::Range<u64>, compacts: bool) -> Reached {
     assert_reached("seeds", reached.seeds, 1);
     assert_reached("archives", reached.archives, 2 * reached.seeds);
     assert_reached("digests", reached.digests, 4 * reached.seeds);
+    assert_reached(
+        "an archive its digest precedes",
+        reached.uncovered,
+        reached.seeds,
+    );
     reached
 }
 

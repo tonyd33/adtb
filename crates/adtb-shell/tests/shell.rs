@@ -1254,8 +1254,9 @@ fn hex_bytes(hex: &str) -> Vec<u8> {
 }
 
 /// Contract: `adtb ledger verify` prints nothing and exits 0 against the digest `adtb ledger
-/// digest` printed, with the archive `adtb audit archive` wrote and without it; it prints the
-/// finding and exits 1 against an edited digest, and exits 2 naming a digest file it cannot read.
+/// digest` printed, with the archive `adtb audit archive` wrote and, for a digest printed after the
+/// archive, without it; it prints the finding and exits 1 against an edited digest or, without the
+/// archive, one printed before it, and exits 2 naming a digest file it cannot read.
 #[test]
 fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none() {
     let (dir, schema, db) = scratch("ledger-verify");
@@ -1289,15 +1290,35 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
     let args = ["audit", "archive", file, "--through", &through, "--to"];
     let out = adtb(&[&args[..], &[archive.to_str().unwrap()]].concat(), "");
     assert!(out.status.success(), "{out:?}");
-    for archives in [&[][..], &[archive.as_path()][..]] {
-        let out = verify(&second, archives);
+    let removed = second.split(' ').nth(1).unwrap();
+    let out = verify(&second, &[]);
+    assert_eq!(
+        (
+            Some(1),
+            vec![format!(
+                "blocks 0 to {removed}: they are gone, and only a `Truncate` row past the block of the \
+                 digest given accounts for that, so the digest does not cover the archive: give \
+                 the archives, or a digest exported after it"
+            )]
+        ),
+        (out.status.code(), stdout(&out)),
+        "{out:?}"
+    );
+    let third = digest();
+    let archives = [archive.as_path()];
+    for (line, archives) in [
+        (&second, &archives[..]),
+        (&third, &archives[..]),
+        (&third, &[]),
+    ] {
+        let out = verify(line, archives);
         assert_eq!(
             (Some(0), Vec::<String>::new()),
             (out.status.code(), stdout(&out)),
             "{out:?}"
         );
     }
-    let (kept, last) = second.split_at(second.len() - 1);
+    let (kept, last) = third.split_at(third.len() - 1);
     let edited = format!("{kept}{}", if last == "0" { "1" } else { "0" });
     let block = edited.split(' ').nth(1).unwrap();
     let out = verify(&edited, &[]);

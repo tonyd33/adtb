@@ -294,7 +294,8 @@ down the chain.
 | Edit | Detected by |
 | --- | --- |
 | A byte of a row in a sealed entry | entry hash differs from the seal's |
-| A row deleted | a descriptor names a `seq` with no row above the archived prefix |
+| A row deleted | a descriptor names a `seq` with no row and no `Truncate` row D covers reaches it |
+| A row or a block deleted, and a `Truncate` row that reaches it added | that row's block, past D's |
 | A row inserted | a row no descriptor names |
 | A descriptor's `seq` list or position | entry hash or block hash differs |
 | A stored entry hash | root differs |
@@ -320,9 +321,16 @@ last sealed position that no block holds are each a finding.
 
 Without the archives, an entry whose row is gone counts by its stored
 hash when a `Truncate` row whose `through` is at least the row's `seq`
-lies in a later block, or in none yet; else the row gone is a finding.
-An archive holds off the sealer and removes rows of sealed blocks alone,
-so each block it took a row of comes before its own row's.
+lies in a later block numbered at most D's. An archive holds off the
+sealer and removes rows of sealed blocks alone, so each block it took a
+row of comes before its own row's. When only a `Truncate` row in a block
+past D's, or in none yet, reaches the row, no digest vouches for that
+row, which an editor could have written: the row gone is a finding of
+its own, which says that the digest does not cover the archive and asks
+for the archives or a digest exported after it. Else the row gone is a
+finding. The same holds for blocks gone: those numbered at most the
+block the latest `Truncate` row's digest names, past the one the latest
+`Truncate` row at or before D's block names, are that finding.
 
 ## 4. The `Truncate` row
 
@@ -430,8 +438,9 @@ between the draw of their `Commit` row's number and their commit, and
 once beside an online compaction. Expected values come from the
 positions the commits returned and the text of the archives:
 
-- `verify` passes after each archive without the archives, and at the end
-  against every digest exported with every archive;
+- `verify` passes after each archive without the archives, against a digest
+  exported once the archive's row is sealed, and at the end against every
+  digest exported with every archive;
 - each row of each acknowledged commit lies in the file or in one
   archive;
 - each row an archive passed over that a sealed block holds is a finding
