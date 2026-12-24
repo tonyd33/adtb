@@ -5,6 +5,7 @@ import re
 import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal, cast
 
 from .errors import DescriptorError, EncodeError, MalformedError
@@ -93,9 +94,12 @@ type Value = (
 
 type Read = Callable[[Reader], Value]
 type Write = Callable[[Writer, Any], None]
-type _Named[F] = list[tuple[str, F]]
-type _Parts[F] = list[tuple[Ctor, _Named[F]]]
-"""Each constructor of a sum with the name of each of its fields and what reads or writes it."""
+type Named[F] = list[tuple[str, F]]
+"""The name of each field with what reads or writes it."""
+type Parts[F] = list[tuple[Ctor, Named[F]]]
+"""Each constructor of a sum with its fields."""
+type Taken = tuple[bytes, list[tuple[str, Write, object]]]
+"""What the encoding of a value of fields starts with, and each field with its writer and value."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +179,7 @@ def _write_period(w: Writer, value: object) -> None:
     w.signed(period.days, 4)
 
 
-_BASE: dict[Base, tuple[Read, Write]] = {
+BASE: dict[Base, tuple[Read, Write]] = {
     Base.I8: _integer(1),
     Base.I16: _integer(2),
     Base.I32: _integer(4),
@@ -199,7 +203,7 @@ _BASE: dict[Base, tuple[Read, Write]] = {
 }
 
 
-def _decimal_reader(scale: int) -> Read:
+def decimal_reader(scale: int) -> Read:
     def read(r: Reader) -> decimal.Decimal:
         unscaled = r.signed(16)
         digits = tuple(map(int, str(abs(unscaled))))
@@ -217,7 +221,7 @@ _EXACT = decimal.Context(
 )
 
 
-def _decimal_writer(scale: int) -> Write:
+def decimal_writer(scale: int) -> Write:
     unit = decimal.Decimal((0, (1,), -scale))
 
     def write(w: Writer, value: object) -> None:
@@ -262,16 +266,16 @@ class Codec:
     """
 
     def __init__(self, prelude: Prelude) -> None:
-        self._prelude = prelude
+        self.prelude = prelude
 
     def form(self, type: SumType) -> _Form:
         """Returns which host values `type` has."""
         ids = {c.tag for c in type.ctors}
         # An anonymous sum numbers its constructors from 1, as the prelude does.
-        if type.name and ids <= {self._prelude.false, self._prelude.true}:
+        if type.name and ids <= {self.prelude.false, self.prelude.true}:
             return "bool"
-        if type.name and ids <= {self._prelude.none, self._prelude.some}:
-            if all(len(c.fields) == 1 for c in type.ctors if c.tag == self._prelude.some):
+        if type.name and ids <= {self.prelude.none, self.prelude.some}:
+            if all(len(c.fields) == 1 for c in type.ctors if c.tag == self.prelude.some):
                 return "option"
         return "record" if any(c.fields for c in type.ctors) else "choice"
 
@@ -291,52 +295,41 @@ class Codec:
         """Returns what reads a value of `type`."""
         match type:
             case Base():
-                return _BASE[type][0]
+                return BASE[type][0]
             case DecimalType(scale):
-                return _decimal_reader(scale)
+                return decimal_reader(scale)
             case RecordType("", ()):
                 return lambda _: None
             case RecordType():
-                return _record_reader(None, [(f.name, self.reader(f.type)) for f in type.fields])
+                make = _recorder(None, [f.name for f in type.fields])
+                return struct_reader(make, [self.reader(f.type) for f in type.fields])
             case SumType():
                 parts = [
                     (c, [(f.name, self.reader(f.type)) for f in c.fields]) for c in type.ctors
                 ]
-                return self._sum_reader(type, parts)
+                return self.sum_reader(type, parts)
             case SetType(element):
-                return _set_reader(self.reader(element))
+                return set_reader(self.reader(element))
             case KeyType(relation, _, held):
-                read = self.reader(held)
-                return lambda r: Key(relation, read(r))
+                return struct_reader(partial(Key, relation), [self.reader(held)])
             case NewtypeType(_, inner):
                 return self.reader(inner)
 
-    def _sum_reader(self, type: SumType, parts: _Parts[Read]) -> Read:
+    def sum_reader(self, type: SumType, parts: Parts[Read]) -> Read:
         form = self.form(type)
         if form == "record":
             return _variant_reader(parts)
-        wraps = self._wraps(type)
-        held = next((read for _, fields in parts for _, read in fields), None)
-        plain: Mapping[int, Value]
         if form == "choice":
-            plain = _choices(type)
-        elif form == "bool":
-            plain = {c.tag: c.tag == self._prelude.true for c in type.ctors}
-        else:
-            plain = {c.tag: None for c in type.ctors if not c.fields}
-        tags = {c.tag for c in type.ctors}
-        only = type.ctors[0].tag if len(tags) == 1 else None
-
-        def read(r: Reader) -> Value:
-            tag = r.uvarint() if only is None else only
-            if tag in plain:
-                return plain[tag]
-            if held is None or tag not in tags:
-                raise MalformedError("a sum has no constructor of a value's tag")
-            value = held(r)
-            return Some(value) if wraps else value
-
-        return read
+            return choice_reader(_choices(type))
+        if form == "bool":
+            return choice_reader({c.tag: c.tag == self.prelude.true for c in type.ctors})
+        present = next((read for _, fields in parts for _, read in fields), None)
+        if present is None:
+            return choice_reader({c.tag: None for c in type.ctors})
+        make: Callable[..., Value] = Some if self._wraps(type) else lambda value: value
+        some = (self.prelude.some, make, [present])
+        none = (self.prelude.none, lambda: None, list[Read]())
+        return union_reader([some] if len(type.ctors) == 1 else [none, some])
 
     def variant(self, type: SumType) -> Callable[[Reader], Record]:
         """Returns what reads a value of `type` as a Record, whatever its form."""
@@ -348,19 +341,19 @@ class Codec:
         """Returns what appends a host value of `type`, raising an EncodeError for any other."""
         match type:
             case Base():
-                return _BASE[type][1]
+                return BASE[type][1]
             case DecimalType(scale):
-                return _decimal_writer(scale)
+                return decimal_writer(scale)
             case RecordType("", ()):
-                return _write_unit
+                return write_unit
             case RecordType(_, fields):
                 named = [(f.name, self.writer(f.type)) for f in fields]
-                return _record_writer({None: (b"", named)})
+                return struct_writer(_taker({None: (b"", named)}))
             case SumType(_, ctors):
                 parts = [(c, [(f.name, self.writer(f.type)) for f in c.fields]) for c in ctors]
-                return self._sum_writer(type, parts)
+                return self.sum_writer(type, parts)
             case SetType(element):
-                return _set_writer(self.writer(element))
+                return set_writer(self.writer(element))
             case KeyType(relation, _, held):
                 return _key_writer(relation, self.writer(held))
             case NewtypeType(_, inner):
@@ -368,14 +361,14 @@ class Codec:
             case _:
                 raise EncodeError("the type is no Type")
 
-    def _sum_writer(self, type: SumType, parts: _Parts[Write]) -> Write:
+    def sum_writer(self, type: SumType, parts: Parts[Write]) -> Write:
         form = self.form(type)
-        heads = {c.tag: _head(c, type) for c in type.ctors}
+        heads = {c.tag: head_of(c, type) for c in type.ctors}
         if form == "record":
-            return _record_writer({c.name: (heads[c.tag], fields) for c, fields in parts})
+            return struct_writer(_taker({c.name: (heads[c.tag], fields) for c, fields in parts}))
         names = {c.name: heads[c.tag] for c in type.ctors}
         wraps = self._wraps(type)
-        prelude = self._prelude
+        prelude = self.prelude
         held = next((write for _, fields in parts for _, write in fields), None)
 
         def write(w: Writer, value: object) -> None:
@@ -395,7 +388,7 @@ class Codec:
         return write
 
 
-def _head(ctor: Ctor, type: SumType) -> bytes:
+def head_of(ctor: Ctor, type: SumType) -> bytes:
     """Returns what a value of `ctor` starts with: its tag, or nothing in a sum of it alone."""
     w = Writer()
     if len(type.ctors) > 1:
@@ -403,26 +396,59 @@ def _head(ctor: Ctor, type: SumType) -> bytes:
     return bytes(w.data)
 
 
-def _record_reader(ctor: str | None, fields: _Named[Read]) -> Callable[[Reader], Record]:
-    return lambda r: Record({name: read(r) for name, read in fields}, ctor)
+def struct_reader(make: Callable[..., Any], fields: list[Read]) -> Read:
+    """Returns what reads a value of each of `fields` and passes them to `make`."""
+    return lambda r: make(*[read(r) for read in fields])
 
 
-def _variant_reader(parts: _Parts[Read]) -> Callable[[Reader], Record]:
-    if len(parts) == 1:
-        return _record_reader(parts[0][0].name, parts[0][1])
-    by_tag = {c.tag: (c.name, fields) for c, fields in parts}
+def union_reader(ctors: list[tuple[int, Callable[..., Any], list[Read]]]) -> Read:
+    """
+    Returns what reads a value of a sum, each constructor its tag, what makes a value of it and what
+    reads its fields.
+    """
+    if len(ctors) == 1:
+        return struct_reader(*ctors[0][1:])
+    by_tag = {tag: (make, fields) for tag, make, fields in ctors}
 
-    def read(r: Reader) -> Record:
+    def read(r: Reader) -> Value:
         found = by_tag.get(r.uvarint())
         if found is None:
             raise MalformedError("a sum has no constructor of a value's tag")
-        ctor, fields = found
-        return Record({name: read(r) for name, read in fields}, ctor)
+        make, fields = found
+        value: Value = make(*[read(r) for read in fields])
+        return value
 
     return read
 
 
-def _set_reader(element: Read) -> Read:
+def choice_reader(values: Mapping[int, Value]) -> Read:
+    """Returns what reads a value of a sum without fields, given the value of each tag."""
+    if len(values) == 1:
+        (only,) = values.values()
+        return lambda _: only
+
+    def read(r: Reader) -> Value:
+        tag = r.uvarint()
+        if tag not in values:
+            raise MalformedError("a sum has no constructor of a value's tag")
+        return values[tag]
+
+    return read
+
+
+def _recorder(ctor: str | None, names: list[str]) -> Callable[..., Record]:
+    return lambda *held: Record(dict(zip(names, held, strict=True)), ctor)
+
+
+def _variant_reader(parts: Parts[Read]) -> Callable[[Reader], Record]:
+    ctors = [
+        (c.tag, _recorder(c.name, [name for name, _ in fields]), [read for _, read in fields])
+        for c, fields in parts
+    ]
+    return cast(Callable[[Reader], Record], union_reader(ctors))
+
+
+def set_reader(element: Read) -> Read:
     def read(r: Reader) -> list[Value]:
         out: list[Value] = []
         last = None
@@ -439,13 +465,13 @@ def _set_reader(element: Read) -> Read:
     return read
 
 
-def _write_unit(w: Writer, value: object) -> None:
+def write_unit(w: Writer, value: object) -> None:
     if value is not None:
         raise EncodeError("the value of () is None")
 
 
-def _record_writer(ctors: dict[str | None, tuple[bytes, _Named[Write]]]) -> Write:
-    def write(w: Writer, value: object) -> None:
+def _taker(ctors: dict[str | None, tuple[bytes, Named[Write]]]) -> Callable[[object], Taken]:
+    def take(value: object) -> Taken:
         name = value.ctor if isinstance(value, Record) else 0
         found = ctors.get(name) if name is None or isinstance(name, str) else None
         if found is None or not isinstance(value, Record):
@@ -459,10 +485,20 @@ def _record_writer(ctors: dict[str | None, tuple[bytes, _Named[Write]]]) -> Writ
                 raise EncodeError(f"the field {field} is missing")
         if len(held) != len(fields):
             raise EncodeError("a Record holds a field its type lacks")
+        return head, [(field, put, held[field]) for field, put in fields]
+
+    return take
+
+
+def struct_writer(take: Callable[[object], Taken]) -> Write:
+    """Returns what appends a value of fields as `take` takes it apart."""
+
+    def write(w: Writer, value: object) -> None:
+        head, fields = take(value)
         w.raw(head)
-        for field, put in fields:
+        for field, put, held in fields:
             try:
-                put(w, held[field])
+                put(w, held)
             except EncodeError as e:
                 e.within(f"the field {field}")
                 raise
@@ -470,7 +506,7 @@ def _record_writer(ctors: dict[str | None, tuple[bytes, _Named[Write]]]) -> Writ
     return write
 
 
-def _set_writer(element: Write) -> Write:
+def set_writer(element: Write) -> Write:
     def write(w: Writer, value: object) -> None:
         encoded = []
         for i, each in enumerate(_of(list, value)):

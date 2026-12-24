@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from .errors import EncodeError, MalformedError
+from .errors import AdtbError, EncodeError, MalformedError
 from .messages import End, Got, Sent, read_end, read_txn
 from .value import Codec, Value
 from .wire import Reader, integer, whole
@@ -18,8 +18,11 @@ class Collector[T](ABC):
     """The kinds that may come next."""
 
     @abstractmethod
-    def take(self, kind: Got, body: bytes) -> T | None:
-        """Take a message of a kind that may come. Returns the reply once one completes it."""
+    def take(self, kind: Got, body: bytes) -> T | AdtbError | None:
+        """
+        Take a message of a kind that may come. Returns the reply, or the error that is raised in
+        place of one, once a message completes it.
+        """
 
 
 def _rows(read: Callable[[Reader], Value], body: bytes) -> list[Value]:
@@ -44,15 +47,15 @@ class CallReply:
 
 class Called(Collector[CallReply]):
     """
-    Collects a Call's reply, `result` the type its signature gives. It refuses a result that is no
-    set and yet no one element, unless the End says that it is incomplete.
+    Collects a Call's reply, whose elements `read` reads. It refuses a result that is no `set` and
+    yet no one element, unless the End says that it is incomplete.
     """
 
     takes = frozenset({Got.ROWS, Got.END})
 
-    def __init__(self, codec: Codec, result: Type) -> None:
-        self._one = not isinstance(result, SetType)
-        self._read = codec.reader(result.element if isinstance(result, SetType) else result)
+    def __init__(self, read: Callable[[Reader], Value], set: bool) -> None:
+        self._one = not set
+        self._read = read
         self._rows: list[Value] = []
 
     @override
@@ -64,6 +67,12 @@ class Called(Collector[CallReply]):
         if self._one and len(self._rows) != 1 and not end.incomplete:
             raise MalformedError("a result that is no set has another number of elements than 1")
         return CallReply(self._rows, end)
+
+
+def called(codec: Codec, result: Type) -> Called:
+    """Returns what collects a Call's reply, `result` the type its signature gives."""
+    set = isinstance(result, SetType)
+    return Called(codec.reader(result.element if isinstance(result, SetType) else result), set)
 
 
 @dataclass(frozen=True, slots=True)

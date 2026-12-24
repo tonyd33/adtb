@@ -61,11 +61,33 @@ class Field:
 
 
 @dataclass(frozen=True, slots=True)
+class Argument:
+    """
+    A type a declared type is applied to: which type it is, and never what it holds. `kind` is as a
+    descriptor names it. `name` is a declared type's or a key's relation, `ctors` the constructors
+    of it alone when not every one is meant, and `args` the arguments of a declared type or the one
+    type a set or a tag is of. `cases` holds the id, name and fields of each constructor of an
+    anonymous sum, and one with the fields of an anonymous record.
+    """
+
+    kind: str
+    scale: int = 0
+    name: str = ""
+    ctors: tuple[str, ...] | None = None
+    args: "tuple[Argument, ...]" = ()
+    cases: "tuple[tuple[int, str, tuple[tuple[str, Argument], ...]], ...]" = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RecordType:
-    """A record, `name` empty for an anonymous one."""
+    """
+    A record, `name` empty for an anonymous one. `args` are the arguments of a declared type that a
+    descriptor states, as in the types below. A server states none.
+    """
 
     name: str
     fields: tuple[Field, ...]
+    args: tuple[Argument, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +103,7 @@ class SumType:
 
     name: str
     ctors: tuple[Ctor, ...]
+    args: tuple[Argument, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +122,7 @@ class KeyType:
 class NewtypeType:
     name: str
     inner: "Type"
+    args: tuple[Argument, ...] = ()
 
 
 type Type = Base | DecimalType | RecordType | SumType | SetType | KeyType | NewtypeType
@@ -253,51 +277,53 @@ def _scale_of(json: object) -> int:
     return json
 
 
-def check_argument(json: object, depth: int) -> None:
-    """Check that `json` states a type argument, which a descriptor names and no value needs."""
+def argument_of(json: object, depth: int) -> Argument:
+    """Returns the type argument the JSON form `json` of a descriptor states."""
     if depth > DEPTH:
         raise DescriptorError(f"a type nests deeper than {DEPTH} levels")
     kind = json.get("kind") if isinstance(json, dict) else None
     if not isinstance(kind, str) or kind not in _ARGUMENTS:
         raise DescriptorError("a type argument is of no kind this client knows")
     held = members(json, "a type argument", "kind", *_ARGUMENTS[kind])
-    below: list[object] = []
-    fields: list[object] = []
+    below = depth + 1
     match kind:
         case "Decimal":
-            _scale_of(held["scale"])
-        case "record":
-            fields = array_of(held["fields"], "fields")
-        case "sum":
-            for each in array_of(held["ctors"], "ctors"):
-                ctor = members(each, "a constructor", "tag", "name", "fields")
-                decimal_of(ctor["tag"], "a tag")
-                text_of(ctor["name"], "a name")
-                fields += array_of(ctor["fields"], "fields")
-        case "set":
-            below = [held["element"]]
-        case "tag":
-            below = [held["of"]]
+            return Argument(kind, scale=_scale_of(held["scale"]))
+        case "record" | "sum":
+            parts = [{"tag": "0", "name": "", "fields": held.get("fields")}]
+            if kind == "sum":
+                parts = [
+                    members(each, "a constructor", "tag", "name", "fields")
+                    for each in array_of(held["ctors"], "ctors")
+                ]
+            cases = []
+            for part in parts:
+                fields = [
+                    (text_of(f["name"], "a name"), argument_of(f["type"], below))
+                    for each in array_of(part["fields"], "fields")
+                    for f in [members(each, "a field", "name", "type")]
+                ]
+                tag = decimal_of(part["tag"], "a tag")
+                cases.append((tag, text_of(part["name"], "a name"), tuple(fields)))
+            return Argument(kind, cases=tuple(cases))
+        case "set" | "tag":
+            of = held["element" if kind == "set" else "of"]
+            return Argument(kind, args=(argument_of(of, below),))
         case "key" | "declared":
-            text_of(held["relation" if kind == "key" else "name"], "a name")
+            name = text_of(held["relation" if kind == "key" else "name"], "a name")
+            ctors = None
             if held["ctors"] is not None:
-                for name in array_of(held["ctors"], "ctors"):
-                    text_of(name, "a constructor's name")
-            if kind == "declared":
-                below = array_of(held["args"], "args")
-    for each in fields:
-        field = members(each, "a field", "name", "type")
-        text_of(field["name"], "a name")
-        below.append(field["type"])
-    for argument in below:
-        check_argument(argument, depth + 1)
+                every = array_of(held["ctors"], "ctors")
+                ctors = tuple(text_of(c, "a constructor's name") for c in every)
+            applied = array_of(held["args"], "args") if kind == "declared" else []
+            args = tuple([argument_of(each, below) for each in applied])
+            return Argument(kind, name=name, ctors=ctors, args=args)
+        case _:
+            return Argument(kind)
 
 
 def type_of_json(json: object, depth: int = 1) -> Type:
-    """
-    Returns the type the JSON form `json` of a descriptor describes, without the arguments of a
-    declared type, as a server describes it.
-    """
+    """Returns the type the JSON form `json` of a descriptor describes."""
     if depth > DEPTH:
         raise DescriptorError(f"a type nests deeper than {DEPTH} levels")
     below = depth + 1
@@ -312,8 +338,7 @@ def type_of_json(json: object, depth: int = 1) -> Type:
         case "record" | "sum":
             held_in = "ctors" if kind == "sum" else "fields"
             top = members(json, f"a {kind}", "kind", "name", "args", held_in)
-            for argument in array_of(top["args"], "args"):
-                check_argument(argument, below)
+            args = tuple([argument_of(each, below) for each in array_of(top["args"], "args")])
             parts = [top]
             if kind == "sum":
                 held = array_of(top["ctors"], "ctors")
@@ -328,9 +353,9 @@ def type_of_json(json: object, depth: int = 1) -> Type:
                 tag = decimal_of(part["tag"], "a tag") if kind == "sum" else 0
                 ctors.append(Ctor(tag, text_of(part["name"], "a name"), tuple(fields)))
             if kind == "sum":
-                made = SumType(text_of(top["name"], "a name"), tuple(ctors))
+                made = SumType(text_of(top["name"], "a name"), tuple(ctors), args)
             else:
-                made = RecordType(ctors[0].name, ctors[0].fields)
+                made = RecordType(ctors[0].name, ctors[0].fields, args)
         case "set":
             element = members(json, "a set", "kind", "element")["element"]
             return SetType(type_of_json(element, below))
@@ -341,9 +366,9 @@ def type_of_json(json: object, depth: int = 1) -> Type:
             return KeyType(relation, tuple(ids), type_of_json(key["value"], below))
         case "newtype":
             new = members(json, "a newtype", "kind", "name", "args", "inner")
-            for argument in array_of(new["args"], "args"):
-                check_argument(argument, below)
-            return NewtypeType(text_of(new["name"], "a name"), type_of_json(new["inner"], below))
+            args = tuple([argument_of(each, below) for each in array_of(new["args"], "args")])
+            inner = type_of_json(new["inner"], below)
+            return NewtypeType(text_of(new["name"], "a name"), inner, args)
         case _:
             raise DescriptorError("a type is of no kind this client knows")
     if why := _unsound(made):

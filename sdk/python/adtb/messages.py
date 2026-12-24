@@ -59,6 +59,10 @@ class Binding:
     catalog: Version | None = None
 
 
+type Kind = Literal["query", "txn", "fn"]
+"""What a callable of a bundle is."""
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Hello:
     max_frame: int

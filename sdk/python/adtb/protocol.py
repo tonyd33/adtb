@@ -202,7 +202,10 @@ class Protocol:
         if kind == Got.ERROR:
             reply.fail(self.edition.failure(body))
         elif (whole := collector.take(kind, body)) is not None:
-            reply.settle(whole)
+            if isinstance(whole, AdtbError):
+                reply.fail(whole)
+            else:
+                reply.settle(whole)
         if reply.done:
             del self._streams[stream]
 

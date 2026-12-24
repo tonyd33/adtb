@@ -5,6 +5,7 @@ import ssl
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from .messages import End
     from .request import Request
     from .value import Value
 
@@ -93,6 +94,19 @@ class ConnectionLostError(AdtbError):
     def __init__(self, reason: LostReason, message: str) -> None:
         super().__init__(message)
         self.reason: LostReason = reason
+
+
+class IncompleteError(AdtbError):
+    """
+    The call took effect, but not all of its result arrived. `rows` holds the elements that did.
+    """
+
+    unsettled = False
+
+    def __init__(self, rows: list[Any], end: End) -> None:
+        super().__init__("the call took effect but not all of its result arrived")
+        self.rows = rows
+        self.end = end
 
 
 class UnwrittenError(AdtbError):

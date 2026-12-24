@@ -8,7 +8,7 @@ from decimal import Decimal
 import adtb
 from adtb import Base, Ctor, Field, Key, Record, RecordType, SetType, Some, SumType, Type, Value
 from adtb.wire import Reader, whole, written
-from adtb.wiretype import read_type, type_of_json, write_type
+from adtb.wiretype import Argument, read_type, type_of_json, write_type
 
 from ..values import BOOL, G_123, GOOGLE, IDENTITY, SHADE, UNIT, UUID, VALUES, dark, option
 
@@ -230,18 +230,27 @@ class ValueTest(unittest.TestCase):
         text: dict[str, object] = {"kind": "Text"}
         field = {"name": "a", "type": text}
         ctor = {"tag": "1", "name": "A", "fields": [field]}
-        arguments: list[dict[str, object]] = [
-            text,
-            {"kind": "Decimal", "scale": 2},
-            {"kind": "record", "fields": [field]},
-            {"kind": "sum", "ctors": [ctor]},
-            {"kind": "set", "element": text},
-            {"kind": "key", "relation": "a::r", "ctors": ["A"]},
-            {"kind": "tag", "of": text},
-            {"kind": "declared", "name": "a::T", "args": [text], "ctors": None},
+        of_text = Argument("Text")
+        fields = (("a", of_text),)
+        stated: list[tuple[dict[str, object], Argument]] = [
+            (text, of_text),
+            ({"kind": "Decimal", "scale": 2}, Argument("Decimal", scale=2)),
+            ({"kind": "record", "fields": [field]}, Argument("record", cases=((0, "", fields),))),
+            ({"kind": "sum", "ctors": [ctor]}, Argument("sum", cases=((1, "A", fields),))),
+            ({"kind": "set", "element": text}, Argument("set", args=(of_text,))),
+            (
+                {"kind": "key", "relation": "a::r", "ctors": ["A"]},
+                Argument("key", name="a::r", ctors=("A",)),
+            ),
+            ({"kind": "tag", "of": text}, Argument("tag", args=(of_text,))),
+            (
+                {"kind": "declared", "name": "a::T", "args": [text], "ctors": None},
+                Argument("declared", name="a::T", args=(of_text,)),
+            ),
         ]
-        refused: list[object] = [None, "Text", {"kind": "Interval"}, {"kind": "Decimal", "scale": 256}]
-        for argument in arguments:
+        refused: list[object] = [None, "Text", {"kind": "Interval"}]
+        refused.append({"kind": "Decimal", "scale": 256})
+        for argument, _ in stated:
             refused += [{**argument, "added": 0}, *({**argument, k: True} for k in argument)]
         refused.append({"kind": "record", "fields": [{"name": "a", "type": {"kind": "Interval"}}]})
         deep: object = text
@@ -251,9 +260,9 @@ class ValueTest(unittest.TestCase):
         def newtype(argument: object) -> object:
             return {"kind": "newtype", "name": "a::N", "args": [argument], "inner": text}
 
-        for argument in arguments:
+        for argument, read in stated:
             with self.subTest(argument):
-                want = adtb.NewtypeType("a::N", Base.Text)
+                want = adtb.NewtypeType("a::N", Base.Text, (read,))
                 self.assertEqual(type_of_json(newtype(argument)), want)
         self.assertGreater(len(refused), 25)
         for wrong in [*refused, deep]:

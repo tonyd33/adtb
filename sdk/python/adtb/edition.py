@@ -13,7 +13,7 @@ FORMATS = (3,)
 _KINDS: tuple[ErrorKind, ...] = get_args(ErrorKind.__value__)
 
 
-def _members_of(text: str) -> dict[str, Any]:
+def members_of(text: str) -> dict[str, Any]:
     """Returns the members of the descriptor `text`, refusing one of a version not in `FORMATS`."""
     held = None
     try:
@@ -42,7 +42,7 @@ class Edition:
     """
 
     def __init__(self, text: str) -> None:
-        top = _members_of(text)
+        top = members_of(text)
         if top["bundle"] is not None:
             raise DescriptorError("an edition's descriptor has a bundle")
         self.name = text_of(top["edition"], "edition")

@@ -2,7 +2,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Self, Unpack
+from typing import Any, Self, Unpack
 
 from .cert import end_point
 from .connection import Address, Connection, Unix, as_connect_error, certificate_of, dial
@@ -16,6 +16,7 @@ from .errors import (
     UnsettledError,
 )
 from .frames import MOST_BUFFERED
+from .host import Call, Returned, Returning
 from .messages import (
     HANDSHAKE_FRAME,
     LEAST_CREDIT,
@@ -38,7 +39,7 @@ from .messages import (
 from .protocol import Protocol, Reply
 from .request import (
     Answered,
-    Called,
+    called,
     CallReply,
     Collector,
     Ended,
@@ -214,7 +215,7 @@ def connect(
         raise as_connect_error(protocol.ended)
     if protocol.ready is None:
         raise AssertionError("a handshake that did not end is Ready")
-    return Client(connection, protocol.ready, known, credit, client_id)
+    return Client(connection, protocol.ready, known, credit, client_id, binding)
 
 
 def _closed() -> ConnectionLostError:
@@ -229,7 +230,13 @@ class Client:
     """
 
     def __init__(
-        self, connection: Connection, ready: Ready, edition: Edition, credit: int, client_id: bytes
+        self,
+        connection: Connection,
+        ready: Ready,
+        edition: Edition,
+        credit: int,
+        client_id: bytes,
+        binding: Binding | None,
     ) -> None:
         self.ready = ready
         self.edition = edition
@@ -237,6 +244,7 @@ class Client:
         self._connection = connection
         self._credit = credit
         self._client_id = client_id
+        self._binding = binding
 
     def __enter__(self) -> Self:
         return self
@@ -268,6 +276,38 @@ class Client:
         )
         return Pending(self._connection, stream, reply)
 
+    def _args(self, call: Call[Any]) -> bytes:
+        """Returns the arguments of `call`, refusing one of a bundle this client does not bind."""
+        if self._binding != call.binding:
+            raise EncodeError("the connection does not bind the bundle of the call at its version")
+        return call.encoded()
+
+    def start[R](
+        self, call: Call[R], *, cancelled: bool = False, **options: Unpack[CallOptions]
+    ) -> Pending[Returned[R]]:
+        """
+        Send `call`, which the `of` of a generated function returns, with Cancel in the same write
+        when `cancelled`.
+        """
+        body = write_call(call.ordinal, self._args(call), self._credit, options)
+        return self._start(Sent.CALL, body, Returning(call.result), cancelled=cancelled)
+
+    def run[R](self, call: Call[R], **options: Unpack[CallOptions]) -> Returned[R]:
+        """Make `call` and wait for what it returns."""
+        return self.start(call, **options).result()
+
+    def request[R](
+        self, numbers: Numbers, call: Call[R], **options: Unpack[CallOptions]
+    ) -> Request[Returned[R]]:
+        """Returns what `start` sends, under the next of `numbers`."""
+        args = self._args(call)
+        return self._numbered(
+            numbers,
+            Sent.CALL,
+            lambda _: Returning(call.result),
+            lambda n: write_call(call.ordinal, args, self._credit, options, n),
+        )
+
     def start_call(
         self,
         ordinal: int,
@@ -283,7 +323,7 @@ class Client:
         """
         body = write_call(ordinal, args, self._credit, options)
         return self._start(
-            Sent.CALL, body, Called(self.edition.codec, result), cancelled=cancelled
+            Sent.CALL, body, called(self.edition.codec, result), cancelled=cancelled
         )
 
     def call(
@@ -336,7 +376,7 @@ class Client:
         return self._numbered(
             numbers,
             Sent.CALL,
-            lambda codec: Called(codec, result),
+            lambda codec: called(codec, result),
             lambda n: write_call(ordinal, args, self._credit, options, n),
         )
 
