@@ -258,15 +258,22 @@ with its own heap, so the commit log is truncated past an aborted
 descriptor only once it is swept. Each seal stores its boundaries, so they
 never depend on the clock or on xids at verify. A dump writes the seals
 and open descriptors in its `audit` entry and a restore writes them back
-as they are, so the head digest is unchanged; compaction copies them in
-its quiescent step, each descriptor and seal the new file lacks by
-position and number, and removes from the new file each an archive has
-removed from the source since the copy, while the new file runs no
-sealer; a physical
+as they are, so the head digest is unchanged; a physical
 replica replays their page records. A dump's open descriptors stay
-open in the restored file, whose sealer seals them. A seal the source
-makes after the quiescent step's copy and before the switch is not
-copied, and the new file seals those descriptors itself.
+open in the restored file, whose sealer seals them.
+
+Online compaction makes the new file's ledger the source's in its
+quiescent step, while calls wait and the new file runs no sealer. Under
+the sealer's lock it seals every descriptor open in the source, then
+writes each descriptor and seal of the source the new file does not hold
+as it is, and removes each the new file holds that the source does not:
+one an archive removed since the base copy, or a block the build of the
+new file sealed over the descriptors of its snapshot. No commit writes a
+descriptor after that, since each is made by a call, so the source seals
+nothing more before the switch, the new file's blocks are the source's
+and no block holds commits of both files. An entry that cannot be sealed
+fails the compaction before the switch, which leaves the database the
+old file.
 
 ### 3.5 What verify detects
 

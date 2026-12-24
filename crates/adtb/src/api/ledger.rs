@@ -1,7 +1,7 @@
 //! The ledger's sealer: the thread that seals each block of descriptors, and the hashes a seal
 //! holds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -446,6 +446,23 @@ impl<R: Runtime> std::fmt::Debug for Sealer<R> {
     }
 }
 
+/// Returns the descriptors and seals of `read` that `other` does not hold as they are.
+fn without(read: &LedgerRead, other: &LedgerRead) -> LedgerRead {
+    let held: BTreeMap<At, &Descriptor> = (other.descriptors.iter())
+        .map(|d| (d.position, d))
+        .collect();
+    LedgerRead {
+        descriptors: (read.descriptors.iter())
+            .filter(|d| held.get(&d.position) != Some(d))
+            .cloned()
+            .collect(),
+        seals: (read.seals.iter())
+            .filter(|s| !other.seals.contains(s))
+            .cloned()
+            .collect(),
+    }
+}
+
 impl<R: Runtime> Sealer<R> {
     /// Returns the sealer of the database `verifier` reads, whose schema is `schema`, its thread
     /// started when `options` say so, unless the database opened to write nothing.
@@ -505,46 +522,29 @@ impl<R: Runtime> Sealer<R> {
         }
         self.stop();
         let _sealing = self.sealing.lock(&self.rt);
-        loop {
-            match self.seal_one() {
-                Ok(true) => {}
-                Ok(false) | Err(write::Error::Quarantined { .. }) => return Ok(()),
-                Err(e) => return Err(Error::storage(Failure::Seal(write::detail(&e)))),
-            }
+        match self.seal_open() {
+            Ok(()) | Err(write::Error::Quarantined { .. }) => Ok(()),
+            Err(e) => Err(Error::storage(Failure::Seal(write::detail(&e)))),
         }
     }
 
-    /// Write into the ledger of `into`, a compaction's new file, each descriptor and seal of this
-    /// one it lacks, by position and number, and remove from it each this one no longer holds,
-    /// as an archive removes them, holding off a seal and an archive of this one meanwhile.
+    /// Seal every descriptor open, then make the ledger of `into`, a compaction's new file, this
+    /// one, holding off a seal and an archive of this one meanwhile.
     ///
-    /// Precondition: `into` runs no sealer, and its ledger is this one's as of a snapshot.
+    /// Preconditions: `into` runs no sealer, and no commit of this database follows.
+    ///
+    /// Postcondition: both files hold the same descriptors and seals, none open, so a close of
+    /// this one seals nothing the other lacks.
     pub(super) fn copy_into(&self, into: &Entered<'_, R>) -> Result<(), write::Error> {
         let _sealing = self.sealing.lock(&self.rt);
+        self.seal_open()?;
         let tx = self.db.begin_read()?;
         let here = self.db.ledger_seen(&tx);
         let here = self.db.abort_returning(tx, here)?;
         let qtx = into.db.begin_read()?;
         let there = into.db.ledger_seen(&qtx);
         let there = into.db.abort_returning(qtx, there)?;
-        let positions: BTreeSet<At> = there.descriptors.iter().map(|d| d.position).collect();
-        let numbers: BTreeSet<u64> = there.seals.iter().map(|s| s.number).collect();
-        let gone = LedgerRead {
-            descriptors: (there.descriptors.into_iter())
-                .filter(|d| !here.descriptors.contains(d))
-                .collect(),
-            seals: (there.seals.into_iter())
-                .filter(|s| !here.seals.contains(s))
-                .collect(),
-        };
-        let beyond = LedgerRead {
-            descriptors: (here.descriptors.into_iter())
-                .filter(|d| !positions.contains(&d.position))
-                .collect(),
-            seals: (here.seals.into_iter())
-                .filter(|s| !numbers.contains(&s.number))
-                .collect(),
-        };
+        let (gone, beyond) = (without(&there, &here), without(&here, &there));
         let qtx = into.db.begin()?;
         let written =
             (into.db.remove_ledger(&qtx, &gone)).and_then(|()| into.db.write_ledger(&qtx, &beyond));
@@ -569,16 +569,13 @@ impl<R: Runtime> Sealer<R> {
         if *self.passed.lock(&self.rt) == Some(described) {
             return;
         }
-        let failed = loop {
-            match self.seal_one() {
-                Ok(true) => {}
-                Ok(false) => {
-                    *self.passed.lock(&self.rt) = Some(described);
-                    break None;
-                }
-                Err(write::Error::Quarantined { .. }) => return,
-                Err(e) => break Some(Failure::Seal(write::detail(&e)).to_string()),
+        let failed = match self.seal_open() {
+            Ok(()) => {
+                *self.passed.lock(&self.rt) = Some(described);
+                None
             }
+            Err(write::Error::Quarantined { .. }) => return,
+            Err(e) => Some(Failure::Seal(write::detail(&e)).to_string()),
         };
         let mut shown = self.failed.lock(&self.rt);
         if *shown != failed {
@@ -586,6 +583,12 @@ impl<R: Runtime> Sealer<R> {
             let findings = engine_relation(&self.schema, engine_rel::VERIFY_FINDINGS);
             (self.verifier).keep_task_findings(&self.schema, findings, SEAL, failed);
         }
+    }
+
+    /// Seal every descriptor open, a block of at most [`BLOCK`] at a time.
+    fn seal_open(&self) -> Result<(), write::Error> {
+        while self.seal_one()? {}
+        Ok(())
     }
 
     /// Seal the next block of descriptors open. Returns whether it sealed one.

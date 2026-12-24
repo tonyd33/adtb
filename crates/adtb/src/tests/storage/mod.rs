@@ -7,6 +7,7 @@ mod clog_lost;
 mod commit;
 mod commit_rows;
 mod ledger;
+mod ledger_races;
 mod ledger_verify;
 mod lost_bitmap;
 mod open_damage;

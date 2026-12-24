@@ -2496,7 +2496,10 @@ every catalog relation, `catalog::migrations` and `catalog::plans`
 included), the rows of `sys::verify_findings`, bundle registrations,
 family owners and leases latched expired, constructor ids, key values,
 the keys the next finding and job draw, and schema version, and needs free space equal to the
-live data. Online compaction runs as a job in `sys::jobs`. Physical
+live data. It holds the ledger
+([security.md §8.3](security.md#83-ledger)) block for block, so a digest
+exported or an archive taken before the compaction verifies with the new
+file. Online compaction runs as a job in `sys::jobs`. Physical
 replicas and incremental backups start from a new base after a
 compaction ([replication.md](replication.md#11-physical-replicas)).
 
