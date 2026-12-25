@@ -6,10 +6,14 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::listing;
 use crate::scope;
+use crate::sets::{self, Builds};
 use crate::step::{self, say};
 use crate::workspace::Workspace;
 
 pub(crate) const STEP: &str = "tests";
+
+/// The stage that builds the test binaries.
+pub(crate) const BUILD: &str = "build";
 
 /// Lines of the output printed when it holds no summary.
 const TAIL: usize = 20;
@@ -69,7 +73,9 @@ pub(crate) fn reuse(workspace: &Workspace) -> Command {
     nextest
 }
 
-/// Build every test binary of the workspace, and write nextest's listing of them, the workspace's
+/// Build every test binary of the workspace and each program its tests start, in one graph, with
+/// `adtb serve --only-asked`, which the replays of the `sdk` stage serve with. Fails when a member
+/// is built for more sets of features than [`Builds::judge`] allows. Write nextest's listing of them, the workspace's
 /// metadata and the binaries' listing under `test-binaries` in the target directory. Returns
 /// cargo's output. On a build failure, write cargo's output to `target/test.txt`, marked as a
 /// build failure, and print it.
@@ -82,10 +88,20 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         "binaries-only",
         "--message-format",
         "json",
+        "--cargo-message-format",
+        sets::MESSAGES,
+        "--features",
+        "adtb-shell/testing",
     ]);
+    let meter = step::Meter::start();
     let listed = list
         .output()
         .map_err(|e| format!("{STEP}: {} did not start: {e}", step::shown(&list)))?;
+    say(format_args!(
+        "{BUILD}: {}: {}",
+        meter.cost(),
+        step::shown(&list)
+    ))?;
     if !listed.status.success() {
         let out = workspace.target.join("test.txt");
         let mut text = listed.stderr.clone();
@@ -101,9 +117,15 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
             .cargo(&["metadata"])
             .args(["--format-version", "1"]),
     )?;
-    let nextest_listing: serde_json::Value = serde_json::from_slice(&listed.stdout)
+    let mut builds = Builds::default();
+    let others = builds.count(BUILD, &listed.stdout)?;
+    builds.judge(BUILD)?;
+    let [nextest_listing] = others.as_slice() else {
+        return Err(format!("{STEP}: nextest wrote no one listing: {others:?}"));
+    };
+    let listing: serde_json::Value = serde_json::from_str(nextest_listing)
         .map_err(|e| format!("{STEP}: nextest's listing is no JSON: {e}"))?;
-    let binaries: Vec<String> = nextest_listing["rust-binaries"]
+    let binaries: Vec<String> = listing["rust-binaries"]
         .as_object()
         .ok_or_else(|| format!("{STEP}: nextest's listing has no `rust-binaries`"))?
         .values()
@@ -111,8 +133,8 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         .collect();
     write_listing(workspace, &binaries)?;
     for (path, bytes) in [
-        (&built.binaries, &listed.stdout),
-        (&built.metadata, &cargo_metadata),
+        (&built.binaries, nextest_listing.as_bytes()),
+        (&built.metadata, cargo_metadata.as_slice()),
     ] {
         write(path, bytes)?;
     }

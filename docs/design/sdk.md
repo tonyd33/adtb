@@ -508,7 +508,7 @@ expects of each SDK as it does of the Rust client.
 
 No timing of the host decides an answer of a replay. A replay serves
 with `adtb serve --only-asked`, a switch of `adtb-shell`'s `testing`
-feature that the shipped binary refuses. The engine then starts no
+feature, which no shipped binary has. The engine then starts no
 thread that works of its own, as the clock passes or once what the calls
 before left makes it due: no background vacuum with its statistics,
 scrub, query window, ledger seal, wait sample or log archiving. A file
@@ -790,10 +790,9 @@ sdk/python/                       no manifest
 ```
 
 `cargo xtask check` gains a stage `sdk`. It builds nothing: the build
-stage builds the `adtb` binary as shipped, another with its `testing`
-feature for the replays, and `adtb-conformance` with the `scripts`
-feature into the test profile with the test binaries, and the stage
-starts once the build has passed, beside the suite. It exports nothing
+stage builds the `adtb` binary with its `testing` feature and
+`adtb-conformance` with the `scripts` feature in one graph with the test
+binaries, and the stage starts once the build has passed, beside the suite. It exports nothing
 itself: the suite's parity tests write the traces into
 `target/sdk/traces` (§3.1), so one run of a case gives its verdict and
 its trace. The tests of the runner run the few cases they name once

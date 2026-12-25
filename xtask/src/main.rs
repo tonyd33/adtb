@@ -15,6 +15,7 @@ mod ratchet;
 mod repo;
 mod scope;
 mod sdk;
+mod sets;
 mod signals;
 mod size;
 mod step;
@@ -67,10 +68,9 @@ enum Task {
     },
     /// Run every check of the workspace in one memory-limited scope, as `test` does.
     ///
-    /// Clippy lints the workspace with every target, then the members not marked
-    /// `test-support = true` under `[package.metadata.adtb]` without test targets or test features,
-    /// then each member so marked alone, without test targets.
-    /// Build the test binaries in one build stage; the tests and the damage profile run them and
+    /// Clippy lints the workspace with every target, then each member but two that need test features
+    /// without test targets or any feature of a member.
+    /// Build the test binaries and the programs they start in one build stage; the tests and the damage profile run them and
     /// build nothing. In a scope of its own on at least 8 cores, run the build beside clippy,
     /// building into `clippy` under the target directory, and once the build passes run the tests
     /// and the damage profile at once, the damage profile on a quarter of the cores' test threads
@@ -84,7 +84,7 @@ enum Task {
     /// and its link check, the editor grammar's generated sources and its corpus and highlight
     /// tests, the module layering, the Loom models and Miri.
     /// Each stage's output goes to `check/STAGE.log` under the target directory. Print each
-    /// stage's wall time as it ends, with the whole output of one that failed, and fail when any
+    /// stage's wall and CPU time as it ends, with the whole output of one that failed, and fail when any
     /// stage fails. Miri needs `ADTB_NIGHTLY_BIN`, which the dev shell sets.
     Check {
         /// Also check the lint allowlist, the size budget and the upward references against those

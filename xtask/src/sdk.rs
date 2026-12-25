@@ -8,54 +8,14 @@ use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
-use crate::step;
+use crate::step::{self, Cost};
 use crate::workspace::Workspace;
 
 pub(crate) const STEP: &str = "sdk";
 
-/// Build the binaries the stage runs in the test profile: the conformance runner with its scripts,
-/// the `adtb` binary as shipped, and one the replay serves with, which can hold the engine's own
-/// work.
-pub(crate) fn build(workspace: &Workspace) -> Result<(), String> {
-    let mut command = workspace.cargo(&["build"]);
-    command.args(["--profile", "test", "-p", "adtb-shell", "--bin", "adtb"]);
-    step::run("build", command.args(["--features", "testing"]))?;
-    let (built, held) = (workspace.target.join("debug/adtb"), server(workspace));
-    std::fs::create_dir_all(home(workspace))
-        .and_then(|()| std::fs::copy(&built, &held))
-        .map_err(|e| {
-            format!(
-                "build: copying {} to {}: {e}",
-                built.display(),
-                held.display()
-            )
-        })?;
-    for (package, features, bin) in [
-        (
-            "adtb-conformance",
-            "test-heap-cap,scripts",
-            "adtb-conformance",
-        ),
-        ("adtb-shell", "", "adtb"),
-    ] {
-        let mut command = workspace.cargo(&["build"]);
-        command.args(["--profile", "test", "-p", package, "--bin", bin]);
-        if !features.is_empty() {
-            command.args(["--features", features]);
-        }
-        step::run("build", &mut command)?;
-    }
-    Ok(())
-}
-
 /// Returns the directory the stage keeps its files in.
 fn home(workspace: &Workspace) -> PathBuf {
     workspace.target.join("sdk")
-}
-
-/// Returns the `adtb` binary the replay serves with, built with its `testing` feature.
-fn server(workspace: &Workspace) -> PathBuf {
-    home(workspace).join("adtb")
 }
 
 /// Returns the directory the suite writes each parity case's trace under.
@@ -69,7 +29,7 @@ fn suite_passed(workspace: &Workspace) -> PathBuf {
     home(workspace).join("suite-passed")
 }
 
-/// Remove the traces of an earlier check, its word that the suite passed and its server. Call it
+/// Remove the traces of an earlier check and its word that the suite passed. Call it
 /// before any stage starts.
 pub(crate) fn clear(workspace: &Workspace) -> Result<(), String> {
     let home = home(workspace);
@@ -103,7 +63,7 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     let runner = workspace.target.join("debug").join("adtb-conformance");
     let traces = traces(workspace);
     let passed = suite_passed(workspace);
-    let server = server(workspace);
+    let server = adtb(workspace);
     let [dir, passed, server] = [&traces, &passed, &server].map(|path| path.to_str());
     let (Some(dir), Some(passed), Some(server)) = (dir, passed, server) else {
         return Err(format!("{STEP}: a target path that is no UTF-8"));
@@ -114,7 +74,7 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
         grouped(command)
     };
     corpus(&["certs", dir])?;
-    editions(&workspace.root.join("sdk/editions"), &shipped(workspace))?;
+    editions(&workspace.root.join("sdk/editions"), Path::new(server))?;
     let ended = thread::scope(|s| {
         let python = s.spawn(|| {
             python(workspace, &traces)?;
@@ -159,8 +119,8 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     clear(workspace)
 }
 
-/// Returns the `adtb` binary as shipped.
-fn shipped(workspace: &Workspace) -> PathBuf {
+/// Returns the `adtb` binary the build stage built with the test binaries, in one graph with them.
+fn adtb(workspace: &Workspace) -> PathBuf {
     workspace.target.join("debug").join("adtb")
 }
 
@@ -180,7 +140,7 @@ fn typescript(workspace: &Workspace, traces: &Path) -> Result<(), String> {
         let mut node = Command::new("node");
         node.args(["--test", "--test-reporter=spec", tests])
             .current_dir(&root)
-            .env("ADTB_BIN", shipped(workspace))
+            .env("ADTB_BIN", adtb(workspace))
             .env("ADTB_TLS", traces.join("tls"));
         grouped(node)?;
     }
@@ -215,7 +175,7 @@ fn python(workspace: &Workspace, traces: &Path) -> Result<(), String> {
         let mut python = python3(workspace);
         python
             .args(["-m", "unittest", "discover", "-s", tests, "-t", "."])
-            .env("ADTB_BIN", shipped(workspace))
+            .env("ADTB_BIN", adtb(workspace))
             .env("ADTB_TLS", traces.join("tls"));
         grouped(python)?;
     }
@@ -250,7 +210,7 @@ fn editions(dir: &Path, adtb: &Path) -> Result<(), String> {
 }
 
 /// Run `command` as a process group of its own, then kill what is left of the group, whether it
-/// passed, failed or could not be waited for, and print its wall time.
+/// passed, failed or could not be waited for, and print its cost.
 #[expect(
     clippy::disallowed_methods,
     reason = "goes if the stage stops printing each step's wall time"
@@ -283,16 +243,17 @@ fn grouped(mut command: Command) -> Result<(), String> {
         }
         Err(_) => child.kill(),
     };
-    let waited = child.wait();
+    let waited = step::reap(&mut child);
     if let Some(e) = unwaited.or(killed.err()) {
         return Err(format!("{STEP}: ending {}: {e}", step::shown(&command)));
     }
+    let (status, cpu) =
+        waited.map_err(|e| format!("{STEP}: waiting for {}: {e}", step::shown(&command)))?;
+    let wall = started.elapsed();
     step::say(format_args!(
-        "{STEP}: {:.1} s: {}",
-        started.elapsed().as_secs_f64(),
+        "{STEP}: {}: {}",
+        Cost { wall, cpu },
         step::shown(&command)
     ))?;
-    let status =
-        waited.map_err(|e| format!("{STEP}: waiting for {}: {e}", step::shown(&command)))?;
     step::succeeded(STEP, &command, status)
 }

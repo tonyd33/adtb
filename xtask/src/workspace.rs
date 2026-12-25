@@ -100,14 +100,22 @@ impl Workspace {
         deny
     }
 
-    /// Returns a command of `program` that builds into this workspace's target directory and
-    /// writes no traces.
+    /// Returns a command of `program` that builds into this workspace's target directory, writes no
+    /// traces and inherits no variable `cargo run` set for this program: ring's build script asks
+    /// cargo to run it again when one of them changes, and every crate on it is then built again.
     pub(crate) fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());
         command
             .env("CARGO_TARGET_DIR", &self.target)
             .env(listing::UNDER_XTASK, "1")
             .env_remove(listing::PARITY_TRACES);
+        for (name, _) in std::env::vars_os() {
+            if (name.to_str())
+                .is_some_and(|n| n.starts_with("CARGO_PKG_") || n.starts_with("CARGO_MANIFEST_"))
+            {
+                command.env_remove(name);
+            }
+        }
         command
     }
 }

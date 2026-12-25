@@ -9,7 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::step::{self, say};
+use crate::sets::{self, Builds};
+use crate::step::{self, Cost, Meter, say};
 use crate::tree::{self, Pidfd};
 use crate::workspace::Workspace;
 use crate::{grammar, layers, lint, repo, scope, sdk, signals, size, test};
@@ -63,6 +64,12 @@ const BUILT: [Stage; 4] = [Stage::Build, Stage::Tests, Stage::Damage, Stage::Sdk
 /// The flag of `xtask stage clippy` that builds into `clippy` under the target directory.
 const OWN_TARGET: &str = "--own-target";
 
+/// The members clippy lints with the test targets alone. Neither ships, and each has the engine
+/// built once more: `adtb-simkit` turns its test features on, and the build script of
+/// `adtb-codegen-tests` runs the generator. A feature either uses and does not declare is found by
+/// building it alone.
+const WITH_TESTS: [&str; 2] = ["adtb-codegen-tests", "adtb-simkit"];
+
 /// The nextest slots each damage search test holds.
 const DAMAGE_SLOTS: usize = 4;
 
@@ -81,7 +88,7 @@ impl Stage {
             Self::Loom => "loom",
             Self::Miri => "miri",
             Self::Clippy => "clippy",
-            Self::Build => "build",
+            Self::Build => test::BUILD,
             Self::Tests => test::STEP,
             Self::Damage => "damage",
             Self::Sdk => sdk::STEP,
@@ -122,9 +129,11 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     std::fs::write(&suite, "xtask check: the suite did not run\n")
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
     sdk::clear(workspace)?;
+    let meter = Meter::start();
     let fetched = fetch(workspace);
+    let fetched_cost = meter.cost();
     let word = if fetched.is_ok() { "passed" } else { "failed" };
-    times.ended("fetch", word, times.started.elapsed());
+    times.ended("fetch", word, fetched_cost);
     if let Err(e) = fetched {
         times.write()?;
         return Err(e);
@@ -177,7 +186,7 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     }
 }
 
-/// The wall times of a check, as `check/times.tsv` holds them.
+/// The wall and CPU times of a check, as `check/times.tsv` holds them.
 struct Times {
     path: PathBuf,
     started: Instant,
@@ -197,19 +206,23 @@ impl Times {
         }
     }
 
-    fn ended(&mut self, name: &str, word: &str, took: Duration) {
+    fn ended(&mut self, name: &str, word: &str, took: Cost) {
+        let (wall, cpu) = (took.wall.as_secs_f64(), took.cpu.as_secs_f64());
         self.rows
-            .push_str(&format!("{name}\t{word}\t{:.1}\n", took.as_secs_f64()));
+            .push_str(&format!("{name}\t{word}\t{wall:.1}\t{cpu:.1}\n"));
     }
 
     fn unrun(&mut self, name: &str) {
-        self.rows.push_str(&format!("{name}\tdid not run\t\n"));
+        self.rows.push_str(&format!("{name}\tdid not run\t\t\n"));
     }
 
-    /// Write the rows, then the whole check's time.
+    /// Write the rows, then the whole check's wall time and the CPU time of every process it waited
+    /// for.
     fn write(self) -> Result<(), String> {
         let total = self.started.elapsed().as_secs_f64();
-        std::fs::write(&self.path, format!("{}total\t\t{total:.1}\n", self.rows))
+        let cpu = step::children_cpu().as_secs_f64();
+        let rows = format!("{}total\t\t{total:.1}\t{cpu:.1}\n", self.rows);
+        std::fs::write(&self.path, rows)
             .map_err(|e| format!("xtask check: writing {}: {e}", self.path.display()))
     }
 }
@@ -346,37 +359,14 @@ pub(crate) fn stage(
         .map(|n| vec!["--test-threads".into(), n.to_string().into()])
         .unwrap_or_default();
     match stage {
-        Stage::Clippy => {
-            let clippy = |args: &[String]| {
-                let mut clippy = workspace.cargo(&["clippy"]);
-                clippy.args(args).args(["--", "-D", "warnings"]);
-                if own_target {
-                    clippy.env("CARGO_TARGET_DIR", workspace.target.join("clippy"));
-                }
-                clippy
-            };
-            let all = ["--workspace", "--all-targets"].map(str::to_owned);
-            step::run(name, &mut clippy(&all))?;
-            let MemberNames { shipped, support } = members(workspace)?;
-            let shipped: Vec<String> = shipped
-                .into_iter()
-                .flat_map(|package| ["-p".to_owned(), package])
-                .collect();
-            step::run(name, &mut clippy(&shipped))?;
-            for package in support {
-                step::run(name, &mut clippy(&["-p".to_owned(), package]))?;
-            }
-            Ok(())
-        }
+        Stage::Clippy => clippy(workspace, name, own_target),
         Stage::Fmt => step::run(name, workspace.fmt().args(["--all", "--check"])),
         Stage::Lint => lint::run(&workspace.root, base, false),
-        Stage::Build => test::build(workspace)
-            .and_then(|output| {
-                std::io::stderr()
-                    .write_all(&output)
-                    .map_err(|e| format!("{name}: writing cargo's output: {e}"))
-            })
-            .and_then(|()| sdk::build(workspace)),
+        Stage::Build => test::build(workspace).and_then(|output| {
+            std::io::stderr()
+                .write_all(&output)
+                .map_err(|e| format!("{name}: writing cargo's output: {e}"))
+        }),
         Stage::Sdk => sdk::run(workspace),
         Stage::Tests => test::run_built(workspace, &threads, &sdk::traces(workspace))
             .and_then(|()| sdk::tell_suite_passed(workspace)),
@@ -418,11 +408,11 @@ struct Children {
     interrupted: Option<libc::c_int>,
 }
 
-/// A stage that ended: its name, its log, its wall time and how it ended.
+/// A stage that ended: its name, its log, its cost and how it ended.
 struct Ran {
     stage: Stage,
     log: PathBuf,
-    took: Duration,
+    took: Cost,
     outcome: Outcome,
 }
 
@@ -452,15 +442,16 @@ impl Launch {
     fn run(&self, stage: Stage, args: &[String]) -> Option<Ran> {
         let log = self.logs.join(format!("{}.log", stage.name()));
         let started = Instant::now();
-        let outcome = match self.start(stage, args, &log) {
+        let (outcome, cpu) = match self.start(stage, args, &log) {
             Ok(Some((child, exit))) => self.wait(stage, child, &exit),
             Ok(None) => return None,
-            Err(e) => Outcome::Lost(e),
+            Err(e) => (Outcome::Lost(e), Duration::ZERO),
         };
+        let wall = started.elapsed();
         Some(Ran {
             stage,
             log,
-            took: started.elapsed(),
+            took: Cost { wall, cpu },
             outcome,
         })
     }
@@ -510,7 +501,7 @@ impl Launch {
 
     /// Wait for `stage` to exit, take it from the running stages, then reap it. A stage is reaped
     /// only once taken, so `stop` signals no reaped pid.
-    fn wait(&self, stage: Stage, mut child: Child, exit: &Pidfd) -> Outcome {
+    fn wait(&self, stage: Stage, mut child: Child, exit: &Pidfd) -> (Outcome, Duration) {
         let exited = exit.exited(-1);
         let (killed, why) = {
             let mut children = self.children();
@@ -521,12 +512,21 @@ impl Launch {
             };
             (children.killed.contains(&stage), why)
         };
-        match (exited, child.wait()) {
-            (_, Ok(status)) if killed && !status.success() => Outcome::Stopped(why),
-            (Ok(_), Ok(status)) => Outcome::Exited(status),
-            (Err(e), Ok(status)) => Outcome::Lost(format!("{e}; it then ended: {status}")),
-            (_, Err(e)) => Outcome::Lost(format!("waiting for it: {e}")),
-        }
+        let (status, cpu) = match step::reap(&mut child) {
+            Ok(reaped) => reaped,
+            Err(e) => {
+                return (
+                    Outcome::Lost(format!("waiting for it: {e}")),
+                    Duration::ZERO,
+                );
+            }
+        };
+        let outcome = match exited {
+            _ if killed && !status.success() => Outcome::Stopped(why),
+            Ok(_) => Outcome::Exited(status),
+            Err(e) => Outcome::Lost(format!("{e}; it then ended: {status}")),
+        };
+        (outcome, cpu)
     }
 
     /// Kill each of `stages` with every process under it and start none, for `why`, then print any
@@ -612,16 +612,16 @@ impl Ran {
         }
     }
 
-    /// Print the stage's result and wall time, after its whole output when it failed.
+    /// Print the stage's result and cost, after its whole output when it failed.
     fn report(&self) -> Result<(), String> {
-        let (name, secs) = (self.stage.name(), self.took.as_secs_f64());
+        let (name, took) = (self.stage.name(), self.took);
         let why = match &self.outcome {
             Outcome::Exited(status) if status.success() => {
-                return say(format_args!("xtask check: {name} passed in {secs:.1} s"));
+                return say(format_args!("xtask check: {name} passed in {took}"));
             }
             Outcome::Stopped(why) => {
                 return say(format_args!(
-                    "xtask check: {name} stopped after {secs:.1} s, since {why}"
+                    "xtask check: {name} stopped after {took}, since {why}"
                 ));
             }
             Outcome::Exited(status) => status.to_string(),
@@ -632,10 +632,33 @@ impl Ran {
             |bytes| String::from_utf8_lossy(&bytes).into_owned(),
         );
         say(format_args!(
-            "xtask check: {name} failed in {secs:.1} s: {why}; its output:\n{}",
+            "xtask check: {name} failed in {took}: {why}; its output:\n{}",
             output.trim_end()
         ))
     }
+}
+
+/// Lint the workspace with every target, then each member but [`WITH_TESTS`] without the test targets,
+/// which turn test features on, so what compiles only with one fails the second. With `own_target`, build into `clippy` under the target
+/// directory.
+fn clippy(workspace: &Workspace, name: &str, own_target: bool) -> Result<(), String> {
+    let lint = |args: &[String]| {
+        let mut clippy = workspace.cargo(&["clippy"]);
+        (clippy.args(args)).args(["--message-format", sets::MESSAGES, "--", "-D", "warnings"]);
+        if own_target {
+            clippy.env("CARGO_TARGET_DIR", workspace.target.join("clippy"));
+        }
+        Builds::of(name, &mut clippy)
+    };
+    let tested = lint(&["--workspace", "--all-targets"].map(str::to_owned))?;
+    let apart: Vec<String> = members(workspace)?
+        .into_iter()
+        .filter(|package| !WITH_TESTS.contains(&package.as_str()))
+        .flat_map(|package| ["-p".to_owned(), package])
+        .collect();
+    let plain = lint(&apart)?;
+    plain.featureless(name)?;
+    tested.and(plain).judge(name)
 }
 
 /// Lint adtb-sys under `--cfg adtb_loom`, then run the Loom models of the page state word
@@ -705,17 +728,8 @@ fn docs(workspace: &Workspace, name: &str) -> Result<(), String> {
     )
 }
 
-/// The names of the workspace members.
-struct MemberNames {
-    /// Those whose manifest has no `test-support = true`.
-    shipped: Vec<String>,
-    /// Those whose manifest has it.
-    support: Vec<String>,
-}
-
-/// Returns the names of the workspace members by whether `[package.metadata.adtb]` of their
-/// manifest has `test-support = true`.
-fn members(workspace: &Workspace) -> Result<MemberNames, String> {
+/// Returns the names of the workspace members.
+fn members(workspace: &Workspace) -> Result<Vec<String>, String> {
     let name = "workspace members";
     let metadata = step::output(
         name,
@@ -728,19 +742,10 @@ fn members(workspace: &Workspace) -> Result<MemberNames, String> {
     let packages = metadata["packages"]
         .as_array()
         .ok_or_else(|| format!("{name}: cargo metadata printed no `packages`"))?;
-    let (mut shipped, mut support) = (Vec::new(), Vec::new());
-    for package in packages {
-        let named = package["name"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| format!("{name}: a package with no name"))?;
-        if package["metadata"]["adtb"]["test-support"] == true {
-            support.push(named);
-        } else {
-            shipped.push(named);
-        }
-    }
-    Ok(MemberNames { shipped, support })
+    (packages.iter())
+        .map(|package| package["name"].as_str().map(str::to_owned))
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("{name}: a package with no name"))
 }
 
 /// Returns the parent of `revset`'s root.

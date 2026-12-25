@@ -56,11 +56,14 @@ For a fresh clone, host prerequisites and optional editor setup, read
   every time anew, the crate index entry of each locked crate into `target/deny`, failing with
   their output when either fails; then every stage starts at once, and
   the dependency policy stage runs offline on that index, so it fails on a crate yanked since. Clippy lints the workspace with every target, then, with `-p`, every
-  member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
-  targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
-  a new test-support crate so. Then it lints each member so marked alone, without test targets, so
-  a test-support crate that compiles only with a feature another member enables for it fails it. One build stage builds the test binaries, the conformance runner and the
-  `adtb` binary, as shipped and with `adtb-shell`'s `testing` feature; the suite, the damage profile and the `sdk` stage run them and build nothing, so
+  member but `adtb-simkit` and `adtb-codegen-tests`, without test targets and with no feature of any
+  member on, so a crate that compiles or lints clean only with test features fails it; a feature one
+  of those two uses and does not declare is found by building it alone. One build stage builds the
+  test binaries and, in the same graph, the conformance runner and the `adtb` binary they start,
+  with `adtb-shell`'s `testing` feature: no stage runs the binary as shipped, which the `nix` job of
+  CI builds and starts. The build and clippy stages count the builds of each member from cargo's
+  messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
+  clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
   no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
@@ -88,8 +91,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   SIGTERM the check kills every stage running with every process under it, reports them stopped,
   starts no other and fails. `target/test.txt` holds the suite's output, or the build's
   output marked as a build failure, or a line that the suite did not run. Each stage's output goes to
-  `target/check/STAGE.log`, and the fetch's and each stage's outcome and wall time, with the whole check's, to
-  `target/check/times.tsv`; the check prints each stage's wall time as it ends and the whole
+  `target/check/STAGE.log`, and the fetch's and each stage's outcome, wall time and CPU time, with the whole check's, to
+  `target/check/times.tsv`: the CPU time of a stage is that of each process under it that its parent
+  waited for, so a slower stage and a busier machine differ in it. The check prints both times of each stage as it ends and the whole
   log of each that failed, and fails when any stage fails.
 - `cargo xtask lint [--against REV] [--counts]`: run the TQL rules under `lint/` with `tql`,
   which the dev shell puts on PATH. `lint/rules.toml` declares each query's file set and rows; a
