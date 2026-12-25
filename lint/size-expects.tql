@@ -15,7 +15,8 @@
 -- `cfg_attr` holding one, whose reason only
 -- promises the split the lint asks for: one naming a threshold, or one of at most six words that
 -- starts with a verb of making shorter, a `TODO:` before it or not. Not seen: a reason that takes
--- longer to say as little, and one a macro emits.
+-- longer to say as little, one that puts the split after other words, as "goes once it is split",
+-- and one a macro emits.
 
 size_lint = r"^(too_many_lines|cognitive_complexity|too_many_arguments|fn_params_excessive_bools)$";
 
@@ -76,9 +77,9 @@ grouped = do {
   return ("wide_size_expects", range l);
 };
 
-names_threshold = r"(?i)reason\s*=\s*\x22[^\x22]*\bthresholds?\b";
+names_threshold = r"(?i)reason\s*=\s*(r#*)?\x22[^\x22]*\bthresholds?\b";
 
-only_promises = r"(?i)reason\s*=\s*\x22\s*(todo\W*)?((to|must|should|needs?|will|please)\s+)?((to|be)\s+)?(split|shorten|shrink|break|divide|cut|trim|reduce|simplify|refactor|extract|factor)(s|d|ed|ting|ing)?(\s+[^\s\x22;]+){0,5}\s*\x22";
+only_promises = r"(?i)reason\s*=\s*(r#*)?\x22\s*(todo\W*)?((to|must|should|needs?|will|please)\s+)?((to|be)\s+)?(split|shorten|shrink|break|divide|cut|trim|reduce|simplify|refactor|extract|factor)(s|d|ed|ting|ing)?(\s+[^\s\x22;]+){0,5}\s*\x22";
 
 -- Returns whether the identifier `l` names a size lint or a clippy group that holds one.
 sized l = (text l ~ size_lint) `or` ((text l ~ size_group) `and` clippy_path l);

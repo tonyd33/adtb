@@ -20,3 +20,7 @@
 #[doc = "split it below the threshold"]
 /// split it below the threshold
 fn f() {}
+#[expect(clippy::too_many_lines, reason = r"split it")]
+#[expect(clippy::too_many_lines, reason = r#"below the threshold soon"#)]
+#[expect(clippy::too_many_lines, reason = r"goes if the operators split into families")]
+fn g() {}

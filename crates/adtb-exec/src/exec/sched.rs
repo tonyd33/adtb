@@ -375,7 +375,7 @@ impl<R: Runtime> Scheduler<R> {
             queue: Lock::ranked(ranks::TASK_QUEUE, VecDeque::new()),
             calls: Lock::ranked(ranks::CALLS, Calls::new(admission)),
             idle: Lock::ranked(ranks::IDLE, Vec::new()),
-            helpers: Arc::default(),
+            helpers: Arc::new(Changes::default()),
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
             deadlines: Lock::new(None),
@@ -652,15 +652,20 @@ impl<R: Runtime> Drop for Scheduler<R> {
 impl Inner {
     fn submit<R: Runtime>(&self, rt: &R, task: Task) {
         self.queue.lock(rt).push_back(task);
-        self.unpark_idle(rt);
+        self.task_queued(rt);
     }
 
-    /// Have each idle worker and each parked helper look for work.
+    /// Have each idle worker look for work.
     pub(super) fn unpark_idle<R: Runtime>(&self, rt: &R) {
         let idle = std::mem::take(&mut *self.idle.lock(rt));
         for t in idle {
             rt.unpark(t);
         }
+    }
+
+    /// Have each idle worker and each parked helper look for the task just queued.
+    fn task_queued<R: Runtime>(&self, rt: &R) {
+        self.unpark_idle(rt);
         self.helpers.announce(rt);
     }
 
@@ -707,7 +712,7 @@ impl Inner {
             }
             q.push_back(stopping(c.remove(id), why));
         }
-        self.unpark_idle(rt);
+        self.task_queued(rt);
     }
 
     /// Run one step of call `id`, then queue it again, leave it waiting, stop it or drop it.
@@ -817,7 +822,7 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
             }
         };
         if stopped {
-            inner.unpark_idle(rt);
+            inner.task_queued(rt);
         }
         match next {
             Next::Task(t) => {
@@ -841,22 +846,22 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
         if inner.stop.load(Ordering::Acquire) {
             return;
         }
-        let expired = {
+        let (stopped, woken) = {
             let mut q = inner.queue.lock(rt);
             let mut c = inner.calls.lock(rt);
             let now = rt.now();
-            let mut expired = false;
+            let (mut stopped, mut woken) = (false, false);
             while let Some(&(d, id)) = c.deadlines.first()
                 && d <= now
             {
                 q.push_back(stopping(c.remove(id), Stopped::DeadlineExceeded));
-                expired = true;
+                stopped = true;
             }
             while let Some(&(a, id)) = c.alarms.first()
                 && a <= now
             {
                 c.ready(id);
-                expired = true;
+                woken = true;
             }
             if let Some(at) = c.next_timer()
                 && timers.values().all(|&t| at < t)
@@ -864,9 +869,11 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
                 timers.insert(run.timer(at), at);
             }
             c.armed = timers.values().min().copied();
-            expired
+            (stopped, woken)
         };
-        if expired {
+        if stopped {
+            inner.task_queued(rt);
+        } else if woken {
             inner.unpark_idle(rt);
         }
         run.park();

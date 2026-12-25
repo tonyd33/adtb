@@ -4,11 +4,15 @@
 -- `OwnThread::current`, the leave to park a thread that is no worker, and a rename of
 -- `OwnThread`. raw_parks: each method call of `park`, `yield_now` or `yield_waiting` and each
 -- path ending in one, a wait that no leave guards, each path ending in `ParkLock::new`,
--- `ParkLock::ranked`, `ParkLock::default` or `Changes::default`, a lock or a condition whose waiters ask for none, and
--- a rename of either type. A file that declares a struct `Changes`, or whose `use` of one names no
+-- `ParkLock::ranked`, `ParkLock::default` or `Changes::default`, a lock or a condition whose waiters ask for none, each
+-- field of a struct or variant whose type names `Changes`, whatever makes its value, and
+-- a rename of either type. A `Changes::default` that a struct literal gives a field, itself or
+-- through calls, is that field's and counts there. A file that declares a struct `Changes`, or whose `use` of one names no
 -- `lock`, means another type by the bare name, and counts only a `Changes` whose path names `lock`.
 -- Not seen: a call through a function of another name that wraps one, a path written in a macro's
--- arguments, and a lock or a condition made by the derived default of the struct that holds it.
+-- arguments, a `ParkLock` made by the derived default of the struct that holds it, a `Changes` made
+-- by a `Default::default` that is no field's, and one given a field whose type is a parameter, an
+-- alias or in a file this query does not read.
 
 within k name = do {
   e <- descendants_of_kind k;
@@ -48,9 +52,22 @@ other_changes = within :struct_item "Changes" `alt` do {
   return u;
 };
 
+-- Returns whether a struct literal gives `n` to a field, itself or through calls.
+given n = has (parent | keep (\p -> (is_kind :field_initializer p)
+  `or` (((is_kind :call_expression p) `or` (is_kind :arguments p)) `and` given p))) n;
+
+fields = do {
+  t <- (descendants_of_kind :field_declaration | #type)
+    `alt` (descendants_of_kind :ordered_field_declaration_list | #type);
+  guard $ text t ~ r"\bChanges\b";
+  return t;
+};
+
 waiters = do {
   others <- collect other_changes | arr length;
-  p <- paths r"(^|::)(ParkLock::(new|ranked|default)|Changes::default)$"
+  p <- paths r"(^|::)ParkLock::(new|ranked|default)$"
+    `alt` (paths r"(^|::)Changes::default$" | keep (\n -> not (given n)))
+    `alt` fields
     `alt` imports r"\b(ParkLock|Changes)\s+as\s";
   guard $ not ((others > 0) `and` (text p ~ r"\bChanges\b") `and` not (text p ~ r"\block\b"));
   return p;

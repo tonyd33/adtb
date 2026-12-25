@@ -80,8 +80,8 @@ exclusive.resident() / exclusive.write(offset, bytes) / exclusive.evict() / excl
 optimistic.read(offset, out) / optimistic.copied(offset, len, f) / optimistic.validate() / optimistic.upgrade()
 ```
 
-`Exclusive` and `Shared` read as `&[u8]`. Only `adtb`'s pager uses these
-types; consumers see pages as
+`Exclusive` and `Shared` read as `&[u8]`. Only `adtb-store`'s pager uses
+these types; consumers see pages as
 [storage.md §2.3](storage.md#23-page-access) states.
 
 A wait for a page calls `threads.yield_now` 8 times, about as long as

@@ -475,12 +475,14 @@ Postconditions of the scheduler:
   connection's inbox, marks the connection ready and unparks the idle
   workers. A connection made ready while no worker is idle runs once one
   ends its step.
-- A worker that waits for a page latch, or for the morsels other workers
-  run of its query, hands on in the same way before each yield and each
-  park of the wait: the holder may be reading the device. One that waits for a lock
-  (`adtb_sys::lock`) other than a `ParkLock` does not, and its completions
-  wait until the holder lets go, a holder that waits for the device
-  included.
+- A worker that waits for a page latch hands on in the same way before
+  each yield and each park of the wait: the holder may be reading the
+  device. One that waits for the morsels other workers run of its query
+  does so before each park; it is unparked when a task is queued, which
+  it may run, and when the last morsel it waits for ends. One that waits
+  for a lock (`adtb_sys::lock`) other than a `ParkLock` does not, and its
+  completions wait until the holder lets go, a holder that waits for the
+  device included.
 - A step parks its worker for nothing else. Work that must wait for a
   transaction, a lock's holder or time registers its waker and returns
   waiting, or asks to be woken a few milliseconds later to look again; a

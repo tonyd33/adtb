@@ -1,9 +1,10 @@
 //! What a thread that runs the scheduler's work may wait for.
 //!
-//! A worker waits for the device and for durability, and hands on the completions on its queue
-//! meanwhile. Work that must wait for a transaction, a lock holder or time suspends instead: a
-//! wait that parks its thread takes an [`OwnThread`], which no worker can take but by naming a
-//! [`HeldWait`].
+//! A worker waits for the device, for durability, for a page latch, for a
+//! [`ParkLock`](crate::lock::ParkLock) and for the morsels other workers run of its query, and
+//! hands on the completions on its queue before each park. Work that must wait for a transaction,
+//! another lock's holder or time suspends instead: such a wait takes an [`OwnThread`], which no
+//! worker can take but by naming a [`HeldWait`].
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;

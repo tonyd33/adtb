@@ -751,7 +751,7 @@ fn a_host_path_through_fs_in_place_in_a_use_or_macro_an_extern_std_or_a_path_met
 }
 
 #[test]
-fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_or_waiter_count() {
+fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_or_waiter_count_once() {
     let rows = ["held_wait_kinds", "held_waits", "own_threads", "raw_parks"];
     let r = rule("worker-waits.tql", &rows.map(|row| (row, Kind::Ratchet)));
     let files = fixture_paths(&["worker_waits.rs.txt"]);
@@ -759,7 +759,7 @@ fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_or_waiter_co
     let mut tally = Tally::default();
     apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let count = |row: &str| tally.counts[row].values().sum::<u64>();
-    assert_eq!([2, 4, 3, 9], rows.map(count));
+    assert_eq!([2, 4, 3, 12], rows.map(count));
 }
 
 #[test]
@@ -771,7 +771,7 @@ fn a_file_whose_changes_are_another_type_counts_only_those_of_lock() {
     let mut tally = Tally::default();
     apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let counts: Vec<u64> = tally.counts["raw_parks"].values().copied().collect();
-    assert_eq!(vec![1, 2], counts);
+    assert_eq!(vec![1, 3], counts);
 }
 
 #[test]
@@ -999,7 +999,10 @@ fn a_reason_that_names_a_threshold_or_only_promises_a_split_is_a_site_and_one_na
             "split_reasons",
             "split_reasons.rs.txt"
         ),
-        lines_of("split_reasons.rs.txt", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        lines_of(
+            "split_reasons.rs.txt",
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 23, 24]
+        )
     );
 }
 

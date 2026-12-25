@@ -20,3 +20,7 @@ fn m() { let settled = adtb_sys::lock::Changes::default(); }
 use adtb_sys::lock::Changes as Settled;
 fn n() { let kept = CommitChanges::default(); }
 fn o() { let log = ParkLock::ranked(LOG, 0); }
+struct Held { settled: Arc<Changes>, kept: CommitChanges }
+struct Listed(u64, Vec<lock::Changes>);
+fn p() { let held = Held { settled: Arc::new(Changes::default()), kept: CommitChanges::default() }; }
+fn q() { let held = Held { settled: Arc::default(), run: Box::new(|| Changes::default()) }; }
