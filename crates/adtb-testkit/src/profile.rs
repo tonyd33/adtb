@@ -13,7 +13,7 @@ pub fn is(profile: &str) -> bool {
 
 /// Returns `n`, times [`DEEP`] under the nextest profile `deep`.
 pub fn deep(n: u64) -> u64 {
-    if is("deep") { n * DEEP } else { n }
+    if every_case() { n * DEEP } else { n }
 }
 
 /// Returns `n` as [`deep`] sizes it, cut to at most one under the nextest profile `quick`.
@@ -21,9 +21,19 @@ pub fn count(n: u64) -> u64 {
     if is("quick") { n.min(1) } else { deep(n) }
 }
 
-/// Returns whether every case of a sweep runs, which the nextest profile `deep` asks.
+/// Returns whether every case of a sweep runs, which the nextest profile `deep` asks, sampling the
+/// memos as [`sample_memos`] does.
 pub fn every_case() -> bool {
+    sample_memos();
     is("deep")
+}
+
+/// Sample the hits of the front end's memos in this process from now on under the nextest profile
+/// `deep`.
+pub fn sample_memos() {
+    if is("deep") {
+        adtb_lang::sampled::sample_hits();
+    }
 }
 
 /// Returns the seeds from `seeds.start`, as many as [`count`] makes of its length.

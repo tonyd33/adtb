@@ -246,11 +246,3 @@ fn two_schemas_of_a_source_share_their_declarations() {
         std::ops::Deref::deref(&second)
     ));
 }
-
-#[test]
-fn the_memos_sample_their_hits_exactly_under_the_deep_profile() {
-    assert_eq!(
-        adtb_testkit::profile::is("deep"),
-        crate::sampled::sampling()
-    );
-}

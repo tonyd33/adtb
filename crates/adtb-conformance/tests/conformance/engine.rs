@@ -331,7 +331,7 @@ fn every_order(n: usize) -> Vec<Vec<usize>> {
 /// else `PERMUTED_DRAWS` shuffles seeded by `seed`.
 fn orders(body: &str, seed: u64) -> Vec<String> {
     let mut out = vec![permuted(body, &mut |n| (0..n).rev().collect())];
-    if !profile::is("deep") {
+    if !profile::every_case() {
         return out;
     }
     let sizes: Vec<usize> = module_files(body)

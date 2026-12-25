@@ -280,6 +280,7 @@ fn every_ctor(schema: &Schema, ty: &Ty, out: &mut BTreeSet<(String, String)>) {
 
 #[test]
 fn every_version_of_a_log_holding_each_operator_keeps_its_stored_hash() {
+    adtb_testkit::profile::sample_memos();
     let mut src = Source::default();
     src.packages.insert(
         "geo-1.2.adtx".into(),

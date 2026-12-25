@@ -85,6 +85,7 @@ fn logged(src: &Source, names: &[String]) -> BTreeSet<String> {
 
 #[test]
 fn migrations_naming_different_objects_hash_otherwise() {
+    adtb_testkit::profile::sample_memos();
     let mut src = Source::default();
     for (name, text) in [
         ("geo-1.2.adtx", "type Cell = { lat: F64, lon: F64 }"),

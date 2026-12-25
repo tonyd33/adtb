@@ -22,6 +22,7 @@ pub fn finished(sim: &mut Sim, body: impl FnOnce(SimRuntime)) {
 }
 
 fn ran<T>(sim: &mut Sim, body: Box<dyn FnOnce(SimRuntime) -> T + '_>, what: &str) -> T {
+    crate::profile::sample_memos();
     let mut got = None;
     let outcome = sim.run(|rt| got = Some(body(rt)));
     assert_eq!(Outcome::Finished, outcome, "{what} finishes");

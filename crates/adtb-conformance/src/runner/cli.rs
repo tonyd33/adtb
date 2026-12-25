@@ -190,6 +190,8 @@ enum Command {
     reason = "goes if main stops printing the report, the probe's output and usage errors"
 )]
 pub fn main() -> ExitCode {
+    #[cfg(feature = "scripts")]
+    adtb_testkit::profile::sample_memos();
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Probe(args)) => {

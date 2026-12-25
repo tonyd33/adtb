@@ -21,7 +21,7 @@ const LEAST: usize = 4096;
 
 /// The grants of the grid, as doublings of [`LEAST`], [`profile::deep`] sized.
 fn grants() -> Vec<usize> {
-    let doublings = if profile::is("deep") { 6 } else { 3 };
+    let doublings = if profile::every_case() { 6 } else { 3 };
     (0..doublings).map(|i| LEAST << i).collect()
 }
 

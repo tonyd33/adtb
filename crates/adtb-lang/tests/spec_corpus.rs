@@ -432,6 +432,7 @@ fn running_schema_is_its_history() {
 
 #[test]
 fn spec_examples_check() {
+    adtb_testkit::profile::sample_memos();
     let blocks = blocks();
     let base = running::version_12(&blocks);
     let parts = running::parts(&blocks, &base);

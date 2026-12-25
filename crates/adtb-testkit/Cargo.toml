@@ -10,7 +10,7 @@ publish = false
 sim = ["dep:adtb-sim", "dep:adtb-sys"]
 
 [dependencies]
-adtb-lang.workspace = true
+adtb-lang = { workspace = true, features = ["testing"] }
 adtb-reference.workspace = true
 adtb-script.workspace = true
 adtb-sim = { workspace = true, optional = true }

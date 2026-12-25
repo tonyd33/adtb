@@ -1865,29 +1865,8 @@ fn generated_migrations_keep_their_invariants() {
         }
         panic!("{report}");
     }
-    for (what, held) in [
-        (
-            "a source's build memo hit checked against an uncached build",
-            &sampled::BUILDS,
-        ),
-        (
-            "a model's build memo hit checked against an uncached build",
-            &sampled::MODEL_BUILDS,
-        ),
-        (
-            "a use of the shared engine ids checked against ids computed again",
-            &sampled::ENGINE_IDS,
-        ),
-        (
-            "a held replay of a logged migration checked against the migration applied again",
-            &sampled::REPLAYS,
-        ),
-        (
-            "a held relabel of a build checked against its build relabelled again",
-            &sampled::RELABELS,
-        ),
-    ] {
-        assert_reached(what, held.checked() as usize, 1);
+    for (what, checked) in sampled::checked() {
+        assert_reached(what, checked as usize, 1);
     }
     assert_reached(
         "a catalog row of an object judged after a committed migration",

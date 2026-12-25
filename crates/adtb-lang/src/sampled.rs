@@ -2,8 +2,7 @@
 //! result computed again.
 
 use std::cell::{Cell, RefCell};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The share of hits checked: one in this many.
 const EVERY: u64 = 16;
@@ -16,7 +15,7 @@ thread_local! {
 
 /// The hits of one cache, and how many of them were checked.
 #[derive(Debug)]
-pub struct Sampler {
+pub(crate) struct Sampler {
     index: usize,
     checked: AtomicU64,
 }
@@ -30,8 +29,8 @@ impl Sampler {
     }
 
     /// Count a hit on this thread. Returns whether to check it: every hit inside
-    /// [`checking_every_hit`], and under the nextest profile `deep` the first hit of this cache
-    /// on the thread and every sixteenth after.
+    /// [`checking_every_hit`], and after [`sample_hits`] the first hit of this cache on the
+    /// thread and every sixteenth after.
     pub(crate) fn due(&self) -> bool {
         let n = HITS.with(|h| {
             let mut h = h.borrow_mut();
@@ -41,7 +40,8 @@ impl Sampler {
             h[self.index] += 1;
             h[self.index] - 1
         });
-        let due = EVERY_HIT.with(Cell::get) || (sampling() && n.is_multiple_of(EVERY));
+        let due = EVERY_HIT.with(Cell::get)
+            || (SAMPLING.load(Ordering::Relaxed) && n.is_multiple_of(EVERY));
         if due {
             self.checked.fetch_add(1, Ordering::Relaxed);
         }
@@ -49,31 +49,60 @@ impl Sampler {
     }
 
     /// Returns how many hits this process checked.
-    pub fn checked(&self) -> u64 {
+    pub(crate) fn checked(&self) -> u64 {
         self.checked.load(Ordering::Relaxed)
     }
 }
 
 /// The hits of the build memo of a source.
-pub static BUILDS: Sampler = Sampler::new(0);
+pub(crate) static BUILDS: Sampler = Sampler::new(0);
 
 /// The hits of the build memo of a migration's model.
-pub static MODEL_BUILDS: Sampler = Sampler::new(1);
+pub(crate) static MODEL_BUILDS: Sampler = Sampler::new(1);
 
 /// The uses of the engine's fixed ids a build of the built-in declarations shares.
-pub static ENGINE_IDS: Sampler = Sampler::new(2);
+pub(crate) static ENGINE_IDS: Sampler = Sampler::new(2);
 
 /// The uses of a logged migration's held replay.
-pub static REPLAYS: Sampler = Sampler::new(3);
+pub(crate) static REPLAYS: Sampler = Sampler::new(3);
 
 /// The hits of the relabels a migration run's model holds.
-pub static RELABELS: Sampler = Sampler::new(4);
+pub(crate) static RELABELS: Sampler = Sampler::new(4);
 
-/// Returns whether the nextest profile `deep` runs this process, which samples hits outside
-/// [`checking_every_hit`].
-pub(crate) fn sampling() -> bool {
-    static DEEP: OnceLock<bool> = OnceLock::new();
-    *DEEP.get_or_init(|| std::env::var("NEXTEST_PROFILE").is_ok_and(|p| p == "deep"))
+/// Returns how many hits of each cache this process checked, by what a check of one compares.
+pub fn checked() -> [(&'static str, u64); 5] {
+    [
+        (
+            "a source's build memo hit checked against an uncached build",
+            &BUILDS,
+        ),
+        (
+            "a model's build memo hit checked against an uncached build",
+            &MODEL_BUILDS,
+        ),
+        (
+            "a use of the shared engine ids checked against ids computed again",
+            &ENGINE_IDS,
+        ),
+        (
+            "a held replay of a logged migration checked against the migration applied again",
+            &REPLAYS,
+        ),
+        (
+            "a held relabel of a build checked against its build relabelled again",
+            &RELABELS,
+        ),
+    ]
+    .map(|(what, hits)| (what, hits.checked()))
+}
+
+/// Whether hits outside [`checking_every_hit`] are sampled, as they are in every unit test of this
+/// crate.
+static SAMPLING: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// Sample the hits every thread of this process makes from now on.
+pub fn sample_hits() {
+    SAMPLING.store(true, Ordering::Relaxed);
 }
 
 /// Run `f`, checking every hit this thread makes while it runs.
