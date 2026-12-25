@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_sys::fatal::serving;
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::{Changes, Lock};
 
 use crate::runtime::{Completion, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
@@ -262,6 +262,8 @@ pub struct Daemon<R: Runtime> {
     /// What holds the daemon off, when its role may change the file.
     standstill: Option<Arc<Standstill>>,
     control: Lock<Control>,
+    /// Announced once `starting` or `stepping` falls.
+    settled: Changes,
     poked: Arc<AtomicBool>,
 }
 
@@ -320,6 +322,7 @@ impl<R: Runtime> Daemon<R> {
             role,
             standstill,
             control: Lock::default(),
+            settled: Changes::default(),
             poked: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -338,6 +341,8 @@ impl<R: Runtime> Daemon<R> {
         let mut c = self.control.lock(&self.rt);
         c.thread = Some(t);
         c.starting = false;
+        drop(c);
+        self.settled.announce();
         true
     }
 
@@ -432,14 +437,10 @@ impl<R: Runtime> Daemon<R> {
 
     /// Wait until `ready` holds. Returns the state it holds of.
     fn once(&self, ready: impl Fn(&Control) -> bool) -> std::sync::MutexGuard<'_, Control> {
-        loop {
+        self.settled.wait(&self.rt, || {
             let c = self.control.lock(&self.rt);
-            if ready(&c) {
-                return c;
-            }
-            drop(c);
-            self.rt.yield_waiting();
-        }
+            ready(&c).then_some(c)
+        })
     }
 
     pub fn resume(&self) {
@@ -591,5 +592,6 @@ impl<R: Runtime> Running<R> {
         }
         step();
         d.control.lock(&d.rt).stepping = false;
+        d.settled.announce();
     }
 }

@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use adtb_lang::ids::{engine_ctor as k, engine_field as f, held_id};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
-use adtb_sys::lock::{Lock, RwLock};
+use adtb_sys::lock::{Lock, ReadGuard, RwLock, WriteGuard};
 
 use crate::catalog::saturated;
 use crate::exec::ctors;
@@ -92,12 +92,12 @@ impl Stats {
     }
 
     /// Returns the guard a commit holds until its changes are counted.
-    pub(super) fn commit_gate(&self, rt: &impl Runtime) -> impl Drop + '_ {
+    pub(super) fn commit_gate(&self, rt: &impl Runtime) -> ReadGuard<'_, ()> {
         self.gate.read(rt)
     }
 
     /// Returns the guard that holds every commit off while it lives.
-    pub(super) fn commit_pause(&self, rt: &impl Runtime) -> impl Drop + '_ {
+    pub(super) fn commit_pause(&self, rt: &impl Runtime) -> WriteGuard<'_, ()> {
         self.gate.write(rt)
     }
 

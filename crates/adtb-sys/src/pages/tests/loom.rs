@@ -8,7 +8,7 @@ use loom::sync::Arc;
 use loom::thread;
 
 use super::{PageMemory, PageState};
-use crate::runtime::{ThreadId, Threads};
+use crate::runtime::{LockWait, ThreadId, Threads};
 
 /// A thread interface that hands the model's scheduler the turn while a thread waits.
 struct Model;
@@ -28,6 +28,9 @@ impl Threads for Model {
     }
     fn yield_now(&self) {
         thread::yield_now();
+    }
+    fn lock_wait(&self) -> LockWait {
+        LockWait::Yield
     }
     fn join(&self, _: ThreadId) {
         unreachable!()

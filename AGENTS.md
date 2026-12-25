@@ -166,8 +166,8 @@ The `xtask` crate's commands and the conformance runner:
   `adtb-tree-sitter`, in the suite, compare it with `adtb-lang` over the spec and conformance
   texts and the front end fuzzer's programs.
 - `cargo xtask check` runs clippy over adtb-sys under `--cfg adtb_loom`, then the Loom models
-  of the page state word, its unit tests built with that cfg into `target/loom`, then adtb-sys's
-  unit tests under Miri with the nightly toolchain in `ADTB_NIGHTLY_BIN`, which the dev shell
+  of the page state word and of waits for a lock, its unit tests built with that cfg into
+  `target/loom`, then adtb-sys's unit tests under Miri with the nightly toolchain in `ADTB_NIGHTLY_BIN`, which the dev shell
   sets; the stable one stays the default. Warm and alone, Loom takes about 2 s and Miri about 30 s
   on one core; beside the suite, Miri's one core is shared and it takes about three times as long.
 - `cargo xtask check` counts the tokens of every Rust source of the workspace as

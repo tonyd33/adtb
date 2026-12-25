@@ -61,6 +61,16 @@ pub trait Clock {
     fn wall(&self) -> SystemTime;
 }
 
+/// How a thread waits for a lock of [`crate::lock`] another thread holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockWait {
+    /// In the host, using no processor.
+    Block,
+    /// Through [`Threads::yield_waiting`] between tries, on a scheduler that switches threads
+    /// only at its own calls.
+    Yield,
+}
+
 pub trait Threads {
     /// Start a thread running `body`.
     ///
@@ -94,6 +104,9 @@ pub trait Threads {
 
     /// Offer the processor to another thread.
     fn yield_now(&self);
+
+    /// Returns how a thread waits for a lock another thread holds.
+    fn lock_wait(&self) -> LockWait;
 
     /// Offer the processor to another thread while waiting for a lock another thread holds.
     fn yield_waiting(&self) {

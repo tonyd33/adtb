@@ -259,7 +259,7 @@
 "crates/adtb-exec/src/exec/sched.rs" = 2
 "crates/adtb-server/src/link.rs" = 1
 "crates/adtb-server/src/server.rs" = 4
-"crates/adtb-store/src/daemon.rs" = 6
+"crates/adtb-store/src/daemon.rs" = 5
 "crates/adtb-store/src/storage/checkpoint.rs" = 1
 "crates/adtb-store/src/storage/driver.rs" = 1
 "crates/adtb-store/src/storage/log.rs" = 1

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use adtb_store::daemon::Role;
 use adtb_sys::gated::{Gated, GatedWeak};
+use adtb_sys::lock::ReadGuard;
 use adtb_sys::panics::Inside;
 use adtb_sys::worker::OwnThread;
 
@@ -29,7 +30,7 @@ pub(super) struct Entered<'e, R: Runtime> {
     mapping: write::Mapping<'e, R>,
     /// Set for a step of a worker, whose rows of the engine's own then wait for no rebuild.
     _rows: Option<write::OwnRowsHold<'e, R>>,
-    _open: std::sync::RwLockReadGuard<'e, bool>,
+    _open: ReadGuard<'e, bool>,
     _depth: Depth,
     /// Dropped last, so the mapping at the drop runs marked.
     inside: Option<Inside>,
@@ -346,7 +347,7 @@ impl<R: Runtime> Engine<R> {
 
     fn entered<'e>(
         &'e self,
-        open: std::sync::RwLockReadGuard<'e, bool>,
+        open: ReadGuard<'e, bool>,
         rows: Option<write::OwnRowsHold<'e, R>>,
     ) -> Entered<'e, R> {
         Entered {

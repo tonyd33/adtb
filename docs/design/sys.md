@@ -101,19 +101,27 @@ shared between threads sits behind:
 
 ```text
 Lock::new(value) -> Lock<T>
-lock.lock(threads) -> MutexGuard<T>     // waits through threads.yield_now
+lock.lock(threads) -> MutexGuard<T>     // waits as threads.lock_wait() says
 RwLock::new(value) -> RwLock<T>
-rw.read(threads) -> RwLockReadGuard<T>  // shared with other readers
-rw.write(threads) -> RwLockWriteGuard<T>
+rw.read(threads) -> ReadGuard<T>        // shared with other readers
+rw.write(threads) -> WriteGuard<T>
+Changes::default() -> Changes
+changes.wait(threads, look) -> T        // until look returns one
+changes.announce()                      // have each waiter look again
 ```
 
-`lock::RwLock<T>` waits as `Lock` does and follows the same rules.
+`lock::RwLock<T>` waits as `Lock` does and follows the same rules, but
+for one: a reader waits only while a writer holds the lock, never for a
+writer that waits, so a thread may read a lock it holds shared. Writers
+take no turn, and readers that overlap without end hold one off.
+`lock::Changes` is the wait for any other condition threads share.
 
 Invariants:
 
-- A waiter spins only through `yield_now`, so a scheduler that switches
-  threads only at runtime calls and page memory switch points runs the
-  holder.
+- A waiter blocks in the host where `Threads::lock_wait` answers `Block`,
+  using no processor. Where it answers `Yield` it spins only through
+  `yield_waiting`, so a scheduler that switches threads only at runtime
+  calls and page memory switch points runs the holder.
 - A lock whose holder panicked is handed to the next caller as it was
   left; it is never refused.
 
@@ -121,7 +129,10 @@ Preconditions:
 
 - A holder may block in the runtime, as for I/O, but never parks
   waiting for a thread that needs the lock.
-- A thread never asks for a lock it holds.
+- A thread never asks for a lock it holds, but to read an `RwLock` it
+  reads already.
+- A thread that makes the condition of a `Changes` hold announces it
+  afterwards.
 
 `confined::Roots` holds the roots a configuration names, each relative
 one resolved against a base directory; `confined::Root` is one of them

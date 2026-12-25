@@ -27,6 +27,7 @@ trait Clock   { fn now(&self) -> Instant; fn wall(&self) -> SystemTime; }
 trait Threads { fn spawn(&self, name, body) -> ThreadId; fn spawn_daemon(&self, name, body) -> ThreadId;
                 fn current(&self) -> ThreadId;
                 fn park(&self); fn unpark(&self, ThreadId); fn yield_now(&self);
+                fn lock_wait(&self) -> LockWait;
                 fn join(&self, ThreadId); }
 trait Entropy { fn next_u64(&self) -> u64; fn fill(&self, &mut [u8]); }
 trait Runtime: Clock + Threads + Entropy + Clone + Send + Sync { type Io: Io; fn io(&self) -> Self::Io;
@@ -44,6 +45,11 @@ Postconditions every runtime must meet:
   the `park` is not lost; `park` may also return spuriously.
   `unpark` of a thread that has returned does nothing. One by a thread
   that unwinds sets the token too.
+- `lock_wait` says how a thread waits for a lock of `adtb-sys::lock`
+  another thread holds ([sys.md §1](sys.md#1-safe-types)): `Block` in the
+  host, or `Yield` between tries. Every runtime states it. The host's
+  answers `Block` and the simulator, which switches threads only inside
+  calls to these interfaces, `Yield`.
 - `join` returns once the thread has returned from its body.
 - `spawn_daemon` starts a thread as `spawn` does. Real threads need
   nothing more: a host process ends without them. Only the simulator
@@ -1121,9 +1127,9 @@ chance. At 0, the default, page memory never switches.
 
 Miri runs these tests as they are, since they are plain threads,
 mutexes and the one allocation of `AlignedBuf`; it needs the nightly
-toolchain in the dev shell. Loom models the page state word in
-`adtb-sys`, not the simulator, and needs `loom` allowlisted as a
-dev-dependency. The `io_uring` backend needs `io-uring` or `libc`, and
+toolchain in the dev shell. Loom models the page state word and the
+waits for a lock in `adtb-sys`, not the simulator, and needs `loom`
+allowlisted as a dev-dependency. The `io_uring` backend needs `io-uring` or `libc`, and
 real entropy needs `getrandom` or `libc`.
 
 ### 7.7 Test time

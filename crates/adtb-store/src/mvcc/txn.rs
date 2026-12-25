@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLockReadGuard, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use adtb_sys::fatal::{contain, reraise};
-use adtb_sys::lock::{Lock, Ranked, RwLock};
+use adtb_sys::lock::{Lock, Ranked, ReadGuard, RwLock};
 
 use crate::btree;
 use crate::daemon::Standstill;
@@ -346,7 +346,7 @@ impl<R: Runtime> Transactions<R> {
     }
 
     /// Returns the commit log, held shared until the guard drops.
-    pub fn commit_log(&self) -> RwLockReadGuard<'_, CommitLog> {
+    pub fn commit_log(&self) -> ReadGuard<'_, CommitLog> {
         self.clog.read(&self.rt)
     }
 

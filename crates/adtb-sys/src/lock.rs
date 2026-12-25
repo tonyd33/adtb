@@ -1,9 +1,13 @@
 //! Wait for locks through a runtime's scheduler.
 
 use std::ops::{Deref, DerefMut};
-use std::sync::{Mutex, MutexGuard, RwLockReadGuard, RwLockWriteGuard, TryLockError};
+use std::sync::{
+    Mutex as HostMutex, MutexGuard as HostGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard,
+    TryLockError, TryLockResult,
+};
 
-use crate::runtime::Threads;
+use crate::runtime::{LockWait, Threads};
+use crate::sync::{AtomicUsize, Condvar, Mutex, MutexGuard, Ordering, fence};
 
 pub use rank::{HeldRank, Rank, held_beside};
 
@@ -141,12 +145,30 @@ pub struct Ranked<T> {
     rank: Rank,
 }
 
-/// The guard of a [`Ranked`] lock.
+/// A held lock's guard and what drops once it has released the lock.
 #[derive(Debug)]
-pub struct RankedGuard<'a, T> {
-    guard: MutexGuard<'a, T>,
-    _held: HeldRank,
+pub struct Guard<G, A> {
+    guard: G,
+    /// Declared after the guard, so dropped after it.
+    _after: A,
 }
+
+impl<G: Deref, A> Deref for Guard<G, A> {
+    type Target = G::Target;
+
+    fn deref(&self) -> &G::Target {
+        &self.guard
+    }
+}
+
+impl<G: DerefMut, A> DerefMut for Guard<G, A> {
+    fn deref_mut(&mut self) -> &mut G::Target {
+        &mut self.guard
+    }
+}
+
+/// The guard of a [`Ranked`] lock.
+pub type RankedGuard<'a, T> = Guard<HostGuard<'a, T>, HeldRank>;
 
 impl<T> Ranked<T> {
     pub const fn new(rank: Rank, value: T) -> Ranked<T> {
@@ -160,9 +182,9 @@ impl<T> Ranked<T> {
     /// order.
     pub fn try_lock(&self) -> Option<RankedGuard<'_, T>> {
         let guard = self.lock.try_lock()?;
-        Some(RankedGuard {
+        Some(Guard {
             guard,
-            _held: self.rank.hold(),
+            _after: self.rank.hold(),
         })
     }
 
@@ -171,109 +193,192 @@ impl<T> Ranked<T> {
     pub fn lock(&self, threads: &impl Threads) -> RankedGuard<'_, T> {
         self.rank.check();
         let guard = self.lock.lock(threads);
-        RankedGuard {
+        Guard {
             guard,
-            _held: self.rank.hold(),
+            _after: self.rank.hold(),
         }
     }
 }
 
-impl<T> Deref for RankedGuard<'_, T> {
-    type Target = T;
+/// The threads that wait for a condition other threads change and announce.
+#[derive(Debug)]
+pub struct Changes {
+    waiting: AtomicUsize,
+    /// The number of announcements made while a thread waited.
+    announced: Mutex<u64>,
+    wake: Condvar,
+}
 
-    fn deref(&self) -> &T {
-        &self.guard
+impl Default for Changes {
+    fn default() -> Changes {
+        Changes {
+            waiting: AtomicUsize::new(0),
+            announced: Mutex::new(0),
+            wake: Condvar::new(),
+        }
     }
 }
 
-impl<T> DerefMut for RankedGuard<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.guard
+impl Changes {
+    /// Return what `look` returns once it returns something, looking again after each
+    /// announcement, or after each yield where [`Threads::lock_wait`] says so.
+    ///
+    /// Preconditions: a thread that makes `look` succeed calls [`Changes::announce`] afterwards.
+    pub fn wait<T>(&self, threads: &impl Threads, mut look: impl FnMut() -> Option<T>) -> T {
+        if let Some(found) = look() {
+            return found;
+        }
+        match threads.lock_wait() {
+            LockWait::Yield => loop {
+                threads.yield_waiting();
+                if let Some(found) = look() {
+                    return found;
+                }
+            },
+            LockWait::Block => self.sleep(look),
+        }
+    }
+
+    fn sleep<T>(&self, mut look: impl FnMut() -> Option<T>) -> T {
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        // Pairs with the fence of an announcement: it counts this thread, or this thread's look
+        // sees the change it announces.
+        fence(Ordering::SeqCst);
+        loop {
+            let seen = *self.announced();
+            if let Some(found) = look() {
+                self.waiting.fetch_sub(1, Ordering::Relaxed);
+                return found;
+            }
+            let mut announced = self.announced();
+            while *announced == seen {
+                announced = (self.wake.wait(announced)).unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+    }
+
+    /// Have each waiting thread look again.
+    ///
+    /// Preconditions: the change is made already.
+    pub fn announce(&self) {
+        fence(Ordering::SeqCst);
+        if self.waiting.load(Ordering::Relaxed) > 0 {
+            *self.announced() += 1;
+            self.wake.notify_all();
+        }
+    }
+
+    fn announced(&self) -> MutexGuard<'_, u64> {
+        self.announced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// A mutex whose waiters spin through the runtime's `yield_now`, so a scheduler that switches
+/// Returns the guard a try took, a poisoned lock's included.
+fn taken<G>(tried: TryLockResult<G>) -> Option<G> {
+    match tried {
+        Ok(g) => Some(g),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// A mutex whose waiters wait as [`Threads::lock_wait`] says, so a scheduler that switches
 /// threads only at its own calls can run the holder.
 ///
 /// A holder may block in the runtime, as on I/O, but must not park waiting for a thread that
 /// needs the lock.
 #[derive(Debug, Default)]
-pub struct Lock<T>(Mutex<T>);
+pub struct Lock<T>(HostMutex<T>);
 
 impl<T> Lock<T> {
     pub const fn new(value: T) -> Lock<T> {
-        Lock(Mutex::new(value))
+        Lock(HostMutex::new(value))
     }
 
     /// Returns the guard if no other thread holds the lock, without waiting.
-    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
-        match self.0.try_lock() {
-            Ok(g) => Some(g),
-            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        }
+    pub fn try_lock(&self) -> Option<HostGuard<'_, T>> {
+        taken(self.0.try_lock())
     }
 
-    pub fn lock(&self, threads: &impl Threads) -> MutexGuard<'_, T> {
+    pub fn lock(&self, threads: &impl Threads) -> HostGuard<'_, T> {
         loop {
-            match self.0.try_lock() {
-                Ok(g) => return g,
-                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
-                Err(TryLockError::WouldBlock) => threads.yield_waiting(),
+            if let Some(g) = self.try_lock() {
+                return g;
+            }
+            match threads.lock_wait() {
+                LockWait::Block => return self.0.lock().unwrap_or_else(PoisonError::into_inner),
+                LockWait::Yield => threads.yield_waiting(),
             }
         }
     }
 }
 
-/// A readers-writer lock whose waiters spin through the runtime's `yield_now`, as [`Lock`]'s do.
+/// A readers-writer lock whose waiters wait as [`Lock`]'s do.
+///
+/// A reader waits only while a writer holds the lock, never for a writer that waits, so a thread
+/// may read a lock it already holds shared.
 #[derive(Debug, Default)]
-pub struct RwLock<T>(std::sync::RwLock<T>);
+pub struct RwLock<T> {
+    lock: std::sync::RwLock<T>,
+    released: Changes,
+}
+
+/// Announces the release of a lock when it drops.
+#[derive(Debug)]
+pub struct Release<'a>(&'a Changes);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.announce();
+    }
+}
+
+/// The guard of an [`RwLock`] held shared.
+pub type ReadGuard<'a, T> = Guard<RwLockReadGuard<'a, T>, Release<'a>>;
+
+/// The guard of an [`RwLock`] held alone.
+pub type WriteGuard<'a, T> = Guard<RwLockWriteGuard<'a, T>, Release<'a>>;
 
 impl<T> RwLock<T> {
     pub fn new(value: T) -> RwLock<T> {
-        RwLock(std::sync::RwLock::new(value))
+        RwLock {
+            lock: std::sync::RwLock::new(value),
+            released: Changes::default(),
+        }
     }
 
     /// Returns the guard if no reader or writer holds the lock, without waiting.
-    pub fn try_write(&self) -> Option<RwLockWriteGuard<'_, T>> {
-        match self.0.try_write() {
-            Ok(g) => Some(g),
-            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        }
+    pub fn try_write(&self) -> Option<WriteGuard<'_, T>> {
+        Some(Guard {
+            guard: taken(self.lock.try_write())?,
+            _after: Release(&self.released),
+        })
     }
 
     /// Returns the guard if no writer holds the lock, without waiting.
-    pub fn try_read(&self) -> Option<RwLockReadGuard<'_, T>> {
-        match self.0.try_read() {
-            Ok(g) => Some(g),
-            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        }
+    pub fn try_read(&self) -> Option<ReadGuard<'_, T>> {
+        Some(Guard {
+            guard: taken(self.lock.try_read())?,
+            _after: Release(&self.released),
+        })
     }
 
     /// Wait while a writer holds the lock, then share it with other readers.
-    pub fn read(&self, threads: &impl Threads) -> RwLockReadGuard<'_, T> {
-        loop {
-            match self.0.try_read() {
-                Ok(g) => return g,
-                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
-                Err(TryLockError::WouldBlock) => threads.yield_waiting(),
-            }
-        }
+    pub fn read(&self, threads: &impl Threads) -> ReadGuard<'_, T> {
+        self.released.wait(threads, || self.try_read())
     }
 
     /// Wait until no reader or writer holds the lock, then hold it alone.
-    pub fn write(&self, threads: &impl Threads) -> RwLockWriteGuard<'_, T> {
-        loop {
-            match self.0.try_write() {
-                Ok(g) => return g,
-                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
-                Err(TryLockError::WouldBlock) => threads.yield_waiting(),
-            }
-        }
+    pub fn write(&self, threads: &impl Threads) -> WriteGuard<'_, T> {
+        self.released.wait(threads, || self.try_write())
     }
 }
+
+#[cfg(all(test, adtb_loom))]
+#[path = "tests/lock.rs"]
+mod loom_tests;
 
 #[cfg(test)]
 mod tests {
@@ -338,12 +443,12 @@ mod tests {
             assert_eq!(14, *first + *second);
         }
         {
-            let writer = lock.0.write().expect("no one poisoned it");
+            let writer = lock.lock.write().expect("no one poisoned it");
             assert!(lock.try_read().is_none());
             drop(writer);
         }
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _writer = lock.0.write().expect("no one poisoned it");
+            let _writer = lock.lock.write().expect("no one poisoned it");
             panic!("poison the lock");
         }));
         let payload = panicked.expect_err("the writer panics");

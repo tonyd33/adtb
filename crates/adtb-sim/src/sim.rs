@@ -12,7 +12,7 @@ use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
     AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, HostSize, HostUnread, Instant,
-    Io, IoError, Op, OpenFor, Runtime, ThreadId, Threads, Ticket,
+    Io, IoError, LockWait, Op, OpenFor, Runtime, ThreadId, Threads, Ticket,
 };
 
 use crate::Trace;
@@ -1331,6 +1331,10 @@ impl Threads for SimRuntime {
     fn yield_now(&self) {
         let Some(st) = self.enter() else { return };
         drop(self.reschedule(st));
+    }
+
+    fn lock_wait(&self) -> LockWait {
+        LockWait::Yield
     }
 
     fn yield_waiting(&self) {

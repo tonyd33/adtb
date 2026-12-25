@@ -61,7 +61,7 @@ limits. `cargo xtask test` runs the tests in a scope of its own and saves
 output to `target/test.txt`. To run only the Loom models or Miri:
 
 ```sh
-RUSTFLAGS='--cfg adtb_loom' CARGO_TARGET_DIR=target/loom cargo nextest run -p adtb-sys --lib pages::loom_tests::
+RUSTFLAGS='--cfg adtb_loom' CARGO_TARGET_DIR=target/loom cargo nextest run -p adtb-sys --lib loom_tests::
 PATH=$ADTB_NIGHTLY_BIN:$PATH cargo miri test -p adtb-sys --lib
 ```
 

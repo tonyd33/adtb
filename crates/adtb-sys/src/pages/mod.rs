@@ -668,7 +668,7 @@ impl<'a> Optimistic<'a> {
 )]
 mod tests {
     use super::{PageMemory, PageState};
-    use crate::runtime::{ThreadId, Threads};
+    use crate::runtime::{LockWait, ThreadId, Threads};
 
     /// A thread interface for one thread, which never has to wait.
     struct Alone;
@@ -684,6 +684,9 @@ mod tests {
         fn unpark(&self, _: ThreadId) {}
         fn yield_now(&self) {
             panic!("a lone thread waited on a latch");
+        }
+        fn lock_wait(&self) -> LockWait {
+            LockWait::Yield
         }
         fn join(&self, _: ThreadId) {}
     }
@@ -706,6 +709,9 @@ mod tests {
         }
         fn yield_now(&self) {
             std::thread::yield_now();
+        }
+        fn lock_wait(&self) -> LockWait {
+            LockWait::Yield
         }
         fn join(&self, _: ThreadId) {
             unreachable!()

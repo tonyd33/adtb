@@ -1,10 +1,17 @@
-//! Page memory's atomics and thread locals, Loom's models of them in tests under `cfg(adtb_loom)`.
+//! The atomics, thread locals and locks of page memory and of waits for a lock, Loom's models of
+//! them in tests under `cfg(adtb_loom)`.
 
 #[cfg(all(test, adtb_loom))]
-pub(crate) use loom::sync::atomic::{AtomicU64, Ordering, fence};
+pub(crate) use loom::sync::{
+    Condvar, Mutex, MutexGuard,
+    atomic::{AtomicU64, AtomicUsize, Ordering, fence},
+};
 #[cfg(not(all(test, adtb_loom)))]
 pub(crate) use std::{
-    sync::atomic::{AtomicU64, Ordering, fence},
+    sync::{
+        Condvar, Mutex, MutexGuard,
+        atomic::{AtomicU64, AtomicUsize, Ordering, fence},
+    },
     thread_local,
 };
 

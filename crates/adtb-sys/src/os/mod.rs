@@ -13,6 +13,9 @@ mod uring;
 mod uring_net;
 
 #[cfg(test)]
+#[path = "tests/locks.rs"]
+mod lock_tests;
+#[cfg(test)]
 mod tests;
 
 use std::cell::OnceCell;
@@ -36,8 +39,8 @@ pub use self::uring::Unavailable;
 use self::uring::Uring;
 pub use crate::runtime::Faults;
 use crate::runtime::{
-    Clock, Completion, Entropy, HostSize, HostUnread, Instant, Io, Op, Runtime, ThreadId, Threads,
-    Ticket,
+    Clock, Completion, Entropy, HostSize, HostUnread, Instant, Io, LockWait, Op, Runtime, ThreadId,
+    Threads, Ticket,
 };
 
 /// How an [`OsRuntime`] performs I/O.
@@ -419,6 +422,10 @@ impl Threads for OsRuntime {
 
     fn yield_now(&self) {
         thread::yield_now();
+    }
+
+    fn lock_wait(&self) -> LockWait {
+        LockWait::Block
     }
 
     fn join(&self, thread: ThreadId) {

@@ -16,6 +16,7 @@ use crate::runtime::{Io, Op, Runtime};
 use crate::write;
 use adtb_store::daemon::Role;
 use adtb_store::storage::{self, Compaction};
+use adtb_sys::lock::WriteGuard;
 
 use super::super::backup::refused;
 use super::super::dump::{Swaps, build_copy, dumped, generated};
@@ -563,7 +564,7 @@ impl<R: Runtime> Engine<R> {
         q: &Database<R>,
         job: &Job<'_, R>,
         mut passes: u32,
-    ) -> Result<std::sync::RwLockWriteGuard<'_, bool>, Error> {
+    ) -> Result<WriteGuard<'_, bool>, Error> {
         let mut tries = 0;
         loop {
             job.phase("waiting for calls", 0.9);
@@ -586,7 +587,7 @@ impl<R: Runtime> Engine<R> {
     pub(in crate::api) fn quiet(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<std::sync::RwLockWriteGuard<'_, bool>>, Error> {
+    ) -> Result<Option<WriteGuard<'_, bool>>, Error> {
         for _ in 0..TRIES {
             if let Some(open) = self.quiesce(mapping)? {
                 return Ok(Some(open));
@@ -603,7 +604,7 @@ impl<R: Runtime> Engine<R> {
     pub(in crate::api) fn quiesce(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<std::sync::RwLockWriteGuard<'_, bool>>, Error> {
+    ) -> Result<Option<WriteGuard<'_, bool>>, Error> {
         use std::sync::atomic::Ordering::SeqCst;
         let deadline = self.rt.now() + QUIET;
         let mut io = None;

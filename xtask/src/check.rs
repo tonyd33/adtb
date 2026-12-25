@@ -599,8 +599,8 @@ impl Ran {
     }
 }
 
-/// Lint adtb-sys under `--cfg adtb_loom`, then run the Loom models of the page state word, each
-/// built into `loom` under the target directory.
+/// Lint adtb-sys under `--cfg adtb_loom`, then run the Loom models of the page state word
+/// and of waits for a lock, each built into `loom` under the target directory.
 fn loom(workspace: &Workspace, name: &str) -> Result<(), String> {
     let target = workspace.target.join("loom");
     let loom_cargo = |subcommand: &[&str]| {
@@ -616,7 +616,7 @@ fn loom(workspace: &Workspace, name: &str) -> Result<(), String> {
     )?;
     step::run(
         name,
-        loom_cargo(&["nextest", "run"]).args(["-p", "adtb-sys", "--lib", "pages::loom_tests::"]),
+        loom_cargo(&["nextest", "run"]).args(["-p", "adtb-sys", "--lib", "loom_tests::"]),
     )
 }
 
