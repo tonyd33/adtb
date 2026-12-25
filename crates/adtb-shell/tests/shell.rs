@@ -71,13 +71,13 @@ fn create(schema: &Path, db: &Path) {
 /// Returns the output of `-c text`, asserting it exits 0.
 #[track_caller]
 fn run(db: &Path, text: &str) -> Output {
-    let out = refused_run(db, text);
+    let out = output_of(db, text);
     assert!(out.status.success(), "`{text}`: {out:?}");
     out
 }
 
 /// Returns the output of `-c text`, whatever its exit status.
-fn refused_run(db: &Path, text: &str) -> Output {
+fn output_of(db: &Path, text: &str) -> Output {
     adtb(&[db.to_str().unwrap(), "-c", text], "")
 }
 
@@ -103,7 +103,6 @@ fn seed(db: &Path) {
   insert identities.Google { user: key ann, gid: "g-ann" }
   insert identities.Apple { user: key bo, sub: "a-bo" }"#,
     );
-    assert!(out.status.success(), "seed: {out:?}");
     assert!(stdout(&out).is_empty(), "a write prints nothing: {out:?}");
 }
 
@@ -120,7 +119,6 @@ fn recent_commits_are_listed_and_readable_after_reopen() {
         &db,
         "from c in sys::commit_times, n in (at commit c.position { from u in users select u.name }) select n",
     );
-    assert!(out.status.success(), "{out:?}");
     assert_eq!(vec![r#""ann""#], stdout(&out));
 }
 
@@ -130,7 +128,6 @@ fn a_created_database_answers_a_match_over_constructors() {
     create(&schema, &db);
     seed(&db);
     let out = run(&db, SIGN_INS);
-    assert!(out.status.success(), "{out:?}");
     let mut rows = stdout(&out);
     rows.sort();
     assert_eq!(
@@ -152,7 +149,6 @@ fn query_rows_print_one_per_line_in_the_textual_syntax() {
         &db,
         "from u in users select { name: u.name } order by u.name",
     );
-    assert!(out.status.success(), "{out:?}");
     assert_eq!(
         vec![r#"{ name: "ann" }"#, r#"{ name: "bo" }"#],
         stdout(&out)
@@ -164,7 +160,7 @@ fn a_failing_text_prints_its_error_and_exits_with_one() {
     let (_dir, schema, db) = scratch("fails");
     create(&schema, &db);
     seed(&db);
-    let out = refused_run(
+    let out = output_of(
         &db,
         r#"insert identities.Google { user: users.key(1), gid: "g-ann" }"#,
     );
@@ -181,7 +177,7 @@ fn a_failing_text_prints_its_error_and_exits_with_one() {
 fn a_text_that_does_not_check_is_rejected_as_invalid() {
     let (_dir, schema, db) = scratch("invalid");
     create(&schema, &db);
-    let out = refused_run(&db, "from u in nowhere select u");
+    let out = output_of(&db, "from u in nowhere select u");
     assert_eq!(Some(1), out.status.code(), "{out:?}");
     assert_eq!(
         "`nowhere` is a parameter of this text, but the call supplies no value for it\n",
@@ -415,17 +411,15 @@ fn committed_rows_survive_reopening_the_file() {
         "\\begin\ninsert users { name: \"ann\" }\n\\commit\n",
     );
     assert!(out.status.success(), "{out:?}");
-    let out = run(&db, r#"insert users { name: "bo" }"#);
-    assert!(out.status.success(), "{out:?}");
+    run(&db, r#"insert users { name: "bo" }"#);
     let out = run(&db, "from u in users select u.name order by u.name");
-    assert!(out.status.success(), "{out:?}");
     assert_eq!(vec![r#""ann""#, r#""bo""#], stdout(&out));
 }
 
 #[test]
 fn opening_a_missing_file_without_create_fails() {
     let (_dir, _, db) = scratch("missing");
-    let out = refused_run(&db, "from u in users select u.name");
+    let out = output_of(&db, "from u in users select u.name");
     assert_eq!(Some(1), out.status.code(), "{out:?}");
     assert_eq!(
         "DB: the file does not exist\n",
@@ -491,8 +485,7 @@ fn a_schema_file_of_declarations_creates_a_database() {
     let (dir, db) = scratch_with("declarations", &[("pets", PETS)]);
     let schema = dir.join("pets.adt");
     create(&schema, &db);
-    let out = run(&db, r#"insert pets.Cat { name: "tom", lives: 9 }"#);
-    assert!(out.status.success(), "{out:?}");
+    run(&db, r#"insert pets.Cat { name: "tom", lives: 9 }"#);
     let out = run(&db, "from p in pets select p");
     assert_eq!(vec![r#"Cat { name: "tom", lives: 9 }"#], stdout(&out));
 }
@@ -503,8 +496,7 @@ fn a_later_schema_flag_applies_the_next_migration() {
     let (dir, db) = scratch_with("next", &[("pets", PETS), ("age", added)]);
     let (pets, age) = (dir.join("pets.adt"), dir.join("age.adt"));
     create(&pets, &db);
-    let out = run(&db, r#"insert pets.Cat { name: "tom", lives: 9 }"#);
-    assert!(out.status.success(), "{out:?}");
+    run(&db, r#"insert pets.Cat { name: "tom", lives: 9 }"#);
     let out = adtb(
         &[
             "--schema",
@@ -633,8 +625,7 @@ fn an_unqualified_name_two_modules_declare_says_to_qualify_it() {
         "`xs` is declared in modules `a` and `b`; qualify it\n",
         stderr(&out)
     );
-    let out = run(&db, "from x in a::xs select x");
-    assert!(out.status.success(), "{out:?}");
+    run(&db, "from x in a::xs select x");
 }
 
 #[test]
