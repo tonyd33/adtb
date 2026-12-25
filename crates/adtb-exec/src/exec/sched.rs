@@ -7,7 +7,7 @@ use std::task::{Wake, Waker};
 
 use adtb_store::daemon::{self, Daemon, Poke, Role, Running};
 use adtb_sys::fatal::contain;
-use adtb_sys::lock::{Lock, Ranked};
+use adtb_sys::lock::{Changes, Lock, Ranked};
 use adtb_sys::{pages, worker};
 
 use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
@@ -274,6 +274,8 @@ pub(super) struct Inner {
     calls: Ranked<Calls>,
     /// Workers parked, or about to park, on an empty queue.
     idle: Ranked<Vec<ThreadId>>,
+    /// The threads parked until a task is queued or the run they wait for ends.
+    helpers: Arc<Changes>,
     stop: AtomicBool,
     ran: AtomicUsize,
     deadlines: Lock<Option<Poke>>,
@@ -373,6 +375,7 @@ impl<R: Runtime> Scheduler<R> {
             queue: Ranked::new(ranks::TASK_QUEUE, VecDeque::new()),
             calls: Ranked::new(ranks::CALLS, Calls::new(admission)),
             idle: Ranked::new(ranks::IDLE, Vec::new()),
+            helpers: Arc::default(),
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
             deadlines: Lock::new(None),
@@ -572,16 +575,19 @@ impl<R: Runtime> Scheduler<R> {
         self.inner.unpark_idle(&self.rt);
     }
 
+    /// Take the first queued task, if any, for the calling thread to run.
+    pub(super) fn take_task(&self) -> Option<Task> {
+        self.inner.queue.lock(&self.rt).pop_front()
+    }
+
     /// Run one queued task on the calling thread. Returns false when the queue was empty.
     pub fn help(&self) -> bool {
-        let task = self.inner.queue.lock(&self.rt).pop_front();
-        match task {
-            Some(t) => {
-                t();
-                true
-            }
-            None => false,
-        }
+        self.take_task().map(|task| task()).is_some()
+    }
+
+    /// Returns the threads parked until a task is queued or the run they wait for ends.
+    pub(super) fn helpers(&self) -> &Arc<Changes> {
+        &self.inner.helpers
     }
 
     /// Returns how many tasks the workers have run, not counting those run by `help`.
@@ -649,11 +655,13 @@ impl Inner {
         self.unpark_idle(rt);
     }
 
+    /// Have each idle worker and each parked helper look for work.
     pub(super) fn unpark_idle<R: Runtime>(&self, rt: &R) {
         let idle = std::mem::take(&mut *self.idle.lock(rt));
         for t in idle {
             rt.unpark(t);
         }
+        self.helpers.announce(rt);
     }
 
     fn unpark_deadlines<R: Runtime>(&self, rt: &R) {

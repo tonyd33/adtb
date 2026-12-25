@@ -652,11 +652,12 @@ impl<R: Runtime> Ctx<R> {
             }));
         }
         self.fan_out(pool, run, jobs);
-        while run.pending.load(Ordering::Acquire) > 0 {
-            if !pool.help() {
-                adtb_sys::worker::hand_on();
-                self.rt.yield_now();
-            }
+        let next = || match run.pending.load(Ordering::Acquire) {
+            0 => Some(None),
+            _ => pool.take_task().map(Some),
+        };
+        while let Some(task) = pool.helpers().park(&self.rt, next) {
+            task();
         }
         // A task the run skipped left its listings unread.
         let skipped = std::mem::take(&mut *small.lock(&self.rt));
@@ -713,7 +714,7 @@ impl<R: Runtime> Ctx<R> {
         task: impl FnOnce(&Arc<Self>, &Arc<Run>) -> Result<(), Error> + Send + 'static,
     ) {
         run.pending.fetch_add(1, Ordering::AcqRel);
-        let (cx, run) = (self.clone(), run.clone());
+        let (cx, run, helpers) = (self.clone(), run.clone(), pool.helpers().clone());
         pool.submit(Box::new(move || {
             if !run.failed.load(Ordering::Acquire) && !run.stopped() {
                 let r = contain(AssertUnwindSafe(|| {
@@ -725,7 +726,9 @@ impl<R: Runtime> Ctx<R> {
                     Err(failure) => run.halt(&cx.rt, failure),
                 }
             }
-            run.pending.fetch_sub(1, Ordering::AcqRel);
+            if run.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                helpers.announce(&cx.rt);
+            }
         }));
     }
 
