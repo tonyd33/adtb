@@ -274,7 +274,6 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Write the row of key `key` of `rel` that the statement deletes, inserts or replaces,
     /// adding each version that needs index entries to `written`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn write_key<'s>(
         &self,
         rel: RelId,

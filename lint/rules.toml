@@ -700,7 +700,7 @@ include = ["crates/**/*.rs", "xtask/**/*.rs"]
 [rule.rows.size_expects]
 kind = "ratchet"
 why = "A function over the line, complexity, argument or bool parameter threshold of `clippy.toml` is harder to read, test and change, and each `#[expect]` of those lints lets one stay that way."
-fix = "Split the function, or group its arguments or replace its bool parameters, until clippy passes without the `#[expect]`; moving the `#[expect]` to an impl, a module or the crate, or raising a threshold in `clippy.toml`, does not count."
+fix = "Split the function, make a struct of the arguments that are one concept or replace its bool parameters, until clippy passes without the `#[expect]`; moving the `#[expect]` to an impl, a module or the crate, or raising a threshold in `clippy.toml`, does not count."
 
 [rule.rows.wide_size_expects]
 kind = "zero"

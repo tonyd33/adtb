@@ -1256,7 +1256,6 @@ impl Checker<'_> {
     }
 
     /// Wrap `k` in a `Let` for each of `binds` whose value is selected from `xi` by the alternatives of `p`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn select_binds(
         &mut self,
         xi: Var,

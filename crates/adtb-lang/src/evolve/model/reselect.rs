@@ -334,7 +334,6 @@ impl Model {
 
     /// Returns the edits that remove, from the match at `at` of declaration `j` over a value of
     /// type `def`, each arm whose pattern names a constructor of `replaced`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn arm_removals(
         &self,
         built: &Built,

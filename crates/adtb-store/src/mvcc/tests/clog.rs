@@ -404,7 +404,6 @@ impl Histories<'_> {
 
     /// Judge every version of heap `heap` under `Current`, `Moving` and `Past` with `cutoff`, and
     /// by the horizon on-access pruning takes now, and check each verdict against the model.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn check(
         &self,
         pager: &Pager<SimRuntime>,

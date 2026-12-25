@@ -36,7 +36,6 @@ impl Checker<'_> {
 
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn solve_args_with(
         &mut self,
         callee: (&str, &[String]),

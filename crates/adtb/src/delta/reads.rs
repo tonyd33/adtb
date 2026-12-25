@@ -96,7 +96,6 @@ impl Compiler<'_> {
     }
 
     /// Collect the reads of `a`, child `at` of the alternative `t` of the query's top level.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn top_choice(
         &mut self,
         t: Tm,

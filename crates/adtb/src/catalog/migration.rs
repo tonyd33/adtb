@@ -492,7 +492,6 @@ impl Catalog {
 
     /// Returns why constructor `c` of type `def` of `schema` cannot be `verb`: each relation a
     /// field of whose rows holds a value of it.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn stored_in<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,

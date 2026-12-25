@@ -1060,7 +1060,6 @@ impl<R: Runtime> Ctx<R> {
 
     /// Fetch the rows of the entries `found` returns for each row of `sel` and its key prefix,
     /// and pass each to the chain of its constructor's route, a morsel at a time.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn routed(
         self: &Arc<Self>,
         run: &Run,

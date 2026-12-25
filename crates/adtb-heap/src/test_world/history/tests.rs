@@ -711,7 +711,6 @@ fn rows<R: Runtime>(
 /// holds reads it: the version reached from an entry of `index`, the current key index, through
 /// `current` and the other heaps of `sum`, the heaps of its relation, or else the version an
 /// entry of `into`'s history key index names.
-#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn probe<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,

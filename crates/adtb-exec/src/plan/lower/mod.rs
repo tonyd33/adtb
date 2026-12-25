@@ -42,7 +42,6 @@ const SET_ROWS: f64 = 10.0;
 /// - `normal` holds the normal program of `schema`, and of each version a read of the past in
 ///   `root` was typed at.
 /// - `catalog` describes every relation variable `root` reads.
-#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub fn plan<'a>(
     schema: &Schema,
     normal: impl Into<Programs<'a>>,

@@ -489,7 +489,6 @@ impl Resolver<'_> {
         Ok(Ty::Key { rel, ctors })
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn named(
         &self,
         t: &ast::Type,

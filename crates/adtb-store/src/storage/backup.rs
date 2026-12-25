@@ -982,7 +982,6 @@ pub fn restore_file<R: Runtime>(
 
 /// Write the file and log aside, check the log, then write the header and close the file. Returns
 /// the end of the log.
-#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn build_restored<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,

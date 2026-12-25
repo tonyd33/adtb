@@ -623,7 +623,6 @@ impl Heap {
 
     /// Replace the writers of the version at `at`, whose page `stage` holds, by `writers` applied
     /// to them; set its `next` and replace its successor flags by `successor`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn supersede<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,

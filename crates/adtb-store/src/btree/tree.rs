@@ -1152,7 +1152,6 @@ impl BTree {
     /// change. Returns the separator and the new right page, which is marked
     /// until its downlink is added, or `None` when `g` is the root, whose
     /// halves move to two new pages under it.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn split_page<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,

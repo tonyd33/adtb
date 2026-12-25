@@ -218,7 +218,6 @@ impl Model {
 
     /// Add field `field` of type `ty` and delete action `action` to the part `(t, ctor)`,
     /// every existing row taking `fill`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn add_field(
         &mut self,
         run: &mut Run,

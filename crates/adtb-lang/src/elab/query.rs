@@ -644,7 +644,6 @@ impl Checker<'_> {
     }
 
     /// `after c` for a compound ordering: `c` is an `Option` of a record whose fields, in order, have the keys' types.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn after_record(
         &mut self,
         o: Out,

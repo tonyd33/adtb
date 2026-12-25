@@ -408,7 +408,6 @@ fn orphans(
 /// Hold in `rows` the capability `grantor` gives `grantee`.
 ///
 /// Fail with `Invalid` when the grant with grant option would close a cycle of grant options.
-#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn give_capability<R: Runtime>(
     e: &Entered<'_, R>,
     tx: &crate::write::Txn,

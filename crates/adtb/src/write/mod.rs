@@ -959,7 +959,6 @@ impl<R: Runtime> Database<R> {
     /// or fails it as a taken back item does when taking them back fails. Returns what `finish`
     /// makes of the outcomes once every item has run, and stops as after a last item when it
     /// fails or refuses.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(crate) fn statements_with<E, T>(
         &self,
         leave: &Leave,
@@ -1162,7 +1161,6 @@ impl<R: Runtime> Database<R> {
     /// Returns term `t`, item `item` of `text`, as a statement of `tx` bounded by `bounds`,
     /// holding the rows it touches in `rows`, else in its grant, in a run of the statements that
     /// started at `started`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn stmt<'a>(
         &'a self,
         tx: &'a Txn,

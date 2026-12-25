@@ -605,7 +605,6 @@ impl Model {
     /// Apply operators given as text `text` in module `module` as `how` says, the revert being
     /// `run`'s operator, each declaration of `checks` taking its text within the last operator's
     /// step, before that operator first builds.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn undo_ops(
         &mut self,
         run: &mut Run,

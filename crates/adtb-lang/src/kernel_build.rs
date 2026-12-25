@@ -672,7 +672,6 @@ impl<'a> Build<'a> {
         )
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn present(
         &mut self,
         var: Var,
@@ -718,7 +717,6 @@ impl<'a> Build<'a> {
         self.typed(Kind::Replace(r, rows, f))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn upsert(
         &mut self,
         rel: RelId,

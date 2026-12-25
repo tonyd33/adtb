@@ -682,7 +682,6 @@ impl Run {
     /// Count the kinds of case it reaches only when it is drawn.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn judge(
         &mut self,
         fx: &Fixture,

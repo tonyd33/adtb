@@ -116,7 +116,6 @@ fn own_names(arms: &[ast::Arm], disc: &str) -> Res<()> {
 impl Model {
     /// Merge constructors `sel` of `ty` into `into`. With `derived`, the values the routing's arms
     /// fix tell the merged constructors apart, and no field need be a discriminator.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(in crate::evolve::model) fn merge(
         &mut self,
         run: &mut Run,
