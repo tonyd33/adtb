@@ -1,0 +1,4 @@
+struct Changes { rows: u64 }
+fn a() { let kept = Changes::default(); }
+fn b() { let settled = lock::Changes::default(); }
+fn c() { let segments = ParkLock::new(0); }

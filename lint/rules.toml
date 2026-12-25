@@ -825,5 +825,5 @@ fix = "Take the leave from the caller, through `OnWait`, `HoldWait` or a paramet
 
 [rule.rows.raw_parks]
 kind = "ratchet"
-why = "A park or a spin that asks for no `OwnThread` can hold a scheduler's worker, and hides it from the types."
-fix = "Suspend the call, or wait through `Waits`, `Database::nap` or a function that takes an `OwnThread`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count."
+why = "A park or a spin that asks for no `OwnThread` can hold a scheduler's worker, and hides it from the types. So can a wait for a `ParkLock` or a `Changes`, which ask for none."
+fix = "Suspend the call, or wait through `Waits`, `Database::nap` or a function that takes an `OwnThread`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count. A new `ParkLock` is right only for a lock held across I/O that a worker may wait for, since its waiters hand on their completions before they park. A new `Changes` is right only where no scheduler's worker waits in `Changes::wait`, which blocks it and hands on none."

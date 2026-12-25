@@ -751,7 +751,7 @@ fn a_host_path_through_fs_in_place_in_a_use_or_macro_an_extern_std_or_a_path_met
 }
 
 #[test]
-fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_count() {
+fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_or_waiter_count() {
     let rows = ["held_wait_kinds", "held_waits", "own_threads", "raw_parks"];
     let r = rule("worker-waits.tql", &rows.map(|row| (row, Kind::Ratchet)));
     let files = fixture_paths(&["worker_waits.rs.txt"]);
@@ -759,7 +759,19 @@ fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_count() {
     let mut tally = Tally::default();
     apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let count = |row: &str| tally.counts[row].values().sum::<u64>();
-    assert_eq!([2, 4, 3, 4], rows.map(count));
+    assert_eq!([2, 4, 3, 8], rows.map(count));
+}
+
+#[test]
+fn a_file_whose_changes_are_another_type_counts_only_those_of_lock() {
+    let rows = ["held_wait_kinds", "held_waits", "own_threads", "raw_parks"];
+    let r = rule("worker-waits.tql", &rows.map(|row| (row, Kind::Ratchet)));
+    let files = fixture_paths(&["own_changes.rs.txt", "other_changes.rs.txt"]);
+    let output = query(repository(), &r.query, &files, 1).expect("tql exits 0");
+    let mut tally = Tally::default();
+    apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
+    let counts: Vec<u64> = tally.counts["raw_parks"].values().copied().collect();
+    assert_eq!(vec![1, 2], counts);
 }
 
 #[test]

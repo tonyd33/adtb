@@ -1,0 +1,3 @@
+use super::store::{self, Changes};
+fn a() { let kept = Changes::default(); }
+fn b() { let segments = ParkLock::new(0); }

@@ -14,3 +14,8 @@ fn i() { rt.unpark(me); }
 fn j(own: OwnThread, wait: HeldWait) { run.parked = true; }
 use adtb_sys::worker::{HeldWait, OwnThread};
 use adtb_sys::worker::HeldWait::{self as Held, LaterCommand};
+fn k() { let segments = ParkLock::new(0); }
+fn l() { let segments = lock::ParkLock::default(); }
+fn m() { let settled = adtb_sys::lock::Changes::default(); }
+use adtb_sys::lock::Changes as Settled;
+fn n() { let kept = CommitChanges::default(); }
