@@ -148,13 +148,6 @@ fn nanos(t: SystemTime) -> u64 {
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
-/// The transactions of one database: id assignment, the commit log, running transactions and
-/// the snapshots that hold back reclamation. Any number of threads share it.
-///
-/// A status lookup takes only a shared hold on the commit log, which a commit or abort also
-/// takes shared; a reservation of more ids and a truncation take it alone. Every other call
-/// takes the lock over running transactions and snapshots, then, if it needs it, the commit log.
-///
 /// Returns the damage recorded of a page of `clog` that it does not settle.
 fn recorded_damage<R: Runtime>(pager: &Pager<R>, clog: &CommitLog) -> Option<PageError> {
     let recorded = pager.recorded();
@@ -165,6 +158,13 @@ fn recorded_damage<R: Runtime>(pager: &Pager<R>, clog: &CommitLog) -> Option<Pag
     })
 }
 
+/// The transactions of one database: id assignment, the commit log, running transactions and
+/// the snapshots that hold back reclamation. Any number of threads share it.
+///
+/// A status lookup takes only a shared hold on the commit log, which a commit or abort also
+/// takes shared; a reservation of more ids and a truncation take it alone. Every other call
+/// takes the lock over running transactions and snapshots, then, if it needs it, the commit log.
+///
 /// Once any commit log page fails verification the database is quarantined: from then on every
 /// call that starts, ends or reads for a transaction fails with [`Error::Corrupt`], naming the
 /// first page found damaged. The commit log stays readable through [`Transactions::commit_log`]
