@@ -125,7 +125,8 @@ fn edited(files: &Files, edit: impl FnOnce(&mut Entries)) -> Files {
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
         dump::write_dump(
             &rt,
-            (None, EDITED),
+            None,
+            EDITED,
             manifest.envelope,
             manifest.snapshot,
             &entries,

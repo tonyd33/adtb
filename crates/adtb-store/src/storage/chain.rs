@@ -169,7 +169,7 @@ impl<R: Runtime> Pager<R> {
         let to = inside(&dir, &links.len().to_string());
         let aside = fs.aside_dir(&to)?;
         let done = self
-            .build_aside(&mut fs, (run, holders), (&aside, Some(&base)))
+            .build_aside(&mut fs, run, holders, &aside, Some(&base))
             .and_then(|manifest| {
                 fs.publish(&aside, &to, taken)?;
                 Ok(manifest)

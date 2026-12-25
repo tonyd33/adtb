@@ -4,7 +4,7 @@ use adtb_store::storage::{Position, Stamp};
 use super::session::SerialEnd;
 use super::stamping::Placed;
 use super::{Database, Error, Held, Txn};
-use crate::mvcc::Serializer;
+use crate::mvcc::{self, Serializer};
 
 /// What records a commit in `catalog::audit`.
 pub(crate) enum Recorded<'a> {
@@ -79,7 +79,7 @@ impl<R: Runtime> Database<R> {
         let also = tx.also.take();
         let mut held = tx.end();
         let begun = held.begun.take();
-        let by = begun.as_ref().map(crate::mvcc::Begun::xid);
+        let by = begun.as_ref().map(mvcc::Begun::xid);
         let gate = self.stats.commit_gate(&self.rt);
         let check = |ser: &mut Serializer| {
             self.map_committing(ser.ordered());
@@ -94,8 +94,12 @@ impl<R: Runtime> Database<R> {
         let stamped: Vec<Stamp> = (placed_rows().map(|p| p.stamp)).chain(described).collect();
         let committed = match begun {
             Some(begun) if !stamped.is_empty() => {
-                let stamps = (&stamped[..], &[][..], |_: &mut [&mut [u8]]| {});
-                txns.commit_stamped(&self.pager, (begun, upto), stamps, check, then)
+                let also = mvcc::Also {
+                    pids: &[],
+                    stamps: &stamped,
+                    change: |_: &mut [&mut [u8]]| {},
+                };
+                txns.commit_stamped(&self.pager, begun, upto, also, check, then)
             }
             begun => txns.commit_with(&self.pager, begun, upto, check, then),
         };

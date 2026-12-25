@@ -79,7 +79,7 @@ pub(super) fn extend<R: Runtime>(
     let mut copied = 0;
     while let Some((path, hash)) = held.get(&base) {
         let to = inside(log_dir, &segment_name(base));
-        copy_archived(fs, (path, hash), &to, segment, end.saturating_sub(base))?;
+        copy_archived(fs, path, hash, &to, segment, end.saturating_sub(base))?;
         copied += 1;
         base += segment;
     }
@@ -95,7 +95,8 @@ pub(super) fn extend<R: Runtime>(
 /// match.
 fn copy_archived<R: Runtime>(
     fs: &mut Fs<R>,
-    (from, hash): (&str, &str),
+    from: &str,
+    hash: &str,
     to: &str,
     segment: u64,
     prefix: u64,

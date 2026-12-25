@@ -802,7 +802,7 @@ fn restore_entries<R: Runtime>(
         return built;
     };
     let built = built.and_then(|dormant| {
-        storage::publish_database(rt, (&aside, &aside_log), path, &log_dir)
+        storage::publish_database(rt, &aside, &aside_log, path, &log_dir)
             .map(|()| dormant)
             .map_err(refused)
     });
@@ -1428,7 +1428,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         self.admit_dump().map_err(Refusal::own)?;
         let at = (root.as_deref(), target.as_str());
         let refused = |e| Refusal::own(self.refused_at((path, at.0, at.1), e));
-        let w = storage::DumpWriter::begin(&self.rt, at, phrase).map_err(refused)?;
+        let w = storage::DumpWriter::begin(&self.rt, at.0, at.1, phrase).map_err(refused)?;
         let mut sink = Writing { w, refused };
         let (envelope, snapshot) = self.copy_into(id, tx, (secured, Some(grant)), &mut sink)?;
         let Writing { w, refused } = sink;

@@ -252,13 +252,14 @@ pub fn is_dump<R: Runtime>(rt: &R, source: &str) -> Io<bool> {
 /// - On a failure before the rename, the target is as it was and the private copy removed.
 pub fn write_dump<R: Runtime>(
     rt: &R,
-    at: (Option<&str>, &str),
+    root: Option<&str>,
+    target: &str,
     envelope: Envelope,
     snapshot: Position,
     entries: &[(String, Vec<u8>)],
     phrase: Option<&Passphrase>,
 ) -> Result<DumpManifest, BackupError> {
-    let mut w = DumpWriter::begin(rt, at, phrase)?;
+    let mut w = DumpWriter::begin(rt, root, target, phrase)?;
     for (name, bytes) in entries {
         let e = w.open(name)?;
         w.write(e, bytes)?;
@@ -345,7 +346,8 @@ impl<R: Runtime> DumpWriter<R> {
     /// given.
     pub fn begin(
         rt: &R,
-        (root, target): (Option<&str>, &str),
+        root: Option<&str>,
+        target: &str,
         phrase: Option<&Passphrase>,
     ) -> Result<DumpWriter<R>, BackupError> {
         let sealing = phrase.map(|phrase| {
@@ -776,7 +778,8 @@ fn remove_made<R: Runtime>(fs: &mut Fs<R>, made: &[String]) {
 /// Postcondition: on a failure before the file's rename, `path` is as it was.
 pub fn publish_database<R: Runtime>(
     rt: &R,
-    (aside, aside_log): (&str, &str),
+    aside: &str,
+    aside_log: &str,
     path: &str,
     log_dir: &str,
 ) -> Io<()> {

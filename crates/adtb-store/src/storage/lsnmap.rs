@@ -155,14 +155,15 @@ impl<R: Runtime> Pager<R> {
     fn walk(&self, past: bool, visit: &mut Visit<'_>) -> Result<(), PageError> {
         let map = self.map_root();
         match map {
-            Some(m) => self.subtree((m.root, m.lsn), m.height, 0, past, visit),
+            Some(m) => self.subtree(m.root, m.lsn, m.height, 0, past, visit),
             None => Ok(()),
         }
     }
 
     fn subtree(
         &self,
-        (pid, expected): (Pid, Lsn),
+        pid: Pid,
+        expected: Lsn,
         level: u32,
         base: u64,
         past: bool,
@@ -182,7 +183,7 @@ impl<R: Runtime> Pager<R> {
                     Lsn::from_raw(word(&page, 2 * slot + 1)),
                     base + slot as u64 * span,
                 );
-                if let Err(e) = self.subtree((child, lsn), level - 1, at, past, visit) {
+                if let Err(e) = self.subtree(child, lsn, level - 1, at, past, visit) {
                     if !past {
                         return Err(e);
                     }

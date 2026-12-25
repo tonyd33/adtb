@@ -862,7 +862,8 @@ impl<R: Runtime> Pager<R> {
         o: &Options,
         header: FileHeader,
         copy: u64,
-        (data, reads_only): (FileId, bool),
+        data: FileId,
+        reads_only: bool,
     ) -> Self {
         let alloc = Allocation::new(header.bitmap_groups);
         let marks = Marks::new(header.quarantine);
@@ -871,7 +872,8 @@ impl<R: Runtime> Pager<R> {
         let log = Log::new(header.log_block as usize, header.epoch, header.file_id);
         let segments = Segments::new(
             o.log_dir(),
-            (header.log_block as usize, header.segment_size),
+            header.log_block as usize,
+            header.segment_size,
             header.file_id,
             header.page_size as usize,
         );
@@ -948,7 +950,7 @@ impl<R: Runtime> Pager<R> {
             log_damage: Vec::new(),
             log_damage_full: false,
         };
-        let pager = Pager::assemble(rt, options, header, 1, (data, false));
+        let pager = Pager::assemble(rt, options, header, 1, data, false);
         pager.evidence().arm_created();
         let claimed = {
             let mut segments = pager.segments.lock(&pager.rt);
@@ -1431,7 +1433,7 @@ impl<R: Runtime> Pager<R> {
         edits: Vec<Vec<Edit>>,
         tail: Option<Record>,
     ) -> Lsn {
-        self.apply_freeing(guards, edits, None, (&mut [], tail))
+        self.apply_freeing(guards, edits, None, &mut [], tail)
     }
 
     /// Apply as [`Pager::apply`] does, for the allocation `new` when given: each page it
@@ -1447,7 +1449,8 @@ impl<R: Runtime> Pager<R> {
         guards: &mut [&mut PageExclusive<'_, R>],
         edits: Vec<Vec<Edit>>,
         new: Option<&Reservation<'_, R>>,
-        (stamps, tail): (&mut [Stamped<'_, '_, R>], Option<Record>),
+        stamps: &mut [Stamped<'_, '_, R>],
+        tail: Option<Record>,
     ) -> Lsn {
         let allocated: Vec<Pid> = new.map(|n| n.allocated().collect()).unwrap_or_default();
         let freed = new.map_or(&[][..], Reservation::freed);

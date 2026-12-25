@@ -1144,7 +1144,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                     tail_expected(mode, batches, planted, at),
                 ));
             }
-            let mut segments = Segments::new("log".into(), (TAIL_BLOCK, segment), [0; 16], 4096);
+            let mut segments = Segments::new("log".into(), TAIL_BLOCK, segment, [0; 16], 4096);
             segments.clear_tail(&mut drv, &mut image(), Lsn::from_raw(batches * block));
             segments.close(&mut drv);
             let after = drv

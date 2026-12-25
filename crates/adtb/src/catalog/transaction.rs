@@ -145,8 +145,13 @@ impl<'a, R: Runtime> Change<'a, R> {
         };
         let committed = txns.commit_stamped(
             pager,
-            (begun, None),
-            (stamps, &pids, change),
+            begun,
+            None,
+            mvcc::Also {
+                pids: &pids,
+                stamps,
+                change,
+            },
             |_| Ok::<(), mvcc::Error>(()),
             |_| {},
         );

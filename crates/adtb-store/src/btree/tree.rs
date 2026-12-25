@@ -1041,9 +1041,11 @@ impl BTree {
     pub(super) fn left_of<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-        (parent, before): ((Pid, &Node), Option<Pid>),
+        parent: (Pid, &Node),
+        before: Option<Pid>,
         j: usize,
-        (lpid, level): (Pid, u16),
+        lpid: Pid,
+        level: u16,
         low: &[u8],
     ) -> Result<Option<PageExclusive<'p, R>>, Error> {
         let (ppid, pn) = parent;

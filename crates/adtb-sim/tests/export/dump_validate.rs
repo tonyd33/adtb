@@ -103,7 +103,8 @@ fn edited(added: &[(&str, &str)]) -> Files {
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
         dump::write_dump(
             &rt,
-            (None, EDITED),
+            None,
+            EDITED,
             manifest.envelope,
             manifest.snapshot,
             &entries,
@@ -314,7 +315,8 @@ fn a_stream_of_another_row_shape_in_a_part_is_refused_as_damage() {
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
         dump::write_dump(
             &rt,
-            (None, "m"),
+            None,
+            "m",
             manifest.envelope,
             manifest.snapshot,
             &entries,
@@ -401,7 +403,8 @@ fn a_restore_resumes_a_generator_past_every_restored_key() {
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
         dump::write_dump(
             &rt,
-            (None, EDITED),
+            None,
+            EDITED,
             manifest.envelope,
             manifest.snapshot,
             &entries,

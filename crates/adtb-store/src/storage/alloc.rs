@@ -424,7 +424,7 @@ impl<R: Runtime> Pager<R> {
         for m in &mut maps {
             all.push(m.latch());
         }
-        let lsn = self.apply_freeing(&mut all, edits, Some(new), (&mut [], tail));
+        let lsn = self.apply_freeing(&mut all, edits, Some(new), &mut [], tail);
         state.committed(new.allocated(), groups.last().map(|g| g + 1));
         Ok(lsn)
     }

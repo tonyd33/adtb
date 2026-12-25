@@ -165,7 +165,7 @@ impl<R: Runtime> Pager<R> {
             return Err(e);
         }
         header.atomic_page_writes = options.atomic_page_writes;
-        let pager = Pager::assemble(rt, options, header, copy, (data, reads_only));
+        let pager = Pager::assemble(rt, options, header, copy, data, reads_only);
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
             Ok(recovery) => {
@@ -242,7 +242,7 @@ impl<R: Runtime> Pager<R> {
         if s.first != Some(from) || s.end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
         }
-        if self.reads_only() && !self.recovered(&mut img, &s, (from, redo)) {
+        if self.reads_only() && !self.recovered(&mut img, &s, from, redo) {
             return Err(OpenError::Unrecovered);
         }
         self.log()
@@ -336,7 +336,8 @@ impl<R: Runtime> Pager<R> {
         &self,
         img: &mut LogImage<S>,
         s: &Scan,
-        (from, redo): (Lsn, Lsn),
+        from: Lsn,
+        redo: Lsn,
     ) -> bool {
         let block = img.block();
         let mut replays = false;

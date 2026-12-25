@@ -48,7 +48,7 @@ fn folded(e: &mut Evidence) -> Option<Damage> {
 ///
 /// Panic if the unmapped flag differs from whether any is.
 fn unmapped(e: &Evidence) -> (Vec<(Pid, Damage)>, bool) {
-    let (pages, full, _) = e.begin_mapping(true);
+    let Begun { pages, full, .. } = e.begin_mapping(true);
     assert_eq!(
         !pages.is_empty() || full,
         e.unmapped_flag().any(),
@@ -64,11 +64,11 @@ fn unmapped(e: &Evidence) -> (Vec<(Pid, Damage)>, bool) {
 }
 
 /// Enter the mapping of each record of `begun` to the database.
-fn map(e: &mut Evidence, (pending, _, at): Begun) {
+fn map(e: &mut Evidence, begun: Begun) {
     e.mapped(
         false,
-        at,
-        pending.into_iter().map(|p| (p, database())).collect(),
+        begun.epoch,
+        begun.pages.into_iter().map(|p| (p, database())).collect(),
     );
 }
 
@@ -156,7 +156,7 @@ fn a_list_that_overflows_with_every_record_mapped_is_unmapped_until_it_maps() {
         unmapped(&e),
         "the full list is unmapped"
     );
-    let (_, _, at) = e.begin_mapping(true);
+    let Begun { epoch: at, .. } = e.begin_mapping(true);
     e.mapped(true, at, Vec::new());
     assert_eq!((Vec::new(), false), unmapped(&e), "the full list is mapped");
 }
@@ -176,14 +176,25 @@ fn a_write_out_that_exposes_a_record_a_hold_covered_leaves_it_unmapped_until_it_
     );
     e.written_out(&wrote_for_test(P));
     assert_eq!((vec![(P, STALE)], false), unmapped(&e));
-    let (pending, _, at) = e.begin_mapping(true);
+    let Begun {
+        pages: pending,
+        epoch: at,
+        ..
+    } = e.begin_mapping(true);
     e.mapped(false, at, vec![(pending[0], INCOMPLETE)]);
     assert_eq!(
         (vec![(P, STALE)], false),
         unmapped(&e),
         "an incomplete mapping leaves it unmapped"
     );
-    map(&mut e, (pending, false, at));
+    map(
+        &mut e,
+        Begun {
+            pages: pending,
+            full: false,
+            epoch: at,
+        },
+    );
     assert_eq!(
         (Vec::new(), false),
         unmapped(&e),
@@ -434,10 +445,8 @@ fn a_free_holds_a_refusal_as_the_free_copys_damage_and_ends_a_stale_one() {
 }
 
 /// Returns the records of `begun` still current.
-fn current(e: &Evidence, (pending, _, at): &Begun) -> Vec<Pid> {
-    let current = pending
-        .iter()
-        .filter(|p| e.stands(&Cause::Record(**p, *at)));
+fn current(e: &Evidence, begun: &Begun) -> Vec<Pid> {
+    let current = (begun.pages.iter()).filter(|p| e.stands(&Cause::Record(**p, begun.epoch)));
     current.map(Pending::pid).collect()
 }
 

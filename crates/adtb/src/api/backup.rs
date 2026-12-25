@@ -167,9 +167,8 @@ fn restored<R: Runtime>(
         },
         RestorePoint::Version(v) => Point::Before(v),
     };
-    let (manifest, _) =
-        storage::restore_to(rt, source, (path, &log_dir), (archive.as_deref(), point))
-            .map_err(refused)?;
+    let (manifest, _) = storage::restore_to(rt, source, path, &log_dir, archive.as_deref(), point)
+        .map_err(refused)?;
     Ok(Restored {
         manifest: manifest.text(),
         damaged: manifest.damaged.iter().map(|pid| pid.get()).collect(),

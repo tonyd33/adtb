@@ -480,9 +480,9 @@ fn a_writer_that_began_after_the_reader_committed_does_not_conflict() {
     read_key(&mut s, r, 1, &[E]);
     commit(&mut s, r).unwrap();
     let w = rw(&mut s, 3);
-    s.insert_entry(w, INDEX, (&key(1), E), HEAP).unwrap();
+    s.insert_entry(w, INDEX, &key(1), E, HEAP).unwrap();
     assert!(s.readers_before(w).is_empty());
-    s.insert_entry(keep, INDEX, (&key(1), E), HEAP).unwrap();
+    s.insert_entry(keep, INDEX, &key(1), E, HEAP).unwrap();
     assert_eq!(BTreeSet::from([r]), s.readers_before(keep));
 }
 
@@ -502,9 +502,9 @@ fn a_failure_names_the_other_transactions_of_its_conflict() {
     let mut s = Serializer::default();
     let (t1, t2, t3) = (rw(&mut s, 1), rw(&mut s, 2), rw(&mut s, 3));
     read_key(&mut s, t1, 1, &[E]);
-    s.insert_entry(t2, INDEX, (&key(1), E), HEAP).unwrap();
+    s.insert_entry(t2, INDEX, &key(1), E, HEAP).unwrap();
     read_key(&mut s, t2, 2, &[E]);
-    s.insert_entry(t3, INDEX, (&key(2), E), HEAP + 1).unwrap();
+    s.insert_entry(t3, INDEX, &key(2), E, HEAP + 1).unwrap();
     commit(&mut s, t3).unwrap();
     assert_eq!(Err(dangerous(&[1, 3], HEAP + 1)), commit(&mut s, t2));
 }
@@ -557,7 +557,7 @@ fn the_total_budget_promotes_the_largest_holders_locks() {
         read_key(&mut s, big, k, &[G]);
     }
     assert!(s.held() <= 4, "{} locks held", s.held());
-    s.insert_entry(w, INDEX, (&key(200), G), HEAP).unwrap();
+    s.insert_entry(w, INDEX, &key(200), G, HEAP).unwrap();
     s.write_at(w, HEAP, tid(6, 9)).unwrap();
     assert_eq!(BTreeSet::from([big]), s.readers_before(w));
 }

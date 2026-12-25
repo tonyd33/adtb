@@ -514,7 +514,8 @@ impl<R: Runtime> Stmt<'_, R> {
             self.db.session.ser.lock(&self.db.rt).insert_entry(
                 self.tx.serial()?,
                 stored.index.tree().root(),
-                (&encoded, ctor_id),
+                &encoded,
+                ctor_id,
                 own,
             )?;
             drop(latch);

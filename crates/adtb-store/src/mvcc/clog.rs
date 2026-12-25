@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use crate::runtime::Runtime;
 use crate::storage::{
     Damage, FIRST_EDITABLE, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid, Resolutions, Shape,
-    StaleCopy, Stamp, Unsettled, flags, format, header_edit, kind, kind_fault, lsn,
+    StaleCopy, Unsettled, flags, format, header_edit, kind, kind_fault, lsn,
 };
 
-use super::{Status, StatusError, Xid};
+use super::{Also, Status, StatusError, Xid};
 
 /// A status page holding ids in progress: its page, its first id, those ids, and the file's copy
 /// with its judgement when the page lost a write.
@@ -476,7 +476,7 @@ impl CommitLog {
                     (Ok(ids), refused) => break (page, refused, ids),
                     (Err(_), Some(stale)) => return Err(stale.refuse()),
                     (Err(_), None) => {
-                        if let Some(e) = self.refuse_status(pager, (n, pid), judge) {
+                        if let Some(e) = self.refuse_status(pager, n, pid, judge) {
                             return Err(e);
                         }
                     }
@@ -733,7 +733,7 @@ impl CommitLog {
                 return Ok(decoded);
             }
             drop(page);
-            if let Some(e) = self.refuse_status(pager, (n, pid), judge) {
+            if let Some(e) = self.refuse_status(pager, n, pid, judge) {
                 return Err(e);
             }
         }
@@ -745,7 +745,8 @@ impl CommitLog {
     fn refuse_status<R: Runtime, T>(
         &self,
         pager: &Pager<R>,
-        (n, pid): (u64, Pid),
+        n: u64,
+        pid: Pid,
         judge: impl Fn(&[u8]) -> Result<T, Shape>,
     ) -> Option<PageError> {
         let misnamed = std::cell::Cell::new(false);
@@ -782,23 +783,25 @@ impl CommitLog {
         pager.commit(x.get(), &[pid], |p| set_status(p[0], i, Status::Committed))
     }
 
-    /// Commit `x` as [`CommitLog::commit`] does, its commit record recording `time`, in
-    /// nanoseconds since the Unix epoch, with the schema version its migration brought the
-    /// database to, and the pages `also` names changed through its function
-    /// in the same batch, and each of `stamps` holding the commit's position.
+    /// Commit `x` as [`CommitLog::commit`] does, its commit record recording the time
+    /// `wall_nanos`, in nanoseconds since the Unix epoch, with the schema version `migrated` its
+    /// migration brought the database to, `also` changing its pages in the same batch and each of
+    /// its stamps holding the commit's position.
     pub(super) fn commit_at<R: Runtime>(
         &self,
         pager: &Pager<R>,
         x: Xid,
-        time: (u64, Option<u64>),
-        (pids, f): (&[Pid], impl FnOnce(&mut [&mut [u8]])),
-        stamps: &[Stamp],
+        wall_nanos: u64,
+        migrated: Option<u64>,
+        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
-        let pages: Vec<Pid> = std::iter::once(pid).chain(pids.iter().copied()).collect();
-        pager.commit_at(x.get(), time, (&pages, stamps), |p| {
+        let pages: Vec<Pid> = std::iter::once(pid)
+            .chain(also.pids.iter().copied())
+            .collect();
+        pager.commit_at(x.get(), wall_nanos, migrated, &pages, also.stamps, |p| {
             set_status(p[0], i, Status::Committed);
-            f(&mut p[1..]);
+            (also.change)(&mut p[1..]);
         })
     }
 

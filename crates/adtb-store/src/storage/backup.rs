@@ -501,7 +501,7 @@ impl<R: Runtime> Pager<R> {
         make_parent(&mut fs, &target, taken)?;
         let aside = fs.aside_dir(&target)?;
         let done = self
-            .build_aside(&mut fs, (run, holders), (&aside, None))
+            .build_aside(&mut fs, run, holders, &aside, None)
             .and_then(|manifest| {
                 fs.publish(&aside, &target, taken)?;
                 Ok(manifest)
@@ -517,12 +517,14 @@ impl<R: Runtime> Pager<R> {
     pub(super) fn build_aside(
         &self,
         fs: &mut Fs<R>,
-        run: (&mut BackupRun<'_>, Holders),
-        (aside, base): (&str, Option<&Base>),
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+        aside: &str,
+        base: Option<&Base>,
     ) -> Result<Manifest, BackupError> {
         fs.make_dirs(&inside(aside, PAGES), || read_failed(Lsn::MIN))?;
         fs.make_dirs(&inside(aside, LOG), || read_failed(Lsn::MIN))?;
-        let manifest = self.copy_to(fs, run, (aside, base))?;
+        let manifest = self.copy_to(fs, run, holders, aside, base)?;
         let path = inside(aside, MANIFEST);
         let file = fs.create(&path)?;
         fs.write_text(&path, &file, &manifest.text())?;
@@ -532,13 +534,15 @@ impl<R: Runtime> Pager<R> {
     fn copy_to(
         &self,
         fs: &mut Fs<R>,
-        (run, holders): (&mut BackupRun<'_>, Holders),
-        (aside, base): (&str, Option<&Base>),
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+        aside: &str,
+        base: Option<&Base>,
     ) -> Result<Manifest, BackupError> {
         self.flush_pages(usize::MAX);
         let (pin, at, groups) = self.pinned_checkpoint();
         let redo = pin.at();
-        let (mut parts, damaged) = self.copy_pages(fs, (run, holders), (aside, base))?;
+        let (mut parts, damaged) = self.copy_pages(fs, run, holders, aside, base)?;
         if self.is_quarantined(Quarantine::Database) {
             return Err(BackupError::Quarantined);
         }
@@ -575,8 +579,10 @@ impl<R: Runtime> Pager<R> {
     fn copy_pages(
         &self,
         fs: &mut Fs<R>,
-        (run, holders): (&mut BackupRun<'_>, Holders),
-        (aside, base): (&str, Option<&Base>),
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+        aside: &str,
+        base: Option<&Base>,
     ) -> Result<(Vec<Part>, BTreeSet<Pid>), BackupError> {
         let mut writer = PageWriter {
             fs,
@@ -590,7 +596,7 @@ impl<R: Runtime> Pager<R> {
         for n in Pid::FIRST_DATA.get()..self.file_pages() {
             let pid = Pid::from_raw(n);
             let copied = self
-                .page_as_stored(pid, (&mut *run, holders), &mut damaged)
+                .page_as_stored(pid, &mut *run, holders, &mut damaged)
                 .and_then(|page| {
                     let held = !damaged.contains(&pid) && base.is_some_and(|b| b.holds(pid, &page));
                     if held {
@@ -620,7 +626,8 @@ impl<R: Runtime> Pager<R> {
     fn page_as_stored(
         &self,
         pid: Pid,
-        (run, holders): (&mut BackupRun<'_>, Holders),
+        run: &mut BackupRun<'_>,
+        holders: Holders,
         damaged: &mut BTreeSet<Pid>,
     ) -> Result<Vec<u8>, BackupError> {
         let pool = || self.shared_resident(pid).map(|g| page::lsn(&g));
@@ -934,8 +941,10 @@ pub fn check_backup<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, Strin
 pub fn restore_to<R: Runtime>(
     rt: &R,
     source: &str,
-    (path, log_dir): (&str, &str),
-    to: (Option<&str>, Point),
+    path: &str,
+    log_dir: &str,
+    archive: Option<&str>,
+    to: Point,
 ) -> Result<(Manifest, Position), BackupError> {
     let mut fs = Fs::new(rt.clone());
     let (links, _) = chain::checked(&mut fs, source)?;
@@ -951,7 +960,7 @@ pub fn restore_to<R: Runtime>(
     let log_aside = fs.aside_dir(log_dir)?;
     let done = fs.aside_file(path).and_then(|(file_aside, file)| {
         let done = build_restored(
-            &mut fs, rt, &links, &file, &log_aside, &manifest, to.0, to.1,
+            &mut fs, rt, &links, &file, &log_aside, &manifest, archive, to,
         )
         .and_then(|end| {
             publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir)?;
@@ -976,7 +985,7 @@ pub fn restore_file<R: Runtime>(
     path: &str,
     log_dir: &str,
 ) -> Result<Manifest, BackupError> {
-    let (manifest, _) = restore_to(rt, source, (path, log_dir), (None, Point::Latest))?;
+    let (manifest, _) = restore_to(rt, source, path, log_dir, None, Point::Latest)?;
     Ok(manifest)
 }
 

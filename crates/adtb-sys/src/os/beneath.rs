@@ -79,8 +79,13 @@ pub(crate) fn stage(
 
 /// Rename `staged` to the path it was written beside, failing when an entry has that name.
 pub(crate) fn place(staged: &Staged) -> io::Result<()> {
-    let to = (&staged.dir, &*staged.name);
-    renameat((&staged.dir, &staged.partial), to, libc::RENAME_NOREPLACE)
+    renameat(
+        &staged.dir,
+        &staged.partial,
+        &staged.dir,
+        &staged.name,
+        libc::RENAME_NOREPLACE,
+    )
 }
 
 pub(crate) fn remove(staged: &Staged) -> io::Result<()> {
@@ -118,7 +123,7 @@ pub(super) fn perform(files: &Files, root: &File, op: Op) -> Outcome {
                 .map(|()| Done::Removed)
         }
         Op::Rename { from, to, replace } => {
-            rename(root, (&from, &to), replace).map(|()| Done::Renamed)
+            rename(root, &from, &to, replace).map(|()| Done::Renamed)
         }
         Op::CreateDir { dir } => io(leaf(root, &dir)).and_then(|(at, name)| create_dir(&at, &name)),
         other => panic!("a `Beneath` op runs a path op, not {:?}", other.kind()),
@@ -267,8 +272,10 @@ fn create_dir(dir: &OwnedFd, name: &CStr) -> Result<Done, IoError> {
 }
 
 fn renameat(
-    (from_dir, from): (&impl AsRawFd, &CStr),
-    (to_dir, to): (&impl AsRawFd, &CStr),
+    from_dir: &impl AsRawFd,
+    from: &CStr,
+    to_dir: &impl AsRawFd,
+    to: &CStr,
     flags: libc::c_uint,
 ) -> io::Result<()> {
     // SAFETY: both descriptors are open and both names NUL-terminated, outliving the call.
@@ -289,20 +296,20 @@ fn renameat(
     }
 }
 
-fn rename(root: &File, (from, to): (&str, &str), replace: bool) -> Result<(), IoError> {
+fn rename(root: &File, from: &str, to: &str, replace: bool) -> Result<(), IoError> {
     let (from_dir, from) = io(leaf(root, from))?;
     let (to_dir, to) = io(leaf(root, to))?;
-    let (a, b) = ((&from_dir, &*from), (&to_dir, &*to));
+    let renamed = |flags| renameat(&from_dir, &from, &to_dir, &to, flags);
     if replace {
-        return io(renameat(a, b, 0));
+        return io(renamed(0));
     }
-    match renameat(a, b, libc::RENAME_NOREPLACE) {
+    match renamed(libc::RENAME_NOREPLACE) {
         Err(e)
             if e.kind() == ErrorKind::AlreadyExists
                 && is_dir(&from_dir, &from)
                 && is_dir(&to_dir, &to) =>
         {
-            renameat(a, b, 0).map_err(|e| match e.kind() {
+            renamed(0).map_err(|e| match e.kind() {
                 ErrorKind::DirectoryNotEmpty => IoError::Exists,
                 _ => beneath_error(&e),
             })

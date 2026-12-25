@@ -291,7 +291,8 @@ impl Log {
 impl Segments {
     pub(crate) fn new(
         dir: String,
-        (block, segment): (usize, u64),
+        block: usize,
+        segment: u64,
         file_id: [u8; 16],
         page_size: usize,
     ) -> Segments {
@@ -884,8 +885,10 @@ impl<R: Runtime> Pager<R> {
     pub(crate) fn commit_at<F>(
         &self,
         xid: u64,
-        (wall_nanos, migrated): (u64, Option<u64>),
-        (pids, stamps): (&[Pid], &[Stamp]),
+        wall_nanos: u64,
+        migrated: Option<u64>,
+        pids: &[Pid],
+        stamps: &[Stamp],
         f: F,
     ) -> Result<Lsn, PageError>
     where
@@ -915,7 +918,7 @@ impl<R: Runtime> Pager<R> {
                 .collect();
             pager.with_latched(pids, |pager, plain| {
                 let edits = edits_by(plain.iter().map(|g| &***g), f);
-                pager.apply_freeing(plain, edits, None, (&mut stamped, Some(commit)))
+                pager.apply_freeing(plain, edits, None, &mut stamped, Some(commit))
             })
         })?
     }

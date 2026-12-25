@@ -581,7 +581,8 @@ impl Serializer {
         &mut self,
         id: SerialId,
         index: Pid,
-        (key, ctor): (&[u8], CtorId),
+        key: &[u8],
+        ctor: CtorId,
         heap: u32,
     ) -> Result<(), Conflict> {
         self.check(id)?;

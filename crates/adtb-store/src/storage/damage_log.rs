@@ -249,7 +249,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns whether a damage record of a page is not mapped this open, leaving out a full list.
     pub fn any_record_unmapped(&self) -> bool {
-        self.any_unmapped() && !self.evidence().begin_mapping(true).0.is_empty()
+        self.any_unmapped() && !self.evidence().begin_mapping(true).pages.is_empty()
     }
 
     /// Map as [`Pager::map_at`] does for a commit, leaving out each record whose last mapping
@@ -331,12 +331,13 @@ impl<R: Runtime> Pager<R> {
     /// Returns each object whose mark failed, with why.
     fn map_records(
         &self,
-        (pages, full, begun): Begun,
+        begun: Begun,
         phase: Phase,
         holders: impl FnOnce(&BTreeSet<Pid>) -> HeldBy,
         order: &impl Orders,
         step: impl Fn(Map),
     ) -> BTreeMap<Quarantine, MarkFailure> {
+        let Begun { pages, full, epoch } = begun;
         step(Map::Begun);
         let list = BTreeSet::from([Holder::DamageList]);
         let overflow = policy::marks(Cause::Full.fault(), list.clone(), phase);
@@ -349,7 +350,7 @@ impl<R: Runtime> Pager<R> {
             holders(&pages.iter().map(Pending::pid).collect())
         };
         for p in pages {
-            let cause = Cause::Record(p, begun);
+            let cause = Cause::Record(p, epoch);
             let held = if full {
                 None
             } else {
@@ -394,8 +395,8 @@ impl<R: Runtime> Pager<R> {
                 .filter_map(Mark::durable)
                 .any(|o| failed.contains_key(&o));
         let mut evidence = self.evidence();
-        evidence.unwritten(begun, unwritten);
-        evidence.mapped(full, begun, mapped);
+        evidence.unwritten(epoch, unwritten);
+        evidence.mapped(full, epoch, mapped);
         failed
     }
 

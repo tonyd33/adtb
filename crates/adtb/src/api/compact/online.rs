@@ -318,7 +318,8 @@ impl<R: Runtime> Engine<R> {
         );
         storage::publish_database(
             &self.rt,
-            (&work.aside, &aside_log.log_dir()),
+            &work.aside,
+            &aside_log.log_dir(),
             &work.into,
             &into_log.log_dir(),
         )

@@ -196,7 +196,8 @@ fn edited(seed: u64) -> (Files, bool) {
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
         storage::write_dump(
             &rt,
-            (None, EDITED),
+            None,
+            EDITED,
             manifest.envelope,
             manifest.snapshot,
             &entries,

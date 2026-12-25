@@ -91,7 +91,7 @@ impl BTree {
         let (mut parent, passed) = self.latch(pager, self.root(), key, level + 1)?;
         let ppid = parent.pid();
         let only = latched(&parent, ppid, self.owner())?.count() == 1;
-        let done = match self.unlink_under(pager, (&mut parent, before), low, level) {
+        let done = match self.unlink_under(pager, &mut parent, before, low, level) {
             Err(Error::Rot(Rot::Malformed(p))) if p == ppid => {
                 Err(Error::Page(parent.refuse(Shape::Frame)))
             }
@@ -120,7 +120,8 @@ impl BTree {
     fn moved<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        (ln, lpid): (&Node, Pid),
+        ln: &Node,
+        lpid: Pid,
         key: &[u8],
     ) -> Result<Option<Vec<Item>>, Error> {
         let moved = match (ln.level(), ln.count()) {
@@ -162,7 +163,8 @@ impl BTree {
     fn doomed<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-        (parent, before): (&PageExclusive<'p, R>, Option<Pid>),
+        parent: &PageExclusive<'p, R>,
+        before: Option<Pid>,
         low: Option<&[u8]>,
         level: u16,
     ) -> Result<Option<Doomed<'p, R>>, Error> {
@@ -174,7 +176,7 @@ impl BTree {
         };
         let left = match low {
             None => None,
-            Some(low) => match self.left_of(pager, ((ppid, &pn), before), j, (lpid, level), low)? {
+            Some(low) => match self.left_of(pager, (ppid, &pn), before, j, lpid, level, low)? {
                 Some(x) => Some(x),
                 None => return Ok(None),
             },
@@ -188,7 +190,7 @@ impl BTree {
         let (Some(rpid), Some(lhigh)) = (lf.right, lf.high) else {
             return Ok(None);
         };
-        let Some(moved) = self.moved(pager, (&ln, lpid), key)? else {
+        let Some(moved) = self.moved(pager, &ln, lpid, key)? else {
             return Ok(None);
         };
         let cost = moved.iter().map(Item::cost).sum::<usize>();
@@ -213,11 +215,12 @@ impl BTree {
     fn unlink_under<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-        (parent, before): (&mut PageExclusive<'p, R>, Option<Pid>),
+        parent: &mut PageExclusive<'p, R>,
+        before: Option<Pid>,
         low: Option<&[u8]>,
         level: u16,
     ) -> Result<bool, Error> {
-        let Some(d) = self.doomed(pager, (parent, before), low, level)? else {
+        let Some(d) = self.doomed(pager, parent, before, low, level)? else {
             return Ok(false);
         };
         let Doomed {

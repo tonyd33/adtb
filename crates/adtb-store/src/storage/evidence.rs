@@ -268,7 +268,11 @@ impl Cause {
 pub(super) struct Epoch(u64);
 
 /// The records a mapping takes, whether a full list is unmapped, and the epoch it begins at.
-pub(super) type Begun = (Vec<Pending>, bool, Epoch);
+pub(super) struct Begun {
+    pub(super) pages: Vec<Pending>,
+    pub(super) full: bool,
+    pub(super) epoch: Epoch,
+}
 
 /// A file's copy of a page as read: its LSN and verdict.
 pub(super) type FileCopy = (Lsn, Verdict);
@@ -1163,7 +1167,11 @@ impl Evidence {
             let of = p.incarnation.generation;
             Some(Pending { pid, damage, of })
         });
-        (pages.collect(), self.tally.full_unmapped(), self.epoch)
+        Begun {
+            pages: pages.collect(),
+            full: self.tally.full_unmapped(),
+            epoch: self.epoch,
+        }
     }
 
     /// Returns what the damage of `pid` was mapped to this open, `None` while it is not mapped.

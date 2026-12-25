@@ -67,7 +67,7 @@ fn a_stamped_commit_waits_for_its_heap_page_before_it_latches_a_commit_log_page(
                 committing.store(true, Ordering::SeqCst);
                 let tid = Tid::new(heap.get(), 0).expect("a page id fits a TID");
                 let stamp = Stamp::new(tid, 0, body);
-                (pager.commit_at(1, (0, None), (&[clog], &[stamp]), |_| {})).expect("the commit");
+                (pager.commit_at(1, 0, None, &[clog], &[stamp], |_| {})).expect("the commit");
             })
         };
         rt.join(writer);

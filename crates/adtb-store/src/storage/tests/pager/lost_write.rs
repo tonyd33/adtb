@@ -235,7 +235,7 @@ fn log_image<R: Runtime>(rt: R, layout: Layout) -> Option<(FileHeader, LogImage<
     let (first, second) = (copy(&mut drv, 0), copy(&mut drv, 1));
     let (_, header) = header::choose(first, second)?;
     let block = layout.log_block as usize;
-    let mut segments = Segments::new(o.log_dir(), (block, o.segment_size), header.file_id, PAGE);
+    let mut segments = Segments::new(o.log_dir(), block, o.segment_size, header.file_id, PAGE);
     let img = segments.load(&mut drv);
     Some((header, img))
 }

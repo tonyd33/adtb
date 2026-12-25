@@ -23,7 +23,12 @@ use super::{
 
 /// The pages a commit changes in the batch of its commit record, the stamps it fills, and the
 /// change it makes to those pages, which takes them in order.
-type Also<'a, F> = (&'a [Pid], &'a [Stamp], F);
+#[derive(Debug)]
+pub struct Also<'a, F> {
+    pub pids: &'a [Pid],
+    pub stamps: &'a [Stamp],
+    pub change: F,
+}
 
 /// The number of ids one xid allocation record reserves.
 pub(crate) const RESERVATION: u64 = 1024;
@@ -454,7 +459,11 @@ impl<R: Runtime> Transactions<R> {
             None,
             |_| Ok(()),
             |_| {},
-            (&[pid], &[], |p: &mut [&mut [u8]]| also(&mut *p[0])),
+            Also {
+                pids: &[pid],
+                stamps: &[],
+                change: |p: &mut [&mut [u8]]| also(&mut *p[0]),
+            },
         )
         .map_err(either)
     }
@@ -479,12 +488,22 @@ impl<R: Runtime> Transactions<R> {
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
-        self.commit_also(pager, begun, read, check, then, (&[], &[], |_| {}))
+        self.commit_also(
+            pager,
+            begun,
+            read,
+            check,
+            then,
+            Also {
+                pids: &[],
+                stamps: &[],
+                change: |_: &mut [&mut [u8]]| {},
+            },
+        )
     }
 
-    /// Commit the writer of `begun` as [`Transactions::commit_with`] does, each of `stamps`
-    /// holding the position of its commit record, and the pages `pids` changed through `also`,
-    /// which takes them in that order.
+    /// Commit the writer of `begun` as [`Transactions::commit_with`] does, the stamps
+    /// and the pages of `also` changed in the log batch of its commit record.
     ///
     /// Postconditions:
     /// - On success the commit record, every stamp and the change of `also` lie in one log
@@ -499,12 +518,13 @@ impl<R: Runtime> Transactions<R> {
     pub fn commit_stamped<E: From<Error>>(
         &self,
         pager: &Pager<R>,
-        (begun, read): (Begun, Option<Lsn>),
-        (stamps, pids, also): (&[Stamp], &[Pid], impl FnOnce(&mut [&mut [u8]])),
+        begun: Begun,
+        read: Option<Lsn>,
+        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
-        self.commit_also(pager, Some(begun), read, check, then, (pids, stamps, also))
+        self.commit_also(pager, Some(begun), read, check, then, also)
     }
 
     /// Commit as [`Transactions::commit_with`] does, a writer's commit record logged in one batch
@@ -597,15 +617,14 @@ impl<R: Runtime> Transactions<R> {
         st: &mut State,
         pager: &Pager<R>,
         x: Xid,
-        (pids, stamps, also): Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Error> {
         let migrated = st.migrating.get(&x).copied();
         let time = (nanos(self.rt.wall()) / 1000 * 1000).max(st.last_time);
         if let Some(past) = self.history.get() {
             past.record_commit(pager, x, time).map_err(Error::History)?;
         }
-        let committed =
-            (self.clog.read(&self.rt)).commit_at(pager, x, (time, migrated), (pids, also), stamps);
+        let committed = (self.clog.read(&self.rt)).commit_at(pager, x, time, migrated, also);
         let lsn = self.checked(committed)?;
         st.last_commit = Some(lsn);
         st.last_time = time;
