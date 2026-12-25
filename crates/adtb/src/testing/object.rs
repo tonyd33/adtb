@@ -3,7 +3,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 use crate::btree::{BTree, Index};
-use crate::heap::{Flags, Header, Heap, Version};
+use crate::heap::{Headed, Heap, Version};
 use crate::key::{CtorId, Entry, KeySchema, Tid, Value};
 use crate::mvcc::{Status, StatusError, Xid};
 use crate::plan::{HeapId, IndexId};
@@ -379,9 +379,8 @@ impl<'a, R: Runtime> Testing<'a, R> {
             .read(self.db.tested_pager(), tid)?)
     }
 
-    /// Returns the TID, header and flags of every version of heap `object`, in directory order
-    /// and then slot order.
-    pub fn headers(self, object: Object) -> Result<Vec<(Tid, Header, Flags)>, Failed> {
+    /// Returns every version of heap `object`, in directory order and then slot order.
+    pub fn headers(self, object: Object) -> Result<Vec<Headed>, Failed> {
         Ok(self.heap_object(object)?.headers(self.db.tested_pager())?)
     }
 

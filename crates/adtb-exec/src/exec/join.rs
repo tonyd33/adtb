@@ -36,8 +36,15 @@ pub(super) struct Deferral {
     parts: Vec<Writer>,
 }
 
+/// A step of a chain of a query, by the chain's place among those of the query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct StepOf {
+    pub(super) chain: usize,
+    pub(super) step: usize,
+}
+
 /// The deferrals of a query's evaluation, by chain and step.
-pub(super) type Deferred = BTreeMap<(usize, usize), Deferral>;
+pub(super) type Deferred = BTreeMap<StepOf, Deferral>;
 
 /// The rows of one probe waiting for one partition.
 struct Waiting {
@@ -70,9 +77,15 @@ fn part(key: &Val, parts: usize) -> usize {
     (h.finish() % parts as u64) as usize
 }
 
-fn pair(mut rec: Vec<Val>) -> Result<(Val, Val), Error> {
+/// A spilled pair.
+struct Pair {
+    key: Val,
+    value: Val,
+}
+
+fn pair(mut rec: Vec<Val>) -> Result<Pair, Error> {
     match (rec.pop(), rec.pop(), rec.is_empty()) {
-        (Some(b), Some(a), true) => Ok((a, b)),
+        (Some(b), Some(a), true) => Ok(Pair { key: a, value: b }),
         _ => Err(Rot::SpillNotPair.into()),
     }
 }
@@ -180,7 +193,10 @@ impl<R: Runtime> Ctx<R> {
                 };
                 let mut d = run.deferred.lock(&self.rt);
                 let w = d
-                    .entry((Arc::as_ptr(c) as usize, at))
+                    .entry(StepOf {
+                        chain: Arc::as_ptr(c) as usize,
+                        step: at,
+                    })
                     .or_insert_with(|| Deferral {
                         chain: c.clone(),
                         step: at,
@@ -298,7 +314,7 @@ impl<R: Runtime> Ctx<R> {
                 break true;
             }
             arena.grow(n)?;
-            let (k, e) = pair(rec)?;
+            let Pair { key: k, value: e } = pair(rec)?;
             rows.entry(k.fields()?.to_vec()).or_default().push(e);
         };
         Ok((
@@ -327,7 +343,7 @@ impl<R: Runtime> Ctx<R> {
             let mut bound = Vec::new();
             while bound.len() < self.options.morsel_rows.max(1) {
                 let Some(rec) = recs.read()? else { break };
-                let (k, vs) = pair(rec)?;
+                let Pair { key: k, value: vs } = pair(rec)?;
                 keys.insert(bound.len() as u32, k.fields()?.to_vec());
                 let row = vs
                     .fields()?

@@ -19,10 +19,10 @@ use crate::storage::PageError;
 #[cfg(test)]
 mod tests;
 
-pub use clog::CommitLog;
 pub(crate) use clog::Settling;
 #[cfg(any(test, feature = "testing"))]
 pub use clog::statuses_of;
+pub use clog::{CommitLog, UnresolvedPage};
 pub use conflict::{Probe, Write};
 pub use fate::{Fate, Horizon, Rule};
 pub use past::{Marker, Past};
@@ -37,7 +37,7 @@ pub use txn::{Also, Begun, Committed, Hold, PastError, Pinned, Taken, Transactio
 pub use vacuuming::{Busy, Holder, Vacuuming};
 pub use wait::{Gate, Gated, Waits, Watch};
 use watermark::SnapshotId;
-pub use watermark::{Holds, Label, Scope};
+pub use watermark::{FirstHold, Holds, Label, Scope};
 pub use writers::Writers;
 pub use xid::Xid;
 

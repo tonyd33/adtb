@@ -47,7 +47,7 @@ impl Space {
         &self,
         pager: &Pager<R>,
         pid: Pid,
-        parent: Parent,
+        parent: Option<Parent>,
     ) -> Result<bool, PageError> {
         let Some(node) = self
             .node(&mut Stage::new(), pager, pid, parent)

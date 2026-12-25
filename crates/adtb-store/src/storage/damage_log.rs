@@ -15,8 +15,8 @@ use super::order::{Opening, Ordered, Orders};
 use super::page::{self, HEADER_LEN, PageKind};
 use super::pager::{PageError, PageExclusive, Pager};
 use super::policy::{self, Holder, Mark, Pageless, Phase};
-use super::quarantine::{HeldBy, MarkFailure, Quarantine};
-use super::record::{damage_of, damage_words};
+use super::quarantine::{HeldBy, MarkFailure, Marked, Quarantine};
+use super::record::{DamageWords, damage_of, damage_words};
 use super::{Lsn, Pid};
 
 const FORMAT: u16 = 1;
@@ -150,7 +150,11 @@ fn decode(page: &[u8]) -> Option<Recorded> {
 /// Write `r` to list page `page`, its pages first, as many entries as fit.
 fn encode(page: &mut [u8], r: &Recorded) {
     let pages = r.pages.iter().map(|(pid, &d)| {
-        let (kind, a, b) = damage_words(d);
+        let DamageWords {
+            kind,
+            first: a,
+            second: b,
+        } = damage_words(d);
         assert!(
             pid.get() >> KIND_SHIFT == 0,
             "a page id leaves the top byte of its word for the kind"
@@ -288,8 +292,8 @@ impl<R: Runtime> Pager<R> {
             return Err(Unheld);
         }
         let causes = vec![(Cause::Pageless(fault), BTreeSet::from([holder]))];
-        let (_, objects, marked) = self.set_standing(order, phase, causes, None);
-        Ok(objects.into_iter().map(|o| (o, marked)).collect())
+        let Marked { objects, kept } = self.set_standing(order, phase, causes, None);
+        Ok(objects.into_iter().map(|o| (o, kept)).collect())
     }
 
     /// Set what the refusal `e` of a page of `holder` marks during `opening`, holding a mark for
@@ -316,9 +320,9 @@ impl<R: Runtime> Pager<R> {
 
     fn map_open(&self, cause: Cause, holder: Holder, opening: &Opening) -> OpenMarks {
         let causes = vec![(cause, BTreeSet::from([holder]))];
-        let (_, objects, marked) =
+        let Marked { objects, kept } =
             self.set_standing(opening, Phase::Opening, causes, Some(opening));
-        objects.into_iter().map(|o| (o, marked)).collect()
+        objects.into_iter().map(|o| (o, kept)).collect()
     }
 
     /// Find the holders of each of `pages` with `holders` and map the page to what they mark
@@ -378,9 +382,9 @@ impl<R: Runtime> Pager<R> {
         if full {
             causes.push((Cause::Full, list));
         }
-        let (_, objects, marked) = self.set_standing(order, phase, causes, None);
+        let Marked { objects, kept } = self.set_standing(order, phase, causes, None);
         step(Map::Marked);
-        let failed: BTreeMap<Quarantine, MarkFailure> = match marked {
+        let failed: BTreeMap<Quarantine, MarkFailure> = match kept {
             Ok(()) => BTreeMap::new(),
             Err(e) => objects.into_iter().map(|o| (o, e)).collect(),
         };

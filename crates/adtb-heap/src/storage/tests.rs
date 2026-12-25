@@ -692,7 +692,7 @@ fn refused_then_freed(pid: Pid, pages: &[Pid], sim: &mut Sim) -> ([Lsn; 4], adtb
         pager.flush_pages(usize::MAX);
         let dirty = Probe::of(pager).dirty();
         assert_eq!(Some(&first), dirty.get(&pid), "{dirty:?}");
-        let (ck, _, _) = pager.log_checkpoint_tested();
+        let ck = pager.log_checkpoint_tested();
         pager.release(Quarantine::Database).unwrap();
         let freed = pager.free(pid).unwrap();
         pager.flush_log();

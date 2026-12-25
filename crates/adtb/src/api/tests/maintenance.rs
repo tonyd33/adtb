@@ -139,16 +139,16 @@ fn a_file_of_another_file_format_is_refused_at_open_naming_it() {
         ((f + 1, f - 1), Some(too_new(f + 1))),
         ((f, f), None),
     ];
-    for (formats, refused) in cases {
+    for ((lowest, highest), refused) in cases {
         let mut file = created.clone();
-        storage::set_formats(&mut file, super::super::PAGE_SIZE as usize, formats);
+        storage::set_formats(&mut file, super::super::PAGE_SIZE as usize, lowest, highest);
         std::fs::write(&path, &file).unwrap();
         let opened = Database::open_in(rt(), "f.adt", &Log::default(), &options);
         let got = opened.map(|db| db.close().expect("the open file closes"));
         assert_eq!(
             refused.map(|e| format!("{e:?}")),
             got.err().map(|e| format!("{e:?}")),
-            "formats {formats:?}"
+            "formats {lowest} to {highest}"
         );
     }
 }

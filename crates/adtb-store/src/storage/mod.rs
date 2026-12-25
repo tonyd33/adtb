@@ -101,10 +101,10 @@ pub use quarantine::{HeldBy, MarkFailure, Quarantine, Release, Stopped};
 #[cfg(any(test, feature = "testing"))]
 pub use record::Edit;
 pub use record::{Malformed, Reader};
-pub use stamp::{Body, LoggedCommit, POSITION_LEN, Stamp};
+pub use stamp::{Body, LoggedCommit, LoggedStamp, POSITION_LEN, Stamp};
 #[cfg(any(test, feature = "testing"))]
 pub use verify::Verification;
-pub use verify::{Finding, RetainedLog, Unread};
+pub use verify::{Finding, LoggedMarker, RetainedLog, Unread};
 #[cfg(any(test, feature = "testing"))]
 pub use {quarantine::decode, record::Record};
 

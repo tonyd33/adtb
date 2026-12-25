@@ -104,6 +104,17 @@ pub(super) fn log<R: Runtime>(
     position.lsn
 }
 
+/// A stamp logged with a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoggedStamp {
+    pub pid: Pid,
+    /// The epoch it holds.
+    pub epoch: u64,
+    /// Whether a full image of the page lies in the run of images right before the stamps, where a
+    /// stamp whose page owes an image logs it.
+    pub imaged: bool,
+}
+
 /// A commit record of the retained log with the stamps logged before it in its batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggedCommit {
@@ -111,10 +122,8 @@ pub struct LoggedCommit {
     pub batch: usize,
     pub lsn: Lsn,
     pub xid: u64,
-    /// Each stamp of the run of stamps right before it: the page, the epoch it holds, and whether
-    /// a full image of the page lies in the run of images right before the stamps, where a stamp
-    /// whose page owes an image logs it.
-    pub stamps: Vec<(Pid, u64, bool)>,
+    /// Each stamp of the run of stamps right before it.
+    pub stamps: Vec<LoggedStamp>,
 }
 
 impl<R: Runtime> super::pager::Pager<R> {
@@ -161,8 +170,12 @@ impl<R: Runtime> super::pager::Pager<R> {
                         _ => None,
                     })
                     .collect();
-                let mut stamps: Vec<(Pid, u64, bool)> = (run.into_iter())
-                    .map(|(pid, epoch)| (pid, epoch, images.contains(&pid)))
+                let mut stamps: Vec<LoggedStamp> = (run.into_iter())
+                    .map(|(pid, epoch)| LoggedStamp {
+                        pid,
+                        epoch,
+                        imaged: images.contains(&pid),
+                    })
                     .collect();
                 stamps.reverse();
                 out.push(LoggedCommit {

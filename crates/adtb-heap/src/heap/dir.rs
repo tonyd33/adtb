@@ -124,17 +124,30 @@ fn max_category(node: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
-/// The page, level and capacity of a directory page: its children are one level below it and
-/// share its capacity.
-type Parent = Option<(Pid, u32, u64)>;
+/// A directory page: its children are one level below it and share its capacity.
+#[derive(Clone, Copy, Debug)]
+struct Parent {
+    pid: Pid,
+    level: u32,
+    capacity: u64,
+}
 
-fn parent_of(pid: Pid, node: &[u8]) -> Parent {
-    Some((pid, level(node), capacity(node)))
+fn parent_of(pid: Pid, node: &[u8]) -> Option<Parent> {
+    Some(Parent {
+        pid,
+        level: level(node),
+        capacity: capacity(node),
+    })
 }
 
 /// Returns how `node` is out of shape as a directory page of `owner` whose entries fit its page,
 /// a child of `parent` when there is one, at a level `l` with `capacity^l` below [`POSITIONS`].
-fn misshapen(node: &impl Owned, owner: u32, page_size: usize, parent: Parent) -> Option<Shape> {
+fn misshapen(
+    node: &impl Owned,
+    owner: u32,
+    page_size: usize,
+    parent: Option<Parent>,
+) -> Option<Shape> {
     if storage::kind(node) != PageKind::FreeSpaceMap as u16 {
         return Some(storage::kind_fault(node));
     }
@@ -145,7 +158,7 @@ fn misshapen(node: &impl Owned, owner: u32, page_size: usize, parent: Parent) ->
     let framed = (2..=u64::from(max_fanout(page_size))).contains(&cap)
         && count(node) as u64 <= cap
         && cap.checked_pow(level(node)).is_some_and(|s| s < POSITIONS)
-        && parent.is_none_or(|(_, l, c)| l == level(node) + 1 && c == cap);
+        && parent.is_none_or(|p| p.level == level(node) + 1 && p.capacity == cap);
     (!framed).then_some(Shape::Frame)
 }
 
@@ -423,16 +436,16 @@ impl Space {
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
         pid: Pid,
-        parent: Parent,
+        parent: Option<Parent>,
     ) -> Result<Vec<u8>, Fault> {
-        let level = parent.map_or(Level::Root, |(_, l, _)| Level::At(l.saturating_sub(1)));
+        let level = parent.map_or(Level::Root, |p| Level::At(p.level.saturating_sub(1)));
         let node = stage.read_any(pager, Rank::Dir { level, pid });
         let node = node.map_err(Fault::Page)?;
         match misshapen(&node, self.owner, pager.page_size(), parent) {
             None => Ok(node.into_bytes()),
             Some(shape) => {
-                let rank = self.rank(pid, parent.map_or(0, |(_, l, _)| l.saturating_sub(1)));
-                let named_by = parent.map(|(p, l, _)| self.rank(p, l));
+                let rank = self.rank(pid, parent.map_or(0, |p| p.level.saturating_sub(1)));
+                let named_by = parent.map(|p| self.rank(p.pid, p.level));
                 Err(Fault::Shape(Blame::of(
                     rank,
                     named_by,
@@ -484,7 +497,7 @@ impl Space {
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
         pid: Pid,
-        parent: Parent,
+        parent: Option<Parent>,
     ) -> Result<Option<Vec<u8>>, Refused> {
         loop {
             match self.read(stage, pager, pid, parent) {
@@ -532,13 +545,13 @@ impl Space {
         let Some(root) = self.root else {
             return Ok(out);
         };
-        let mut todo = vec![(root, None, 0)];
+        let mut todo: Vec<(Pid, Option<Parent>, u64)> = vec![(root, None, 0)];
         let mut seen = BTreeSet::new();
         while let Some((pid, parent, base)) = todo.pop() {
             if !seen.insert(pid)
-                && let Some((p, l, _)) = parent
+                && let Some(p) = parent
             {
-                let blame = Blame::new(self.rank(p, l), Shape::Frame, Holds::Names(pid));
+                let blame = Blame::new(self.rank(p.pid, p.level), Shape::Frame, Holds::Names(pid));
                 return Err(fault(Fault::Shape(blame)));
             }
             let node = self

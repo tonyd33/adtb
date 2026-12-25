@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use super::files::Files;
 use super::host_thread;
 use super::queue::{Key, Waiter};
-use super::ready::{Found, Ready};
+use super::ready::{Cancelled, Found, Ready};
 use super::sockets::{self, Attempt, Job, Sockets};
 use crate::runtime::{Done, IoError, Op};
 
@@ -208,7 +208,12 @@ impl Pool {
                 }
             }
             Attempt::Wait(job) => {
-                if let Err((job, waiter, cancel)) = net.ready.park(job, waiter) {
+                if let Err(Cancelled {
+                    job,
+                    waiter,
+                    cancel,
+                }) = net.ready.park(job, waiter)
+                {
                     withdraw(job, waiter, cancel);
                 }
             }

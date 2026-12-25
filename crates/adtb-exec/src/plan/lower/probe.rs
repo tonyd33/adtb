@@ -4,10 +4,11 @@ use adtb_lang::kernel::{Form, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
 
+use super::movable::EqualSides;
 use super::{
-    Access, BuildKey, Fixed, Fixes, HEAP_ROWS, IndexProbe, Limit, Movable, Moved, PROBE_COST,
-    PROBE_ROWS, Planner, QueryCx, Scope, Slot, Span, chain, erase, is_nothing, nothing, prepend,
-    union,
+    Access, BuildKey, EqualKey, Fixed, Fixes, HEAP_ROWS, IndexProbe, Limit, Movable, Moved,
+    PROBE_COST, PROBE_ROWS, Planner, QueryCx, Scope, Slot, Span, chain, erase, is_nothing, nothing,
+    prepend, union,
 };
 use crate::plan::{
     Broken, Build, BuildId, Chain, Element, End, Error, IndexDesc, Lookup, Pipeline, RangeBound,
@@ -365,8 +366,8 @@ impl Planner<'_> {
                     let bound = |below: bool| {
                         limits
                             .iter()
-                            .find(|(g, b, _)| g == f && *b == below)
-                            .map(|l| l.2)
+                            .find(|l| l.field == *f && l.from_below == below)
+                            .map(|l| l.bound)
                     };
                     let span = Span {
                         lo: bound(true),
@@ -433,7 +434,11 @@ impl Planner<'_> {
                     value: self.part(&c, other)?.place(),
                     inclusive,
                 };
-                return Some((f, below, bound));
+                return Some(Limit {
+                    field: f,
+                    from_below: below,
+                    bound,
+                });
             }
         }
         None
@@ -676,13 +681,14 @@ impl Planner<'_> {
         for (slot, c) in prefix.iter() {
             if self.reads_any(&c, &sc.local) {
                 if self.rw.hash_join
-                    && let Some((build, probe)) = self.equal_sides(&c, |p, build, probe| {
-                        p.reads(build, &[y])
-                            && !p.reads_any(build, &sc.local)
-                            && !p.reads(probe, &[y])
-                    })
+                    && let Some(EqualSides { build, probe }) =
+                        self.equal_sides(&c, |p, build, probe| {
+                            p.reads(build, &[y])
+                                && !p.reads_any(build, &sc.local)
+                                && !p.reads(probe, &[y])
+                        })
                 {
-                    keys.push((slot, build, probe));
+                    keys.push(EqualKey { slot, build, probe });
                 }
             } else if self.reads(&c, &[y]) {
                 filters.push((slot, c));
@@ -745,7 +751,12 @@ impl Planner<'_> {
                 let n = if keys.is_empty() { kept } else { 1.0 };
                 let mut moved = Vec::new();
                 let (mut build_keys, mut probe) = (Vec::new(), Vec::new());
-                for (s, b, p) in keys {
+                for EqualKey {
+                    slot: s,
+                    build: b,
+                    probe: p,
+                } in keys
+                {
                     moved.push(s);
                     build_keys.push(b);
                     probe.push(p);

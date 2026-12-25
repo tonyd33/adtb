@@ -266,7 +266,7 @@ fn vacuum_in_place_and_pruning_on_access_keep_what_the_window_keeps() {
         let marks = history_of(&mut db, 3, 30, 6);
         let headers = |db: &Db| -> HashSet<(Tid, Writers)> {
             let hs = db.heap().headers(&db.pager).expect("headers");
-            hs.into_iter().map(|(t, h, _)| (t, h.writers)).collect()
+            hs.into_iter().map(|h| (h.tid, h.header.writers)).collect()
         };
         let before = headers(&db);
         let report = db.vacuum_in_place();

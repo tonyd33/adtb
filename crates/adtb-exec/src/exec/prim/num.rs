@@ -85,6 +85,12 @@ impl Rounding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Big(Vec<u64>);
 
+/// A quotient and its remainder.
+struct Divided {
+    quotient: Big,
+    remainder: Big,
+}
+
 impl Big {
     fn of(v: u128) -> Big {
         Big(vec![v as u64, (v >> 64) as u64]).trim()
@@ -155,7 +161,7 @@ impl Big {
     }
 
     /// Returns the quotient and remainder of `self / d`, `d > 0`.
-    fn divmod(&self, d: &Big) -> (Big, Big) {
+    fn divmod(&self, d: &Big) -> Divided {
         let mut q = Big(vec![0; self.0.len()]);
         let mut r = Big(Vec::new());
         for i in (0..self.bits()).rev() {
@@ -165,7 +171,10 @@ impl Big {
                 q.0[i / 64] |= 1 << (i % 64);
             }
         }
-        (q.trim(), r)
+        Divided {
+            quotient: q.trim(),
+            remainder: r,
+        }
     }
 
     fn to_u128(&self) -> Option<u128> {
@@ -197,7 +206,10 @@ pub(super) fn decimal_div(
     } else {
         d = d.times_pow10(e.unsigned_abs());
     }
-    let (q, rem) = n.divmod(&d);
+    let Divided {
+        quotient: q,
+        remainder: rem,
+    } = n.divmod(&d);
     let mut q = q
         .to_u128()
         .and_then(|q| i128::try_from(q).ok())

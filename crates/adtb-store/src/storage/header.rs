@@ -305,7 +305,7 @@ pub(super) fn opened_format(h: &FileHeader) -> Result<(), OpenError> {
 /// Rewrite both header copies of `file`, the bytes of a file of `page`-byte pages, to record the
 /// formats `lowest` and `highest`.
 #[cfg(any(test, feature = "testing"))]
-pub fn set_formats(file: &mut [u8], page: usize, (lowest, highest): (u16, u16)) {
+pub fn set_formats(file: &mut [u8], page: usize, lowest: u16, highest: u16) {
     let copies = (
         FileHeader::decode(0, &file[..page]),
         FileHeader::decode(1, &file[page..2 * page]),

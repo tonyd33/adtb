@@ -8,9 +8,17 @@ use crate::storage::{
 
 use super::{Also, Status, StatusError, Xid};
 
-/// A status page holding ids in progress: its page, its first id, those ids, and the file's copy
-/// with its judgement when the page lost a write.
-pub(crate) type Unresolved<'a, R> = (Pid, u64, Vec<u64>, Option<(Vec<u8>, StaleCopy<'a, R>)>);
+/// A status page holding ids in progress.
+#[derive(Debug)]
+pub struct UnresolvedPage<'a, R: Runtime> {
+    pub pid: Pid,
+    /// Its first id.
+    pub first: u64,
+    /// The ids in progress.
+    pub ids: Vec<u64>,
+    /// The file's copy with its judgement, when the page lost a write.
+    pub copy: Option<(Vec<u8>, StaleCopy<'a, R>)>,
+}
 
 /// The right to read a status page that lost a write and write it back settled, which only the
 /// commit log holds: no code outside this module can make one.
@@ -424,7 +432,13 @@ impl CommitLog {
         pager: &Pager<R>,
     ) -> Result<(), PageError> {
         let (open, logged) = self.unresolved(pager)?;
-        for (pid, base, ids, copy) in open {
+        for UnresolvedPage {
+            pid,
+            first: base,
+            ids,
+            copy,
+        } in open
+        {
             let settle = |p: &mut [u8]| {
                 for &x in &ids {
                     let status = if logged.commits.contains(&x) {
@@ -462,9 +476,9 @@ impl CommitLog {
     pub fn unresolved<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-    ) -> Result<(Vec<Unresolved<'p, R>>, Resolutions), PageError> {
+    ) -> Result<(Vec<UnresolvedPage<'p, R>>, Resolutions), PageError> {
         let (from, to) = (self.root.bound, self.root.reserved);
-        let mut open = Vec::new();
+        let mut open: Vec<UnresolvedPage<'_, R>> = Vec::new();
         let mut oldest: Option<(Lsn, Pid)> = None;
         for (&n, &pid) in &self.pages {
             let base = n * self.per_page;
@@ -486,7 +500,12 @@ impl CommitLog {
                 if oldest.is_none_or(|(at, _)| lsn(&page) < at) {
                     oldest = Some((lsn(&page), pid));
                 }
-                open.push((pid, base, ids, refused.map(|e| (page, e))));
+                open.push(UnresolvedPage {
+                    pid,
+                    first: base,
+                    ids,
+                    copy: refused.map(|e| (page, e)),
+                });
             }
         }
         let Some((since, pid)) = oldest else {
@@ -494,7 +513,7 @@ impl CommitLog {
         };
         let stale = open
             .iter()
-            .filter_map(|(pid, _, _, copy)| copy.as_ref().map(|_| *pid))
+            .filter_map(|u| u.copy.as_ref().map(|_| u.pid))
             .collect();
         let logged = pager.logged_resolutions_since(since, &stale).map_err(|e| {
             let at = match e {
@@ -509,12 +528,12 @@ impl CommitLog {
                 damage: Damage::LogUnproven { at },
             }
         })?;
-        let unproven = open.iter().position(|(pid, _, ids, copy)| {
-            copy.as_ref().is_some_and(|(copy, _)| {
-                !ids.is_empty() && !logged.continued.contains(&(*pid, lsn(copy)))
+        let unproven = open.iter().position(|u| {
+            u.copy.as_ref().is_some_and(|(copy, _)| {
+                !u.ids.is_empty() && !logged.continued.contains(&(u.pid, lsn(copy)))
             })
         });
-        if let Some((_, stale)) = unproven.and_then(|i| open.swap_remove(i).3) {
+        if let Some((_, stale)) = unproven.and_then(|i| open.swap_remove(i).copy) {
             return Err(stale.refuse());
         }
         Ok((open, logged))

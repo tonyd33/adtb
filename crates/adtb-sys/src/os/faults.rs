@@ -28,8 +28,8 @@ pub(crate) struct Injector {
     bad: BTreeSet<(String, u64)>,
     /// The creations and removals no completed `SyncDir` covers, in completion order.
     entries: Vec<Entry>,
-    /// The path, offset and length of each write the faults lost, in admission order.
-    lost: Vec<(String, u64, u64)>,
+    /// Each write the faults lost, in admission order.
+    lost: Vec<LostWrite>,
     /// Each fault that damaged the device, in the order caused.
     caused: Vec<Caused>,
     /// The unreadable sectors each unforced write made readable, by path and sector index,
@@ -42,12 +42,28 @@ pub(crate) struct Injector {
     spared: Vec<String>,
 }
 
+/// A write the faults lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LostWrite {
+    pub path: String,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// A write since the last force, `op` the number of its admission.
+#[derive(Debug)]
+struct Unforced {
+    op: u64,
+    offset: u64,
+    bytes: Vec<u8>,
+}
+
 #[derive(Debug, Default)]
 struct Pending {
     /// The contents of each sector written since the last force, as the force left it.
     base: BTreeMap<u64, Vec<u8>>,
-    /// The number of each write's admission, its offset and its bytes.
-    writes: Vec<(u64, u64, Vec<u8>)>,
+    /// Each write, in admission order.
+    writes: Vec<Unforced>,
 }
 
 /// A fault the injector caused that damages the device.
@@ -493,7 +509,7 @@ impl Injector {
         After(id)
     }
 
-    pub(crate) fn lost_writes(&self) -> Vec<(String, u64, u64)> {
+    pub(crate) fn lost_writes(&self) -> Vec<LostWrite> {
         self.lost.clone()
     }
 
@@ -848,7 +864,7 @@ impl Injector {
             if let Some(base) = p.base.get_mut(&(byte / sector)) {
                 base[at] ^= bit;
             }
-            for (_, offset, bytes) in &mut p.writes {
+            for Unforced { offset, bytes, .. } in &mut p.writes {
                 if let Some(b) = byte
                     .checked_sub(*offset)
                     .and_then(|k| bytes.get_mut(k as usize))
@@ -892,7 +908,7 @@ impl Injector {
                 return Err((Some(buf), Err(IoError::Failed)));
             }
             WriteFate::Lost => {
-                self.lost.push((path, offset, len));
+                self.lost.push(LostWrite { path, offset, len });
                 return Err((Some(buf), Ok(Done::Written)));
             }
             WriteFate::At(target) => target,
@@ -991,7 +1007,11 @@ impl Injector {
             old.resize(sector as usize, 0);
             pending.base.insert(s, old);
         }
-        pending.writes.push((id, offset, bytes.to_vec()));
+        pending.writes.push(Unforced {
+            op: id,
+            offset,
+            bytes: bytes.to_vec(),
+        });
         Ok(())
     }
 
@@ -1038,16 +1058,18 @@ impl Injector {
         let mut stays: Vec<bool> = pending
             .writes
             .iter()
-            .map(|(id, ..)| self.inflight.contains_key(id) || forcing.contains(id))
+            .map(|Unforced { op: id, .. }| self.inflight.contains_key(id) || forcing.contains(id))
             .collect();
         let mut held: BTreeSet<u64> = BTreeSet::new();
-        for ((_, offset, bytes), _) in pending.writes.iter().zip(&stays).filter(|(_, s)| **s) {
+        for (Unforced { offset, bytes, .. }, _) in
+            pending.writes.iter().zip(&stays).filter(|(_, s)| **s)
+        {
             held.extend(span(*offset, bytes));
         }
         let mut grew = true;
         while grew {
             grew = false;
-            for ((_, offset, bytes), stay) in pending.writes.iter().zip(&mut stays) {
+            for (Unforced { offset, bytes, .. }, stay) in pending.writes.iter().zip(&mut stays) {
                 if !*stay && span(*offset, bytes).any(|s| held.contains(&s)) {
                     *stay = true;
                     held.extend(span(*offset, bytes));
@@ -1060,7 +1082,7 @@ impl Injector {
             .iter()
             .zip(stays)
             .filter(|(_, stay)| !stay)
-            .map(|((id, ..), _)| *id)
+            .map(|(Unforced { op: id, .. }, _)| *id)
             .collect()
     }
 
@@ -1074,12 +1096,12 @@ impl Injector {
         let mut taken = Pending::default();
         let (theirs, rest) = std::mem::take(&mut pending.writes)
             .into_iter()
-            .partition(|(id, ..)| ids.contains(id));
+            .partition(|Unforced { op: id, .. }| ids.contains(id));
         (taken.writes, pending.writes) = (theirs, rest);
         let sectors: BTreeSet<u64> = taken
             .writes
             .iter()
-            .flat_map(|(_, offset, bytes)| {
+            .flat_map(|Unforced { offset, bytes, .. }| {
                 offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
             })
             .collect();
@@ -1101,9 +1123,9 @@ impl Injector {
         self.pending.retain(|_, pending| {
             let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.writes)
                 .into_iter()
-                .partition(|(id, ..)| ids.contains(id));
+                .partition(|Unforced { op: id, .. }| ids.contains(id));
             pending.writes = rest;
-            for (_, offset, bytes) in theirs {
+            for Unforced { offset, bytes, .. } in theirs {
                 let end = offset + bytes.len() as u64;
                 for s in offset / sector..end.div_ceil(sector) {
                     let base = pending.base.get_mut(&s).unwrap_or_else(|| {
@@ -1117,7 +1139,7 @@ impl Injector {
             let touched: BTreeSet<u64> = pending
                 .writes
                 .iter()
-                .flat_map(|(_, offset, bytes)| {
+                .flat_map(|Unforced { offset, bytes, .. }| {
                     offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
                 })
                 .collect();
@@ -1148,7 +1170,12 @@ impl Injector {
         let mut kept = Vec::new();
         let mut loss = Loss::default();
         let mut partial = Vec::new();
-        for (id, offset, bytes) in pending.writes {
+        for Unforced {
+            op: id,
+            offset,
+            bytes,
+        } in pending.writes
+        {
             let len = bytes.len() as u64;
             let before = kept.len();
             match decide_unforced(&mut self.rng, &self.faults, len, true) {

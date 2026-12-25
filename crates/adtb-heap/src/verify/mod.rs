@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 use crate::btree::{self, BTree, Index};
-use crate::heap::{Flags, Heap, HeapNo, LargeStore, Link, successor};
+use crate::heap::{Flags, Headed, Heap, HeapNo, LargeStore, Link, successor};
 use crate::key::{CtorId, Tid, listed};
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
@@ -412,7 +412,12 @@ impl<'p, R: Runtime> Walk<'p, R> {
             Ok(v) => v,
             Err(e) => return self.damaged(e),
         };
-        for (t, h, flags) in versions {
+        for Headed {
+            tid: t,
+            header: h,
+            flags,
+        } in versions
+        {
             let pid = Pid::of(t);
             let writers = [
                 ("inserter", Some(h.writers.inserter())),
@@ -518,13 +523,13 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 for (pid, what) in found.problems {
                     self.structure(pid, owner, what);
                 }
-                for (t, count, refs) in found.overcounted {
+                for head in found.overcounted {
                     self.found(
-                        Pid::of(t),
+                        Pid::of(head.tid),
                         Problem::Overcounted {
-                            slot: t.slot(),
-                            count,
-                            versions: refs,
+                            slot: head.tid.slot(),
+                            count: head.count,
+                            versions: head.refs,
                         },
                     );
                 }

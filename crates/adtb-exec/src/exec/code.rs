@@ -256,8 +256,14 @@ impl Shared {
     }
 }
 
-/// Returns the rows of `sel` where `value` holds, then the others.
-fn split_bool(sel: &Sel, value: impl Fn(u32) -> Result<bool, Error>) -> Result<(Sel, Sel), Error> {
+/// Rows by whether a condition holds of them.
+struct Split {
+    holds: Sel,
+    fails: Sel,
+}
+
+/// Returns the rows of `sel` by whether `value` holds.
+fn split_bool(sel: &Sel, value: impl Fn(u32) -> Result<bool, Error>) -> Result<Split, Error> {
     let mut t = Vec::new();
     let mut f = Vec::new();
     for &r in sel {
@@ -267,7 +273,7 @@ fn split_bool(sel: &Sel, value: impl Fn(u32) -> Result<bool, Error>) -> Result<(
             f.push(r);
         }
     }
-    Ok((t, f))
+    Ok(Split { holds: t, fails: f })
 }
 
 impl Code {
@@ -537,7 +543,10 @@ impl Code {
                     els,
                     dst,
                 } => {
-                    let (mut t, mut e) = split_bool(sel, |r| self.get(*cond, f, regs, r).truth())?;
+                    let Split {
+                        holds: mut t,
+                        fails: mut e,
+                    } = split_bool(sel, |r| self.get(*cond, f, regs, r).truth())?;
                     let since = catch.faults().len();
                     let mut out = Vec::new();
                     for (blk, s) in [(then, &mut t), (els, &mut e)] {

@@ -136,21 +136,48 @@ const _: () = {
     }
 };
 
-/// Returns the kind of `damage` and its two LSNs, zero where it has none.
+/// A damage as a record holds it: its kind and its two LSNs, zero where it has none.
+pub(crate) struct DamageWords {
+    pub(crate) kind: u8,
+    pub(crate) first: Lsn,
+    pub(crate) second: Lsn,
+}
+
+/// Returns `damage` as a record holds it.
 ///
 /// Panic on [`Damage::Unreadable`] and [`Damage::Unchecked`].
-pub(crate) fn damage_words(damage: Damage) -> (u8, Lsn, Lsn) {
+pub(crate) fn damage_words(damage: Damage) -> DamageWords {
     match damage {
-        Damage::Checksum => (CHECKSUM, Lsn::MIN, Lsn::MIN),
-        Damage::Stale { expected, found } => (STALE, expected, found),
-        Damage::LogUnproven { at } => (LOG_UNPROVEN, at, Lsn::MIN),
-        Damage::Settled { expected, found } => (SETTLED, expected, found),
+        Damage::Checksum => DamageWords {
+            kind: CHECKSUM,
+            first: Lsn::MIN,
+            second: Lsn::MIN,
+        },
+        Damage::Stale { expected, found } => DamageWords {
+            kind: STALE,
+            first: expected,
+            second: found,
+        },
+        Damage::LogUnproven { at } => DamageWords {
+            kind: LOG_UNPROVEN,
+            first: at,
+            second: Lsn::MIN,
+        },
+        Damage::Settled { expected, found } => DamageWords {
+            kind: SETTLED,
+            first: expected,
+            second: found,
+        },
         Damage::Shape(shape) => {
             let (code, _) = SHAPES
                 .into_iter()
                 .find(|&(_, s)| s == shape)
                 .expect("every shape is listed");
-            (SHAPE, Lsn::from_raw(code), Lsn::MIN)
+            DamageWords {
+                kind: SHAPE,
+                first: Lsn::from_raw(code),
+                second: Lsn::MIN,
+            }
         }
         Damage::Unreadable | Damage::Unchecked => {
             panic!("an unreadable or unchecked page is never recorded as damaged")
@@ -234,18 +261,24 @@ fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-/// Returns the offset and length of the first longest run of zero bytes of `page`, `(0, 0)` for
-/// a page with none.
-fn longest_zero_run(page: &[u8]) -> (usize, usize) {
-    let mut best = (0, 0);
+/// A run of bytes of a page.
+#[derive(Clone, Copy)]
+struct ByteRun {
+    at: usize,
+    len: usize,
+}
+
+/// Returns the first longest run of zero bytes of `page`, of length 0 at 0 for a page with none.
+fn longest_zero_run(page: &[u8]) -> ByteRun {
+    let mut best = ByteRun { at: 0, len: 0 };
     let mut at = 0;
     while let Some(start) = page[at..].iter().position(|&b| b == 0).map(|k| at + k) {
         let len = page[start..]
             .iter()
             .position(|&b| b != 0)
             .unwrap_or(page.len() - start);
-        if len > best.1 {
-            best = (start, len);
+        if len > best.len {
+            best = ByteRun { at: start, len };
         }
         at = start + len;
     }
@@ -297,7 +330,7 @@ impl Record {
                 CHANGE
             }
             Record::Image { pid, prev, page } => {
-                let (at, run) = longest_zero_run(page);
+                let ByteRun { at, len: run } = longest_zero_run(page);
                 put_u64(out, pid.get());
                 put_u64(out, prev.get());
                 put_u32(out, len32(at));
@@ -353,7 +386,11 @@ impl Record {
                 SAFE_SNAPSHOT
             }
             Record::Damaged { pid, damage } => {
-                let (kind, a, b) = damage_words(*damage);
+                let DamageWords {
+                    kind,
+                    first: a,
+                    second: b,
+                } = damage_words(*damage);
                 put_u64(out, pid.get());
                 out.push(kind);
                 put_u64(out, a.get());

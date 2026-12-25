@@ -308,6 +308,13 @@ pub(super) enum Against {
     Verify,
 }
 
+/// An LSN past every retained record: that a copy of a page is past and the one it carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PastLog {
+    pub(super) expected: Lsn,
+    pub(super) found: Lsn,
+}
+
 /// The judgement of a copy of a page.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,13 +352,23 @@ impl Judged {
     }
 
     /// Returns the LSN the copy is past, which no retained record wrote, and the LSN it carries.
-    pub(super) fn unlogged(self) -> Option<(Lsn, Lsn)> {
+    pub(super) fn unlogged(self) -> Option<PastLog> {
         match self {
             Judged::Stale(Damage::Stale { expected, found })
-            | Judged::Unlogged(Damage::Stale { expected, found }) => Some((expected, found)),
+            | Judged::Unlogged(Damage::Stale { expected, found }) => {
+                Some(PastLog { expected, found })
+            }
             _ => None,
         }
     }
+}
+
+/// What replay met of page `pid`, at its LSN.
+#[derive(Clone, Debug)]
+pub(super) struct ReplayedAt {
+    pub(super) pid: Pid,
+    pub(super) met: Met,
+    pub(super) at: Lsn,
 }
 
 /// What the pager holds of a page with something to say.
@@ -523,7 +540,7 @@ pub(super) struct Evidence {
     /// The move of the records to a new list page, and the page it replaced until freed.
     moving: ListMove,
     /// What replay met from the redo LSN it started from, in log order, each at its LSN.
-    replayed: Vec<(Pid, Met, Lsn)>,
+    replayed: Vec<ReplayedAt>,
     /// Whether the records differ from what the list page holds.
     unfolded: bool,
     /// The LSN of the first record logged since the last fold that changes the records, `None`
@@ -535,7 +552,7 @@ pub(super) struct Evidence {
     /// Whether the open found no list page to read, or read it with no check of its LSN.
     list_unread: bool,
     /// What replay met, while neither the open nor a dump has read the list page the header names.
-    missing: Option<Vec<(Pid, Met, Lsn)>>,
+    missing: Option<Vec<ReplayedAt>>,
     /// Stale blocks recovery found past the end of the log.
     log: BTreeSet<LogFinding>,
     /// The entries holding unmapped damage, and whether the list ran out of room, so the whole
@@ -874,7 +891,7 @@ impl Evidence {
     /// logged fold that changed the records.
     pub(super) fn replay_met(&mut self, _: &Replaying, pid: Pid, met: Met, at: Lsn) {
         self.bound(pid, met);
-        self.replayed.push((pid, met, at));
+        self.replayed.push(ReplayedAt { pid, met, at });
     }
 
     /// Arm the gate of a file created empty: no page has an expected LSN until a record gives one.
@@ -989,7 +1006,7 @@ impl Evidence {
         let replayed = std::mem::take(&mut self.replayed);
         let mut recorded = base.unwrap_or_default();
         let mut unfolded = !header_log.is_empty() || header_full;
-        for &(pid, met, at) in &replayed {
+        for &ReplayedAt { pid, met, at } in &replayed {
             let changed = recorded.meet(pid, met);
             self.unfold_at(changed, at);
             unfolded |= changed;
@@ -1018,7 +1035,7 @@ impl Evidence {
         &mut self,
         mut listed: Recorded,
     ) -> Option<BTreeMap<Pid, Damage>> {
-        for &(pid, met, _) in self.missing.as_ref()? {
+        for &ReplayedAt { pid, met, .. } in self.missing.as_ref()? {
             listed.meet(pid, met);
         }
         self.log.extend(listed.log);

@@ -18,8 +18,8 @@ use std::sync::{Arc, Weak};
 use crate::daemon::{Daemon, Role, Running};
 use crate::runtime::Runtime;
 use crate::steps::{Checkpoint, Step};
+use crate::storage::pager::{Checkpointed, LoggedCheckpoint};
 
-use super::Lsn;
 use super::log::LogPin;
 use super::lsnmap::folded;
 use super::pager::{Pager, Shared};
@@ -79,36 +79,33 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Take a checkpoint as [`Pager::checkpoint`] does, reporting its boundaries as a recycle's.
-    /// Returns its LSN, its redo LSN and the bitmap groups it captured.
-    pub(super) fn log_checkpoint(&self) -> (Lsn, Lsn, u64) {
-        let (at, redo, groups, _) =
-            self.checkpoint_pinning(false, |c| self.steps().at(Step::Recycle(c)));
-        (at, redo, groups)
+    pub(super) fn log_checkpoint(&self) -> LoggedCheckpoint {
+        self.checkpoint_pinning(false, |c| self.steps().at(Step::Recycle(c)))
+            .0
     }
 
-    /// Take a checkpoint as [`Pager::log_checkpoint`] does.
+    /// Take a checkpoint as [`Pager::log_checkpoint`] does. Returns its LSN.
     #[cfg(any(test, feature = "testing"))]
-    pub fn log_checkpoint_tested(&self) -> (Lsn, Lsn, u64) {
-        self.log_checkpoint()
+    pub fn log_checkpoint_tested(&self) -> super::Lsn {
+        self.log_checkpoint().at
     }
 
     /// Take a checkpoint as [`Pager::checkpoint`] does, holding the log from its redo LSN while
-    /// the returned pin lives. Returns the pin, its LSN and the bitmap groups it captured.
-    pub(super) fn pinned_checkpoint(&self) -> (LogPin<'_, R>, Lsn, u64) {
-        let (at, _, groups, pinned) = self.checkpoint_pinning(true, |_| {});
+    /// the returned pin lives.
+    pub(super) fn pinned_checkpoint(&self) -> (LogPin<'_, R>, LoggedCheckpoint) {
+        let (logged, pinned) = self.checkpoint_pinning(true, |_| {});
         let pinned = pinned.expect("a pinning checkpoint pins its redo LSN");
-        (pinned, at, groups)
+        (pinned, logged)
     }
 
     /// Take a checkpoint, pinning its redo LSN when `pin`, in the hold of the log lock that logs
-    /// the checkpoint record, reporting each boundary to `step`. Returns its LSN, its redo LSN,
-    /// the bitmap groups it captured and the pin.
+    /// the checkpoint record, reporting each boundary to `step`. Returns it and the pin.
     fn checkpoint_pinning(
         &self,
         pin: bool,
         step: impl Fn(Checkpoint),
-    ) -> (Lsn, Lsn, u64, Option<LogPin<'_, R>>) {
-        let (mut list, replaced, (at, redo, groups, folded, pinned)) = loop {
+    ) -> (LoggedCheckpoint, Option<LogPin<'_, R>>) {
+        let (mut list, replaced, checkpointed) = loop {
             let list = self.list_to_fold();
             let mut append = self.append();
             if list.is_none() && append.folds() {
@@ -118,6 +115,11 @@ impl<R: Runtime> Pager<R> {
             let ck = append.checkpoint(list.is_some(), pin);
             break (list, replaced, ck);
         };
+        let Checkpointed {
+            logged,
+            folded,
+            pinned,
+        } = checkpointed;
         // The fold is logged after the checkpoint record: every record before it is in the fold,
         // and recovery from it reads every record after.
         if let (Some(g), Some(folded)) = (&mut list, &folded) {
@@ -131,15 +133,15 @@ impl<R: Runtime> Pager<R> {
         if folded.is_some() {
             self.header().clear_log_findings(self.rt());
         }
-        self.write_header(Some((at, groups)));
-        self.log().checkpointed(at, redo);
+        self.write_header(Some((logged.at, logged.groups)));
+        self.log().checkpointed(logged.at, logged.redo);
         // The record follows the move that replaced `old`, so the header names its new page.
         if let Some(old) = replaced
             && !self.withholds()
         {
             self.free_replaced(old);
         }
-        (at, redo, groups, pinned)
+        (logged, pinned)
     }
 
     /// Remove every log segment that ends at or before the start of the batch holding the least
@@ -206,7 +208,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the dirty page table: each page's `rec_lsn`.
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn dirty_pages(&self) -> std::collections::BTreeMap<super::Pid, Lsn> {
+    pub(crate) fn dirty_pages(&self) -> std::collections::BTreeMap<super::Pid, super::Lsn> {
         self.dirty_table().snapshot().into_iter().collect()
     }
 

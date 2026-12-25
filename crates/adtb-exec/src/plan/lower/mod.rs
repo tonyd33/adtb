@@ -22,7 +22,7 @@ mod past;
 mod probe;
 mod split;
 
-use movable::{Movable, Moved, Slot};
+use movable::{EqualSides, Movable, Moved, Slot};
 use probe::Rows;
 
 /// The rows the fixed cost model assumes in every heap.
@@ -303,8 +303,14 @@ struct Span {
     hi: Option<RangeBound>,
 }
 
-/// A bound a comparison puts on a field of a row: the field, whether from below, and the bound.
-type Limit = (String, bool, RangeBound);
+/// A bound a comparison puts on a field of a row.
+#[derive(Clone, Debug)]
+struct Limit {
+    field: String,
+    /// Whether it bounds the field from below.
+    from_below: bool,
+    bound: RangeBound,
+}
 
 impl IndexProbe {
     fn unique(&self) -> bool {
@@ -332,19 +338,41 @@ impl Fixed {
     }
 }
 
+/// An equality condition: its slot and the sides a build keys by and a probe looks up.
+#[derive(Clone, Debug)]
+struct EqualKey {
+    slot: Slot,
+    build: Moved,
+    probe: Moved,
+}
+
 /// One way to read a constructor relation inside a pipeline.
 enum Access {
     Index(IndexProbe),
     /// A probe of a build keyed by the build and probe sides of equality conditions, filtered by
     /// conditions.
     Build {
-        keys: Vec<(Slot, Moved, Moved)>,
+        keys: Vec<EqualKey>,
         filters: Vec<(Slot, Moved)>,
     },
 }
 
 fn chain(steps: Vec<Step>, end: End) -> Chain {
     Chain { steps, end }
+}
+
+/// A grouping of the rows a comprehension reads, added to the spine: the variable bound to it,
+/// its rows, and the comprehension over the rows of one group.
+struct Flattened {
+    var: Var,
+    rows: Eval,
+    source: Tm,
+}
+
+/// The key a grouping keys its rows by, and the key a probe of it looks up.
+struct GroupKey {
+    by: Tm,
+    probe: Tm,
 }
 
 fn nothing() -> Chain {
@@ -1019,7 +1047,12 @@ impl Planner<'_> {
     /// Returns the query forming `sink` from the set `source`. `parts` are the sink's terms
     /// evaluated per element, `None` when the sink may abort on an element otherwise.
     fn query(&mut self, source: Tm, sink: Sink, parts: Option<&[Tm]>) -> Result<Eval, Error> {
-        let Some((s, rows, source)) = self.flatten(source)? else {
+        let Some(Flattened {
+            var: s,
+            rows,
+            source,
+        }) = self.flatten(source)?
+        else {
             return self.flat_query(source, sink, parts);
         };
         let q = self.flat_query(source, sink, parts)?;
@@ -1046,7 +1079,7 @@ impl Planner<'_> {
     /// Returns `source`, a comprehension over a constructor relation inside a chain, as a
     /// comprehension over the variable it binds first to the rows of one group of a grouping
     /// added to the spine of the query holding the chain, when the fixed cost model prefers it.
-    fn flatten(&mut self, source: Tm) -> Result<Option<(Var, Eval, Tm)>, Error> {
+    fn flatten(&mut self, source: Tm) -> Result<Option<Flattened>, Error> {
         if !self.rw.flatten || self.bounded {
             return Ok(None);
         }
@@ -1071,7 +1104,7 @@ impl Planner<'_> {
                 moved.push(slot);
                 continue;
             }
-            if let Some((build, probe)) = self.equal_sides(&m, |p, build, probe| {
+            if let Some(EqualSides { build, probe }) = self.equal_sides(&m, |p, build, probe| {
                 p.reads(build, &[y]) && outside(p, build) && !p.reads(probe, &[y])
             }) {
                 keys.push(build);
@@ -1103,7 +1136,7 @@ impl Planner<'_> {
             return Ok(None);
         }
         let kept = prefix.without(&moved)?;
-        let (by, probe) = self.group_key(keys, probes);
+        let GroupKey { by, probe } = self.group_key(keys, probes);
         let row_ty = self.elem_ty(src)?;
         let set_ty = Ty::Set(Box::new(row_ty.clone()));
         let one = self.var_tm(y);
@@ -1134,16 +1167,19 @@ impl Planner<'_> {
         let from = self.var_tm(s);
         let source_ty = self.ty(source);
         let source = self.b().for_(y, from, each, source_ty);
-        Ok(Some((s, Eval::GroupRows { groups, key: probe }, source)))
+        Ok(Some(Flattened {
+            var: s,
+            rows: Eval::GroupRows { groups, key: probe },
+            source,
+        }))
     }
 
-    /// Returns the key a grouping keys its rows by and the key a probe of it looks up: the one
-    /// term of each, or a record of them.
-    fn group_key(&mut self, keys: Vec<Moved>, probes: Vec<Moved>) -> (Tm, Tm) {
+    /// Returns the keys of `keys` and `probes`: the one term of each, or a record of them.
+    fn group_key(&mut self, keys: Vec<Moved>, probes: Vec<Moved>) -> GroupKey {
         let keys: Vec<Tm> = keys.into_iter().map(Moved::place).collect();
         let probes: Vec<Tm> = probes.into_iter().map(Moved::place).collect();
         if let ([k], [p]) = (&keys[..], &probes[..]) {
-            return (*k, *p);
+            return GroupKey { by: *k, probe: *p };
         }
         let names: Vec<String> = (0..keys.len()).map(|i| format!("k{i:04}")).collect();
         let record = |p: &mut Self, ts: &[Tm]| {
@@ -1151,7 +1187,10 @@ impl Planner<'_> {
             let ty = Ty::Record(fields.iter().map(|(n, t)| (n.clone(), p.ty(*t))).collect());
             p.b().record(fields, ty)
         };
-        (record(self, &keys), record(self, &probes))
+        GroupKey {
+            by: record(self, &keys),
+            probe: record(self, &probes),
+        }
     }
 
     fn spine(&mut self, t: Tm, q: &mut QueryCx, sc: &Scope) -> Result<Spine, Error> {

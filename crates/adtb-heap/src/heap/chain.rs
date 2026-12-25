@@ -45,13 +45,25 @@ fn chain(start: usize, link: impl Fn(usize) -> Option<usize>) -> Vec<usize> {
 /// Returns the slot holding the first version of the chain at `slot` of `page`: `slot` when it
 /// holds a version, or the slot a redirect there names when that holds one.
 fn start(page: HeapPage<'_>, slot: usize) -> Option<usize> {
-    first(page, slot).map(|(slot, ..)| slot)
+    first(page, slot).map(|r| r.slot)
 }
 
-/// Returns the slot [`start`] finds with its flags and the bytes of its version.
-fn first(page: HeapPage<'_>, slot: usize) -> Option<(usize, Flags, Range<usize>)> {
+/// The version a slot of a page reaches.
+struct Reached {
+    slot: usize,
+    flags: Flags,
+    /// Its bytes.
+    range: Range<usize>,
+}
+
+/// Returns the version at the slot [`start`] finds.
+fn first(page: HeapPage<'_>, slot: usize) -> Option<Reached> {
     let version = |slot: usize| match page.get(slot) {
-        Slot::Normal { flags, at } => Some((slot, flags, at)),
+        Slot::Normal { flags, at } => Some(Reached {
+            slot,
+            flags,
+            range: at,
+        }),
         _ => None,
     };
     match page.get(slot) {
@@ -149,7 +161,7 @@ fn holder<'s, 'g>(
 /// Returns the version at `at` on `page`, page `at.page()` held by `heap`, as a link, following a
 /// redirect to the version it names. Returns `None` when the slot leads to no version.
 fn link_at(page: HeapPage<'_>, heap: HeapNo, at: Tid) -> Option<(Link, Range<usize>)> {
-    let (slot, flags, range) = first(page, usize::from(at.slot()))?;
+    let Reached { slot, flags, range } = first(page, usize::from(at.slot()))?;
     let link = Link {
         tid: tid(Pid::of(at), slot),
         heap,

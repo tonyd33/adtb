@@ -8,7 +8,7 @@ use super::block::{
     Batch, LogFinding, LogProblem, Mode, Resolutions, Unsettled, resolutions_from, scan,
 };
 use super::error::{Damage, LogUnread};
-use super::evidence::{Judged, JudgedRead};
+use super::evidence::{Judged, JudgedRead, PastLog};
 use super::page;
 use super::pager::{PageError, Pager};
 use super::record::Record;
@@ -43,14 +43,22 @@ impl std::fmt::Display for Unread {
     }
 }
 
+/// A safe snapshot marker in the retained log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoggedMarker {
+    pub lsn: Lsn,
+    pub at: Position,
+    pub snapshot: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verification {
     pub findings: Vec<Finding>,
     unread: Vec<Unread>,
     /// The transaction of every commit record in the retained log, in log order.
     pub commits: Vec<u64>,
-    /// Every safe snapshot marker in the retained log, in log order, with its LSN.
-    pub safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
+    /// Every safe snapshot marker in the retained log, in log order.
+    pub safe_snapshots: Vec<LoggedMarker>,
 }
 
 impl Verification {
@@ -79,7 +87,7 @@ pub struct RetainedLog {
     /// The first read of the log the device failed.
     unread: Option<LogUnread>,
     commits: Vec<u64>,
-    safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
+    safe_snapshots: Vec<LoggedMarker>,
 }
 
 impl RetainedLog {
@@ -122,7 +130,7 @@ fn unlogged_at(pid: Pid, lsn: Lsn, page: Lsn) -> Finding {
 #[derive(Default)]
 pub(super) struct LogReading {
     commits: Vec<u64>,
-    safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
+    safe_snapshots: Vec<LoggedMarker>,
     last: BTreeMap<Pid, Lsn>,
     broken: BTreeMap<Pid, Damage>,
     settled: BTreeMap<Pid, Damage>,
@@ -143,7 +151,11 @@ impl LogReading {
             match &record {
                 Record::Commit { xid, .. } => self.commits.push(*xid),
                 Record::SafeSnapshot { at, snapshot } => {
-                    self.safe_snapshots.push((lsn, *at, snapshot.clone()));
+                    self.safe_snapshots.push(LoggedMarker {
+                        lsn,
+                        at: *at,
+                        snapshot: snapshot.clone(),
+                    });
                 }
                 Record::Damaged {
                     pid,
@@ -199,7 +211,10 @@ impl LogReading {
 
 /// Returns the log finding of a copy of `pid` judged `judged`.
 fn unlogged(pid: Pid, judged: Judged) -> Option<Finding> {
-    let (lsn, page) = judged.unlogged()?;
+    let PastLog {
+        expected: lsn,
+        found: page,
+    } = judged.unlogged()?;
     Some(unlogged_at(pid, lsn, page))
 }
 

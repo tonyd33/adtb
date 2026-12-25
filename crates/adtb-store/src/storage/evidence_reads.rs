@@ -1,5 +1,15 @@
 use super::*;
 
+/// What arming the read-in gate goes by.
+struct Readings {
+    /// The expected LSNs it sets.
+    expected: Expected,
+    /// What it returns.
+    arming: Arming,
+    /// What the retained log says of every page as of the end of the log recovery kept.
+    log: RetainedLog,
+}
+
 impl<R: Runtime> Pager<R> {
     /// Returns the pages refused so far, each with what is wrong with it.
     pub fn damaged(&self) -> BTreeMap<Pid, Damage> {
@@ -115,7 +125,11 @@ impl<R: Runtime> Pager<R> {
     /// first case. Unproven when the log cannot prove a record before the end recovery kept.
     pub(in crate::storage) fn arm(&self) -> Arming {
         match self.expected() {
-            Ok((expected, arming, log)) => {
+            Ok(Readings {
+                expected,
+                arming,
+                log,
+            }) => {
                 let mut e = self.evidence();
                 e.gate = Gate::Armed(expected);
                 e.armed_log = Some(log);
@@ -125,10 +139,8 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
-    /// Returns the expected LSNs [`arm`](Self::arm) sets, what it returns and what the retained
-    /// log says of every page as of the end of the log recovery kept, or the read of the log that
-    /// failed.
-    fn expected(&self) -> Result<(Expected, Arming, RetainedLog), Unarmed> {
+    /// Returns what [`arm`](Self::arm) goes by, or the read of the log that failed.
+    fn expected(&self) -> Result<Readings, Unarmed> {
         let (folded, map) = match self.map_entries() {
             Ok(folded) => (folded, Ok(())),
             Err(e) => (Vec::new(), Err(e)),
@@ -162,7 +174,11 @@ impl<R: Runtime> Pager<R> {
             Ok(()) if gapless => Arming::Proven,
             Ok(()) => Arming::Unproven(None),
         };
-        Ok((expected, arming, read))
+        Ok(Readings {
+            expected,
+            arming,
+            log: read,
+        })
     }
 
     /// Check every page read from now on against its expected LSN and the damage list, whether or
@@ -178,7 +194,11 @@ impl<R: Runtime> Pager<R> {
         }
         let armed = matches!(&self.evidence().gate, Gate::Armed(e) if e.checks);
         if !armed {
-            let (mut expected, arming, _) = self.expected().map_err(Uncheckable::Unread)?;
+            let Readings {
+                mut expected,
+                arming,
+                ..
+            } = self.expected().map_err(Uncheckable::Unread)?;
             match arming {
                 Arming::Proven | Arming::Unproven(None) => {}
                 Arming::Unproven(Some(e)) => return Err(e.into()),
@@ -232,7 +252,11 @@ impl<R: Runtime> Pager<R> {
                 self.read(e.pid).err().map(Unarmed::Page)
             }
             _ => match self.expected() {
-                Ok((_, Arming::Failed(why), _)) | Err(why) => Some(why),
+                Ok(Readings {
+                    arming: Arming::Failed(why),
+                    ..
+                })
+                | Err(why) => Some(why),
                 Ok(_) => None,
             },
         };

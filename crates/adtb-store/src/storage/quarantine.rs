@@ -534,6 +534,14 @@ mod marks {
     }
 }
 
+/// The objects a judgement of the evidence marks quarantined.
+pub(super) struct Marked {
+    /// The objects marked durably.
+    pub(super) objects: BTreeSet<Quarantine>,
+    /// Why their marks hold only in memory, when they do.
+    pub(super) kept: Result<(), MarkFailure>,
+}
+
 impl<R: Runtime> Pager<R> {
     /// Returns a reservation that allocates the page holding the marks, and the page.
     pub(crate) fn reserve_marks(&self) -> Result<(super::Reservation<'_, R>, Pid), PageError> {
@@ -646,15 +654,12 @@ impl<R: Runtime> Pager<R> {
     #[cfg(any(test, feature = "testing"))]
     pub fn quarantine(&self, object: Quarantine, ordered: &Ordered<'_>) -> Result<(), MarkFailure> {
         let mark = BTreeSet::from([Mark::planted(object)]);
-        let ((), _, marked) = self.quarantine_judged(ordered, |_| ((), mark));
-        marked
+        self.quarantine_judged(ordered, |_| mark).kept
     }
 
     /// Set what each of `causes` that still stands marks on the pages its holders hold during
     /// `phase`: its durable marks in one change of the marks page under one hold of the order
-    /// `order` gives, and its marks for an open only held for `opening`. Returns whether each
-    /// cause stands, the objects marked durably, and why their marks hold only in memory when
-    /// they do.
+    /// `order` gives, and its marks for an open only held for `opening`.
     ///
     /// Precondition: the calling thread holds no page latch.
     ///
@@ -669,41 +674,45 @@ impl<R: Runtime> Pager<R> {
         phase: Phase,
         causes: Vec<(Cause, BTreeSet<Holder>)>,
         opening: Option<&super::Opening>,
-    ) -> (Vec<bool>, BTreeSet<Quarantine>, Result<(), MarkFailure>) {
+    ) -> Marked {
         let causes: Vec<(Cause, BTreeSet<Mark>)> = causes
             .into_iter()
             .map(|(c, held)| (c, policy::marks(c.fault(), held, phase)))
             .collect();
         let judge = |evidence: &Evidence| {
-            let stands: Vec<bool> = causes.iter().map(|(c, _)| evidence.stands(c)).collect();
-            let standing = causes.iter().zip(&stands).filter(|(_, s)| **s);
-            let set: BTreeSet<Mark> = standing.flat_map(|((_, m), _)| m.iter().copied()).collect();
+            let standing = causes.iter().filter(|(c, _)| evidence.stands(c));
+            let set: BTreeSet<Mark> = standing.flat_map(|(_, m)| m.iter().copied()).collect();
             if set.iter().any(Mark::open_only) {
                 let opening = opening.expect("a mark held for an open only is set during an open");
                 self.hold_database(opening);
             }
-            (stands, set)
+            set
         };
         let marks = causes.iter().flat_map(|(_, m)| m);
         match marks.into_iter().any(|m| m.durable().is_some()) {
             true => order.ordered(|ordered| self.quarantine_judged(&ordered, judge)),
-            false => (judge(&self.evidence()).0, BTreeSet::new(), Ok(())),
+            false => {
+                judge(&self.evidence());
+                Marked {
+                    objects: BTreeSet::new(),
+                    kept: Ok(()),
+                }
+            }
         }
     }
 
     /// Mark quarantined, as [`Pager::quarantine`] marks each, the objects the marks `judge`
-    /// returns from the evidence mark durably. Returns what `judge` returns, the objects marked,
-    /// and why their marks hold only in memory when they do.
+    /// returns from the evidence mark durably.
     ///
     /// Precondition: the calling thread holds no page latch.
     ///
     /// Postcondition: no page's damage or incarnation changes from the start of `judge` until its
     /// marks are set in memory and their change of the marks page is logged.
-    fn quarantine_judged<T>(
+    fn quarantine_judged(
         &self,
         _: &Ordered<'_>,
-        judge: impl FnOnce(&Evidence) -> (T, BTreeSet<Mark>),
-    ) -> (T, BTreeSet<Quarantine>, Result<(), MarkFailure>) {
+        judge: impl FnOnce(&Evidence) -> BTreeSet<Mark>,
+    ) -> Marked {
         let durable = |marks: BTreeSet<Mark>| -> BTreeSet<Quarantine> {
             marks.iter().filter_map(Mark::durable).collect()
         };
@@ -714,15 +723,18 @@ impl<R: Runtime> Pager<R> {
             Ok(guard) => guard,
             Err(failure) => {
                 let evidence = self.evidence();
-                let (out, marks) = judge(&evidence);
+                let marks = judge(&evidence);
                 let objects = durable(marks);
                 self.marks()
                     .change(self.rt(), |set| set.extend(objects.iter().copied()));
-                return (out, objects, Err(failure));
+                return Marked {
+                    objects,
+                    kept: Err(failure),
+                };
             }
         };
         let mut append = self.append();
-        let (out, marks) = judge(append.evidence());
+        let marks = judge(append.evidence());
         let objects = durable(marks);
         let set = self
             .marks()
@@ -737,7 +749,10 @@ impl<R: Runtime> Pager<R> {
         let lsn = page::lsn(&guard);
         drop(guard);
         self.wait_durable(lsn);
-        (out, objects, Ok(()))
+        Marked {
+            objects,
+            kept: Ok(()),
+        }
     }
 
     /// Mark `object` quarantined as [`Pager::quarantine`] does, with no fault mapped, in the

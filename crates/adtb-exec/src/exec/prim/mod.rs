@@ -565,9 +565,18 @@ fn duration(v: &Val) -> Result<i64, Error> {
     }
 }
 
-fn period(v: &Val) -> Result<(i32, i32), Error> {
+/// A period's months and days.
+struct PeriodParts {
+    months: i32,
+    days: i32,
+}
+
+fn period(v: &Val) -> Result<PeriodParts, Error> {
     match v {
-        Val::Period { months, days } => Ok((*months, *days)),
+        Val::Period { months, days } => Ok(PeriodParts {
+            months: *months,
+            days: *days,
+        }),
         other => Err(mistyped("a period", other)),
     }
 }
@@ -708,15 +717,15 @@ pub(super) fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
             }
         }
         Op::PeriodAdd | Op::PeriodSub | Op::PeriodNeg | Op::PeriodMul => {
-            let (m, d) = period(x())?;
+            let PeriodParts { months: m, days: d } = period(x())?;
             let by = |c: i32, n: i64| i32::try_from(i64::from(c).checked_mul(n)?).ok();
             let (m, d) = match op {
                 Op::PeriodAdd => {
-                    let (n, e) = period(y())?;
+                    let PeriodParts { months: n, days: e } = period(y())?;
                     (m.checked_add(n), d.checked_add(e))
                 }
                 Op::PeriodSub => {
-                    let (n, e) = period(y())?;
+                    let PeriodParts { months: n, days: e } = period(y())?;
                     (m.checked_sub(n), d.checked_sub(e))
                 }
                 Op::PeriodNeg => (m.checked_neg(), d.checked_neg()),
@@ -756,7 +765,8 @@ pub(super) fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
                 (a, b) => {
                     return Err(Broken::Operands {
                         want: "two instants or two date-times",
-                        found: (a.clone(), b.clone()),
+                        left: a.clone(),
+                        right: b.clone(),
                     }
                     .into());
                 }
@@ -776,7 +786,8 @@ pub(super) fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
             (a, b) => {
                 return Err(Broken::Operands {
                     want: "two dates",
-                    found: (a.clone(), b.clone()),
+                    left: a.clone(),
+                    right: b.clone(),
                 }
                 .into());
             }
@@ -937,7 +948,7 @@ pub(super) fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
             Err(_) => Val::none(),
         },
         Op::AddPeriod { reject } => {
-            let (months, days) = period(y())?;
+            let PeriodParts { months, days } = period(y())?;
             let r = match x() {
                 Val::Date(d) => {
                     time::add_period_date(*d, months, days, *reject).map(|o| o.map(Val::Date))

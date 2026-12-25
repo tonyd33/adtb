@@ -73,6 +73,12 @@ impl Movable {
     }
 }
 
+/// The sides of an equality: the one a build keys by and the one a probe looks up.
+pub(super) struct EqualSides {
+    pub(super) build: Moved,
+    pub(super) probe: Moved,
+}
+
 impl Planner<'_> {
     /// Returns `conds` with the conditions from the first of them that are scalar and total.
     pub(super) fn total_prefix(&mut self, conds: &[Tm]) -> Movable {
@@ -101,13 +107,12 @@ impl Planner<'_> {
         (self.scalar(t) && self.total(t)).then_some(Moved(t))
     }
 
-    /// Returns the sides of equality `c` of two values of one type, as the side a build keys by
-    /// and the side a probe looks up, when `fits` holds of them so.
+    /// Returns the sides of equality `c` of two values of one type, when `fits` holds of them so.
     pub(super) fn equal_sides(
         &mut self,
         c: &Moved,
         mut fits: impl FnMut(&mut Self, &Moved, &Moved) -> bool,
-    ) -> Option<(Moved, Moved)> {
+    ) -> Option<EqualSides> {
         let Kind::Prim(Prim::Eq, args) = self.kind(c.0) else {
             return None;
         };
@@ -117,7 +122,7 @@ impl Planner<'_> {
         }
         [(a, b), (b, a)].into_iter().find_map(|(b, p)| {
             let (build, probe) = (self.part(c, b)?, self.part(c, p)?);
-            fits(self, &build, &probe).then_some((build, probe))
+            fits(self, &build, &probe).then_some(EqualSides { build, probe })
         })
     }
 

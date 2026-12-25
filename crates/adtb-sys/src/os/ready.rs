@@ -60,6 +60,14 @@ fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
     }
 }
 
+/// A socket op whose `Cancel` was submitted before it parked, with the waiter of each.
+#[derive(Debug)]
+pub(crate) struct Cancelled {
+    pub(crate) job: Job,
+    pub(crate) waiter: Waiter,
+    pub(crate) cancel: Waiter,
+}
+
 impl Ready {
     /// Returns an empty readiness table.
     ///
@@ -131,14 +139,18 @@ impl Ready {
     ///
     /// Panics:
     /// - Another op of the same direction waits on the socket.
-    pub(crate) fn park(&self, job: Job, waiter: Waiter) -> Result<(), (Job, Waiter, Waiter)> {
+    pub(crate) fn park(&self, job: Job, waiter: Waiter) -> Result<(), Cancelled> {
         let key = waiter.key();
         let mut st = self.lock();
         let st = &mut *st;
         let entry = st.ops.get_mut(&key).expect("a parked op was admitted");
         if let Some(cancel) = entry.cancel.take() {
             st.ops.remove(&key);
-            return Err((job, waiter, cancel));
+            return Err(Cancelled {
+                job,
+                waiter,
+                cancel,
+            });
         }
         let fd = job.fd();
         let known = st.fds.contains_key(&fd);

@@ -26,6 +26,21 @@ fn count(kind: usize) {
     UNLINKED[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The left sibling of a page to unlink: its items and fences, and whether it has room for the
+/// page's range.
+struct LeftSibling {
+    items: Vec<Item>,
+    fences: node::Fences,
+    fits: bool,
+}
+
+/// What one attempt to unlink a page did.
+struct Attempt {
+    unlinked: bool,
+    /// Whether the page's parent had one child.
+    only: bool,
+}
+
 /// A page to unlink under its latched parent: its slot there, its latch and its left sibling's,
 /// the sibling's items and fences and whether it has room for the page's range, the page's right
 /// link and high key, what it hands over and its cost, and the downlink after it in the parent
@@ -34,7 +49,7 @@ struct Doomed<'p, R: Runtime> {
     j: usize,
     page: PageExclusive<'p, R>,
     left: Option<PageExclusive<'p, R>>,
-    x_page: Option<(Vec<Item>, node::Fences, bool)>,
+    x_page: Option<LeftSibling>,
     rpid: Pid,
     lhigh: Vec<u8>,
     moved: Vec<Item>,
@@ -67,13 +82,16 @@ impl BTree {
         if self.height(pager)? <= level {
             return Ok(false);
         }
-        let (done, only) = self.unlink_once(pager, low, level)?;
+        let Attempt {
+            unlinked: done,
+            only,
+        } = self.unlink_once(pager, low, level)?;
         if done || !only {
             return Ok(done);
         }
         let above = self.low_at(pager, low.unwrap_or_default(), level + 1)?;
         Ok(self.unlink(pager, above.as_deref(), level + 1)?
-            && self.unlink_once(pager, low, level)?.0)
+            && self.unlink_once(pager, low, level)?.unlinked)
     }
 
     /// Unlink the page at `level` whose low key is `low` as [`BTree::unlink`] does, unlinking no
@@ -83,7 +101,7 @@ impl BTree {
         pager: &Pager<R>,
         low: Option<&[u8]>,
         level: u16,
-    ) -> Result<(bool, bool), Error> {
+    ) -> Result<Attempt, Error> {
         let key = low.unwrap_or_default();
         let before = low
             .map(|l| self.descend_before(pager, l, level))
@@ -110,7 +128,10 @@ impl BTree {
                 count(ABOVE_ONE);
             }
         }
-        Ok((done?, only))
+        Ok(Attempt {
+            unlinked: done?,
+            only,
+        })
     }
 
     /// Returns what the page `ln`, with id `lpid` and low key `key`, hands its sibling: nothing for
@@ -141,20 +162,24 @@ impl BTree {
         Ok((!ln.incomplete() && !full).then_some(moved))
     }
 
-    /// Returns the items and fences of the latched `x` and whether it has room for `needs` bytes
-    /// more once its high key is gone.
+    /// Returns the latched `x` as a left sibling that needs room for `needs` bytes more once its
+    /// high key is gone.
     fn sibling<R: Runtime>(
         &self,
         x: &PageExclusive<'_, R>,
         needs: usize,
-    ) -> Result<(Vec<Item>, node::Fences, bool), Error> {
+    ) -> Result<LeftSibling, Error> {
         let xpid = x.pid();
         let xm = node_fault(xpid);
         let xn = latched(x, xpid, self.owner())?;
         let xf = node::fences(&xn).map_err(xm)?;
         let shrinks = xf.high.as_ref().map_or(0, Vec::len);
         let fits = xn.room().map_err(xm)? + shrinks >= needs;
-        Ok((xn.items().map_err(xm)?, xf, fits))
+        Ok(LeftSibling {
+            items: xn.items().map_err(xm)?,
+            fences: xf,
+            fits,
+        })
     }
 
     /// Latch the page at `level` whose low key is `low` under the latched `parent`, and its left
@@ -239,7 +264,16 @@ impl BTree {
         let mut freed = pager.reserve();
         freed.free(page.pid());
         let deleted = marked_deleted(&page)?;
-        if let (true, Some(x), Some((x_items, xf, true))) = (j > 0, left.as_mut(), &x_page) {
+        if let (
+            true,
+            Some(x),
+            Some(LeftSibling {
+                items: x_items,
+                fences: xf,
+                fits: true,
+            }),
+        ) = (j > 0, left.as_mut(), &x_page)
+        {
             let x_items = [x_items.clone(), moved].concat();
             let (unlinked, ()) = node::edit(parent, |n| {
                 n.remove(j);
@@ -286,7 +320,12 @@ impl BTree {
             p[1].copy_from_slice(&deleted);
             let r_bounds = Bounds { low, ..rf.bounds() };
             node::build(p[2], level, &r_items, r_bounds);
-            if let Some((x_items, xf, _)) = &x_page {
+            if let Some(LeftSibling {
+                items: x_items,
+                fences: xf,
+                ..
+            }) = &x_page
+            {
                 let x_bounds = Bounds {
                     right: Some(next),
                     ..xf.bounds()

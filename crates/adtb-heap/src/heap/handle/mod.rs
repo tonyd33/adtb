@@ -33,7 +33,7 @@ use decode::Bad;
 pub(in crate::heap) use decode::before_next_row_refusal;
 pub use heap_no::HeapNo;
 pub use limits::{Oversize, RowLimits};
-use limits::{arrangement_of, oversize, smallest};
+use limits::{TooLong, arrangement_of, oversize, smallest};
 use put::Ready;
 
 #[cfg(any(test, feature = "testing"))]
@@ -169,6 +169,14 @@ pub(super) type Viewed<'g> = Result<Option<HeapPage<'g>>, OutOfFormat>;
 
 /// A read of a page under a shared latch.
 pub(super) type Read<R> = for<'p> fn(&'p Pager<R>, Pid) -> Result<PageShared<'p>, PageError>;
+
+/// A version of a heap, by its TID, header and flags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Headed {
+    pub tid: Tid,
+    pub header: Header,
+    pub flags: Flags,
+}
 
 /// The row versions of one constructor relation.
 pub struct Heap {
@@ -542,7 +550,7 @@ impl Heap {
 
     fn check_lengths(&self, lengths: impl Iterator<Item = usize>) -> Result<(), Error> {
         let least = smallest(&self.layout, self.arrangement, self.page_size, lengths);
-        Ok(least.map_err(|(len, limit)| Oversize::Row { len, limit })?)
+        Ok(least.map_err(|TooLong { len, limit }| Oversize::Row { len, limit })?)
     }
 
     /// Returns `page`, the copy of page `pid` that `stage` holds, as a page of this heap that its
@@ -665,19 +673,19 @@ impl Heap {
         Ok(())
     }
 
-    /// Returns the TID, header and flags of every version of the heap, in directory order and
-    /// then slot order. A page that is not a page of this heap with sound slots is skipped.
-    pub fn headers<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-    ) -> Result<Vec<(Tid, Header, Flags)>, PageError> {
+    /// Returns every version of the heap, in directory order and then slot order. A page that is not a page of this heap with sound slots is skipped.
+    pub fn headers<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Headed>, PageError> {
         let mut out = Vec::new();
         for pid in self.space.pages(pager)? {
             self.viewed(pager, Pager::read, pid, |page| {
                 if let Some(page) = page.filter(|p| p.check().is_empty()) {
                     for slot in 0..page.slot_count() {
                         if let Slot::Normal { flags, at } = page.get(slot) {
-                            out.push((tid(pid, slot), Header::read(&page[at]), flags));
+                            out.push(Headed {
+                                tid: tid(pid, slot),
+                                header: Header::read(&page[at]),
+                                flags,
+                            });
                         }
                     }
                 }

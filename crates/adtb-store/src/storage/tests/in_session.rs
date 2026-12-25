@@ -263,14 +263,14 @@ fn a_recycle_a_pin_stopped_runs_once_the_pin_drops() {
     let (mut sim, pages) = created(16, false);
     let (pinned, held, end, after) = session(&mut sim, false, |pager, rt| {
         storage::recycle_at_open(pager, None);
-        let (pin, at, _) = pager.pinned_checkpoint();
+        let (pin, logged) = pager.pinned_checkpoint();
         paced(pager, rt, &pages, 6 * EVERY);
         let held = listed(rt, false)[0];
         let end = Probe::of(pager).appended().get();
         drop(pin);
         settle(rt);
         let after = (listed(rt, false)[0], Probe::of(pager).appended().get());
-        (at.get(), held, end, after)
+        (logged.at.get(), held, end, after)
     });
     let (first, appended) = after;
     assert!(

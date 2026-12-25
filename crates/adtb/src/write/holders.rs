@@ -156,15 +156,14 @@ impl<R: Runtime> Database<R> {
         let mut rows = BTreeSet::new();
         for (heap, below, (relation, ctor)) in self.dead_by_ctor()? {
             let first = self.session.txns.first_hold(heap);
-            let Some((_, since, label)) =
-                first.filter(|(xmin, _, _)| below.is_some_and(|b| *xmin < b))
-            else {
+            let Some(first) = first.filter(|f| below.is_some_and(|b| f.xmin < b)) else {
                 continue;
             };
-            let Some(tag) = self.holder(&label) else {
+            let Some(tag) = self.holder(&first.label) else {
                 continue;
             };
-            let since = (since.duration_since(UNIX_EPOCH)).map_or(0, |d| saturated(d.as_micros()));
+            let since =
+                (first.at.duration_since(UNIX_EPOCH)).map_or(0, |d| saturated(d.as_micros()));
             rows.insert(layout.row([
                 relation,
                 ctor,

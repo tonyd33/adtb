@@ -1,4 +1,5 @@
 use super::vacuuming::{Busy, Holder, VacuumLock, Vacuuming};
+use super::watermark::FirstHold;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
@@ -86,6 +87,15 @@ impl Unresolved {
     }
 }
 
+/// A bound the commit log is next truncated below, with how many snapshots had been held and
+/// markers pinned when it was set aside.
+#[derive(Clone, Copy, Debug)]
+struct SetAside {
+    bound: Xid,
+    held: u64,
+    pinned: u64,
+}
+
 #[derive(Debug)]
 struct State {
     next: Xid,
@@ -107,9 +117,9 @@ struct State {
     migrating: BTreeMap<Xid, u64>,
     /// The pins of markers taken so far, and the number of each one still held.
     pinned: (u64, BTreeSet<u64>),
-    /// The bound the commit log is next truncated below, with the snapshots held and the markers
-    /// pinned so far when it was set aside: it is due once none of them is held.
-    truncating: Option<(Xid, u64, u64)>,
+    /// The bound set aside for truncation: it is due once none of the snapshots and pins from
+    /// before it is held.
+    truncating: Option<SetAside>,
     /// The looks at a bound set aside that found a snapshot or a pin from before it still held.
     deferred: u64,
 }
@@ -854,9 +864,8 @@ impl<R: Runtime> Transactions<R> {
         *end = pager.appended();
     }
 
-    /// Returns the xmin of the snapshot holding back `heap` that was taken first, the wall
-    /// instant it was taken and its holder's label.
-    pub fn first_hold(&self, heap: u32) -> Option<(Xid, SystemTime, Arc<Label>)> {
+    /// Returns the snapshot holding back `heap` that was taken first.
+    pub fn first_hold(&self, heap: u32) -> Option<FirstHold> {
         self.state.lock(&self.rt).holds.first(heap)
     }
 
@@ -944,15 +953,15 @@ impl<R: Runtime> Transactions<R> {
         let due = {
             let mut st = self.state.lock(&self.rt);
             let st = &mut *st;
-            let held = |&(_, issued, pinned): &(Xid, u64, u64)| {
-                st.holds.holds_any_of(issued) || st.pinned.1.first().is_some_and(|&p| p < pinned)
+            let held = |t: &SetAside| {
+                st.holds.holds_any_of(t.held) || st.pinned.1.first().is_some_and(|&p| p < t.pinned)
             };
             match st.truncating {
                 Some(t) if held(&t) => {
                     st.deferred += 1;
                     None
                 }
-                Some((bound, ..)) => {
+                Some(SetAside { bound, .. }) => {
                     st.truncating = None;
                     Some(bound)
                 }
@@ -976,7 +985,11 @@ impl<R: Runtime> Transactions<R> {
         let next = ended.min(committed.max(swept));
         if next > bound {
             let mut st = self.state.lock(&self.rt);
-            st.truncating.get_or_insert((next, issued, pinned));
+            st.truncating.get_or_insert(SetAside {
+                bound: next,
+                held: issued,
+                pinned,
+            });
         }
         Ok(Truncation {
             bound,

@@ -111,7 +111,14 @@ pub(super) fn oversize(
     }
     let lengths = vars.iter().map(Vec::len);
     smallest(layout, arrangement, page_size, lengths)
-        .map_err(|(len, limit)| Oversize::Row { len, limit })
+        .map_err(|TooLong { len, limit }| Oversize::Row { len, limit })
+}
+
+/// A version longer than its page holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TooLong {
+    pub(super) len: usize,
+    pub(super) limit: usize,
 }
 
 /// Refuse a version of `layout` whose variable-width values are `lengths` long when its smallest
@@ -122,7 +129,7 @@ pub(super) fn smallest(
     arrangement: Arrangement,
     page_size: usize,
     lengths: impl Iterator<Item = usize>,
-) -> Result<(), (usize, usize)> {
+) -> Result<(), TooLong> {
     let limit = match arrangement {
         Arrangement::Fixed { width } => width,
         Arrangement::Slotted => slotted::max_version(page_size),
@@ -130,7 +137,7 @@ pub(super) fn smallest(
     let base = HEADER_LEN + layout.least_body_len();
     let len = base + lengths.map(|len| len.min(POINTER_LEN)).sum::<usize>();
     if len > limit {
-        return Err((len, limit));
+        return Err(TooLong { len, limit });
     }
     Ok(())
 }

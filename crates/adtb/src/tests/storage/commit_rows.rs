@@ -375,7 +375,7 @@ impl Reached {
             });
             assert_eq!(
                 vec![at.epoch; 2],
-                commit.stamps.iter().map(|s| s.1).collect::<Vec<_>>(),
+                commit.stamps.iter().map(|s| s.epoch).collect::<Vec<_>>(),
                 "round {round}: the stamps of the `Commit` row and the ledger descriptor of the \
                  commit of the row of user {id}"
             );
@@ -402,7 +402,7 @@ impl Reached {
         let mut batches: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
         for c in logged.iter().filter(|c| !c.stamps.is_empty()) {
             batches.entry(c.batch).or_default().push(c.lsn.get());
-            if c.stamps.iter().any(|s| s.2) {
+            if c.stamps.iter().any(|s| s.imaged) {
                 self.imaged.insert(c.lsn.get());
             }
         }

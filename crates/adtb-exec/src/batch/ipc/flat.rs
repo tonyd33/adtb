@@ -149,6 +149,13 @@ pub(super) struct Tab(usize);
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a>(pub &'a [u8]);
 
+/// Where the elements of a vector start, and how many it has.
+#[derive(Clone, Copy, Default)]
+struct Elements {
+    at: usize,
+    n: usize,
+}
+
 impl<'a> Reader<'a> {
     fn bytes(&self, at: usize, n: usize) -> R<&'a [u8]> {
         at.checked_add(n)
@@ -214,18 +221,18 @@ impl<'a> Reader<'a> {
             .transpose()
     }
 
-    fn vector(&self, t: Tab, slot: u16, elem: usize) -> R<Option<(usize, usize)>> {
+    fn vector(&self, t: Tab, slot: u16, elem: usize) -> R<Option<Elements>> {
         let Some(at) = self.field(t, slot)? else {
             return Ok(None);
         };
         let at = self.target(at)?;
         let n = self.uint(at, 4)?;
         self.bytes(at + 4, n * elem)?;
-        Ok(Some((at + 4, n)))
+        Ok(Some(Elements { at: at + 4, n }))
     }
 
     pub(super) fn str(&self, t: Tab, slot: u16) -> R<Option<&'a str>> {
-        let Some((at, n)) = self.vector(t, slot, 1)? else {
+        let Some(Elements { at, n }) = self.vector(t, slot, 1)? else {
             return Ok(None);
         };
         let s = std::str::from_utf8(self.bytes(at, n)?).map_err(|_| bad("a name not in UTF-8"))?;
@@ -233,20 +240,20 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn tables(&self, t: Tab, slot: u16) -> R<Vec<Tab>> {
-        let (at, n) = self.vector(t, slot, 4)?.unwrap_or((0, 0));
+        let Elements { at, n } = self.vector(t, slot, 4)?.unwrap_or_default();
         (0..n).map(|i| self.target(at + 4 * i).map(Tab)).collect()
     }
 
     /// Returns the vector of `width`-byte little-endian scalars at `slot`.
     pub(super) fn nums(&self, t: Tab, slot: u16, width: usize) -> R<Vec<i64>> {
-        let (at, n) = self.vector(t, slot, width)?.unwrap_or((0, 0));
+        let Elements { at, n } = self.vector(t, slot, width)?.unwrap_or_default();
         let b = self.bytes(at, n * width)?;
         Ok(b.chunks(width).map(le).collect())
     }
 
     /// Returns the vector of structs of two `i64`s at `slot`, flattened.
     pub(super) fn pairs(&self, t: Tab, slot: u16) -> R<Vec<i64>> {
-        let (at, n) = self.vector(t, slot, 16)?.unwrap_or((0, 0));
+        let Elements { at, n } = self.vector(t, slot, 16)?.unwrap_or_default();
         Ok(self.bytes(at, n * 16)?.chunks(8).map(le).collect())
     }
 }

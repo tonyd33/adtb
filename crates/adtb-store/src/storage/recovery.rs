@@ -103,6 +103,15 @@ fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
     }
 }
 
+/// What a replay of the log did.
+pub(crate) struct Recovered {
+    recovery: Recovery,
+    /// The pages the file then holds.
+    pages: u64,
+    /// Whether the read-in gate is armed.
+    armed: Arming,
+}
+
 impl<R: Runtime> Pager<R> {
     /// Write every changed page, take a checkpoint, log a closed record, and close the data file
     /// and every log segment.
@@ -181,7 +190,11 @@ impl<R: Runtime> Pager<R> {
     }
 
     fn recover_and_mark(&self, opening: &Opening) -> Result<Recovery, OpenError> {
-        let (recovery, pages, armed) = self.recover()?;
+        let Recovered {
+            recovery,
+            pages,
+            armed,
+        } = self.recover()?;
         if let Arming::Failed(why) = &armed {
             self.keep_unarmed(why.clone());
         }
@@ -214,12 +227,11 @@ impl<R: Runtime> Pager<R> {
         Ok(recovery)
     }
 
-    /// Replay the log, write every page it replayed and arm the read-in gate. Returns what it did,
-    /// the pages the file then holds and whether the gate is armed.
+    /// Replay the log, write every page it replayed and arm the read-in gate.
     ///
     /// Postconditions: the stale blocks past the log's end are in the file header before the
     /// log's tail is cleared.
-    pub(crate) fn recover(&self) -> Result<(Recovery, u64, Arming), OpenError> {
+    pub(crate) fn recover(&self) -> Result<Recovered, OpenError> {
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
             self.io(|d| segments.try_load(d))
@@ -308,16 +320,17 @@ impl<R: Runtime> Pager<R> {
             self.dirty_table().snapshot().is_empty(),
             "recovery left a dirty page"
         );
-        let pages = self.count_file_groups(&replay.replaying);
-        let armed = self.arm();
-        let recovery = Recovery {
-            end: s.end,
-            applied: replay.applied,
-            log: s.findings,
-            damaged: self.damaged().into_iter().collect(),
-            closed,
-        };
-        Ok((recovery, pages, armed))
+        Ok(Recovered {
+            pages: self.count_file_groups(&replay.replaying),
+            armed: self.arm(),
+            recovery: Recovery {
+                end: s.end,
+                applied: replay.applied,
+                log: s.findings,
+                damaged: self.damaged().into_iter().collect(),
+                closed,
+            },
+        })
     }
 
     /// Clear the log past `end` and write every page replayed.

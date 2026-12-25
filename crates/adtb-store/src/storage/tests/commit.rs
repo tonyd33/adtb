@@ -10,6 +10,7 @@ use adtb_sys::fatal::contain;
 use adtb_testkit::process::finished;
 
 use crate::runtime::{Clock, Entropy, Io, IoError, Op, OpKind, Runtime, Threads};
+use crate::storage::verify::LoggedMarker;
 use crate::storage::{Lsn, Options, PageKind, Pager, Position};
 use crate::test_world as harness;
 use crate::testing::Probe;
@@ -212,9 +213,13 @@ fn safe_snapshot_markers_are_logged_in_order_and_survive_a_crash() {
             let snapshot = vec![i as u8; 3 + i as usize];
             let marker = pager.log_safe_snapshot(at, &snapshot);
             assert!(marker > lsn, "a marker follows the commit it covers");
-            logged.push((marker, at, snapshot));
+            logged.push(LoggedMarker {
+                lsn: marker,
+                at,
+                snapshot,
+            });
         }
-        let last = logged.last().unwrap().0;
+        let last = logged.last().unwrap().lsn;
         pager.wait_durable(last);
         let mut io = rt.io();
         let at = rt.now() + Duration::from_secs(10);

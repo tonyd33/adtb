@@ -29,7 +29,7 @@ use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, SystemTime};
 
 pub(crate) use self::beneath::{held, is_outside, list, place, read_only, remove, stage};
-pub use self::faults::{Damage, DamageKind, Lasting, Loss};
+pub use self::faults::{Damage, DamageKind, Lasting, Loss, LostWrite};
 use self::files::Files;
 use self::pool::Pool;
 use self::queue::{QueueId, Ring, Waiter};
@@ -168,11 +168,11 @@ impl OsRuntime {
         self.backend.files.crash()
     }
 
-    /// Returns the path, offset and length of each write the faults lost, in admission order.
+    /// Returns each write the faults lost, in admission order.
     ///
     /// Panics:
     /// - The runtime was not made by [`OsRuntime::with_faults`].
-    pub fn lost_writes(&self) -> Vec<(String, u64, u64)> {
+    pub fn lost_writes(&self) -> Vec<LostWrite> {
         self.backend.files.injector().lost_writes()
     }
 

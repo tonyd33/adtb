@@ -58,7 +58,7 @@ pub(super) fn os_rounds(
         let lost: Vec<Range<Lsn>> = rt
             .lost_writes()
             .into_iter()
-            .filter_map(|(path, offset, len)| log_range(&path, offset, len, layout))
+            .filter_map(|w| log_range(&w.path, w.offset, w.len, layout))
             .collect();
         let mut report = inspect(OsRuntime::new(dir, backend), &pages, layout, &lost);
         report.damage_allowed = fault.damages();

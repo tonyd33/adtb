@@ -133,9 +133,17 @@ fn tag_width(ctors: &[CtorType]) -> usize {
     }
 }
 
-/// Returns the shape of `shapes` placed by decreasing alignment, each one's offset, and the end
-/// of the last before padding.
-fn pack(shapes: &[Fixed]) -> (Fixed, Vec<usize>, usize) {
+/// Shapes placed by decreasing alignment.
+struct Packed {
+    shape: Fixed,
+    /// Each one's offset.
+    offsets: Vec<usize>,
+    /// The end of the last before padding.
+    end: usize,
+}
+
+/// Returns `shapes` placed by decreasing alignment.
+fn pack(shapes: &[Fixed]) -> Packed {
     let mut order: Vec<usize> = (0..shapes.len()).collect();
     order.sort_by_key(|&i| Reverse(shapes[i].align));
     let mut offsets = vec![0; shapes.len()];
@@ -146,14 +154,14 @@ fn pack(shapes: &[Fixed]) -> (Fixed, Vec<usize>, usize) {
         end += shapes[i].size;
     }
     let align = shapes.iter().map(|s| s.align).max().unwrap_or(1);
-    (
-        Fixed {
+    Packed {
+        shape: Fixed {
             size: align_up(end, align),
             align,
         },
         offsets,
         end,
-    )
+    }
 }
 
 fn fixed_of(t: &FieldType) -> Option<Fixed> {
@@ -166,7 +174,9 @@ fn fixed_of(t: &FieldType) -> Option<Fixed> {
 
 fn record_fixed(fields: &[FieldType]) -> Option<(Fixed, Vec<usize>)> {
     let shapes: Vec<Fixed> = fields.iter().map(fixed_of).collect::<Option<_>>()?;
-    let (f, offsets, _) = pack(&shapes);
+    let Packed {
+        shape: f, offsets, ..
+    } = pack(&shapes);
     Some((f, offsets))
 }
 
@@ -642,7 +652,11 @@ impl Layout {
             }
             vars += 1;
         }
-        let (shape, offsets, end) = pack(&shapes);
+        let Packed {
+            shape,
+            offsets,
+            end,
+        } = pack(&shapes);
         let places = placed
             .into_iter()
             .map(|p| match p {

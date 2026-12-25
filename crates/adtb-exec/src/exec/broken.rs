@@ -25,7 +25,8 @@ pub enum Broken {
     },
     Operands {
         want: &'static str,
-        found: (Val, Val),
+        left: Val,
+        right: Val,
     },
     Ranged {
         want: &'static str,
@@ -146,8 +147,11 @@ impl fmt::Display for Broken {
             Broken::Operand { want, found } => {
                 write!(f, "a primitive's operands are {want}, found {found:?}")
             }
-            Broken::Operands { want, found } => {
-                write!(f, "a primitive's operands are {want}, found {found:?}")
+            Broken::Operands { want, left, right } => {
+                write!(
+                    f,
+                    "a primitive's operands are {want}, found ({left:?}, {right:?})"
+                )
             }
             Broken::Ranged { want, found } => {
                 write!(f, "an aggregate's range binds {want}, found {found:?}")

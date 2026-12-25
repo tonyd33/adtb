@@ -4,13 +4,21 @@ use std::rc::Rc;
 use adtb_lang::kernel::{Build, Frees, Kind, Terms, Tm, Var};
 use adtb_lang::schema::Schema;
 
+/// A binding sunk into a term: variable `var` bound to `bound` in `body`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Sinking {
+    var: Var,
+    bound: Tm,
+    body: Tm,
+}
+
 /// Facts about terms of one arena, remembered per term.
 #[derive(Debug, Default)]
 pub struct Facts {
     free: Frees,
     scalar: HashMap<Tm, bool>,
     binders: HashMap<Tm, Rc<BTreeSet<Var>>>,
-    sunk: HashMap<(Var, Tm, Tm), Tm>,
+    sunk: HashMap<Sinking, Tm>,
 }
 
 impl Facts {
@@ -48,7 +56,12 @@ impl Facts {
         if !self.mentions(terms, c, &[x]) {
             return c;
         }
-        if let Some(&s) = self.sunk.get(&(x, e, c)) {
+        let sinking = Sinking {
+            var: x,
+            bound: e,
+            body: c,
+        };
+        if let Some(&s) = self.sunk.get(&sinking) {
             return s;
         }
         let ty = terms.ty(c).clone();
@@ -66,7 +79,7 @@ impl Facts {
             }
             None => Build::new(schema, terms).let_(x, e, c, ty),
         };
-        self.sunk.insert((x, e, c), s);
+        self.sunk.insert(sinking, s);
         s
     }
 

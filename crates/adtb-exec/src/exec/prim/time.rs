@@ -21,8 +21,16 @@ pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Returns the year, month and day of the date `z` days after 1970-01-01.
-pub(super) fn civil_from_days(z: i64) -> (i64, u32, u32) {
+/// A date of the proleptic Gregorian calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CivilDate {
+    pub(super) year: i64,
+    pub(super) month: u32,
+    pub(super) day: u32,
+}
+
+/// Returns the date `z` days after 1970-01-01.
+pub(super) fn civil_from_days(z: i64) -> CivilDate {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -32,7 +40,11 @@ pub(super) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let y = yoe + era * 400;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    CivilDate {
+        year: if m <= 2 { y + 1 } else { y },
+        month: m,
+        day: d,
+    }
 }
 
 pub(super) fn days_in_month(y: i64, m: u32) -> u32 {
@@ -47,7 +59,11 @@ pub(super) fn days_in_month(y: i64, m: u32) -> u32 {
 /// Returns day `date` with `months` and then `days` added, or `None` when the month arithmetic
 /// reaches a day its month lacks and `reject`.
 fn add_to_date(date: i64, months: i32, days: i32, reject: bool) -> Result<Option<i64>, Fault> {
-    let (y, m, d) = civil_from_days(date);
+    let CivilDate {
+        year: y,
+        month: m,
+        day: d,
+    } = civil_from_days(date);
     let total = y * 12 + i64::from(m) - 1 + i64::from(months);
     let (y, m) = (total.div_euclid(12), total.rem_euclid(12) as u32 + 1);
     let last = days_in_month(y, m);
@@ -117,7 +133,11 @@ fn into_rules(t: i64) -> i64 {
 }
 
 fn civil(local: i64) -> DateTime {
-    let (y, m, d) = civil_from_days(local.div_euclid(MICROS_PER_DAY));
+    let CivilDate {
+        year: y,
+        month: m,
+        day: d,
+    } = civil_from_days(local.div_euclid(MICROS_PER_DAY));
     let tod = local.rem_euclid(MICROS_PER_DAY);
     let s = tod / 1_000_000;
     DateTime::new(

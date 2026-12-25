@@ -49,12 +49,31 @@ impl Label {
     }
 }
 
+/// A snapshot holding back reclamation: its xmin, the heaps it holds back, the wall instant it was
+/// taken and its holder's label.
+#[derive(Debug)]
+struct HeldSnapshot {
+    xmin: Xid,
+    scope: Scope,
+    at: SystemTime,
+    label: Arc<Label>,
+}
+
+/// The snapshot holding back a heap that was taken first.
+#[derive(Clone, Debug)]
+pub struct FirstHold {
+    pub xmin: Xid,
+    /// The wall instant it was taken.
+    pub at: SystemTime,
+    /// Its holder's.
+    pub label: Arc<Label>,
+}
+
 /// The snapshots and replica reports that bound reclamation, heap by heap.
 #[derive(Debug, Default)]
 pub struct Holds {
     issued: u64,
-    /// Each snapshot's xmin, scope, the wall instant it was taken and its holder's label.
-    snapshots: BTreeMap<SnapshotId, (Xid, Scope, SystemTime, Arc<Label>)>,
+    snapshots: BTreeMap<SnapshotId, HeldSnapshot>,
     replicas: BTreeMap<u64, BTreeMap<u32, Xid>>,
 }
 
@@ -70,16 +89,27 @@ impl Holds {
     ) -> SnapshotId {
         self.issued += 1;
         let id = SnapshotId(self.issued);
-        self.snapshots.insert(id, (xmin, scope, at, label));
+        self.snapshots.insert(
+            id,
+            HeldSnapshot {
+                xmin,
+                scope,
+                at,
+                label,
+            },
+        );
         id
     }
 
-    /// Returns the xmin of the snapshot holding back `heap` that was taken first, when it was
-    /// taken and its holder's label. No snapshot taken later has an older xmin.
-    pub fn first(&self, heap: u32) -> Option<(Xid, SystemTime, Arc<Label>)> {
+    /// Returns the snapshot holding back `heap` that was taken first. No snapshot taken later has an older xmin.
+    pub fn first(&self, heap: u32) -> Option<FirstHold> {
         (self.snapshots.values())
-            .find(|(_, scope, _, _)| scope.covers(heap))
-            .map(|(xmin, _, at, label)| (*xmin, *at, label.clone()))
+            .find(|h| h.scope.covers(heap))
+            .map(|h| FirstHold {
+                xmin: h.xmin,
+                at: h.at,
+                label: h.label.clone(),
+            })
     }
 
     /// Returns the number of snapshots held so far, released or not.
@@ -97,9 +127,7 @@ impl Holds {
 
     /// Returns the label of each snapshot held.
     pub fn labels(&self) -> Vec<Arc<Label>> {
-        (self.snapshots.values())
-            .map(|(_, _, _, l)| l.clone())
-            .collect()
+        (self.snapshots.values()).map(|h| h.label.clone()).collect()
     }
 
     /// Panics:
@@ -126,8 +154,8 @@ impl Holds {
         let local = self
             .snapshots
             .values()
-            .filter(|(_, scope, _, _)| scope.covers(heap))
-            .map(|(xmin, _, _, _)| *xmin);
+            .filter(|h| h.scope.covers(heap))
+            .map(|h| h.xmin);
         let remote = self.replicas.values().filter_map(|r| r.get(&heap).copied());
         local.chain(remote).fold(next, Xid::min)
     }

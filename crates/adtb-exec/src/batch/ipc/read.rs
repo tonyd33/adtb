@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::{fmt, io};
 
 use super::flat::{Reader, Tab};
@@ -140,7 +141,12 @@ impl<'f, S: io::Read> Batches<'f, S> {
         if !msgs.next()? {
             return Err(bad("a stream with no schema"));
         }
-        let (r, kind, header, _) = msgs.message()?;
+        let Message {
+            meta: r,
+            kind,
+            header,
+            ..
+        } = msgs.message()?;
         if kind != 1 {
             return Err(bad("a stream that does not start with its schema"));
         }
@@ -181,7 +187,12 @@ impl<'f, S: io::Read> Batches<'f, S> {
     /// end marker.
     pub fn next_batch(&mut self) -> R<Option<Batch>> {
         while self.msgs.next()? {
-            let (r, kind, header, body) = self.msgs.message()?;
+            let Message {
+                meta: r,
+                kind,
+                header,
+                body,
+            } = self.msgs.message()?;
             match kind {
                 2 => dictionary(
                     r,
@@ -300,8 +311,14 @@ fn transpose(cols: Vec<Vec<Datum>>, n: usize) -> Vec<Vec<Datum>> {
         .collect()
 }
 
-/// A message's metadata, kind, header and body.
-type Message<'a> = (Reader<'a>, i64, Tab, &'a [u8]);
+/// A message of a stream.
+struct Message<'a> {
+    /// Its metadata.
+    meta: Reader<'a>,
+    kind: i64,
+    header: Tab,
+    body: &'a [u8],
+}
 
 /// The messages of a stream, the one last read held whole: its metadata, then its body.
 struct Messages<S> {
@@ -371,7 +388,12 @@ impl<S: io::Read> Messages<S> {
         let r = Reader(meta);
         let m = r.root()?;
         let header = r.table(m, 2)?.ok_or(bad("a message with no header"))?;
-        Ok((r, r.num(m, 1, 1, 0)?, header, body))
+        Ok(Message {
+            meta: r,
+            kind: r.num(m, 1, 1, 0)?,
+            header,
+            body,
+        })
     }
 }
 
@@ -468,13 +490,14 @@ impl<'a, 'd> Decoder<'a, 'd> {
     }
 
     /// Returns the `i32` offsets at `at` and one past each, from an offsets buffer covering `end`.
-    fn offsets(&mut self, at: &[usize]) -> R<Vec<(usize, usize)>> {
+    fn offsets(&mut self, at: &[usize]) -> R<Vec<Range<usize>>> {
         let b = self.sized(4 * (end(at) + 1))?;
         let o =
             |i: usize| usize::try_from(i32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap()));
         at.iter()
             .map(|&i| match (o(i), o(i + 1)) {
-                (Ok(lo), Ok(hi)) if lo <= hi => Ok((lo, hi)),
+                (Ok(lo), Ok(hi)) if lo <= hi => Ok(lo..hi),
+
                 _ => Err(bad("a negative or decreasing offset")),
             })
             .collect()
@@ -576,15 +599,14 @@ impl<'a, 'd> Decoder<'a, 'd> {
             }
             Form::List(e) => {
                 let ranges = self.offsets(at)?;
-                let total = ranges.iter().map(|(lo, hi)| hi - lo).sum();
+                let total = ranges.iter().map(Range::len).sum();
                 self.meter.charge(ROWS, total)?;
-                let kid: Vec<usize> = ranges.iter().flat_map(|(lo, hi)| *lo..*hi).collect();
+                let kid: Vec<usize> = ranges.iter().cloned().flatten().collect();
                 let mut es = self
                     .column(form(e), &p.kids[0].1, &kid, false)?
                     .0
                     .into_iter();
-                let list =
-                    |(lo, hi): &(usize, usize)| Datum::List(es.by_ref().take(hi - lo).collect());
+                let list = |r: &Range<usize>| Datum::List(es.by_ref().take(r.len()).collect());
                 ranges.iter().map(list).collect()
             }
             Form::Union { .. } | Form::Nullable(_) => unreachable!("read by column"),
@@ -604,8 +626,8 @@ impl<'a, 'd> Decoder<'a, 'd> {
         let ranges = self.offsets(at)?;
         let data = self.buffer()?;
         let mut out = Vec::with_capacity(at.len());
-        for (lo, hi) in ranges {
-            let b = data.get(lo..hi).ok_or(bad("a value past its data"))?;
+        for range in ranges {
+            let b = data.get(range).ok_or(bad("a value past its data"))?;
             self.meter.charge(BYTES, b.len())?;
             let text = || std::str::from_utf8(b).map_err(|_| bad_value("text not in UTF-8"));
             out.push(Datum::Scalar(match s {

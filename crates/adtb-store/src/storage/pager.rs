@@ -147,9 +147,22 @@ pub(super) struct Append<'a, R: Runtime> {
     witness: Appending,
 }
 
-/// A checkpoint's LSN, its redo LSN, the bitmap groups it captured, the damage records to fold
-/// into the list page when it folds, and the pin of its redo LSN when it pins.
-pub(super) type Checkpointed<'a, R> = (Lsn, Lsn, u64, Option<Recorded>, Option<LogPin<'a, R>>);
+/// A checkpoint's LSN, its redo LSN and the bitmap groups it captured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LoggedCheckpoint {
+    pub(super) at: Lsn,
+    pub(super) redo: Lsn,
+    pub(super) groups: u64,
+}
+
+/// A checkpoint as its record was logged.
+pub(super) struct Checkpointed<'a, R: Runtime> {
+    pub(super) logged: LoggedCheckpoint,
+    /// The damage records to fold into the list page, when it folds.
+    pub(super) folded: Option<Recorded>,
+    /// The pin of its redo LSN, when it pins.
+    pub(super) pinned: Option<LogPin<'a, R>>,
+}
 
 impl<'a, R: Runtime> Append<'a, R> {
     pub(super) fn evidence(&self) -> &Evidence {
@@ -331,7 +344,11 @@ impl<'a, R: Runtime> Append<'a, R> {
         });
         let pinned = pin.then(|| LogPin::hold(self.pager, log, redo));
         let groups = self.pager.allocation().started();
-        (at, redo, groups, folded, pinned)
+        Checkpointed {
+            logged: LoggedCheckpoint { at, redo, groups },
+            folded,
+            pinned,
+        }
     }
 }
 

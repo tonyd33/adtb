@@ -19,7 +19,20 @@ pub struct Budget {
 
 /// Highest class first, then highest rank, then the oldest transaction, then the earliest
 /// queued.
-type Order = (Reverse<Priority>, Reverse<u8>, Instant, u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Order {
+    class: Reverse<Priority>,
+    rank: Reverse<u8>,
+    start: Instant,
+    id: u64,
+}
+
+/// What the running calls of a bundle hold.
+#[derive(Clone, Copy, Debug, Default)]
+struct BundleHeld {
+    bytes: usize,
+    workers: usize,
+}
 
 #[derive(Debug)]
 struct Queue {
@@ -30,8 +43,8 @@ struct Queue {
     held: Ledger,
     /// The grants admitted to calls that left the queue and have not taken them.
     admitted: BTreeMap<u64, Arc<Grant>>,
-    /// What the running calls of each bundle with a quota hold: bytes of grants and workers.
-    bundles: BTreeMap<u32, (usize, usize)>,
+    /// What the running calls of each bundle with a quota hold.
+    bundles: BTreeMap<u32, BundleHeld>,
     /// The key of each bundle named in a quota.
     keys: BTreeMap<String, u32>,
 }
@@ -215,12 +228,12 @@ impl Budget {
             Err(Unfit::Full) => true,
             Err(Unfit::TooLarge { most }) => return Err(Declined::TooLarge { most }),
         };
-        let order = (
-            Reverse(entry.priority),
-            Reverse(entry.rank),
-            entry.start,
-            q.next,
-        );
+        let order = Order {
+            class: Reverse(entry.priority),
+            rank: Reverse(entry.rank),
+            start: entry.start,
+            id: q.next,
+        };
         q.next += 1;
         q.held.enter(entry.caller, entry.bytes);
         let waiting = Waiting {
@@ -238,7 +251,7 @@ impl Budget {
             return Err(Declined::Overloaded);
         }
         self.admit_all(&mut q, heads, &mut woken);
-        let requested = match q.admitted.remove(&order.3) {
+        let requested = match q.admitted.remove(&order.id) {
             Some(g) => Ok(Requested::Granted(g)),
             None => Ok(Requested::Queued(Ticket {
                 budget: self.clone(),
@@ -261,8 +274,8 @@ impl Budget {
             q.granted -= bytes;
             if let Some((bundle, workers)) = share {
                 let held = q.bundles.entry(bundle).or_default();
-                held.0 -= bytes;
-                held.1 -= workers;
+                held.bytes -= bytes;
+                held.workers -= workers;
             }
             self.admit_heads(&mut q, &mut woken);
         }
@@ -298,14 +311,14 @@ impl Budget {
                 None => None,
                 Some(k) => {
                     let held = bundles.entry(k.bundle).or_default();
-                    let free = k.workers.map(|most| most.saturating_sub(held.1));
-                    if k.bytes.is_some_and(|most| held.0 + w.grant > most) || free == Some(0) {
+                    let free = k.workers.map(|most| most.saturating_sub(held.workers));
+                    if k.bytes.is_some_and(|most| held.bytes + w.grant > most) || free == Some(0) {
                         blocked.insert(k.bundle);
                         continue;
                     }
                     let workers = free.unwrap_or(0);
-                    held.0 += w.grant;
-                    held.1 += workers;
+                    held.bytes += w.grant;
+                    held.workers += workers;
                     Some((k.bundle, workers))
                 }
             };
@@ -327,10 +340,10 @@ impl Budget {
             q.held.leave(w.caller, w.bytes);
             if let Some((bundle, workers)) = share {
                 let held = q.bundles.entry(bundle).or_default();
-                held.0 += w.grant;
-                held.1 += workers;
+                held.bytes += w.grant;
+                held.workers += workers;
             }
-            q.admitted.insert(order.3, self.grant_of(w.grant, share));
+            q.admitted.insert(order.id, self.grant_of(w.grant, share));
             woken.extend(w.waker);
         }
     }
@@ -341,7 +354,7 @@ impl Ticket {
     /// to be woken when it does.
     pub fn poll(&self, waker: &Waker) -> Option<Arc<Grant>> {
         let mut q = self.budget.lock();
-        if let Some(g) = q.admitted.remove(&self.order.3) {
+        if let Some(g) = q.admitted.remove(&self.order.id) {
             return Some(g);
         }
         if let Some(w) = q.waiting.get_mut(&self.order) {
@@ -360,7 +373,7 @@ impl Drop for Ticket {
                 q.held.leave(w.caller, w.bytes);
                 self.budget.admit_heads(&mut q, &mut woken);
             }
-            q.admitted.remove(&self.order.3)
+            q.admitted.remove(&self.order.id)
         };
         drop(unclaimed);
         for w in woken {

@@ -162,14 +162,22 @@ fn set_chunk(tuple: &mut [u8], c: Chunk) {
     tuple[ROLE..ROLE + 4].copy_from_slice(&role.to_le_bytes());
 }
 
+/// A head counting more versions than point at it.
+#[derive(Debug)]
+pub struct OvercountedHead {
+    pub tid: Tid,
+    pub count: u32,
+    /// The number that do.
+    pub refs: u32,
+}
+
 /// What [`LargeStore::check_chunks`] found.
 #[derive(Debug, Default)]
 pub struct ChunkCheck {
     /// Each page found wrong, with what is wrong with it.
     pub problems: Vec<(Pid, String)>,
-    /// Each head counting more versions than point at it, with its count and the number that
-    /// do.
-    pub overcounted: Vec<(Tid, u32, u32)>,
+    /// Each head counting more versions than point at it.
+    pub overcounted: Vec<OvercountedHead>,
 }
 
 /// Returns whether `c` heads a value of no version that `writer` wrote.
@@ -1063,7 +1071,11 @@ impl LargeStore {
                         ),
                     ));
                 } else if c.count > refs {
-                    found.overcounted.push((t, c.count, refs));
+                    found.overcounted.push(OvercountedHead {
+                        tid: t,
+                        count: c.count,
+                        refs,
+                    });
                 }
                 if c.count == 0 && !touched.contains(&pid) {
                     found.problems.push((

@@ -21,7 +21,7 @@ use super::evidence::JudgedRead;
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
-use super::pager::Pager;
+use super::pager::{LoggedCheckpoint, Pager};
 use super::pitr::{self, Point};
 use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
@@ -540,13 +540,13 @@ impl<R: Runtime> Pager<R> {
         base: Option<&Base>,
     ) -> Result<Manifest, BackupError> {
         self.flush_pages(usize::MAX);
-        let (pin, at, groups) = self.pinned_checkpoint();
+        let (pin, logged) = self.pinned_checkpoint();
         let redo = pin.at();
         let (mut parts, damaged) = self.copy_pages(fs, run, holders, aside, base)?;
         if self.is_quarantined(Quarantine::Database) {
             return Err(BackupError::Quarantined);
         }
-        let header = self.taken_header(at, groups);
+        let header = self.taken_header(logged);
         self.flush_log();
         let end = self.durable();
         parts.extend(self.copy_log(fs, run, aside, redo, end)?);
@@ -568,11 +568,11 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the header a restore starts from. It names the backup's checkpoint, whatever later
     /// one the file names, whose redo point would skip the repair of pages copied before it.
-    fn taken_header(&self, checkpoint: Lsn, groups: u64) -> FileHeader {
+    fn taken_header(&self, checkpoint: LoggedCheckpoint) -> FileHeader {
         let mut header = self.read_header(FileHeader::clone);
         header.seq = 0;
-        header.checkpoint = checkpoint;
-        header.bitmap_groups = groups;
+        header.checkpoint = checkpoint.at;
+        header.bitmap_groups = checkpoint.groups;
         header
     }
 

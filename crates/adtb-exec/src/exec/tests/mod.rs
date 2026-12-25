@@ -187,9 +187,11 @@ fn a_primitive_of_mistyped_operands_is_an_internal_error() {
         let what = broken_op(op.clone(), &xs);
         let named = match &what {
             Broken::Operand { want: w, found } => *w == want && xs.contains(found),
-            Broken::Operands { want: w, found } => {
-                *w == want && *found == (xs[0].clone(), xs[1].clone())
-            }
+            Broken::Operands {
+                want: w,
+                left,
+                right,
+            } => *w == want && *left == xs[0] && *right == xs[1],
             _ => false,
         };
         assert!(named, "{op:?} of {xs:?}: {what}");

@@ -110,7 +110,20 @@ struct CallId(u64);
 
 /// Highest class first, then highest rank, then the oldest transaction, then the earliest
 /// admitted.
-type Order = (Reverse<Priority>, Reverse<u8>, Instant, CallId);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Order {
+    class: Reverse<Priority>,
+    rank: Reverse<u8>,
+    start: Instant,
+    id: CallId,
+}
+
+/// A ready call taken to run, with its waker.
+struct Taken {
+    id: CallId,
+    call: Box<dyn Resumable>,
+    waker: Waker,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -168,7 +181,12 @@ impl Calls {
 
     fn order(&self, id: CallId) -> Order {
         let e = &self.slots[&id].entry;
-        (Reverse(e.priority), Reverse(e.rank), e.start, id)
+        Order {
+            class: Reverse(e.priority),
+            rank: Reverse(e.rank),
+            start: e.start,
+            id,
+        }
     }
 
     /// Remove call `id`, which is not running. Returns it.
@@ -191,13 +209,9 @@ impl Calls {
 
     /// Returns the first ready call whose deadline has not passed at `now`, marked running.
     /// Queue on `tasks` the stop of each ready call before it whose deadline has passed.
-    fn take(
-        &mut self,
-        now: Instant,
-        tasks: &mut VecDeque<Task>,
-    ) -> Option<(CallId, Box<dyn Resumable>, Waker)> {
+    fn take(&mut self, now: Instant, tasks: &mut VecDeque<Task>) -> Option<Taken> {
         let id = loop {
-            let (_, _, _, id) = self.ready.pop_first()?;
+            let Order { id, .. } = self.ready.pop_first()?;
             if self.slots[&id].entry.deadline.is_some_and(|d| d <= now) {
                 tasks.push_back(stopping(self.remove(id), Stopped::DeadlineExceeded));
             } else {
@@ -216,7 +230,11 @@ impl Calls {
             stop: None,
         };
         let call = slot.call.take().expect("a ready call is held by its slot");
-        Some((id, call, slot.waker.clone()))
+        Some(Taken {
+            id,
+            call,
+            waker: slot.waker.clone(),
+        })
     }
 
     /// Record `id`'s deadline. Returns whether it is earlier than every armed timer.
@@ -774,7 +792,7 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
                     let taken = c.take(rt.now(), &mut q);
                     let stopped = !q.is_empty();
                     let next = match taken {
-                        Some((id, call, waker)) => Next::Call(id, call, waker),
+                        Some(Taken { id, call, waker }) => Next::Call(id, call, waker),
                         None if stopped => continue,
                         None => {
                             // Registered idle under the calls lock and before the last look at
