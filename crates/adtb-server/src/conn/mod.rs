@@ -627,7 +627,7 @@ impl<R: Runtime> Wire<R> {
             _ => HANDSHAKE_FRAME,
         };
         while let Some((id, msg)) = self.ctl.front_mut() {
-            if frame(out, bound, &mut self.appended, (*id, msg), max).is_none() {
+            if frame(out, bound, &mut self.appended, *id, msg, max).is_none() {
                 return;
             }
             if msg.at == msg.body.len() {
@@ -646,7 +646,7 @@ impl<R: Runtime> Wire<R> {
                     .streams
                     .get_mut(&id)
                     .expect("the id was listed from the map");
-                match st.frame_data(id, (out, bound), &mut self.appended, max) {
+                match st.frame_data(id, out, bound, &mut self.appended, max) {
                     None => continue,
                     Some(true) => {}
                     Some(false) => {
@@ -709,7 +709,8 @@ fn frame(
     out: &mut Vec<u8>,
     bound: usize,
     appended: &mut u64,
-    (id, msg): (u32, &mut Msg),
+    id: u32,
+    msg: &mut Msg,
     max: u32,
 ) -> Option<usize> {
     let left = msg.body.len() - msg.at;

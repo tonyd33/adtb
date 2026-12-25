@@ -92,7 +92,8 @@ pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
 /// whose result type the export checked.
 pub(crate) fn compare(
     dir: &Path,
-    (cases, whole): (&BTreeSet<String>, bool),
+    cases: &BTreeSet<String>,
+    whole: bool,
     lang: &str,
 ) -> Result<(String, Vec<String>), String> {
     let error = json::error_type()?;

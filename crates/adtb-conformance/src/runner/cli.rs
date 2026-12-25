@@ -367,13 +367,12 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
                 .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
             adtb.and_then(|a| Ok((a, exporting(run)?)))
                 .and_then(|(a, cases)| {
-                    let taken = (cases, run.until.as_deref());
-                    crate::trace::replay::replay(dir, taken, &a, jobs)
+                    crate::trace::replay::replay(dir, cases, run.until.as_deref(), &a, jobs)
                 })
         }
         (None, Some(dir), Some(lang)) => exporting(run).and_then(|cases| {
             let whole = run.file_name.is_empty() && run.include.is_none();
-            crate::trace::compare::compare(dir, (&cases, whole), lang)
+            crate::trace::compare::compare(dir, &cases, whole, lang)
         }),
         _ => return None,
     };

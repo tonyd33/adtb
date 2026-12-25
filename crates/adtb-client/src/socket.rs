@@ -55,7 +55,8 @@ impl<R: Runtime> Socket<R> {
     pub(crate) fn connect(
         rt: &R,
         addr: &Addr,
-        (accepted, scram): (u32, bool),
+        accepted: u32,
+        scram: bool,
         wait: Duration,
         tls: Option<&Tls>,
     ) -> Result<Socket<R>, Error> {

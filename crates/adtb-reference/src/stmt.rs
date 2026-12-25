@@ -575,7 +575,7 @@ impl Run<'_, '_> {
                         return internal("a file scan is a set");
                     };
                     let records = self.it.file_records(*format, &path, &row)?;
-                    return self.file_records(h, (x, body), records, env, rejected);
+                    return self.file_records(h, x, body, records, env, rejected);
                 } else {
                     None
                 }
@@ -632,18 +632,17 @@ impl Run<'_, '_> {
 
     /// Evaluate the upsert `t` over its proposed `rows`, adding its effects to `out`. Returns
     /// its binding.
-    /// Returns the rows the body of `source`, a binder over a file's records, computes for each
-    /// record. A record that does not convert, or whose computation reaches `reject`, goes to
+    /// Returns the rows `body` computes for each of a file's `records`, bound to `x`. A record that does not convert, or whose computation reaches `reject`, goes to
     /// `rejected`, or rejects the statement with `BadInput` when there is none.
     fn file_records(
         &self,
         h: &Here,
-        source: (Var, Tm),
+        x: Var,
+        body: Tm,
         records: Vec<Record<Value>>,
         env: &Env,
         mut rejected: Option<&mut Vec<Rejected>>,
     ) -> R<BTreeSet<Value>> {
-        let (x, body) = source;
         let mut out = BTreeSet::new();
         for r in records {
             let reason = match r.row {

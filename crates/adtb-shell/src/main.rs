@@ -306,7 +306,7 @@ fn run_tool(tool: &Tool) -> Result<bool, String> {
             verify,
             incremental,
             log: LogFiles { paths },
-        } => backed_up(file, target, (*verify, *incremental), paths),
+        } => backed_up(file, target, *verify, *incremental, paths),
         Tool::Dump {
             file: DatabaseFile { path: file },
             target,
@@ -315,7 +315,7 @@ fn run_tool(tool: &Tool) -> Result<bool, String> {
         } => quoted_path(target).and_then(|to| {
             let key = passphrase("--encrypt-with", encrypt_with.as_deref())?;
             let key = key.as_deref().map(String::as_str);
-            written(file, (&to, key, ""), "dump", paths)
+            written(file, &to, key, "", "dump", paths)
         }),
         Tool::Restore {
             source,
@@ -327,8 +327,15 @@ fn run_tool(tool: &Tool) -> Result<bool, String> {
             archive,
         } => passphrase("--decrypt-with", decrypt_with.as_deref()).and_then(|key| {
             let key = key.map(|mut k| adtb::Passphrase::new(std::mem::take(&mut *k)));
-            let to = (to_position.as_deref(), to_time.as_deref(), *before_version);
-            restored((source, key.as_ref()), path, to, archive.clone())
+            restored(
+                source,
+                key.as_ref(),
+                path,
+                to_position.as_deref(),
+                to_time.as_deref(),
+                *before_version,
+                archive.clone(),
+            )
         }),
         Tool::Compact {
             file: DatabaseFile { path: file },
@@ -556,12 +563,13 @@ fn verified(file: &Path, paths: &[PathBuf]) -> Result<bool, String> {
 fn backed_up(
     file: &Path,
     target: &Path,
-    (verify, incremental): (bool, bool),
+    verify: bool,
+    incremental: bool,
     paths: &[PathBuf],
 ) -> Result<bool, String> {
     let to = quoted_path(target)?;
     let tail = if incremental { " incremental" } else { "" };
-    written(file, (&to, None, tail), "backup", paths)?;
+    written(file, &to, None, tail, "backup", paths)?;
     if verify {
         return proved(target, paths);
     }
@@ -572,7 +580,9 @@ fn backed_up(
 /// database `file`, encrypting under `key` when given. Returns true, or why it could not run.
 fn written(
     file: &Path,
-    (to, key, tail): (&str, Option<&str>, &str),
+    to: &str,
+    key: Option<&str>,
+    tail: &str,
     command: &str,
     paths: &[PathBuf],
 ) -> Result<bool, String> {
@@ -598,9 +608,12 @@ fn written(
 /// instant if `timed`, or `before` a version, and print the pages its manifest lists as copied
 /// damaged. Returns true, or why it could not run.
 fn restored(
-    (source, key): (&Path, Option<&adtb::Passphrase>),
+    source: &Path,
+    key: Option<&adtb::Passphrase>,
     path: &Path,
-    (position, time, before): (Option<&str>, Option<&str>, Option<u64>),
+    position: Option<&str>,
+    time: Option<&str>,
+    before: Option<u64>,
     log_archive: Option<PathBuf>,
 ) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", source.display());

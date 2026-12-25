@@ -176,7 +176,7 @@ pub(crate) fn served(
     let stops = Stops::block().map_err(|e| format!("SIGTERM and SIGINT do not block: {e}"))?;
     let db = adtb::open(file, &Log::default(), &options)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let server = match listen(&db, file, (opening, listeners), tls) {
+    let server = match listen(&db, file, opening, listeners, tls) {
         Ok(server) => server,
         Err(why) => {
             if let Err(e) = db.close() {
@@ -198,7 +198,8 @@ pub(crate) fn served(
 fn listen(
     db: &Database,
     file: &Path,
-    (opening, listeners): (&Opening, Listeners<'_>),
+    opening: &Opening,
+    listeners: Listeners<'_>,
     tls: Option<Tls>,
 ) -> Result<Server<OsRuntime>, String> {
     let sched = db

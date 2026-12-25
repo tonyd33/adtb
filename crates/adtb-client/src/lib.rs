@@ -166,8 +166,14 @@ impl<R: Runtime> Client<R> {
             (scram::Client::first(&nonce, opts.auth.binds()), p)
         });
         let max_frame = opts.max_frame.max(HANDSHAKE_FRAME);
-        let takes = (max_frame, scram.is_some());
-        let mut socket = Socket::connect(rt, addr, takes, opts.wait, opts.tls.as_ref())?;
+        let mut socket = Socket::connect(
+            rt,
+            addr,
+            max_frame,
+            scram.is_some(),
+            opts.wait,
+            opts.tls.as_ref(),
+        )?;
         let channel = if opts.auth.binds() {
             socket.binding()
         } else {

@@ -86,7 +86,7 @@ pub(crate) fn export(dir: &Path, case: &Case<'_>) -> (Export, usize) {
         Ok(t) => t,
         Err(why) => return (failed(why), 0),
     };
-    let export = match traced(dir, case, (&bundles, typed)) {
+    let export = match traced(dir, case, &bundles, typed) {
         Ok(Ok(ops)) => Export::Traced {
             ops,
             cut: case.cut.as_ref().map(|(_, k)| k.clone()),
@@ -140,7 +140,8 @@ fn callable<'d>(bundles: &'d Described, bundle: &str, ordinal: u64) -> Option<&'
 fn traced(
     dir: &Path,
     case: &Case<'_>,
-    (bundles, typed): (&Described, usize),
+    bundles: &Described,
+    typed: usize,
 ) -> Result<Result<usize, String>, String> {
     let setup = match &case.setup {
         Ok(s) => s,

@@ -102,7 +102,8 @@ impl Awaited<'_> {
 /// the parity table never sent.
 pub(crate) fn replay(
     dir: &Path,
-    (cases, until): (BTreeSet<String>, Option<&Path>),
+    cases: BTreeSet<String>,
+    until: Option<&Path>,
     adtb: &Path,
     jobs: usize,
 ) -> Result<(String, Vec<String>), String> {
@@ -262,7 +263,8 @@ impl<'c> Served<'c> {
     /// Start `adtb serve` over a copy of the setup of the trace `trace` at `at` in `slot`, with
     /// the trace's bundles and open settings.
     fn start(
-        (at, trace): (&Path, &Json),
+        at: &Path,
+        trace: &Json,
         adtb: &Path,
         slot: &Path,
         counts: &'c Mutex<Replayed>,
@@ -424,15 +426,22 @@ fn bytes_of(dir: &Path) -> Result<Bytes, String> {
     Ok(out)
 }
 
-/// The connections of one replay by role and bundle, the outcome of each connect that failed,
+/// A connection of a replay, by its role and the bundle it binds.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ConnKey {
+    role: String,
+    bundle: Option<String>,
+}
+
+/// The connections of one replay, the outcome of each connect that failed,
 /// and the open transactions by name.
 struct Conns<'t> {
     rt: OsRuntime,
     addr: Addr,
     trace: &'t Json,
-    open: BTreeMap<(String, Option<String>), Client<OsRuntime>>,
-    failed: BTreeMap<(String, Option<String>), Outcome>,
-    txns: BTreeMap<String, (u64, (String, Option<String>))>,
+    open: BTreeMap<ConnKey, Client<OsRuntime>>,
+    failed: BTreeMap<ConnKey, Outcome>,
+    txns: BTreeMap<String, (u64, ConnKey)>,
     /// The roles whose password is set.
     proven: BTreeSet<String>,
     sent: BTreeSet<Message>,
@@ -454,7 +463,7 @@ fn replayed(at: &Path, adtb: &Path, slot: &Path, counts: &Mutex<Replayed>) -> Re
         _ => {}
     }
     let error = json::error_type()?;
-    let (mut served, addr) = Served::start((at, &t), adtb, slot, counts)?;
+    let (mut served, addr) = Served::start(at, &t, adtb, slot, counts)?;
     let mut conns = Conns {
         rt: OsRuntime::new(&served.dir, Backend::Pool { threads: 2 }),
         addr,
@@ -550,10 +559,10 @@ impl Conns<'_> {
     /// Make operation `op` of the trace at `at`. Returns its outcome as an observed file states it,
     /// or why it was not made.
     fn made(&mut self, at: &Path, op: &Json) -> Result<Json, String> {
-        let key = (
-            op["role"].as_str().unwrap_or_default().to_owned(),
-            op["bundle"].as_str().map(str::to_owned),
-        );
+        let key = ConnKey {
+            role: op["role"].as_str().unwrap_or_default().to_owned(),
+            bundle: op["bundle"].as_str().map(str::to_owned),
+        };
         let out = match op["op"].as_str().unwrap_or_default() {
             "connect" => self.connect(&key, &op["bind"])?,
             "close" => {
@@ -571,10 +580,10 @@ impl Conns<'_> {
 
     /// Connect as `key`'s role, bound as `bind` states, setting the role's password first when
     /// the setup did not.
-    fn connect(&mut self, key: &(String, Option<String>), bind: &Json) -> Result<Outcome, String> {
+    fn connect(&mut self, key: &ConnKey, bind: &Json) -> Result<Outcome, String> {
         self.open.remove(key).map_or(Ok(()), left)?;
         self.failed.remove(key);
-        let role = &key.0;
+        let role = &key.role;
         if !self.proven.contains(role) {
             self.password_set(role)?;
             self.proven.insert(role.clone());
@@ -641,7 +650,7 @@ impl Conns<'_> {
     }
 
     /// Make the request `op` of connection `key`: a call, ad hoc text or a Begin.
-    fn request(&mut self, at: &Path, key: &(String, Option<String>), op: &Json) -> Outcome {
+    fn request(&mut self, at: &Path, key: &ConnKey, op: &Json) -> Outcome {
         let named = op["txn"].as_str().filter(|_| op["op"] != "begin");
         let (txn, key) = match named {
             None => (None, key.clone()),
@@ -712,11 +721,11 @@ impl Conns<'_> {
 
     /// Returns the type of each row of call `op` on connection `key`, as the descriptor of the
     /// bundle the connection binds states it.
-    fn result_type(&self, at: &Path, key: &(String, Option<String>), op: &Json) -> Option<Type> {
+    fn result_type(&self, at: &Path, key: &ConnKey, op: &Json) -> Option<Type> {
         if op["op"] != "call" {
             return None;
         }
-        let bundle = key.1.as_ref()?;
+        let bundle = key.bundle.as_ref()?;
         let text = read(&at.join("bundles").join(format!("{bundle}.json"))).ok()?;
         let d = json::descriptor(&text.to_string()).ok()?;
         let (.., calls) = d.bundle?;

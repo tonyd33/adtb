@@ -239,13 +239,14 @@ impl<R: Runtime> Stream<R> {
     pub(super) fn frame_data(
         &mut self,
         id: u32,
-        (out, bound): (&mut Vec<u8>, usize),
+        out: &mut Vec<u8>,
+        bound: usize,
         appended: &mut u64,
         max: u32,
     ) -> Option<bool> {
         let most = u32::try_from(self.credit).map_or(max, |c| c.min(max));
         let msg = self.msgs.front_mut().filter(|_| most > 0)?;
-        let Some(len) = frame(out, bound, appended, (id, msg), most) else {
+        let Some(len) = frame(out, bound, appended, id, msg, most) else {
             return Some(false);
         };
         self.credit -= len as u64;
