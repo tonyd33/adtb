@@ -23,7 +23,7 @@ use adtb_testkit::common::sleep;
 use serde_json::Value as Json;
 
 use crate::engine::{self, Ended};
-use crate::{Difference, Directive, Found, Got, Kind, Rewrite, panic_message};
+use crate::{Compared, Difference, Directive, Found, Got, Kind, Rewrite, panic_message};
 
 use super::Knob;
 use super::clock;
@@ -86,8 +86,8 @@ pub(super) struct Differs {
     /// Whether the step compares its rows as a multiset.
     rowsort: bool,
     message: String,
-    values: Option<Box<(String, String)>>,
-    rows: Option<Box<(Vec<String>, Vec<String>)>>,
+    values: Option<Box<Compared<String>>>,
+    rows: Option<Box<Compared<Vec<String>>>>,
     rewrite: Option<Box<Rewrite>>,
 }
 
@@ -114,7 +114,7 @@ impl Differs {
     }
 
     pub(super) fn values(mut self, expected: String, actual: String) -> Differs {
-        self.values = Some(Box::new((expected, actual)));
+        self.values = Some(Box::new(Compared { expected, actual }));
         self
     }
 
@@ -143,14 +143,17 @@ impl Differs {
     }
 
     pub(super) fn rows(mut self, expected: &[String], actual: &[String]) -> Differs {
-        let values = (listed(Ok(expected.to_vec())), listed(Ok(actual.to_vec())));
+        let values = Compared {
+            expected: listed(Ok(expected.to_vec())),
+            actual: listed(Ok(actual.to_vec())),
+        };
         self.values = Some(Box::new(values));
         let (mut expected, mut actual) = (expected.to_vec(), actual.to_vec());
         if self.rowsort {
             expected.sort();
             actual.sort();
         }
-        self.rows = Some(Box::new((expected, actual)));
+        self.rows = Some(Box::new(Compared { expected, actual }));
         self
     }
 
@@ -1055,8 +1058,24 @@ pub fn checked_file(
         .map(|f| Found {
             line: f.line,
             head: tokens(&f.head),
-            values: f.values.map(|(e, a)| (tokens(&e), tokens(&a))),
-            rows: f.rows.map(|(e, a)| (all(&e), all(&a))),
+            values: f.values.map(
+                |Compared {
+                     expected: e,
+                     actual: a,
+                 }| Compared {
+                    expected: tokens(&e),
+                    actual: tokens(&a),
+                },
+            ),
+            rows: f.rows.map(
+                |Compared {
+                     expected: e,
+                     actual: a,
+                 }| Compared {
+                    expected: all(&e),
+                    actual: all(&a),
+                },
+            ),
             rewrite: f.rewrite.map(|r| match r {
                 Rewrite::Refusal { want, got } => Rewrite::Refusal {
                     want: tokens(&want),

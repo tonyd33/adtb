@@ -125,9 +125,21 @@ impl Message {
     }
 }
 
-#[cfg(feature = "scripts")]
 /// A position on the database's history.
-pub(crate) type Pos = (u64, u64);
+#[cfg(feature = "scripts")]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Pos {
+    pub(crate) epoch: u64,
+    pub(crate) lsn: u64,
+}
+
+/// `(EPOCH, LSN)`, as `parity-differs.txt` states a position.
+#[cfg(feature = "scripts")]
+impl std::fmt::Debug for Pos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "({}, {})", self.epoch, self.lsn)
+    }
+}
 
 #[cfg(feature = "scripts")]
 /// How an operation completed, where the in-process API states it.
@@ -465,8 +477,14 @@ fn ranked(observed: &[Observed], given: &BTreeSet<[u8; 16]>) -> Vec<Observed> {
             } = &mut o.outcome
             {
                 *c = match *c {
-                    Completion::Read(p) => Completion::Read((rank(p) + at(p), 0)),
-                    Completion::Commit(p) => Completion::Commit((rank(p), 0)),
+                    Completion::Read(p) => Completion::Read(Pos {
+                        epoch: rank(p) + at(p),
+                        lsn: 0,
+                    }),
+                    Completion::Commit(p) => Completion::Commit(Pos {
+                        epoch: rank(p),
+                        lsn: 0,
+                    }),
                     Completion::Neither => Completion::Neither,
                 };
             }

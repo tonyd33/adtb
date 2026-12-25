@@ -160,6 +160,12 @@ struct Build<'p> {
     via: BTreeMap<&'p str, &'p str>,
 }
 
+/// A feature of a dependency, by the name the package calls it.
+struct DepFeature<'p> {
+    dep: &'p str,
+    feature: &'p str,
+}
+
 /// What a package's enabled features enable.
 #[derive(Default)]
 struct Expanded<'p> {
@@ -168,7 +174,7 @@ struct Expanded<'p> {
     deps: BTreeSet<&'p str>,
     /// Each feature they enable on a dependency, by the name the package calls it, whether or not
     /// they enable the dependency itself.
-    dep_features: Vec<(&'p str, &'p str)>,
+    dep_features: Vec<DepFeature<'p>>,
 }
 
 impl<'p> Build<'p> {
@@ -211,8 +217,8 @@ impl<'p> Build<'p> {
                 let unified = expanded
                     .dep_features
                     .iter()
-                    .filter(|(dep, _)| *dep == called)
-                    .map(|(_, f)| *f);
+                    .filter(|DepFeature { dep, .. }| *dep == called)
+                    .map(|DepFeature { feature: f, .. }| *f);
                 enable.extend(asked.chain(unified).map(|f| (name, target, Some(f))));
             }
         }
@@ -294,10 +300,16 @@ fn expand<'p>(package: &'p Package, features: &BTreeSet<&'p str>) -> Result<Expa
                 expanded.deps.insert(dep);
             } else if let Some((dep, enabled)) = entry.split_once('/') {
                 match dep.strip_suffix('?') {
-                    Some(weak) => expanded.dep_features.push((weak, enabled)),
+                    Some(weak) => expanded.dep_features.push(DepFeature {
+                        dep: weak,
+                        feature: enabled,
+                    }),
                     None => {
                         expanded.deps.insert(dep);
-                        expanded.dep_features.push((dep, enabled));
+                        expanded.dep_features.push(DepFeature {
+                            dep,
+                            feature: enabled,
+                        });
                         if package.features.contains_key(dep) {
                             todo.push(dep);
                         }

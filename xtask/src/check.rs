@@ -319,7 +319,7 @@ pub(crate) fn stage(
             };
             let all = ["--workspace", "--all-targets"].map(str::to_owned);
             step::run(name, &mut clippy(&all))?;
-            let (shipped, support) = members(workspace)?;
+            let MemberNames { shipped, support } = members(workspace)?;
             let shipped: Vec<String> = shipped
                 .into_iter()
                 .flat_map(|package| ["-p".to_owned(), package])
@@ -667,9 +667,17 @@ fn docs(workspace: &Workspace, name: &str) -> Result<(), String> {
     )
 }
 
-/// Returns the names of the workspace members whose manifest has no `test-support = true` under
-/// `[package.metadata.adtb]`, then those of the members whose manifest has it.
-fn members(workspace: &Workspace) -> Result<(Vec<String>, Vec<String>), String> {
+/// The names of the workspace members.
+struct MemberNames {
+    /// Those whose manifest has no `test-support = true`.
+    shipped: Vec<String>,
+    /// Those whose manifest has it.
+    support: Vec<String>,
+}
+
+/// Returns the names of the workspace members by whether `[package.metadata.adtb]` of their
+/// manifest has `test-support = true`.
+fn members(workspace: &Workspace) -> Result<MemberNames, String> {
     let name = "workspace members";
     let metadata = step::output(
         name,
@@ -694,7 +702,7 @@ fn members(workspace: &Workspace) -> Result<(Vec<String>, Vec<String>), String> 
             shipped.push(named);
         }
     }
-    Ok((shipped, support))
+    Ok(MemberNames { shipped, support })
 }
 
 /// Returns the parent of `revset`'s root.

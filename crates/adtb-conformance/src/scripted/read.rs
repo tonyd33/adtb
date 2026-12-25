@@ -9,7 +9,7 @@ use adtb_script::{Rows, blocks};
 use super::checked::Checked;
 use super::fail;
 use super::fault::{self, Edit, Fault};
-use super::{Act, Head, Knob, Step, Until, shown};
+use super::{Act, CtorName, Head, Knob, Step, Until, shown};
 
 /// Returns the size `n` states, `Some(None)` for `default`, or `None` when it states none.
 fn size(n: &str) -> Option<Option<usize>> {
@@ -110,7 +110,12 @@ const DIRECTIVES: [(&str, Reader); 57] = [
     ("restamp", fault::restamp),
     ("raw", |rest| match rest {
         "catalog rows" => Some(Head::Raw(None)),
-        rest => fault::heap_words(rest, |r, c| Head::Raw(Some((r, c)))),
+        rest => fault::heap_words(rest, |r, c| {
+            Head::Raw(Some(CtorName {
+                relation: r,
+                ctor: c,
+            }))
+        }),
     }),
     ("unseed", |rest| {
         let name = rest.trim();

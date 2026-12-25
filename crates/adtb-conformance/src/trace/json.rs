@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use adtb_wire::wire::{self, Ctor, Field, Limits, Reader, ResultType, Type, Value};
 use serde_json::{Map, Value as Json, json};
 
-use crate::parity::{Completion, Item, Outcome, hex, type_hex};
+use crate::parity::{Completion, Item, Outcome, Pos, hex, type_hex};
 
 /// One callable of a bundle descriptor.
 #[derive(Clone, Debug)]
@@ -16,12 +16,19 @@ pub(crate) struct Call {
     pub(crate) result: Type,
 }
 
-/// A descriptor read: the prelude's `Error` and, for a bundle's, its name, pinned version and
-/// callables by ordinal.
+/// A bundle a descriptor describes.
+#[derive(Clone, Debug)]
+pub(crate) struct DescribedBundle {
+    pub(crate) name: String,
+    /// Its callables by ordinal.
+    pub(crate) calls: BTreeMap<u32, Call>,
+}
+
+/// A descriptor read: the prelude's `Error` and, for a bundle's, the bundle.
 #[derive(Clone, Debug)]
 pub(crate) struct Descriptor {
     pub(crate) error: Type,
-    pub(crate) bundle: Option<(String, u64, String, BTreeMap<u32, Call>)>,
+    pub(crate) bundle: Option<DescribedBundle>,
 }
 
 /// Returns the JSON `text` holds, nested to any depth: a descriptor or a trace nests a level or
@@ -99,12 +106,10 @@ pub(crate) fn descriptor(text: &str) -> Result<Descriptor, String> {
                 };
                 calls.insert(ordinal.ok_or("an ordinal is no integer")?, call);
             }
-            Some((
-                text_of(&b["name"], "name")?,
-                decimal(&pins["position"])?,
-                text_of(&pins["hash"], "hash")?,
-                calls,
-            ))
+            let name = text_of(&b["name"], "name")?;
+            decimal(&pins["position"])?;
+            text_of(&pins["hash"], "hash")?;
+            Some(DescribedBundle { name, calls })
         }
     };
     Ok(Descriptor {
@@ -376,13 +381,22 @@ pub(crate) fn described(body: &[u8]) -> Option<Type> {
         .map(|r| r.ty)
 }
 
+/// The class and reason names of an error.
+pub(crate) struct ErrorNames {
+    pub(crate) class: String,
+    pub(crate) reason: String,
+}
+
 /// Returns the class and reason names of the error whose value of the prelude sum `Error`,
 /// `error`, has the encoding `value`.
-pub(crate) fn error_names(error: &Type, value: &[u8]) -> Option<(String, String)> {
+pub(crate) fn error_names(error: &Type, value: &[u8]) -> Option<ErrorNames> {
     let v = values(&[error], value)?.pop()?;
     let rendered = self::value(error, &v)?;
     let reason = rendered["fields"]["reason"]["ctor"].as_str()?;
-    Some((rendered["ctor"].as_str()?.to_owned(), reason.to_owned()))
+    Some(ErrorNames {
+        class: rendered["ctor"].as_str()?.to_owned(),
+        reason: reason.to_owned(),
+    })
 }
 
 /// Returns the JSON of outcome `o`, each row with its value rendered and each error with its
@@ -394,8 +408,8 @@ pub(crate) fn outcome(o: &Outcome, error: &Type) -> Result<Json, String> {
             let names = error_names(error, value);
             json!({"failed": {
                 "value": hex(value),
-                "class": names.as_ref().map(|n| &n.0),
-                "reason": names.as_ref().map(|n| &n.1),
+                "class": names.as_ref().map(|n| &n.class),
+                "reason": names.as_ref().map(|n| &n.reason),
             }})
         }
         Outcome::Unbound(r) => json!({"unbound": r}),
@@ -408,7 +422,7 @@ pub(crate) fn outcome(o: &Outcome, error: &Type) -> Result<Json, String> {
             completion,
             attempts,
         } => {
-            let pos = |(e, l): (u64, u64)| json!([e.to_string(), l.to_string()]);
+            let pos = |p: Pos| json!([p.epoch.to_string(), p.lsn.to_string()]);
             let completion = match completion {
                 None => Json::Null,
                 Some(Completion::Read(p)) => json!({"read": pos(*p)}),
@@ -459,9 +473,12 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
             },
             Some((k, Json::String(r))) if k == "unbound" => Outcome::Unbound(r.clone()),
             Some((k, d)) if k == "done" => {
-                let pos = |p: &Json| -> Option<(u64, u64)> {
+                let pos = |p: &Json| -> Option<Pos> {
                     let at = |i: usize| p.get(i)?.as_str()?.parse().ok();
-                    Some((at(0)?, at(1)?))
+                    Some(Pos {
+                        epoch: at(0)?,
+                        lsn: at(1)?,
+                    })
                 };
                 let c = &d["completion"];
                 let completion = match (c, c.get("read"), c.get("commit")) {

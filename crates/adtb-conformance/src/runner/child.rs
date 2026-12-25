@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value as Json, json};
 
 use crate::parity::Tally;
-use crate::{Found, Rewrite};
+use crate::{Compared, Found, Rewrite};
 
 use super::{Case, Format, shown};
 
@@ -23,8 +23,8 @@ pub fn encode(found: &[Found], tally: Option<&Tally>) -> String {
         json!({
             "line": f.line,
             "head": f.head,
-            "values": f.values,
-            "rows": f.rows,
+            "values": f.values.as_ref().map(|c| (&c.expected, &c.actual)),
+            "rows": f.rows.as_ref().map(|c| (&c.expected, &c.actual)),
             "rewrite": match &f.rewrite {
                 None => Json::Null,
                 Some(Rewrite::Refusal { want, got }) => json!({ "refusal": [want, got] }),
@@ -66,11 +66,17 @@ pub fn decode(text: &str) -> Result<(Vec<Found>, Option<Tally>), String> {
             n => Some(usize::try_from(n.as_u64()?).ok()?),
         };
         let values = match pair(&f["values"])? {
-            Some((e, a)) => Some((e.as_str()?.to_owned(), a.as_str()?.to_owned())),
+            Some((e, a)) => Some(Compared {
+                expected: e.as_str()?.to_owned(),
+                actual: a.as_str()?.to_owned(),
+            }),
             None => None,
         };
         let rows = match pair(&f["rows"])? {
-            Some((e, a)) => Some((strings(&e)?, strings(&a)?)),
+            Some((e, a)) => Some(Compared {
+                expected: strings(&e)?,
+                actual: strings(&a)?,
+            }),
             None => None,
         };
         let rewrite = match &f["rewrite"] {

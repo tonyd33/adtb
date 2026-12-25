@@ -37,8 +37,16 @@ const SEQUENCE: u8 = 0x30;
 const SET: u8 = 0x31;
 const OID: u8 = 0x06;
 
+/// The parts of a certificate its hash is chosen by.
+struct CertParts<'c> {
+    /// The elements of its TBSCertificate.
+    tbs: &'c [u8],
+    /// Its signature algorithm's identifier.
+    alg: &'c [u8],
+}
+
 /// Returns the elements of `cert`'s TBSCertificate and its signature algorithm's identifier.
-fn parts(cert: &[u8]) -> Option<(&[u8], &[u8])> {
+fn parts(cert: &[u8]) -> Option<CertParts<'_>> {
     let mut input = cert;
     let whole = next(&mut input).filter(|t| t.tag == SEQUENCE && input.is_empty())?;
     let mut body = whole.body;
@@ -46,7 +54,10 @@ fn parts(cert: &[u8]) -> Option<(&[u8], &[u8])> {
     let alg = next(&mut body).filter(|t| t.tag == SEQUENCE)?;
     let mut alg = alg.body;
     let oid = next(&mut alg).filter(|t| t.tag == OID)?;
-    Some((tbs.body, oid.body))
+    Some(CertParts {
+        tbs: tbs.body,
+        alg: oid.body,
+    })
 }
 
 /// Returns the `tls-server-end-point` channel binding data of the DER certificate `cert`: its
@@ -56,7 +67,7 @@ pub fn end_point(cert: &[u8]) -> Option<Vec<u8>> {
     const RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01];
     const ECDSA: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04];
     const ED25519: &[u8] = &[0x2b, 0x65, 0x70];
-    let (_, oid) = parts(cert)?;
+    let CertParts { alg: oid, .. } = parts(cert)?;
     let bits = match oid {
         ED25519 => 256,
         _ => match (oid.strip_prefix(RSA), oid.strip_prefix(ECDSA)) {
@@ -97,7 +108,7 @@ pub enum Value {
 
 /// Returns the subject of the DER certificate `cert`, or `None` when `cert` does not parse.
 pub fn subject(cert: &[u8]) -> Option<Name> {
-    let (mut tbs, _) = parts(cert)?;
+    let CertParts { mut tbs, .. } = parts(cert)?;
     if tbs.first() == Some(&0xa0) {
         next(&mut tbs)?;
     }

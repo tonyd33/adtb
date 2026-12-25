@@ -16,7 +16,7 @@ use adtb_sim::SimRuntime;
 use adtb_wire::wire::{self, Bind, End, Type, Writer};
 use serde_json::{Value as Json, json};
 
-use super::{Completion, Item, Outcome};
+use super::{Completion, Item, Outcome, Pos};
 
 /// How long a shutdown sends the replies of calls still running.
 const DRAIN: Duration = Duration::from_millis(50);
@@ -321,8 +321,14 @@ pub(crate) fn replied(r: Result<Reply, ClientError>, ty: Option<&Type>) -> Outco
 /// Returns the outcome of End `end` after `items`.
 pub(crate) fn ended(items: Vec<Item>, end: &End) -> Outcome {
     let completion = match (end.commit, end.snapshot) {
-        (Some(p), _) => Completion::Commit((p.epoch, p.lsn)),
-        (None, Some(p)) => Completion::Read((p.epoch, p.lsn)),
+        (Some(p), _) => Completion::Commit(Pos {
+            epoch: p.epoch,
+            lsn: p.lsn,
+        }),
+        (None, Some(p)) => Completion::Read(Pos {
+            epoch: p.epoch,
+            lsn: p.lsn,
+        }),
         (None, None) => Completion::Neither,
     };
     Outcome::Done {
@@ -388,8 +394,14 @@ pub(crate) fn texted<R: Runtime>(db: &Database<R>, got: &Result<TextResults, Err
         .map(|i| text_item(i, |r| r.wire_rows(&db.schema())))
         .collect();
     let completion = match (r.commit, r.snapshot) {
-        (Some(p), _) => Completion::Commit((p.epoch, p.lsn)),
-        (None, Some(p)) => Completion::Read((p.epoch, p.lsn)),
+        (Some(p), _) => Completion::Commit(Pos {
+            epoch: p.epoch,
+            lsn: p.lsn,
+        }),
+        (None, Some(p)) => Completion::Read(Pos {
+            epoch: p.epoch,
+            lsn: p.lsn,
+        }),
         (None, None) => Completion::Neither,
     };
     match items {
@@ -448,8 +460,14 @@ pub(crate) fn laid(l: &Layout, text: bool) -> Item {
 pub(crate) fn drained(items: Vec<Item>, c: &Done) -> Outcome {
     let completion = match c {
         Done::Failed(e) => return failed(e),
-        Done::Read { snapshot } => Completion::Read((snapshot.epoch, snapshot.lsn)),
-        Done::Committed { position, .. } => Completion::Commit((position.epoch, position.lsn)),
+        Done::Read { snapshot } => Completion::Read(Pos {
+            epoch: snapshot.epoch,
+            lsn: snapshot.lsn,
+        }),
+        Done::Committed { position, .. } => Completion::Commit(Pos {
+            epoch: position.epoch,
+            lsn: position.lsn,
+        }),
         _ => Completion::Neither,
     };
     let attempts = match c {

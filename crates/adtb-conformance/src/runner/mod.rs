@@ -22,10 +22,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use adtb_script::{Entry, case_name};
+use adtb_script::{Entry, ReasonField, case_name};
 
 use crate::parity::{Export, Tally};
-use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
+use crate::{Compared, Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
 pub use adtb_script::shown;
 
@@ -507,7 +507,7 @@ enum Edit {
 /// Returns what `update` writes for difference `f`, if anything.
 fn edit(f: &Found, update: Update) -> Option<Edit> {
     let line = f.line?;
-    if let Some((_, got)) = &f.rows {
+    if let Some(Compared { actual: got, .. }) = &f.rows {
         return Some(Edit::Rows(line, got.clone()));
     }
     match (update, f.rewrite.as_ref()?) {
@@ -654,7 +654,10 @@ fn conformance(
                         expected.sort();
                         got.sort();
                     }
-                    Some((expected, got))
+                    Some(Compared {
+                        expected,
+                        actual: got,
+                    })
                 }
                 _ => None,
             };
@@ -672,13 +675,13 @@ fn conformance(
 /// Returns the rewrite of an `error` directive stating `reason` with `fields` that got refusal
 /// `detail` of constructor `got`: the constructor and the value of each field it lists, or `None`
 /// when `detail` lacks one.
-fn restated(reason: &str, fields: &[(String, String)], got: &str, detail: &str) -> Option<Rewrite> {
+fn restated(reason: &str, fields: &[ReasonField], got: &str, detail: &str) -> Option<Rewrite> {
     let (_, values) = adtb_script::reason(detail)?;
     let listed = fields
         .iter()
-        .map(|(name, _)| {
-            let (_, v) = values.iter().find(|(n, _)| n == name)?;
-            Some((name.clone(), v.clone()))
+        .map(|field| {
+            let got = values.iter().find(|v| v.name == field.name)?;
+            Some(got.clone())
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Rewrite::Refusal {

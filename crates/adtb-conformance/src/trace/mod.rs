@@ -23,6 +23,8 @@ use serde_json::{Map, Value as Json, json};
 use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
 use crate::runner::slow;
 
+use json::DescribedBundle;
+
 /// The trace format version this writes.
 pub(crate) const VERSION: u64 = 6;
 
@@ -131,7 +133,7 @@ fn typed(wire: &Run) -> Result<(Described, usize), String> {
 
 fn callable<'d>(bundles: &'d Described, bundle: &str, ordinal: u64) -> Option<&'d json::Call> {
     let (_, d) = bundles.get(bundle)?;
-    let (.., calls) = d.bundle.as_ref()?;
+    let DescribedBundle { calls, .. } = d.bundle.as_ref()?;
     calls.get(&u32::try_from(ordinal).ok()?)
 }
 
@@ -272,7 +274,7 @@ fn described(bundles: &[(Vec<String>, String)]) -> Result<Described, String> {
             continue;
         };
         let read = json::descriptor(&d)?;
-        let Some((name, ..)) = &read.bundle else {
+        let Some(DescribedBundle { name, .. }) = &read.bundle else {
             return Err("a bundle's descriptor names no bundle".into());
         };
         out.insert(name.clone(), (d, read));

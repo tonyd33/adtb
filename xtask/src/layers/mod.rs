@@ -106,7 +106,12 @@ fn problems(
     let unresolved = unresolved(root)?;
     let mut found = Counts::new();
     let mut seen = BTreeSet::new();
-    for (name, file, externs) in crates(root, &packages)? {
+    for Counted {
+        name,
+        root: file,
+        externs,
+    } in crates(root, &packages)?
+    {
         let krate = tree::Crate::load(root, &file);
         problems.extend(krate.problems.iter().cloned());
         let tops = krate.children(tree::ROOT);
@@ -203,9 +208,15 @@ fn unresolved(root: &Path) -> Result<BTreeMap<String, u64>, String> {
     Ok(sizes.remove(UNRESOLVED).unwrap_or_default())
 }
 
-/// A crate's name in `lint/layers.toml`, its root source from the workspace root, and the names of
-/// the crates outside it that its code may start a path with.
-type Counted = (String, PathBuf, BTreeSet<String>);
+/// A crate the stage counts.
+struct Counted {
+    /// Its name in `lint/layers.toml`.
+    name: String,
+    /// Its root source from the workspace root.
+    root: PathBuf,
+    /// The names of the crates outside it that its code may start a path with.
+    externs: BTreeSet<String>,
+}
 
 /// Returns each library and binary target of a shipped package.
 fn crates(root: &Path, packages: &[edges::Package]) -> Result<Vec<Counted>, String> {
@@ -231,7 +242,11 @@ fn crates(root: &Path, packages: &[edges::Package]) -> Result<Vec<Counted>, Stri
                     target.src_path.display()
                 )
             })?;
-            crates.push((name, file.to_path_buf(), externs.clone()));
+            crates.push(Counted {
+                name,
+                root: file.to_path_buf(),
+                externs: externs.clone(),
+            });
         }
     }
     Ok(crates)

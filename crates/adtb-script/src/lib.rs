@@ -12,6 +12,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// A field of a reason and its value's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReasonField {
+    pub name: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Schema,
@@ -29,7 +36,7 @@ pub enum Kind {
     /// text.
     Error {
         reason: String,
-        fields: Vec<(String, String)>,
+        fields: Vec<ReasonField>,
     },
 }
 
@@ -295,7 +302,7 @@ pub fn directive_words() -> impl Iterator<Item = &'static str> {
 
 /// Returns the constructor of reason `text`, `C` or `C { NAME: VALUE, ... }`, and each field it
 /// lists with its value's text.
-pub fn reason(text: &str) -> Option<(String, Vec<(String, String)>)> {
+pub fn reason(text: &str) -> Option<(String, Vec<ReasonField>)> {
     let (ctor, fields) = match text.split_once(" { ") {
         Some((ctor, rest)) => (ctor, fields(rest.strip_suffix(" }")?)?),
         None => (text, Vec::new()),
@@ -305,21 +312,27 @@ pub fn reason(text: &str) -> Option<(String, Vec<(String, String)>)> {
 }
 
 /// Returns reason `ctor` with `fields` as [`reason`] reads it: `C`, or `C { NAME: VALUE, ... }`.
-pub fn reason_text(ctor: &str, fields: &[(String, String)]) -> String {
+pub fn reason_text(ctor: &str, fields: &[ReasonField]) -> String {
     if fields.is_empty() {
         return ctor.to_owned();
     }
-    let listed: Vec<String> = fields.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+    let listed: Vec<String> = fields
+        .iter()
+        .map(|ReasonField { name: n, value: v }| format!("{n}: {v}"))
+        .collect();
     format!("{ctor} {{ {} }}", listed.join(", "))
 }
 
 /// Returns each `NAME: VALUE` of `text`, split at each `, ` outside a text literal and brackets.
-fn fields(text: &str) -> Option<Vec<(String, String)>> {
+fn fields(text: &str) -> Option<Vec<ReasonField>> {
     let mut out = Vec::new();
     let (mut depth, mut quoted, mut escaped, mut start) = (0usize, false, false, 0);
     let mut field = |part: &str| -> Option<()> {
         let (name, value) = part.split_once(": ")?;
-        out.push((name.to_owned(), value.to_owned()));
+        out.push(ReasonField {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        });
         Some(())
     };
     for (i, c) in text.char_indices() {

@@ -51,11 +51,22 @@ fn instants_in(text: &str) -> Vec<&str> {
     out
 }
 
-/// Returns the key `instant` sorts by in time order: its seconds, then its fraction padded.
-fn when(instant: &str) -> (String, String) {
+/// What an instant sorts by in time order.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SortsBy {
+    seconds: String,
+    /// The digits after the point, padded.
+    fraction: String,
+}
+
+/// Returns the key `instant` sorts by in time order.
+fn when(instant: &str) -> SortsBy {
     let body = instant.trim_end_matches('Z');
     let (seconds, fraction) = body.split_once('.').unwrap_or((body, ""));
-    (seconds.to_owned(), format!("{fraction:0<9}"))
+    SortsBy {
+        seconds: seconds.to_owned(),
+        fraction: format!("{fraction:0<9}"),
+    }
 }
 
 /// Returns the distinct instants `texts` hold, in time order, leaving out the one a token

@@ -36,8 +36,19 @@ pub(super) struct Measured {
     pub(super) unparsed: u64,
 }
 
-/// A node's first position and the one past its end, each a line and a byte column from 1.
-type Span = ((usize, usize), (usize, usize));
+/// A position in a source, a line and a byte column from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Place {
+    line: usize,
+    column: usize,
+}
+
+/// A node's first position and the one past its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Span {
+    start: Place,
+    end: Place,
+}
 
 /// Returns each of `sources`, by its path from `root`, as the tool measured
 /// it.
@@ -170,16 +181,17 @@ fn covered(root: &Path, source: &str, spans: &[Span]) -> Result<u64, String> {
                 .map(|(at, _)| at + 1),
         )
         .collect();
-    let offset = |(line, column): (usize, usize)| {
+    let offset = |Place { line, column }: Place| {
         let at = starts.get(line.checked_sub(1)?)? + column.checked_sub(1)?;
         (at <= text.len()).then_some(at)
     };
     let mut ranges = spans
         .iter()
-        .map(|&(start, end)| match (offset(start), offset(end)) {
+        .map(|&Span { start, end }| match (offset(start), offset(end)) {
             (Some(start), Some(end)) if start <= end => Ok((start, end)),
             _ => Err(format!(
-                "{STEP}: {TOOL} placed a node it cannot parse at {start:?} to {end:?}, outside {source}"
+                "{STEP}: {TOOL} placed a node it cannot parse at ({}, {}) to ({}, {}), outside {source}",
+                start.line, start.column, end.line, end.column
             )),
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -290,14 +302,20 @@ pub(super) fn unparsed(output: &[u8]) -> Result<BTreeMap<String, Vec<Span>>, Str
 
 /// Returns the span of a node `{ERROR:KIND} from (LINE, COLUMN) to (LINE, COLUMN) ...`.
 fn span(node: &str) -> Option<Span> {
-    let point = |text: &str| -> Option<(usize, usize)> {
+    let point = |text: &str| -> Option<Place> {
         let (line, column) = text.split_once(", ")?;
-        Some((line.parse().ok()?, column.parse().ok()?))
+        Some(Place {
+            line: line.parse().ok()?,
+            column: column.parse().ok()?,
+        })
     };
     let (_, at) = node.strip_prefix("{ERROR:")?.split_once("} from (")?;
     let (start, at) = at.split_once(") to (")?;
     let (end, _) = at.split_once(')')?;
-    Some((point(start)?, point(end)?))
+    Some(Span {
+        start: point(start)?,
+        end: point(end)?,
+    })
 }
 
 /// Returns `line` without its terminal colour sequences.

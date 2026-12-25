@@ -21,7 +21,7 @@ use serde_json::{Value as Json, json};
 use crate::parity::{Message, Outcome, ended, left, refused, replied, unbroken};
 
 use super::compare::{TRACE, absent, read, trace};
-use super::json::{self, unhex};
+use super::json::{self, DescribedBundle, unhex};
 
 /// How long a server has to exit once asked to.
 const WAIT: Duration = Duration::from_secs(20);
@@ -37,6 +37,13 @@ const REPLY: Duration = Duration::from_secs(240);
 /// The longest an operation takes that `replay-slow.txt` does not list.
 const SLOW: Duration = Duration::from_secs(60);
 
+/// Bytes on disk, now and at most.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OnDisk {
+    pub(crate) now: u64,
+    pub(crate) most: u64,
+}
+
 /// What a replay of every trace counted.
 #[derive(Debug, Default)]
 pub(crate) struct Replayed {
@@ -51,8 +58,8 @@ pub(crate) struct Replayed {
     slow: Vec<(String, bool)>,
     /// The bytes of every setup copy.
     copied: Bytes,
-    /// The bytes on disk of the setup copies held at once, now and at most.
-    held: (u64, u64),
+    /// Those of the setup copies held at once.
+    held: OnDisk,
 }
 
 /// The traces a replay has left to take, each a case's.
@@ -158,7 +165,7 @@ pub(crate) fn replay(
         counts.reaped,
         counts.copied.long,
         counts.copied.held,
-        counts.held.1,
+        counts.held.most,
         sent.join(", ")
     );
     for (slow, listed) in counts.slow {
@@ -283,8 +290,8 @@ impl<'c> Served<'c> {
         {
             let mut c = lock(counts);
             c.copied.add(bytes);
-            c.held.0 += served.bytes;
-            c.held.1 = c.held.1.max(c.held.0);
+            c.held.now += served.bytes;
+            c.held.most = c.held.most.max(c.held.now);
         }
         let file = (trace["database"].as_str())
             .map(|f| slot.join(f))
@@ -373,7 +380,7 @@ impl Drop for Served<'_> {
         if fs::remove_dir_all(&self.dir).is_err() {
             // The replay removes it with the rest at its end.
         }
-        lock(self.counts).held.0 -= self.bytes;
+        lock(self.counts).held.now -= self.bytes;
     }
 }
 
@@ -728,7 +735,7 @@ impl Conns<'_> {
         let bundle = key.bundle.as_ref()?;
         let text = read(&at.join("bundles").join(format!("{bundle}.json"))).ok()?;
         let d = json::descriptor(&text.to_string()).ok()?;
-        let (.., calls) = d.bundle?;
+        let DescribedBundle { calls, .. } = d.bundle?;
         let ordinal = u32::try_from(op["ordinal"].as_u64()?).ok()?;
         match &calls.get(&ordinal)?.result {
             Type::Set(e) => Some((**e).clone()),

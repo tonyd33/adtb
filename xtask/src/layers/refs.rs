@@ -73,9 +73,17 @@ enum Found {
     Outside,
 }
 
-/// Each module that names something, with the module defining it and its name, empty for a
-/// module itself, and whether a `use` with a visibility re-exports it there.
-type Named = BTreeSet<(ModId, (ModId, String), bool)>;
+/// A module that names something.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Naming {
+    module: ModId,
+    /// The module defining it and its name, empty for a module itself.
+    named: (ModId, String),
+    /// Whether a `use` with a visibility re-exports it there.
+    reexported: bool,
+}
+
+type Named = BTreeSet<Naming>;
 
 /// What the code of a crate names, and what the stage cannot follow in it.
 pub(super) struct Scan {
@@ -115,8 +123,20 @@ impl Scan {
         let counted: BTreeSet<_> = self
             .found
             .iter()
-            .filter(|(from, _, export)| !export || krate.modules[*from].path != gate)
-            .map(|(from, to, _)| (from, to))
+            .filter(
+                |Naming {
+                     module: from,
+                     reexported: export,
+                     ..
+                 }| !export || krate.modules[*from].path != gate,
+            )
+            .map(
+                |Naming {
+                     module: from,
+                     named: to,
+                     ..
+                 }| (from, to),
+            )
             .collect();
         let mut upward = BTreeMap::new();
         for (from, (defining, _)) in counted {
@@ -227,7 +247,11 @@ impl Refs<'_> {
                 Found::Item(id, name) | Found::Macro(id, name) => (id, name),
                 Found::Outside => continue,
             };
-            self.found.insert((self.module, target, export));
+            self.found.insert(Naming {
+                module: self.module,
+                named: target,
+                reexported: export,
+            });
         }
     }
 

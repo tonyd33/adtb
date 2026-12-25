@@ -123,7 +123,7 @@ pub(crate) fn compare(
                 continue;
             }
         };
-        let (process, replay) = match runs(&t, &observed) {
+        let Runs { process, replay } = match runs(&t, &observed) {
             Ok(runs) => runs,
             Err(e) => {
                 problems.push(format!("{case}: {e}"));
@@ -240,8 +240,14 @@ fn unlisted(
     out
 }
 
+/// The run in process a trace states and the run a replay observed.
+struct Runs {
+    process: Run,
+    replay: Run,
+}
+
 /// Returns the run in process trace `t` states and the run `observed` states.
-fn runs(t: &Json, observed: &Json) -> Result<(Run, Run), String> {
+fn runs(t: &Json, observed: &Json) -> Result<Runs, String> {
     let mut process = Run::default();
     for op in t["ops"].as_array().ok_or("the trace holds no ops")? {
         let Some(expected) = op.get("expected") else {
@@ -259,7 +265,7 @@ fn runs(t: &Json, observed: &Json) -> Result<(Run, Run), String> {
     {
         replay.observed.push(observation(o, &o["outcome"])?);
     }
-    Ok((process, replay))
+    Ok(Runs { process, replay })
 }
 
 fn observation(op: &Json, outcome: &Json) -> Result<Observed, String> {
@@ -292,12 +298,9 @@ fn decoded(t: &Json, observed: &Json, error: &Type) -> Vec<(usize, String)> {
                 .as_str()
                 .and_then(unhex)
                 .and_then(|v| error_names(error, &v));
+            let names = names.as_ref().map(|n| (&*n.class, &*n.reason));
             let got = (f["class"].as_str(), f["reason"].as_str());
-            if names
-                .as_ref()
-                .map(|(c, r)| (Some(c.as_str()), Some(r.as_str())))
-                != Some(got)
-            {
+            if names.map(|(c, r)| (Some(c), Some(r))) != Some(got) {
                 differ(format!("the error is named {got:?}, its value {names:?}"));
             }
         }

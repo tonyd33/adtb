@@ -6,11 +6,15 @@ use adtb_sim::SimRuntime;
 use serde_json::Value as Json;
 
 use super::Step;
-use super::role::Results;
+use super::role::{Results, Typed};
 use super::session::Differs;
 
 /// A member where the plans differ, with the expected and actual JSON.
-type Miss = (String, String, String);
+struct Miss {
+    at: String,
+    expected: String,
+    actual: String,
+}
 
 const TOP: [&str; 4] = ["format", "root", "change", "constraints"];
 const NODE: [&str; 6] = ["kind", "estimate", "arms", "pruned", "actual", "children"];
@@ -27,7 +31,7 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
         return Err(at("the expected document states no `format`".into()));
     }
     unsound(&want, "").map_err(|(path, why)| at(format!("the expected `{path}` {why}")))?;
-    let (Some((_, form, _, rows)), true) = (results.pop(), results.is_empty()) else {
+    let (Some(Typed { form, rows, .. }), true) = (results.pop(), results.is_empty()) else {
         return Err(at("the body has no one explain result".into()));
     };
     let document = field(&form, &rows, "document")
@@ -42,15 +46,31 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
             got[name] = json(f, v).ok_or_else(|| at(format!("the row's `{name}` is no JSON")))?;
         }
     }
-    unshaped(&got, "", &["format", "release", "root"])
-        .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
+    unshaped(&got, "", &["format", "release", "root"]).map_err(
+        |Miss {
+             at: path,
+             expected: e,
+             actual: a,
+         }| at(format!("the plan differs at `{path}`")).values(e, a),
+    )?;
     if let Some(root) = got.get("root").filter(|r| r.get("actual").is_some()) {
-        unmeasured(root, ".root")
-            .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
+        unmeasured(root, ".root").map_err(
+            |Miss {
+                 at: path,
+                 expected: e,
+                 actual: a,
+             }| at(format!("the plan differs at `{path}`")).values(e, a),
+        )?;
     }
-    top(&want, &got).map_err(|(path, e, a)| {
-        at(format!("the plan differs at `{path}`")).plan(e, a, fixed(want, &got).as_ref())
-    })
+    top(&want, &got).map_err(
+        |Miss {
+             at: path,
+             expected: e,
+             actual: a,
+         }| {
+            at(format!("the plan differs at `{path}`")).plan(e, a, fixed(want, &got).as_ref())
+        },
+    )
 }
 
 /// Returns `want` with each member where it differs from plan `got` set to the plan's, a member
@@ -58,7 +78,12 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
 /// of the plan, or the members set do not make it match.
 fn fixed(mut want: Json, got: &Json) -> Option<Json> {
     for _ in 0..=size(&want) + size(got) {
-        let Err((path, _, a)) = top(&want, got) else {
+        let Err(Miss {
+            at: path,
+            actual: a,
+            ..
+        }) = top(&want, got)
+        else {
             return Some(want);
         };
         let value = match a.as_str() {
@@ -109,7 +134,7 @@ fn member<'a>(doc: &'a mut Json, path: &str) -> Option<&'a mut Json> {
 pub(super) fn text(step: &Step, mut results: Results) -> Result<(), Differs> {
     let at = |m: &str| Differs::at(step, m);
     let (document, text) = match (results.pop(), results.is_empty()) {
-        (Some((_, form, _, rows)), true) => {
+        (Some(Typed { form, rows, .. }), true) => {
             (field(&form, &rows, "document"), field(&form, &rows, "text"))
         }
         _ => (None, None),
@@ -172,18 +197,22 @@ fn shown(v: Option<&Json>) -> String {
 fn equal(at: &str, want: &Json, got: &Json) -> Result<(), Miss> {
     match want == got {
         true => Ok(()),
-        false => Err((at.to_owned(), want.to_string(), got.to_string())),
+        false => Err(Miss {
+            at: at.to_owned(),
+            expected: want.to_string(),
+            actual: got.to_string(),
+        }),
     }
 }
 
 /// Fail naming the first of `names` that `v` lacks, then check each node `v` holds.
 fn unshaped(v: &Json, at: &str, names: &[&str]) -> Result<(), Miss> {
     if let Some(m) = names.iter().find(|m| v.get(m).is_none()) {
-        return Err((
-            format!("{at}.{m}"),
-            format!("a member `{m}`"),
-            v.to_string(),
-        ));
+        return Err(Miss {
+            at: format!("{at}.{m}"),
+            expected: format!("a member `{m}`"),
+            actual: v.to_string(),
+        });
     }
     let each = |member: &str, names: &[&str]| -> Result<(), Miss> {
         let at = format!("{at}.{member}");
@@ -195,18 +224,20 @@ fn unshaped(v: &Json, at: &str, names: &[&str]) -> Result<(), Miss> {
             Some(x) if member == "actual" || member == "root" || member == "child" => {
                 unshaped(x, &at, names)
             }
-            Some(x) if matches!(member, "children" | "arms" | "pruned") => {
-                Err((at, "an array".into(), x.to_string()))
-            }
+            Some(x) if matches!(member, "children" | "arms" | "pruned") => Err(Miss {
+                at,
+                expected: "an array".into(),
+                actual: x.to_string(),
+            }),
             _ => Ok(()),
         }
     };
     if let Some(s) = v.get("stage").filter(|s| *s != "compile" && *s != "start") {
-        return Err((
-            format!("{at}.stage"),
-            "`compile` or `start`".into(),
-            s.to_string(),
-        ));
+        return Err(Miss {
+            at: format!("{at}.stage"),
+            expected: "`compile` or `start`".into(),
+            actual: s.to_string(),
+        });
     }
     let node = ["kind", "estimate", "children"];
     each("root", &node)?;
@@ -221,11 +252,11 @@ fn unshaped(v: &Json, at: &str, names: &[&str]) -> Result<(), Miss> {
 /// node below it through children and arms, has a member `actual`.
 fn unmeasured(node: &Json, at: &str) -> Result<(), Miss> {
     if node.get("actual").is_none() {
-        return Err((
-            format!("{at}.actual"),
-            "a member `actual`".into(),
-            node.to_string(),
-        ));
+        return Err(Miss {
+            at: format!("{at}.actual"),
+            expected: "a member `actual`".into(),
+            actual: node.to_string(),
+        });
     }
     let children = node
         .get("children")
@@ -258,17 +289,31 @@ fn members(
     each: impl Fn(&str, &str, &Json, &Json) -> Result<(), Miss>,
 ) -> Result<(), Miss> {
     let Json::Object(ms) = want else {
-        return Err((at.to_owned(), want.to_string(), got.to_string()));
+        return Err(Miss {
+            at: at.to_owned(),
+            expected: want.to_string(),
+            actual: got.to_string(),
+        });
     };
     for (name, w) in ms {
         let at = format!("{at}.{name}");
         if !known.contains(&name.as_str()) {
-            return Err((at, w.to_string(), "a member no plan step compares".into()));
+            return Err(Miss {
+                at,
+                expected: w.to_string(),
+                actual: "a member no plan step compares".into(),
+            });
         }
         match got.get(name) {
             Some(g) => each(&at, name, w, g)?,
             None if w.is_null() => {}
-            None => return Err((at, w.to_string(), shown(None))),
+            None => {
+                return Err(Miss {
+                    at,
+                    expected: w.to_string(),
+                    actual: shown(None),
+                });
+            }
         }
     }
     Ok(())
@@ -344,7 +389,11 @@ fn node(at: &str, want: &Json, got: &Json) -> Result<(), Miss> {
                         "child" => node(at, w, g),
                         _ => equal(at, w, g),
                     }),
-                    None => Err((at, w.to_string(), shown(None))),
+                    None => Err(Miss {
+                        at,
+                        expected: w.to_string(),
+                        actual: shown(None),
+                    }),
                 }
             })
         }
@@ -352,11 +401,15 @@ fn node(at: &str, want: &Json, got: &Json) -> Result<(), Miss> {
         "kind" | "estimate" => equal(at, w, g),
         _ => {
             let below = descendants(got);
-            let rank = |m: &Miss| (m.0.len(), m.2 != shown(None));
+            let rank = |m: &Miss| (m.at.len(), m.actual != shown(None));
             let mut from = 0;
             for (i, w) in array(w).iter().enumerate() {
                 let at = format!("{at}[{i}]");
-                let mut deepest = (at.clone(), w.to_string(), "no node below matches".into());
+                let mut deepest = Miss {
+                    at: at.clone(),
+                    expected: w.to_string(),
+                    actual: "no node below matches".into(),
+                };
                 let found = (from..below.len()).find(|&j| match node(&at, w, below[j]) {
                     Ok(()) => true,
                     Err(miss) => {

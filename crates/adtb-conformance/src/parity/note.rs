@@ -7,7 +7,7 @@ use adtb::runtime::Runtime;
 use adtb::{AdHocTransaction, Database, DynRows, Error, Position, TextResults};
 
 use super::wire::{failed, texted, texted_in};
-use super::{Completion, Outcome, Run};
+use super::{Completion, Outcome, Pos, Run};
 
 thread_local! {
     static NOTES: RefCell<Option<Notes>> = const { RefCell::new(None) };
@@ -85,7 +85,10 @@ pub(crate) fn noted_commit(got: &Result<Position, Error>) {
     note("Commit", || match got {
         Ok(p) => Outcome::Done {
             items: Vec::new(),
-            completion: Some(Completion::Commit((p.epoch, p.lsn))),
+            completion: Some(Completion::Commit(Pos {
+                epoch: p.epoch,
+                lsn: p.lsn,
+            })),
             attempts: None,
         },
         Err(e) => failed(e),

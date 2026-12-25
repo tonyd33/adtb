@@ -33,7 +33,7 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
 use adtb_reference::{Abort, Database, Disk, Interpreter, Rejection, Supply, Value, textual};
-use adtb_script::Unread;
+use adtb_script::{ReasonField, Unread};
 
 pub use adtb_script::{Directive, Kind, Script, directive_words};
 pub use engine::{migrations, run_engine, run_engine_in};
@@ -63,6 +63,13 @@ impl fmt::Display for Difference {
     }
 }
 
+/// What a directive expects and what it got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Compared<T> {
+    pub(crate) expected: T,
+    pub(crate) actual: T,
+}
+
 /// A directive of a case file whose outcome differs, or a case that does not run, as the runner
 /// reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,9 +80,9 @@ pub struct Found {
     /// Where it differs and how, `FILE:LINE: MESSAGE`.
     head: String,
     /// What the directive expects and what it got, when it states one value.
-    values: Option<(String, String)>,
+    values: Option<Compared<String>>,
     /// The rows the directive expects and the rows it got, when it compares rows.
-    rows: Option<(Vec<String>, Vec<String>)>,
+    rows: Option<Compared<Vec<String>>>,
     /// What an update of refusals and plans writes in the directive, when it can.
     rewrite: Option<Rewrite>,
 }
@@ -105,7 +112,10 @@ impl Found {
     /// Returns the difference as one text: its head, then what it expects and what it got.
     pub fn shown(&self) -> String {
         match &self.values {
-            Some((e, a)) => format!("{}\n  expected: {e}\n  actual:   {a}", self.head),
+            Some(Compared {
+                expected: e,
+                actual: a,
+            }) => format!("{}\n  expected: {e}\n  actual:   {a}", self.head),
             None => self.head.clone(),
         }
     }
@@ -386,7 +396,7 @@ impl Run {
                     out.push(Ended::Ok(o.result, ty));
                 }
                 Err(a) => {
-                    let (reason, detail) = refusal(a);
+                    let AbortReason { reason, detail } = refusal(a);
                     out.push(Ended::Refused(reason, detail));
                     break;
                 }
@@ -452,13 +462,24 @@ impl Run {
     }
 }
 
+/// The refusal of an abort: its reason constructor and its detail.
+struct AbortReason {
+    reason: String,
+    detail: String,
+}
+
 /// Returns the reason constructor an abort is refused with, and its detail: for a rejection or a
 /// fault, the reason in textual syntax.
-fn refusal(a: Abort) -> (String, String) {
+fn refusal(a: Abort) -> AbortReason {
     let t = |s: &str| shown_text(s);
     let (name, fields) = match a {
         Abort::Fault(f) => ("Faulted", format!("fault: {f:?}")),
-        Abort::Limit(l) => return ("StatementLimit".into(), format!("{l:?}")),
+        Abort::Limit(l) => {
+            return AbortReason {
+                reason: "StatementLimit".into(),
+                detail: format!("{l:?}"),
+            };
+        }
         Abort::Reject(r) => match r {
             Rejection::Violated { constraint, report } => (
                 "Violated",
@@ -510,11 +531,22 @@ fn refusal(a: Abort) -> (String, String) {
         },
         Abort::NotYet(form) => {
             let detail = format!("the interpreter does not evaluate {form}");
-            return ("NotYet".into(), detail);
+            return AbortReason {
+                reason: "NotYet".into(),
+                detail,
+            };
         }
-        Abort::Internal(what) => return ("Internal".into(), what),
+        Abort::Internal(what) => {
+            return AbortReason {
+                reason: "Internal".into(),
+                detail: what,
+            };
+        }
     };
-    (name.into(), format!("{name} {{ {fields} }}"))
+    AbortReason {
+        reason: name.into(),
+        detail: format!("{name} {{ {fields} }}"),
+    }
 }
 
 /// Returns text `s` in textual syntax.
@@ -545,15 +577,15 @@ fn shown_text(s: &str) -> String {
 }
 
 /// Returns how reason `got`, in textual syntax, differs from each field `want` lists, if it does.
-pub(crate) fn unlisted(want: &[(String, String)], got: &str) -> Option<String> {
+pub(crate) fn unlisted(want: &[ReasonField], got: &str) -> Option<String> {
     let (_, fields) = adtb_script::reason(got).unwrap_or_default();
-    want.iter().find_map(
-        |(name, value)| match fields.iter().find(|(n, _)| n == name) {
-            Some((_, v)) if v == value => None,
-            Some((_, v)) => Some(format!("its {name} is {v}, not {value}")),
+    want.iter().find_map(|ReasonField { name, value }| {
+        match fields.iter().find(|f| f.name == *name) {
+            Some(f) if f.value == *value => None,
+            Some(f) => Some(format!("its {name} is {}, not {value}", f.value)),
             None => Some(format!("it has no field {name}")),
-        },
-    )
+        }
+    })
 }
 
 /// Returns the script error of an expected row that repeats an earlier one.

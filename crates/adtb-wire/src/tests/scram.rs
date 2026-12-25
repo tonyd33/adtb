@@ -1,4 +1,5 @@
 use super::{base64, prove, unbase64};
+use crate::scram::Proved;
 
 /// The test vectors of RFC 4648 section 10.
 #[test]
@@ -33,7 +34,7 @@ fn a_proof_and_server_signature_match_the_rfc_7677_exchange() {
         "n=user,r=rOprNGfwEbeRWgbNEkqO,r={nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r={nonce}"
     );
     let salt = unbase64("W22ZaJ0SNY7soEsUEjb6gQ==").expect("the salt");
-    let (proof, signature) = prove("pencil", &salt, 4096, auth.as_bytes());
+    let Proved { proof, signature } = prove("pencil", &salt, 4096, auth.as_bytes());
     assert_eq!(
         (
             "dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=".to_owned(),

@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 
 use serde_json::{Value as Json, json};
 
-use crate::Found;
 use crate::parity::{Export, Message, Tally};
+use crate::{Compared, Found};
 
 use super::{Case, shown};
 
@@ -440,7 +440,10 @@ pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
         } else {
             let head = format!("{at}:0: parity: the differences are not those listed");
             let mut f = Found::at(None, head);
-            f.rows = Some((want, got));
+            f.rows = Some(Compared {
+                expected: want,
+                actual: got,
+            });
             out.push(f);
         }
     }
@@ -454,7 +457,10 @@ pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
             let head = format!("{at}:0: export: the case is not left out as listed");
             let mut f = Found::at(None, head);
             let shown = |why: Option<&str>| why.unwrap_or("exported").to_owned();
-            f.values = Some((shown(want), shown(got)));
+            f.values = Some(Compared {
+                expected: shown(want),
+                actual: shown(got),
+            });
             out.push(f);
         }
     }
@@ -463,10 +469,10 @@ pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
     if want != got.as_deref() {
         let head = format!("{at}:0: parity: the comparison does not reach as listed");
         let mut f = Found::at(None, head);
-        f.values = Some((
-            want.unwrap_or(EVERY).to_owned(),
-            got.unwrap_or_else(|| EVERY.to_owned()),
-        ));
+        f.values = Some(Compared {
+            expected: want.unwrap_or(EVERY).to_owned(),
+            actual: got.unwrap_or_else(|| EVERY.to_owned()),
+        });
         out.push(f);
     }
     (out, passes)

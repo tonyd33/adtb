@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use adtb_lang::schema::ctor;
 use adtb_lang::types::{Base, IntRange};
 
-use crate::big::Big;
+use crate::big::{Big, Divided};
 use crate::eval::{Fault, R, internal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,10 @@ impl Rounding {
 
 /// Returns `n / d` rounded by `r`, for a nonzero `d`.
 pub(crate) fn round_div(n: &Big, d: &Big, r: Rounding) -> Big {
-    let (q, rem) = n.divrem(d);
+    let Divided {
+        quotient: q,
+        remainder: rem,
+    } = n.divrem(d);
     if rem.is_zero() {
         return q;
     }

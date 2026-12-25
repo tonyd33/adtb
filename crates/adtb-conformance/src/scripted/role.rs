@@ -18,7 +18,7 @@ use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 use adtb_testkit::common::sleep;
 
-use crate::parity::{self, Completion as Done, Item, Outcome};
+use crate::parity::{self, Completion as Done, Item, Outcome, Pos};
 
 use super::plan;
 use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected};
@@ -129,7 +129,15 @@ pub(super) fn called(
         Ok((false, _)) if *committed => Err(Differs::at(step, "the call commits nothing")),
         Ok((true, _)) if !*committed => Err(Differs::at(step, "the call commits")),
         Ok((_, mut results)) => match (results.pop(), results.is_empty()) {
-            (Some((_, form, ordered, rows)), true) => Ok(Answer::Rows(form, ordered, rows)),
+            (
+                Some(Typed {
+                    form,
+                    ordered,
+                    rows,
+                    ..
+                }),
+                true,
+            ) => Ok(Answer::Rows(form, ordered, rows)),
             _ => Err(Differs::at(step, "the call has other than one result")),
         },
     }
@@ -159,11 +167,21 @@ fn owned(reg: &Registered<SimRuntime>, ordinal: u32, got: &Result<Called, Error>
         Err(e) => return parity::failed(e),
         Ok(Called::Rows(r)) => {
             let s = r.snapshot;
-            (&r.value, Done::Read((s.epoch, s.lsn)), None)
+            (
+                &r.value,
+                Done::Read(Pos {
+                    epoch: s.epoch,
+                    lsn: s.lsn,
+                }),
+                None,
+            )
         }
         Ok(Called::Committed(c)) => {
             let p = c.position;
-            let done = Done::Commit((p.epoch, p.lsn));
+            let done = Done::Commit(Pos {
+                epoch: p.epoch,
+                lsn: p.lsn,
+            });
             (&c.value, done, Some(u64::from(c.attempts)))
         }
     };
@@ -216,9 +234,15 @@ pub(super) fn requested(step: &Step) -> Result<Option<RequestId>, Differs> {
         .map_err(|e| Differs::at(step, format!("the request id is refused: {}", refused(&e))))
 }
 
-/// The type of the elements, form, whether they come in the order of an `order by`, and
-/// elements of one result of a call.
-pub(super) type Typed = (Ty, Form, bool, Vec<Value>);
+/// One result of a call.
+pub(super) struct Typed {
+    /// The type of its elements.
+    pub(super) ty: Ty,
+    pub(super) form: Form,
+    /// Whether they come in the order of an `order by`.
+    pub(super) ordered: bool,
+    pub(super) rows: Vec<Value>,
+}
 
 /// Each result of a call, in order.
 pub(super) type Results = Vec<Typed>;
@@ -226,7 +250,12 @@ pub(super) type Results = Vec<Typed>;
 /// Returns the type of the elements, form, order and elements of `rows`.
 pub(super) fn typed(rows: DynRows) -> Result<Typed, Error> {
     let (ty, form, ordered) = (rows.ty().clone(), rows.form().clone(), rows.ordered());
-    Ok((ty, form, ordered, rows.collect::<Result<_, _>>()?))
+    Ok(Typed {
+        ty,
+        form,
+        ordered,
+        rows: rows.collect::<Result<_, _>>()?,
+    })
 }
 
 /// Where a task's observations stopped.
@@ -249,12 +278,17 @@ pub(super) fn taken(
         match task.observe(&waker) {
             Observation::Pending => rt.park(),
             Observation::Layout(l) => {
-                results.push((l.ty().clone(), l.form().clone(), l.ordered(), Vec::new()));
+                results.push(Typed {
+                    ty: l.ty().clone(),
+                    form: l.form().clone(),
+                    ordered: l.ordered(),
+                    rows: Vec::new(),
+                });
             }
             Observation::Batch(b) => {
                 let rows = b.rows().expect("a task submitted for rows has rows");
                 let result = results.last_mut().expect("a layout precedes each batch");
-                result.3.extend(rows.iter().cloned());
+                result.rows.extend(rows.iter().cloned());
                 if at_batch {
                     return Stop::Batch;
                 }
@@ -284,7 +318,12 @@ fn drain(
         match task.observe(&waker) {
             Observation::Pending => rt.park(),
             Observation::Layout(l) => {
-                results.push((l.ty().clone(), l.form().clone(), l.ordered(), Vec::new()));
+                results.push(Typed {
+                    ty: l.ty().clone(),
+                    form: l.form().clone(),
+                    ordered: l.ordered(),
+                    rows: Vec::new(),
+                });
                 if noting {
                     items.push(parity::laid(&l, text));
                 }
@@ -293,7 +332,7 @@ fn drain(
             Observation::Batch(b) => {
                 let rows = b.rows().expect("a task submitted for rows has rows");
                 let result = results.last_mut().expect("a layout precedes each batch");
-                result.3.extend(rows.iter().cloned());
+                result.rows.extend(rows.iter().cloned());
                 let (Some(l), Some(item)) = (layout.as_ref(), items.last_mut()) else {
                     continue;
                 };
@@ -467,9 +506,15 @@ pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
         (Head::Run, Sent::Done(_)) => Ok(()),
         (Head::Query { rowsort } | Head::Command { rowsort }, Sent::Done(mut results)) => {
             match (results.pop(), results.is_empty()) {
-                (Some((_, form, ordered, rows)), true) => {
-                    call_rows(step, &form, ordered, rows, *rowsort)
-                }
+                (
+                    Some(Typed {
+                        form,
+                        ordered,
+                        rows,
+                        ..
+                    }),
+                    true,
+                ) => call_rows(step, &form, ordered, rows, *rowsort),
                 _ => Err(Differs::at(step, "a query holds one statement")),
             }
         }

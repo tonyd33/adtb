@@ -4,7 +4,7 @@ use adtb_wire::wire::Type;
 
 use crate::runner::ServeLine;
 
-use super::json::{error_names, unhex};
+use super::json::{ErrorNames, error_names, unhex};
 
 /// What an outcome over the wire is, without the keys, clocks and hashes that differ from one
 /// server to another.
@@ -36,10 +36,16 @@ fn form<'a>(wire: &'a str, error: &Type) -> Form<'a> {
             Some((_, value)) => (value.strip_suffix(')'))
                 .and_then(unhex)
                 .and_then(|value| error_names(error, &value)),
-            None => (refused.split_once(' '))
-                .and_then(|(class, reason)| Some((unquoted(class)?, unquoted(reason)?))),
+            None => (refused.split_once(' ')).and_then(|(class, reason)| {
+                Some(ErrorNames {
+                    class: unquoted(class)?,
+                    reason: unquoted(reason)?,
+                })
+            }),
         };
-        return names.map_or(other, |(class, reason)| Form::Refused(class, reason));
+        return names.map_or(other, |ErrorNames { class, reason }| {
+            Form::Refused(class, reason)
+        });
     }
     if let Some(count) = wire.strip_suffix(" results") {
         return Form::Results(count);

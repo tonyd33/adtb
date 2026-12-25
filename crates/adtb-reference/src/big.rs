@@ -81,8 +81,14 @@ fn shl1_or(a: &mut Vec<u32>, low: bool) {
     }
 }
 
+/// A quotient and its remainder.
+pub(crate) struct Divided<T> {
+    pub(crate) quotient: T,
+    pub(crate) remainder: T,
+}
+
 /// Returns the quotient and remainder of `a / b` for a nonzero `b`.
-fn divrem_mag(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
+fn divrem_mag(a: &[u32], b: &[u32]) -> Divided<Vec<u32>> {
     let mut q = vec![0u32; a.len()];
     let mut r: Vec<u32> = Vec::new();
     for i in (0..a.len() * 32).rev() {
@@ -93,7 +99,10 @@ fn divrem_mag(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
             q[i / 32] |= 1 << (i % 32);
         }
     }
-    (trim(q), r)
+    Divided {
+        quotient: trim(q),
+        remainder: r,
+    }
 }
 
 impl Big {
@@ -199,9 +208,15 @@ impl Big {
     }
 
     /// Returns the quotient truncated toward zero and the remainder, which has the sign of `self`.
-    pub(crate) fn divrem(&self, o: &Big) -> (Big, Big) {
-        let (q, r) = divrem_mag(&self.mag, &o.mag);
-        (Big::make(self.neg != o.neg, q), Big::make(self.neg, r))
+    pub(crate) fn divrem(&self, o: &Big) -> Divided<Big> {
+        let Divided {
+            quotient: q,
+            remainder: r,
+        } = divrem_mag(&self.mag, &o.mag);
+        Divided {
+            quotient: Big::make(self.neg != o.neg, q),
+            remainder: Big::make(self.neg, r),
+        }
     }
 
     pub(crate) fn shl1(&self) -> Big {
@@ -255,7 +270,10 @@ mod tests {
                     assert_eq!(Some(p), x.mul(&y).to_i128());
                 }
                 if b != 0 {
-                    let (q, r) = x.divrem(&y);
+                    let Divided {
+                        quotient: q,
+                        remainder: r,
+                    } = x.divrem(&y);
                     assert_eq!(Some(a / b), q.to_i128());
                     assert_eq!(Some(a % b), r.to_i128());
                 }
@@ -272,7 +290,7 @@ mod tests {
             Big::from_i128(i128::MAX).add(&Big::from_i128(1)).to_i128()
         );
         assert_eq!(
-            Big::pow10(40).divrem(&Big::pow10(38)).0,
+            Big::pow10(40).divrem(&Big::pow10(38)).quotient,
             Big::from_i128(100)
         );
     }

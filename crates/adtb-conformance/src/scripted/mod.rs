@@ -385,6 +385,13 @@ enum Knob {
     LockTotal,
 }
 
+/// A constructor by its relation and its own name.
+#[derive(Clone, Debug)]
+pub(super) struct CtorName {
+    pub(super) relation: String,
+    pub(super) ctor: String,
+}
+
 #[derive(Clone, Debug)]
 enum Head {
     Seed(u64),
@@ -483,7 +490,7 @@ enum Head {
     Plant(adtb::testing::Plant),
     /// Rows written into the heap of a constructor, by relation and constructor name, or into
     /// the catalog's rows heap with none.
-    Raw(Option<(String, String)>),
+    Raw(Option<CtorName>),
     Fault {
         fault: fault::Fault,
         page: fault::Page,

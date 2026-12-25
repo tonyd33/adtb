@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::Found;
+use crate::{Compared, Found};
 
 use super::{Report, Verdict};
 
@@ -79,8 +79,20 @@ pub(super) fn summary(report: &Report, color: bool) -> String {
 pub(super) fn difference(f: &Found, color: bool) -> String {
     let mut out = format!("  {}\n", paint(color, Paint::Cyan, &f.head));
     let (expected, actual) = match (&f.rows, &f.values) {
-        (Some((e, a)), _) => (e.clone(), a.clone()),
-        (None, Some((e, a))) => (vec![e.clone()], vec![a.clone()]),
+        (
+            Some(Compared {
+                expected: e,
+                actual: a,
+            }),
+            _,
+        ) => (e.clone(), a.clone()),
+        (
+            None,
+            Some(Compared {
+                expected: e,
+                actual: a,
+            }),
+        ) => (vec![e.clone()], vec![a.clone()]),
         (None, None) => return out,
     };
     for (op, line) in shown_ops(&expected, &actual) {
@@ -164,7 +176,7 @@ mod tests {
             line: Some(3),
             head: "f.test:3: got".into(),
             values: None,
-            rows: Some((expected, actual)),
+            rows: Some(Compared { expected, actual }),
             rewrite: None,
         };
         assert_eq!(
@@ -178,7 +190,10 @@ mod tests {
         let found = Found {
             line: None,
             head: "f.test:1: refused otherwise".into(),
-            values: Some(("A".into(), "B".into())),
+            values: Some(Compared {
+                expected: "A".into(),
+                actual: "B".into(),
+            }),
             rows: None,
             rewrite: None,
         };

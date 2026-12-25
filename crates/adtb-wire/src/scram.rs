@@ -140,11 +140,20 @@ fn attr(text: &str, name: char) -> Result<(&str, Option<&str>), Failure> {
     })
 }
 
+/// An attribute at the front of a text, and what follows its comma.
+struct AttrBefore<'t> {
+    value: &'t str,
+    rest: &'t str,
+}
+
 /// Returns the attribute `name` at the front of `text`, and what follows its comma, which another
 /// attribute must.
-fn attr_before(text: &str, name: char) -> Result<(&str, &str), Failure> {
+fn attr_before(text: &str, name: char) -> Result<AttrBefore<'_>, Failure> {
     let (value, rest) = attr(text, name)?;
-    Ok((value, rest.ok_or(Failure::Malformed)?))
+    Ok(AttrBefore {
+        value,
+        rest: rest.ok_or(Failure::Malformed)?,
+    })
 }
 
 fn printable_nonce(nonce: &str) -> bool {
@@ -219,8 +228,11 @@ impl Server {
     /// for none. Returns the server-final message.
     pub fn finish(&self, last: &[u8], channel: &[u8]) -> Result<Vec<u8>, Failure> {
         let last = std::str::from_utf8(last).map_err(|_| Failure::Malformed)?;
-        let (binding, rest) = attr_before(last, 'c')?;
-        let (nonce, rest) = attr_before(rest, 'r')?;
+        let AttrBefore {
+            value: binding,
+            rest,
+        } = attr_before(last, 'c')?;
+        let AttrBefore { value: nonce, rest } = attr_before(rest, 'r')?;
         let (proof, rest) = attr(rest, 'p')?;
         if rest.is_some() {
             return Err(Failure::Malformed);
@@ -294,8 +306,8 @@ impl Client {
         channel: &[u8],
     ) -> Result<Vec<u8>, Failure> {
         let text = std::str::from_utf8(challenge).map_err(|_| Failure::Malformed)?;
-        let (nonce, rest) = attr_before(text, 'r')?;
-        let (salt, rest) = attr_before(rest, 's')?;
+        let AttrBefore { value: nonce, rest } = attr_before(text, 'r')?;
+        let AttrBefore { value: salt, rest } = attr_before(rest, 's')?;
         let (iterations, _) = attr(rest, 'i')?;
         if !nonce.starts_with(&self.nonce) || !printable_nonce(nonce) {
             return Err(Failure::Nonce);
@@ -311,7 +323,7 @@ impl Client {
         }
         let without = format!("c={},r={nonce}", base64(&bound));
         let auth = format!("{},{text},{without}", self.first_bare);
-        let (proof, signature) = prove(password, &salt, iterations, auth.as_bytes());
+        let Proved { proof, signature } = prove(password, &salt, iterations, auth.as_bytes());
         self.signature = Some(signature);
         Ok(format!("{without},p={}", base64(&proof)).into_bytes())
     }
@@ -328,9 +340,17 @@ impl Client {
     }
 }
 
+/// What a password proves over an AuthMessage.
+struct Proved {
+    /// The client's.
+    proof: [u8; 32],
+    /// The server's.
+    signature: [u8; 32],
+}
+
 /// Returns the client proof and the server signature of `password` over `auth`, the
 /// AuthMessage of RFC 5802.
-fn prove(password: &str, salt: &[u8], iterations: u32, auth: &[u8]) -> ([u8; 32], [u8; 32]) {
+fn prove(password: &str, salt: &[u8], iterations: u32, auth: &[u8]) -> Proved {
     let salted = salted(password, salt, iterations);
     let client_key = hmac(&salted, b"Client Key");
     let stored = Sha256::digest(client_key);
@@ -339,7 +359,10 @@ fn prove(password: &str, salt: &[u8], iterations: u32, auth: &[u8]) -> ([u8; 32]
     for (p, s) in proof.iter_mut().zip(signature) {
         *p ^= s;
     }
-    (proof, hmac(&hmac(&salted, b"Server Key"), auth))
+    Proved {
+        proof,
+        signature: hmac(&hmac(&salted, b"Server Key"), auth),
+    }
 }
 
 #[cfg(test)]

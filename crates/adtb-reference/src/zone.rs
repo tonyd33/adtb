@@ -81,10 +81,18 @@ pub(crate) fn in_zone(i: i64, zone: &str) -> R<i64> {
         .ok_or(Abort::Fault(Fault::ArithmeticOverflow))
 }
 
+/// What a civil time in a zone resolves to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Resolved {
+    pub(crate) civil: i64,
+    /// The instant it names.
+    pub(crate) instant: i64,
+}
+
 /// Returns the civil time `civil` in zone `zone` resolves to, and the instant it names. A civil
 /// time in an overlap names the earlier instant; one in a gap moves forward by the length of the
 /// gap when `clamp` holds and resolves to `None` otherwise.
-pub(crate) fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64)>> {
+pub(crate) fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<Resolved>> {
     let tz = lookup(zone)?;
     let overflow = Abort::Fault(Fault::ArithmeticOverflow);
     let at = |off: i64| civil.checked_sub(off).ok_or(overflow.clone());
@@ -93,17 +101,23 @@ pub(crate) fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64
             .to_ambiguous_timestamp(jiff_civil(into_window(civil)))
             .offset()
         {
-            AmbiguousOffset::Unambiguous { offset } => Some((civil, at(seconds(offset))?)),
+            AmbiguousOffset::Unambiguous { offset } => Some(Resolved {
+                civil,
+                instant: at(seconds(offset))?,
+            }),
             AmbiguousOffset::Fold { before, after } => {
                 let i = at(seconds(before).max(seconds(after)))?;
-                Some((civil, i))
+                Some(Resolved { civil, instant: i })
             }
             AmbiguousOffset::Gap { .. } if !clamp => None,
             AmbiguousOffset::Gap { before, after } => {
                 let moved = civil
                     .checked_add(seconds(after) - seconds(before))
                     .ok_or(Abort::Fault(Fault::NoSuchDate))?;
-                Some((moved, at(seconds(before))?))
+                Some(Resolved {
+                    civil: moved,
+                    instant: at(seconds(before))?,
+                })
             }
         },
     )
@@ -114,5 +128,5 @@ pub(crate) fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64
 pub(crate) fn to_instant(civil: i64, zone: &str) -> R<i64> {
     Ok(resolve(civil, zone, true)?
         .expect("a clamped civil time resolves")
-        .1)
+        .instant)
 }

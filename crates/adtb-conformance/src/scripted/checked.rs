@@ -19,12 +19,19 @@ use adtb_sim::SimRuntime;
 use super::Step;
 use super::session::{Differs, text};
 
+/// A parameter by its name and its type as written.
+#[derive(Clone, Debug)]
+pub(super) struct WrittenParam {
+    pub(super) name: String,
+    pub(super) ty: String,
+}
+
 /// What a `probe type`, `probe kernel` or `probe normal` step prints.
 #[derive(Clone, Debug)]
 pub(super) enum Checked {
     /// Each item of the body, ad hoc text, as the form prints it, each parameter by name and
     /// written type.
-    Adhoc(Form, Vec<(String, String)>),
+    Adhoc(Form, Vec<WrittenParam>),
     /// The term of the function of this name.
     Function(String),
     /// The path and term of each index field of the relation of this name.
@@ -41,13 +48,16 @@ pub(super) enum Form {
 
 /// Returns the probe `rest` states after `word`, `type`, `kernel` or `normal`.
 pub(super) fn probed(word: &str, rest: &str) -> Option<Checked> {
-    let params = |rest: &str| -> Option<Vec<(String, String)>> {
+    let params = |rest: &str| -> Option<Vec<WrittenParam>> {
         if rest.is_empty() {
             return Some(Vec::new());
         }
         let pairs = rest.strip_prefix("with ")?.split("; ").map(|p| {
             let (name, ty) = p.split_once(": ")?;
-            Some((name.to_owned(), ty.to_owned()))
+            Some(WrittenParam {
+                name: name.to_owned(),
+                ty: ty.to_owned(),
+            })
         });
         pairs.collect()
     };
@@ -102,13 +112,13 @@ pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), 
 fn adhoc(
     c: &Compiled,
     body: &str,
-    params: &[(String, String)],
+    params: &[WrittenParam],
     form: &Form,
 ) -> Result<Vec<String>, String> {
     let s = c.committed();
     let checker = Checker::of_adhoc(s, Visible::all(s));
     let mut tys = BTreeMap::new();
-    for (name, ty) in params {
+    for WrittenParam { name, ty } in params {
         let resolved = parse_type(ty, Options::default())
             .ok()
             .ok()

@@ -21,9 +21,9 @@ use super::checked;
 use super::fail::{Fail, Failing};
 use super::pages::{self, Names};
 use super::raw;
-use super::role::Sent;
+use super::role::{Sent, Typed};
 use super::session::{Differs, refused, settled};
-use super::{Head, Step};
+use super::{CtorName, Head, Step};
 
 /// The byte of a page a flip inverts, inside its body.
 const FLIPPED: usize = 300;
@@ -514,20 +514,34 @@ fn point(at: Option<&str>) -> Option<RestorePoint> {
     }))
 }
 
+/// A `flip` step of this process.
+struct Flip {
+    step: Step,
+    pid: Pid,
+    /// The page size.
+    size: usize,
+}
+
+/// A `lose` or `tear` step of this process.
+struct Acting {
+    step: Step,
+    /// The writes it acts on.
+    log: OpLog,
+    action: Planned,
+}
+
 /// The faults a script planted and what they still owe.
 pub(super) struct State {
     /// The file each open opens, the last a restore wrote, with the names of its pages.
     opened: Opened,
-    /// Each `flip` step of this process, with its page and the page size.
-    flips: Vec<(Step, Pid, usize)>,
+    flips: Vec<Flip>,
     /// Each `flip` step done, with the reads of its page since.
     reading: Vec<(Step, OpLog)>,
     /// Each `damage` and `unreadable` step of this process, with its page.
     planted: Vec<(Step, Pid)>,
     /// The page of each `arm damage` step, for the next open.
     armed: Vec<Pid>,
-    /// Each `lose` and `tear` step of this process, with the writes it acts on and its action.
-    acting: Vec<(Step, OpLog, Planned)>,
+    acting: Vec<Acting>,
     /// The `crash` step whose crash this process owes.
     crashing: Option<Step>,
     failing: Failing,
@@ -661,7 +675,7 @@ impl State {
             Head::Raw(heap) => {
                 let heap = match heap {
                     None => Object::CatalogRows,
-                    Some((relation, ctor)) => t
+                    Some(CtorName { relation, ctor }) => t
                         .heap(relation, ctor)
                         .ok_or_else(|| Differs::at(step, "no such constructor"))?,
                 };
@@ -744,15 +758,27 @@ impl State {
                 t.plant(Plant::Refuse { page: pid, damage })?;
                 self.planted.push((step.clone(), pid));
             }
-            Fault::Flip => self.flips.push((step.clone(), pid, size)),
+            Fault::Flip => self.flips.push(Flip {
+                step: step.clone(),
+                pid,
+                size,
+            }),
             Fault::Lose => {
                 let log = rt.logged(writes());
-                self.acting.push((step.clone(), log, Planned::Lose));
+                self.acting.push(Acting {
+                    step: step.clone(),
+                    log,
+                    action: Planned::Lose,
+                });
                 rt.extend(Plan::new().rule(writes(), Action::Lose));
             }
             Fault::Tear => {
                 let log = rt.logged(writes());
-                self.acting.push((step.clone(), log, Planned::Tear));
+                self.acting.push(Acting {
+                    step: step.clone(),
+                    log,
+                    action: Planned::Tear,
+                });
                 let torn = Action::Tear(vec![true], Box::new(|| {}));
                 rt.extend(Plan::new().first(writes(), torn));
             }
@@ -769,13 +795,14 @@ impl State {
 
     /// Returns a difference for each `lose` or `tear` of this process that met no write.
     pub(super) fn unmet(&mut self) -> Vec<Differs> {
-        let met = |(_, log, planned): &(Step, OpLog, Planned)| {
-            log.entries().iter().any(|e| e.planned() == Some(*planned))
+        let met = |a: &Acting| {
+            let entries = a.log.entries();
+            entries.iter().any(|e| e.planned() == Some(a.action))
         };
         std::mem::take(&mut self.acting)
             .into_iter()
             .filter(|a| !met(a))
-            .map(|(step, ..)| Differs::at(&step, "the fault meets no write"))
+            .map(|Acting { step, .. }| Differs::at(&step, "the fault meets no write"))
             .collect()
     }
 
@@ -795,7 +822,9 @@ impl State {
         let damages = std::mem::take(&mut self.planted)
             .into_iter()
             .map(|(s, _)| s);
-        let flips = std::mem::take(&mut self.flips).into_iter().map(|(s, ..)| s);
+        let flips = std::mem::take(&mut self.flips)
+            .into_iter()
+            .map(|Flip { step: s, .. }| s);
         damages
             .chain(flips)
             .map(|step| Differs::at(&step, "the process crashes with the fault pending"))
@@ -811,7 +840,7 @@ impl State {
             .chain(
                 std::mem::take(&mut self.flips)
                     .into_iter()
-                    .map(|(s, ..)| (s, OpLog::default())),
+                    .map(|Flip { step: s, .. }| (s, OpLog::default())),
             )
             .filter(|(_, log)| log.entries().is_empty())
             .map(|(step, _)| Differs::at(&step, "no read meets the fault"));
@@ -881,10 +910,21 @@ impl State {
         };
         let seen = self.opened.names.seen(db);
         let mut out = Vec::new();
-        for (ty, form, ordered, rows) in results {
+        for Typed {
+            ty,
+            form,
+            ordered,
+            rows,
+        } in results
+        {
             let rows = rows.into_iter().map(|v| seen.value(v, &ty, &form));
             let rows = rows.collect::<Result<_, _>>()?;
-            out.push((ty, form, ordered, rows));
+            out.push(Typed {
+                ty,
+                form,
+                ordered,
+                rows,
+            });
         }
         Ok(Sent::Done(out))
     }
@@ -923,7 +963,7 @@ impl State {
         else {
             return Err("the open answers no file".into());
         };
-        for (step, pid, size) in flips {
+        for Flip { step, pid, size } in flips {
             let offset = pid.get() * size as u64;
             let reads = Match::kind(OpKind::Read)
                 .path(&self.opened.file)

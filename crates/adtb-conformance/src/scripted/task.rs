@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use adtb::{Completion, Database, Pins, TaskOptions};
 use adtb_sim::SimRuntime;
 
-use super::role::{OWNER, Results, Stop, requested, taken};
+use super::role::{OWNER, Results, Stop, Typed, requested, taken};
 use super::session::{Differs, arguments, call_rows, refused, settled};
 use super::{Act, Step, Until};
 
@@ -76,7 +76,7 @@ pub(super) fn acted(
         Act::Submit { .. } => unreachable!("a submit returns above"),
     };
     for result in results.iter_mut() {
-        result.3.clear();
+        result.rows.clear();
     }
     let got = match taken(rt, task, results, *want == Until::Batch) {
         Stop::Batch => Until::Batch,
@@ -101,7 +101,12 @@ pub(super) fn acted(
     }
     match results.last() {
         _ if got == Until::Batch => Ok(()),
-        Some((_, form, ordered, rows)) => call_rows(step, form, *ordered, rows.clone(), false),
+        Some(Typed {
+            form,
+            ordered,
+            rows,
+            ..
+        }) => call_rows(step, form, *ordered, rows.clone(), false),
         None => settled(step, None, Ok(Vec::new()), "the rows differ"),
     }
 }

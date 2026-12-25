@@ -20,7 +20,7 @@ use serde_json::{Value as Json, json};
 
 use crate::parity::side::{OWNER, Ops, WireSide, text_op};
 use crate::parity::{
-    Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, open_settings,
+    Conn, Message, Outcome, Pos, Run, Sent, client, error_parts, failed, in_txn, open_settings,
     prepared, replied, type_hex,
 };
 
@@ -309,7 +309,7 @@ fn ended(ops: &mut Ops<'_>, step: &Step, around: Around<'_>) -> Result<(), Diffe
         }
         Head::Commit { name, position, .. } => {
             let (_, got) = ops.commit(name);
-            if let (Some(p), Some((epoch, lsn))) = (position, got) {
+            if let (Some(p), Some(Pos { epoch, lsn })) = (position, got) {
                 let shown = format!("Position {{ epoch: {epoch}, lsn: {lsn} }}");
                 around.positions.insert(p.clone(), shown);
             }

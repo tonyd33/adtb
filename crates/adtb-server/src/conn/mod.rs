@@ -64,6 +64,14 @@ impl Request {
     }
 }
 
+/// A request the engine has not let in yet.
+struct Waiting {
+    stream: StreamId,
+    request: Request,
+    /// The credit that arrived since.
+    credit: u64,
+}
+
 /// A connection's session once Ready is sent.
 struct Session<R: Runtime> {
     role: RoleSession<R>,
@@ -73,9 +81,8 @@ struct Session<R: Runtime> {
     /// The largest frame body the client accepts.
     max_frame: u32,
     streams: BTreeMap<u32, Stream<R>>,
-    /// The requests the engine has not let in yet, in order, each with the credit that arrived
-    /// since.
-    waiting: VecDeque<(StreamId, Request, u64)>,
+    /// The requests the engine has not let in yet, in order.
+    waiting: VecDeque<Waiting>,
     /// The highest stream id a request used.
     highest: u32,
     /// The stream whose frame the next round sends first.
@@ -218,7 +225,7 @@ impl<R: Runtime> Wire<R> {
             Phase::Serving(s) if stream.0 != 0 => {
                 self.messages.discard(stream);
                 s.streams.remove(&stream.0);
-                s.waiting.retain(|(id, ..)| *id != stream);
+                s.waiting.retain(|w| w.stream != stream);
                 s.highest = s.highest.max(stream.0);
                 let (kind, body) = error(&malformed(detail));
                 self.ctl.push_back((stream.0, Msg::new(kind, body)));
@@ -276,17 +283,21 @@ impl<R: Runtime> Wire<R> {
             ClientMessage::Credit(n) => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
                     st.credit(u64::from(n));
-                } else if let Some(w) = s.waiting.iter_mut().find(|(id, ..)| *id == stream) {
-                    w.2 = w.2.saturating_add(u64::from(n));
+                } else if let Some(w) = s.waiting.iter_mut().find(|w| w.stream == stream) {
+                    w.credit = w.credit.saturating_add(u64::from(n));
                 }
                 return;
             }
             ClientMessage::Cancel => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
                     st.stop(Stop::Cancel);
-                } else if let Some(at) =
-                    (s.waiting.iter()).position(|(id, r, _)| *id == stream && r.is_call())
-                {
+                } else if let Some(at) = (s.waiting.iter()).position(
+                    |Waiting {
+                         stream: id,
+                         request: r,
+                         ..
+                     }| *id == stream && r.is_call(),
+                ) {
                     s.waiting.remove(at);
                     let (kind, body) = error(&rejected(RejectReason::Cancelled));
                     self.ctl.push_back((stream.0, Msg::new(kind, body)));
@@ -335,7 +346,11 @@ impl<R: Runtime> Wire<R> {
             });
             return self.ctl.push_back((id, Msg::new(kind, body)));
         }
-        s.waiting.push_back((stream, r, 0));
+        s.waiting.push_back(Waiting {
+            stream,
+            request: r,
+            credit: 0,
+        });
         self.open(turn);
     }
 
@@ -345,7 +360,12 @@ impl<R: Runtime> Wire<R> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
-        while let Some((stream, r, credit)) = s.waiting.pop_front() {
+        while let Some(Waiting {
+            stream,
+            request: r,
+            credit,
+        }) = s.waiting.pop_front()
+        {
             let id = stream.0;
             let opened = if let Some(e) = &s.failed {
                 Err(e.clone())
@@ -361,7 +381,11 @@ impl<R: Runtime> Wire<R> {
                 match opened {
                     Ok(opened) => opened,
                     Err(after) => {
-                        s.waiting.push_front((stream, r, credit));
+                        s.waiting.push_front(Waiting {
+                            stream,
+                            request: r,
+                            credit,
+                        });
                         return Some(after);
                     }
                 }

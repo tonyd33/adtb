@@ -12,7 +12,7 @@ use adtb_lang::types::{Ty, TypeId};
 use adtb_sim::SimRuntime;
 
 use super::fault::Page;
-use super::role::typed;
+use super::role::{Typed, typed};
 
 /// The names of the flags of a version, in bit order.
 const FLAGS: [(Flags, &str); 5] = [
@@ -288,7 +288,14 @@ impl Seen<'_> {
     fn written(&self, text: &str) -> Result<String, String> {
         let mut out = String::new();
         let mut rest = text;
-        while let Some((at, phrase, kind, kept, digits)) = next_said(rest) {
+        while let Some(Said {
+            at,
+            phrase,
+            kind,
+            kept,
+            digits,
+        }) = next_said(rest)
+        {
             let number = &rest[at + phrase.len()..][..digits];
             let n: u64 = number.parse().map_err(|_| format!("`{number}` is no id"))?;
             let unnamed = || format!("`{phrase}{n}` names nothing the script names");
@@ -324,10 +331,22 @@ impl Seen<'_> {
     }
 }
 
-/// Returns where the first phrase of [`SAID`] that starts a word and is followed by a whole
-/// number starts in `text`, with the phrase, what the number identifies, whether the phrase
-/// stays, and the number's length.
-fn next_said(text: &str) -> Option<(usize, &'static str, Kind, bool, usize)> {
+/// A phrase of [`SAID`] in a text, followed by a number.
+struct Said {
+    /// Where it starts.
+    at: usize,
+    phrase: &'static str,
+    /// What the number identifies.
+    kind: Kind,
+    /// Whether the phrase stays.
+    kept: bool,
+    /// The number's length.
+    digits: usize,
+}
+
+/// Returns the first phrase of [`SAID`] in `text` that starts a word and is followed by a whole
+/// number.
+fn next_said(text: &str) -> Option<Said> {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     SAID.iter()
         .filter_map(|&(phrase, kind, kept)| {
@@ -337,17 +356,23 @@ fn next_said(text: &str) -> Option<(usize, &'static str, Kind, bool, usize)> {
                     after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
                 let starts = phrase.starts_with(' ') || !word(text[..at].chars().next_back());
                 let ends = !word(after[digits..].chars().next());
-                (starts && digits > 0 && ends).then_some((at, phrase, kind, kept, digits))
+                (starts && digits > 0 && ends).then_some(Said {
+                    at,
+                    phrase,
+                    kind,
+                    kept,
+                    digits,
+                })
             };
             text.match_indices(phrase).find_map(|m| whole(&m))
         })
-        .min_by_key(|&(at, ..)| at)
+        .min_by_key(|s| s.at)
 }
 
 /// Returns each row of the run of `verify` that holds the database, its finding text written as
 /// `seen` writes it, printed and sorted.
 pub(super) fn held(t: Testing<'_, SimRuntime>, seen: &Seen<'_>) -> Result<Vec<String>, String> {
-    let (ty, form, _, rows) = match t.verify_holding().and_then(typed) {
+    let Typed { ty, form, rows, .. } = match t.verify_holding().and_then(typed) {
         Ok(found) => found,
         Err(e) => return Ok(vec![format!("verify fails: {e:?}")]),
     };

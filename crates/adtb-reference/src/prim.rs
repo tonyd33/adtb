@@ -14,6 +14,7 @@ use crate::stmt::Rejection;
 use crate::textual;
 use crate::time::{MICROS_PER_DAY, add_period, at_day, date_in_range};
 use crate::value::{Value, canon32, canon64};
+use crate::zone::Resolved;
 use crate::{unicode, zone};
 
 fn fault<T>(f: Fault) -> R<T> {
@@ -239,9 +240,15 @@ fn convert(v: &Value, args: &[Value], to: &Ty) -> R<Value> {
     }
 }
 
-fn span_of(v: &Value) -> R<(&Value, &Value)> {
+/// The ends of a span.
+struct Ends<'v> {
+    start: &'v Value,
+    end: &'v Value,
+}
+
+fn span_of(v: &Value) -> R<Ends<'_>> {
     match (v.field("start"), v.field("end")) {
-        (Some(s), Some(e)) => Ok((s, e)),
+        (Some(s), Some(e)) => Ok(Ends { start: s, end: e }),
         _ => internal(format!("a span has a start and an end, found {v:?}")),
     }
 }
@@ -425,7 +432,8 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
                     match shifted(d)? {
                         Some(nd) => {
                             let civil = i64_or(at_day(nd, rest))?;
-                            zone::resolve(civil, z, !reject)?.map(|(c, _)| Zoned(c, z.clone()))
+                            zone::resolve(civil, z, !reject)?
+                                .map(|Resolved { civil: c, .. }| Zoned(c, z.clone()))
                         }
                         None => None,
                     }
@@ -445,7 +453,8 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
             };
             let z = text(&v[1])?;
             let reject = v[2].tag() == Some(ctor::REJECT);
-            let r = zone::resolve(c, z, !reject)?.map(|(c, _)| Zoned(c, z.to_string()));
+            let r = zone::resolve(c, z, !reject)?
+                .map(|Resolved { civil: c, .. }| Zoned(c, z.to_string()));
             Ok(match (reject, r) {
                 (true, Some(x)) => Value::some(x),
                 (true, None) => Value::none(),
@@ -473,16 +482,17 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
                 vec![("start".into(), v[0].clone()), ("end".into(), v[1].clone())],
             ))
         }
-        Prim::Start => Ok(span_of(&v[0])?.0.clone()),
-        Prim::End => Ok(span_of(&v[0])?.1.clone()),
+        Prim::Start => Ok(span_of(&v[0])?.start.clone()),
+        Prim::End => Ok(span_of(&v[0])?.end.clone()),
         Prim::Overlaps => {
-            let ((xs, xe), (ys, ye)) = (span_of(&v[0])?, span_of(&v[1])?);
+            let (Ends { start: xs, end: xe }, Ends { start: ys, end: ye }) =
+                (span_of(&v[0])?, span_of(&v[1])?);
             Ok(Value::bool(xs < ye && ys < xe))
         }
         Prim::Covers => {
-            let (xs, xe) = span_of(&v[0])?;
+            let Ends { start: xs, end: xe } = span_of(&v[0])?;
             if it.is_span(&tys[1]) {
-                let (ys, ye) = span_of(&v[1])?;
+                let Ends { start: ys, end: ye } = span_of(&v[1])?;
                 Ok(Value::bool(xs <= ys && ye <= xe))
             } else {
                 Ok(Value::bool(*xs <= v[1] && v[1] < *xe))

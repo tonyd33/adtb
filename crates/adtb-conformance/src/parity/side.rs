@@ -10,7 +10,7 @@ use adtb_wire::wire::{self, Bind, Commit, Durability};
 use serde_json::json;
 
 use super::wire::{Sent, client, ended, replied};
-use super::{Conn, Message, Outcome, Run, WireLeg};
+use super::{Conn, Message, Outcome, Pos, Run, WireLeg};
 
 /// The schema owner's role, which a step with no role acts as.
 pub(crate) const OWNER: &str = "owner";
@@ -132,7 +132,7 @@ impl Ops<'_> {
     }
 
     /// Commit transaction `name`. Returns its commit position.
-    pub(crate) fn commit(&mut self, name: &str) -> (Outcome, Option<(u64, u64)>) {
+    pub(crate) fn commit(&mut self, name: &str) -> (Outcome, Option<Pos>) {
         self.run.messages.insert(Message::Commit);
         let w = &mut *self.wire;
         let op = json!({"op": "commit", "txn": name, "request": null, "durability": null});

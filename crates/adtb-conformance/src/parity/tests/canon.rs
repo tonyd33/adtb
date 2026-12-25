@@ -26,7 +26,11 @@ fn drawn(rng: &mut Rng) -> Rows {
     (0..2 + rng.below(6))
         .map(|_| {
             let fields = (0..=rng.below(2)).map(|_| value(rng)).collect();
-            ((rng.below(2) as usize, 0), Value::Record(fields))
+            let place = Place {
+                operation: rng.below(2) as usize,
+                item: 0,
+            };
+            (place, Value::Record(fields))
         })
         .collect()
 }

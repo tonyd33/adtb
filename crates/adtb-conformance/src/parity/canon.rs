@@ -25,7 +25,11 @@ const POSITIONED: [(u64, usize); 4] = [(93, 1), (94, 1), (95, 1), (475, 2)];
 type Uuid = [u8; 16];
 
 /// Where a row was observed: the index of its operation, and of its result there.
-type Place = (usize, usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    operation: usize,
+    item: usize,
+}
 
 /// Returns the `Uuid`s `text` states, each in its hyphenated form.
 pub(super) fn stated(text: &str) -> BTreeSet<Uuid> {
@@ -56,7 +60,15 @@ pub(super) fn canonical(
     let read: Vec<Read> = observed.iter().map(|o| read(&o.outcome)).collect();
     let mut rows = Vec::new();
     for (at, r) in read.iter().enumerate() {
-        r.values(&mut |item, v| rows.push(((at, item), v)));
+        r.values(&mut |item, v| {
+            rows.push((
+                Place {
+                    operation: at,
+                    item,
+                },
+                v,
+            ));
+        });
     }
     let mut ranks = Ranks::of(&rows, given);
     observed
@@ -168,7 +180,10 @@ fn refusal(value: &[u8]) -> Option<Refusal> {
         txn = Some(r.i64().ok()?);
     } else if let Some((_, n)) = POSITIONED.iter().find(|(id, _)| *id == reason) {
         for _ in 0..*n {
-            positions.push((r.u64().ok()?, r.u64().ok()?));
+            positions.push(Pos {
+                epoch: r.u64().ok()?,
+                lsn: r.u64().ok()?,
+            });
         }
     }
     Some(Refusal {
@@ -315,7 +330,12 @@ impl Ranks {
                 for u in seen.uuids {
                     if let Some((_, at)) = stands.get_mut(&u) {
                         self.marked = Some(u);
-                        at.push(format!("{place:?} {}", self.canon(row)));
+                        at.push(format!(
+                            "({}, {}) {}",
+                            place.operation,
+                            place.item,
+                            self.canon(row)
+                        ));
                     }
                 }
             }
