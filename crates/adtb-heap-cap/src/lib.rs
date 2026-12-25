@@ -128,8 +128,12 @@ const fn layout_cost(layout: Layout) -> usize {
     chunk_cost(layout.size(), layout.align())
 }
 
-fn signed(bytes: usize) -> isize {
-    isize::try_from(bytes).unwrap_or(isize::MAX)
+const fn signed(bytes: usize) -> isize {
+    if bytes > isize::MAX as usize {
+        isize::MAX
+    } else {
+        bytes as isize
+    }
 }
 
 /// The bytes one thread has charged and refunded since it last added them to the process's count.
@@ -153,19 +157,41 @@ impl Pending {
         }
     }
 
-    /// Hold `bytes`, and add what this thread holds to `heap` once it or `bytes` reaches [`SLACK`]
-    /// either way.
-    fn add(&self, heap: &HeapCap, bytes: isize) {
-        let held = self.bytes.get().saturating_add(bytes);
-        let high = self.high.get().max(held);
-        if held.unsigned_abs() < SLACK && bytes.unsigned_abs() < SLACK {
+    /// Hold a charge of `cost`, and add what this thread holds to `heap` once it or `cost` reaches
+    /// [`SLACK`].
+    #[inline]
+    fn charge(&self, heap: &HeapCap, cost: usize) {
+        self.allocations.set(self.allocations.get().wrapping_add(1));
+        self.charged.set(self.charged.get().wrapping_add(cost));
+        let held = self.bytes.get().wrapping_add(signed(cost));
+        if cost < SLACK && held < signed(SLACK) {
             self.bytes.set(held);
-            self.high.set(high);
+            if held > self.high.get() {
+                self.high.set(held);
+            }
         } else {
-            self.bytes.set(0);
-            self.high.set(0);
-            heap.publish(held, high);
+            self.spill(heap, signed(cost));
         }
+    }
+
+    /// Hold a refund of `cost`, and add what this thread holds to `heap` once it or `cost` reaches
+    /// [`SLACK`] below zero.
+    #[inline]
+    fn refund(&self, heap: &HeapCap, cost: usize) {
+        let held = self.bytes.get().wrapping_sub(signed(cost));
+        if cost < SLACK && held > -signed(SLACK) {
+            self.bytes.set(held);
+        } else {
+            self.spill(heap, -signed(cost));
+        }
+    }
+
+    /// Add what this thread holds and `bytes` to `heap`.
+    #[cold]
+    fn spill(&self, heap: &HeapCap, bytes: isize) {
+        let held = self.bytes.replace(0).saturating_add(bytes);
+        let high = self.high.replace(0).max(held);
+        heap.publish(held, high);
     }
 
     fn flush(&self, heap: &HeapCap) {
@@ -221,16 +247,20 @@ impl HeapCap {
         usize::try_from(self.live.load(Relaxed)).unwrap_or(0)
     }
 
+    #[inline]
     fn cap(&self) -> usize {
         match self.cap.load(Relaxed) {
-            UNREAD => {
-                zero_core_limit();
-                let cap = env_cap().unwrap_or(DEFAULT_CAP);
-                self.cap.store(cap, Relaxed);
-                cap
-            }
+            UNREAD => self.read_cap(),
             cap => cap,
         }
+    }
+
+    #[cold]
+    fn read_cap(&self) -> usize {
+        zero_core_limit();
+        let cap = env_cap().unwrap_or(DEFAULT_CAP);
+        self.cap.store(cap, Relaxed);
+        cap
     }
 
     fn raise(&self, bytes: usize) {
@@ -253,33 +283,26 @@ impl HeapCap {
         }
     }
 
+    #[inline]
     fn charge(&self, cost: usize) {
         self.cap();
-        let bytes = signed(cost);
         let held = self.batched
             && PENDING
-                .try_with(|pending| {
-                    let pending = &pending.0;
-                    pending.allocations.set(pending.allocations.get() + 1);
-                    pending
-                        .charged
-                        .set(pending.charged.get().saturating_add(cost));
-                    pending.add(self, bytes);
-                })
+                .try_with(|pending| pending.0.charge(self, cost))
                 .is_ok();
         if !held {
-            self.publish(bytes, bytes);
+            self.publish(signed(cost), signed(cost));
         }
     }
 
+    #[inline]
     fn refund(&self, cost: usize) {
-        let bytes = -signed(cost);
         let held = self.batched
             && PENDING
-                .try_with(|pending| pending.0.add(self, bytes))
+                .try_with(|pending| pending.0.refund(self, cost))
                 .is_ok();
         if !held {
-            self.publish(bytes, 0);
+            self.publish(-signed(cost), 0);
         }
     }
 }
