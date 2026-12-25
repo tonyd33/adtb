@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use std::panic::Location;
 
 use super::Step;
-use crate::runtime::Runtime;
-use crate::storage::{Damage, PageError, Pager, Pid};
+use crate::steps::READS;
+use crate::storage::{Damage, PageError, Pid};
 
 /// Where a step runs: the source place of the call that runs it, and the step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,6 +12,8 @@ pub struct Site {
     file: &'static str,
     line: u32,
     step: Step,
+    /// The page a [`Step::Read`] reads.
+    page: Option<Pid>,
 }
 
 impl Site {
@@ -41,11 +43,17 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
+/// Count and fail the runs of steps on this thread from now on.
+fn watch(s: &mut State) {
+    s.watching = true;
+    READS.set(|page| run(Step::Read, Some(Pid::from_raw(page))));
+}
+
 /// Fail run `occurrence` of `site` on this thread, counting from 0 at the last [`reached`].
 pub fn fail(site: Site, occurrence: usize) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.watching = true;
+        watch(&mut s);
         s.fail = Some((site, occurrence));
     });
 }
@@ -55,24 +63,49 @@ pub fn pending() -> bool {
     STATE.with(|s| s.borrow().fail.is_some())
 }
 
-/// Returns every run of a step on this thread since the last call, and starts the count
-/// again. No run is counted or failed on a thread before its first call or [`fail`].
+/// Returns every run of a step but [`Step::Read`] on this thread since the last call, and starts
+/// the count of every step again. No run is counted or failed on a thread before its first call
+/// or [`fail`].
 pub fn reached() -> Vec<Run> {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.watching = true;
+        watch(&mut s);
         s.runs.clear();
-        std::mem::take(&mut s.reached)
+        let mut reached = std::mem::take(&mut s.reached);
+        reached.retain(|(site, ..)| site.step != Step::Read);
+        reached
+    })
+}
+
+/// Returns every run of [`Step::Read`] on this thread since the last [`reached`] and since the
+/// last run of `step` after it, with its page, none when no run of `step` was reached.
+pub fn reads_after(step: Step) -> Vec<(Pid, Run)> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let last = s.reached.iter().rposition(|(site, ..)| site.step == step);
+        let after = last.map_or(&[][..], |last| &s.reached[last..]);
+        after
+            .iter()
+            .filter_map(|run| Some((run.0.page?, *run)))
+            .collect()
     })
 }
 
 #[track_caller]
 pub fn struck(step: Step) -> bool {
+    run(step, None)
+}
+
+/// Count a run of `step` at its caller's place, a read of `page` when it is one. Returns whether
+/// a test failed it.
+#[track_caller]
+fn run(step: Step, page: Option<Pid>) -> bool {
     let at = Location::caller();
     let site = Site {
         file: at.file(),
         line: at.line(),
         step,
+        page,
     };
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -96,11 +129,4 @@ pub fn injected(step: Step) -> Option<PageError> {
         pid: Pid::NONE,
         damage: Damage::Unreadable,
     })
-}
-
-/// Returns the damage `pid` of `pager` is refused with from now on when a test failed this run of
-/// `step` at its caller's place, as a checksum that fails.
-#[track_caller]
-pub fn damaged<R: Runtime>(step: Step, pager: &Pager<R>, pid: Pid) -> Option<PageError> {
-    struck(step).then(|| pager.plant_damage(pid, Damage::Checksum))
 }

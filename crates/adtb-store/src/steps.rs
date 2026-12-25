@@ -211,10 +211,7 @@ impl Step {
             Step::ChunkInserted(_) => StepFn::Chunk,
         }
     }
-}
 
-#[cfg(any(test, feature = "testing"))]
-impl Step {
     /// The ranks of the locks a whole call, seal, close, window or build may run under, which a
     /// thread reaching any step may hold.
     const AROUND: &[adtb_sys::lock::Rank] = {
@@ -313,7 +310,19 @@ pub struct Steps {
 adtb_sys::debug_name!(Steps);
 
 #[cfg(any(test, feature = "testing"))]
+std::thread_local! {
+    /// Called with each page this thread is to read or latch, returning whether to fail it.
+    pub(crate) static READS: std::cell::Cell<fn(u64) -> bool> =
+        const { std::cell::Cell::new(|_| false) };
+}
+
+#[cfg(any(test, feature = "testing"))]
 impl Steps {
+    /// Returns whether a test fails the read or latch of `page` this thread is about to make.
+    pub(crate) fn misread(&self, page: u64) -> bool {
+        READS.get()(page)
+    }
+
     /// Call the hook with `step`.
     ///
     /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch,
@@ -376,6 +385,10 @@ impl Steps {
 #[cfg(not(any(test, feature = "testing")))]
 impl Steps {
     pub fn at(&self, _: Step) {}
+
+    pub(crate) fn misread(&self, _: u64) -> bool {
+        false
+    }
 
     pub fn value_limit(&self) -> Option<u64> {
         None

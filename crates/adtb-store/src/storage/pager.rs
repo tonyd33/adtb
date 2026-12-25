@@ -1135,7 +1135,12 @@ impl<R: Runtime> Pager<R> {
         out
     }
 
+    /// Fail with the refusal of `pid`, every read and latch of a page passing here first, or, when
+    /// a test fails this read, with that of the catalog's root, refused from then on.
     fn refused(&self, pid: Pid) -> Result<(), PageError> {
+        if self.steps.misread(pid.get()) {
+            return Err(self.damage(self.catalog_root(), Damage::Checksum));
+        }
         match self.met_refusal(pid) {
             Some(damage) => Err(PageError { pid, damage }),
             None => Ok(()),

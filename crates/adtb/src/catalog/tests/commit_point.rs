@@ -29,8 +29,8 @@ use crate::test_world::open::{self, FILE, opened, options};
 use crate::test_world::rows::{EMAIL, key_of, row_type};
 use crate::testing::Plant;
 use crate::{CallOptions, Database, Error, FatalReason, Log};
-use adtb_heap::verify::{self, Depth, Finding, Inventory, Problem, Sum};
-use adtb_store::storage::{self, Pager};
+use adtb_heap::verify::{self, Depth, Finding, Inventory, Owner, Problem, Sum};
+use adtb_store::storage::{self, Pager, Pid};
 use adtb_store::storage::{Quarantine, Walk};
 
 const SEED: u64 = 71;
@@ -226,6 +226,8 @@ struct Ran {
     /// The heads verify finds overcounted before an open ends a change on the catalog root, and
     /// whether the root records one.
     unmended: (usize, bool),
+    /// The structure holding the page of each site of a read, for a change that opens the file.
+    read: BTreeMap<Site, String>,
 }
 
 /// Returns the heads verify finds overcounted on the closed file before any open ends a change
@@ -257,6 +259,48 @@ fn version(_: &Pager<SimRuntime>, catalog: &Catalog, _: &Transactions<SimRuntime
     catalog.source().log().len()
 }
 
+/// Returns the name of the structure of `catalog` that holds each page of its root and counters,
+/// heaps, indexes and trees.
+fn holders(pager: &Pager<SimRuntime>, catalog: &Catalog) -> BTreeMap<Pid, String> {
+    let structures = catalog.structures();
+    let inventory = structures.inventory::<SimRuntime>(None);
+    let mut held = BTreeMap::new();
+    let mut hold = |owner: Owner, pages: Vec<Pid>| {
+        let name = structures.name(owner).expect("a structure has a name");
+        held.extend(pages.into_iter().map(|p| (p, name.clone())));
+    };
+    hold(Owner::Caller, inventory.pages.clone());
+    for sum in &inventory.sums {
+        for (_, heap) in &sum.heaps {
+            hold(
+                Owner::Heap(heap.id()),
+                heap.held_pages(pager).expect("a heap reads"),
+            );
+        }
+        for index in &sum.indexes {
+            let tree = index.tree();
+            hold(
+                Owner::Tree(tree.owner()),
+                tree.walk(pager).expect("a tree reads"),
+            );
+        }
+    }
+    for tree in &inventory.trees {
+        hold(
+            Owner::Tree(tree.owner()),
+            tree.walk(pager).expect("a tree reads"),
+        );
+    }
+    held
+}
+
+/// Returns the structure `held` says holds the page of each site of `pages`.
+fn named(pages: &BTreeMap<Site, Pid>, held: &BTreeMap<Pid, String>) -> BTreeMap<Site, String> {
+    (pages.iter())
+        .filter_map(|(site, page)| Some((*site, held.get(page)?.clone())))
+        .collect()
+}
+
 /// Returns only the heads verify finds overcounted and whether the root records a change, as
 /// [`unmended`] does.
 fn unmended_only(rt: &SimRuntime) -> (usize, bool) {
@@ -279,11 +323,38 @@ fn ranked(rt: &SimRuntime, what: &str) -> usize {
 /// The read [`told_at`] makes of the database an open answers.
 const NOTE_IDS: &str = "from n in notes select n.id";
 
-/// Open the file at the migrations `texts`. Returns the failure of the open, or of a read of
-/// `notes` on the database it answers. Fail unless the close fails exactly when the armed
+/// What an open told its caller.
+struct Told {
+    /// The failure of the open.
+    failed: Option<String>,
+    /// The failure of a read of `notes` on the database it answers.
+    answered: Option<Error>,
+    /// The reads of pages the open made after the last migration it applied ended its change.
+    reads: Vec<(Pid, Run)>,
+}
+
+impl Told {
+    /// Returns every run of a step on this thread and the reads of the open, the page of the site
+    /// of each read, and what the open told.
+    fn ran(self) -> (Vec<Run>, BTreeMap<Site, Pid>, Option<String>, Option<Error>) {
+        let mut runs = armed::reached();
+        runs.extend(self.reads.iter().map(|(_, run)| *run));
+        let pages = self.reads.iter().map(|(pid, run)| (run.0, *pid));
+        (runs, pages.collect(), self.failed, self.answered)
+    }
+
+    /// Returns the failure of the open and of the read.
+    fn told(self) -> (Option<String>, Option<Error>) {
+        (self.failed, self.answered)
+    }
+}
+
+/// Open the file at the migrations `texts`. Fail unless the close fails exactly when the armed
 /// failure strikes it.
-fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
-    match open::open(rt, FILE, &log(texts), &options(1)) {
+fn told_at(rt: &SimRuntime, texts: &[&str]) -> Told {
+    let opened = open::open(rt, FILE, &log(texts), &options(1));
+    let reads = armed::reads_after(Step::EndChange);
+    let (failed, answered) = match opened {
         Ok(db) => {
             let answered = call(&db, NOTE_IDS).err();
             let pending = armed::pending();
@@ -297,6 +368,11 @@ fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
             (None, answered)
         }
         Err(e) => (Some(e.to_string()), None),
+    };
+    Told {
+        failed,
+        answered,
+        reads,
     }
 }
 
@@ -331,22 +407,22 @@ fn migrated(fail: Option<(Site, usize)>) -> Ran {
             (marks, run(sim, |rt| swept(&rt)))
         },
     );
-    let (runs, failed, answered) = run(&mut sim, |rt| {
+    let (runs, pages, failed, answered) = run(&mut sim, |rt| {
         arm(fail);
-        let (failed, answered) = told_at(&rt, &[NOTES, RANKED]);
-        (armed::reached(), failed, answered)
+        told_at(&rt, &[NOTES, RANKED]).ran()
     });
-    let (unmended, (left, durable)) = run(&mut sim, |rt| {
+    let (unmended, (left, durable, read)) = run(&mut sim, |rt| {
         unmended(&rt, |pager, catalog, txns| {
             let left: BTreeSet<Quarantine> =
                 pager.quarantined().intersection(&marks).copied().collect();
-            (left, version(pager, catalog, txns) == 2)
+            let durable = version(pager, catalog, txns) == 2;
+            (left, durable, named(&pages, &holders(pager, catalog)))
         })
     });
     let expected = if durable { BTreeSet::new() } else { marks };
     assert_eq!(expected, left, "{what}: the marks of the indexes");
     if answered.is_some() {
-        let again = run(&mut sim, |rt| told_at(&rt, &[NOTES, RANKED]));
+        let again = run(&mut sim, |rt| told_at(&rt, &[NOTES, RANKED]).told());
         assert_eq!((None, Some(quarantined())), again, "{what}");
         return Ran {
             runs,
@@ -358,6 +434,7 @@ fn migrated(fail: Option<(Site, usize)>) -> Ran {
                 unsettled: 0,
             },
             unmended,
+            read,
         };
     }
     let found = run(&mut sim, |rt| {
@@ -375,6 +452,7 @@ fn migrated(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(durable),
         found,
         unmended,
+        read,
     }
 }
 
@@ -383,10 +461,9 @@ fn migrated(fail: Option<(Site, usize)>) -> Ran {
 fn created(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("create {fail:?}");
     let mut sim = Sim::new(SEED, Config::default());
-    let (runs, failed, answered) = run(&mut sim, |rt| {
+    let (runs, pages, failed, answered) = run(&mut sim, |rt| {
         arm(fail);
-        let (failed, answered) = told_at(&rt, &[NOTES]);
-        (armed::reached(), failed, answered)
+        told_at(&rt, &[NOTES]).ran()
     });
     if !sim.files().contains_key(FILE) {
         return Ran {
@@ -399,12 +476,17 @@ fn created(fail: Option<(Site, usize)>) -> Ran {
                 unsettled: 0,
             },
             unmended: (0, false),
+            read: BTreeMap::new(),
         };
     }
-    let (unmended, version) = run(&mut sim, |rt| unmended(&rt, version));
+    let (unmended, (version, read)) = run(&mut sim, |rt| {
+        unmended(&rt, |p, c, t| {
+            (version(p, c, t), named(&pages, &holders(p, c)))
+        })
+    });
     let durable = version == 1;
     let found = if answered.is_some() {
-        let again = run(&mut sim, |rt| told_at(&rt, &[NOTES]));
+        let again = run(&mut sim, |rt| told_at(&rt, &[NOTES]).told());
         assert_eq!((None, Some(quarantined())), again, "{what}");
         Findings {
             overcounted: 0,
@@ -420,6 +502,7 @@ fn created(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(durable),
         found,
         unmended,
+        read,
     }
 }
 
@@ -468,6 +551,7 @@ fn deployed(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(durable),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -518,6 +602,7 @@ fn settled(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(durable),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -555,6 +640,7 @@ fn inserted(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(rows == ROWS),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -578,6 +664,7 @@ fn updated(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(rows == 0),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -624,6 +711,7 @@ fn widened(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(rows == ROWS),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -644,6 +732,7 @@ fn vacuumed(fail: Option<(Site, usize)>) -> Ran {
         durable: None,
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -670,6 +759,7 @@ fn aborted(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(durable),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -692,7 +782,7 @@ fn mended(fail: Option<(Site, usize)>) -> Ran {
     let (mut sim, ()) = prepared(&MADE, with_notes, |sim| {
         run(sim, |rt| {
             arm(Some((left, 0)));
-            assert_eq!((None, None), told_at(&rt, &[NOTES, RANKED]));
+            assert_eq!((None, None), told_at(&rt, &[NOTES, RANKED]).told());
             armed::reached();
         });
     });
@@ -719,6 +809,7 @@ fn mended(fail: Option<(Site, usize)>) -> Ran {
         durable: Some(!unmended.1),
         found,
         unmended,
+        read: BTreeMap::new(),
     }
 }
 
@@ -745,7 +836,7 @@ const CREATE: Case = Case {
         Step::FreeLeaked,
         Step::EndChange,
         Step::Settle,
-        Step::Opening,
+        Step::Read,
     ],
 };
 
@@ -762,7 +853,7 @@ const MIGRATION: Case = Case {
         Step::ReadLeaked,
         Step::EndChange,
         Step::Settle,
-        Step::Opening,
+        Step::Read,
     ],
 };
 
@@ -864,6 +955,24 @@ const CASES: [&Case; 10] = [
     &WIDE_INSERT,
 ];
 
+/// What each step of an open that reads a page after the last migration reads, by the structure
+/// it reads and the least runs of the reads of one page of it that hit each step reading it.
+const OPEN_STEPS: [(&str, &str, usize); 5] = [
+    ("the roles", "catalog::roles.Role", 1),
+    ("the deployed grants", "catalog::grants.RoleGrant", 1),
+    ("the decoy key", "catalog::decoy.Decoy", 1),
+    (
+        "the rows it holds in memory, then the versions the window retains",
+        "the catalog's rows",
+        2,
+    ),
+    ("the counters", "the catalog's root or counters page", 1),
+];
+
+/// The structure whose reads belong to the start of the background work, once the open has its
+/// database, which goes on without what a read of it fails to give.
+const AFTER_OPEN: &str = "catalog::migrations.Migration";
+
 /// Returns the failure every call on a database quarantined whole is told.
 fn quarantined() -> Error {
     Error::Fatal {
@@ -875,12 +984,12 @@ fn quarantined() -> Error {
 
 /// Returns the first and the last run of each site among `runs`.
 fn ends(runs: &[Run]) -> BTreeSet<(Site, usize)> {
-    let mut last: BTreeMap<Site, usize> = BTreeMap::new();
-    for (site, n, _) in runs {
-        last.insert(*site, *n);
+    let mut ends: BTreeMap<Site, (usize, usize)> = BTreeMap::new();
+    for &(site, n, _) in runs {
+        ends.entry(site).or_insert((n, n)).1 = n;
     }
-    last.into_iter()
-        .flat_map(|(s, n)| [(s, 0), (s, n)])
+    (ends.into_iter())
+        .flat_map(|(s, (first, last))| [(s, first), (s, last)])
         .collect()
 }
 
@@ -915,7 +1024,7 @@ fn listed(step: Step) -> usize {
         Step::EndChange => 6,
         Step::Settle => 7,
         Step::Release => 8,
-        Step::Opening => 9,
+        Step::Read => 9,
     }
 }
 
@@ -945,7 +1054,14 @@ fn fails_each_step(case: &Case) {
         "{name} with nothing failed"
     );
     assert_eq!(settled, clean.found, "{name} with nothing failed");
+    let mut hit: BTreeMap<&str, BTreeMap<Site, usize>> = BTreeMap::new();
     for (site, n) in searched(&clean.runs) {
+        if let Some(structure) = clean.read.get(&site) {
+            if structure == AFTER_OPEN {
+                continue;
+            }
+            *hit.entry(structure).or_default().entry(site).or_default() += 1;
+        }
         let what = format!("{name}: run {n} of {site:?}");
         let got = (case.run)(Some((site, n)));
         assert!(
@@ -953,7 +1069,7 @@ fn fails_each_step(case: &Case) {
             "{what} armed and not failed: {:?}",
             got.runs
         );
-        let answered = (site.step() == Step::Opening).then(quarantined);
+        let answered = (site.step() == Step::Read).then(quarantined);
         let durable = got.durable == Some(true);
         let told: Vec<Option<&str>> = match (got.durable, case.refused) {
             (Some(true), _) => vec![None],
@@ -966,7 +1082,7 @@ fn fails_each_step(case: &Case) {
                 got.failed, got.answered
             ));
         }
-        if site.step() == Step::Opening {
+        if site.step() == Step::Read {
             assert!(durable, "{what}");
         }
         let (_, left) = got.unmended;
@@ -984,6 +1100,15 @@ fn fails_each_step(case: &Case) {
         kept_refused > 0,
         "{name}: a failed cleanup of a refused change kept its mark {kept_refused} times"
     );
+    if case.steps.contains(&Step::Read) {
+        for (what, structure, reads) in OPEN_STEPS {
+            let most = hit.get(structure).and_then(|sites| sites.values().max());
+            assert!(
+                most >= Some(&reads),
+                "{name}: the open reads {what}: {structure} hit {most:?} times"
+            );
+        }
+    }
     let unreached: BTreeSet<Step> = case.steps.iter().copied().collect();
     let unreached: Vec<&Step> = unreached.difference(&steps).collect();
     assert_eq!(Vec::<&Step>::new(), unreached, "{name}: reached {steps:?}");

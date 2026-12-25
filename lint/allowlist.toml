@@ -351,7 +351,7 @@
 "crates/adtb-store/src/btree/tree.rs" = 6
 "crates/adtb-store/src/btree/verify.rs" = 5
 "crates/adtb-store/src/faults/armed.rs" = 10
-"crates/adtb-store/src/faults/mod.rs" = 7
+"crates/adtb-store/src/faults/mod.rs" = 5
 "crates/adtb-store/src/lib.rs" = 2
 "crates/adtb-store/src/mvcc/clog.rs" = 2
 "crates/adtb-store/src/mvcc/mod.rs" = 2

@@ -1309,7 +1309,7 @@ impl<R: Runtime> Engine<R> {
         };
         let hosts = Arc::new(options.host_fns.hosts());
         catalog.set_hosts(hosts.clone());
-        let migrated = if writable {
+        if writable {
             catalog.counters(&pager).map_err(corrupt)?;
             catalog.record_grants(&pager, &txns).map_err(corrupt)?;
             let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
@@ -1318,27 +1318,22 @@ impl<R: Runtime> Engine<R> {
             let migrated =
                 migrate::migrate(&mut catalog, &pager, &txns, opening, log, &live, replay);
             *unapplied = migrate::unapplied(&catalog, log);
-            let migrated = migrated?;
+            migrated?;
             drop(mark_open_damage(&pager, opening, &catalog, &txns));
-            migrated
-        } else {
-            migrate::Migrated::unwritten(&pager)
-        };
+        }
         let compiled = catalog.checking().clone();
-        let normal = migrated.then(|| migrate::normal(&compiled))?;
+        let normal = migrate::normal(&compiled)?;
         let pending = host::pending(log, catalog.source().log().len());
-        migrated.then(|| {
-            options
-                .host_fns
-                .bound(compiled.committed(), &normal, &pending)
-        })?;
+        options
+            .host_fns
+            .bound(compiled.committed(), &normal, &pending)?;
         let schema = compiled.shared_schema().clone();
         let now = micros(pager.wall());
         let hashes = opened_hashes(&catalog, regs)?;
         let held = catalog.held_keys();
         let over = registered::Over::new(catalog.source(), &compiled, &hashes, &held);
         let registered = match unapplied {
-            None => migrated.then(|| registered::register(&over, regs, &stored, now, &settings))?,
+            None => registered::register(&over, regs, &stored, now, &settings)?,
             Some(_) => Vec::new(),
         };
         let given = &options.registrations;
@@ -1348,17 +1343,12 @@ impl<R: Runtime> Engine<R> {
             .filter_map(registered::Checked::passed)
             .collect();
         let deployed = if writable {
-            let roles =
-                migrated.then(|| catalog.committed_roles(&pager, &txns).map_err(corrupt))?;
+            let roles = catalog.committed_roles(&pager, &txns).map_err(corrupt)?;
+            let deployed = catalog.committed_deployed(&pager, &txns).map_err(corrupt)?;
+            registered::definers(&registered, &stored, catalog.source(), &deployed, &roles)?;
             let deployed =
-                migrated.then(|| catalog.committed_deployed(&pager, &txns).map_err(corrupt))?;
-            migrated.then(|| {
-                registered::definers(&registered, &stored, catalog.source(), &deployed, &roles)
-            })?;
-            let deployed = migrated.then(|| {
-                bundle::register(&catalog, &pager, &txns, stored, &bundled, now, &settings)
-            })?;
-            migrated.then(|| server::initialize(&catalog, &pager, &txns))?;
+                bundle::register(&catalog, &pager, &txns, stored, &bundled, now, &settings)?;
+            server::initialize(&catalog, &pager, &txns)?;
             deployed
         } else {
             stored
@@ -1371,36 +1361,30 @@ impl<R: Runtime> Engine<R> {
             findings,
             windows,
             mut volatile,
-        } = migrated
-            .then(|| verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged))?;
+        } = verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged)?;
         volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
         let retained = if writable {
-            Some(migrated.then(|| catalog.retained(&pager, &txns).map_err(corrupt))?)
+            Some(catalog.retained(&pager, &txns).map_err(corrupt)?)
         } else {
             None
         };
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
-        let db = migrated
-            .then(|| {
-                write::Database::new(
-                    rt.clone(),
-                    setup,
-                    &catalog.declared_indexes(),
-                    catalog.source().clone(),
-                )
-                .map_err(corrupt)
-            })?
-            .with_files(Disk::confined(
-                options.file_root.clone().unwrap_or_else(|| ".".into()),
-                options.file_roots.clone(),
-                options.export_roots.clone(),
-            ))
-            .with_hosts(hosts)
-            .with_volatile(volatile);
+        let db = write::Database::new(
+            rt.clone(),
+            setup,
+            &catalog.declared_indexes(),
+            catalog.source().clone(),
+        )
+        .map_err(corrupt)?
+        .with_files(Disk::confined(
+            options.file_root.clone().unwrap_or_else(|| ".".into()),
+            options.file_roots.clone(),
+            options.export_roots.clone(),
+        ))
+        .with_hosts(hosts)
+        .with_volatile(volatile);
         let db = match retained {
-            Some(retained) => {
-                migrated.then(|| db.with_history(retained, settings.window).map_err(corrupt))?
-            }
+            Some(retained) => (db.with_history(retained, settings.window)).map_err(corrupt)?,
             None => db,
         };
         Ok(Opened {

@@ -8,7 +8,6 @@ use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
 
 use crate::catalog::{self, Catalog, GrantOf};
-use crate::faults::{self, Step};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::write;
@@ -20,48 +19,19 @@ use super::server::migration_commit_row;
 use super::text::parse_new;
 use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
-/// An open of `pager` past its migrations, each durable once it committed. A later step of the
-/// open runs through [`Migrated::then`] and fails the open with its own failure, every migration
-/// still applied.
-pub(super) struct Migrated<'p, R: Runtime> {
-    pager: &'p Pager<R>,
-}
-
-impl<'p, R: Runtime> Migrated<'p, R> {
-    /// Returns the token of an open of `pager` that applies no migration to a file it does not
-    /// write.
-    pub(super) fn unwritten(pager: &'p Pager<R>) -> Migrated<'p, R> {
-        Migrated { pager }
-    }
-
-    /// Run `run`, a step of the open after its migrations. Returns its value, or fails with its
-    /// own failure.
-    #[track_caller]
-    pub(super) fn then<T>(
-        &self,
-        run: impl FnOnce() -> Result<T, OpenError>,
-    ) -> Result<T, OpenError> {
-        let root = self.pager.catalog_root();
-        match faults::damaged(Step::Opening, self.pager, root) {
-            Some(e) => Err(corrupt(catalog::Error::from(e))),
-            None => run(),
-        }
-    }
-}
-
 /// Apply the migrations of `log` beyond the file's own, each as its own schema change, stopping
 /// at the first refused one or the first across which a bundle of `live` has no translation. A
 /// migration failing on damage that marks a constructor relation or an index is refused with the
 /// quarantine of what it marked.
-pub(super) fn migrate<'p, R: Runtime>(
+pub(super) fn migrate<R: Runtime>(
     catalog: &mut Catalog,
-    pager: &'p Pager<R>,
+    pager: &Pager<R>,
     txns: &Transactions<R>,
     opening: &Opening,
     log: &Log,
     live: &[registered::Live],
     replay: Option<&BTreeSet<GrantOf>>,
-) -> Result<Migrated<'p, R>, OpenError> {
+) -> Result<(), OpenError> {
     let stored = catalog.source().log().len();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
     for text in log.migrations.iter().skip(stored) {
@@ -126,7 +96,7 @@ pub(super) fn migrate<'p, R: Runtime>(
             | catalog::Error::Spill(_)) => corrupt(e),
         })?;
     }
-    Ok(Migrated { pager })
+    Ok(())
 }
 
 /// Mark the index whose tree `owner` owns, which holds an entry naming no version, then refuse as

@@ -1,9 +1,7 @@
 //! Failures a test injects at a step, by the place in the engine that runs it.
 
 #[cfg(not(any(test, feature = "testing")))]
-use crate::runtime::Runtime;
-#[cfg(not(any(test, feature = "testing")))]
-use crate::storage::{PageError, Pager, Pid};
+use crate::storage::PageError;
 
 /// A step that may fail before or after the main update of its change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,8 +24,8 @@ pub enum Step {
     Settle,
     /// Count one version fewer pointing at a large value.
     Release,
-    /// Run a step of an open after the migrations it applied committed.
-    Opening,
+    /// Read or latch a page, at the gate of the pager each read and latch passes.
+    Read,
 }
 
 impl Step {
@@ -42,7 +40,7 @@ impl Step {
         Step::EndChange,
         Step::Settle,
         Step::Release,
-        Step::Opening,
+        Step::Read,
     ];
 }
 
@@ -60,15 +58,8 @@ pub fn injected(_: Step) -> Option<PageError> {
     None
 }
 
-/// Returns the damage a test gave `pid` of `pager` at this run of `step` at its caller's place.
-#[cfg(not(any(test, feature = "testing")))]
-#[track_caller]
-pub fn damaged<R: Runtime>(_: Step, _: &Pager<R>, _: Pid) -> Option<PageError> {
-    None
-}
-
 #[cfg(any(test, feature = "testing"))]
-pub use armed::{damaged, injected, struck};
+pub use armed::{injected, struck};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod armed;
