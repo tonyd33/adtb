@@ -47,14 +47,8 @@ struct Args {
     file: Option<PathBuf>,
     #[arg(long, help = "create FILE when it does not exist")]
     create: bool,
-    #[arg(
-        long = "schema",
-        value_name = "FILE",
-        allow_hyphen_values = true,
-        help = "the next migration of the database's log; the first may instead be a schema \
-                file of declarations"
-    )]
-    log: Vec<PathBuf>,
+    #[command(flatten)]
+    log: LogFiles,
     #[arg(
         short = 'c',
         value_name = "TEXT",
@@ -85,25 +79,37 @@ struct Args {
     password_file: Option<PathBuf>,
 }
 
+#[derive(Debug, clap::Args)]
+struct DatabaseFile {
+    #[arg(value_name = "FILE", help = "the database file")]
+    path: PathBuf,
+}
+
+#[derive(Debug, clap::Args)]
+struct LogFiles {
+    #[arg(
+        long = "schema",
+        value_name = "FILE",
+        allow_hyphen_values = true,
+        help = "the next migration of the database's log; the first may instead be a schema \
+                file of declarations"
+    )]
+    paths: Vec<PathBuf>,
+}
+
 #[derive(Debug, Subcommand)]
 enum Tool {
     /// Hold FILE, check it whole and print a row per finding, failing when there is one.
     Verify {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
-        #[arg(
-            long = "schema",
-            value_name = "FILE",
-            allow_hyphen_values = true,
-            help = "the next migration of the database's log; the first may instead be a \
-                    schema file of declarations"
-        )]
-        log: Vec<PathBuf>,
+        #[command(flatten)]
+        file: DatabaseFile,
+        #[command(flatten)]
+        log: LogFiles,
     },
     /// Copy the database FILE to the empty directory TARGET.
     Backup {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(value_name = "TARGET", help = "the backup directory")]
         target: PathBuf,
         #[arg(long, help = "then prove the backup by a test restore")]
@@ -114,19 +120,13 @@ enum Tool {
                     since its last link's start"
         )]
         incremental: bool,
-        #[arg(
-            long = "schema",
-            value_name = "FILE",
-            allow_hyphen_values = true,
-            help = "the next migration of the database's log; the first may instead be a \
-                    schema file of declarations"
-        )]
-        log: Vec<PathBuf>,
+        #[command(flatten)]
+        log: LogFiles,
     },
     /// Write a logical dump of the database FILE to the empty directory TARGET.
     Dump {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(value_name = "TARGET", help = "the dump directory")]
         target: PathBuf,
         #[arg(
@@ -136,14 +136,8 @@ enum Tool {
                     end when PATH is -, less one trailing line feed"
         )]
         encrypt_with: Option<PathBuf>,
-        #[arg(
-            long = "schema",
-            value_name = "FILE",
-            allow_hyphen_values = true,
-            help = "the next migration of the database's log; the first may instead be a \
-                    schema file of declarations"
-        )]
-        log: Vec<PathBuf>,
+        #[command(flatten)]
+        log: LogFiles,
     },
     /// Write a new database file PATH from the backup or dump at SOURCE.
     Restore {
@@ -185,8 +179,8 @@ enum Tool {
     },
     /// Write every row of the database FILE, with its catalog, into the new database file PATH.
     Compact {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(
             long = "into",
             value_name = "PATH",
@@ -197,8 +191,8 @@ enum Tool {
     },
     /// Print the plan of TEXT, a query, a write or a registered call, on the database FILE.
     Explain {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(
             value_name = "TEXT",
             allow_hyphen_values = true,
@@ -208,8 +202,8 @@ enum Tool {
     },
     /// Finalize the upgrade of the database FILE to this release's format.
     Upgrade {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(
             long,
             required = true,
@@ -219,8 +213,8 @@ enum Tool {
     },
     /// Serve the database FILE to clients until SIGTERM or SIGINT.
     Serve {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[command(flatten)]
         opening: serve::Opening,
         #[arg(
@@ -252,15 +246,15 @@ enum Tool {
     },
     /// Register the bundle file BUNDLE with the database FILE.
     Register {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(value_name = "BUNDLE", help = "the bundle file")]
         bundle: PathBuf,
     },
     /// Apply the migration files MIGRATION to the database FILE, in order.
     Migrate {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(value_name = "MIGRATION", required = true, help = "a migration file")]
         migrations: Vec<PathBuf>,
     },
@@ -280,8 +274,8 @@ enum AuditTool {
     /// Archive the rows of `catalog::audit` of the database FILE through N to the new file PATH,
     /// with the ledger blocks they empty, then remove them.
     Archive {
-        #[arg(value_name = "FILE", help = "the database file")]
-        file: PathBuf,
+        #[command(flatten)]
+        file: DatabaseFile,
         #[arg(
             long,
             value_name = "N",
@@ -294,78 +288,103 @@ enum AuditTool {
     },
 }
 
+/// Run `tool` and return whether it succeeded, or why it could not run.
+fn run_tool(tool: &Tool) -> Result<bool, String> {
+    match tool {
+        Tool::Verify {
+            file: DatabaseFile { path: file },
+            log: LogFiles { paths },
+        } if file.is_dir() => proved(file, paths),
+        Tool::Verify {
+            file: DatabaseFile { path: file },
+            log: LogFiles { paths },
+        } => verified(file, paths),
+        Tool::Backup {
+            file: DatabaseFile { path: file },
+            target,
+            verify,
+            incremental,
+            log: LogFiles { paths },
+        } => backed_up(file, target, (*verify, *incremental), paths),
+        Tool::Dump {
+            file: DatabaseFile { path: file },
+            target,
+            encrypt_with,
+            log: LogFiles { paths },
+        } => passphrase("--encrypt-with", encrypt_with.as_deref()).and_then(|key| {
+            written(
+                file,
+                (target, key.as_deref().map(String::as_str), ""),
+                "dump",
+                paths,
+            )
+        }),
+        Tool::Restore {
+            source,
+            path,
+            decrypt_with,
+            to_position,
+            to_time,
+            before_version,
+            archive,
+        } => passphrase("--decrypt-with", decrypt_with.as_deref()).and_then(|key| {
+            let key = key.map(|mut k| adtb::Passphrase::new(std::mem::take(&mut *k)));
+            let to = (to_position.as_deref(), to_time.as_deref(), *before_version);
+            restored((source, key.as_ref()), path, to, archive.clone())
+        }),
+        Tool::Compact {
+            file: DatabaseFile { path: file },
+            into,
+        } => compacted(file, into),
+        Tool::Explain {
+            file: DatabaseFile { path: file },
+            text,
+        } => ran(file, &format!("explain {text}")),
+        Tool::Upgrade {
+            file: DatabaseFile { path: file },
+            ..
+        } => ran(file, "finalize upgrade"),
+        Tool::Serve {
+            file: DatabaseFile { path: file },
+            opening,
+            unix,
+            tcp,
+            tls_cert,
+            tls_key,
+            tls_client_ca,
+        } => {
+            let tls = serve::TlsFiles {
+                cert: tls_cert.as_deref(),
+                key: tls_key.as_deref(),
+                client_ca: tls_client_ca.as_deref(),
+            };
+            let listeners = serve::Listeners { unix, tcp, tls };
+            serve::served(file, opening, listeners)
+        }
+        Tool::Register {
+            file: DatabaseFile { path: file },
+            bundle,
+        } => quoted(std::slice::from_ref(bundle))
+            .and_then(|path| ran(file, &format!("register bundle {path}"))),
+        Tool::Migrate {
+            file: DatabaseFile { path: file },
+            migrations,
+        } => quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}"))),
+        Tool::Describe(args) => describe::described(args),
+        Tool::Ledger(tool) => ledger::run(tool),
+        Tool::Audit(AuditTool::Archive {
+            file: DatabaseFile { path: file },
+            through,
+            to,
+        }) => quoted(std::slice::from_ref(to))
+            .and_then(|path| ran(file, &format!("archive audit through {through} to {path}"))),
+    }
+}
+
 fn main() -> ExitCode {
     let args = Args::parse();
     if let Some(tool) = &args.tool {
-        let done = match tool {
-            Tool::Verify { file, log: paths } if file.is_dir() => proved(file, paths),
-            Tool::Verify { file, log: paths } => verified(file, paths),
-            Tool::Backup {
-                file,
-                target,
-                verify,
-                incremental,
-                log: paths,
-            } => backed_up(file, target, (*verify, *incremental), paths),
-            Tool::Dump {
-                file,
-                target,
-                encrypt_with,
-                log: paths,
-            } => passphrase("--encrypt-with", encrypt_with.as_deref()).and_then(|key| {
-                written(
-                    file,
-                    (target, key.as_deref().map(String::as_str), ""),
-                    "dump",
-                    paths,
-                )
-            }),
-            Tool::Restore {
-                source,
-                path,
-                decrypt_with,
-                to_position,
-                to_time,
-                before_version,
-                archive,
-            } => passphrase("--decrypt-with", decrypt_with.as_deref()).and_then(|key| {
-                let key = key.map(|mut k| adtb::Passphrase::new(std::mem::take(&mut *k)));
-                let to = (to_position.as_deref(), to_time.as_deref(), *before_version);
-                restored((source, key.as_ref()), path, to, archive.clone())
-            }),
-            Tool::Compact { file, into } => compacted(file, into),
-            Tool::Explain { file, text } => ran(file, &format!("explain {text}")),
-            Tool::Upgrade { file, .. } => ran(file, "finalize upgrade"),
-            Tool::Serve {
-                file,
-                opening,
-                unix,
-                tcp,
-                tls_cert,
-                tls_key,
-                tls_client_ca,
-            } => {
-                let tls = serve::TlsFiles {
-                    cert: tls_cert.as_deref(),
-                    key: tls_key.as_deref(),
-                    client_ca: tls_client_ca.as_deref(),
-                };
-                let listeners = serve::Listeners { unix, tcp, tls };
-                serve::served(file, opening, listeners)
-            }
-            Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
-                .and_then(|path| ran(file, &format!("register bundle {path}"))),
-            Tool::Migrate { file, migrations } => {
-                quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}")))
-            }
-            Tool::Describe(args) => describe::described(args),
-            Tool::Ledger(tool) => ledger::run(tool),
-            Tool::Audit(AuditTool::Archive { file, through, to }) => {
-                quoted(std::slice::from_ref(to)).and_then(|path| {
-                    ran(file, &format!("archive audit through {through} to {path}"))
-                })
-            }
-        };
+        let done = run_tool(tool);
         return match done {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,
@@ -404,7 +423,7 @@ fn flags_agree(args: &Args) -> Result<(), String> {
         (false, _) if args.tls_ca.is_some() || args.password_file.is_some() => {
             Err("--tls-ca and --password-file take a server's address".to_owned())
         }
-        (true, _) if args.create || !args.log.is_empty() => {
+        (true, _) if args.create || !args.log.paths.is_empty() => {
             Err("--create and --schema take a database file, not a server's address".to_owned())
         }
         (true, None) => Err("a server's address needs --role, the role to connect as".to_owned()),
@@ -439,7 +458,7 @@ fn shell(args: &Args) -> Result<bool, String> {
         session.into_backend().close();
         return Ok(ok);
     }
-    let log = log(&args.log)?;
+    let log = log(&args.log.paths)?;
     let options = OpenOptions {
         create: args.create.then(CreateOptions::default),
         ..OpenOptions::default()
@@ -832,13 +851,13 @@ mod tests {
         let created = parse("adtb --create --schema shelter.adt shelter.db");
         assert!(created.create);
         assert_eq!(Some(PathBuf::from("shelter.db")), created.file);
-        assert_eq!(vec![PathBuf::from("shelter.adt")], created.log);
+        assert_eq!(vec![PathBuf::from("shelter.adt")], created.log.paths);
         assert_eq!(None, created.text);
         let migrated = parse("adtb --schema crm.adt --schema plan.adt crm.db -c 1");
         assert!(!migrated.create);
         assert_eq!(
             vec![PathBuf::from("crm.adt"), PathBuf::from("plan.adt")],
-            migrated.log
+            migrated.log.paths
         );
         assert_eq!(Some("1".to_owned()), migrated.text);
         assert_eq!(Some(PathBuf::from("app.adt")), parse("adtb app.adt").file);
@@ -848,7 +867,7 @@ mod tests {
     fn flags_may_follow_the_file() {
         let args = parse("adtb shelter.db --schema shelter.adt -c 1 --create");
         assert!(args.create);
-        assert_eq!(vec![PathBuf::from("shelter.adt")], args.log);
+        assert_eq!(vec![PathBuf::from("shelter.adt")], args.log.paths);
     }
 
     #[test]
