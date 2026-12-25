@@ -64,33 +64,47 @@ head_name t = case run (#path) t of {
   [] -> text t;
 };
 
--- Returns whether the type `t`, in the file of `n`, is a type of adtb-store.
-of_store n t = (text t ~ r"^(::)?adtb_store::|^crate::(storage|btree|key|mvcc|faults|ranks|steps)::")
-  `or` has (ancestors | keep (is_kind :source_file) | bindings | keep (\bnd -> (head_of t == fst bnd) `and` from_store (snd bnd))) n;
+-- Returns the names a `use` of the file binds to a path of adtb-store.
+stored = arr (run (bindings | keep (\bnd -> from_store (snd bnd)) | arr fst));
 
-froms = do {
+elem_of x xs = case xs of {
+  [] -> False;
+  y : rest -> (x == y) `or` elem_of x rest;
+};
+
+-- Returns whether the type `t`, in a file binding `names` to adtb-store, is a type of adtb-store.
+of_store names t = (text t ~ r"^(::)?adtb_store::|^crate::(storage|btree|key|mvcc|faults|ranks|steps)::")
+  `or` elem_of (head_of t) names;
+
+froms names = do {
   i <- descendants_of_kind :impl_item;
   tr <- pure i | #trait;
   guard $ is_kind :generic_type tr;
   guard $ text tr ~ r"^((::)?(std|core)::convert::)?(From|Into)\s*<";
   t <- if text tr ~ r"(^|::)From\s*<" then pure tr | #type_arguments | named_children else pure i | #type;
-  guard $ of_store i t;
+  guard $ of_store names t;
   return i;
 };
 
--- Returns whether the file of `m` defines a macro named as `m` invokes that writes `impl From<$`.
-writes_from m = has (#macro | keep (\n -> has (ancestors | keep (is_kind :source_file) | descendants_of_kind :macro_definition | keep (\d -> has (#name | keep (\d_n -> text d_n == text n)) d `and` (text d ~ r"impl\s*(<[^>]*>)?\s*((::)?(std|core)::convert::)?From\s*<\s*\$"))) m)) m;
+-- Returns the names of the macros the file defines that write `impl From<$`.
+writers = arr (run (descendants_of_kind :macro_definition | keep (\d -> text d ~ r"impl\s*(<[^>]*>)?\s*((::)?(std|core)::convert::)?From\s*<\s*\$") | #name | arr text));
 
-macro_froms = do {
+macro_froms writing names = do {
   m <- descendants_of_kind :macro_invocation;
-  guard $ writes_from m;
+  guard $ has (#macro | keep (\n -> elem_of (text n) writing)) m;
   g <- pure m | children_of_kind :token_tree | descendants_of_kind :token_tree;
   f <- pure g | take_first;
   guard $ (text g ~ r"^\(\s*(::\s*)?adtb_store\s*::|^\(\s*crate\s*::\s*(storage|btree|key|mvcc|faults|ranks|steps)\s*::")
-    `or` has (ancestors | keep (is_kind :source_file) | bindings | keep (\bnd -> (fst bnd == text f) `and` from_store (snd bnd))) m;
+    `or` elem_of (text f) names;
   return g;
 };
 
 take_first = Filter (\x -> take 1 (run named_children x));
 
-main = froms `alt` macro_froms | arr (\n -> ("store_froms", range n));
+sites = do {
+  names <- stored;
+  writing <- writers;
+  froms names `alt` macro_froms writing names;
+};
+
+main = sites | arr (\n -> ("store_froms", range n));

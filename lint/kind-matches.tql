@@ -11,9 +11,9 @@
 kernel_kind = r"(^|::)kernel::Kind$";
 kernel_form = r"(^|::)kernel::Form$";
 
--- Returns the names a `use` of the file of `n` binds to the kernel's item `item`, whose path
--- matches `full`.
-bound item full n = run (ancestors | keep (is_kind :source_file) | descendants_of_kind :use_declaration | descendants | binding item full) n;
+-- Returns the names a `use` of the file binds to the kernel's item `item`, whose path matches
+-- `full`.
+bound item full = arr (run (descendants_of_kind :use_declaration | descendants | binding item full));
 
 binding item full = Filter (\b ->
   let { p = run parent b; } in
@@ -45,36 +45,42 @@ pattern_names full names p = has (descendants_or_self | keep (\s -> (is_kind :sc
 
 descendants_or_self = Filter (\n -> n : run descendants n);
 
-matches_kind = do {
+matches_kind names = do {
   m <- descendants_of_kind :match_expression;
-  let { names = bound "Kind" kernel_kind m; };
   guard $ has (#body | children_of_kind :match_arm | #pattern | keep (pattern_names kernel_kind names)) m;
   return m;
 };
 
-wildcard_forms = do {
+wildcard_forms names = do {
   m <- descendants_of_kind :match_expression;
-  let { names = bound "Form" kernel_form m; };
   guard $ has (#body | children_of_kind :match_arm | #pattern | keep (pattern_names kernel_form names)) m;
   guard $ has (#body | children_of_kind :match_arm | #pattern | keep (\p -> text p ~ r"^(_|[a-z_][a-z0-9_]*)$")) m;
   return m;
 };
 
-let_forms = do {
+let_forms names = do {
   l <- descendants_of_kind :let_condition `alt` descendants_of_kind :let_declaration;
-  let { names = bound "Form" kernel_form l; };
   guard $ has (#pattern | keep (pattern_names kernel_form names)) l;
   return l;
 };
 
-macro_names item full path = do {
+macro_names names path = do {
   m <- descendants_of_kind :macro_invocation;
   guard $ has (#macro | keep (\n -> text n ~ r"^((::)?(std|core)::)?matches$")) m;
-  let { names = bound item full m; };
   t <- pure m | children_of_kind :token_tree;
   guard $ (text t ~ path)
     `or` has (descendants_of_kind :identifier | keep (\i -> elem_of (text i) names)) t;
   return m;
 };
 
-main = matches_kind `alt` macro_names "Kind" kernel_kind r"\bkernel\s*::\s*Kind\s*::" `alt` wildcard_forms `alt` let_forms `alt` macro_names "Form" kernel_form r"\bkernel\s*::\s*Form\s*::" | arr (\n -> ("kind_matches", range n));
+sites = do {
+  kinds <- bound "Kind" kernel_kind;
+  forms <- bound "Form" kernel_form;
+  matches_kind kinds
+    `alt` macro_names kinds r"\bkernel\s*::\s*Kind\s*::"
+    `alt` wildcard_forms forms
+    `alt` let_forms forms
+    `alt` macro_names forms r"\bkernel\s*::\s*Form\s*::";
+};
+
+main = sites | arr (\n -> ("kind_matches", range n));
