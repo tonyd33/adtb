@@ -546,7 +546,7 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
             &mut sim,
             step,
             Faults::none(512),
-            Rounds::new(1, 85_000, 140_000),
+            Rounds::new(1, 90_000, 130_000),
             &mut |r| {
                 r.crash(Box::new(prune));
             },

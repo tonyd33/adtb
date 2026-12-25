@@ -12,8 +12,8 @@ migrate
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.753736Z, where: "catalog::migrations version 1: stored hash ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, the log hashes c327acd7b723ab417360fba7e80f9009110470710588e73dbd59da844d0c0712" }
-Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.753736Z, where: "catalog::migrations version 2: stored hash d9c5c5ca26217ffc7a31e86efdc0a28a6ec109bce14897298af1c57010f0a89c, the log hashes 7c5e07a10f6c7942caa7c5d2413ab0096ea5e7aea2ae348529ff6ad32e30ec53" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.626531Z, where: "catalog::migrations version 1: stored hash ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, the log hashes c327acd7b723ab417360fba7e80f9009110470710588e73dbd59da844d0c0712" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.626531Z, where: "catalog::migrations version 2: stored hash d9c5c5ca26217ffc7a31e86efdc0a28a6ec109bce14897298af1c57010f0a89c, the log hashes 7c5e07a10f6c7942caa7c5d2413ab0096ea5e7aea2ae348529ff6ad32e30ec53" }
 
 bundle web-1.0 pins 1 edition "2026-10"
   import auth

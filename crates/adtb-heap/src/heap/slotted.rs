@@ -182,10 +182,10 @@ pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<us
     }
     let added = usize::from(slot == n);
     let need = align8(version.len());
-    if unclaimed(page) < need + POINTER * added {
-        return None;
-    }
     if upper(page) < POINTERS + POINTER * (n + added) + need {
+        if unclaimed(page) < need + POINTER * added {
+            return None;
+        }
         compact(page);
     }
     set_count(page, n + added);

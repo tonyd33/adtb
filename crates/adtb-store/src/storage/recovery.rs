@@ -5,7 +5,8 @@ use crate::runtime::{IoError, Runtime};
 
 use super::arming::Arming;
 use super::block::{
-    LogFinding, LogImage, LogProblem, LogSource, Mode, Scan, batch_at, misplaced_below, scan,
+    LogFinding, LogImage, LogProblem, LogSource, Mode, Scan, batch_at, each_batch, misplaced_below,
+    scan,
 };
 use super::compaction::{self, Header};
 use super::create::check_options;
@@ -254,7 +255,7 @@ impl<R: Runtime> Pager<R> {
         if s.first != Some(from) || s.end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
         }
-        if self.reads_only() && !self.recovered(&mut img, &s, from, redo) {
+        if self.reads_only() && !self.recovered(&mut img, &s, from, redo)? {
             return Err(OpenError::Unrecovered);
         }
         self.log()
@@ -274,8 +275,8 @@ impl<R: Runtime> Pager<R> {
         let mut unproven = None;
         let mut closed = false;
         let mut broken = None;
-        scan(&mut img, from, Mode::Recovery, |batch, _| {
-            if batch.start() >= end || broken.is_some() {
+        each_batch(&mut img, from, end, |batch| {
+            if broken.is_some() {
                 return;
             }
             for record in batch.records(block) {
@@ -295,7 +296,8 @@ impl<R: Runtime> Pager<R> {
                 closed = record == Record::Closed;
                 self.replay(&mut replay, lsn, record);
             }
-        });
+        })
+        .map_err(OpenError::Log)?;
         if let Some(at) = broken {
             return Err(damaged_at(at, LogProblem::Malformed));
         }
@@ -314,7 +316,7 @@ impl<R: Runtime> Pager<R> {
         }
         self.keep_log_findings(&s.findings);
         if !self.reads_only() {
-            self.write_replayed(&mut img, s.end);
+            self.write_replayed(&img, &s);
         }
         assert!(
             self.dirty_table().snapshot().is_empty(),
@@ -333,11 +335,12 @@ impl<R: Runtime> Pager<R> {
         })
     }
 
-    /// Clear the log past `end` and write every page replayed.
-    fn write_replayed<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) {
+    /// Clear the log past the end `s`, a recovery scan of `img`, found and write every page
+    /// replayed.
+    fn write_replayed<S: LogSource>(&self, img: &LogImage<S>, s: &Scan) {
         {
             let mut segments = self.segments().lock(self.rt());
-            self.io(|d| segments.clear_tail(d, img, end));
+            self.io(|d| segments.clear_tail(d, img, s));
         }
         self.flush_pages(usize::MAX);
     }
@@ -351,18 +354,18 @@ impl<R: Runtime> Pager<R> {
         s: &Scan,
         from: Lsn,
         redo: Lsn,
-    ) -> bool {
+    ) -> Result<bool, OpenError> {
         let block = img.block();
         let mut replays = false;
-        scan(img, from, Mode::Recovery, |batch, _| {
-            replays |= batch.start() < s.end
-                && (batch.records(block))
-                    .any(|r| r.is_ok_and(|(lsn, r)| lsn >= redo && r.page().is_some()));
-        });
+        each_batch(img, from, s.end, |batch| {
+            replays |= (batch.records(block))
+                .any(|r| r.is_ok_and(|(lsn, r)| lsn >= redo && r.page().is_some()));
+        })
+        .map_err(OpenError::Log)?;
         let stale = (s.findings.iter()).filter(|f| f.problem == LogProblem::Stale);
-        !replays
-            && self.segments().lock(self.rt()).tail_clear(img, s.end)
-            && !self.header().keep_log_findings(self.rt(), stale)
+        Ok(!replays
+            && self.segments().lock(self.rt()).tail_clear(img, s)
+            && !self.header().keep_log_findings(self.rt(), stale))
     }
 
     /// Add the stale blocks of `findings` to those the file header holds, the lowest that fit,

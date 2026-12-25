@@ -25,6 +25,6 @@ reopen
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(4), run: RunId(3), at: 2026-01-01T00:00:00.827901Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
-Structure { id: verify_findings.key(5), run: RunId(3), at: 2026-01-01T00:00:00.827901Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
-Structure { id: verify_findings.key(6), run: RunId(3), at: 2026-01-01T00:00:00.827901Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Structure { id: verify_findings.key(4), run: RunId(3), at: 2026-01-01T00:00:00.706410Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
+Structure { id: verify_findings.key(5), run: RunId(3), at: 2026-01-01T00:00:00.706410Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
+Structure { id: verify_findings.key(6), run: RunId(3), at: 2026-01-01T00:00:00.706410Z, where: "the database: quarantined whole, so the findings of this run are not kept" }

@@ -114,7 +114,7 @@
 "crates/adtb-store/src/mvcc/snapshot.rs" = 1
 "crates/adtb-store/src/mvcc/txn.rs" = 2
 "crates/adtb-store/src/mvcc/writers.rs" = 1
-"crates/adtb-store/src/storage/alloc.rs" = 4
+"crates/adtb-store/src/storage/alloc.rs" = 2
 "crates/adtb-store/src/storage/archive.rs" = 3
 "crates/adtb-store/src/storage/backup.rs" = 9
 "crates/adtb-store/src/storage/block.rs" = 5

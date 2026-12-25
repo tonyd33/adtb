@@ -50,11 +50,17 @@ pub(crate) fn diff(old: &[u8], new: &[u8]) -> Vec<Edit> {
     edits
 }
 
+/// The bytes compared at once.
+const STRIDE: usize = 64;
+
 /// Returns the first index from `i` where `old` and `new` differ, or `new.len()`.
 fn first_difference(old: &[u8], new: &[u8], mut i: usize) -> usize {
     let word = |b: &[u8], at: usize| {
         u64::from_ne_bytes(b[at..at + 8].try_into().expect("the range is 8 bytes long"))
     };
+    while i + STRIDE <= new.len() && old[i..i + STRIDE] == new[i..i + STRIDE] {
+        i += STRIDE;
+    }
     while i + 8 <= new.len() && word(old, i) == word(new, i) {
         i += 8;
     }
@@ -163,7 +169,6 @@ impl<R: Runtime> Pager<R> {
     }
 
     fn refuse_cut_group(&self, pages: u64, group: u64) {
-        let span = self.bitmap_span();
         let map = self.bitmap_page(group);
         if map.get() >= pages {
             self.damage(map, Damage::Checksum);
@@ -172,10 +177,8 @@ impl<R: Runtime> Pager<R> {
         let Ok(bits) = self.read_map(group).map(|map| map.bits()) else {
             return;
         };
-        for pid in (pages..(group + 1) * span).map(Pid::from_raw) {
-            if bits.is_set(pid) {
-                self.damage(pid, Damage::Checksum);
-            }
+        for pid in bits.allocated().filter(|pid| pid.get() >= pages) {
+            self.damage(pid, Damage::Checksum);
         }
     }
 
@@ -207,11 +210,9 @@ impl<R: Runtime> Pager<R> {
     /// could not read is skipped, and so is the group of a bitmap page it could not read when
     /// `past_unreadable`, the next search starting from the lowest group searched.
     fn hold_free_page(&self, past_unreadable: bool) -> Result<Pid, PageError> {
-        let span = self.bitmap_span();
         let mut state = self.allocation().lock(self.rt());
         let (from, mut g) = (state.group(), state.group());
         loop {
-            let first = g * span;
             let (map, bits) = match self.read_map(g) {
                 Ok(map) => (map.pid(), map.bits()),
                 Err(e) if past_unreadable && e.damage == Damage::Unreadable => {
@@ -223,14 +224,10 @@ impl<R: Runtime> Pager<R> {
             let taken = |pid: Pid| {
                 pid < Pid::FIRST_DATA
                     || pid == map
-                    || bits.is_set(pid)
                     || state.is_held(pid)
                     || self.evidence().read_failed(pid)
             };
-            let Some(pid) = (first..first + span)
-                .map(Pid::from_raw)
-                .find(|&p| !taken(p))
-            else {
+            let Some(pid) = bits.free().find(|&p| !taken(p)) else {
                 g += 1;
                 continue;
             };
@@ -472,7 +469,6 @@ impl<R: Runtime> Pager<R> {
     ///
     /// Fail if an allocation bitmap page or a map page is refused.
     pub fn allocated(&self) -> Result<Vec<Pid>, PageError> {
-        let span = self.bitmap_span();
         let marks = self.quarantine_page();
         let lists = self.evidence().list_pages();
         let mut out = Vec::new();
@@ -483,10 +479,7 @@ impl<R: Runtime> Pager<R> {
             }
             let bitmap = page.pid();
             out.extend(
-                (g * span..(g + 1) * span)
-                    .map(Pid::from_raw)
-                    .filter(|&p| page.is_set(p))
-                    .filter(|&p| p != bitmap && p != marks && p >= Pid::FIRST_DATA),
+                (page.allocated()).filter(|&p| p != bitmap && p != marks && p >= Pid::FIRST_DATA),
             );
         }
         // A list page allocated after the first read is named or moving by the second, and one
@@ -653,15 +646,28 @@ mod gate {
         first: u64,
     }
 
-    fn is_set(bits: &[u8], first: u64, pid: Pid) -> bool {
-        let i = pid.get() - first;
-        bits[(i / 8) as usize] >> (i % 8) & 1 == 1
+    /// Returns each page of the group from `first` that `bits` marks allocated, or free when not
+    /// `allocated`, in order.
+    fn marked(bits: &[u8], first: u64, allocated: bool) -> impl Iterator<Item = Pid> + '_ {
+        let none = if allocated { 0 } else { u8::MAX };
+        (bits.iter().zip((first..).step_by(8)))
+            .filter(move |&(&byte, _)| byte != none)
+            .flat_map(move |(&byte, at)| {
+                (0..8)
+                    .filter(move |i| (byte >> i & 1 == 1) == allocated)
+                    .map(move |i| Pid::from_raw(at + i))
+            })
     }
 
     impl Bits {
-        /// Returns whether the bitmap marks `pid`, a page of its group, allocated.
-        pub(super) fn is_set(&self, pid: Pid) -> bool {
-            is_set(&self.bits, self.first, pid)
+        /// Returns each page the bitmap marks allocated, in order.
+        pub(super) fn allocated(&self) -> impl Iterator<Item = Pid> + '_ {
+            marked(&self.bits, self.first, true)
+        }
+
+        /// Returns each page the bitmap marks free, in order.
+        pub(super) fn free(&self) -> impl Iterator<Item = Pid> + '_ {
+            marked(&self.bits, self.first, false)
         }
     }
 
@@ -678,7 +684,13 @@ mod gate {
 
         /// Returns whether the bitmap marks `pid`, a page of its group, allocated.
         pub(super) fn is_set(&self, pid: Pid) -> bool {
-            is_set(&self.page[HEADER_LEN..], self.first, pid)
+            let i = pid.get() - self.first;
+            self.page[HEADER_LEN..][(i / 8) as usize] >> (i % 8) & 1 == 1
+        }
+
+        /// Returns each page the bitmap marks allocated, in order.
+        pub(super) fn allocated(&self) -> impl Iterator<Item = Pid> + '_ {
+            marked(&self.page[HEADER_LEN..], self.first, true)
         }
 
         pub(super) fn bits(&self) -> Bits {

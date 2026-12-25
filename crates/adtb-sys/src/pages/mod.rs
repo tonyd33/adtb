@@ -559,30 +559,41 @@ impl Exclusive<'_> {
     pub fn write(&mut self, offset: usize, bytes: &[u8]) {
         let end = offset + bytes.len();
         assert!(end <= self.mem.page_size, "write past the end of the page");
-        let words = self.mem.words(self.pid);
-        let mut at = offset;
-        while at < end {
-            let w = at / 8;
-            let lo = w * 8;
-            let from = at - lo;
-            let n = (8 - from).min(end - at);
-            let src = &bytes[at - offset..at - offset + n];
-            let value = match <[u8; 8]>::try_from(src) {
-                Ok(whole) => whole,
-                Err(_) => {
-                    let mut buf = words[w].load(Ordering::Relaxed).to_le_bytes();
-                    buf[from..from + n].copy_from_slice(src);
-                    buf
-                }
-            };
-            words[w].store(u64::from_le_bytes(value), Ordering::Relaxed);
-            #[cfg(all(test, adtb_loom))]
-            self.mem
-                .data
-                .written(self.pid as usize * (self.mem.page_size / 8) + w);
-            at += n;
+        let (head, rest) = bytes.split_at((offset.next_multiple_of(8) - offset).min(bytes.len()));
+        self.write_within(offset, head);
+        let at = offset + head.len();
+        let (whole, tail) = rest.as_chunks::<8>();
+        let words = &self.mem.words(self.pid)[at / 8..];
+        for (word, bytes) in words.iter().zip(whole) {
+            word.store(u64::from_le_bytes(*bytes), Ordering::Relaxed);
         }
+        #[cfg(all(test, adtb_loom))]
+        for w in at / 8..at / 8 + whole.len() {
+            self.written(w);
+        }
+        self.write_within(end - tail.len(), tail);
         self.resident = true;
+    }
+
+    /// Write `bytes` at `offset` of the page, all in one word of it, keeping the word's others.
+    fn write_within(&self, offset: usize, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let (w, from) = (offset / 8, offset % 8);
+        let word = &self.mem.words(self.pid)[w];
+        let mut buf = word.load(Ordering::Relaxed).to_le_bytes();
+        buf[from..from + bytes.len()].copy_from_slice(bytes);
+        word.store(u64::from_le_bytes(buf), Ordering::Relaxed);
+        #[cfg(all(test, adtb_loom))]
+        self.written(w);
+    }
+
+    /// Record a store to word `w` of the page for the model.
+    #[cfg(all(test, adtb_loom))]
+    fn written(&self, w: usize) {
+        let words = self.mem.page_size / 8;
+        self.mem.data.written(self.pid as usize * words + w);
     }
 
     /// Release the memory behind the page and leave it evicted.

@@ -1128,7 +1128,10 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                 ));
             }
             let mut segments = Segments::new("log".into(), TAIL_BLOCK, segment, [0; 16], 4096);
-            segments.clear_tail(&mut drv, &mut image(), Lsn::from_raw(batches * block));
+            let mut img = image();
+            let found = scan(&mut img, Lsn::MIN, Mode::Recovery, |_, _| {});
+            assert_eq!(Lsn::from_raw(batches * block), found.end);
+            segments.clear_tail(&mut drv, &img, &found);
             segments.close(&mut drv);
             let after = drv
                 .read(file, 0, segment as usize)

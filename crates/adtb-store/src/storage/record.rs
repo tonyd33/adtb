@@ -1,5 +1,5 @@
 use super::error::{Damage, Shape, Undecoded};
-use super::page::{array_at, edit_fits};
+use super::page::{array_at, blank, edit_fits};
 use super::{Lsn, Pid, Position};
 
 /// Bytes written at `offset` of a page.
@@ -268,19 +268,38 @@ struct ByteRun {
     len: usize,
 }
 
+/// The bytes compared with zeros at once.
+const STRIDE: usize = 64;
+
 /// Returns the first longest run of zero bytes of `page`, of length 0 at 0 for a page with none.
 fn longest_zero_run(page: &[u8]) -> ByteRun {
     let mut best = ByteRun { at: 0, len: 0 };
     let mut at = 0;
-    while let Some(start) = page[at..].iter().position(|&b| b == 0).map(|k| at + k) {
-        let len = page[start..]
-            .iter()
-            .position(|&b| b != 0)
-            .unwrap_or(page.len() - start);
-        if len > best.len {
-            best = ByteRun { at: start, len };
+    // No run longer than the best starts from `at` to a byte `best.len` past it that is not zero.
+    while let Some(&byte) = page.get(at + best.len) {
+        let held = at + best.len;
+        if byte != 0 {
+            at = held + 1;
+            continue;
         }
-        at = start + len;
+        let mut start = held;
+        while start > at && page[start - 1] == 0 {
+            start -= 1;
+        }
+        let mut end = held + 1;
+        while end + STRIDE <= page.len() && blank(&page[end..end + STRIDE]) {
+            end += STRIDE;
+        }
+        while end < page.len() && page[end] == 0 {
+            end += 1;
+        }
+        if end - start > best.len {
+            best = ByteRun {
+                at: start,
+                len: end - start,
+            };
+        }
+        at = end + 1;
     }
     best
 }

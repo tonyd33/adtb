@@ -446,9 +446,25 @@ pub(super) struct Scan {
     /// The number of gaps a verify scan continued past.
     pub resumed: usize,
     unread_stop: Option<Lsn>,
+    /// The last block at or past [`Scan::end`] in its segment that holds a byte other than zero.
+    pub used: Option<Lsn>,
 }
 
 impl Scan {
+    fn begin(from: Lsn) -> Self {
+        Scan {
+            first: None,
+            batches: 0,
+            end: from,
+            last_seq: None,
+            findings: Vec::new(),
+            fatal: None,
+            resumed: 0,
+            unread_stop: None,
+            used: None,
+        }
+    }
+
     /// Returns the block of the batch at [`Scan::end`] the device failed to read, when that
     /// stopped the scan.
     pub(super) fn unread_stop(&self) -> Option<Lsn> {
@@ -599,6 +615,36 @@ pub(super) fn misplaced_below<S: LogSource>(
     below.into_iter().find_map(|at| landed_at(img, at, end))
 }
 
+/// Give `visit` each batch of `img` from the one starting at `from` to `end`, and read nothing
+/// past it. Fail with the start of the first batch before `end` that is not accepted.
+///
+/// Preconditions:
+/// - A [`scan`] of `img` from `from` ended at `end`.
+pub(super) fn each_batch<S: LogSource>(
+    img: &mut LogImage<S>,
+    from: Lsn,
+    end: Lsn,
+    mut visit: impl FnMut(&Batch),
+) -> Result<(), LogFinding> {
+    let (mut pos, mut prev) = (from, None);
+    while pos < end {
+        let batch = accept(img, pos, prev).map_err(|refused| match refused {
+            Refusal::Unreadable(lsn) => LogFinding {
+                lsn,
+                problem: LogProblem::Unreadable,
+            },
+            Refusal::NotAccepted => LogFinding {
+                lsn: pos,
+                problem: LogProblem::Gap,
+            },
+        })?;
+        pos = batch.end(img.block);
+        prev = Some(batch.seq);
+        visit(&batch);
+    }
+    Ok(())
+}
+
 /// Read the batches of `img` from the batch starting at `from`, and classify what lies past them.
 ///
 /// Each accepted batch goes to `visit` as it is read, with whether it is the first after a gap,
@@ -609,16 +655,7 @@ pub(super) fn scan<S: LogSource>(
     mode: Mode,
     mut visit: impl FnMut(&Batch, bool),
 ) -> Scan {
-    let mut out = Scan {
-        first: None,
-        batches: 0,
-        end: from,
-        last_seq: None,
-        findings: Vec::new(),
-        fatal: None,
-        resumed: 0,
-        unread_stop: None,
-    };
+    let mut out = Scan::begin(from);
     let mut after_gap = false;
     let mut pos = from;
     let mut prev = None;
@@ -673,6 +710,14 @@ pub(super) fn scan<S: LogSource>(
                 }
             }
             let slot = img.slot(at);
+            let in_segment = at.get() / img.segment == pos.get() / img.segment;
+            if let Slot::Bytes(b) = &slot
+                && !gapped
+                && in_segment
+                && !blank(b)
+            {
+                out.used = Some(at);
+            }
             // One finding names the first block of each run the device failed to read.
             let after_unread = std::mem::replace(&mut unread, slot == Slot::Unreadable);
             match slot {

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
 
 use super::alloc::edits_by;
-use super::block::{LogImage, LogSource, Slot, blank_prefix, data_lsn, frame};
+use super::block::{LogImage, LogSource, Scan, Slot, blank_prefix, data_lsn, frame};
 use super::create::parent;
 use super::driver::{Driver, Failed};
 use super::page::blank;
@@ -525,52 +525,28 @@ impl Segments {
         ))
     }
 
-    /// Returns the LSN of the last nonzero block past `end` of the segment holding it, when `img`
-    /// holds that segment.
-    fn tail_end<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) -> Option<u64> {
-        let base = end.get() - end.get() % self.segment;
-        if !img.bases().contains(&base) {
-            return None;
-        }
-        let mut last = None;
-        let mut at = end;
-        while at.get() < base + self.segment {
-            let run = img.blank_run(at);
-            if run > 0 {
-                at = at.plus(run);
-                continue;
-            }
-            if let Slot::Bytes(b) = img.slot(at)
-                && !blank(&b)
-            {
-                last = Some(at.get());
-            }
-            at = at.plus(self.block as u64);
-        }
-        last
-    }
-
     /// Returns whether [`Segments::clear_tail`] would find no block to zero and no segment to
     /// remove.
-    pub(crate) fn tail_clear<S: LogSource>(&self, img: &mut LogImage<S>, end: Lsn) -> bool {
-        let base = end.get() - end.get() % self.segment;
-        img.bases().iter().all(|&b| b <= base) && self.tail_end(img, end).is_none()
+    pub(super) fn tail_clear<S: LogSource>(&self, img: &LogImage<S>, s: &Scan) -> bool {
+        let base = s.end.get() - s.end.get() % self.segment;
+        img.bases().iter().all(|&b| b <= base) && s.used.is_none()
     }
 
-    /// Zero every nonzero block of the log past `end` and remove later segments, then force both.
-    pub(crate) fn clear_tail<R: Runtime, S: LogSource>(
+    /// Zero every nonzero block of the log past the end `s`, a recovery scan of `img`, found and
+    /// remove later segments, then force both.
+    pub(super) fn clear_tail<R: Runtime, S: LogSource>(
         &mut self,
         drv: &mut Driver<R>,
-        img: &mut LogImage<S>,
-        end: Lsn,
+        img: &LogImage<S>,
+        s: &Scan,
     ) {
+        let end = s.end;
         let base = end.get() - end.get() % self.segment;
         if img.bases().contains(&base) {
-            let last = self.tail_end(img, end);
             let file = self.segment_file(drv, base);
-            if let Some(last) = last {
+            if let Some(last) = s.used {
                 let from = end.get() - base;
-                let to = last + self.block as u64 - base;
+                let to = last.get() + self.block as u64 - base;
                 drv.write_all(vec![(file, from, AlignedBuf::zeroed((to - from) as usize))]);
             }
             drv.allocate(file, self.segment);
