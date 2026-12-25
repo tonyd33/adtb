@@ -38,7 +38,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo fmt --all --check`: check Rust formatting.
 - `cargo xtask test [ARGS]`: run the tests under a memory limit; ARGS go to
   `cargo nextest run`.
-- `cargo xtask check [REVSET]`: run every check, including the Loom models,
+- `cargo xtask check [REVSET] [--rust-replay]`: run every check, including the Loom models,
   Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
   warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
   it is linked), source-size limits, the module layering, the repository stage, the documentation build with
@@ -61,14 +61,15 @@ For a fresh clone, host prerequisites and optional editor setup, read
   of those two uses and does not declare is found by building it alone. One build stage builds the
   test binaries and, in the same graph, the conformance runner and the `adtb` binary they start,
   with `adtb-shell`'s `testing` feature: no stage runs the binary as shipped, which the `nix` job of
-  CI builds and starts. The build and clippy stages count the builds of each member from cargo's
+  CI builds and starts, failing unless it refuses `serve --only-asked`. The build and clippy stages count the builds of each member from cargo's
   messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
   clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
   no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
-  appears through the Rust client and, beside it, through the TypeScript one of `sdk/typescript/test/corpus` and the Python one of `sdk/python/tests/corpus`, each against
-  `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and compares what each observed with the run in
+  appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--rust-replay`, which CI
+  passes, through the Rust one; without it the stage's log says that replay is left out, and the suite's parity alone sends each case through the Rust client, over the simulated network. Each replays against
+  `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and the stage compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on an operation over 60 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not

@@ -796,17 +796,20 @@ binaries, and the stage starts once the build has passed, beside the suite. It e
 itself: the suite's parity tests write the traces into
 `target/sdk/traces` (§3.1), so one run of a case gives its verdict and
 its trace. The tests of the runner run the few cases they name once
-more, and write no trace the stage reads. The Rust replayer takes each
-trace as it is put in place, and once the suite passed, never before, it
-ends, failing on each case whose trace is not there: one the suite
-skipped, filtered out or never ran included. Beside it run
+more, and write no trace the stage reads. The stage runs
 the TypeScript SDK's type check, its unit and its end-to-end tests, then
-its corpus runner, which takes the traces as the Rust one does, and `tsc`
-over the code it generated. Beside both run the same of the Python SDK:
+its corpus runner, which takes each trace as it is put in place and ends
+once the suite passed, never before, and `tsc`
+over the code it generated. Beside it run the same of the Python SDK:
 its type check by `mypy --strict`, whose cache is `target/mypy`, its unit
 and its end-to-end tests, its corpus runner, and `mypy` once over the code
 it generated of the whole corpus. The comparison for each language follows
-its replay.
+its replay, and fails on each case whose trace is not there: one the
+suite skipped, filtered out or never ran included. The Rust replayer and
+its comparison run beside both in CI, which passes `--rust-replay` to the
+check; without the flag the stage's log says it left them out, and the
+suite's parity sends each case through the Rust client over the simulated
+network.
 
 Each runner serves its copies of the setups in the system's
 temporary directory, at most about 310 MB at once. The Rust replay

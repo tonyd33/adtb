@@ -91,6 +91,10 @@ enum Task {
         /// of the parent of the revset's root.
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
+        /// Also replay the traces of the corpus through the Rust client against `adtb serve`, as CI
+        /// does.
+        #[arg(long)]
+        rust_replay: bool,
     },
     /// Run one stage of `check` in this process.
     #[command(hide = true)]
@@ -107,6 +111,9 @@ enum Task {
         /// Build clippy into `clippy` under the target directory.
         #[arg(long)]
         own_target: bool,
+        /// Also replay the traces through the Rust client.
+        #[arg(long)]
+        rust_replay: bool,
     },
     /// Run the TQL rules `lint/rules.toml` declares, with `tql` from PATH.
     ///
@@ -167,20 +174,24 @@ fn main() -> ExitCode {
         Task::Test { args } => {
             scope::enter("test").and_then(|()| test::run(&Workspace::find()?, &args))
         }
-        Task::Check { revset } => {
-            scope::enter("check").and_then(|()| check::run(&Workspace::find()?, revset.as_deref()))
-        }
+        Task::Check {
+            revset,
+            rust_replay,
+        } => scope::enter("check")
+            .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), rust_replay)),
         Task::Stage {
             stage,
             base,
             test_threads,
             own_target,
+            rust_replay,
         } => check::stage(
             &Workspace::find()?,
             stage,
             base.as_deref(),
             test_threads,
             own_target,
+            rust_replay,
         ),
         Task::Lint { against, counts } => {
             lint::run(&Workspace::find()?.root, against.as_deref(), counts)

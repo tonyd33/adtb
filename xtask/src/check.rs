@@ -107,8 +107,12 @@ impl Stage {
 
 /// Download what the stages read from the network, then run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
-/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when the download or any stage fails.
-pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
+/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. With `rust_replay`, the `sdk` stage also replays the traces through the Rust client. Fails when the download or any stage fails.
+pub(crate) fn run(
+    workspace: &Workspace,
+    revset: Option<&str>,
+    rust_replay: bool,
+) -> Result<(), String> {
     let base = match revset {
         Some(revset) => {
             let base = base(workspace, revset)?;
@@ -146,6 +150,7 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
         program,
         logs,
         base,
+        rust_replay,
         children: Mutex::default(),
     };
     let (sender, ended) = mpsc::channel();
@@ -346,13 +351,15 @@ fn overlap() -> Option<usize> {
 /// stage checks the allowlist, the size stage the budget and the layers stage the upward references
 /// against those at that revision.
 /// With `threads`, the tests and the damage search run that many test threads. With `own_target`,
-/// clippy builds into `clippy` under the target directory.
+/// clippy builds into `clippy` under the target directory. With `rust_replay`, the `sdk` stage also
+/// replays through the Rust client.
 pub(crate) fn stage(
     workspace: &Workspace,
     stage: Stage,
     base: Option<&str>,
     threads: Option<usize>,
     own_target: bool,
+    rust_replay: bool,
 ) -> Result<(), String> {
     let name = stage.name();
     let threads: Vec<OsString> = threads
@@ -367,7 +374,7 @@ pub(crate) fn stage(
                 .write_all(&output)
                 .map_err(|e| format!("{name}: writing cargo's output: {e}"))
         }),
-        Stage::Sdk => sdk::run(workspace),
+        Stage::Sdk => sdk::run(workspace, rust_replay),
         Stage::Tests => test::run_built(workspace, &threads, &sdk::traces(workspace))
             .and_then(|()| sdk::tell_suite_passed(workspace)),
         Stage::Loom => loom(workspace, name),
@@ -388,12 +395,13 @@ pub(crate) fn stage(
     }
 }
 
-/// How a stage starts: this program, the directory of the stages' logs, the allowlist base and the
-/// stages running.
+/// How a stage starts: this program, the directory of the stages' logs, the allowlist base, whether
+/// the traces are replayed through the Rust client too and the stages running.
 struct Launch {
     program: PathBuf,
     logs: PathBuf,
     base: Option<String>,
+    rust_replay: bool,
     children: Mutex<Children>,
 }
 
@@ -471,6 +479,9 @@ impl Launch {
         command.args(["stage", stage.name()]);
         if let Some(base) = &self.base {
             command.args(["--base", base]);
+        }
+        if self.rust_replay && stage == Stage::Sdk {
+            command.arg(sdk::RUST_REPLAY);
         }
         command
             .args(args)

@@ -20,10 +20,10 @@ const IN_A_BUILD_SCRIPT: [&str; 3] = ["adtb-codegen", "adtb-heap-cap", "adtb-lan
 /// diagnostics on standard error.
 pub(crate) const MESSAGES: &str = "json-render-diagnostics";
 
-/// The builds one stage made of each target of each member.
+/// The builds one stage made, by member and target of it.
 #[derive(Debug, Default)]
 pub(crate) struct Builds {
-    made: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    made: BTreeMap<(String, String), BTreeSet<String>>,
 }
 
 impl Builds {
@@ -69,32 +69,29 @@ impl Builds {
         let member = (path.split('#').next())
             .and_then(|dir| dir.rsplit('/').next())
             .ok_or_else(unread)?;
-        let (target, test) = (&message["target"], &message["profile"]["test"]);
-        let (features, files) = (&message["features"], &message["filenames"]);
+        let [target, features, files] = ["target", "features", "filenames"].map(|k| &message[k]);
+        let test = &message["profile"]["test"];
         if !target.is_object() || !test.is_boolean() || !features.is_array() || !files.is_array() {
             return Err(unread());
         }
-        let targets = self.made.entry(member.to_owned()).or_default();
         let target = format!("{} {} test={test}", target["kind"], target["name"]);
-        (targets.entry(target).or_default()).insert(format!("{features} {files}"));
+        let builds = self.made.entry((member.to_owned(), target)).or_default();
+        builds.insert(format!("{features} {files}"));
         Ok(())
     }
 
     /// Returns the builds of both.
     pub(crate) fn and(mut self, other: Self) -> Self {
-        for (member, targets) in other.made {
-            let into = self.made.entry(member).or_default();
-            for (target, builds) in targets {
-                into.entry(target).or_default().extend(builds);
-            }
+        for (target, builds) in other.made {
+            self.made.entry(target).or_default().extend(builds);
         }
         self
     }
 
     /// Fail when a build has a feature of a member on.
     pub(crate) fn featureless(&self, stage: &str) -> Result<(), String> {
-        for (member, targets) in &self.made {
-            if let Some(build) = (targets.values().flatten()).find(|b| !b.starts_with("[] ")) {
+        for ((member, _), builds) in &self.made {
+            if let Some(build) = builds.iter().find(|b| !b.starts_with("[] ")) {
                 return Err(format!(
                     "{stage}: {member} is linted as it ships with features on: {build}"
                 ));
@@ -111,16 +108,10 @@ impl Builds {
         let (_, most) = (MOST.iter().find(|(of, _)| *of == stage))
             .ok_or_else(|| format!("{stage}: no number of builds is stated for it"))?;
         let mut over = String::new();
-        for (member, targets) in &self.made {
+        for ((member, target), builds) in &self.made {
             let most = most + usize::from(IN_A_BUILD_SCRIPT.contains(&member.as_str()));
-            for (target, builds) in targets.iter().filter(|(_, builds)| builds.len() > most) {
-                over.push_str(&format!(
-                    "\n{member}: {} builds of {target}, at most {most}:",
-                    builds.len()
-                ));
-                builds
-                    .iter()
-                    .for_each(|build| over.push_str(&format!("\n  {build}")));
+            if builds.len() > most {
+                over += &format!("\n{member}: {target}, at most {most}: {builds:#?}");
             }
         }
         if over.is_empty() {

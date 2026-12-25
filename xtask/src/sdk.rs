@@ -1,6 +1,6 @@
 //! The `sdk` stage: the traces the suite's parity tests write of the conformance corpus, replayed
-//! through the Rust, the TypeScript and the Python client against `adtb serve`, then compared with
-//! the runs in process; and the SDKs' edition descriptors, and the type check and the tests of each.
+//! through the TypeScript and the Python client, and in CI the Rust one, against `adtb serve`, then
+//! compared with the runs in process; and the SDKs' edition descriptors, and the type check and the tests of each.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,9 @@ use crate::step::{self, Cost};
 use crate::workspace::Workspace;
 
 pub(crate) const STEP: &str = "sdk";
+
+/// The flag of `xtask check` and `xtask stage sdk` that adds the replay through the Rust client.
+pub(crate) const RUST_REPLAY: &str = "--rust-replay";
 
 /// Returns the directory the stage keeps its files in.
 fn home(workspace: &Workspace) -> PathBuf {
@@ -49,8 +52,8 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
         .map_err(|e| format!("{STEP}: writing {}: {e}", told.display()))
 }
 
-/// Replay each trace the suite writes through the Rust, the TypeScript and the Python client as the
-/// suite puts it in place, until the suite passed, and compare what each observed with the run in
+/// Replay each trace the suite writes through the TypeScript and the Python client, and with
+/// `rust_replay` through the Rust one, else saying that it is left out, as the suite puts it in place, until the suite passed, and compare what each observed with the run in
 /// process. Before the replay of an SDK check the SDK, and after it the types of all the code its
 /// generator wrote of the traces' descriptors. Before all check the edition descriptors they share.
 /// Each step is a process group of its own that is killed once the step ends.
@@ -59,7 +62,7 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
 ///
 /// Preconditions:
 /// - Whoever runs the suite kills this stage when the suite does not pass, since the replay waits.
-pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
+pub(crate) fn run(workspace: &Workspace, rust_replay: bool) -> Result<(), String> {
     let runner = workspace.target.join("debug").join("adtb-conformance");
     let traces = traces(workspace);
     let passed = suite_passed(workspace);
@@ -73,6 +76,7 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
         command.args(args).current_dir(&workspace.root);
         grouped(command)
     };
+    let compared = |lang| corpus(&["--parity", "--compare", dir, "--observed", lang]);
     corpus(&["certs", dir])?;
     editions(&workspace.root.join("sdk/editions"), Path::new(server))?;
     let ended = thread::scope(|s| {
@@ -88,7 +92,7 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
                 .args(["--disallow-any-expr", "--follow-imports=silent"])
                 .arg(traces.join("generated-python"));
             grouped(types)?;
-            corpus(&["--parity", "--compare", dir, "--observed", "python"])
+            compared("python")
         });
         let typescript = s.spawn(|| {
             typescript(workspace, &traces)?;
@@ -100,13 +104,18 @@ pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
             let mut types = Command::new("tsc");
             types.args(["-p", dir]).current_dir(sources(workspace));
             grouped(types)?;
-            corpus(&["--parity", "--compare", dir, "--observed", "typescript"])
+            compared("typescript")
         });
-        let replay = [
-            "--parity", "--replay", dir, "--until", passed, "--adtb", server,
-        ];
-        let rust = corpus(&replay)
-            .and_then(|()| corpus(&["--parity", "--compare", dir, "--observed", "rust"]));
+        let rust = if rust_replay {
+            corpus(&[
+                "--parity", "--replay", dir, "--until", passed, "--adtb", server,
+            ])
+            .and_then(|()| compared("rust"))
+        } else {
+            step::say(format_args!(
+                "{STEP}: left out the replay through the Rust client, which {RUST_REPLAY} adds"
+            ))
+        };
         let joined = [(typescript, "TypeScript"), (python, "Python")].map(|(checks, name)| {
             (checks.join()).unwrap_or_else(|_| Err(format!("{STEP}: the {name} checks panicked")))
         });
