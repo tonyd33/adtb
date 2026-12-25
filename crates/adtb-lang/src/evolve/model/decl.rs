@@ -247,7 +247,11 @@ impl Model {
             Item::Set(s) => {
                 let set = &self.sets[&s];
                 for m in &set.members {
-                    if let Some((Space::Shared, c)) = m.objects().next() {
+                    if let Some(Obj {
+                        space: Space::Shared,
+                        id: c,
+                    }) = m.objects().next()
+                    {
                         clauses.push(Clause::Member { ctor: c });
                     }
                 }
@@ -511,13 +515,13 @@ impl Model {
         let rel = &self.relations[&r];
         let own: Vec<Obj> = rel.ty.objects().collect();
         let sets = self.sets_of(r);
-        let names = |t: &Term| t.objects().any(|o| o == (Space::Shared, r));
+        let names = |t: &Term| t.objects().any(|o| o == Space::Shared.obj(r));
         for (i, d) in self.decls.iter().enumerate() {
             match d.item {
                 Item::Held(..) => return Err(unbuilt),
                 Item::Relation(x) if x == r => {}
                 Item::Set(s) if sets.contains(&s) => {}
-                Item::Type(t) if own.contains(&(Space::Shared, t)) => {}
+                Item::Type(t) if own.contains(&Space::Shared.obj(t)) => {}
                 item => {
                     if let Item::Type(t) = item {
                         for f in self.fields_of(t) {
@@ -530,7 +534,7 @@ impl Model {
                             }
                         }
                     }
-                    if self.item_objects(item).contains(&(Space::Shared, r)) {
+                    if self.item_objects(item).contains(&Space::Shared.obj(r)) {
                         return refuse(format!(
                             "`drop relation {}` is refused while {} names it",
                             rel.name,
@@ -552,12 +556,12 @@ impl Model {
         obj: Obj,
         to: &ast::Ident,
     ) -> Res<(Resolved, Vec<Clause>)> {
-        let (space, id) = obj;
+        let Obj { space, id } = obj;
         let (at, to) = (to.span, to.text.clone());
         let resolved = match space {
             Space::Shared if self.types.contains_key(&id) => {
                 let module = self
-                    .module_of((space, id))
+                    .module_of(Obj { space, id })
                     .expect("a declared type")
                     .to_string();
                 if self.type_named(&module, &to).is_some() {
@@ -576,7 +580,7 @@ impl Model {
             }
             Space::Shared if self.relations.contains_key(&id) => {
                 let module = self
-                    .module_of((space, id))
+                    .module_of(Obj { space, id })
                     .expect("a declared relation")
                     .to_string();
                 self.schema_now(run)?;
@@ -703,8 +707,8 @@ impl Model {
                     .flat_map(Term::held_names)
                     .map(|n| {
                         n.iter()
-                            .filter(|o| o.0 == Space::Field)
-                            .map(|o| o.1)
+                            .filter(|o| o.space == Space::Field)
+                            .map(|o| o.id)
                             .collect()
                     })
                     .collect();

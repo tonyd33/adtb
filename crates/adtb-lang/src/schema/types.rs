@@ -585,9 +585,12 @@ impl Resolver<'_> {
             TypeName::Decl(def) => {
                 arity(schema.ty(def).params.len())?;
                 let targs = self.type_args(args, fns.under(FN_TYPE_ARGUMENT), ordered_args)?;
-                if def == schema.prelude().span() {
-                    ordered_args.push(OrderedArg { ty: targs[0].clone(), file: self.file, span: t.span });
-                }
+                let ordered = def == schema.prelude().span();
+                ordered_args.extend(ordered.then(|| OrderedArg {
+                    ty: targs[0].clone(),
+                    file: self.file,
+                    span: t.span,
+                }));
                 Ok(Ty::Data {
                     def,
                     args: targs,

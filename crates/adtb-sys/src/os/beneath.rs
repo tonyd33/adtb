@@ -128,7 +128,7 @@ pub(super) fn perform(files: &Files, root: &File, op: Op) -> Outcome {
         Op::CreateDir { dir } => io(leaf(root, &dir)).and_then(|(at, name)| create_dir(&at, &name)),
         other => panic!("a `Beneath` op runs a path op, not {:?}", other.kind()),
     };
-    (None, result)
+    Outcome { buf: None, result }
 }
 
 fn io<T>(r: io::Result<T>) -> Result<T, IoError> {

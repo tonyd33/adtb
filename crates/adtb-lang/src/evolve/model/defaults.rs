@@ -313,7 +313,7 @@ impl Model {
                 return broken("an added default the model does not print");
             };
             self.clause_typed(run, r, k, None)?;
-            self.unbuilt_clauses.insert((Space::Default, default));
+            self.unbuilt_clauses.insert(Space::Default.obj(default));
             let value = run.late(Late::Default {
                 relation: r,
                 default,

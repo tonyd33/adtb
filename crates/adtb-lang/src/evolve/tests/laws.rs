@@ -4,7 +4,7 @@ use super::ids::{Desc, by_desc, type_name};
 use super::revert::headed;
 use super::*;
 use crate::evolve::resolved::Reached;
-use crate::ids::Space;
+use crate::ids::{Obj, Space};
 
 /// The fixture holding the source the cases start from, the operators refused alone on it, and
 /// the cases of reverts after later migrations; its format is its header.
@@ -298,11 +298,11 @@ enum Target {
 type Held = (String, Privilege, bool, bool);
 
 fn grants(s: &Source, objects: &BTreeMap<Object, u64>) -> Vec<Held> {
-    let by_id: BTreeMap<(Space, u64), &Object> = objects
+    let by_id: BTreeMap<Obj, &Object> = objects
         .iter()
-        .map(|(o, id)| ((o.space(), *id), o))
+        .map(|(o, id)| (o.space().obj(*id), o))
         .collect();
-    let of = |space: Space, id: u64| by_id.get(&(space, id)).map(|o| (*o).clone());
+    let of = |space: Space, id: u64| by_id.get(&Obj { space, id }).map(|o| (*o).clone());
     let shared = |id: &u64| of(Space::Shared, *id);
     let target = |t: &GrantTarget| {
         let rel = shared(&t.relation);
@@ -359,23 +359,23 @@ fn id_changes(
         objects(mid, "after the operator"),
         objects(now, "after the revert"),
     );
-    let held_base: BTreeSet<(Space, u64)> = objects(base, "before the case")
+    let held_base: BTreeSet<Obj> = objects(base, "before the case")
         .iter()
-        .map(|(o, id)| (o.space(), *id))
+        .map(|(o, id)| o.space().obj(*id))
         .collect();
-    let held = |m: &BTreeMap<Object, u64>| -> BTreeSet<(Space, u64)> {
-        m.iter().map(|(o, id)| (o.space(), *id)).collect()
+    let held = |m: &BTreeMap<Object, u64>| -> BTreeSet<Obj> {
+        m.iter().map(|(o, id)| o.space().obj(*id)).collect()
     };
     let (held_was, held_mid) = (held(&ow), held(&om));
     let held_cased = held(&objects(cased, "after the case"));
     let later = |o: &Object, id: u64| {
-        !held_cased.contains(&(o.space(), id)) && !held_base.contains(&(o.space(), id))
+        !held_cased.contains(&o.space().obj(id)) && !held_base.contains(&o.space().obj(id))
     };
     let mut out = Vec::new();
     let mut twinned = BTreeSet::new();
     for (o, &id) in &ow {
         let got = on.get(o).copied();
-        if !held_base.contains(&(o.space(), id)) {
+        if !held_base.contains(&o.space().obj(id)) {
             let d = unnumbered(o);
             if [&ow, &om, &on].iter().any(|m| twins(m, &d).len() > 1) {
                 if twinned.insert(d.clone()) {
@@ -385,7 +385,7 @@ fn id_changes(
                         .collect();
                     let now: Vec<u64> = twins(&on, &d)
                         .into_iter()
-                        .filter(|&i| !held_base.contains(&(d.space(), i)))
+                        .filter(|&i| !held_base.contains(&d.space().obj(i)))
                         .collect();
                     if now != want {
                         out.push(format!(
@@ -399,12 +399,15 @@ fn id_changes(
             if want.is_none() || got != want {
                 out.push(format!("{o:?}, created by a later migration, keeps no id"));
             }
-        } else if held_mid.contains(&(o.space(), id)) {
+        } else if held_mid.contains(&o.space().obj(id)) {
             if got != Some(id) {
                 out.push(format!("{o:?} keeps no id"));
             }
         } else if got.is_some_and(|g| {
-            held_was.contains(&(o.space(), g)) || held_mid.contains(&(o.space(), g))
+            held_was.contains(&Obj {
+                space: o.space(),
+                id: g,
+            }) || held_mid.contains(&o.space().obj(g))
         }) {
             out.push(format!("{o:?} is created again with an id held before"));
         } else if got.is_none() {
@@ -445,12 +448,12 @@ fn later_id(
 fn fresh_order(
     [mid, now]: [&Source; 2],
     on: &BTreeMap<Object, u64>,
-    held_was: &BTreeSet<(Space, u64)>,
-    held_mid: &BTreeSet<(Space, u64)>,
+    held_was: &BTreeSet<Obj>,
+    held_mid: &BTreeSet<Obj>,
 ) -> Vec<String> {
     let mut fresh: BTreeMap<Space, Vec<u64>> = BTreeMap::new();
     for (o, &id) in on {
-        if !held_was.contains(&(o.space(), id)) && !held_mid.contains(&(o.space(), id)) {
+        if !held_was.contains(&o.space().obj(id)) && !held_mid.contains(&o.space().obj(id)) {
             fresh.entry(o.space()).or_default().push(id);
         }
     }
@@ -472,12 +475,12 @@ fn fresh_order(
 fn ctor_order(
     now: &Source,
     on: &BTreeMap<Object, u64>,
-    held_was: &BTreeSet<(Space, u64)>,
-    held_mid: &BTreeSet<(Space, u64)>,
+    held_was: &BTreeSet<Obj>,
+    held_mid: &BTreeSet<Obj>,
 ) -> Vec<String> {
     let schema = now.schema().unwrap_or_else(|e| panic!("builds: {e:?}"));
     let fresh = |id: u64| {
-        !held_was.contains(&(Space::Shared, id)) && !held_mid.contains(&(Space::Shared, id))
+        !held_was.contains(&Space::Shared.obj(id)) && !held_mid.contains(&Space::Shared.obj(id))
     };
     let mut out = Vec::new();
     for (i, t) in schema.types.iter().enumerate() {
@@ -840,14 +843,14 @@ fn lawful(src: &Source, text: &str, seen: &mut Seen) -> Option<Source> {
                     "{text}\nnext of {space:?} falls"
                 );
             }
-            let held: BTreeSet<(Space, u64)> = src
+            let held: BTreeSet<Obj> = src
                 .ids
                 .iter()
-                .map(|(k, &id)| (k.kind().space(), id))
+                .map(|(k, &id)| k.kind().space().obj(id))
                 .collect();
             for (k, &id) in &next.ids {
                 let space = k.kind().space();
-                if id < crate::ids::FIRST_LOG_ID || held.contains(&(space, id)) {
+                if id < crate::ids::FIRST_LOG_ID || held.contains(&Obj { space, id }) {
                     continue;
                 }
                 let from = src

@@ -5,7 +5,7 @@ use jiff::tz::{AmbiguousOffset, TimeZone};
 use super::super::Fault;
 
 pub(super) use adtb_lang::calendar::MICROS_PER_DAY;
-use adtb_lang::calendar::date_in_range;
+use adtb_lang::calendar::{CivilDate, date_in_range};
 
 /// Microseconds in 400 Gregorian years, after which the calendar and its weekdays repeat.
 const CYCLE: i64 = 146_097 * MICROS_PER_DAY;
@@ -19,14 +19,6 @@ pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
-}
-
-/// A date of the proleptic Gregorian calendar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CivilDate {
-    pub(super) year: i64,
-    pub(super) month: u32,
-    pub(super) day: u32,
 }
 
 /// Returns the date `z` days after 1970-01-01.

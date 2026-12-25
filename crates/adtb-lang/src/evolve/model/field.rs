@@ -163,7 +163,10 @@ impl Model {
         let schema = compiled.schema();
         let def = self.def_in(schema, t).expect("a type the model holds");
         let module = schema
-            .module_named(self.module_of((Space::Shared, t)).expect("a declared type"))
+            .module_named(
+                self.module_of(Space::Shared.obj(t))
+                    .expect("a declared type"),
+            )
             .expect("the type's module");
         let td = schema.ty(def);
         let filled: Vec<u32> = ctors

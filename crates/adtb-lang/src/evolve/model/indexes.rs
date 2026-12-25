@@ -288,10 +288,14 @@ impl Part {
     fn reach(&self, model: &Model) -> Option<Vec<u64>> {
         match self {
             Part::Held {
-                obj: (Space::Set, s),
+                obj:
+                    Obj {
+                        space: Space::Set,
+                        id: s,
+                    },
                 ..
             } => model.sets.contains_key(s).then(|| model.set_reach(*s)),
-            Part::Held { obj, .. } => Some(vec![obj.1]),
+            Part::Held { obj, .. } => Some(vec![obj.id]),
             Part::Gone { reach, .. } => Some(reach.clone()),
         }
     }
@@ -376,8 +380,8 @@ impl Elem {
         self.term.held_names().into_iter().find_map(|ids| {
             let mut fields = ids
                 .iter()
-                .filter(|o| o.0 == Space::Field && name(o.1).is_some())
-                .map(|o| o.1);
+                .filter(|o| o.space == Space::Field && name(o.id).is_some())
+                .map(|o| o.id);
             let first = fields.next()?;
             let other = fields.find(|&f| name(f) != name(first))?;
             Some(NamedApart { first, other })
@@ -498,7 +502,7 @@ impl Held {
         self.scope
             .parts()
             .iter()
-            .map(|p| p.obj().filter(|o| o.0 == Space::Shared).map(|o| o.1))
+            .map(|p| p.obj().filter(|o| o.space == Space::Shared).map(|o| o.id))
             .collect()
     }
 
@@ -509,8 +513,11 @@ impl Held {
             .iter()
             .filter_map(Part::obj)
             .map(|o| match o {
-                (Space::Set, s) => Clause::Scope { set: s },
-                (_, c) => Clause::Member { ctor: c },
+                Obj {
+                    space: Space::Set,
+                    id: s,
+                } => Clause::Scope { set: s },
+                Obj { id: c, .. } => Clause::Member { ctor: c },
             })
             .collect()
     }
@@ -519,7 +526,7 @@ impl Held {
     pub(super) fn names_field(&self, f: u64) -> bool {
         self.elems
             .iter()
-            .any(|e| e.objects().any(|o| o == (Space::Field, f)))
+            .any(|e| e.objects().any(|o| o == Space::Field.obj(f)))
     }
 
     /// Returns the objects its elements and scope name.
@@ -536,7 +543,7 @@ impl Held {
         let parts = self.scope.parts();
         let lists = |p: &Part| {
             p.obj()
-                .is_some_and(|o| o.0 == Space::Shared && gone.contains(&o.1))
+                .is_some_and(|o| o.space == Space::Shared && gone.contains(&o.id))
         };
         if !parts.iter().any(lists) {
             return None;
@@ -545,7 +552,7 @@ impl Held {
         let mut seen: Vec<Obj> = Vec::new();
         for p in parts {
             let objs: Vec<Obj> = match p.obj() {
-                Some(_) if lists(p) => by.iter().map(|&b| (Space::Shared, b)).collect(),
+                Some(_) if lists(p) => by.iter().map(|&b| Space::Shared.obj(b)).collect(),
                 Some(o) => vec![o],
                 None => {
                     out.push(p.clone());
@@ -557,8 +564,8 @@ impl Held {
                     continue;
                 }
                 seen.push(o);
-                out.push(if o.0 == Space::Shared {
-                    Part::held(o, &model.ctors[&o.1].name).copying(p.origin())
+                out.push(if o.space == Space::Shared {
+                    Part::held(o, &model.ctors[&o.id].name).copying(p.origin())
                 } else {
                     p.clone()
                 });
@@ -633,9 +640,9 @@ impl Held {
         for p in scope {
             let (id, cs) = match p {
                 DropPart::Held(o) => {
-                    let cs = match o.0 {
-                        Space::Set => model.set_reach(o.1),
-                        _ => vec![o.1],
+                    let cs = match o.space {
+                        Space::Set => model.set_reach(o.id),
+                        _ => vec![o.id],
                     };
                     (PartId::Held(*o), cs)
                 }
@@ -691,7 +698,7 @@ impl Held {
                     from,
                 } => match now.get(key) {
                     Some(&obj) => *p = Part::held(obj, written).copying(from.take()),
-                    None => reach.retain(|&c| live((Space::Shared, c))),
+                    None => reach.retain(|&c| live(Space::Shared.obj(c))),
                 },
                 Part::Held { .. } => {}
             }
@@ -1291,7 +1298,7 @@ impl Model {
         self.sets.get(&set).map_or(Vec::new(), |s| {
             s.members
                 .iter()
-                .filter_map(|m| m.objects().next().map(|o| o.1))
+                .filter_map(|m| m.objects().next().map(|o| o.id))
                 .collect()
         })
     }
@@ -1395,7 +1402,9 @@ impl Model {
                 };
                 let of = |x: u64| -> (&str, &str) {
                     let field = &self.fields[&x];
-                    let owner = self.name((Space::Shared, field.owner)).unwrap_or_default();
+                    let owner = self
+                        .name(Space::Shared.obj(field.owner))
+                        .unwrap_or_default();
                     (field.name.as_str(), owner)
                 };
                 let ((fname, fowner), (gname, gowner)) = (of(f), of(g));

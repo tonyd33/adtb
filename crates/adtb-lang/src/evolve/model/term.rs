@@ -581,7 +581,7 @@ impl Term {
                 && *k == by
             {
                 *p = Piece::Name {
-                    ids: vec![(Space::Shared, relation)],
+                    ids: vec![Space::Shared.obj(relation)],
                     written: std::mem::take(written),
                     pun: false,
                     from: from.take(),
@@ -606,8 +606,8 @@ impl Term {
                     pun,
                     from,
                 } => {
-                    if ids.iter().any(|&o| live(o) || o.1 < FIRST_LOG_ID) {
-                        ids.retain(|&o| live(o) || o.1 < FIRST_LOG_ID);
+                    if ids.iter().any(|&o| live(o) || o.id < FIRST_LOG_ID) {
+                        ids.retain(|&o| live(o) || o.id < FIRST_LOG_ID);
                         continue;
                     }
                     *p = Piece::Dropped {
@@ -661,7 +661,7 @@ impl Term {
     /// Append name `written`, held by the id `id` of `space` when it is `Some`.
     pub(in crate::evolve) fn push_name(&mut self, written: &str, space: Space, id: Option<u64>) {
         self.0.push(Piece::Name {
-            ids: id.map(|id| (space, id)).into_iter().collect(),
+            ids: id.map(|id| Obj { space, id }).into_iter().collect(),
             written: written.to_string(),
             pun: false,
             from: None,
@@ -713,10 +713,10 @@ impl Term {
     pub(in crate::evolve) fn aliased(mut self, space: Space, id: u64, also: u64) -> Term {
         for p in &mut self.0 {
             if let Piece::Name { ids, .. } = p
-                && ids.contains(&(space, id))
-                && !ids.contains(&(space, also))
+                && ids.contains(&Obj { space, id })
+                && !ids.contains(&Obj { space, id: also })
             {
-                ids.push((space, also));
+                ids.push(Obj { space, id: also });
                 ids.sort_unstable();
             }
         }
@@ -728,8 +728,8 @@ impl Term {
     pub(in crate::evolve) fn mapped(mut self, again: &Recreated) -> Term {
         for p in &mut self.0 {
             if let Piece::Name { ids, .. } = p {
-                for (s, id) in ids.iter_mut() {
-                    if let Some(&to) = again.get(&(*s, *id)) {
+                for Obj { space: s, id } in ids.iter_mut() {
+                    if let Some(&to) = again.get(&Obj { space: *s, id: *id }) {
                         *id = to;
                     }
                 }

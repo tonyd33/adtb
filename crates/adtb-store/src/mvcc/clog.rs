@@ -6,7 +6,7 @@ use crate::storage::{
     StaleCopy, Unsettled, flags, format, header_edit, kind, kind_fault, lsn,
 };
 
-use super::{Also, Status, StatusError, Xid};
+use super::{CommitChanges, Status, StatusError, Xid};
 
 /// A status page holding ids in progress.
 #[derive(Debug)]
@@ -812,7 +812,7 @@ impl CommitLog {
         x: Xid,
         wall_nanos: u64,
         migrated: Option<u64>,
-        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
         let pages: Vec<Pid> = std::iter::once(pid)

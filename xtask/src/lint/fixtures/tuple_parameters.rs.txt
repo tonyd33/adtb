@@ -32,3 +32,9 @@ fn named(p: Pair, f: fn((u8, u16))) -> (u8, u16) {
     }
     (a, b)
 }
+type Near<'a> = (u8, &'a u16);
+fn near(n: Near) {}
+fn near_ref(n: &self::Near<'_>) {}
+fn far(n: other::Near, m: Option<Near>) {}
+type Alone = (u8,);
+fn alone(a: Alone) {}

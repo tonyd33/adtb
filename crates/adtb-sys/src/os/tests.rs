@@ -261,7 +261,7 @@ fn run(files: &Files, op: Op) -> Outcome {
 }
 
 fn ok(files: &Files, op: Op) -> Done {
-    let (_, done) = run(files, op);
+    let Outcome { result: done, .. } = run(files, op);
     done.expect("the op succeeds")
 }
 
@@ -329,7 +329,7 @@ fn a_crash_settles_a_removal_the_device_finished_before_its_completion() {
         }) else {
             panic!("seed {seed}: the removal is admitted")
         };
-        assert_eq!(Ok(Done::Removed), files.perform(op).1, "seed {seed}");
+        assert_eq!(Ok(Done::Removed), files.perform(op).result, "seed {seed}");
         files.crash();
         stored(&dir).is_none()
     });
@@ -348,7 +348,11 @@ fn a_crash_may_undo_a_creation_the_device_finished_before_its_completion() {
         }) else {
             panic!("seed {seed}: the open is admitted")
         };
-        let (_, Ok(Done::Opened { .. })) = files.perform(op) else {
+        let Outcome {
+            result: Ok(Done::Opened { .. }),
+            ..
+        } = files.perform(op)
+        else {
             panic!("seed {seed}: the device opens it")
         };
         files.crash();
@@ -384,7 +388,7 @@ fn a_rotted_bit_never_reverts_a_write_completed_after_the_read() {
             buf: block(2),
         },
     );
-    let (buf, done) = files.complete(after, read);
+    let Outcome { buf, result: done } = files.complete(after, read);
     assert_eq!(Ok(Done::Read(SECTOR)), done);
     let flipped =
         |bytes: &[u8], from: u8| -> u32 { bytes.iter().map(|b| (b ^ from).count_ones()).sum() };
@@ -410,7 +414,7 @@ fn in_flight_across(seed: u64, between: impl FnOnce(&Files, FileId)) -> bool {
     let out = files.perform(op);
     assert_eq!(
         Ok(Done::Written),
-        files.complete(after, out).1,
+        files.complete(after, out).result,
         "seed {seed}"
     );
     files.crash();
@@ -429,7 +433,7 @@ fn in_flight_across(seed: u64, between: impl FnOnce(&Files, FileId)) -> bool {
 fn a_force_leaves_a_write_still_in_flight_unforced() {
     both_ways("the write", |seed| {
         in_flight_across(seed, |files, file| {
-            assert_eq!(Ok(Done::Synced), run(files, Op::Sync { file }).1);
+            assert_eq!(Ok(Done::Synced), run(files, Op::Sync { file }).result);
         })
     });
 }
@@ -445,7 +449,7 @@ fn a_failed_force_leaves_a_write_still_in_flight_unforced() {
                 fail_p: 1.0,
                 ..faults(seed)
             });
-            assert_eq!(Err(IoError::Failed), run(files, Op::Sync { file }).1);
+            assert_eq!(Err(IoError::Failed), run(files, Op::Sync { file }).result);
             files.set_faults(faults(seed));
         })
     });
@@ -510,11 +514,11 @@ fn a_read_rots_no_sector_a_write_in_flight_covers() {
     }) else {
         panic!("the write is admitted")
     };
-    let (buf, done) = files.complete(read_after, read);
+    let Outcome { buf, result: done } = files.complete(read_after, read);
     assert_eq!(Ok(Done::Read(SECTOR)), done);
     assert_eq!(*block(1), *buf.expect("the buffer"));
     let out = files.perform(op);
-    assert_eq!(Ok(Done::Written), files.complete(write_after, out).1);
+    assert_eq!(Ok(Done::Written), files.complete(write_after, out).result);
     assert_eq!(Vec::<super::Damage>::new(), files.damage());
     assert_eq!(Some((*block(2)).to_vec()), stored(&dir));
 }
@@ -538,7 +542,7 @@ fn a_crash_that_loses_the_rewrite_of_a_rotted_sector_brings_its_damage_back() {
             offset: 0,
             buf: AlignedBuf::zeroed(SECTOR),
         };
-        let (rotted, _) = run(&files, read);
+        let Outcome { buf: rotted, .. } = run(&files, read);
         let rotted = rotted.expect("the buffer");
         files.set_faults(faults(seed));
         let buf = block(2);
@@ -608,7 +612,7 @@ fn write(files: &Files, file: FileId, sector: u64, byte: u8) {
 
 /// Returns the bytes of sector number `sector` of `file`, or the error the read failed with.
 fn read(files: &Files, file: FileId, sector: u64) -> Result<Vec<u8>, IoError> {
-    let (buf, done) = run(
+    let Outcome { buf, result: done } = run(
         files,
         Op::Read {
             file,
@@ -722,7 +726,10 @@ fn admit_sync(
             fail_p: 1.0,
             ..faults(seed)
         });
-        let Err((_, refused)) = files.admit(Op::Sync { file }) else {
+        let Err(Outcome {
+            result: refused, ..
+        }) = files.admit(Op::Sync { file })
+        else {
             panic!("seed {seed}: the force is refused at its admission")
         };
         assert_eq!(Err(IoError::Failed), refused, "seed {seed}");
@@ -753,10 +760,10 @@ fn overlapping(seed: u64, ends: [Ends; 2], order: [usize; 2]) -> Option<u8> {
         };
         let (out, expected) = match ends[k] {
             Ends::Forces => (files.perform(op), Ok(Done::Synced)),
-            Ends::Fails => ((None, Err(IoError::Failed)), Err(IoError::Failed)),
+            Ends::Fails => (Outcome::failed(IoError::Failed), Err(IoError::Failed)),
             Ends::Cut | Ends::Refused => continue,
         };
-        assert_eq!(expected, files.complete(after, out).1, "seed {seed}");
+        assert_eq!(expected, files.complete(after, out).result, "seed {seed}");
     }
     files.crash();
     stored(&dir).and_then(fill)

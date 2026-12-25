@@ -76,7 +76,7 @@ impl Model {
             }
             Undo::Unnest(ty, products) => {
                 let Some(QualifiedName { module, name: t }) =
-                    self.spelled_obj((Space::Shared, *ty))
+                    self.spelled_obj(Space::Shared.obj(*ty))
                 else {
                     return broken(UNHELD);
                 };
@@ -193,7 +193,6 @@ impl Model {
         Ok(())
     }
 
-    /// Put back constructor `readded`.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn readd(
         &mut self,
@@ -339,9 +338,9 @@ impl Model {
                 .get_mut(&s)
                 .expect("a held set")
                 .members
-                .push(Term::name((Space::Shared, c), &name));
+                .push(Term::name(Space::Shared.obj(c), &name));
         }
-        let again: inverse::Recreated = [((Space::Shared, ctor), c)].into_iter().collect();
+        let again: inverse::Recreated = BTreeMap::from([(Space::Shared.obj(ctor), c)]);
         placed.sort_by_key(|p| std::cmp::Reverse(p.1));
         for (item, at, first, texts) in placed {
             let mut joined = String::new();
@@ -474,7 +473,7 @@ impl Model {
             if f != holder {
                 self.forget_defaults(&[f]);
                 self.fields.remove(&f);
-                merged.insert((Space::Field, f), (Space::Field, holder));
+                merged.insert(Space::Field.obj(f), Space::Field.obj(holder));
             }
         }
         self.terms_mut(&mut |x| x.remap(&merged));

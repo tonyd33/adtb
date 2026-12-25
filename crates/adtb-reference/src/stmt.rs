@@ -632,10 +632,9 @@ impl Run<'_, '_> {
         Ok(out)
     }
 
-    /// Evaluate the upsert `t` over its proposed `rows`, adding its effects to `out`. Returns
-    /// its binding.
-    /// Returns the rows `body` computes for each of a file's `records`, bound to `x`. A record that does not convert, or whose computation reaches `reject`, goes to
-    /// `rejected`, or rejects the statement with `BadInput` when there is none.
+    /// Returns the rows `body` computes for each of a file's `records`, bound to `x`. A record that
+    /// does not convert, or whose computation reaches `reject`, goes to `rejected`, or rejects the
+    /// statement with `BadInput` when there is none.
     fn file_records(
         &self,
         h: &Here,

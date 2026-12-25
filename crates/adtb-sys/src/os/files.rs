@@ -19,7 +19,24 @@ pub(crate) struct Files {
     faults: Option<Mutex<Injector>>,
 }
 
-pub(crate) type Outcome = (Option<AlignedBuf>, Result<Done, IoError>);
+/// How an op ended.
+#[derive(Debug)]
+pub(crate) struct Outcome {
+    /// The buffer it took, if any.
+    pub(crate) buf: Option<AlignedBuf>,
+    pub(crate) result: Result<Done, IoError>,
+}
+
+impl Outcome {
+    /// Returns the outcome `result` of an op that took no buffer.
+    pub(crate) fn bare(result: Result<Done, IoError>) -> Outcome {
+        Outcome { buf: None, result }
+    }
+
+    pub(crate) fn failed(why: IoError) -> Outcome {
+        Outcome::bare(Err(why))
+    }
+}
 
 pub(crate) fn error(e: &io::Error) -> IoError {
     match e.kind() {
@@ -172,42 +189,46 @@ impl Files {
     /// Run `op` to completion on the calling thread.
     pub(crate) fn perform(&self, op: Op) -> Outcome {
         match op {
-            Op::Open { path, how } => (None, self.open(&path, how)),
-            Op::CreateNew { path } => (None, self.create_new(&path)),
+            Op::Open { path, how } => Outcome::bare(self.open(&path, how)),
+            Op::CreateNew { path } => Outcome::bare(self.create_new(&path)),
             Op::Read { file, offset, buf } => self.read(file, offset, buf),
             Op::Write { file, offset, buf } => {
                 let r = put(&self.file(file), offset, &buf);
-                (Some(buf), done(r, |()| Done::Written))
+                Outcome {
+                    buf: Some(buf),
+                    result: done(r, |()| Done::Written),
+                }
             }
-            Op::Size { file } => (
-                None,
-                done(self.file(file).metadata(), |m| Done::Size(m.len())),
-            ),
-            Op::Allocate { file, len } => (
-                None,
-                done(allocate(&self.file(file), len), |()| Done::Allocated),
-            ),
-            Op::Sync { file } => (None, done(self.file(file).sync_data(), |()| Done::Synced)),
-            Op::SyncDir { dir } => (None, done(sync_dir(&self.path(&dir)), |()| Done::Synced)),
-            Op::List { dir } => (None, done(self.list(&dir), Done::Listed)),
-            Op::Remove { path } => (
-                None,
-                done(fs::remove_file(self.path(&path)), |()| Done::Removed),
-            ),
-            Op::RemoveDir { path } => (
-                None,
-                done(fs::remove_dir(self.path(&path)), |()| Done::Removed),
-            ),
-            Op::Rename { from, to, replace } => (
-                None,
+            Op::Size { file } => {
+                Outcome::bare(done(self.file(file).metadata(), |m| Done::Size(m.len())))
+            }
+            Op::Allocate { file, len } => {
+                Outcome::bare(done(allocate(&self.file(file), len), |()| Done::Allocated))
+            }
+            Op::Sync { file } => {
+                Outcome::bare(done(self.file(file).sync_data(), |()| Done::Synced))
+            }
+            Op::SyncDir { dir } => {
+                Outcome::bare(done(sync_dir(&self.path(&dir)), |()| Done::Synced))
+            }
+            Op::List { dir } => Outcome::bare(done(self.list(&dir), Done::Listed)),
+            Op::Remove { path } => {
+                Outcome::bare(done(fs::remove_file(self.path(&path)), |()| Done::Removed))
+            }
+            Op::RemoveDir { path } => {
+                Outcome::bare(done(fs::remove_dir(self.path(&path)), |()| Done::Removed))
+            }
+            Op::Rename { from, to, replace } => Outcome::bare(
                 rename(&self.path(&from), &self.path(&to), replace).map(|()| Done::Renamed),
             ),
-            Op::CreateDir { dir } => (None, create_dir(&self.path(&dir)).map_err(|e| error(&e))),
+            Op::CreateDir { dir } => {
+                Outcome::bare(create_dir(&self.path(&dir)).map_err(|e| error(&e)))
+            }
             Op::Close { file } => {
                 let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
                 let slot = open.get_mut(file.get() as usize).and_then(Option::take);
                 assert!(slot.is_some(), "{file:?} is not open in this process");
-                (None, Ok(Done::Closed))
+                Outcome::bare(Ok(Done::Closed))
             }
             Op::Timer { .. } => unreachable!("a timer is not a file operation"),
             op @ (Op::Listen { .. }
@@ -219,7 +240,7 @@ impl Files {
             | Op::CloseSocket { .. }
             | Op::Cancel { .. }
             | Op::UserName { .. }) => unreachable!("{:?} is not a file operation", op.kind()),
-            Op::OpenRoot { path } => (None, self.open_root(&path)),
+            Op::OpenRoot { path } => Outcome::bare(self.open_root(&path)),
             Op::Beneath { root, op } => super::beneath::perform(self, &self.file(root), *op),
         }
     }
@@ -270,7 +291,10 @@ impl Files {
 
     fn read(&self, file: FileId, offset: u64, mut buf: AlignedBuf) -> Outcome {
         let r = fill(&self.file(file), offset, &mut buf);
-        (Some(buf), done(r, Done::Read))
+        Outcome {
+            buf: Some(buf),
+            result: done(r, Done::Read),
+        }
     }
 
     fn list(&self, dir: &str) -> io::Result<Vec<String>> {

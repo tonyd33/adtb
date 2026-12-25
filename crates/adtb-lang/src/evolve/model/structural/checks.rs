@@ -134,12 +134,12 @@ impl Model {
             let refs = &*refs.get_or_insert_with(|| check::schema_refs(schema));
             for FileRef { file, to: r, .. } in refs.iter().filter(|_| op == Structural::Unnest) {
                 if *file == chk.file
-                    && let Some((Space::Field, f)) = catalog_id(schema, r)
-                    && sources.contains(&self.fields[&f].owner)
+                    && let Some(o) = catalog_id(schema, r).filter(|o| o.space == Space::Field)
+                    && sources.contains(&self.fields[&o.id].owner)
                 {
                     return refuse(format!(
                         "check `{}` has no image under the unnest: it reads field `{}`",
-                        chk.name, self.fields[&f].name
+                        chk.name, self.fields[&o.id].name
                     ));
                 }
             }
@@ -157,7 +157,7 @@ impl Model {
                 for &k in cs {
                     let id = match catalog_id(schema, &Ref::Ctor(def, k)) {
                         _ if src_ix.contains(&k) => c,
-                        Some((Space::Shared, id)) => id,
+                        Some(o) if o.space == Space::Shared => o.id,
                         _ => return broken("a constructor a check ranges over without an id"),
                     };
                     if !ids.contains(&id) {
@@ -367,8 +367,8 @@ impl Model {
             to.sort_unstable();
             to.dedup();
             let held = match read.pun {
-                true => Term::pun((Space::Field, to[0]), read_as),
-                false => Term::name((Space::Field, to[0]), name),
+                true => Term::pun(Space::Field.obj(to[0]), read_as),
+                false => Term::name(Space::Field.obj(to[0]), name),
             };
             out.push((
                 read.range,
@@ -434,7 +434,11 @@ impl Model {
             let Some(at) = w.in_pred(*file == chk.file, span).filter(|_| *d == def) else {
                 continue;
             };
-            let Some((Space::Field, f)) = catalog_id(schema, r) else {
+            let Some(Obj {
+                space: Space::Field,
+                id: f,
+            }) = catalog_id(schema, r)
+            else {
                 return broken("a field the checker resolved without an id");
             };
             out.push(Read {
@@ -525,7 +529,10 @@ impl Model {
         }
         for FileRef { file, span, to: r } in refs {
             if let (Ref::Ctor(..), Some(_)) = (r, w.in_pred(*file == chk.file, span))
-                && let Some((Space::Shared, c)) = catalog_id(schema, r)
+                && let Some(Obj {
+                    space: Space::Shared,
+                    id: c,
+                }) = catalog_id(schema, r)
                 && sources.contains(&c)
             {
                 return refuse(refused(format!(
@@ -548,8 +555,8 @@ impl Model {
                     g,
                 )| {
                     let to = match pun {
-                        true => Term::pun((Space::Field, g), &self.fields[&f].name),
-                        false => Term::name((Space::Field, g), &self.fields[&g].name),
+                        true => Term::pun(Space::Field.obj(g), &self.fields[&f].name),
+                        false => Term::name(Space::Field.obj(g), &self.fields[&g].name),
                     };
                     (at, to)
                 },
@@ -589,7 +596,7 @@ impl Model {
             false => body,
         };
         let mut out = Term::text("match ");
-        out.append(Term::name((Space::Field, m.on), &self.fields[&m.on].name));
+        out.append(Term::name(Space::Field.obj(m.on), &self.fields[&m.on].name));
         for (pattern, inside) in &m.arms {
             out.push(" | ");
             out.append(pattern.clone());
@@ -608,10 +615,10 @@ impl Model {
         let Some((v, fields)) = image.wrapped(s) else {
             return broken("a nested constructor without the value it is wrapped in");
         };
-        let mut out = Term::name((Space::Shared, v), &self.ctors[&v].name);
+        let mut out = Term::name(Space::Shared.obj(v), &self.ctors[&v].name);
         for (k, g) in fields.iter().enumerate() {
             out.push(if k == 0 { " { " } else { ", " });
-            out.append(Term::pun((Space::Field, *g), &self.fields[g].name));
+            out.append(Term::pun(Space::Field.obj(*g), &self.fields[g].name));
         }
         if !fields.is_empty() {
             out.push(" }");

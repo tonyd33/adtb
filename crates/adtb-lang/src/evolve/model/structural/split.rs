@@ -121,7 +121,10 @@ impl Model {
         let schema = compiled.schema();
         let def = def_in(schema, t);
         let module = schema
-            .module_named(self.module_of((Space::Shared, t)).expect("a declared type"))
+            .module_named(
+                self.module_of(Space::Shared.obj(t))
+                    .expect("a declared type"),
+            )
             .expect("the type's module");
         let src: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
         let prod: Vec<u32> = made.iter().map(|&c| ctor_in(schema, c)).collect();
@@ -301,7 +304,6 @@ impl Model {
                 kind,
                 elems,
                 scope: names,
-                ..
             } in stated
             {
                 let found = scope_objects(built.schema(), rel, names);

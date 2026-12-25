@@ -120,7 +120,7 @@ impl Model {
     fn selection_copying(&self, ctors: &[u64], from: impl Fn(u64) -> Option<Range<usize>>) -> Term {
         let names = ctors
             .iter()
-            .map(|&c| Term::name((Space::Shared, c), &self.ctors[&c].name).copying(from(c)));
+            .map(|&c| Term::name(Space::Shared.obj(c), &self.ctors[&c].name).copying(from(c)));
         if ctors.len() == 1 {
             return Term::concat(names);
         }
@@ -234,7 +234,7 @@ impl Model {
                 let names: Vec<u64> = self.sets[&s]
                     .members
                     .iter()
-                    .filter_map(|x| x.objects().next().map(|o| o.1))
+                    .filter_map(|x| x.objects().next().map(|o| o.id))
                     .collect();
                 match reselected(&names, gone, by, mode.whole) {
                     None => {}
@@ -246,7 +246,7 @@ impl Model {
                     Some(Some(out)) => {
                         let members = out
                             .iter()
-                            .map(|&c| Term::name((Space::Shared, c), &self.ctors[&c].name))
+                            .map(|&c| Term::name(Space::Shared.obj(c), &self.ctors[&c].name))
                             .collect();
                         self.sets.get_mut(&s).expect("the set").members = members;
                     }

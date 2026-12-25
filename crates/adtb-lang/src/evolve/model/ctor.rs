@@ -152,7 +152,7 @@ impl Model {
                 .get_mut(&s)
                 .expect("a joined set")
                 .members
-                .push(Term::name((Space::Shared, c), &name));
+                .push(Term::name(Space::Shared.obj(c), &name));
         }
         let declared = State {
             stage: Stage::Declared,
@@ -263,7 +263,7 @@ impl Model {
                 self.relation_type(s.relation) == Some(t)
                     && s.members
                         .iter()
-                        .any(|m| m.objects().any(|o| o == (Space::Shared, c)))
+                        .any(|m| m.objects().any(|o| o == Space::Shared.obj(c)))
             })
             .map(|(&id, _)| id)
             .collect();

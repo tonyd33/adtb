@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::ast::{self, CtorScope, CtorSel, Decl, RelationClause, TypeBody};
-use crate::ids::Space;
+use crate::ids::{Obj, Space};
 use crate::lex::{Tok, decode_text, lex};
 use crate::schema::{PRELUDE, Ref, Schema, TypeName, ValueDef};
 use crate::span::{Diag, Span};
@@ -44,7 +44,7 @@ pub struct Names {
     modules: BTreeMap<NameRange, Option<String>>,
     /// The catalog ids of the objects each name of a user module resolves to, fields included: a
     /// field name of a grant resolves to the field of each constructor it covers.
-    ids: BTreeMap<NameRange, BTreeSet<(Space, u64)>>,
+    ids: BTreeMap<NameRange, BTreeSet<Obj>>,
     /// The field names written as a pun, standing for the field and a variable of its name.
     puns: BTreeSet<NameRange>,
     /// The names of a type, relation variable, constructor or named set the schema does not declare.
@@ -56,7 +56,7 @@ pub struct Names {
 pub struct TiedName<'a> {
     pub range: Range<usize>,
     /// The ids it resolves to.
-    pub ids: &'a BTreeSet<(Space, u64)>,
+    pub ids: &'a BTreeSet<Obj>,
     /// Whether it stands for a field and a variable of its name.
     pub pun: bool,
 }
@@ -108,7 +108,7 @@ impl Names {
     }
 
     /// Returns the catalog id of each object the names resolve to.
-    pub fn ids(&self) -> impl Iterator<Item = (Space, u64)> + '_ {
+    pub fn ids(&self) -> impl Iterator<Item = Obj> + '_ {
         self.ids.values().flatten().copied()
     }
 
@@ -127,7 +127,7 @@ impl Names {
         self.ids
             .entry(NameRange::of(span))
             .or_default()
-            .insert((space, id));
+            .insert(Obj { space, id });
     }
 
     /// Returns each name inside `range` that resolves to a catalog object, by its range, with the
@@ -204,24 +204,21 @@ impl Names {
 }
 
 /// Returns the catalog id of the object `r` names, `None` for one with no id.
-pub(crate) fn catalog_id(schema: &Schema, r: &Ref) -> Option<(Space, u64)> {
+pub(crate) fn catalog_id(schema: &Schema, r: &Ref) -> Option<Obj> {
     let ids = &schema.ids();
     Some(match r {
-        Ref::Type(d) => (Space::Shared, ids.type_id(*d)?.raw()),
-        Ref::Ctor(d, c) => (
-            Space::Shared,
-            ids.ctor_id(schema.ty(*d).ctor_at(*c)?)?.raw(),
-        ),
-        Ref::Relation(rel) => (Space::Shared, ids.relation_id(*rel)?.raw()),
-        Ref::Set(rel, name) => (Space::Set, ids.set_id(*rel, name)?.raw()),
-        Ref::Function(f) => (Space::Function, ids.function_id(*f)?.raw()),
-        Ref::Aggregate(a) => (Space::Function, ids.aggregate_id(*a as usize)?.raw()),
+        Ref::Type(d) => Space::Shared.obj(ids.type_id(*d)?.raw()),
+        Ref::Ctor(d, c) => Space::Shared.obj(ids.ctor_id(schema.ty(*d).ctor_at(*c)?)?.raw()),
+        Ref::Relation(rel) => Space::Shared.obj(ids.relation_id(*rel)?.raw()),
+        Ref::Set(rel, name) => Space::Set.obj(ids.set_id(*rel, name)?.raw()),
+        Ref::Function(f) => Space::Function.obj(ids.function_id(*f)?.raw()),
+        Ref::Aggregate(a) => Space::Function.obj(ids.aggregate_id(*a as usize)?.raw()),
         Ref::Field {
             def, ctor, name, ..
         } => {
             let td = schema.ty(*def);
             let f = td.field(ctor.and_then(|c| td.ctor_at(c)), name)?;
-            (Space::Field, ids.field_id(f)?.raw())
+            Space::Field.obj(ids.field_id(f)?.raw())
         }
         Ref::BuiltinType | Ref::Anonymous | Ref::Match(_) | Ref::Unresolved => return None,
     })

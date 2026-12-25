@@ -201,19 +201,10 @@ fn not_two_ints(group: &str) -> Rot {
     }
 }
 
-/// The integers of a kept row of no constructor.
-struct TwoInts {
-    first: i64,
-    second: i64,
-}
-
 /// Returns the two integers of `row`, a kept row of no constructor.
-fn two_ints(row: &KeptRow) -> Result<TwoInts, Rot> {
+fn two_ints(row: &KeptRow) -> Result<[i64; 2], Rot> {
     match (row.ctor, row.fields.as_slice()) {
-        (None, [KeptField::Int(a), KeptField::Int(b)]) => Ok(TwoInts {
-            first: *a,
-            second: *b,
-        }),
+        (None, [KeptField::Int(a), KeptField::Int(b)]) => Ok([*a, *b]),
         _ => Err(not_two_ints(&row.group)),
     }
 }
@@ -349,19 +340,13 @@ impl Findings {
         for row in kept.into_iter().filter(|k| k.relation == id) {
             let bad = |rot| corrupt(Corruption::Finding(row.clone(), rot));
             if row.group == COUNTERS {
-                let TwoInts {
-                    first: run,
-                    second: next,
-                } = two_ints(&row).map_err(bad)?;
+                let [run, next_id] = two_ints(&row).map_err(bad)?;
                 out.next_run = out.next_run.max(run);
-                out.next_id = out.next_id.max(next);
+                out.next_id = out.next_id.max(next_id);
                 continue;
             }
             if row.group == CURSOR {
-                let TwoInts {
-                    first: next,
-                    second: started,
-                } = two_ints(&row).map_err(bad)?;
+                let [next, started] = two_ints(&row).map_err(bad)?;
                 let next = u64::try_from(next).map_err(|_| {
                     bad(Rot::CatalogRow {
                         row: format!("the {CURSOR} of sys::verify_findings"),

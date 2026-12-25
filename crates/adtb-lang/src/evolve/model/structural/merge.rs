@@ -157,7 +157,7 @@ impl Model {
                         Some(Tag {
                             source: s,
                             field: d?,
-                            value: Term::name((Space::Shared, x.raw()), n),
+                            value: Term::name(Space::Shared.obj(x.raw()), n),
                         })
                     })
                     .collect()

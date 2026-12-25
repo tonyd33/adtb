@@ -94,7 +94,7 @@ impl<R: Runtime> Database<R> {
         let stamped: Vec<Stamp> = (placed_rows().map(|p| p.stamp)).chain(described).collect();
         let committed = match begun {
             Some(begun) if !stamped.is_empty() => {
-                let also = mvcc::Also {
+                let also = mvcc::CommitChanges {
                     pids: &[],
                     stamps: &stamped,
                     change: |_: &mut [&mut [u8]]| {},

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::ids::{ImpliedId, SetId, Space};
+use crate::ids::{ImpliedId, Obj, SetId, Space};
 use crate::parse::parse_migration;
 use crate::schema::KeyKind;
 
@@ -168,9 +168,9 @@ fn described(s: &Schema) -> Vec<(Desc, u64)> {
 /// two of one id space share an id.
 pub(super) fn by_desc(s: &Schema, what: &str) -> BTreeMap<Desc, u64> {
     let mut out = BTreeMap::new();
-    let mut held: BTreeMap<(Space, u64), Desc> = BTreeMap::new();
+    let mut held: BTreeMap<Obj, Desc> = BTreeMap::new();
     for (d, id) in described(s) {
-        if let Some(other) = held.insert((d.space(), id), d.clone()) {
+        if let Some(other) = held.insert(d.space().obj(id), d.clone()) {
             panic!("{what}: {d:?} and {other:?} share id {id}");
         }
         assert!(out.insert(d.clone(), id).is_none(), "{what}: {d:?} twice");

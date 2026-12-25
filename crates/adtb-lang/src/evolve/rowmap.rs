@@ -67,7 +67,8 @@ pub enum RowMap {
         field: CatFieldId,
         fill: RowFn,
     },
-    /// Each row of a constructor takes into field `to` the value of its field `from`, for each of `copied`.
+    /// Each row of a constructor takes into field `to` the value of its field `from`, for each of
+    /// `copied`.
     Copy {
         def: TypeId,
         copied: Vec<CopiedField>,

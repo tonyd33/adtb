@@ -9,6 +9,7 @@ use adtb_lang::ids::Stored;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
+use crate::catalog::Judged;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
@@ -278,7 +279,10 @@ impl Catalog {
         } else {
             self.readers.holding(pending)
         };
-        let (held, texts) = readers.checking(self.version());
+        let Judged {
+            compiled: held,
+            texts,
+        } = readers.checking(self.version());
         let stored =
             kept_indexes(held.committed(), texts, &readers.pending).map_err(Error::Internal)?;
         let freed: Vec<CatIndexId> = self

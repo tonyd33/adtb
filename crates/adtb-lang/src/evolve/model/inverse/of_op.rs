@@ -188,7 +188,7 @@ impl Inverting<'_> {
             )]
         };
         let name = &m.relations.get(&r).ok_or_else(missing)?.name;
-        let module = m.module_of((Space::Shared, r)).ok_or_else(missing)?;
+        let module = m.module_of(Space::Shared.obj(r)).ok_or_else(missing)?;
         let mut out = Term::from(format!("{module}::"));
         out.push_name(name, Space::Shared, Some(r));
         Ok(out)
@@ -199,7 +199,7 @@ impl Inverting<'_> {
         let m = self.before_m;
         let missing = || vec![Diag::new(self.op.span, "the log does not hold the type")];
         let name = m.types.get(&t).ok_or_else(missing)?.name.clone();
-        let module = m.module_of((Space::Shared, t)).ok_or_else(missing)?;
+        let module = m.module_of(Space::Shared.obj(t)).ok_or_else(missing)?;
         Ok(QualifiedName {
             module: module.to_string(),
             name,
@@ -426,10 +426,21 @@ impl Inverting<'_> {
         })?;
         let m = self.before_m;
         let word = match obj {
-            (Space::Shared, x) if m.types.contains_key(&x) => "type",
-            (Space::Shared, x) if m.ctors.contains_key(&x) => "constructor",
-            (Space::Shared, _) => "relation",
-            (Space::Set, _) => "set",
+            Obj {
+                space: Space::Shared,
+                id: x,
+            } if m.types.contains_key(&x) => "type",
+            Obj {
+                space: Space::Shared,
+                id: x,
+            } if m.ctors.contains_key(&x) => "constructor",
+            Obj {
+                space: Space::Shared,
+                ..
+            } => "relation",
+            Obj {
+                space: Space::Set, ..
+            } => "set",
             _ => "field",
         };
         Ok(Inverse::Rename {
@@ -452,7 +463,7 @@ impl Inverting<'_> {
         let members = set
             .members
             .iter()
-            .filter_map(|t| t.objects().find(|o| o.0 == Space::Shared).map(|o| o.1))
+            .filter_map(|t| t.objects().find(|o| o.space == Space::Shared).map(|o| o.id))
             .collect();
         Ok(Inverse::AddSet {
             relation: set.relation,

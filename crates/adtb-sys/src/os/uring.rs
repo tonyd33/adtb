@@ -227,7 +227,7 @@ impl Work {
         if res < 0 && retried(-res) {
             return Step::Again(self);
         }
-        let ok = |d: Done| Step::Complete((None, Ok(d)));
+        let ok = |d: Done| Step::Complete(Outcome::bare(Ok(d)));
         let Ok(n) = u32::try_from(res) else {
             return self.failed(-res);
         };
@@ -239,10 +239,13 @@ impl Work {
                         len: m.len(),
                         file: files.insert(file),
                     }),
-                    Err(_) => Step::Complete((None, Err(IoError::Failed))),
+                    Err(_) => Step::Complete(Outcome::failed(IoError::Failed)),
                 }
             }
-            Work::Read { buf, .. } => Step::Complete((Some(buf), Ok(Done::Read(n as usize)))),
+            Work::Read { buf, .. } => Step::Complete(Outcome {
+                buf: Some(buf),
+                result: Ok(Done::Read(n as usize)),
+            }),
             Work::Write {
                 file,
                 offset,
@@ -251,7 +254,10 @@ impl Work {
             } => {
                 let written = written + n as usize;
                 if n == 0 {
-                    Step::Complete((Some(buf), Err(IoError::Failed)))
+                    Step::Complete(Outcome {
+                        buf: Some(buf),
+                        result: Err(IoError::Failed),
+                    })
                 } else if written < buf.len() {
                     Step::Again(Work::Write {
                         file,
@@ -260,7 +266,10 @@ impl Work {
                         written,
                     })
                 } else {
-                    Step::Complete((Some(buf), Ok(Done::Written)))
+                    Step::Complete(Outcome {
+                        buf: Some(buf),
+                        result: Ok(Done::Written),
+                    })
                 }
             }
             Work::Size { stat, .. } => {
@@ -279,23 +288,25 @@ impl Work {
     }
 
     fn failed(self, errno: i32) -> Step {
-        let fail = |buf| Step::Complete((buf, Err(failure(errno))));
+        let fail = |buf| {
+            Step::Complete(Outcome {
+                buf,
+                result: Err(failure(errno)),
+            })
+        };
         match self {
             Work::Read { buf, .. } | Work::Write { buf, .. } => fail(Some(buf)),
             Work::Allocate { file, len } if errno == libc::EOPNOTSUPP => {
                 let r = files::allocate(&file, len).map(|()| Done::Allocated);
-                Step::Complete((None, r.map_err(|e| files::error(&e))))
+                Step::Complete(Outcome::bare(r.map_err(|e| files::error(&e))))
             }
             Work::CreateDir { path } if errno == libc::EEXIST => {
                 let is_dir = Path::new(OsStr::from_bytes(path.as_bytes())).is_dir();
-                Step::Complete((
-                    None,
-                    if is_dir {
-                        Ok(Done::Present)
-                    } else {
-                        Err(IoError::Exists)
-                    },
-                ))
+                Step::Complete(Outcome::bare(if is_dir {
+                    Ok(Done::Present)
+                } else {
+                    Err(IoError::Exists)
+                }))
             }
             _ => fail(None),
         }
@@ -381,7 +392,7 @@ impl Uring {
         }
         let (op, after) = match self.files.admit(op) {
             Ok(admitted) => admitted,
-            Err((buf, result)) => return waiter.complete(buf, result),
+            Err(Outcome { buf, result }) => return waiter.complete(buf, result),
         };
         let path = |p: &str| c_path(&self.files.path(p));
         let work = match op {
@@ -416,7 +427,7 @@ impl Uring {
             Op::CreateDir { dir } => Work::CreateDir { path: path(&dir) },
             op @ Op::Close { .. } => {
                 let out = self.files.perform(op);
-                let (buf, result) = self.files.complete(after, out);
+                let Outcome { buf, result } = self.files.complete(after, out);
                 return waiter.complete(buf, result);
             }
             Op::List { .. }
@@ -583,7 +594,7 @@ impl Uring {
                 self.enqueue(&mut st, slot);
             }
             Step::Complete(out) => {
-                let (buf, result) = self.files.complete(after, out);
+                let Outcome { buf, result } = self.files.complete(after, out);
                 let mut st = self.lock();
                 st.free.push(slot);
                 self.refill(&mut st);

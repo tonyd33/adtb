@@ -149,7 +149,7 @@ impl<'a, R: Runtime> Change<'a, R> {
             pager,
             begun,
             None,
-            mvcc::Also {
+            mvcc::CommitChanges {
                 pids: &pids,
                 stamps,
                 change,

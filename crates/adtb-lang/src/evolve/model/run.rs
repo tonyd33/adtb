@@ -638,7 +638,7 @@ impl Model {
                         (e.module.clone(), e.name.clone(), AheadState::UnlessDeclared)
                     }
                     Added::As(r) if e.typed => (
-                        m.module_of((Space::Shared, r))?.to_string(),
+                        m.module_of(Space::Shared.obj(r))?.to_string(),
                         m.relations.get(&r)?.name.clone(),
                         AheadState::Declared,
                     ),
@@ -784,7 +784,7 @@ impl Model {
                 let Some(id) = held.id() else {
                     continue;
                 };
-                let key = (Space::Index, id);
+                let key = Space::Index.obj(id);
                 if self.unbuilt_clauses.contains(&key) && !self.gave_clauses.contains_key(&key) {
                     let given =
                         Gave::new(self.index_canonical(built, r, k), self.index_scope(r, k));
@@ -792,8 +792,8 @@ impl Model {
                 }
             }
         }
-        for &(space, d) in &self.unbuilt_clauses {
-            let key = (space, d);
+        for &key in &self.unbuilt_clauses {
+            let Obj { space, id: d } = key;
             if space != Space::Default || self.gave_clauses.contains_key(&key) {
                 continue;
             }

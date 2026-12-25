@@ -1027,9 +1027,9 @@ impl BTree {
         }
     }
 
-    /// Returns the exclusive latch on the page at `level` whose right link names the
-    /// child of `link`, a downlink of the latched parent `pn` with id `ppid`, with low key `low`, or
-    /// `None` if the page at the parent's first slot has no such left neighbour now.
+    /// Returns the exclusive latch on the page at `level` whose right link names the child of
+    /// `link`, a downlink of the latched parent `pn` with id `ppid`, with low key `low`, or `None`
+    /// if the page at the parent's first slot has no such left neighbour now.
     ///
     /// For a later slot, walks right from the child before it under the same
     /// parent; for the first, takes `before`, the page a descent to the keys just below `low`

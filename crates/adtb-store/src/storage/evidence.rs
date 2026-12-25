@@ -274,8 +274,12 @@ pub(super) struct Begun {
     pub(super) epoch: Epoch,
 }
 
-/// A file's copy of a page as read: its LSN and verdict.
-pub(super) type FileCopy = (Lsn, Verdict);
+/// A file's copy of a page as read.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FileCopy {
+    pub(super) lsn: Lsn,
+    pub(super) verdict: Verdict,
+}
 
 /// A read of a file's copy of a page.
 #[must_use]
@@ -1295,9 +1299,9 @@ impl Evidence {
         against: Against,
         file_end: Lsn,
     ) -> Judged {
-        let found = match file {
-            (_, Verdict::Corrupt) => return Judged::Corrupt,
-            (found, Verdict::Valid | Verdict::Blank) => found,
+        let found = match file.verdict {
+            Verdict::Corrupt => return Judged::Corrupt,
+            Verdict::Valid | Verdict::Blank => file.lsn,
         };
         if let Some(damage) = Damage::past_log_end(found, file_end) {
             return Judged::Stale(damage);

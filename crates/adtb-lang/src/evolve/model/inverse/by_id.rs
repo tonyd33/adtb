@@ -23,15 +23,17 @@ impl DeclOf {
 }
 
 /// The id each object an inverse created again takes, by the space and id it had.
-pub(in crate::evolve) type Recreated = BTreeMap<(Space, u64), u64>;
+pub(in crate::evolve) type Recreated = BTreeMap<Obj, u64>;
 
 pub(super) fn again_id(again: &Recreated, space: Space, id: u64) -> u64 {
-    again.get(&(space, id)).copied().unwrap_or(id)
+    again.get(&Obj { space, id }).copied().unwrap_or(id)
 }
 
 /// Returns the space and id of each object of `ids`.
-pub(in crate::evolve) fn holding(ids: &BTreeMap<ObjectKey, u64>) -> BTreeSet<(Space, u64)> {
-    ids.iter().map(|(k, &id)| (k.kind().space(), id)).collect()
+pub(in crate::evolve) fn holding(ids: &BTreeMap<ObjectKey, u64>) -> BTreeSet<Obj> {
+    ids.iter()
+        .map(|(k, &id)| k.kind().space().obj(id))
+        .collect()
 }
 
 /// Returns each object `before` holds and `after` does not, by its key in `before`, with its id.
@@ -40,7 +42,7 @@ pub(super) fn removed(before: &Source, after: &Source) -> Vec<(ObjectKey, u64)> 
     before
         .ids
         .iter()
-        .filter(|(k, id)| !kept.contains(&(k.kind().space(), **id)))
+        .filter(|(k, id)| !kept.contains(&k.kind().space().obj(**id)))
         .map(|(k, &id)| (k.clone(), id))
         .collect()
 }
@@ -51,22 +53,24 @@ pub(super) fn removed(before: &Source, after: &Source) -> Vec<(ObjectKey, u64)> 
 pub(in crate::evolve) fn recreate(
     again: &mut Recreated,
     removed: &[(ObjectKey, u64)],
-    held: &BTreeSet<(Space, u64)>,
+    held: &BTreeSet<Obj>,
     now: &BTreeMap<ObjectKey, u64>,
 ) {
     loop {
         let mut more = false;
         for (key, old) in removed {
             let space = key.kind().space();
-            if again.contains_key(&(space, *old)) {
+            if again.contains_key(&Obj { space, id: *old }) {
                 continue;
             }
             let k = key.mapped(|s, id| again_id(again, s, id));
             if let Some(&id) = now.get(&k)
-                && !held.contains(&(space, id))
-                && !again.iter().any(|(&(s, _), &x)| s == space && x == id)
+                && !held.contains(&Obj { space, id })
+                && !again
+                    .iter()
+                    .any(|(&Obj { space: s, .. }, &x)| s == space && x == id)
             {
-                again.insert((space, *old), id);
+                again.insert(Obj { space, id: *old }, id);
                 more = true;
             }
         }
@@ -104,7 +108,7 @@ impl Inverse {
         let all = |space: Space, xs: &mut Vec<u64>| xs.iter_mut().for_each(|x| id(space, x));
         let term = |t: &mut Term| *t = std::mem::take(t).mapped(again);
         match &mut self {
-            Inverse::Rename { object, .. } => id(object.0, &mut object.1),
+            Inverse::Rename { object, .. } => id(object.space, &mut object.id),
             Inverse::DropSet { set, .. } => id(Space::Set, set),
             Inverse::AddSet {
                 relation, members, ..
@@ -130,7 +134,7 @@ impl Inverse {
             } => {
                 let mut every = again.clone();
                 for (&k, &v) in own.iter() {
-                    every.insert(k, again_id(again, k.0, v));
+                    every.insert(k, again_id(again, k.space, v));
                 }
                 for t in texts {
                     *t = std::mem::take(t).mapped(&every);
@@ -148,7 +152,7 @@ impl Inverse {
             } => {
                 all(Space::Index, drops);
                 term(op);
-                for ((space, owner), t) in arms {
+                for (Obj { space, id: owner }, t) in arms {
                     id(*space, owner);
                     term(t);
                 }
@@ -244,10 +248,10 @@ impl Inverse {
     /// Returns each object the step names by id outside its texts, with the text of the operator
     /// inverted.
     pub(super) fn named(&self) -> (Vec<Obj>, &str) {
-        let shared = |x: &u64| (Space::Shared, *x);
+        let shared = |x: &u64| Space::Shared.obj(*x);
         match self {
             Inverse::Rename { object, of, .. } => (vec![*object], of),
-            Inverse::DropSet { set, of } => (vec![(Space::Set, *set)], of),
+            Inverse::DropSet { set, of } => (vec![Space::Set.obj(*set)], of),
             Inverse::AddSet {
                 relation,
                 members,
@@ -270,7 +274,7 @@ impl Inverse {
             Inverse::Grants { back, of } => (
                 back.iter()
                     .flat_map(|h| h.privilege.named())
-                    .map(|(kind, x)| (kind.key_kind().space(), x))
+                    .map(|(kind, x)| kind.key_kind().space().obj(x))
                     .collect(),
                 of,
             ),
@@ -283,7 +287,7 @@ impl Inverse {
             } => {
                 let mut out: Vec<Obj> = checks
                     .iter()
-                    .map(|(c, _)| (Space::Constraint, *c))
+                    .map(|(c, _)| Space::Constraint.obj(*c))
                     .collect();
                 match how {
                     Undo::UpFrom(cs) => out.extend(cs.iter().map(shared)),
@@ -293,12 +297,12 @@ impl Inverse {
                     }
                     Undo::Written | Undo::Derived => {}
                 }
-                out.extend(drops.iter().map(|&i| (Space::Index, i)));
+                out.extend(drops.iter().map(|&i| Space::Index.obj(i)));
                 (out, of)
             }
             Inverse::Unadd { ctor, of, .. } => (vec![shared(ctor)], of),
             Inverse::Unfilled { owner, of, .. } => (owner.iter().map(shared).collect(), of),
-            Inverse::RestoreIndex { index, of, .. } => (vec![(Space::Index, *index)], of),
+            Inverse::RestoreIndex { index, of, .. } => (vec![Space::Index.obj(*index)], of),
             Inverse::Readd {
                 ty,
                 joins,
@@ -307,14 +311,14 @@ impl Inverse {
                 ..
             } => {
                 let mut out = vec![shared(ty)];
-                out.extend(joins.iter().map(|&s| (Space::Set, s)));
+                out.extend(joins.iter().map(|&s| Space::Set.obj(s)));
                 for PlacedArms {
                     constraint: c,
                     beside,
                     ..
                 } in arms
                 {
-                    out.push((Space::Constraint, *c));
+                    out.push(Space::Constraint.obj(*c));
                     out.extend(beside.iter().map(shared));
                 }
                 (out, of)
@@ -333,7 +337,7 @@ impl Inverse {
                 of,
             } => {
                 let mut out: Vec<Obj> = ctor.iter().map(shared).collect();
-                out.extend(order.iter().map(|&f| (Space::Field, f)));
+                out.extend(order.iter().map(|&f| Space::Field.obj(f)));
                 out.push(shared(ty));
                 (out, of)
             }
@@ -346,8 +350,8 @@ impl DeclOf {
     /// Returns the object the declaration declares, a stored view's function.
     fn obj(self) -> Obj {
         match self {
-            DeclOf::Object(kind, id) => (kind.space(), id),
-            DeclOf::Store(f) => (Space::Function, f),
+            DeclOf::Object(kind, id) => kind.space().obj(id),
+            DeclOf::Store(f) => Space::Function.obj(f),
         }
     }
 }
@@ -356,14 +360,14 @@ impl Inverse {
     /// Remove each check, arm and set membership of an object of `gone` that the step restores
     /// beside its own objects.
     pub(super) fn shed(&mut self, gone: &BTreeSet<Obj>) {
-        let kept = |id| !gone.contains(&(Space::Constraint, id));
+        let kept = |id| !gone.contains(&Space::Constraint.obj(id));
         match self {
             Inverse::Restructure { checks, arms, .. } => {
                 checks.retain(|c| kept(c.0));
                 arms.retain(|(o, _)| !gone.contains(o));
             }
             Inverse::Readd { joins, arms, .. } => {
-                joins.retain(|&s| !gone.contains(&(Space::Set, s)));
+                joins.retain(|&s| !gone.contains(&Space::Set.obj(s)));
                 arms.retain(|a| kept(a.constraint));
             }
             _ => {}
@@ -387,7 +391,7 @@ impl Model {
     }
 
     fn holds(&self, obj: Obj) -> bool {
-        let (space, id) = obj;
+        let Obj { space, id } = obj;
         let clauses = || self.relations.values().flat_map(|r| &r.clauses);
         match space {
             Space::Shared => {

@@ -208,9 +208,9 @@ impl Vm {
         pager: &'p Pager<R>,
         at: Pid,
         parent: Pid,
-        l: u32,
+        level: u32,
     ) -> Result<Option<&'s mut PageCopy>, Refused> {
-        if let Some(shape) = self.latch_shape(stage, pager, at, Some(l))? {
+        if let Some(shape) = self.latch_shape(stage, pager, at, Some(level))? {
             return self
                 .refuse(stage, pager, parent, shape, at)
                 .map_or(Ok(None), Err);
@@ -251,10 +251,10 @@ impl Vm {
         pager: &'p Pager<R>,
         pid: Pid,
         parent: Pid,
-        l: u32,
+        level: u32,
     ) -> Result<Option<PageCopy>, Refused> {
         let node = stage.read_any(pager, Rank::Vm(pid))?;
-        let Some(shape) = misshapen(&node, self.owner, Some(l)) else {
+        let Some(shape) = misshapen(&node, self.owner, Some(level)) else {
             return Ok(Some(node));
         };
         match self.refuse(stage, pager, parent, shape, pid) {

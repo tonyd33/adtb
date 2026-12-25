@@ -57,12 +57,21 @@ impl Tag {
     }
 }
 
-/// A transaction's tag, if its caller named it, and the label of its holder.
-pub(super) type Named = (Option<Tag>, Arc<Label>);
+/// How a transaction is known.
+#[derive(Clone, Debug)]
+pub(super) struct Named {
+    /// The tag its caller gave it, `None` when it gave none.
+    pub(super) tag: Option<Tag>,
+    /// The label of its holder.
+    pub(super) label: Arc<Label>,
+}
 
 impl Txn {
     pub(super) fn named(&self) -> Named {
-        (self.tag.get(), self.hold().label().clone())
+        Named {
+            tag: self.tag.get(),
+            label: self.hold().label().clone(),
+        }
     }
 }
 
@@ -110,13 +119,13 @@ impl<R: Runtime> Database<R> {
             query: None,
             interactive: false,
         };
-        named.1.set(&self.rt, tag.words());
+        named.label.set(&self.rt, tag.words());
         tag
     }
 
     /// Returns the tag `named` gives, `None` for a transaction its caller has not named.
     pub(super) fn tag_of(&self, named: Named) -> Option<Tag> {
-        let (tag, label) = named;
+        let Named { tag, label } = named;
         tag.or_else(|| self.holder(&label))
     }
 

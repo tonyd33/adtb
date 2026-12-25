@@ -127,8 +127,8 @@ impl<'e, R: Runtime> Calls<'e, R> {
 
 impl<R: Runtime> Calls<'_, R> {
     /// Refuse deleting the rows `deleted` of `grants` from role `name`, of id `id`, naming each
-    /// live bundle it owns that lacks after it what it uses. A deleted call grant or capability other
-    /// than `read_files` looks at no bundle.
+    /// live bundle it owns that lacks after it what it uses. A deleted call grant or capability
+    /// other than `read_files` looks at no bundle.
     ///
     /// Fail with `Invalid`, also for such a bundle with callables whose text cannot be read.
     pub(super) fn refuse_lacking(

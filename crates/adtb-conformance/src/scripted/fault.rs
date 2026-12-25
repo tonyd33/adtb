@@ -1135,7 +1135,11 @@ fn logged_names(source: &Source, number: u64) -> Vec<String> {
         Ok(names) => names
             .ids_within(0..text.len())
             .map(|n| {
-                let ids: Vec<String> = n.ids.iter().map(|(s, id)| format!("{s:?} {id}")).collect();
+                let ids: Vec<String> = n
+                    .ids
+                    .iter()
+                    .map(|o| format!("{:?} {}", o.space, o.id))
+                    .collect();
                 format!(
                     "{} at {}: {}",
                     &text[n.range.clone()],

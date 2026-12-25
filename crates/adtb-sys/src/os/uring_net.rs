@@ -93,8 +93,11 @@ impl Work {
 
     fn canceled(self) -> Outcome {
         match self {
-            Work::Recv(_, buf) | Work::Send(_, buf, _) => (Some(buf), Err(IoError::Canceled)),
-            _ => (None, Err(IoError::Canceled)),
+            Work::Recv(_, buf) | Work::Send(_, buf, _) => Outcome {
+                buf: Some(buf),
+                result: Err(IoError::Canceled),
+            },
+            _ => Outcome::failed(IoError::Canceled),
         }
     }
 
@@ -109,22 +112,31 @@ impl Work {
         }
         let n = usize::try_from(res).unwrap_or(0);
         Ok(match (self, errno) {
-            (Work::Accept(_), Some(e)) => (None, Err(sockets::stream_error(e))),
+            (Work::Accept(_), Some(e)) => Outcome::failed(sockets::stream_error(e)),
             (Work::Accept(s), None) => {
                 let fd = RawFd::try_from(res).expect("a descriptor fits a RawFd");
                 // SAFETY: a successful accept completion returns a new descriptor no one else
                 // owns.
                 let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-                (None, sockets.accepted(fd, s.is_tcp()))
+                Outcome::bare(sockets.accepted(fd, s.is_tcp()))
             }
-            (Work::Connect(..), Some(e)) => (None, Err(sockets::connect_error(e))),
-            (Work::Connect(s, _), None) => (None, Ok(sockets.connected(s))),
-            (Work::Recv(_, buf) | Work::Send(_, buf, _), Some(e)) => {
-                (Some(buf), Err(sockets::stream_error(e)))
+            (Work::Connect(..), Some(e)) => Outcome::failed(sockets::connect_error(e)),
+            (Work::Connect(s, _), None) => Outcome::bare(Ok(sockets.connected(s))),
+            (Work::Recv(_, buf) | Work::Send(_, buf, _), Some(e)) => Outcome {
+                buf: Some(buf),
+                result: Err(sockets::stream_error(e)),
+            },
+            (Work::Recv(_, buf), None) => Outcome {
+                buf: Some(buf),
+                result: Ok(Done::Received(n)),
+            },
+            (Work::Send(_, buf, _), None) => Outcome {
+                buf: Some(buf),
+                result: Ok(Done::Sent(n)),
+            },
+            (Work::Shutdown(..), e) => {
+                Outcome::bare(sockets::shutdown_result(e.map_or(Ok(()), Err)))
             }
-            (Work::Recv(_, buf), None) => (Some(buf), Ok(Done::Received(n))),
-            (Work::Send(_, buf, _), None) => (Some(buf), Ok(Done::Sent(n))),
-            (Work::Shutdown(..), e) => (None, sockets::shutdown_result(e.map_or(Ok(()), Err))),
         })
     }
 }
@@ -313,7 +325,7 @@ impl NetRing {
         };
         st.by_key.remove(&waiter.key());
         drop(st);
-        waiter.complete(out.0, out.1);
+        waiter.complete(out.buf, out.result);
         if let Some(cancel) = cancel {
             cancel.complete(None, Ok(Done::Settled));
         }

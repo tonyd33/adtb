@@ -151,8 +151,8 @@ type Drawn = BTreeMap<(Arena, Val), Val>;
 pub(crate) struct Kept(Lock<BTreeMap<usize, Drawn>>);
 
 impl Kept {
-    /// Returns the value of placeholder `p` of `arena` kept for item `item`, else what `draw` draws, kept for
-    /// it from now on.
+    /// Returns the value of placeholder `p` of `arena` kept for item `item`, else what `draw`
+    /// draws, kept for it from now on.
     fn drawn<R: Runtime>(
         &self,
         rt: &R,

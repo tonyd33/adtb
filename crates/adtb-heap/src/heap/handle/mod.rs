@@ -673,7 +673,8 @@ impl Heap {
         Ok(())
     }
 
-    /// Returns every version of the heap, in directory order and then slot order. A page that is not a page of this heap with sound slots is skipped.
+    /// Returns every version of the heap, in directory order and then slot order. A page that is
+    /// not a page of this heap with sound slots is skipped.
     pub fn headers<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Headed>, PageError> {
         let mut out = Vec::new();
         for pid in self.space.pages(pager)? {

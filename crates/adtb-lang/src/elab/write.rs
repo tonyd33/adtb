@@ -834,7 +834,6 @@ impl Checker<'_> {
         Ok(self.b().rejects(into, insert))
     }
 
-    /// Check an upsert.
     fn upsert(
         &mut self,
         target: &ast::RelationRef,
@@ -1044,7 +1043,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Check an update.
     fn update(
         &mut self,
         binder: &ast::Ident,

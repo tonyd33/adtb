@@ -542,7 +542,10 @@ impl Injector {
         let id = self.admitted;
         self.admitted += 1;
         if self.crashed {
-            return Err((buffer(op), Err(IoError::Failed)));
+            return Err(Outcome {
+                buf: buffer(op),
+                result: Err(IoError::Failed),
+            });
         }
         let hook = match op {
             Op::Open { ref path, .. } => Hook::Opened {
@@ -569,23 +572,23 @@ impl Injector {
             Op::Allocate { file, len } => {
                 let file_len = match files.file(file).metadata() {
                     Ok(m) => m.len(),
-                    Err(e) => return Err((None, Err(error(&e)))),
+                    Err(e) => return Err(Outcome::failed(error(&e))),
                 };
                 match decide_allocate(&mut self.rng, &self.faults, len, file_len) {
-                    AllocateFate::Fail => return Err((None, Err(IoError::Failed))),
-                    AllocateFate::Full => return Err((None, Err(IoError::Full))),
+                    AllocateFate::Fail => return Err(Outcome::failed(IoError::Failed)),
+                    AllocateFate::Full => return Err(Outcome::failed(IoError::Full)),
                     AllocateFate::Run => Hook::Nothing,
                 }
             }
             Op::Sync { file } => return self.admit_sync(files, id, file),
             Op::SyncDir { .. } if decide_force(&mut self.rng, &self.faults) == ForceFate::Fail => {
-                return Err((None, Err(IoError::Failed)));
+                return Err(Outcome::failed(IoError::Failed));
             }
             Op::SyncDir { ref dir } => Hook::SyncedDir { dir: dir.clone() },
             Op::Remove { ref path } => Hook::Removed {
                 path: path.clone(),
                 bytes: if self.faults.lose_unsynced {
-                    whole(&files.path(path)).map_err(|e| (None, Err(error(&e))))?
+                    whole(&files.path(path)).map_err(|e| Outcome::failed(error(&e)))?
                 } else {
                     None
                 },
@@ -599,7 +602,7 @@ impl Injector {
                     Over::EmptyDir
                 } else {
                     whole(&target)
-                        .map_err(|e| (None, Err(error(&e))))?
+                        .map_err(|e| Outcome::failed(error(&e)))?
                         .map_or(Over::Nothing, Over::File)
                 };
                 Hook::Renamed {
@@ -625,7 +628,10 @@ impl Injector {
     /// device answered.
     pub(crate) fn complete(&mut self, files: &Files, after: After, out: Outcome) -> Outcome {
         if self.crashed {
-            return (out.0, Err(IoError::Failed));
+            return Outcome {
+                buf: out.buf,
+                result: Err(IoError::Failed),
+            };
         }
         let hook = self.inflight.remove(&after.0).unwrap_or_else(|| {
             panic!(
@@ -637,9 +643,9 @@ impl Injector {
             Hook::Read { path, offset } => {
                 return self.read(files, after.0, path, offset, out);
             }
-            _ if out.1.is_err() => {}
+            _ if out.result.is_err() => {}
             Hook::Opened { path, existed } => {
-                if let Ok(Done::Opened { file, .. }) = out.1 {
+                if let Ok(Done::Opened { file, .. }) = out.result {
                     self.paths.insert(file, path.clone());
                     if !existed {
                         self.created(path, false);
@@ -798,7 +804,10 @@ impl Injector {
 
     fn read(&mut self, files: &Files, id: u64, path: String, offset: u64, out: Outcome) -> Outcome {
         let (mut buf, n) = match out {
-            (Some(buf), Ok(Done::Read(n))) => (buf, n),
+            Outcome {
+                buf: Some(buf),
+                result: Ok(Done::Read(n)),
+            } => (buf, n),
             out => return out,
         };
         let n = n as u64;
@@ -815,21 +824,35 @@ impl Injector {
                     DamageKind::Latent { sector },
                     Mark::Unreadable(sector),
                 );
-                return (Some(buf), Err(IoError::Failed));
+                return Outcome {
+                    buf: Some(buf),
+                    result: Err(IoError::Failed),
+                };
             }
-            ReadFate::Unreadable => return (Some(buf), Err(IoError::Failed)),
+            ReadFate::Unreadable => {
+                return Outcome {
+                    buf: Some(buf),
+                    result: Err(IoError::Failed),
+                };
+            }
             ReadFate::Corrupt { byte, bit }
                 if !self.writing(&path, byte / self.faults.geometry.sector()) =>
             {
                 buf[(byte - offset) as usize] ^= bit;
                 let Ok(left) = self.rot(files, &path, byte, bit) else {
-                    return (Some(buf), Err(IoError::Failed));
+                    return Outcome {
+                        buf: Some(buf),
+                        result: Err(IoError::Failed),
+                    };
                 };
                 self.cause(id, &path, DamageKind::Corrupt { byte, bit }, left);
             }
             ReadFate::Corrupt { .. } | ReadFate::Clean => {}
         }
-        (Some(buf), Ok(Done::Read(n as usize)))
+        Outcome {
+            buf: Some(buf),
+            result: Ok(Done::Read(n as usize)),
+        }
     }
 
     /// Returns whether a write in flight to the file at `path` covers sector number `sector`.
@@ -892,11 +915,21 @@ impl Injector {
         let len = buf.len() as u64;
         let file_len = match fd.metadata() {
             Ok(m) => m.len(),
-            Err(e) => return Err((Some(buf), Err(error(&e)))),
+            Err(e) => {
+                return Err(Outcome {
+                    buf: Some(buf),
+                    result: Err(error(&e)),
+                });
+            }
         };
         let faults = self.faults_for(&path);
         let target = match decide_write(&mut self.rng, &faults, offset, len, file_len) {
-            WriteFate::Full => return Err((Some(buf), Err(IoError::Full))),
+            WriteFate::Full => {
+                return Err(Outcome {
+                    buf: Some(buf),
+                    result: Err(IoError::Full),
+                });
+            }
             WriteFate::Fail { landed } => {
                 for part in landed {
                     let at = (part.start - offset) as usize..(part.end - offset) as usize;
@@ -905,11 +938,17 @@ impl Injector {
                         break;
                     };
                 }
-                return Err((Some(buf), Err(IoError::Failed)));
+                return Err(Outcome {
+                    buf: Some(buf),
+                    result: Err(IoError::Failed),
+                });
             }
             WriteFate::Lost => {
                 self.lost.push(LostWrite { path, offset, len });
-                return Err((Some(buf), Ok(Done::Written)));
+                return Err(Outcome {
+                    buf: Some(buf),
+                    result: Ok(Done::Written),
+                });
             }
             WriteFate::At(target) => target,
         };
@@ -920,10 +959,16 @@ impl Injector {
                 .and_then(|under| Ok(Some((under, held(&fd, offset, buf.len())?))))
         };
         let Ok(olds) = olds else {
-            return Err((Some(buf), Err(IoError::Failed)));
+            return Err(Outcome {
+                buf: Some(buf),
+                result: Err(IoError::Failed),
+            });
         };
         if self.record(&fd, &path, id, target, &buf).is_err() {
-            return Err((Some(buf), Err(IoError::Failed)));
+            return Err(Outcome {
+                buf: Some(buf),
+                result: Err(IoError::Failed),
+            });
         }
         if let Some((under, old)) = olds {
             let landed = target..target + len;
@@ -1025,7 +1070,7 @@ impl Injector {
                     self.lose(files, &path, taken);
                 }
             }
-            return Err((None, Err(IoError::Failed)));
+            return Err(Outcome::failed(IoError::Failed));
         }
         let ids = path.map(|p| self.covers(&p, false));
         Ok((

@@ -185,7 +185,7 @@ pub struct CatalogIds {
     /// The fields of a stored view's row constructor, by view and name.
     view_fields: BTreeMap<(FnId, String), CatFieldId>,
     /// The object holding each id of each space.
-    held: BTreeMap<(Space, u64), Slot>,
+    held: BTreeMap<Obj, Slot>,
 }
 
 /// An id space of catalog objects.
@@ -200,6 +200,20 @@ pub enum Space {
     Function,
     Default,
     Computed,
+}
+
+impl Space {
+    /// Returns the object of id `id` in this space.
+    pub fn obj(self, id: u64) -> Obj {
+        Obj { space: self, id }
+    }
+}
+
+/// A catalog object by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Obj {
+    pub space: Space,
+    pub id: u64,
 }
 
 /// Where an object's id goes in [`CatalogIds`].
@@ -389,12 +403,12 @@ impl CatalogIds {
 
     /// Returns the object of `space` whose id is `id`.
     fn holder(&self, space: Space, id: u64) -> Option<&Slot> {
-        self.held.get(&(space, id))
+        self.held.get(&Obj { space, id })
     }
 
     /// Returns whether an object of `space` has id `id`.
     pub fn holds(&self, space: Space, id: u64) -> bool {
-        self.held.contains_key(&(space, id))
+        self.held.contains_key(&Obj { space, id })
     }
 
     /// Returns the type whose id is `id`.
@@ -600,7 +614,7 @@ impl CatalogIds {
     /// Preconditions: no other object of `slot`'s space holds `id`.
     pub fn set(&mut self, slot: &Slot, id: u64) {
         self.forget(slot);
-        if let Some(other) = self.held.insert((slot.space(), id), slot.clone()) {
+        if let Some(other) = self.held.insert(slot.space().obj(id), slot.clone()) {
             panic!(
                 "no two objects of a schema share a catalog id: {other:?} and {slot:?} hold {id}"
             );
@@ -686,7 +700,7 @@ impl CatalogIds {
             Slot::Rule(r) => self.rules.remove(&r).map(u64::from),
         };
         if let Some(old) = old {
-            self.held.remove(&(slot.space(), old));
+            self.held.remove(&slot.space().obj(old));
         }
     }
 }

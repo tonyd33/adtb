@@ -21,10 +21,17 @@ pub struct LogGrant {
 }
 
 /// A retag from one constructor to another, by id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CtorPair {
     pub from: u64,
     pub to: u64,
+}
+
+/// `(FROM, TO)`, as a failure naming a log grant prints it.
+impl std::fmt::Debug for CtorPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.from, self.to).fmt(f)
+    }
 }
 
 /// A privilege on schema objects, each named by its catalog id.

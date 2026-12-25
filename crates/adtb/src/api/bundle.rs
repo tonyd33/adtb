@@ -741,19 +741,12 @@ pub(super) fn stored<R: Runtime>(
     Ok(out)
 }
 
-/// A call a deployment write adds, by its row id and its bundle's id.
-struct NewCall {
-    id: i64,
-    bundle: i64,
-    call: CallRow,
-}
-
 /// The rows one deployment write puts in place: each bundle row with the row it replaces, and
 /// the calls it adds.
 #[derive(Default)]
 struct Writes {
     bundles: Vec<(Option<Row>, Row)>,
-    calls: Vec<NewCall>,
+    calls: Vec<Registered>,
     facts: Vec<Fact>,
 }
 
@@ -791,7 +784,7 @@ impl Writes {
                 .calls
                 .iter()
                 .map(
-                    |NewCall {
+                    |Registered {
                          id,
                          bundle: b,
                          call: c,
@@ -990,7 +983,7 @@ pub(super) fn register<R: Runtime>(
         writes.calls.extend(
             c.calls
                 .into_iter()
-                .map(|(id, call)| NewCall { id, bundle, call }),
+                .map(|(id, call)| Registered { id, bundle, call }),
         );
         writes.facts.extend(c.facts);
     }

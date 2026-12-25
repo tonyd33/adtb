@@ -827,8 +827,8 @@ pub struct HostConflict {
 
 /// Returns the first function `pin` holds that the last migration, by a `redefine fn`, a `drop fn`
 /// or a `revert` when it resolves, takes from its code in `before` to one other than its code at
-/// `pin`, a host or Wasm function's at any of the three, with the operator to blame. A function `next` lacks has no code. Fail when a source's functions do not
-/// resolve.
+/// `pin`, a host or Wasm function's at any of the three, with the operator to blame. A function
+/// `next` lacks has no code. Fail when a source's functions do not resolve.
 pub fn host_conflict(
     before: &Source,
     pin: &Source,

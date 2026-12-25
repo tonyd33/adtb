@@ -425,14 +425,15 @@ fn linked(steps: &[Undoing], logged: &Logged) -> Vec<Expected> {
 
 /// The keys of the objects of several sources, by the space of the id and the id, the first
 /// source holding an id giving its key.
-struct Keys<'a>(BTreeMap<(Space, u64), &'a ObjectKey>);
+struct Keys<'a>(BTreeMap<Obj, &'a ObjectKey>);
 
 impl<'a> Keys<'a> {
     fn of(sources: &[&'a Source]) -> Keys<'a> {
         let mut out = BTreeMap::new();
         for s in sources {
             for (k, &id) in &s.ids {
-                out.entry((k.kind().space(), id)).or_insert(k);
+                let of = k.kind().space().obj(id);
+                out.entry(of).or_insert(k);
             }
         }
         Keys(out)
@@ -448,7 +449,7 @@ struct Spelling<'a> {
 impl<'a> Spelling<'a> {
     /// Returns the key of an object, `None` when no source of the log holds it.
     fn get(&self, space: Space, id: u64) -> Option<&'a ObjectKey> {
-        let at = (space, id);
+        let at = Obj { space, id };
         self.near
             .0
             .get(&at)
@@ -568,7 +569,7 @@ impl Transient {
                     s.ids
                         .iter()
                         .filter(|(k, _)| built[0] && built[1] || is_named(k.kind()))
-                        .map(|(k, &id)| ((k.kind().space(), id), k.clone()))
+                        .map(|(k, &id)| (k.kind().space().obj(id), k.clone()))
                         .collect()
                 };
                 known(&pair[0])
@@ -807,7 +808,7 @@ impl Cx<'_> {
     ) -> String {
         let now = spellings(self.src);
         let named = |space: Space, id: Option<u64>, written: &str| {
-            id.and_then(|id| now.get(&(space, id)))
+            id.and_then(|id| now.get(&Obj { space, id }))
                 .map_or(written, |n| n)
                 .to_string()
         };
@@ -848,21 +849,21 @@ pub(super) fn fill_keys(
 
 /// The kind of each object the source after a reverted migration holds, by the space of its id
 /// and the id.
-pub(in crate::evolve) type Late = BTreeMap<(Space, u64), KeyKind>;
+pub(in crate::evolve) type Late = BTreeMap<Obj, KeyKind>;
 
 /// Returns the kind of each object `src` holds, by the space of its id and the id.
 pub(super) fn late(src: &Source) -> Late {
     src.ids
         .iter()
-        .map(|(k, &id)| ((k.kind().space(), id), k.kind()))
+        .map(|(k, &id)| (k.kind().space().obj(id), k.kind()))
         .collect()
 }
 
 /// Returns the name of each named object `src` holds, by the space of its id and the id.
-pub(super) fn spellings(src: &Source) -> BTreeMap<(Space, u64), &str> {
+pub(super) fn spellings(src: &Source) -> BTreeMap<Obj, &str> {
     src.ids
         .iter()
-        .filter_map(|(k, &id)| Some(((k.kind().space(), id), k.name()?)))
+        .filter_map(|(k, &id)| Some((k.kind().space().obj(id), k.name()?)))
         .collect()
 }
 

@@ -16,7 +16,7 @@ use super::*;
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::elab::FileRef;
-use crate::evolve::carry::{self, Carry, Plan, Structural};
+use crate::evolve::carry::{self, Carry, Over, Plan, Replacing, Structural};
 use crate::evolve::text::ctor_extent;
 use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
 use crate::schema::{FieldDef, Schema, Stage};
@@ -101,8 +101,8 @@ impl Model {
                 let elems = h.elems();
                 let through = elems.iter().find_map(|e| {
                     e.objects()
-                        .find(|o| o.0 == Space::Shared && sources.contains(&o.1))
-                        .map(|o| (e, o.1))
+                        .find(|o| o.space == Space::Shared && sources.contains(&o.id))
+                        .map(|o| (e, o.id))
                 });
                 if let Some((e, s)) = through {
                     return refuse(format!(
@@ -357,7 +357,7 @@ impl Model {
                 let held = self.sets[&s]
                     .members
                     .iter()
-                    .filter_map(|m| m.objects().next().map(|o| o.1))
+                    .filter_map(|m| m.objects().next().map(|o| o.id))
                     .filter(|c| sources.contains(c))
                     .collect();
                 sets.insert(s, held);
@@ -366,14 +366,14 @@ impl Model {
         Plan::new(
             what,
             run.span(),
-            (relations, sets),
-            (
-                sources
+            Over { relations, sets },
+            Replacing {
+                sources: sources
                     .iter()
                     .map(|&s| (s, self.ctors[&s].name.clone()))
                     .collect(),
-                products.to_vec(),
-            ),
+                products: products.to_vec(),
+            },
             self.grants
                 .iter()
                 .map(|g| {
@@ -448,11 +448,15 @@ impl Model {
         let gone_ix: Vec<u32> = gone.iter().map(|&c| ctor_in(schema, c)).collect();
         let noted: BTreeSet<(FileId, u32)> = check::schema_refs(schema)
             .into_iter()
-            .filter(|FileRef { to: r, .. }| matches!(r, Ref::Ctor(d, c) if *d == def && gone_ix.contains(c)))
-            .map(|FileRef { file: f, span: s, .. }| (f, s.start))
+            .filter(|r| matches!(&r.to, Ref::Ctor(d, c) if *d == def && gone_ix.contains(c)))
+            .map(
+                |FileRef {
+                     file: f, span: s, ..
+                 }| (f, s.start),
+            )
             .collect();
         let tname = &self.types[&t].name;
-        let tmodule = self.module_of((Space::Shared, t)).unwrap_or_default();
+        let tmodule = self.module_of(Space::Shared.obj(t)).unwrap_or_default();
         let mut out: Vec<Edit> = Vec::new();
         for j in 0..self.decls.len() {
             let file = FileId::at(j);

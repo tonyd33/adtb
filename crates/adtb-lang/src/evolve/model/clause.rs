@@ -169,7 +169,7 @@ impl Model {
                 (fields, self.index_scope(r, k))
             }
             None => {
-                self.unbuilt_clauses.insert((Space::Index, index));
+                self.unbuilt_clauses.insert(Space::Index.obj(index));
                 let fields = run.late(Late::Index { relation: r, index });
                 (fields, Vec::new())
             }
@@ -332,8 +332,11 @@ impl Model {
         let mut out = BTreeSet::new();
         for p in parts {
             match p {
-                DropPart::Held((Space::Set, s)) => out.extend(self.set_reach(*s)),
-                DropPart::Held((_, c)) => {
+                DropPart::Held(Obj {
+                    space: Space::Set,
+                    id: s,
+                }) => out.extend(self.set_reach(*s)),
+                DropPart::Held(Obj { id: c, .. }) => {
                     out.insert(*c);
                 }
                 DropPart::Unheld(_) => return None,

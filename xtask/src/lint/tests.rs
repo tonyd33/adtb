@@ -1055,7 +1055,7 @@ fn each_parameter_of_a_function_that_is_a_tuple_or_taken_apart_as_one_is_a_site(
         ),
         lines_of(
             "tuple_parameters.rs.txt",
-            &[1, 2, 3, 4, 5, 6, 9, 14, 17, 20]
+            &[1, 2, 3, 4, 5, 6, 9, 14, 17, 20, 36, 37]
         )
     );
 }

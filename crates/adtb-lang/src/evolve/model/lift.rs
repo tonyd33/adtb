@@ -327,7 +327,7 @@ impl<'a> Lifting<'a> {
         let ids: Vec<Obj> = refs
             .into_iter()
             .filter_map(|f| self.schema.ids().field_id(f))
-            .map(|f| (Space::Field, f.raw()))
+            .map(|f| Space::Field.obj(f.raw()))
             .collect();
         Term::names(ids, &name.text).copying(self.from(name))
     }
@@ -344,7 +344,7 @@ impl<'a> Lifting<'a> {
     fn scope_part(&self, rel: RelId, name: &ast::Ident) -> Result<Part, String> {
         let ids = self.schema.ids();
         if let Some(s) = ids.set_id(rel, &name.text) {
-            return Ok(Part::held((Space::Set, s.raw()), &name.text).copying(self.from(name)));
+            return Ok(Part::held(Space::Set.obj(s.raw()), &name.text).copying(self.from(name)));
         }
         let td = self.schema.ty(self.schema.relation(rel).elem_def);
         let found = td
@@ -352,7 +352,7 @@ impl<'a> Lifting<'a> {
             .find(|&c| td.ctor_def(c).name == name.text)
             .and_then(|c| ids.ctor_id(c))
             .ok_or_else(|| missing("a constructor or named set of a scope"))?;
-        Ok(Part::held((Space::Shared, found.raw()), &name.text).copying(self.from(name)))
+        Ok(Part::held(Space::Shared.obj(found.raw()), &name.text).copying(self.from(name)))
     }
 
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]

@@ -1,24 +1,36 @@
 -- tuple_parameters: a parameter of a function or method that a tuple pattern takes apart or whose
--- type is a tuple of two or more, or a reference to one. A closure's parameter and a `let`, `for`
--- or `match` pattern are not counted, nor is a tuple inside another type, such as
--- `&[(String, Ty)]`, `Option<(A, B)>` or `impl Fn((A, B))`.
+-- type is a tuple of two or more, an alias of one the same file declares, or a reference to
+-- either. A closure's parameter and a `let`, `for` or `match` pattern are not counted, nor is a
+-- tuple inside another type, such as `&[(String, Ty)]`, `Option<(A, B)>` or `impl Fn((A, B))`.
 --
--- Not seen, left to review: a parameter of a plain name whose type is an alias of a tuple, a tuple
--- under a wrapper made to carry it, a tuple struct standing for the group, and a function a macro
--- writes.
+-- Not seen, left to review: an alias of a tuple another file declares, one reached by a path other
+-- than `self::` or through a second alias, a tuple under a wrapper made to carry it, a tuple struct
+-- standing for the group, and a function a macro writes.
 
 pairs n = has (keep (is_kind :tuple_type) | keep (\t -> length (run named_children t) > 1)) n;
 
-tupled n = pairs n
-  `or` ((is_kind :reference_type n) `and` has (#type | keep tupled) n);
+-- Returns the names of the aliases of a tuple below a node.
+aliases = descendants_of_kind :type_item | keep (has (#type | keep pairs)) | #name | arr text;
+
+member x xs = case xs of { [] -> False; y : rest -> (x == y) `or` member x rest; };
+
+-- Returns whether type `n` is a tuple, an alias in `names` or a reference to one.
+tupled names n = pairs n
+  `or` (is_kind :type_identifier n `and` member (text n) names)
+  `or` (is_kind :scoped_type_identifier n `and` has (#path | keep (\p -> text p == "self")) n
+    `and` has (#name | keep (tupled names)) n)
+  `or` ((is_kind :reference_type n `or` is_kind :generic_type n)
+    `and` has (#type | keep (tupled names)) n);
 
 taken_apart n = is_kind :tuple_pattern n
-  `or` ((is_kind :reference_pattern n `or` is_kind :mut_pattern n) `and` has (named_children | keep taken_apart) n);
+  `or` ((is_kind :reference_pattern n `or` is_kind :mut_pattern n)
+    `and` has (named_children | keep taken_apart) n);
 
 tuple_parameters = do {
+  names <- arr (run aliases);
   p <- descendants_of_kind :parameter;
   guard $ has (parent | keep (is_kind :parameters)) p;
-  guard $ has (#pattern | keep taken_apart) p `or` has (#type | keep tupled) p;
+  guard $ has (#pattern | keep taken_apart) p `or` has (#type | keep (tupled names)) p;
   return p;
 };
 

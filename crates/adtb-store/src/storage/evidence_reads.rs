@@ -47,7 +47,10 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the judgement of `lsn`, the LSN of the pool's copy of `pid`, as `verify`'s.
     pub(in crate::storage) fn judge_resident(&self, pid: Pid, lsn: Lsn) -> Judged {
-        let file = (lsn, Verdict::Valid);
+        let file = FileCopy {
+            lsn,
+            verdict: Verdict::Valid,
+        };
         self.evidence().judge(pid, file, Against::Verify, Lsn::MAX)
     }
 
@@ -110,7 +113,10 @@ impl<R: Runtime> Pager<R> {
         evidence.note_read(pid, against, read.is_none());
         let judged = match read {
             Some(buf) => {
-                let file = (page::lsn(&buf), page::verify(pid, &buf));
+                let file = FileCopy {
+                    lsn: page::lsn(&buf),
+                    verdict: page::verify(pid, &buf),
+                };
                 JudgedRead::Read(evidence.judge(pid, file, against, end), buf)
             }
             None => JudgedRead::Unread,

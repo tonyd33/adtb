@@ -79,7 +79,10 @@ impl Job {
             Job::Recv(_, buf) | Job::Send(_, buf, _) => Some(buf),
             Job::Accept(_) | Job::Connect(_) => None,
         };
-        (buf, Err(IoError::Canceled))
+        Outcome {
+            buf,
+            result: Err(IoError::Canceled),
+        }
     }
 }
 
@@ -307,11 +310,11 @@ fn creds(fd: RawFd) -> Result<Creds, i32> {
 }
 
 fn ok(d: Done) -> Attempt {
-    Attempt::Done((None, Ok(d)))
+    Attempt::Done(Outcome::bare(Ok(d)))
 }
 
 fn failed(e: IoError) -> Attempt {
-    Attempt::Done((None, Err(e)))
+    Attempt::Done(Outcome::failed(e))
 }
 
 impl Sockets {
@@ -433,7 +436,7 @@ impl Sockets {
     pub(crate) fn start(&self, op: crate::runtime::Op) -> Attempt {
         use crate::runtime::Op;
         match op {
-            Op::Listen { addr } => Attempt::Done((None, self.listen(addr))),
+            Op::Listen { addr } => Attempt::Done(Outcome::bare(self.listen(addr))),
             Op::Accept { socket } => self.resume(Job::Accept(self.get(socket))),
             Op::Connect { addr } => self.connect(&addr),
             Op::Recv { socket, buf } => self.resume(Job::Recv(self.get(socket), buf)),
@@ -444,9 +447,11 @@ impl Sockets {
                 );
                 self.resume(Job::Send(self.get(socket), buf, bytes))
             }
-            Op::Shutdown { socket, how } => Attempt::Done((None, shutdown(&self.get(socket), how))),
+            Op::Shutdown { socket, how } => {
+                Attempt::Done(Outcome::bare(shutdown(&self.get(socket), how)))
+            }
             Op::CloseSocket { socket } => ok(self.close(socket)),
-            Op::UserName { uid } => Attempt::Done((None, user_name(uid))),
+            Op::UserName { uid } => Attempt::Done(Outcome::bare(user_name(uid))),
             op => unreachable!("{:?} is not a socket op the table runs", op.kind()),
         }
     }
@@ -492,11 +497,17 @@ impl Sockets {
                 // SAFETY: `buf` is a valid, writable buffer of the length passed.
                 let n = unsafe { libc::recv(sock.fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
                 match transferred(n) {
-                    Ok(n) => Attempt::Done((Some(buf), Ok(Done::Received(n)))),
+                    Ok(n) => Attempt::Done(Outcome {
+                        buf: Some(buf),
+                        result: Ok(Done::Received(n)),
+                    }),
                     Err(e) if would_block(e) || e == libc::EINTR => {
                         Attempt::Wait(Job::Recv(sock, buf))
                     }
-                    Err(e) => Attempt::Done((Some(buf), Err(stream_error(e)))),
+                    Err(e) => Attempt::Done(Outcome {
+                        buf: Some(buf),
+                        result: Err(stream_error(e)),
+                    }),
                 }
             }
             Job::Send(sock, buf, bytes) => {
@@ -511,11 +522,17 @@ impl Sockets {
                     )
                 };
                 match transferred(n) {
-                    Ok(n) => Attempt::Done((Some(buf), Ok(Done::Sent(n)))),
+                    Ok(n) => Attempt::Done(Outcome {
+                        buf: Some(buf),
+                        result: Ok(Done::Sent(n)),
+                    }),
                     Err(e) if would_block(e) || e == libc::EINTR => {
                         Attempt::Wait(Job::Send(sock, buf, bytes))
                     }
-                    Err(e) => Attempt::Done((Some(buf), Err(stream_error(e)))),
+                    Err(e) => Attempt::Done(Outcome {
+                        buf: Some(buf),
+                        result: Err(stream_error(e)),
+                    }),
                 }
             }
         }
@@ -541,7 +558,7 @@ impl Sockets {
                 Ok(fd) => {
                     // SAFETY: a successful accept4 returns a new descriptor no one else owns.
                     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-                    return Attempt::Done((None, self.accepted(fd, sock.tcp)));
+                    return Attempt::Done(Outcome::bare(self.accepted(fd, sock.tcp)));
                 }
                 Err(libc::EINTR | libc::ECONNABORTED) => {}
                 Err(e) if would_block(e) => return Attempt::Wait(Job::Accept(sock)),

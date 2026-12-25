@@ -495,7 +495,7 @@ impl Model {
             )),
             None => self
                 .gave_clauses
-                .get(&(Space::Index, index))
+                .get(&Space::Index.obj(index))
                 .cloned()
                 .ok_or_else(|| unbuilt_gone("a unique or index")),
         }
@@ -569,7 +569,7 @@ impl Model {
                         .relations
                         .get(&relation)
                         .is_some_and(|x| x.defaults.holds(default));
-                    match (held, self.gave_clauses.get(&(Space::Default, default))) {
+                    match (held, self.gave_clauses.get(&Space::Default.obj(default))) {
                         (true, _) => self.default_canonical(&built, relation, default),
                         (false, Some(gave)) => gave.canonical().cloned(),
                         (false, None) => continue,

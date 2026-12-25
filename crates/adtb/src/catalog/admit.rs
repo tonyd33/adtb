@@ -9,6 +9,7 @@ use adtb_lang::schema::{Schema, TypeDef, TypeDefKind};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree;
+use crate::catalog::Judged;
 use crate::delta::NamedDenial;
 use crate::heap::{self, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
@@ -98,7 +99,7 @@ impl<'a> Indexing<'a> {
         let mut keys = catalog.keys.clone();
         let fresh = exec::new_order_keys(next.schema(), &keys);
         keys.extend(fresh.clone());
-        let (compiled, texts) = readers.checking(next.judged());
+        let Judged { compiled, texts } = readers.checking(next.judged());
         let held = compiled.committed();
         let pending = &readers.pending[..];
         let specs = pending::kept_indexes(held, texts, pending).map_err(Error::Internal)?;

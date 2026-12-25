@@ -9,6 +9,7 @@ use adtb_sys::lock::Lock;
 use crate::exec::Val;
 use crate::mvcc::{Cause, Conflict};
 use crate::runtime::Runtime;
+use crate::write::holders::Named;
 
 use super::{Database, EngineRow, Error, Tag};
 
@@ -52,7 +53,12 @@ impl<R: Runtime> Database<R> {
             let ser = self.session.ser.lock(&self.rt);
             (c.with().iter()).filter_map(|x| ser.label(*x)).collect()
         };
-        let other = labels.into_iter().find_map(|l| self.tag_of((None, l)));
+        let other = labels.into_iter().find_map(|l| {
+            self.tag_of(Named {
+                tag: None,
+                label: l,
+            })
+        });
         let row = Logged {
             aborted: tag,
             at: self.wall_micros(),

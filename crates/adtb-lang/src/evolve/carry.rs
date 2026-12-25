@@ -275,12 +275,21 @@ pub(super) struct Plan {
     grants: Vec<Planned>,
 }
 
-/// The relation variables over a type, by id with their names, and the sources each named set
-/// of them holds, by set id.
-pub(super) type Over = (Vec<(u64, String)>, BTreeMap<u64, BTreeSet<u64>>);
+/// The relation variables over a type.
+pub(super) struct Over {
+    /// Each by id, with its name.
+    pub(super) relations: Vec<(u64, String)>,
+    /// The sources each named set of them holds, by set id.
+    pub(super) sets: BTreeMap<u64, BTreeSet<u64>>,
+}
 
-/// The replaced constructors by id with their names, and the products by id.
-pub(super) type Replacing = (Vec<(u64, String)>, Vec<u64>);
+/// What a structural operator replaces, and with what.
+pub(super) struct Replacing {
+    /// The replaced constructors by id, with their names.
+    pub(super) sources: Vec<(u64, String)>,
+    /// The products by id.
+    pub(super) products: Vec<u64>,
+}
 
 impl Plan {
     /// Returns the plan of structural operator `what` at `span`, over the relation variables
@@ -292,8 +301,8 @@ impl Plan {
         replacing: Replacing,
         grants: Vec<Planned>,
     ) -> Plan {
-        let (relations, sets) = over;
-        let (sources, products) = replacing;
+        let Over { relations, sets } = over;
+        let Replacing { sources, products } = replacing;
         Plan {
             what,
             span,

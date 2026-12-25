@@ -81,7 +81,9 @@ impl Inverting<'_> {
                     text.push(" | ");
                 }
                 match p {
-                    Part::Held { obj, written, .. } => text.push_name(written, obj.0, Some(obj.1)),
+                    Part::Held { obj, written, .. } => {
+                        text.push_name(written, obj.space, Some(obj.id));
+                    }
                     Part::Gone { key, written, .. } => {
                         text.push(written.as_str());
                         awaits.push(key.clone());

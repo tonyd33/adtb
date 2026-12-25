@@ -5,6 +5,7 @@ use super::super::evidence::{
 };
 use super::super::page::Verdict;
 use crate::storage::error::Damage;
+use crate::storage::evidence::FileCopy;
 use crate::storage::log::Log;
 use crate::storage::pager::{appending_for_test, wrote_for_test};
 use crate::storage::quarantine::Quarantine;
@@ -272,18 +273,22 @@ const JUDGES: usize = 11;
 /// its last record at 50 and of one with a map entry of 40; by a read of a page of a log retained
 /// from its start with no record; of a page whose last record at 50 lies before a gap, by
 /// `verify` and by a read; and of one whose last record at 50 lies after the last gap, by `verify`.
-type Row = ((Lsn, Verdict), [Judged; JUDGES]);
+type Row = (FileCopy, [Judged; JUDGES]);
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach() {
     use Judged::{Corrupt, Orphan, Sound};
-    let valid = |lsn| (Lsn::from_raw(lsn), Verdict::Valid);
+    let of = |lsn, verdict| FileCopy {
+        lsn: Lsn::from_raw(lsn),
+        verdict,
+    };
+    let valid = |lsn| of(lsn, Verdict::Valid);
     let (b, u, s) = (behind, unlogged, Sound);
     let rows: [Row; 8] = [
-        ((Lsn::from_raw(50), Verdict::Corrupt), [Corrupt; JUDGES]),
+        (of(50, Verdict::Corrupt), [Corrupt; JUDGES]),
         (
-            (Lsn::from_raw(0), Verdict::Blank),
+            of(0, Verdict::Blank),
             [
                 b(50, 0),
                 s,
@@ -383,7 +388,7 @@ fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach(
     assert_eq!(rows.len() * JUDGES, cells);
     let blank = recovering.judge(
         P,
-        (Lsn::from_raw(0), Verdict::Blank),
+        of(0, Verdict::Blank),
         Against::Read(None),
         Lsn::from_raw(0),
     );
@@ -402,7 +407,10 @@ fn a_freed_pages_next_incarnation_is_judged_by_its_own_expected_lsn() {
     );
     let found = e.judge(
         P,
-        (Lsn::from_raw(55), Verdict::Valid),
+        FileCopy {
+            lsn: Lsn::from_raw(55),
+            verdict: Verdict::Valid,
+        },
         Against::Read(None),
         END,
     );

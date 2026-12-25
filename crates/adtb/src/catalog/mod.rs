@@ -533,8 +533,14 @@ fn named<R: Runtime>(
     Ok(out)
 }
 
-/// The texts of a stored log's migrations and the roles each makes dormant, by version.
-type Log = (BTreeMap<u64, String>, BTreeMap<u64, BTreeSet<String>>);
+/// A stored log, by version.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Log {
+    /// The texts of its migrations.
+    texts: BTreeMap<u64, String>,
+    /// The roles each migration makes dormant.
+    dormant: BTreeMap<u64, BTreeSet<String>>,
+}
 
 /// The source a log folds to and its checked program.
 type Folded = (Source, Compiled);
@@ -554,11 +560,17 @@ fn fold(
     texts: &BTreeMap<u64, String>,
     dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Result<Folded, Error> {
-    let folded = FOLDED.get_or_try_insert((texts.clone(), dormant.clone()), || {
-        let held = FOLDED.best(|log| folded_prefix(log, texts, dormant));
-        let (n, source) = held.map_or((0, Source::default()), |(n, f)| (n, f.0.clone()));
-        fold_onto(source, texts.iter().skip(n), dormant)
-    })?;
+    let folded = FOLDED.get_or_try_insert(
+        Log {
+            texts: texts.clone(),
+            dormant: dormant.clone(),
+        },
+        || {
+            let held = FOLDED.best(|log| folded_prefix(log, texts, dormant));
+            let (n, source) = held.map_or((0, Source::default()), |(n, f)| (n, f.0.clone()));
+            fold_onto(source, texts.iter().skip(n), dormant)
+        },
+    )?;
     Ok((*folded).clone())
 }
 
@@ -570,7 +582,10 @@ fn folded_prefix(
     texts: &BTreeMap<u64, String>,
     dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Option<usize> {
-    let (held, roles) = log;
+    let Log {
+        texts: held,
+        dormant: roles,
+    } = log;
     let last = held.keys().next_back().map_or(0, |&v| v);
     let prefix = held.iter().eq(texts.iter().take(held.len()));
     (prefix && roles.range(..=last).eq(dormant.range(..=last))).then_some(held.len())
@@ -866,7 +881,13 @@ impl Catalog {
             heaps.insert((r, c), Arc::new(heap));
         }
         let texts = ElementTexts::of(&source, schema)?;
-        let (held_compiled, held_texts) = readers.checking((&compiled, &texts));
+        let Judged {
+            compiled: held_compiled,
+            texts: held_texts,
+        } = readers.checking(Judged {
+            compiled: &compiled,
+            texts: &texts,
+        });
         let held = held_compiled.committed();
         let specs =
             pending::kept_indexes(held, held_texts, &readers.pending).map_err(Error::Internal)?;
@@ -1052,12 +1073,15 @@ impl Catalog {
     /// Returns the schema and program constraint checks and validation run against: the
     /// version's, with every pending-dropped object kept.
     pub(crate) fn checking(&self) -> &Compiled {
-        self.readers.checking(self.version()).0
+        self.readers.checking(self.version()).compiled
     }
 
     /// Returns the schema, checked program and index element texts of the catalog's version.
     fn version(&self) -> Judged<'_> {
-        (&self.compiled, &self.texts)
+        Judged {
+            compiled: &self.compiled,
+            texts: &self.texts,
+        }
     }
 
     /// Returns the catalog rows of the objects of the catalog's version.
@@ -1068,7 +1092,7 @@ impl Catalog {
 
     /// Returns the index element texts of the schema [`Catalog::checking`] returns.
     fn checking_texts(&self) -> &ElementTexts {
-        self.readers.checking(self.version()).1
+        self.readers.checking(self.version()).texts
     }
 
     /// Returns every index of the schema [`Catalog::checking`] returns, by index id.
@@ -1243,7 +1267,10 @@ struct Checked {
 impl Checked {
     /// Returns its schema, checked program and index element texts.
     fn judged(&self) -> Judged<'_> {
-        (&self.compiled, &self.texts)
+        Judged {
+            compiled: &self.compiled,
+            texts: &self.texts,
+        }
     }
 
     fn schema(&self) -> &Committed {

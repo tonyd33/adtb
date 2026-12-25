@@ -5,7 +5,7 @@ use crate::schema::TypeName;
 use crate::span::FileId;
 
 use super::key::{KeyKind, ObjectKey, Owner};
-use crate::ids::{FIRST_LOG_ID, Space};
+use crate::ids::{FIRST_LOG_ID, Obj, Space};
 
 /// What holds a named object: a module, an object listed before it, or the relation variable of
 /// a module of that name.
@@ -49,13 +49,13 @@ pub fn named_ids(
     files: &[(FileId, ast::SchemaFile)],
     known: &BTreeMap<ObjectKey, u64>,
     next: &mut BTreeMap<Space, u64>,
-    created: &mut BTreeSet<(Space, u64)>,
+    created: &mut BTreeSet<Obj>,
 ) -> Vec<(ObjectKey, u64)> {
     let objs = listed(files);
     let mut ids: Vec<Option<u64>> = vec![None; objs.len()];
     let mut out = Vec::new();
     let mut seen: BTreeMap<ObjectKey, usize> = BTreeMap::new();
-    let mut taken: BTreeSet<(Space, u64)> = BTreeSet::new();
+    let mut taken: BTreeSet<Obj> = BTreeSet::new();
     for round in 0..2 {
         for (at, o) in objs.iter().enumerate().filter(|(_, o)| o.round() == round) {
             let owner = match &o.owner {
@@ -78,11 +78,11 @@ pub fn named_ids(
             *n += 1;
             let space = o.kind.space();
             let id = match known.get(&key) {
-                Some(&id) if taken.insert((space, id)) => id,
+                Some(&id) if taken.insert(Obj { space, id }) => id,
                 _ => {
                     let n = next.entry(space).or_insert(FIRST_LOG_ID);
                     *n += 1;
-                    created.insert((space, *n - 1));
+                    created.insert(Obj { space, id: *n - 1 });
                     *n - 1
                 }
             };

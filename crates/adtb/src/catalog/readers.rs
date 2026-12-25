@@ -555,8 +555,13 @@ fn keeps_ids(schema: &Schema, pending: &[Pending]) -> Result<(), Error> {
     Ok(())
 }
 
-/// A schema with its checked program and the texts of its index elements.
-pub(super) type Judged<'a> = (&'a Compiled, &'a ElementTexts);
+/// A schema with its checked program.
+#[derive(Clone, Copy)]
+pub(super) struct Judged<'a> {
+    pub(super) compiled: &'a Compiled,
+    /// The texts of its index elements.
+    pub(super) texts: &'a ElementTexts,
+}
 
 /// The live readers of a catalog, the drops they hold back, and the schema that keeps every
 /// held object.
@@ -592,7 +597,10 @@ impl Readers {
     /// Returns what rows are judged against at `version`: `version`, or, while a drop is
     /// pending, the version that keeps every pending-dropped object.
     pub(super) fn checking<'a>(&'a self, version: Judged<'a>) -> Judged<'a> {
-        (self.enforced.as_deref()).map_or(version, |e| (&e.compiled, &e.texts))
+        (self.enforced.as_deref()).map_or(version, |e| Judged {
+            compiled: &e.compiled,
+            texts: &e.texts,
+        })
     }
 
     /// Returns the source of what [`Readers::checking`] returns at `source`.

@@ -879,3 +879,18 @@ fn every_target_the_printer_writes_reads_back_as_a_stored_row_only_on_an_engine_
         );
     }
 }
+
+/// Contract: a failure naming a log grant prints each constructor pair of a retag as `(FROM, TO)`.
+#[test]
+fn a_retags_excepted_pairs_print_as_pairs_of_ids() {
+    let whole = |relation| GrantTarget {
+        relation,
+        sel: GrantSel::Whole,
+    };
+    let except = [CtorPair { from: 7, to: 9 }].into_iter().collect();
+    assert_eq!(
+        "Retag(GrantTarget { relation: 5, sel: Whole }, GrantTarget { relation: 5, sel: Whole }, \
+         Ascending([(7, 9)]))",
+        format!("{:?}", Granted::Retag(whole(5), whole(5), except))
+    );
+}

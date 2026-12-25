@@ -193,7 +193,7 @@ impl Model {
     }
 
     pub(super) fn part(&self, c: u64) -> Part {
-        Part::held((Space::Shared, c), &self.ctors[&c].name)
+        Part::held(Space::Shared.obj(c), &self.ctors[&c].name)
     }
 
     /// Returns the scope of clause `at` of relation variable `r` as written.
@@ -433,8 +433,8 @@ impl Model {
             let mut elems = held;
             if kind == IndexKind::Unique {
                 for &f in image.told().iter().rev() {
-                    if !elems.iter().any(|e| e.is_name_of((Space::Field, f))) {
-                        elems.insert(0, Term::name((Space::Field, f), &self.fields[&f].name));
+                    if !elems.iter().any(|e| e.is_name_of(Space::Field.obj(f))) {
+                        elems.insert(0, Term::name(Space::Field.obj(f), &self.fields[&f].name));
                     }
                 }
             }

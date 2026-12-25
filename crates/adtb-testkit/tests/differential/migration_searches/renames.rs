@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use adtb_lang::ids::SetId;
+use adtb_lang::ids::{Obj, SetId};
 
 /// The kinds the search schedules first in a migration.
 const RENAMES: [Kind; 5] = [
@@ -114,7 +114,7 @@ fn twins(schema: &Schema) -> String {
 /// The object a rename names, by the space and catalog id it resolves to, with its old and new
 /// names.
 struct Target {
-    id: (Space, u64),
+    id: Obj,
     from: String,
     to: String,
 }
@@ -150,20 +150,21 @@ fn target(schema: &Schema, text: &str) -> Option<Target> {
     };
     let (id, from) = match words.as_slice() {
         ["rename", "type", t, "to", _] => {
-            ((Space::Shared, app_type(schema, t)?.1), (*t).to_owned())
+            (Space::Shared.obj(app_type(schema, t)?.1), (*t).to_owned())
         }
-        ["rename", "relation", r, "to", _] => {
-            ((Space::Shared, app_relation(schema, r)?.1), (*r).to_owned())
-        }
+        ["rename", "relation", r, "to", _] => (
+            Space::Shared.obj(app_relation(schema, r)?.1),
+            (*r).to_owned(),
+        ),
         ["rename", "set", s, "of", r, "to", _] => {
             let (rel, _) = app_relation(schema, r)?;
             let id = schema.ids().set_id(rel, s)?;
-            ((Space::Set, u64::from(id)), (*s).to_owned())
+            (Space::Set.obj(u64::from(id)), (*s).to_owned())
         }
         ["rename", "constructor", path, "to", _] => {
             let (t, c) = path.split_once('.')?;
             (
-                (Space::Shared, ctor_of(app_type(schema, t)?.0, c)?),
+                Space::Shared.obj(ctor_of(app_type(schema, t)?.0, c)?),
                 c.to_owned(),
             )
         }
@@ -184,7 +185,7 @@ fn target(schema: &Schema, text: &str) -> Option<Target> {
                 .type_field_ids(def)
                 .find(|(r, _)| field_name(schema, *r) == (ci, f.to_owned()))
                 .map(|(_, id)| u64::from(id))?;
-            ((Space::Field, id), f.to_owned())
+            (Space::Field.obj(id), f.to_owned())
         }
         _ => return None,
     };
@@ -195,7 +196,7 @@ fn target(schema: &Schema, text: &str) -> Option<Target> {
 fn resolved_at(
     names: &adtb_lang::canon::Names,
     len: usize,
-) -> BTreeMap<(usize, usize), BTreeSet<(Space, u64)>> {
+) -> BTreeMap<(usize, usize), BTreeSet<Obj>> {
     names
         .ids_within(0..len)
         .map(|n| ((n.range.start, n.range.end), n.ids.clone()))
@@ -204,7 +205,7 @@ fn resolved_at(
 
 /// The ids each declaring name of a source's files resolves to, by file and the token's start
 /// and end.
-type Declared = BTreeMap<usize, BTreeMap<(usize, usize), BTreeSet<(Space, u64)>>>;
+type Declared = BTreeMap<usize, BTreeMap<(usize, usize), BTreeSet<Obj>>>;
 
 /// Returns the declaring name of each type, constructor, field, relation and named set of `s`,
 /// each the first token spelling its name within the span of its declaration.
@@ -212,14 +213,14 @@ fn declared(s: &Source) -> Result<Declared, String> {
     let compiled = s.check().map_err(|e| format!("{e:?}"))?;
     let schema = compiled.schema();
     let ids = schema.ids();
-    let mut sites: Vec<(FileId, adtb_lang::span::Span, String, (Space, u64))> = Vec::new();
+    let mut sites: Vec<(FileId, adtb_lang::span::Span, String, Obj)> = Vec::new();
     for (t, id) in ids.type_ids() {
         let ty = schema.ty(t);
         sites.push((
             ty.file,
             ty.span,
             ty.name.clone(),
-            (Space::Shared, u64::from(id)),
+            Space::Shared.obj(u64::from(id)),
         ));
     }
     for (c, id) in ids.ctor_ids() {
@@ -231,7 +232,7 @@ fn declared(s: &Source) -> Result<Declared, String> {
             ty.file,
             ctor.span,
             ctor.name.clone(),
-            (Space::Shared, u64::from(id)),
+            Space::Shared.obj(u64::from(id)),
         ));
     }
     for (f, id) in ids.field_ids() {
@@ -250,7 +251,7 @@ fn declared(s: &Source) -> Result<Declared, String> {
             ty.file,
             def.span,
             def.name.clone(),
-            (Space::Field, u64::from(id)),
+            Space::Field.obj(u64::from(id)),
         ));
     }
     for (r, id) in ids.relation_ids() {
@@ -259,13 +260,13 @@ fn declared(s: &Source) -> Result<Declared, String> {
             rel.file,
             rel.span,
             rel.name.clone(),
-            (Space::Shared, u64::from(id)),
+            Space::Shared.obj(u64::from(id)),
         ));
     }
     for SetId { rel: r, name, id } in ids.set_ids() {
         if let Some(set) = schema.relation(r).sets.iter().find(|x| x.name == name) {
             let (file, span) = set.declared_at();
-            sites.push((file, span, name.to_owned(), (Space::Set, u64::from(id))));
+            sites.push((file, span, name.to_owned(), Space::Set.obj(u64::from(id))));
         }
     }
     let mut out = Declared::new();

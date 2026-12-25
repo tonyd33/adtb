@@ -15,6 +15,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use super::saturated;
 use crate::btree::Index;
+use crate::catalog::Judged;
 use crate::delta::Refusal;
 use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
@@ -232,7 +233,7 @@ impl Catalog {
         let next = Checked::new(next, compiled)?;
         let stepped = steps::stepped(recorded.steps(), &file, text)?;
         let readers = self.held(&file, text, &next, &stepped)?;
-        let (compiled, texts) = readers.checking(next.judged());
+        let Judged { compiled, texts } = readers.checking(next.judged());
         let old = self.checking();
         let changed = depends::changed(old, compiled);
         let rewritten = change::rewritten(old.committed(), compiled.committed(), &changed);

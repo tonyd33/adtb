@@ -167,7 +167,11 @@ impl Source {
         let mut out: BTreeSet<Reached> = ops
             .iter()
             .flat_map(ResolvedOp::operands)
-            .chain(names.ids().map(|(space, id)| Reached::Object(space, id)))
+            .chain(
+                names
+                    .ids()
+                    .map(|Obj { space, id }| Reached::Object(space, id)),
+            )
             .collect();
         for op in &ops {
             if let Resolved::Revert { migration } = op.op {
@@ -425,7 +429,10 @@ impl Model {
     fn spellings(&self) -> BTreeMap<Obj, String> {
         self.named_keys()
             .into_iter()
-            .filter_map(|(k, id)| Some(((k.kind().space(), id), k.name()?.to_string())))
+            .filter_map(|(k, id)| {
+                let name = k.name()?.to_string();
+                Some((k.kind().space().obj(id), name))
+            })
             .collect()
     }
 
@@ -485,7 +492,8 @@ impl Model {
                 self.undo_ops(run, &module, text.into(), How::Written, &[], undone)
             }
             Inverse::DropSet { set, .. } => {
-                let Some(QualifiedName { module, name: set }) = self.spelled_obj((Space::Set, set))
+                let Some(QualifiedName { module, name: set }) =
+                    self.spelled_obj(Space::Set.obj(set))
                 else {
                     return broken(UNHELD);
                 };
@@ -745,7 +753,7 @@ impl Model {
     ) -> Res<()> {
         let (Some(rel), Some(module)) = (
             self.relations.get(&relation),
-            self.module_of((Space::Shared, relation)),
+            self.module_of(Space::Shared.obj(relation)),
         ) else {
             return broken(UNHELD);
         };
@@ -765,13 +773,19 @@ impl Model {
     /// qualified name writes it, `None` when the model does not hold it.
     pub(super) fn spelled_obj(&self, obj: Obj) -> Option<QualifiedName> {
         let ty = |t: u64| -> Option<QualifiedName> {
-            let m = self.module_of((Space::Shared, t))?.to_string();
+            let m = self.module_of(Space::Shared.obj(t))?.to_string();
             let q = format!("{m}::{}", self.types.get(&t)?.name);
             Some(QualifiedName { module: m, name: q })
         };
         match obj {
-            (Space::Shared, x) if self.types.contains_key(&x) => ty(x),
-            (Space::Shared, x) if self.ctors.contains_key(&x) => {
+            Obj {
+                space: Space::Shared,
+                id: x,
+            } if self.types.contains_key(&x) => ty(x),
+            Obj {
+                space: Space::Shared,
+                id: x,
+            } if self.ctors.contains_key(&x) => {
                 let c = &self.ctors[&x];
                 let QualifiedName { module: m, name: t } = ty(c.ty)?;
                 Some(QualifiedName {
@@ -779,7 +793,10 @@ impl Model {
                     name: format!("{t}.{}", c.name),
                 })
             }
-            (Space::Shared, x) => {
+            Obj {
+                space: Space::Shared,
+                id: x,
+            } => {
                 let r = self.relations.get(&x)?;
                 let m = self.module_of(obj)?.to_string();
                 Some(QualifiedName {
@@ -787,16 +804,22 @@ impl Model {
                     name: format!("{m}::{}", r.name),
                 })
             }
-            (Space::Set, x) => {
+            Obj {
+                space: Space::Set,
+                id: x,
+            } => {
                 let set = self.sets.get(&x)?;
                 let QualifiedName { module: m, name: r } =
-                    self.spelled_obj((Space::Shared, set.relation))?;
+                    self.spelled_obj(Space::Shared.obj(set.relation))?;
                 Some(QualifiedName {
                     module: m,
                     name: format!("{} of {r}", set.name),
                 })
             }
-            (Space::Field, x) => {
+            Obj {
+                space: Space::Field,
+                id: x,
+            } => {
                 let f = self.fields.get(&x)?;
                 let t = self.field_type(x)?;
                 let QualifiedName { module: m, name: q } = ty(t)?;

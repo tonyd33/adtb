@@ -7,6 +7,7 @@ use super::host_thread;
 use super::queue::{Key, Waiter};
 use super::ready::{Cancelled, Found, Ready};
 use super::sockets::{self, Attempt, Job, Sockets};
+use crate::os::files::Outcome;
 use crate::runtime::{Done, IoError, Op};
 
 /// Threads that run file operations with blocking system calls, and socket operations with
@@ -161,7 +162,7 @@ impl Pool {
             drop(st);
             match task {
                 Task::File(op) => {
-                    let (buf, result) = self.files.run(op);
+                    let Outcome { buf, result } = self.files.run(op);
                     waiter.complete(buf, result);
                 }
                 Task::Net(op) => self.run_net(op, waiter),
@@ -200,7 +201,7 @@ impl Pool {
     fn settle(&self, attempt: Attempt, waiter: Waiter) {
         let net = self.net();
         match attempt {
-            Attempt::Done((buf, result)) => {
+            Attempt::Done(Outcome { buf, result }) => {
                 let cancel = net.ready.finish(waiter.key());
                 waiter.complete(buf, result);
                 if let Some(cancel) = cancel {
@@ -223,7 +224,7 @@ impl Pool {
 
 /// Complete `job`'s op as a `Cancel` took it, then the `Cancel`.
 fn withdraw(job: Job, waiter: Waiter, cancel: Waiter) {
-    let (buf, result) = job.canceled();
+    let Outcome { buf, result } = job.canceled();
     waiter.complete(buf, result);
     cancel.complete(None, Ok(Done::Settled));
 }

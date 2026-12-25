@@ -304,7 +304,10 @@ impl Model {
     /// of its type.
     fn home_of(&self, obj: Obj) -> Option<String> {
         let obj = match obj {
-            (Space::Field, f) => (Space::Shared, self.field_type(f)?),
+            Obj {
+                space: Space::Field,
+                id: f,
+            } => Space::Shared.obj(self.field_type(f)?),
             o => o,
         };
         self.module_of(obj).map(str::to_string)

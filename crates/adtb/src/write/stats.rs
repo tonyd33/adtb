@@ -232,7 +232,8 @@ pub(super) struct CtorKeys {
 pub(super) struct Dead {
     /// Its heap id.
     pub(super) heap: u32,
-    /// An id above that of each transaction that made a version dead in it that no vacuum has freed.
+    /// An id above that of each transaction that made a version dead in it that no vacuum has
+    /// freed.
     pub(super) below: Option<crate::mvcc::Xid>,
     pub(super) keys: CtorKeys,
 }

@@ -37,7 +37,11 @@ impl QueueId {
 }
 
 /// The name of one submitted op within the process.
-pub(crate) type Key = (QueueId, Ticket);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Key {
+    pub(crate) queue: QueueId,
+    pub(crate) ticket: Ticket,
+}
 
 /// Where one submitted op completes: its queue, its ticket and the thread to unpark.
 #[derive(Debug)]
@@ -62,11 +66,17 @@ impl Waiter {
 
     /// Returns the key of the op `ticket` of this waiter's queue.
     pub(crate) fn sibling(&self, ticket: Ticket) -> Key {
-        (self.queue, ticket)
+        Key {
+            queue: self.queue,
+            ticket,
+        }
     }
 
     pub(crate) fn key(&self) -> Key {
-        (self.queue, self.ticket)
+        Key {
+            queue: self.queue,
+            ticket: self.ticket,
+        }
     }
 
     pub(crate) fn complete(self, buf: Option<AlignedBuf>, result: Result<Done, IoError>) {

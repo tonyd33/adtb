@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::expected::ExpectedParts;
 use super::{LogGrant, Source, State};
 use crate::ast::{self, MigrationFile};
-use crate::ids::{FIRST_LOG_ID, Space};
+use crate::ids::{FIRST_LOG_ID, Obj, Space};
 use crate::schema::{Adder, AheadKind, ObjectKey};
 
 mod admin;
@@ -42,9 +42,6 @@ use naming::Holder;
 pub(super) use revert::{Replay, logged_file, replay};
 pub(in crate::evolve) use term::Term;
 use term::{Fine, Origin};
-
-/// A catalog object, by the space of its id and the id.
-pub(super) type Obj = (Space, u64);
 
 /// A computed field of a relation variable, by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -448,7 +445,7 @@ impl Model {
     /// Returns the name the object of `obj` has now, `None` for an object the model does not
     /// hold or one without a name.
     fn name(&self, obj: Obj) -> Option<&str> {
-        let (space, id) = obj;
+        let Obj { space, id } = obj;
         match space {
             Space::Shared => self
                 .types
@@ -472,7 +469,7 @@ impl Model {
 
     /// Returns the module of the declaration declaring the object of `obj`.
     fn module_of(&self, obj: Obj) -> Option<&str> {
-        let (space, id) = obj;
+        let Obj { space, id } = obj;
         let item = match space {
             Space::Shared if self.types.contains_key(&id) => Item::Type(id),
             Space::Shared if self.relations.contains_key(&id) => Item::Relation(id),
@@ -529,21 +526,24 @@ impl Model {
         let was: BTreeMap<Obj, ObjectKey> = before
             .named_keys()
             .into_iter()
-            .map(|(k, id)| ((k.kind().space(), id), k))
+            .map(|(k, id)| (k.kind().space().obj(id), k))
             .collect();
         let now: BTreeMap<ObjectKey, Obj> = self
             .named_keys()
             .into_iter()
             .map(|(k, id)| {
-                let o = (k.kind().space(), id);
+                let o = k.kind().space().obj(id);
                 (k, o)
             })
             .collect();
         let live: BTreeSet<Obj> = now.values().copied().collect();
         self.terms_mut(&mut |t| t.rebind(&was, &now, &|o| live.contains(&o)));
         let reach = |o: Obj| match o {
-            (Space::Set, s) => before.set_reach(s),
-            (_, c) => vec![c],
+            Obj {
+                space: Space::Set,
+                id: s,
+            } => before.set_reach(s),
+            Obj { id: c, .. } => vec![c],
         };
         for rel in self.relations.values_mut() {
             rel.rebind_scopes(&was, &now, &|o| live.contains(&o), &reach);

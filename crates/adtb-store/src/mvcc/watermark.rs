@@ -101,7 +101,8 @@ impl Holds {
         id
     }
 
-    /// Returns the snapshot holding back `heap` that was taken first. No snapshot taken later has an older xmin.
+    /// Returns the snapshot holding back `heap` that was taken first. No snapshot taken later has
+    /// an older xmin.
     pub fn first(&self, heap: u32) -> Option<FirstHold> {
         (self.snapshots.values())
             .find(|h| h.scope.covers(heap))

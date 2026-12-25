@@ -511,8 +511,8 @@ impl Model {
         self.relations[&r]
             .ty
             .objects()
-            .find(|o| o.0 == Space::Shared && self.types.contains_key(&o.1))
-            .map(|o| o.1)
+            .find(|o| o.space == Space::Shared && self.types.contains_key(&o.id))
+            .map(|o| o.id)
     }
 
     pub(super) fn ctor_named(&self, ty: u64, name: &str) -> Option<u64> {
@@ -653,7 +653,7 @@ impl<'a> Resolving<'a> {
         let m = self.module_of(q);
         match self.model.find(&m, kind, &q.name.text) {
             Some(item) => {
-                if let Some((space, id)) = self.model.named_obj(item) {
+                if let Some(Obj { space, id }) = self.model.named_obj(item) {
                     self.tie(q.name.span, space, id);
                 }
                 Ok(item)
@@ -897,9 +897,9 @@ impl<'a> Resolving<'a> {
                 Err(why) => refuse_at(q.span(), why),
             },
             OperatorKind::DropSet(s, r) => Ok(Op::Drop(Item::Set(self.set(s, r)?))),
-            OperatorKind::RenameType(q, to) => rename((Space::Shared, self.ty(q)?), to),
-            OperatorKind::RenameRelation(q, to) => rename((Space::Shared, self.relation(q)?), to),
-            OperatorKind::RenameSet(s, r, to) => rename((Space::Set, self.set(s, r)?), to),
+            OperatorKind::RenameType(q, to) => rename(Space::Shared.obj(self.ty(q)?), to),
+            OperatorKind::RenameRelation(q, to) => rename(Space::Shared.obj(self.relation(q)?), to),
+            OperatorKind::RenameSet(s, r, to) => rename(Space::Set.obj(self.set(s, r)?), to),
             OperatorKind::RenameConstructor(p, to) => {
                 let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
                 if let TypeBody::Record { .. } = self.model.types[&t].body {
@@ -911,9 +911,9 @@ impl<'a> Resolving<'a> {
                         ),
                     );
                 }
-                rename((Space::Shared, c), to)
+                rename(Space::Shared.obj(c), to)
             }
-            OperatorKind::RenameField(p, to) => rename((Space::Field, self.field(p)?), to),
+            OperatorKind::RenameField(p, to) => rename(Space::Field.obj(self.field(p)?), to),
             OperatorKind::Enable(t) => stage(t, "enable", Stage::Enabled),
             OperatorKind::Disable(t) => stage(t, "disable", Stage::Declared),
             OperatorKind::Deprecate(t) => stage(t, "deprecate", Stage::Deprecated),
@@ -1165,11 +1165,11 @@ impl Model {
     /// Returns the object a declaration names, for a name that names it.
     pub(super) fn named_obj(&self, item: Item) -> Option<Obj> {
         match item {
-            Item::Type(x) | Item::Relation(x) => Some((Space::Shared, x)),
-            Item::Set(x) => Some((Space::Set, x)),
-            Item::Fn(x) | Item::Aggregate(x) => Some((Space::Function, x)),
-            Item::Constraint(x) | Item::Check(x) => Some((Space::Constraint, x)),
-            Item::Store(v) => Some((Space::Function, self.stores[&v].function)),
+            Item::Type(x) | Item::Relation(x) => Some(Space::Shared.obj(x)),
+            Item::Set(x) => Some(Space::Set.obj(x)),
+            Item::Fn(x) | Item::Aggregate(x) => Some(Space::Function.obj(x)),
+            Item::Constraint(x) | Item::Check(x) => Some(Space::Constraint.obj(x)),
+            Item::Store(v) => Some(Space::Function.obj(self.stores[&v].function)),
             Item::Held(..) => None,
         }
     }
@@ -1177,23 +1177,23 @@ impl Model {
 
 impl Resolving<'_> {
     fn found(&self, span: Span, obj: Option<Obj>) -> Option<u64> {
-        let (space, id) = obj?;
+        let Obj { space, id } = obj?;
         Some(self.tied(span, space, id))
     }
 
     fn found_ty(&self, q: &QName) -> Option<u64> {
         let t = self.model.type_named(&self.module_of(q), &q.name.text);
-        self.found(q.name.span, t.map(|t| (Space::Shared, t)))
+        self.found(q.name.span, t.map(|t| Space::Shared.obj(t)))
     }
 
     fn found_relation(&self, q: &QName) -> Option<u64> {
         let r = self.model.relation_named(&self.module_of(q), &q.name.text);
-        self.found(q.name.span, r.map(|r| (Space::Shared, r)))
+        self.found(q.name.span, r.map(|r| Space::Shared.obj(r)))
     }
 
     fn found_ctor(&self, ty: Option<u64>, c: &ast::Ident) -> Option<u64> {
         let k = self.model.ctor_named(ty?, &c.text);
-        self.found(c.span, k.map(|k| (Space::Shared, k)))
+        self.found(c.span, k.map(|k| Space::Shared.obj(k)))
     }
 
     /// Ties each of `names`, a constructor of type `ty` or a named set of relation variable `rel`.
@@ -1208,7 +1208,7 @@ impl Resolving<'_> {
                     .into_iter()
                     .find(|s| self.model.sets[s].name == n.text)
             });
-            self.found(n.span, set.map(|s| (Space::Set, s)));
+            self.found(n.span, set.map(|s| Space::Set.obj(s)));
         }
     }
 
@@ -1231,7 +1231,7 @@ impl Resolving<'_> {
                 self.model.field_of(t, Some(record), &f.text)
             }),
         };
-        self.found(f.span, field.map(|x| (Space::Field, x)));
+        self.found(f.span, field.map(|x| Space::Field.obj(x)));
     }
 
     fn found_path(&self, p: &ast::FieldPath) {
@@ -1260,7 +1260,7 @@ impl Resolving<'_> {
                     _ => None,
                 })
         });
-        self.found(f.span, id.map(|x| (Space::Computed, x)));
+        self.found(f.span, id.map(|x| Space::Computed.obj(x)));
     }
 
     fn found_decl(&self, q: &QName, kinds: &[Kind]) {

@@ -212,9 +212,9 @@ impl Path {
     /// Returns whether the element path whose names hold `names` starts with this path.
     fn starts(&self, names: &[&[Obj]]) -> bool {
         let holds = |k: usize, o: Obj| names.get(k).is_some_and(|n| n.contains(&o));
-        holds(0, (Space::Field, self.field))
+        holds(0, Space::Field.obj(self.field))
             && self.inner.is_none_or(|InnerField { ctor: v, field: g }| {
-                holds(1, (Space::Shared, v)) && holds(2, (Space::Field, g))
+                holds(1, Space::Shared.obj(v)) && holds(2, Space::Field.obj(g))
             })
     }
 }
@@ -408,7 +408,7 @@ impl Image {
         let mut header = model.types[&self.ty].header.iter().flatten();
         e.path()
             .first()
-            .is_some_and(|n| header.any(|&h| n.contains(&(Space::Field, h))))
+            .is_some_and(|n| header.any(|&h| n.contains(&Space::Field.obj(h))))
     }
 
     fn between(&self, source: u64, product: u64) -> impl Iterator<Item = &CarriedPath> {
@@ -452,17 +452,18 @@ impl Model {
     /// product path `to[0]`, its head held by the head field of each of `to` and by each field
     /// of a constructor of `kept` it held.
     pub(super) fn element(&self, e: &Term, from: &Path, to: &[&Path], kept: &[u64]) -> Term {
-        let mut ids: Vec<Obj> = to.iter().map(|p| (Space::Field, p.field)).collect();
+        let mut ids: Vec<Obj> = to.iter().map(|p| Space::Field.obj(p.field)).collect();
         let held = e.path().first().copied().unwrap_or_default();
         ids.extend(held.iter().filter(|o| {
-            o.0 == Space::Field && (self.fields.get(&o.1)).is_some_and(|f| kept.contains(&f.owner))
+            o.space == Space::Field
+                && (self.fields.get(&o.id)).is_some_and(|f| kept.contains(&f.owner))
         }));
         let mut out = Term::names(ids, &self.fields[&to[0].field].name);
         if let Some(InnerField { ctor: v, field: g }) = to[0].inner {
             out.push(".");
-            out.append(Term::name((Space::Shared, v), &self.ctors[&v].name));
+            out.append(Term::name(Space::Shared.obj(v), &self.ctors[&v].name));
             out.push(".");
-            out.append(Term::name((Space::Field, g), &self.fields[&g].name));
+            out.append(Term::name(Space::Field.obj(g), &self.fields[&g].name));
         }
         out.append(e.after(from.steps()));
         out
@@ -688,7 +689,12 @@ impl Model {
 fn field_at(names: &Names, at: Span) -> Option<u64> {
     let TiedName { ids, .. } = (names.ids_within(at.range())).find(|n| n.range == at.range())?;
     match ids.iter().collect::<Vec<_>>().as_slice() {
-        [(Space::Field, f)] => Some(*f),
+        [
+            Obj {
+                space: Space::Field,
+                id: f,
+            },
+        ] => Some(*f),
         _ => None,
     }
 }

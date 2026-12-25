@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::Runtime;
+use crate::storage::evidence::FileCopy;
 
 pub(super) use self::owner::{Allocation, Hold};
 use super::error::Damage;
@@ -151,7 +152,10 @@ impl<R: Runtime> Pager<R> {
         let end = self.evidence().expected_end();
         let later = (group + 1..).map(|g| self.bitmap_page(g));
         for map in later.take_while(|m| m.get() < end) {
-            let blank = (Lsn::MIN, Verdict::Blank);
+            let blank = FileCopy {
+                lsn: Lsn::MIN,
+                verdict: Verdict::Blank,
+            };
             if let Some(damage) = self.judge(map, blank).refused() {
                 self.damage(map, damage);
             }

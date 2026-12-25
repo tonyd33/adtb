@@ -22,12 +22,13 @@ use super::{
     StatusError, Waits, Writers, Xid,
 };
 
-/// The pages a commit changes in the batch of its commit record, the stamps it fills, and the
-/// change it makes to those pages, which takes them in order.
+/// What a commit changes in the log batch of its commit record.
 #[derive(Debug)]
-pub struct Also<'a, F> {
+pub struct CommitChanges<'a, F> {
     pub pids: &'a [Pid],
+    /// The stamps it fills.
     pub stamps: &'a [Stamp],
+    /// The change it makes to the pages `pids`, given in that order.
     pub change: F,
 }
 
@@ -469,7 +470,7 @@ impl<R: Runtime> Transactions<R> {
             None,
             |_| Ok(()),
             |_| {},
-            Also {
+            CommitChanges {
                 pids: &[pid],
                 stamps: &[],
                 change: |p: &mut [&mut [u8]]| also(&mut *p[0]),
@@ -504,7 +505,7 @@ impl<R: Runtime> Transactions<R> {
             read,
             check,
             then,
-            Also {
+            CommitChanges {
                 pids: &[],
                 stamps: &[],
                 change: |_: &mut [&mut [u8]]| {},
@@ -530,7 +531,7 @@ impl<R: Runtime> Transactions<R> {
         pager: &Pager<R>,
         begun: Begun,
         read: Option<Lsn>,
-        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
@@ -546,7 +547,7 @@ impl<R: Runtime> Transactions<R> {
         read: Option<Lsn>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
-        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Committed<'_>, Result<E, E>> {
         let mut ser = self.ser.lock(&self.rt);
         let checked = check(&mut ser);
@@ -580,7 +581,7 @@ impl<R: Runtime> Transactions<R> {
         pager: &Pager<R>,
         x: Xid,
         checked: Result<(), E>,
-        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Result<E, E>> {
         let ended = self.conclude(
             x,
@@ -627,7 +628,7 @@ impl<R: Runtime> Transactions<R> {
         st: &mut State,
         pager: &Pager<R>,
         x: Xid,
-        also: Also<'_, impl FnOnce(&mut [&mut [u8]])>,
+        also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Error> {
         let migrated = st.migrating.get(&x).copied();
         let time = (nanos(self.rt.wall()) / 1000 * 1000).max(st.last_time);
