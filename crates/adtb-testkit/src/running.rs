@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use adtb_lang::ast::{CtorSel, Decl, ExampleItem, Expr, ExprKind, FnBody, Operator, OperatorKind};
+use adtb_lang::ast::{
+    CtorOperator, CtorSel, Decl, ExampleItem, Expr, ExprKind, FnBody, Operator, OperatorKind,
+};
 use adtb_lang::lex::{Tok, lex};
 use adtb_lang::parse::{Options, parse_example};
 use adtb_lang::span::Span;
@@ -278,13 +280,13 @@ fn append(e: &mut Entry, text: &str) {
 /// Apply a migration operator to the declarations it changes.
 fn apply(schema: &mut Vec<Entry>, module: &str, b: &Block, op: &Operator) {
     match &op.kind {
-        OperatorKind::AddConstructor {
+        OperatorKind::Ctor(CtorOperator::Add {
             path,
             record,
             place: None,
             joins,
             arms,
-        } => {
+        }) => {
             let start = path.ctor.span.start as usize;
             let end = match record {
                 Some(_) => record_end(&b.text, path.ctor.span.end as usize),
@@ -352,7 +354,7 @@ fn apply(schema: &mut Vec<Entry>, module: &str, b: &Block, op: &Operator) {
         OperatorKind::AddType(t) => push(schema, module, b, &Decl::Type(t.clone())),
         OperatorKind::AddRelation(r) => push(schema, module, b, &Decl::Relation(r.clone())),
         OperatorKind::DefineFn(f) => push(schema, module, b, &Decl::Fn(f.clone())),
-        OperatorKind::Enable(_) => {}
+        OperatorKind::Ctor(CtorOperator::Enable(_)) => {}
         other => panic!("the running schema's history applies {other:?}"),
     }
 }

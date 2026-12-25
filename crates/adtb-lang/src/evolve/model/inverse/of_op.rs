@@ -557,11 +557,11 @@ impl Cx<'_> {
             Op::RedefineFn { function, .. } => self.redefined_inverse(at, *function),
             Op::Drop(item) => at.restore(*item),
             Op::Rename { obj, .. } => Ok(vec![at.renamed(*obj)?]),
-            Op::Stage { key, .. } => Ok(vec![Inverse::States {
+            Op::Ctor(CtorOp::Stage { key, .. }) => Ok(vec![Inverse::States {
                 states: vec![(*key, at.state(*key))],
                 of,
             }]),
-            Op::AddField { part, name, .. } => {
+            Op::Field(FieldOp::Add { part, name, .. }) => {
                 let f = at
                     .after_m
                     .field_of(part.ty, part.ctor, &name.text)
@@ -570,8 +570,8 @@ impl Cx<'_> {
                 text.append(at.field_path(at.after_m, f)?);
                 apply(text, of)
             }
-            Op::DropField(f) => self.dropped_field_inverse(at, *f),
-            Op::AlterField { field, .. } => {
+            Op::Field(FieldOp::Drop(f)) => self.dropped_field_inverse(at, *f),
+            Op::Field(FieldOp::Alter { field, .. }) => {
                 let mut text = Term::from("alter field ");
                 text.append(at.field_path(at.before_m, *field)?);
                 text.push(" on delete ");
@@ -596,7 +596,7 @@ impl Cx<'_> {
             Op::Rekey {
                 relation, carry, ..
             } => self.rekey_inverse(at, *relation, carry),
-            Op::AddDefault { relation, .. } => {
+            Op::Field(FieldOp::AddDefault { relation, .. }) => {
                 let mut text = Term::default();
                 for f in at.defaults_changed(at.after_m, at.before_m, *relation) {
                     if !text.is_empty() {
@@ -607,24 +607,26 @@ impl Cx<'_> {
                 }
                 apply(text, of)
             }
-            Op::DropDefault { relation, .. } => {
+            Op::Field(FieldOp::DropDefault { relation, .. }) => {
                 let fields = at.defaults_changed(at.before_m, at.after_m, *relation);
                 apply(at.defaults_back(Some(*relation), &fields)?, of)
             }
-            Op::AddComputed {
+            Op::Field(FieldOp::AddComputed {
                 relation, field, ..
-            } => {
+            }) => {
                 let mut text = Term::from("drop computed ");
                 text.append(at.default_path(*relation, None, field)?);
                 apply(text, of)
             }
-            Op::RedefineComputed {
-                relation, field, ..
-            }
-            | Op::DropComputed { relation, field } => self.computed_inverse(at, *relation, field),
-            Op::AddConstructor { ty, .. } => self.added_ctor_inverse(&at, *ty),
-            Op::RemoveConstructor { ty, ctor } => self.removed_ctor_inverse(&at, *ty, *ctor),
-            Op::Split { clauses, .. } => {
+            Op::Field(
+                FieldOp::RedefineComputed {
+                    relation, field, ..
+                }
+                | FieldOp::DropComputed { relation, field },
+            ) => self.computed_inverse(at, *relation, field),
+            Op::Ctor(CtorOp::Add { ty, .. }) => self.added_ctor_inverse(&at, *ty),
+            Op::Ctor(CtorOp::Remove { ty, ctor }) => self.removed_ctor_inverse(&at, *ty, *ctor),
+            Op::Ctor(CtorOp::Split { clauses, .. }) => {
                 let arms_of: Vec<ast::ArmClause> = clauses
                     .iter()
                     .filter_map(|c| match c {
@@ -634,14 +636,18 @@ impl Cx<'_> {
                     .collect();
                 self.restructure_inverse(&at, Structural::Split, &arms_of)
             }
-            Op::Merge { clauses, .. } => self.restructure_inverse(&at, Structural::Merge, clauses),
-            Op::Nest { clauses, .. } => self.restructure_inverse(&at, Structural::Nest, clauses),
-            Op::Unnest { clauses, .. } => {
+            Op::Ctor(CtorOp::Merge { clauses, .. }) => {
+                self.restructure_inverse(&at, Structural::Merge, clauses)
+            }
+            Op::Ctor(CtorOp::Nest { clauses, .. }) => {
+                self.restructure_inverse(&at, Structural::Nest, clauses)
+            }
+            Op::Ctor(CtorOp::Unnest { clauses, .. }) => {
                 self.restructure_inverse(&at, Structural::Unnest, clauses)
             }
-            Op::MoveField {
+            Op::Field(FieldOp::Move {
                 field, path, sel, ..
-            } => self.move_inverse(&at, *field, path, sel.as_ref()),
+            }) => self.move_inverse(&at, *field, path, sel.as_ref()),
             Op::Grant(_) | Op::Revoke(_) | Op::AdoptTzdb { .. } => Ok(Vec::new()),
             Op::Script(_) => self.err("a `script` has no inverse"),
             Op::Revert { migration, .. } => self.replay_inverse(at, migration),
@@ -789,7 +795,7 @@ impl Cx<'_> {
         }) else {
             return Err(missing().into());
         };
-        let verb = if matches!(at.resolved, Op::DropComputed { .. }) {
+        let verb = if matches!(at.resolved, Op::Field(FieldOp::DropComputed { .. })) {
             "add"
         } else {
             "redefine"

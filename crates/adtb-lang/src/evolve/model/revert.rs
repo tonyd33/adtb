@@ -3,7 +3,7 @@ use super::op::{Fail, Refused, Res, StateKey, broken, refuse, refuse_at};
 use super::run::Run;
 use super::undo::{Readded, Restructuring};
 use super::*;
-use crate::ast::{self, Fill, OperatorKind};
+use crate::ast::{self, CtorOperator, FieldOperator, Fill, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::ids::QualifiedName;
 use crate::evolve::logged::Resolution;
@@ -12,7 +12,9 @@ use crate::evolve::model::inverse::{
     DeclOf, Inverse, Inverted, Late as Gone, PutBack, Recreated, Term, UNHELD, holding, recreate,
 };
 use crate::evolve::resolved::Reached;
-use crate::evolve::{Clause, Cx, Failed, Logged, Replaying, Resolved, ResolvedOp, Written};
+use crate::evolve::{
+    Clause, Cx, Failed, Logged, Replaying, Resolved, ResolvedField, ResolvedOp, Written,
+};
 use crate::parse::{Options, parse_migration};
 use crate::schema::KeyKind;
 use crate::span::{Diag, Span};
@@ -455,7 +457,6 @@ impl Model {
 
     /// Apply one step of an inverse, `gone` holding the objects of the source after the reverted
     /// migration.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn undo(&mut self, run: &mut Run, inv: Inverse, gone: &Gone, undone: &mut Undone) -> Res<()> {
         self.gate(&inv, gone)?;
         match inv {
@@ -555,21 +556,7 @@ impl Model {
                 ..
             } => self.restore(run, &module, op::Kind::Relation, &name, &text, &of, gone),
             Inverse::Redeclare { decl, text, of } => {
-                let Some(item) = self.decl_of(decl) else {
-                    return broken(UNHELD);
-                };
-                match text {
-                    Some(text) => {
-                        let text = self.spell(&text, &of, gone)?;
-                        self.redeclare(item, &text)
-                    }
-                    None => {
-                        let before = self.clone();
-                        self.remove(item);
-                        self.rebind(&before);
-                        Ok(())
-                    }
-                }
+                self.declare_back(decl, text.as_ref(), &of, gone)
             }
             Inverse::Module {
                 name,
@@ -609,6 +596,32 @@ impl Model {
                 again,
                 of,
             } => self.replay(&logged, &texts, again, &of, gone, undone),
+        }
+    }
+
+    /// Give declaration `decl` the text `text` as the inverse of operator text `of`, or remove it
+    /// when it had none.
+    fn declare_back(
+        &mut self,
+        decl: DeclOf,
+        text: Option<&Term>,
+        of: &str,
+        gone: &Gone,
+    ) -> Res<()> {
+        let Some(item) = self.decl_of(decl) else {
+            return broken(UNHELD);
+        };
+        match text {
+            Some(text) => {
+                let text = self.spell(text, of, gone)?;
+                self.redeclare(item, &text)
+            }
+            None => {
+                let before = self.clone();
+                self.remove(item);
+                self.rebind(&before);
+                Ok(())
+            }
         }
     }
 
@@ -677,13 +690,13 @@ impl Model {
             };
             let applied = match (&op.kind, how) {
                 (
-                    OperatorKind::MergeConstructor {
+                    OperatorKind::Ctor(CtorOperator::Merge {
                         ty,
                         sel,
                         into,
                         arms,
                         clauses,
-                    },
+                    }),
                     How::Derived,
                 ) => op::Resolving::new(self, module)
                     .ty(ty)
@@ -700,15 +713,16 @@ impl Model {
                             _,
                         )| (ResolvedOp { op, clauses }, maps),
                     ),
-                (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => {
-                    self.move_up_from(&mut sub, path, from, fill.as_ref()).map(
-                        |Applied {
-                             resolved: op,
-                             clauses,
-                             maps,
-                         }| (ResolvedOp { op, clauses }, maps),
-                    )
-                }
+                (
+                    OperatorKind::Field(FieldOperator::Move { path, fill, .. }),
+                    How::UpFrom(from),
+                ) => self.move_up_from(&mut sub, path, from, fill.as_ref()).map(
+                    |Applied {
+                         resolved: op,
+                         clauses,
+                         maps,
+                     }| (ResolvedOp { op, clauses }, maps),
+                ),
                 (kind, _) => self.operator(&mut sub, kind),
             };
             let (resolved, maps) = match applied {
@@ -717,16 +731,16 @@ impl Model {
                 Err(other) => return Err(other),
             };
             sub.keep();
-            match &resolved.op {
-                Resolved::AddField { field, fill, .. }
-                | Resolved::MoveField {
+            if let Resolved::Field(
+                ResolvedField::Add { field, fill, .. }
+                | ResolvedField::Move {
                     field,
                     fill: Some(fill),
                     ..
-                } => {
-                    undone.fills.insert(*field, fill.clone());
-                }
-                _ => {}
+                },
+            ) = &resolved.op
+            {
+                undone.fills.insert(*field, fill.clone());
             }
             self.restate_held()?;
             self.rebind(&before);

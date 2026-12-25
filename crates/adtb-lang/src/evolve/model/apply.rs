@@ -1,14 +1,16 @@
 use super::field::{Applied, Maps};
 use super::lift::Lifting;
-use super::op::{Fail, Op, Refused, Res, Resolving, broken, refuse};
+use super::op::{CtorOp, Fail, FieldOp, Op, Refused, Res, Resolving, broken, refuse};
 use super::run::{Built, Gave, Late, Run, checked_in_migration};
 use super::structural::Restructured;
 use super::*;
-use crate::ast::{MigrationFile, OperatorKind};
+use crate::ast::{CtorOperator, FieldOperator, MigrationFile, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::grant::IdKind;
 use crate::evolve::memo::RelabelMemo;
-use crate::evolve::{Clause, Kept, Resolved, ResolvedOp};
+use crate::evolve::{
+    Clause, Kept, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, ResolvedOp,
+};
 use crate::span::{Diag, FileDiag, FileId, Span};
 
 /// An operator as it was resolved before it applied, with the image it left when it is
@@ -311,8 +313,8 @@ impl Model {
                     OperatorKind::RenameType(..)
                         | OperatorKind::RenameRelation(..)
                         | OperatorKind::RenameSet(..)
-                        | OperatorKind::RenameConstructor(..)
-                        | OperatorKind::RenameField(..)
+                        | OperatorKind::Ctor(CtorOperator::Rename(..))
+                        | OperatorKind::Field(FieldOperator::Rename(..))
                 );
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
                     next.indexes_hold(&model)?;
@@ -693,10 +695,12 @@ impl Model {
     fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<OperatorRun> {
         if matches!(
             op,
-            OperatorKind::RenameConstructor(..)
-                | OperatorKind::Enable(_)
-                | OperatorKind::Disable(_)
-                | OperatorKind::Deprecate(_)
+            OperatorKind::Ctor(
+                CtorOperator::Rename(..)
+                    | CtorOperator::Enable(_)
+                    | CtorOperator::Disable(_)
+                    | CtorOperator::Deprecate(_)
+            )
         ) {
             self.schema_now(run)?;
         }
@@ -730,18 +734,9 @@ impl Model {
     }
 
     /// Apply operator `op`. Returns it resolved, and the image it leaves when it is structural.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn apply(&mut self, run: &mut Run, op: Op) -> Res<OperatorGave> {
-        let plain = |(resolved, clauses): (Resolved, Vec<Clause>)| Applied {
-            resolved,
-            clauses,
-            maps: Ok(Vec::new()),
-        };
+        let plain = |(resolved, clauses)| unmoved(resolved, clauses);
         let mut image = None;
-        let mut left = |(applied, i): Restructured| {
-            image = Some(i);
-            applied
-        };
         let Applied {
             resolved: out,
             clauses,
@@ -767,27 +762,12 @@ impl Model {
             }
             Op::Drop(item) => plain(self.drop(run, item)?),
             Op::Rename { obj, to } => plain(self.rename(run, obj, &to)?),
-            Op::Stage {
-                key,
-                to,
-                verb,
-                shown,
-            } => plain(self.stage(run, key, to, verb, &shown)?),
-            Op::AddField {
-                part,
-                name,
-                ty,
-                action,
-                fill,
-                from,
-            } => self.add_field(run, part, &name, from, ty, action, &fill)?,
-            Op::DropField(f) => self.drop_field(f)?,
-            Op::AlterField {
-                field,
-                part,
-                name,
-                action,
-            } => self.alter_field(run, field, part.ctor, &name, action)?,
+            Op::Ctor(op) => {
+                let (applied, left) = self.apply_ctor(run, op)?;
+                image = left;
+                applied
+            }
+            Op::Field(op) => self.apply_field(run, op)?,
             Op::AddIndex {
                 kind,
                 relation,
@@ -800,80 +780,6 @@ impl Model {
                 fields,
                 on,
             } => self.drop_index(run, kind, relation, &fields, &on)?,
-            Op::AddDefault {
-                relation,
-                ctor,
-                field,
-                value,
-            } => self.add_default(run, relation, ctor.as_ref(), &field, value)?,
-            Op::DropDefault {
-                relation,
-                ctor,
-                field,
-            } => self.drop_default(run, relation, ctor.as_ref(), &field)?,
-            Op::AddComputed {
-                relation,
-                field,
-                ty,
-                expr,
-            } => self.add_computed(run, relation, &field, ty, expr)?,
-            Op::RedefineComputed {
-                relation,
-                field,
-                ty,
-                expr,
-            } => self.redefine_computed(run, relation, &field, ty, expr)?,
-            Op::DropComputed { relation, field } => self.drop_computed(run, relation, &field)?,
-            Op::AddConstructor {
-                ty,
-                path,
-                record,
-                place,
-                joins,
-                arms,
-            } => self.add_constructor(
-                run,
-                ty,
-                &path,
-                record.as_deref(),
-                place.as_ref(),
-                &joins,
-                &arms,
-            )?,
-            Op::RemoveConstructor { ty, ctor } => self.remove_constructor(run, ty, ctor)?,
-            Op::Split {
-                ty,
-                ctor,
-                into,
-                arms,
-                clauses,
-            } => left(self.split(run, ty, ctor, &into, &arms, &clauses)?),
-            Op::Merge {
-                ty,
-                sel,
-                into,
-                arms,
-                clauses,
-            } => left(self.merge(run, ty, &sel, &into, arms.as_deref(), &clauses, false)?),
-            Op::Nest {
-                ty,
-                sel,
-                into,
-                clauses,
-            } => left(self.nest(run, ty, &sel, &into, &clauses)?),
-            Op::Unnest {
-                ty,
-                ctor,
-                path,
-                clauses,
-            } => left(self.unnest(run, ty, ctor, &path, &clauses)?),
-            Op::MoveField {
-                field,
-                part,
-                path,
-                sel,
-                fill,
-            } => self.move_field(run, field, part, &path, sel.as_ref(), fill.as_ref())?,
             Op::Rekey {
                 relation,
                 key,
@@ -897,6 +803,124 @@ impl Model {
             maps,
             image,
         })
+    }
+
+    /// Apply operator `op` on constructors. Returns it applied, and the image it leaves when it is
+    /// structural.
+    fn apply_ctor(
+        &mut self,
+        run: &mut Run,
+        op: CtorOp,
+    ) -> Res<(Applied, Option<structural::Image>)> {
+        let left = |(applied, image): Restructured| (applied, Some(image));
+        Ok(match op {
+            CtorOp::Stage {
+                key,
+                to,
+                verb,
+                shown,
+            } => {
+                let (resolved, clauses) = self.stage(run, key, to, verb, &shown)?;
+                (unmoved(resolved, clauses), None)
+            }
+            CtorOp::Add {
+                ty,
+                path,
+                record,
+                place,
+                joins,
+                arms,
+            } => {
+                let added = self.add_constructor(
+                    run,
+                    ty,
+                    &path,
+                    record.as_deref(),
+                    place.as_ref(),
+                    &joins,
+                    &arms,
+                )?;
+                (added, None)
+            }
+            CtorOp::Remove { ty, ctor } => (self.remove_constructor(run, ty, ctor)?, None),
+            CtorOp::Split {
+                ty,
+                ctor,
+                into,
+                arms,
+                clauses,
+            } => left(self.split(run, ty, ctor, &into, &arms, &clauses)?),
+            CtorOp::Merge {
+                ty,
+                sel,
+                into,
+                arms,
+                clauses,
+            } => left(self.merge(run, ty, &sel, &into, arms.as_deref(), &clauses, false)?),
+            CtorOp::Nest {
+                ty,
+                sel,
+                into,
+                clauses,
+            } => left(self.nest(run, ty, &sel, &into, &clauses)?),
+            CtorOp::Unnest {
+                ty,
+                ctor,
+                path,
+                clauses,
+            } => left(self.unnest(run, ty, ctor, &path, &clauses)?),
+        })
+    }
+
+    fn apply_field(&mut self, run: &mut Run, op: FieldOp) -> Res<Applied> {
+        match op {
+            FieldOp::Add {
+                part,
+                name,
+                ty,
+                action,
+                fill,
+                from,
+            } => self.add_field(run, part, &name, from, ty, action, &fill),
+            FieldOp::Drop(f) => self.drop_field(f),
+            FieldOp::Alter {
+                field,
+                part,
+                name,
+                action,
+            } => self.alter_field(run, field, part.ctor, &name, action),
+            FieldOp::AddDefault {
+                relation,
+                ctor,
+                field,
+                value,
+            } => self.add_default(run, relation, ctor.as_ref(), &field, value),
+            FieldOp::DropDefault {
+                relation,
+                ctor,
+                field,
+            } => self.drop_default(run, relation, ctor.as_ref(), &field),
+            FieldOp::AddComputed {
+                relation,
+                field,
+                ty,
+                expr,
+            } => self.add_computed(run, relation, &field, ty, expr),
+            FieldOp::RedefineComputed {
+                relation,
+                field,
+                ty,
+                expr,
+            } => self.redefine_computed(run, relation, &field, ty, expr),
+            FieldOp::DropComputed { relation, field } => self.drop_computed(run, relation, &field),
+            FieldOp::Move {
+                field,
+                part,
+                path,
+                sel,
+                fill,
+            } => self.move_field(run, field, part, &path, sel.as_ref(), fill.as_ref()),
+        }
     }
 
     /// Forget the write states and grants of objects that are gone.
@@ -926,27 +950,42 @@ impl Model {
     }
 }
 
+/// Returns an operator that moves no row, applied.
+fn unmoved(resolved: Resolved, clauses: Vec<Clause>) -> Applied {
+    Applied {
+        resolved,
+        clauses,
+        maps: Ok(Vec::new()),
+    }
+}
+
 /// Give `op`, an operator adding a declaration, the canonical form `decl`.
 fn set_decl(op: &mut Resolved, decl: String) {
     match op {
         Resolved::AddType { decl: d, .. }
         | Resolved::AddRelation { decl: d, .. }
-        | Resolved::DefineFn { decl: d, .. }
-        | Resolved::DefineAggregate { decl: d, .. }
-        | Resolved::Store { decl: d, .. }
-        | Resolved::AddConstraint { body: d, .. }
-        | Resolved::AddCheck { body: d, .. }
-        | Resolved::AddField { decl: d, .. }
-        | Resolved::AlterField { action: d, .. }
-        | Resolved::AddComputed { decl: d, .. }
-        | Resolved::RedefineComputed { decl: d, .. }
+        | Resolved::Body(
+            ResolvedBody::DefineFn { decl: d, .. }
+            | ResolvedBody::DefineAggregate { decl: d, .. }
+            | ResolvedBody::Store { decl: d, .. }
+            | ResolvedBody::AddConstraint { body: d, .. }
+            | ResolvedBody::AddCheck { body: d, .. },
+        )
+        | Resolved::Field(
+            ResolvedField::Add { decl: d, .. }
+            | ResolvedField::Alter { action: d, .. }
+            | ResolvedField::AddComputed { decl: d, .. }
+            | ResolvedField::RedefineComputed { decl: d, .. }
+            | ResolvedField::AddDefault { value: d, .. },
+        )
         | Resolved::AddUnique { fields: d, .. }
         | Resolved::AddIndex { fields: d, .. }
-        | Resolved::AddConstructor { decl: d, .. }
-        | Resolved::Merge { decl: d, .. }
-        | Resolved::Nest { decl: d, .. }
-        | Resolved::Split { decl: d, .. }
-        | Resolved::AddDefault { value: d, .. } => *d = decl,
+        | Resolved::Ctor(
+            ResolvedCtor::Add { decl: d, .. }
+            | ResolvedCtor::Merge { decl: d, .. }
+            | ResolvedCtor::Nest { decl: d, .. }
+            | ResolvedCtor::Split { decl: d, .. },
+        ) => *d = decl,
         _ => {}
     }
 }

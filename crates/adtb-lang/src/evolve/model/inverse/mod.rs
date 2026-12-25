@@ -8,7 +8,7 @@ use crate::ids::Space;
 use crate::schema::{KeyKind, Owner, is_named};
 
 use super::apply::Input;
-use super::op::{Kind as OpKind, Op, StateKey};
+use super::op::{CtorOp, FieldOp, Kind as OpKind, Op, StateKey};
 use super::{IndexKind, Item, Model, Obj, TypeBody};
 
 type R<T> = Replaying<T>;
@@ -300,7 +300,7 @@ impl Source {
             };
             let named = keys.with_owners(self.named_by(later.number(), pos)?);
             let renames = (later.operators().iter())
-                .any(|o| matches!(o.kind, OperatorKind::RenameConstructor(..)));
+                .any(|o| matches!(o.kind, OperatorKind::Ctor(CtorOperator::Rename(..))));
             let renamed = (widened.iter())
                 .filter(|&&c| {
                     renames && ctor_name(later.before(), c) != ctor_name(self.after(i), c)

@@ -10,7 +10,8 @@ use walk::Spliced;
 
 use crate::check::Compiled;
 use crate::evolve::{
-    Code, Does, Failed, Logged, Reached, Resolved, ResolvedOp, RowFn, RowMap, Source,
+    Code, Does, Failed, Logged, Reached, Resolved, ResolvedBody, ResolvedField, ResolvedOp, RowFn,
+    RowMap, Source,
 };
 use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId, Space};
 use crate::kernel::{Kind, Terms, Tm};
@@ -795,7 +796,9 @@ fn reverted(logged: &Logged, k: usize, text: &str) -> R<Vec<Op>> {
         if let Some(a) = &s.applied {
             let r = a.clone();
             let fill = match r.op {
-                Resolved::AddField { .. } => filled(s.maps).map(|f| (f, Rc::new(s.after.clone()))),
+                Resolved::Field(ResolvedField::Add { .. }) => {
+                    filled(s.maps).map(|f| (f, Rc::new(s.after.clone())))
+                }
                 _ => None,
             };
             out.push(Op {
@@ -874,7 +877,9 @@ fn blamed(next: &Source, id: u64) -> Option<String> {
     let logged = next.log().last()?;
     let changes = |r: &ResolvedOp| match r.op {
         Resolved::Revert { .. } => true,
-        Resolved::RedefineFn { function, .. } | Resolved::DropFn { function } => function == id,
+        Resolved::Body(
+            ResolvedBody::RedefineFn { function, .. } | ResolvedBody::DropFn { function },
+        ) => function == id,
         _ => false,
     };
     let at = match next.resolved(logged.number()) {

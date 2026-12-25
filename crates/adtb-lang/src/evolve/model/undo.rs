@@ -6,9 +6,9 @@ use super::*;
 use crate::ast::{self, Fill};
 use crate::check::{self, Ref};
 use crate::elab::FileRef;
-use crate::evolve::Resolved;
 use crate::evolve::ids::QualifiedName;
 use crate::evolve::model::inverse::{DeclOf, Late as Gone, PlacedArms, Term, UNHELD, Undo};
+use crate::evolve::{Resolved, ResolvedField};
 use crate::parse::{Options, parse_schema};
 use crate::schema::KeyKind;
 use crate::span::FileId;
@@ -39,6 +39,15 @@ pub(super) struct Readded {
     pub(super) joins: Vec<u64>,
     /// Its arms in each constraint.
     pub(super) arms: Vec<PlacedArms>,
+}
+
+/// Arms put back into a match of declaration `item`: at byte `at` of its printed text, ahead of the
+/// match's other arms when `first`.
+struct ArmPlace {
+    item: Item,
+    at: usize,
+    first: bool,
+    texts: Vec<Term>,
 }
 
 impl Model {
@@ -193,7 +202,6 @@ impl Model {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn readd(
         &mut self,
         run: &mut Run,
@@ -223,60 +231,7 @@ impl Model {
             }
             sets.push(s);
         }
-        let built = self.schema_now(run)?;
-        let schema = built.schema();
-        let def = schema.ids().type_of(cat_type(ty)).expect("a held type");
-        let refs = check::schema_refs(schema);
-        let mut placed = Vec::new();
-        for PlacedArms {
-            constraint: c,
-            nth: n,
-            beside,
-            arms: texts,
-        } in arms
-        {
-            let Some(item) = self.decl_of(DeclOf::Object(KeyKind::Constraint, c)) else {
-                return broken(UNHELD);
-            };
-            let beside = match beside {
-                Some(b) => match schema.ids().ctor_of(cat_ctor(b)) {
-                    Some(r) if r.def() == def => Some(r.index()),
-                    Some(_) => {
-                        return refuse(format!(
-                            "the inverse of `{of}` names a constructor that now belongs to another type"
-                        ));
-                    }
-                    None => return broken(UNHELD),
-                },
-                None => None,
-            };
-            let k = self.decl_at(item).expect("a held constraint");
-            let file = FileId::at(k);
-            let at = refs
-                .iter()
-                .filter(|FileRef { file: f, to: r, .. }| {
-                    *f == file && matches!(r, Ref::Match(x) if over(schema, x, def))
-                })
-                .nth(n);
-            let (Some(FileRef { span: at, .. }), Some(d)) = (at, built.decl(file)) else {
-                continue;
-            };
-            let arms = crate::evolve::text::match_arms(d, *at).unwrap_or_default();
-            let place = match beside {
-                Some(b) => arms
-                    .iter()
-                    .find(|a| arm_ctor(&refs, file, def, a) == Some(b))
-                    .or(arms.last())
-                    .map(|a| (a.body.span.end as usize, false)),
-                None => arms
-                    .first()
-                    .map(|a| (a.patterns[0].span.start as usize, true)),
-            };
-            if let Some((end, first)) = place {
-                let header = format!("module {}\n", self.decls[k].module).len();
-                placed.push((item, end - header, first, texts));
-            }
-        }
+        let placed = self.arm_places(run, ty, arms, of)?;
         let c = self.fresh(Space::Shared);
         let (cname, fields) = ctor_parts(&text).ok_or(Fail::Broken(
             "a constructor put back whose text does not parse".into(),
@@ -341,11 +296,100 @@ impl Model {
                 .push(Term::name(Space::Shared.obj(c), &name));
         }
         let again: inverse::Recreated = BTreeMap::from([(Space::Shared.obj(ctor), c)]);
-        placed.sort_by_key(|p| std::cmp::Reverse(p.1));
-        for (item, at, first, texts) in placed {
+        self.splice_arms(placed, &again, of, gone)
+    }
+
+    /// Returns where each of `arms` goes in the declaration it is of: beside the arm of the
+    /// constructor it names, else at the start of its match.
+    fn arm_places(
+        &mut self,
+        run: &mut Run,
+        ty: u64,
+        arms: Vec<PlacedArms>,
+        of: &str,
+    ) -> Res<Vec<ArmPlace>> {
+        let built = self.schema_now(run)?;
+        let schema = built.schema();
+        let def = schema.ids().type_of(cat_type(ty)).expect("a held type");
+        let refs = check::schema_refs(schema);
+        let mut placed = Vec::new();
+        for PlacedArms {
+            constraint: c,
+            nth: n,
+            beside,
+            arms: texts,
+        } in arms
+        {
+            let Some(item) = self.decl_of(DeclOf::Object(KeyKind::Constraint, c)) else {
+                return broken(UNHELD);
+            };
+            let beside = match beside {
+                Some(b) => match schema.ids().ctor_of(cat_ctor(b)) {
+                    Some(r) if r.def() == def => Some(r.index()),
+                    Some(_) => {
+                        return refuse(format!(
+                            "the inverse of `{of}` names a constructor that now belongs to another type"
+                        ));
+                    }
+                    None => return broken(UNHELD),
+                },
+                None => None,
+            };
+            let k = self.decl_at(item).expect("a held constraint");
+            let file = FileId::at(k);
+            let at = refs
+                .iter()
+                .filter(|FileRef { file: f, to: r, .. }| {
+                    *f == file && matches!(r, Ref::Match(x) if over(schema, x, def))
+                })
+                .nth(n);
+            let (Some(FileRef { span: at, .. }), Some(d)) = (at, built.decl(file)) else {
+                continue;
+            };
+            let arms = crate::evolve::text::match_arms(d, *at).unwrap_or_default();
+            let place = match beside {
+                Some(b) => arms
+                    .iter()
+                    .find(|a| arm_ctor(&refs, file, def, a) == Some(b))
+                    .or(arms.last())
+                    .map(|a| (a.body.span.end as usize, false)),
+                None => arms
+                    .first()
+                    .map(|a| (a.patterns[0].span.start as usize, true)),
+            };
+            if let Some((end, first)) = place {
+                let header = format!("module {}\n", self.decls[k].module).len();
+                placed.push(ArmPlace {
+                    item,
+                    at: end - header,
+                    first,
+                    texts,
+                });
+            }
+        }
+        Ok(placed)
+    }
+
+    /// Put the arms of `placed` back, each name of `again` naming the object recreated for it. Goes
+    /// from the last place of a declaration to its first, so an insertion moves no place ahead.
+    fn splice_arms(
+        &mut self,
+        mut placed: Vec<ArmPlace>,
+        again: &inverse::Recreated,
+        of: &str,
+        gone: &Gone,
+    ) -> Res<()> {
+        placed.sort_by_key(|p| std::cmp::Reverse(p.at));
+        for ArmPlace {
+            item,
+            at,
+            first,
+            texts,
+        } in placed
+        {
             let mut joined = String::new();
             for t in texts {
-                let t = self.spell(&t.mapped(&again), of, gone)?;
+                let t = self.spell(&t.mapped(again), of, gone)?;
                 if first {
                     joined.push_str(&t);
                     joined.push_str("\n  | ");
@@ -504,11 +548,11 @@ impl Model {
         self.built_for(run)?;
         let maps = before.up_maps(run, t, &moved, holder, &others, fill);
         Ok(Applied {
-            resolved: Resolved::MoveField {
+            resolved: Resolved::Field(ResolvedField::Move {
                 field: holder,
                 header: true,
                 fill: fill_text,
-            },
+            }),
             clauses: Vec::new(),
             maps,
         })

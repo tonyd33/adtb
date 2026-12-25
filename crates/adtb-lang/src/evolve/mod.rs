@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::ast::{
-    self, CtorSel, Decl, Expr, Fill, MigrationFile, Operator, OperatorKind, QName, RelationClause,
+    self, CtorOperator, CtorSel, Decl, Expr, Fill, MigrationFile, Operator, OperatorKind, QName,
+    RelationClause,
 };
 use crate::canon::Names;
 use crate::check::{self, Compiled, Ref};
@@ -60,7 +61,8 @@ pub use keep::Kept;
 pub use logged::Logged;
 pub use recorded::{Migrated, Recorded};
 pub use resolved::{
-    ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedOp, Target,
+    ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedBody, ResolvedCtor,
+    ResolvedField, ResolvedOp, Target,
 };
 pub(crate) use resolved::{Does, Reached};
 pub use rowmap::{CopiedField, FieldTaken, Merged, OpSteps, RowFn, RowMap, Step, Unnested};

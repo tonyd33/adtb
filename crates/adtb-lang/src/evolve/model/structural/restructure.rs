@@ -11,7 +11,7 @@ use crate::evolve::model::op::{Res, broken};
 use crate::evolve::model::reselect::{Edit, Mode};
 use crate::evolve::model::run::{Built, Late, Run};
 use crate::evolve::model::*;
-use crate::evolve::{Clause, Resolved, RowMap};
+use crate::evolve::{Clause, Resolved, ResolvedCtor, RowMap};
 use crate::span::FileId;
 
 /// A structural operator's image, with what the operator states beside it.
@@ -205,7 +205,7 @@ impl Model {
         let file = FileId::at(self.decl_at(Item::Type(t)).expect("the type"));
         let text = routing.as_ref().map(|x| x.text.clone());
         let resolved = match (op, ends, text) {
-            (Structural::Unnest, ..) => Resolved::Unnest { ctor: source },
+            (Structural::Unnest, ..) => Resolved::Ctor(ResolvedCtor::Unnest { ctor: source }),
             (Structural::Split, Some((&first, &last)), Some(routing)) => {
                 let decl = match &after {
                     Some(after) => (self.ctors_written(after, file, first, last, record)?)
@@ -216,11 +216,11 @@ impl Model {
                         record,
                     }),
                 };
-                Resolved::Split {
+                Resolved::Ctor(ResolvedCtor::Split {
                     ctor: source,
                     decl,
                     routing,
-                }
+                })
             }
             (Structural::Merge | Structural::Nest, Some((&ctor, _)), routing) => {
                 let decl = match &after {
@@ -228,12 +228,12 @@ impl Model {
                     None => run.late(Late::Ctor { ctor, record }),
                 };
                 match op {
-                    Structural::Merge => Resolved::Merge {
+                    Structural::Merge => Resolved::Ctor(ResolvedCtor::Merge {
                         ctor,
                         decl,
                         routing,
-                    },
-                    _ => Resolved::Nest { ctor, decl },
+                    }),
+                    _ => Resolved::Ctor(ResolvedCtor::Nest { ctor, decl }),
                 }
             }
             _ => return broken("a structural operator's resolved form it does not state"),

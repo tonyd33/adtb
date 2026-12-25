@@ -2,7 +2,9 @@ use super::*;
 use std::cell::RefCell;
 use std::ops::Range;
 
-use crate::ast::{self, CtorPlace, CtorSel, CtorTarget, Expr, OperatorKind, QName};
+use crate::ast::{
+    self, CtorOperator, CtorPlace, CtorSel, CtorTarget, Expr, FieldOperator, OperatorKind, QName,
+};
 use crate::canon::Names;
 use crate::lex::{Tok, lex};
 use crate::schema::Stage;
@@ -102,30 +104,8 @@ pub(super) enum Op {
         obj: Obj,
         to: ast::Ident,
     },
-    Stage {
-        key: StateKey,
-        to: Stage,
-        verb: &'static str,
-        shown: String,
-    },
-    /// A field `name` added to `part`, with its type and delete action.
-    AddField {
-        part: RecordPart,
-        name: ast::Ident,
-        ty: Term,
-        action: Option<Term>,
-        fill: ast::Fill,
-        /// The range of the migration's text the field copies.
-        from: Range<usize>,
-    },
-    DropField(u64),
-    /// Field `field` of `part`, named `name`, given the delete action `action`.
-    AlterField {
-        field: u64,
-        part: RecordPart,
-        name: String,
-        action: Term,
-    },
+    Ctor(CtorOp),
+    Field(FieldOp),
     AddIndex {
         kind: IndexKind,
         relation: u64,
@@ -138,35 +118,41 @@ pub(super) enum Op {
         fields: Vec<Expr>,
         on: ast::RelationRef,
     },
-    AddDefault {
+    Rekey {
         relation: u64,
-        ctor: Option<ast::Ident>,
-        field: ast::Ident,
-        value: Term,
+        key: Vec<ast::Ident>,
+        carry: Vec<ast::FieldPath>,
     },
-    DropDefault {
-        relation: u64,
-        ctor: Option<ast::Ident>,
-        field: ast::Ident,
+    Grant(ast::Grant),
+    Revoke(ast::Revoke),
+    Script(Box<ast::Write>),
+    Install {
+        name: ast::Ident,
+        version: String,
+        from: String,
     },
-    AddComputed {
-        relation: u64,
-        field: ast::Ident,
-        ty: Term,
-        expr: Term,
+    Uninstall(ast::Ident),
+    AdoptTzdb {
+        release: String,
+        from: String,
     },
-    RedefineComputed {
-        relation: u64,
-        field: ast::Ident,
-        ty: Term,
-        expr: Term,
+    Revert {
+        migration: String,
+        fills: Vec<(ast::FieldPath, ast::Fill)>,
     },
-    DropComputed {
-        relation: u64,
-        field: ast::Ident,
+}
+
+/// An [`Op`] on the constructors of a type or relation.
+#[derive(Clone, Debug)]
+pub(super) enum CtorOp {
+    Stage {
+        key: StateKey,
+        to: Stage,
+        verb: &'static str,
+        shown: String,
     },
     /// A constructor `path` names added to type `ty`.
-    AddConstructor {
+    Add {
         ty: u64,
         path: ast::CtorPath,
         record: Option<Vec<ast::FieldType>>,
@@ -174,7 +160,7 @@ pub(super) enum Op {
         joins: Vec<ast::RelationRef>,
         arms: Vec<ast::ArmClause>,
     },
-    RemoveConstructor {
+    Remove {
         ty: u64,
         ctor: u64,
     },
@@ -204,36 +190,64 @@ pub(super) enum Op {
         path: ast::CtorPath,
         clauses: Vec<ast::ArmClause>,
     },
+}
+
+/// An [`Op`] on the fields of a type, or on the defaults and computed fields of a relation.
+#[derive(Clone, Debug)]
+pub(super) enum FieldOp {
+    /// A field `name` added to `part`, with its type and delete action.
+    Add {
+        part: RecordPart,
+        name: ast::Ident,
+        ty: Term,
+        action: Option<Term>,
+        fill: ast::Fill,
+        /// The range of the migration's text the field copies.
+        from: Range<usize>,
+    },
+    Drop(u64),
+    /// Field `field` of `part`, named `name`, given the delete action `action`.
+    Alter {
+        field: u64,
+        part: RecordPart,
+        name: String,
+        action: Term,
+    },
+    AddDefault {
+        relation: u64,
+        ctor: Option<ast::Ident>,
+        field: ast::Ident,
+        value: Term,
+    },
+    DropDefault {
+        relation: u64,
+        ctor: Option<ast::Ident>,
+        field: ast::Ident,
+    },
+    AddComputed {
+        relation: u64,
+        field: ast::Ident,
+        ty: Term,
+        expr: Term,
+    },
+    RedefineComputed {
+        relation: u64,
+        field: ast::Ident,
+        ty: Term,
+        expr: Term,
+    },
+    DropComputed {
+        relation: u64,
+        field: ast::Ident,
+    },
     /// Field `field` of `part`, as `path` names it, moved to the constructors `sel` selects, or
     /// to the header.
-    MoveField {
+    Move {
         field: u64,
         part: RecordPart,
         path: ast::FieldPath,
         sel: Option<CtorSel>,
         fill: Option<ast::Fill>,
-    },
-    Rekey {
-        relation: u64,
-        key: Vec<ast::Ident>,
-        carry: Vec<ast::FieldPath>,
-    },
-    Grant(ast::Grant),
-    Revoke(ast::Revoke),
-    Script(Box<ast::Write>),
-    Install {
-        name: ast::Ident,
-        version: String,
-        from: String,
-    },
-    Uninstall(ast::Ident),
-    AdoptTzdb {
-        release: String,
-        from: String,
-    },
-    Revert {
-        migration: String,
-        fills: Vec<(ast::FieldPath, ast::Fill)>,
     },
 }
 
@@ -812,10 +826,6 @@ impl<'a> Resolving<'a> {
     }
 
     /// Returns `op` with the names it writes resolved, or why it does not apply.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per operator kind; a split by family would need a catch-all arm in each part"
-    )]
     pub(super) fn op(&self, op: &OperatorKind) -> Res<Op> {
         let add = |kind: Kind, name: &str, span: Span| {
             Ok(Op::Add {
@@ -823,21 +833,6 @@ impl<'a> Resolving<'a> {
                 name: name.to_string(),
                 span,
                 decl: self.written(span),
-            })
-        };
-        let rename = |obj: Obj, to: &ast::Ident| {
-            Ok(Op::Rename {
-                obj,
-                to: to.clone(),
-            })
-        };
-        let stage = |t: &CtorTarget, verb: &'static str, to: Stage| {
-            let (key, shown) = self.state_key(t)?;
-            Ok(Op::Stage {
-                key,
-                to,
-                verb,
-                shown,
             })
         };
         match op {
@@ -900,50 +895,8 @@ impl<'a> Resolving<'a> {
             OperatorKind::RenameType(q, to) => rename(Space::Shared.obj(self.ty(q)?), to),
             OperatorKind::RenameRelation(q, to) => rename(Space::Shared.obj(self.relation(q)?), to),
             OperatorKind::RenameSet(s, r, to) => rename(Space::Set.obj(self.set(s, r)?), to),
-            OperatorKind::RenameConstructor(p, to) => {
-                let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
-                if let TypeBody::Record { .. } = self.model.types[&t].body {
-                    return refuse_at(
-                        p.ctor.span,
-                        format!(
-                            "`{}` is a record, whose one constructor takes its name",
-                            p.ty.name.text
-                        ),
-                    );
-                }
-                rename(Space::Shared.obj(c), to)
-            }
-            OperatorKind::RenameField(p, to) => rename(Space::Field.obj(self.field(p)?), to),
-            OperatorKind::Enable(t) => stage(t, "enable", Stage::Enabled),
-            OperatorKind::Disable(t) => stage(t, "disable", Stage::Declared),
-            OperatorKind::Deprecate(t) => stage(t, "deprecate", Stage::Deprecated),
-            OperatorKind::AddField {
-                path,
-                ty,
-                on_delete,
-                decl,
-                fill,
-            } => Ok(Op::AddField {
-                part: self.part(path)?,
-                name: path.field.clone(),
-                ty: Term::verbatim(&self.text[ty.span.range()], Some(ty.span.start as usize)),
-                action: on_delete.as_ref().map(|_| {
-                    let span = action_span(self.text, ty.span, *decl);
-                    Term::verbatim(&self.text[span.range()], Some(span.start as usize))
-                }),
-                fill: fill.clone(),
-                from: self.copy(*decl),
-            }),
-            OperatorKind::DropField(path) => Ok(Op::DropField(self.field_at(path)?.1)),
-            OperatorKind::AlterField { path, span, .. } => {
-                let (part, field) = self.field_at(path)?;
-                Ok(Op::AlterField {
-                    field,
-                    part,
-                    name: path.field.text.clone(),
-                    action: self.written(*span),
-                })
-            }
+            OperatorKind::Ctor(op) => self.ctor_op(op),
+            OperatorKind::Field(op) => self.field_op(op),
             OperatorKind::AddUnique(fields, on) => self.add_index(IndexKind::Unique, fields, on),
             OperatorKind::AddIndex {
                 interval,
@@ -966,154 +919,6 @@ impl<'a> Resolving<'a> {
                 fields: fields.clone(),
                 on: on.clone(),
             }),
-            OperatorKind::AddDefault {
-                relation,
-                ctor,
-                field,
-                value,
-            } => Ok(Op::AddDefault {
-                relation: self.relation(relation)?,
-                ctor: ctor.clone(),
-                field: field.clone(),
-                value: match value {
-                    ast::DefaultValue::Generate(g) => Term::text(&format!("generate {}", g.text)),
-                    ast::DefaultValue::Expr(e) => self.written(e.span),
-                },
-            }),
-            OperatorKind::DropDefault {
-                relation,
-                ctor,
-                field,
-            } => Ok(Op::DropDefault {
-                relation: self.relation(relation)?,
-                ctor: ctor.clone(),
-                field: field.clone(),
-            }),
-            OperatorKind::AddComputed {
-                relation,
-                field,
-                ty,
-                expr,
-            } => Ok(Op::AddComputed {
-                relation: self.relation(relation)?,
-                field: field.clone(),
-                ty: self.written(ty.span),
-                expr: self.written(expr.span),
-            }),
-            OperatorKind::RedefineComputed {
-                relation,
-                field,
-                ty,
-                expr,
-            } => Ok(Op::RedefineComputed {
-                relation: self.relation(relation)?,
-                field: field.clone(),
-                ty: self.written(ty.span),
-                expr: self.written(expr.span),
-            }),
-            OperatorKind::DropComputed(relation, field) => Ok(Op::DropComputed {
-                relation: self.relation(relation)?,
-                field: field.clone(),
-            }),
-            OperatorKind::AddConstructor {
-                path,
-                record,
-                place,
-                joins,
-                arms,
-            } => Ok(Op::AddConstructor {
-                ty: self.ty(&path.ty)?,
-                path: path.clone(),
-                record: record.clone(),
-                place: place.clone(),
-                joins: joins.clone(),
-                arms: arms.clone(),
-            }),
-            OperatorKind::RemoveConstructor(path) => {
-                let t = self.ty(&path.ty)?;
-                match self.model.ctor_named(t, &path.ctor.text) {
-                    Some(ctor) => Ok(Op::RemoveConstructor { ty: t, ctor }),
-                    None => refuse(format!(
-                        "`{}` is not a constructor of `{}`",
-                        path.ctor.text, self.model.types[&t].name
-                    )),
-                }
-            }
-            OperatorKind::SplitConstructor {
-                path,
-                into,
-                arms,
-                clauses,
-            } => {
-                let TypeCtor { ty, ctor } = self.ctor(path)?;
-                Ok(Op::Split {
-                    ty,
-                    ctor,
-                    into: into.clone(),
-                    arms: arms.clone(),
-                    clauses: clauses.clone(),
-                })
-            }
-            OperatorKind::MergeConstructor {
-                ty,
-                sel,
-                into,
-                arms,
-                clauses,
-            } => Ok(Op::Merge {
-                ty: self.ty(ty)?,
-                sel: sel.clone(),
-                into: into.clone(),
-                arms: arms.clone(),
-                clauses: clauses.clone(),
-            }),
-            OperatorKind::NestConstructor {
-                ty,
-                sel,
-                into,
-                clauses,
-            } => Ok(Op::Nest {
-                ty: self.ty(ty)?,
-                sel: sel.clone(),
-                into: into.clone(),
-                clauses: clauses.clone(),
-            }),
-            OperatorKind::UnnestConstructor(path, clauses) => {
-                let t = self.ty(&path.ty)?;
-                match self.model.ctor_named(t, &path.ctor.text) {
-                    Some(ctor) => Ok(Op::Unnest {
-                        ty: t,
-                        ctor,
-                        path: path.clone(),
-                        clauses: clauses.clone(),
-                    }),
-                    None => refuse(format!(
-                        "`{}` is not a constructor of `{}`",
-                        path.ctor.text, self.model.types[&t].name
-                    )),
-                }
-            }
-            OperatorKind::MoveField {
-                path,
-                to,
-                sel,
-                fill,
-            } => {
-                self.ty(&path.ty)?;
-                if to.name.text != path.ty.name.text
-                    || self.module_of(to) != self.module_of(&path.ty)
-                {
-                    return refuse_at(to.span(), "a field moves within its own type");
-                }
-                let (part, field) = self.field_at(path)?;
-                Ok(Op::MoveField {
-                    field,
-                    part,
-                    path: path.clone(),
-                    sel: sel.clone(),
-                    fill: fill.clone(),
-                })
-            }
             OperatorKind::Rekey {
                 relation,
                 key,
@@ -1147,6 +952,218 @@ impl<'a> Resolving<'a> {
         }
     }
 
+    fn ctor_op(&self, op: &CtorOperator) -> Res<Op> {
+        match op {
+            CtorOperator::Rename(p, to) => {
+                let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
+                if let TypeBody::Record { .. } = self.model.types[&t].body {
+                    return refuse_at(
+                        p.ctor.span,
+                        format!(
+                            "`{}` is a record, whose one constructor takes its name",
+                            p.ty.name.text
+                        ),
+                    );
+                }
+                rename(Space::Shared.obj(c), to)
+            }
+            CtorOperator::Enable(t) => self.stage(t, "enable", Stage::Enabled),
+            CtorOperator::Disable(t) => self.stage(t, "disable", Stage::Declared),
+            CtorOperator::Deprecate(t) => self.stage(t, "deprecate", Stage::Deprecated),
+            CtorOperator::Add {
+                path,
+                record,
+                place,
+                joins,
+                arms,
+            } => Ok(Op::Ctor(CtorOp::Add {
+                ty: self.ty(&path.ty)?,
+                path: path.clone(),
+                record: record.clone(),
+                place: place.clone(),
+                joins: joins.clone(),
+                arms: arms.clone(),
+            })),
+            CtorOperator::Remove(path) => {
+                let t = self.ty(&path.ty)?;
+                match self.model.ctor_named(t, &path.ctor.text) {
+                    Some(ctor) => Ok(Op::Ctor(CtorOp::Remove { ty: t, ctor })),
+                    None => refuse(format!(
+                        "`{}` is not a constructor of `{}`",
+                        path.ctor.text, self.model.types[&t].name
+                    )),
+                }
+            }
+            CtorOperator::Split {
+                path,
+                into,
+                arms,
+                clauses,
+            } => {
+                let TypeCtor { ty, ctor } = self.ctor(path)?;
+                Ok(Op::Ctor(CtorOp::Split {
+                    ty,
+                    ctor,
+                    into: into.clone(),
+                    arms: arms.clone(),
+                    clauses: clauses.clone(),
+                }))
+            }
+            CtorOperator::Merge {
+                ty,
+                sel,
+                into,
+                arms,
+                clauses,
+            } => Ok(Op::Ctor(CtorOp::Merge {
+                ty: self.ty(ty)?,
+                sel: sel.clone(),
+                into: into.clone(),
+                arms: arms.clone(),
+                clauses: clauses.clone(),
+            })),
+            CtorOperator::Nest {
+                ty,
+                sel,
+                into,
+                clauses,
+            } => Ok(Op::Ctor(CtorOp::Nest {
+                ty: self.ty(ty)?,
+                sel: sel.clone(),
+                into: into.clone(),
+                clauses: clauses.clone(),
+            })),
+            CtorOperator::Unnest(path, clauses) => {
+                let t = self.ty(&path.ty)?;
+                match self.model.ctor_named(t, &path.ctor.text) {
+                    Some(ctor) => Ok(Op::Ctor(CtorOp::Unnest {
+                        ty: t,
+                        ctor,
+                        path: path.clone(),
+                        clauses: clauses.clone(),
+                    })),
+                    None => refuse(format!(
+                        "`{}` is not a constructor of `{}`",
+                        path.ctor.text, self.model.types[&t].name
+                    )),
+                }
+            }
+        }
+    }
+
+    fn field_op(&self, op: &FieldOperator) -> Res<Op> {
+        match op {
+            FieldOperator::Rename(p, to) => rename(Space::Field.obj(self.field(p)?), to),
+            FieldOperator::Add {
+                path,
+                ty,
+                on_delete,
+                decl,
+                fill,
+            } => Ok(Op::Field(FieldOp::Add {
+                part: self.part(path)?,
+                name: path.field.clone(),
+                ty: Term::verbatim(&self.text[ty.span.range()], Some(ty.span.start as usize)),
+                action: on_delete.as_ref().map(|_| {
+                    let span = action_span(self.text, ty.span, *decl);
+                    Term::verbatim(&self.text[span.range()], Some(span.start as usize))
+                }),
+                fill: fill.clone(),
+                from: self.copy(*decl),
+            })),
+            FieldOperator::Drop(path) => Ok(Op::Field(FieldOp::Drop(self.field_at(path)?.1))),
+            FieldOperator::Alter { path, span, .. } => {
+                let (part, field) = self.field_at(path)?;
+                Ok(Op::Field(FieldOp::Alter {
+                    field,
+                    part,
+                    name: path.field.text.clone(),
+                    action: self.written(*span),
+                }))
+            }
+            FieldOperator::AddDefault {
+                relation,
+                ctor,
+                field,
+                value,
+            } => Ok(Op::Field(FieldOp::AddDefault {
+                relation: self.relation(relation)?,
+                ctor: ctor.clone(),
+                field: field.clone(),
+                value: match value {
+                    ast::DefaultValue::Generate(g) => Term::text(&format!("generate {}", g.text)),
+                    ast::DefaultValue::Expr(e) => self.written(e.span),
+                },
+            })),
+            FieldOperator::DropDefault {
+                relation,
+                ctor,
+                field,
+            } => Ok(Op::Field(FieldOp::DropDefault {
+                relation: self.relation(relation)?,
+                ctor: ctor.clone(),
+                field: field.clone(),
+            })),
+            FieldOperator::AddComputed {
+                relation,
+                field,
+                ty,
+                expr,
+            } => Ok(Op::Field(FieldOp::AddComputed {
+                relation: self.relation(relation)?,
+                field: field.clone(),
+                ty: self.written(ty.span),
+                expr: self.written(expr.span),
+            })),
+            FieldOperator::RedefineComputed {
+                relation,
+                field,
+                ty,
+                expr,
+            } => Ok(Op::Field(FieldOp::RedefineComputed {
+                relation: self.relation(relation)?,
+                field: field.clone(),
+                ty: self.written(ty.span),
+                expr: self.written(expr.span),
+            })),
+            FieldOperator::DropComputed(relation, field) => Ok(Op::Field(FieldOp::DropComputed {
+                relation: self.relation(relation)?,
+                field: field.clone(),
+            })),
+            FieldOperator::Move {
+                path,
+                to,
+                sel,
+                fill,
+            } => {
+                self.ty(&path.ty)?;
+                if to.name.text != path.ty.name.text
+                    || self.module_of(to) != self.module_of(&path.ty)
+                {
+                    return refuse_at(to.span(), "a field moves within its own type");
+                }
+                let (part, field) = self.field_at(path)?;
+                Ok(Op::Field(FieldOp::Move {
+                    field,
+                    part,
+                    path: path.clone(),
+                    sel: sel.clone(),
+                    fill: fill.clone(),
+                }))
+            }
+        }
+    }
+
+    fn stage(&self, t: &CtorTarget, verb: &'static str, to: Stage) -> Res<Op> {
+        let (key, shown) = self.state_key(t)?;
+        Ok(Op::Ctor(CtorOp::Stage {
+            key,
+            to,
+            verb,
+            shown,
+        }))
+    }
+
     fn add_index(&self, kind: IndexKind, fields: &[Expr], on: &ast::RelationRef) -> Res<Op> {
         let relation = self.relation(&on.relation)?;
         let (Some(first), Some(last)) = (fields.first(), fields.last()) else {
@@ -1173,6 +1190,13 @@ impl Model {
             Item::Held(..) => None,
         }
     }
+}
+
+fn rename(obj: Obj, to: &ast::Ident) -> Res<Op> {
+    Ok(Op::Rename {
+        obj,
+        to: to.clone(),
+    })
 }
 
 impl Resolving<'_> {
@@ -1286,9 +1310,9 @@ impl Resolving<'_> {
     /// untied. Refuse nothing.
     pub(super) fn tie_rest(&self, op: &OperatorKind) {
         match op {
-            OperatorKind::AddConstructor {
+            OperatorKind::Ctor(CtorOperator::Add {
                 path, place, joins, ..
-            } => {
+            }) => {
                 let ty = self.found_ty(&path.ty);
                 if let Some(CtorPlace::Before(c) | CtorPlace::After(c)) = place {
                     self.found_ctor(ty, c);
@@ -1298,19 +1322,22 @@ impl Resolving<'_> {
                 }
                 self.found_arm_targets(op.arm_clauses());
             }
-            OperatorKind::RemoveConstructor(p) | OperatorKind::UnnestConstructor(p, _) => {
+            OperatorKind::Ctor(CtorOperator::Remove(p) | CtorOperator::Unnest(p, _)) => {
                 let ty = self.found_ty(&p.ty);
                 self.found_ctor(ty, &p.ctor);
                 self.found_arm_targets(op.arm_clauses());
             }
-            OperatorKind::SplitConstructor { .. } => self.found_arm_targets(op.arm_clauses()),
-            OperatorKind::MergeConstructor { ty, sel, .. }
-            | OperatorKind::NestConstructor { ty, sel, .. } => {
+            OperatorKind::Ctor(CtorOperator::Split { .. }) => {
+                self.found_arm_targets(op.arm_clauses());
+            }
+            OperatorKind::Ctor(
+                CtorOperator::Merge { ty, sel, .. } | CtorOperator::Nest { ty, sel, .. },
+            ) => {
                 let t = self.found_ty(ty);
                 self.found_sel(None, t, sel.idents());
                 self.found_arm_targets(op.arm_clauses());
             }
-            OperatorKind::MoveField { to, sel, .. } => {
+            OperatorKind::Field(FieldOperator::Move { to, sel, .. }) => {
                 let ty = self.found_ty(to);
                 if let Some(sel) = sel {
                     self.found_sel(None, ty, sel.idents());
@@ -1332,17 +1359,19 @@ impl Resolving<'_> {
                     self.found_path(p);
                 }
             }
-            OperatorKind::AddDefault {
-                relation,
-                ctor,
-                field,
-                ..
-            }
-            | OperatorKind::DropDefault {
-                relation,
-                ctor,
-                field,
-            } => self.found_row_field(relation, ctor.as_ref(), field),
+            OperatorKind::Field(
+                FieldOperator::AddDefault {
+                    relation,
+                    ctor,
+                    field,
+                    ..
+                }
+                | FieldOperator::DropDefault {
+                    relation,
+                    ctor,
+                    field,
+                },
+            ) => self.found_row_field(relation, ctor.as_ref(), field),
             OperatorKind::RedefineFn(f) => {
                 let q = QName {
                     module: None,
@@ -1350,16 +1379,20 @@ impl Resolving<'_> {
                 };
                 self.found_decl(&q, &[Kind::Fn]);
             }
-            OperatorKind::RedefineComputed {
-                relation, field, ..
-            }
-            | OperatorKind::DropComputed(relation, field) => {
+            OperatorKind::Field(
+                FieldOperator::RedefineComputed {
+                    relation, field, ..
+                }
+                | FieldOperator::DropComputed(relation, field),
+            ) => {
                 let rel = self.found_relation(relation);
                 self.found_computed(rel, field);
             }
-            OperatorKind::Enable(CtorTarget::Relation(r))
-            | OperatorKind::Disable(CtorTarget::Relation(r))
-            | OperatorKind::Deprecate(CtorTarget::Relation(r)) => self.found_relation_ref(r),
+            OperatorKind::Ctor(
+                CtorOperator::Enable(CtorTarget::Relation(r))
+                | CtorOperator::Disable(CtorTarget::Relation(r))
+                | CtorOperator::Deprecate(CtorTarget::Relation(r)),
+            ) => self.found_relation_ref(r),
             OperatorKind::Revert { fills, .. } => {
                 for (p, _) in fills {
                     self.found_path(p);
@@ -1376,11 +1409,19 @@ impl Resolving<'_> {
             | OperatorKind::AddSet(_)
             | OperatorKind::DropSet(..)
             | OperatorKind::RenameSet(..)
-            | OperatorKind::RenameConstructor(..)
-            | OperatorKind::AddField { .. }
-            | OperatorKind::AlterField { .. }
-            | OperatorKind::DropField(_)
-            | OperatorKind::RenameField(..)
+            | OperatorKind::Ctor(
+                CtorOperator::Rename(..)
+                | CtorOperator::Enable(CtorTarget::Type(_))
+                | CtorOperator::Disable(CtorTarget::Type(_))
+                | CtorOperator::Deprecate(CtorTarget::Type(_)),
+            )
+            | OperatorKind::Field(
+                FieldOperator::Add { .. }
+                | FieldOperator::Alter { .. }
+                | FieldOperator::Drop(_)
+                | FieldOperator::Rename(..)
+                | FieldOperator::AddComputed { .. },
+            )
             | OperatorKind::DefineFn(_)
             | OperatorKind::DropFn(_)
             | OperatorKind::AddConstraint(_)
@@ -1389,12 +1430,8 @@ impl Resolving<'_> {
             | OperatorKind::DropCheck(_)
             | OperatorKind::Store(_)
             | OperatorKind::Unstore(_)
-            | OperatorKind::AddComputed { .. }
             | OperatorKind::DefineAggregate(_)
             | OperatorKind::DropAggregate(_)
-            | OperatorKind::Enable(CtorTarget::Type(_))
-            | OperatorKind::Disable(CtorTarget::Type(_))
-            | OperatorKind::Deprecate(CtorTarget::Type(_))
             | OperatorKind::Script(_)
             | OperatorKind::Install { .. }
             | OperatorKind::Uninstall(_)
@@ -1408,10 +1445,10 @@ impl Resolving<'_> {
     /// one after it.
     pub(super) fn tie_declared(&self, op: &OperatorKind) {
         match op {
-            OperatorKind::AddField { path, .. } => self.found_path(path),
-            OperatorKind::AddComputed {
+            OperatorKind::Field(FieldOperator::Add { path, .. }) => self.found_path(path),
+            OperatorKind::Field(FieldOperator::AddComputed {
                 relation, field, ..
-            } => {
+            }) => {
                 let rel = self.found_relation(relation);
                 self.found_computed(rel, field);
             }
@@ -1426,24 +1463,33 @@ impl Resolving<'_> {
             | OperatorKind::AddSet(_)
             | OperatorKind::DropSet(..)
             | OperatorKind::RenameSet(..)
-            | OperatorKind::AddConstructor { .. }
-            | OperatorKind::RemoveConstructor(_)
-            | OperatorKind::RenameConstructor(..)
-            | OperatorKind::SplitConstructor { .. }
-            | OperatorKind::MergeConstructor { .. }
-            | OperatorKind::NestConstructor { .. }
-            | OperatorKind::UnnestConstructor(..)
-            | OperatorKind::AlterField { .. }
-            | OperatorKind::DropField(_)
-            | OperatorKind::RenameField(..)
-            | OperatorKind::MoveField { .. }
+            | OperatorKind::Ctor(
+                CtorOperator::Add { .. }
+                | CtorOperator::Remove(_)
+                | CtorOperator::Rename(..)
+                | CtorOperator::Split { .. }
+                | CtorOperator::Merge { .. }
+                | CtorOperator::Nest { .. }
+                | CtorOperator::Unnest(..)
+                | CtorOperator::Enable(_)
+                | CtorOperator::Disable(_)
+                | CtorOperator::Deprecate(_),
+            )
+            | OperatorKind::Field(
+                FieldOperator::Alter { .. }
+                | FieldOperator::Drop(_)
+                | FieldOperator::Rename(..)
+                | FieldOperator::Move { .. }
+                | FieldOperator::AddDefault { .. }
+                | FieldOperator::DropDefault { .. }
+                | FieldOperator::RedefineComputed { .. }
+                | FieldOperator::DropComputed(..),
+            )
             | OperatorKind::AddUnique(..)
             | OperatorKind::DropUnique(..)
             | OperatorKind::AddIndex { .. }
             | OperatorKind::DropIndex { .. }
             | OperatorKind::Rekey { .. }
-            | OperatorKind::AddDefault { .. }
-            | OperatorKind::DropDefault { .. }
             | OperatorKind::DefineFn(_)
             | OperatorKind::RedefineFn(_)
             | OperatorKind::DropFn(_)
@@ -1453,13 +1499,8 @@ impl Resolving<'_> {
             | OperatorKind::DropCheck(_)
             | OperatorKind::Store(_)
             | OperatorKind::Unstore(_)
-            | OperatorKind::RedefineComputed { .. }
-            | OperatorKind::DropComputed(..)
             | OperatorKind::DefineAggregate(_)
             | OperatorKind::DropAggregate(_)
-            | OperatorKind::Enable(_)
-            | OperatorKind::Disable(_)
-            | OperatorKind::Deprecate(_)
             | OperatorKind::Revert { .. }
             | OperatorKind::Script(_)
             | OperatorKind::Install { .. }

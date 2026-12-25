@@ -39,22 +39,7 @@ pub enum Resolved {
         interval: bool,
         fields: String,
     },
-    DefineFn {
-        function: u64,
-        decl: String,
-    },
-    DefineAggregate {
-        function: u64,
-        decl: String,
-    },
-    AddConstraint {
-        constraint: u64,
-        body: String,
-    },
-    AddCheck {
-        constraint: u64,
-        body: String,
-    },
+    Body(ResolvedBody),
     DropModule {
         module: String,
     },
@@ -67,28 +52,7 @@ pub enum Resolved {
     DropSet {
         set: u64,
     },
-    AddConstructor {
-        ctor: u64,
-        sum: u64,
-        decl: String,
-        place: Place,
-    },
-    RemoveConstructor {
-        ctor: u64,
-    },
-    Enable {
-        target: Target,
-    },
-    Disable {
-        target: Target,
-    },
-    Deprecate {
-        target: Target,
-    },
-    RenameConstructor {
-        ctor: u64,
-        name: String,
-    },
+    Ctor(ResolvedCtor),
     RenameType {
         sum: u64,
         name: String,
@@ -101,46 +65,7 @@ pub enum Resolved {
         set: u64,
         name: String,
     },
-    RenameField {
-        field: u64,
-        name: String,
-    },
-    Split {
-        ctor: u64,
-        decl: String,
-        routing: String,
-    },
-    Merge {
-        ctor: u64,
-        decl: String,
-        routing: Option<String>,
-    },
-    Nest {
-        ctor: u64,
-        decl: String,
-    },
-    Unnest {
-        ctor: u64,
-    },
-    AddField {
-        field: u64,
-        /// The type of a header field, else the constructor of the field.
-        owner: u64,
-        decl: String,
-        fill: String,
-    },
-    DropField {
-        field: u64,
-    },
-    AlterField {
-        field: u64,
-        action: String,
-    },
-    MoveField {
-        field: u64,
-        header: bool,
-        fill: Option<String>,
-    },
+    Field(ResolvedField),
     DropUnique {
         index: u64,
     },
@@ -152,55 +77,8 @@ pub enum Resolved {
         key: u64,
         fields: String,
     },
-    RedefineFn {
-        function: u64,
-        decl: String,
-    },
-    DropFn {
-        function: u64,
-    },
-    DropAggregate {
-        function: u64,
-    },
-    DropConstraint {
-        constraint: u64,
-    },
-    DropCheck {
-        constraint: u64,
-    },
     Revert {
         migration: u64,
-    },
-    /// One for each field the default fills, the first of them named.
-    AddDefault {
-        default: u64,
-        relation: u64,
-        field: u64,
-        value: String,
-    },
-    DropDefault {
-        default: u64,
-    },
-    Store {
-        view: u64,
-        function: u64,
-        decl: String,
-    },
-    Unstore {
-        view: u64,
-    },
-    AddComputed {
-        computed: u64,
-        relation: u64,
-        name: String,
-        decl: String,
-    },
-    RedefineComputed {
-        computed: u64,
-        decl: String,
-    },
-    DropComputed {
-        computed: u64,
     },
     /// The first privilege of the statement; a `Privilege` clause holds each later one.
     Grant {
@@ -231,6 +109,147 @@ pub enum Resolved {
     },
     Script {
         write: String,
+    },
+}
+
+/// A [`Resolved`] on a declaration with a body: a function, an aggregate, a constraint, a check or a
+/// stored view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolvedBody {
+    DefineFn {
+        function: u64,
+        decl: String,
+    },
+    DefineAggregate {
+        function: u64,
+        decl: String,
+    },
+    AddConstraint {
+        constraint: u64,
+        body: String,
+    },
+    AddCheck {
+        constraint: u64,
+        body: String,
+    },
+    RedefineFn {
+        function: u64,
+        decl: String,
+    },
+    DropFn {
+        function: u64,
+    },
+    DropAggregate {
+        function: u64,
+    },
+    DropConstraint {
+        constraint: u64,
+    },
+    DropCheck {
+        constraint: u64,
+    },
+    Store {
+        view: u64,
+        function: u64,
+        decl: String,
+    },
+    Unstore {
+        view: u64,
+    },
+}
+
+/// A [`Resolved`] on the constructors of a type or relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolvedCtor {
+    Add {
+        ctor: u64,
+        sum: u64,
+        decl: String,
+        place: Place,
+    },
+    Remove {
+        ctor: u64,
+    },
+    Enable {
+        target: Target,
+    },
+    Disable {
+        target: Target,
+    },
+    Deprecate {
+        target: Target,
+    },
+    Rename {
+        ctor: u64,
+        name: String,
+    },
+    Split {
+        ctor: u64,
+        decl: String,
+        routing: String,
+    },
+    Merge {
+        ctor: u64,
+        decl: String,
+        routing: Option<String>,
+    },
+    Nest {
+        ctor: u64,
+        decl: String,
+    },
+    Unnest {
+        ctor: u64,
+    },
+}
+
+/// A [`Resolved`] on the fields of a type, or on the defaults and computed fields of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolvedField {
+    Rename {
+        field: u64,
+        name: String,
+    },
+    Add {
+        field: u64,
+        /// The type of a header field, else the constructor of the field.
+        owner: u64,
+        decl: String,
+        fill: String,
+    },
+    Drop {
+        field: u64,
+    },
+    Alter {
+        field: u64,
+        action: String,
+    },
+    Move {
+        field: u64,
+        header: bool,
+        fill: Option<String>,
+    },
+    /// One for each field the default fills, the first of them named.
+    AddDefault {
+        default: u64,
+        relation: u64,
+        field: u64,
+        value: String,
+    },
+    DropDefault {
+        default: u64,
+    },
+    AddComputed {
+        computed: u64,
+        relation: u64,
+        name: String,
+        decl: String,
+    },
+    RedefineComputed {
+        computed: u64,
+        decl: String,
+    },
+    DropComputed {
+        computed: u64,
     },
 }
 
@@ -333,6 +352,125 @@ pub(crate) enum Does {
     Extends,
 }
 
+fn does(d: Does, space: Space, id: &u64) -> (Does, Reached) {
+    (d, Reached::Object(space, *id))
+}
+
+fn named(space: Space, id: &u64) -> (Does, Reached) {
+    does(Does::Names, space, id)
+}
+
+fn shared(id: &u64) -> (Does, Reached) {
+    named(Space::Shared, id)
+}
+
+impl Target {
+    /// Returns the objects the target names, `d` what the operator does to a constructor in a
+    /// relation variable.
+    fn objects(&self, d: Does) -> Vec<(Does, Reached)> {
+        match self {
+            Target::InRelation { relation, ctor } => {
+                vec![shared(relation), does(d, Space::Shared, ctor)]
+            }
+            Target::OfType { ctor } => vec![shared(ctor)],
+        }
+    }
+}
+
+impl ResolvedBody {
+    fn objects(&self) -> Vec<(Does, Reached)> {
+        match self {
+            ResolvedBody::DefineFn { function, .. } => vec![named(Space::Function, function)],
+            ResolvedBody::DefineAggregate { function, .. }
+            | ResolvedBody::RedefineFn { function, .. }
+            | ResolvedBody::DropFn { function }
+            | ResolvedBody::DropAggregate { function } => {
+                vec![does(Does::Recodes, Space::Function, function)]
+            }
+            ResolvedBody::AddConstraint { constraint, .. }
+            | ResolvedBody::AddCheck { constraint, .. }
+            | ResolvedBody::DropConstraint { constraint }
+            | ResolvedBody::DropCheck { constraint } => {
+                vec![named(Space::Constraint, constraint)]
+            }
+            ResolvedBody::Store { view, function, .. } => {
+                vec![shared(view), named(Space::Function, function)]
+            }
+            ResolvedBody::Unstore { view } => vec![shared(view)],
+        }
+    }
+}
+
+impl ResolvedCtor {
+    fn objects(&self) -> Vec<(Does, Reached)> {
+        match self {
+            ResolvedCtor::Split { ctor, .. } | ResolvedCtor::Unnest { ctor } => {
+                vec![does(Does::Restructures, Space::Shared, ctor)]
+            }
+            ResolvedCtor::Add {
+                ctor, sum, place, ..
+            } => {
+                let mut out = vec![shared(ctor), does(Does::Extends, Space::Shared, sum)];
+                if let Place::Before { ctor } | Place::After { ctor } = place {
+                    out.push(shared(ctor));
+                }
+                out
+            }
+            ResolvedCtor::Merge { ctor, .. } | ResolvedCtor::Nest { ctor, .. } => {
+                vec![shared(ctor)]
+            }
+            ResolvedCtor::Remove { ctor } => vec![does(Does::Drops, Space::Shared, ctor)],
+            ResolvedCtor::Rename { ctor, .. } => vec![does(Does::Renames, Space::Shared, ctor)],
+            ResolvedCtor::Enable { target } => target.objects(Does::Names),
+            ResolvedCtor::Disable { target } | ResolvedCtor::Deprecate { target } => {
+                target.objects(Does::Stops)
+            }
+        }
+    }
+}
+
+impl ResolvedField {
+    fn objects(&self) -> Vec<(Does, Reached)> {
+        match self {
+            ResolvedField::Add { field, owner, .. } => {
+                vec![does(Does::Adds, Space::Field, field), shared(owner)]
+            }
+            ResolvedField::Drop { field } => {
+                vec![does(Does::Drops, Space::Field, field)]
+            }
+            ResolvedField::Alter { field, .. } => {
+                vec![does(Does::Alters, Space::Field, field)]
+            }
+            ResolvedField::Rename { field, .. } => {
+                vec![does(Does::Renames, Space::Field, field)]
+            }
+            ResolvedField::Move { field, .. } => {
+                vec![does(Does::Moves, Space::Field, field)]
+            }
+            ResolvedField::AddDefault {
+                default,
+                relation,
+                field,
+                ..
+            } => vec![
+                named(Space::Default, default),
+                shared(relation),
+                named(Space::Field, field),
+            ],
+            ResolvedField::DropDefault { default } => {
+                vec![named(Space::Default, default)]
+            }
+            ResolvedField::AddComputed {
+                computed, relation, ..
+            } => vec![named(Space::Computed, computed), shared(relation)],
+            ResolvedField::RedefineComputed { computed, .. }
+            | ResolvedField::DropComputed { computed } => {
+                vec![named(Space::Computed, computed)]
+            }
+        }
+    }
+}
+
 impl ResolvedOp {
     /// Returns every object the operator names as an operand or in a clause.
     pub(super) fn operands(&self) -> Vec<Reached> {
@@ -342,32 +480,21 @@ impl ResolvedOp {
     /// Returns every object the operator names as an operand or in a clause, with what it does
     /// to it.
     pub(crate) fn objects(&self) -> Vec<(Does, Reached)> {
-        use Reached::{Module, Object};
-        let does = |d, space, id: &u64| (d, Object(space, *id));
-        let named = |space, id: &u64| does(Does::Names, space, id);
-        let shared = |id: &u64| named(Space::Shared, id);
         let mut out = match &self.op {
             Resolved::AddModule { module }
             | Resolved::DropModule { module }
             | Resolved::Install { module, .. }
-            | Resolved::Uninstall { module } => vec![(Does::Names, Module(module.clone()))],
-            Resolved::AddType { sum: id, .. }
-            | Resolved::Merge { ctor: id, .. }
-            | Resolved::Nest { ctor: id, .. }
-            | Resolved::Unstore { view: id } => vec![shared(id)],
+            | Resolved::Uninstall { module } => {
+                vec![(Does::Names, Reached::Module(module.clone()))]
+            }
+            Resolved::AddType { sum: id, .. } => vec![shared(id)],
             Resolved::AddRelation { relation: id, .. } => vec![does(Does::Adds, Space::Shared, id)],
-            Resolved::DropType { sum: id }
-            | Resolved::DropRelation { relation: id }
-            | Resolved::RemoveConstructor { ctor: id } => {
+            Resolved::DropType { sum: id } | Resolved::DropRelation { relation: id } => {
                 vec![does(Does::Drops, Space::Shared, id)]
             }
             Resolved::RenameType { sum: id, .. }
-            | Resolved::RenameRelation { relation: id, .. }
-            | Resolved::RenameConstructor { ctor: id, .. } => {
+            | Resolved::RenameRelation { relation: id, .. } => {
                 vec![does(Does::Renames, Space::Shared, id)]
-            }
-            Resolved::Split { ctor, .. } | Resolved::Unnest { ctor } => {
-                vec![does(Does::Restructures, Space::Shared, ctor)]
             }
             Resolved::AddSet { set, relation, .. } => {
                 vec![named(Space::Set, set), shared(relation)]
@@ -393,76 +520,19 @@ impl ResolvedOp {
                 vec![does(Does::Drops, Space::Index, index)]
             }
             Resolved::DropIndex { index } => vec![named(Space::Index, index)],
-            Resolved::DefineFn { function, .. } => vec![named(Space::Function, function)],
-            Resolved::DefineAggregate { function, .. }
-            | Resolved::RedefineFn { function, .. }
-            | Resolved::DropFn { function }
-            | Resolved::DropAggregate { function } => {
-                vec![does(Does::Recodes, Space::Function, function)]
-            }
-            Resolved::AddConstraint { constraint, .. }
-            | Resolved::AddCheck { constraint, .. }
-            | Resolved::DropConstraint { constraint }
-            | Resolved::DropCheck { constraint } => vec![named(Space::Constraint, constraint)],
-            Resolved::AddConstructor {
-                ctor, sum, place, ..
-            } => {
-                let mut out = vec![shared(ctor), does(Does::Extends, Space::Shared, sum)];
-                if let Place::Before { ctor } | Place::After { ctor } = place {
-                    out.push(shared(ctor));
-                }
-                out
-            }
-            Resolved::Enable { target }
-            | Resolved::Disable { target }
-            | Resolved::Deprecate { target } => match target {
-                Target::InRelation { relation, ctor } => {
-                    let stops = !matches!(self.op, Resolved::Enable { .. });
-                    let d = if stops { Does::Stops } else { Does::Names };
-                    vec![shared(relation), does(d, Space::Shared, ctor)]
-                }
-                Target::OfType { ctor } => vec![shared(ctor)],
-            },
-            Resolved::AddField { field, owner, .. } => {
-                vec![does(Does::Adds, Space::Field, field), shared(owner)]
-            }
-            Resolved::DropField { field } => vec![does(Does::Drops, Space::Field, field)],
-            Resolved::AlterField { field, .. } => {
-                vec![does(Does::Alters, Space::Field, field)]
-            }
-            Resolved::RenameField { field, .. } => {
-                vec![does(Does::Renames, Space::Field, field)]
-            }
-            Resolved::MoveField { field, .. } => {
-                vec![does(Does::Moves, Space::Field, field)]
-            }
-            Resolved::AddDefault {
-                default,
-                relation,
-                field,
-                ..
-            } => vec![
-                named(Space::Default, default),
-                shared(relation),
-                named(Space::Field, field),
-            ],
-            Resolved::DropDefault { default } => vec![named(Space::Default, default)],
-            Resolved::Store { view, function, .. } => {
-                vec![shared(view), named(Space::Function, function)]
-            }
-            Resolved::AddComputed {
-                computed, relation, ..
-            } => vec![named(Space::Computed, computed), shared(relation)],
-            Resolved::RedefineComputed { computed, .. } | Resolved::DropComputed { computed } => {
-                vec![named(Space::Computed, computed)]
-            }
+            Resolved::Body(op) => op.objects(),
             Resolved::Revert { .. }
             | Resolved::Grant { .. }
             | Resolved::Revoke { .. }
             | Resolved::AdoptTzdb { .. }
             | Resolved::Script { .. } => Vec::new(),
+            Resolved::Ctor(op) => op.objects(),
+            Resolved::Field(op) => op.objects(),
         };
-        let replaces = matches!(self.op, Resolved::Merge { .. } | Resolved::Nest { .. });
+        let replaces = matches!(
+            self.op,
+            Resolved::Ctor(ResolvedCtor::Merge { .. } | ResolvedCtor::Nest { .. })
+        );
         let member = if replaces {
             Does::Restructures
         } else {

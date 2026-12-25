@@ -276,14 +276,19 @@ fn copied_text(op: &Resolved) -> &str {
     match op {
         Resolved::AddType { decl, .. }
         | Resolved::AddRelation { decl, .. }
-        | Resolved::DefineFn { decl, .. }
-        | Resolved::DefineAggregate { decl, .. }
-        | Resolved::AddComputed { decl, .. }
-        | Resolved::Store { decl, .. }
-        | Resolved::AddField { decl, .. }
-        | Resolved::AddConstructor { decl, .. } => decl,
-        Resolved::AddConstraint { body, .. } | Resolved::AddCheck { body, .. } => body,
-        Resolved::AddDefault { value, .. } => value,
+        | Resolved::Body(
+            ResolvedBody::DefineFn { decl, .. }
+            | ResolvedBody::DefineAggregate { decl, .. }
+            | ResolvedBody::Store { decl, .. },
+        )
+        | Resolved::Field(
+            ResolvedField::AddComputed { decl, .. } | ResolvedField::Add { decl, .. },
+        )
+        | Resolved::Ctor(ResolvedCtor::Add { decl, .. }) => decl,
+        Resolved::Body(
+            ResolvedBody::AddConstraint { body, .. } | ResolvedBody::AddCheck { body, .. },
+        ) => body,
+        Resolved::Field(ResolvedField::AddDefault { value, .. }) => value,
         _ => "",
     }
 }

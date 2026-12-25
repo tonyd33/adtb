@@ -7,7 +7,7 @@ use super::*;
 use crate::ast::{self, Expr, RelationClause};
 use crate::canon::{Names, canonical_term};
 use crate::check;
-use crate::evolve::{Clause, Resolved};
+use crate::evolve::{Clause, Resolved, ResolvedField};
 use crate::lex::{Tok, lex};
 use crate::schema::{self, KeyKind, ObjectKey, Owner, Place};
 use crate::span::{FileId, Span};
@@ -483,12 +483,12 @@ impl Model {
                 computed,
             });
             return Ok(Applied {
-                resolved: Resolved::AddComputed {
+                resolved: Resolved::Field(ResolvedField::AddComputed {
                     computed,
                     relation: r,
                     name: field.text.clone(),
                     decl,
-                },
+                }),
                 clauses: Vec::new(),
                 maps: Ok(Vec::new()),
             });
@@ -496,12 +496,12 @@ impl Model {
         let k = self.relations[&r].clauses.len() - 1;
         let (computed, decl) = self.computed_written(&built, run, file, r, k)?;
         Ok(Applied {
-            resolved: Resolved::AddComputed {
+            resolved: Resolved::Field(ResolvedField::AddComputed {
                 computed,
                 relation: r,
                 name: field.text.clone(),
                 decl,
-            },
+            }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })
@@ -541,14 +541,14 @@ impl Model {
                 computed,
             });
             return Ok(Applied {
-                resolved: Resolved::RedefineComputed { computed, decl },
+                resolved: Resolved::Field(ResolvedField::RedefineComputed { computed, decl }),
                 clauses: Vec::new(),
                 maps: Ok(Vec::new()),
             });
         };
         let (computed, decl) = self.computed_written(&built, run, file, r, k)?;
         Ok(Applied {
-            resolved: Resolved::RedefineComputed { computed, decl },
+            resolved: Resolved::Field(ResolvedField::RedefineComputed { computed, decl }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })
@@ -571,7 +571,7 @@ impl Model {
         };
         self.settle_ids(run);
         Ok(Applied {
-            resolved: Resolved::DropComputed { computed },
+            resolved: Resolved::Field(ResolvedField::DropComputed { computed }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })

@@ -8,7 +8,10 @@ use super::*;
 use crate::ast;
 use crate::check;
 use crate::elab::FileRef;
-use crate::evolve::{Clause, Resolved, SourceDecl, Target, mentions_def, mentions_rel};
+use crate::evolve::{
+    Clause, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, SourceDecl, Target, mentions_def,
+    mentions_rel,
+};
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::schema::{self, PRELUDE, Stage, named_ids};
 use crate::span::{FileDiag, FileId, Span};
@@ -261,21 +264,23 @@ impl Model {
                     name: set.name.clone(),
                 }
             }
-            Item::Fn(f) => Resolved::DefineFn { function: f, decl },
-            Item::Aggregate(f) => Resolved::DefineAggregate { function: f, decl },
-            Item::Constraint(c) => Resolved::AddConstraint {
+            Item::Fn(f) => Resolved::Body(ResolvedBody::DefineFn { function: f, decl }),
+            Item::Aggregate(f) => {
+                Resolved::Body(ResolvedBody::DefineAggregate { function: f, decl })
+            }
+            Item::Constraint(c) => Resolved::Body(ResolvedBody::AddConstraint {
                 constraint: c,
                 body: decl,
-            },
-            Item::Check(c) => Resolved::AddCheck {
+            }),
+            Item::Check(c) => Resolved::Body(ResolvedBody::AddCheck {
                 constraint: c,
                 body: decl,
-            },
-            Item::Store(v) => Resolved::Store {
+            }),
+            Item::Store(v) => Resolved::Body(ResolvedBody::Store {
                 view: v,
                 function: self.stores[&v].function,
                 decl,
-            },
+            }),
             Item::Held(..) => Resolved::AddModule { module: decl },
         };
         (resolved, clauses)
@@ -303,7 +308,10 @@ impl Model {
                 let item = Item::Fn(function);
                 self.unlifted.push(item);
                 let decl = run.late(Late::Decl(item));
-                return Ok((Resolved::RedefineFn { function, decl }, Vec::new()));
+                return Ok((
+                    Resolved::Body(ResolvedBody::RedefineFn { function, decl }),
+                    Vec::new(),
+                ));
             }
         };
         let file = FileId::at(at);
@@ -328,13 +336,13 @@ impl Model {
         let body = lifting.body(&d.name, d.span);
         self.functions.insert(function, body);
         Ok((
-            Resolved::RedefineFn {
+            Resolved::Body(ResolvedBody::RedefineFn {
                 function,
                 decl: match built.canonical(file)? {
                     Ok(decl) => decl,
                     Err(_) => run.late(Late::Decl(Item::Fn(function))),
                 },
-            },
+            }),
             Vec::new(),
         ))
     }
@@ -350,11 +358,11 @@ impl Model {
                 Resolved::DropRelation { relation: r }
             }
             Item::Set(s) => Resolved::DropSet { set: s },
-            Item::Fn(f) => Resolved::DropFn { function: f },
-            Item::Aggregate(f) => Resolved::DropAggregate { function: f },
-            Item::Constraint(c) => Resolved::DropConstraint { constraint: c },
-            Item::Check(c) => Resolved::DropCheck { constraint: c },
-            Item::Store(v) => Resolved::Unstore { view: v },
+            Item::Fn(f) => Resolved::Body(ResolvedBody::DropFn { function: f }),
+            Item::Aggregate(f) => Resolved::Body(ResolvedBody::DropAggregate { function: f }),
+            Item::Constraint(c) => Resolved::Body(ResolvedBody::DropConstraint { constraint: c }),
+            Item::Check(c) => Resolved::Body(ResolvedBody::DropCheck { constraint: c }),
+            Item::Store(v) => Resolved::Body(ResolvedBody::Unstore { view: v }),
             Item::Held(..) => {
                 return match self.built(&[], &self.ahead_inputs()) {
                     Err(ds) => unchecked(&ds),
@@ -628,7 +636,7 @@ impl Model {
                     }
                 }
                 self.ctors.get_mut(&id).expect("the constructor").name = to.clone();
-                Resolved::RenameConstructor { ctor: id, name: to }
+                Resolved::Ctor(ResolvedCtor::Rename { ctor: id, name: to })
             }
             Space::Set => {
                 self.schema_now(run)?;
@@ -671,10 +679,10 @@ impl Model {
                 self.schema_now(run)?;
                 self.one_field_per_element(id)?;
                 self.fields.get_mut(&id).expect("the field").name = to.clone();
-                Resolved::RenameField {
+                Resolved::Field(ResolvedField::Rename {
                     field: id,
                     name: to,
-                }
+                })
             }
             _ => return broken("a rename of this kind of object"),
         };
@@ -806,9 +814,9 @@ impl Model {
             }
         };
         let resolved = match verb {
-            "enable" => Resolved::Enable { target },
-            "disable" => Resolved::Disable { target },
-            _ => Resolved::Deprecate { target },
+            "enable" => Resolved::Ctor(ResolvedCtor::Enable { target }),
+            "disable" => Resolved::Ctor(ResolvedCtor::Disable { target }),
+            _ => Resolved::Ctor(ResolvedCtor::Deprecate { target }),
         };
         Ok((resolved, Vec::new()))
     }

@@ -6,7 +6,7 @@ use super::*;
 use crate::ast::{self, CtorPlace, CtorSel};
 use crate::canon::canonical_term;
 use crate::evolve::text::ctor_extent;
-use crate::evolve::{ArmTarget, Clause, Cx, GrantSel, Granted, Place, Resolved};
+use crate::evolve::{ArmTarget, Clause, Cx, GrantSel, Granted, Place, Resolved, ResolvedCtor};
 use crate::schema::Stage;
 use crate::span::FileId;
 use crate::span::Span;
@@ -182,12 +182,12 @@ impl Model {
             clauses.extend(self.arms_added(run, &built, t, c, arms)?);
         }
         Ok(Applied {
-            resolved: Resolved::AddConstructor {
+            resolved: Resolved::Ctor(ResolvedCtor::Add {
                 ctor: c,
                 sum: t,
                 decl,
                 place: placed,
-            },
+            }),
             clauses,
             maps: Ok(Vec::new()),
         })

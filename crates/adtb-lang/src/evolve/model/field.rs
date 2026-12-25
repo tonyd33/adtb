@@ -6,7 +6,7 @@ use crate::canon::{Names, canonical_term};
 use crate::capability::RootKind;
 use crate::check::{self, RowBody};
 use crate::evolve::model::op::RecordPart;
-use crate::evolve::{Clause, Resolved, RowFn, RowMap};
+use crate::evolve::{Clause, Resolved, ResolvedField, RowFn, RowMap};
 use crate::schema::{CtorRef, Schema};
 use crate::span::{FileId, Span};
 use crate::types::{Ty, TypeId};
@@ -315,12 +315,12 @@ impl Model {
             Err(e) => return Err(e),
         };
         Ok(Applied {
-            resolved: Resolved::AddField {
+            resolved: Resolved::Field(ResolvedField::Add {
                 field: id,
                 owner,
                 decl,
                 fill: fill_text,
-            },
+            }),
             clauses: Vec::new(),
             maps,
         })
@@ -378,7 +378,7 @@ impl Model {
     pub(super) fn drop_field(&mut self, f: u64) -> Res<Applied> {
         self.remove_field(f);
         Ok(Applied {
-            resolved: Resolved::DropField { field: f },
+            resolved: Resolved::Field(ResolvedField::Drop { field: f }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })
@@ -405,7 +405,7 @@ impl Model {
                 })
             });
         Ok(Applied {
-            resolved: Resolved::AlterField { field: f, action },
+            resolved: Resolved::Field(ResolvedField::Alter { field: f, action }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })

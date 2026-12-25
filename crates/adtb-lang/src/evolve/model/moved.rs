@@ -7,7 +7,7 @@ use crate::canon::{Names, canonical_term};
 use crate::evolve::ctor::{deciding, fill_image};
 use crate::evolve::field::{CarriedField, carried_fields, path_text};
 use crate::evolve::model::op::RecordPart;
-use crate::evolve::{Clause, CopiedField, Granted, Resolved, RowMap};
+use crate::evolve::{Clause, CopiedField, Granted, Resolved, ResolvedField, RowMap};
 
 use crate::schema::Schema;
 use crate::types::Ty;
@@ -135,11 +135,11 @@ impl Model {
             .collect();
         let maps = Ok(vec![RowMap::Copy { def, copied }]);
         Ok(Applied {
-            resolved: Resolved::MoveField {
+            resolved: Resolved::Field(ResolvedField::Move {
                 field: given[&targets[0]],
                 header: false,
                 fill: None,
-            },
+            }),
             clauses: targets
                 .iter()
                 .map(|&ctor| Clause::Member { ctor })
@@ -180,11 +180,11 @@ impl Model {
             self.built_for(run)?;
             let maps = before.up_maps(run, t, &[(c, f)], f, &[], None);
             return Ok(Applied {
-                resolved: Resolved::MoveField {
+                resolved: Resolved::Field(ResolvedField::Move {
                     field: f,
                     header: true,
                     fill: None,
-                },
+                }),
                 clauses: Vec::new(),
                 maps,
             });
@@ -215,11 +215,11 @@ impl Model {
         self.lift_grants(built.schema(), &filled.schema, t, c, f, fill, &reads);
         let maps = before.up_maps(run, t, &[(c, f)], f, &others, Some(fill));
         Ok(Applied {
-            resolved: Resolved::MoveField {
+            resolved: Resolved::Field(ResolvedField::Move {
                 field: f,
                 header: true,
                 fill: Some(text),
-            },
+            }),
             clauses: Vec::new(),
             maps,
         })

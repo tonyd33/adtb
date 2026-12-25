@@ -134,7 +134,7 @@ impl Parser<'_> {
             "rename" => self.rename_op(),
             "remove" => {
                 self.expect_word("constructor")?;
-                Ok(OperatorKind::RemoveConstructor(self.ctor_path()?))
+                Ok(OperatorKind::Ctor(CtorOperator::Remove(self.ctor_path()?)))
             }
             "split" => self.split_op(),
             "merge" => self.merge_op(),
@@ -144,18 +144,18 @@ impl Parser<'_> {
                 self.expect_kw(Kw::Into)?;
                 let into = self.ctor_def()?;
                 let clauses = self.arm_clauses()?;
-                Ok(OperatorKind::NestConstructor {
+                Ok(OperatorKind::Ctor(CtorOperator::Nest {
                     ty,
                     sel,
                     into,
                     clauses,
-                })
+                }))
             }
             "unnest" => {
                 self.expect_word("constructor")?;
                 let path = self.ctor_path()?;
                 let clauses = self.arm_clauses()?;
-                Ok(OperatorKind::UnnestConstructor(path, clauses))
+                Ok(OperatorKind::Ctor(CtorOperator::Unnest(path, clauses)))
             }
             "alter" => self.alter_op(),
             "move" => self.move_op(),
@@ -177,20 +177,26 @@ impl Parser<'_> {
                         ty,
                         expr,
                     } = self.computed_def()?;
-                    Ok(OperatorKind::RedefineComputed {
+                    Ok(OperatorKind::Field(FieldOperator::RedefineComputed {
                         relation,
                         field,
                         ty,
                         expr,
-                    })
+                    }))
                 } else {
                     Ok(OperatorKind::RedefineFn(self.fn_decl()?))
                 }
             }
             "unstore" => Ok(OperatorKind::Unstore(self.qlower("a view name")?)),
-            "enable" => Ok(OperatorKind::Enable(self.ctor_target()?)),
-            "disable" => Ok(OperatorKind::Disable(self.ctor_target()?)),
-            "deprecate" => Ok(OperatorKind::Deprecate(self.ctor_target()?)),
+            "enable" => Ok(OperatorKind::Ctor(CtorOperator::Enable(
+                self.ctor_target()?,
+            ))),
+            "disable" => Ok(OperatorKind::Ctor(CtorOperator::Disable(
+                self.ctor_target()?,
+            ))),
+            "deprecate" => Ok(OperatorKind::Ctor(CtorOperator::Deprecate(
+                self.ctor_target()?,
+            ))),
             "revert" => self.revert_op(),
             "script" => Ok(OperatorKind::Script(Box::new(self.write_expr()?))),
             "install" => {
@@ -251,12 +257,12 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(OperatorKind::SplitConstructor {
+        Ok(OperatorKind::Ctor(CtorOperator::Split {
             path,
             into,
             arms,
             clauses,
-        })
+        }))
     }
 
     fn merge_op(&mut self) -> PResult<OperatorKind> {
@@ -271,13 +277,13 @@ impl Parser<'_> {
             None
         };
         let clauses = self.arm_clauses()?;
-        Ok(OperatorKind::MergeConstructor {
+        Ok(OperatorKind::Ctor(CtorOperator::Merge {
             ty,
             sel,
             into,
             arms,
             clauses,
-        })
+        }))
     }
 
     fn alter_op(&mut self) -> PResult<OperatorKind> {
@@ -290,11 +296,11 @@ impl Parser<'_> {
         self.bump();
         let start = self.tok().span;
         let action = self.ref_action()?;
-        Ok(OperatorKind::AlterField {
+        Ok(OperatorKind::Field(FieldOperator::Alter {
             path,
             action,
             span: self.span_from(start),
-        })
+        }))
     }
 
     fn move_op(&mut self) -> PResult<OperatorKind> {
@@ -313,12 +319,12 @@ impl Parser<'_> {
         } else {
             None
         };
-        Ok(OperatorKind::MoveField {
+        Ok(OperatorKind::Field(FieldOperator::Move {
             path,
             to,
             sel,
             fill,
-        })
+        }))
     }
 
     fn rekey_op(&mut self) -> PResult<OperatorKind> {
@@ -394,13 +400,13 @@ impl Parser<'_> {
                         break;
                     }
                 }
-                Ok(OperatorKind::AddConstructor {
+                Ok(OperatorKind::Ctor(CtorOperator::Add {
                     path,
                     record,
                     place,
                     joins,
                     arms,
-                })
+                }))
             }
             _ if self.eat_word("field") => {
                 let path = self.field_path()?;
@@ -410,13 +416,13 @@ impl Parser<'_> {
                 let decl = self.span_from(path.field.span);
                 self.expect_word("fill")?;
                 let fill = self.fill()?;
-                Ok(OperatorKind::AddField {
+                Ok(OperatorKind::Field(FieldOperator::Add {
                     path,
                     ty,
                     on_delete,
                     decl,
                     fill,
-                })
+                }))
             }
             _ if self.eat_word("unique") => {
                 let fields = self.index_fields()?;
@@ -443,12 +449,12 @@ impl Parser<'_> {
                 } = self.default_path()?;
                 self.expect(Tok::Eq, "`=`")?;
                 let value = self.default_value()?;
-                Ok(OperatorKind::AddDefault {
+                Ok(OperatorKind::Field(FieldOperator::AddDefault {
                     relation,
                     ctor,
                     field,
                     value,
-                })
+                }))
             }
             _ if self.eat_word("computed") => {
                 let ComputedDef {
@@ -457,12 +463,12 @@ impl Parser<'_> {
                     ty,
                     expr,
                 } = self.computed_def()?;
-                Ok(OperatorKind::AddComputed {
+                Ok(OperatorKind::Field(FieldOperator::AddComputed {
                     relation,
                     field,
                     ty,
                     expr,
-                })
+                }))
             }
             _ => Err(self.error_here("expected what to add")),
         }
@@ -502,7 +508,9 @@ impl Parser<'_> {
                 self.bump();
                 Ok(OperatorKind::DropCheck(self.qlower("a check name")?))
             }
-            _ if self.eat_word("field") => Ok(OperatorKind::DropField(self.field_path()?)),
+            _ if self.eat_word("field") => {
+                Ok(OperatorKind::Field(FieldOperator::Drop(self.field_path()?)))
+            }
             _ if self.eat_word("unique") => {
                 let fields = self.index_fields()?;
                 self.expect_kw(Kw::In)?;
@@ -526,19 +534,19 @@ impl Parser<'_> {
                     ctor,
                     field,
                 } = self.default_path()?;
-                Ok(OperatorKind::DropDefault {
+                Ok(OperatorKind::Field(FieldOperator::DropDefault {
                     relation,
                     ctor,
                     field,
-                })
+                }))
             }
             _ if self.eat_word("computed") => {
                 let relation = self.qlower("a relation name")?;
                 self.expect(Tok::Dot, "`.`")?;
-                Ok(OperatorKind::DropComputed(
+                Ok(OperatorKind::Field(FieldOperator::DropComputed(
                     relation,
                     self.lower("a field name")?,
-                ))
+                )))
             }
             _ if self.eat_word("aggregate") => Ok(OperatorKind::DropAggregate(
                 self.qlower("an aggregate name")?,
@@ -579,15 +587,18 @@ impl Parser<'_> {
             _ if self.eat_word("constructor") => {
                 let path = self.ctor_path()?;
                 self.expect_word("to")?;
-                Ok(OperatorKind::RenameConstructor(
+                Ok(OperatorKind::Ctor(CtorOperator::Rename(
                     path,
                     self.upper("a constructor name")?,
-                ))
+                )))
             }
             _ if self.eat_word("field") => {
                 let path = self.field_path()?;
                 self.expect_word("to")?;
-                Ok(OperatorKind::RenameField(path, self.field_word()?))
+                Ok(OperatorKind::Field(FieldOperator::Rename(
+                    path,
+                    self.field_word()?,
+                )))
             }
             _ => Err(self.error_here("expected what to rename")),
         }

@@ -11,7 +11,7 @@ use super::*;
 use crate::ast::{self, RelationClause};
 use crate::canon::canonical_term;
 use crate::evolve::carry::Structural;
-use crate::evolve::{Clause, Resolved};
+use crate::evolve::{Clause, Resolved, ResolvedField};
 use crate::span::FileId;
 
 /// The defaults of a relation variable, one for each field it fills, by the field's id.
@@ -302,11 +302,13 @@ impl Model {
             rel.defaults.0.insert(f, held);
         }
         let members = self.default_members(&fields);
-        let resolved = |value| Resolved::AddDefault {
-            default,
-            relation: r,
-            field: first,
-            value,
+        let resolved = |value| {
+            Resolved::Field(ResolvedField::AddDefault {
+                default,
+                relation: r,
+                field: first,
+                value,
+            })
         };
         let Some((built, file)) = self.rebuilt_relation(run, r)? else {
             let Some(k) = self.default_place(r, default) else {
@@ -376,7 +378,7 @@ impl Model {
         }
         self.settle_ids(run);
         Ok(Applied {
-            resolved: Resolved::DropDefault { default },
+            resolved: Resolved::Field(ResolvedField::DropDefault { default }),
             clauses: members,
             maps: Ok(Vec::new()),
         })

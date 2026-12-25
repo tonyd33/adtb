@@ -433,14 +433,15 @@ enable Provider.Okta
 ";
     let file = parse_migration(src, STRICT).ok().unwrap();
     assert_eq!(file.operators.len(), 9);
-    let OperatorKind::SplitConstructor { clauses, arms, .. } = &file.operators[2].kind else {
+    let OperatorKind::Ctor(CtorOperator::Split { clauses, arms, .. }) = &file.operators[2].kind
+    else {
         unreachable!()
     };
     assert_eq!(arms.len(), 2);
     assert_eq!(clauses.len(), 2);
     assert!(matches!(
         file.operators[8].kind,
-        OperatorKind::Enable(CtorTarget::Type(_))
+        OperatorKind::Ctor(CtorOperator::Enable(CtorTarget::Type(_)))
     ));
 }
 
@@ -668,19 +669,19 @@ add constructor Identity.Okta after EmailPass
 add constructor Identity.Saml { idp: Text }",
     );
     let [
-        OperatorKind::AddConstructor {
+        OperatorKind::Ctor(CtorOperator::Add {
             record: Some(_),
             place: Some(CtorPlace::Before(b)),
             ..
-        },
-        OperatorKind::AddConstructor {
+        }),
+        OperatorKind::Ctor(CtorOperator::Add {
             record: None,
             place: Some(CtorPlace::After(a)),
             joins,
             arms,
             ..
-        },
-        OperatorKind::AddConstructor { place: None, .. },
+        }),
+        OperatorKind::Ctor(CtorOperator::Add { place: None, .. }),
     ] = ops.as_slice()
     else {
         panic!("{ops:?}")
@@ -723,7 +724,7 @@ enable identities.Apple"#,
         },
         OperatorKind::Revert { fills: f1, .. },
         OperatorKind::Revert { fills: f2, .. },
-        OperatorKind::Enable(_),
+        OperatorKind::Ctor(CtorOperator::Enable(_)),
     ] = ops.as_slice()
     else {
         panic!("{ops:?}")
@@ -797,7 +798,7 @@ relation pins : Box (unique) key id",
     assert!(matches!(&r.ty.kind, TypeKind::Named { args, .. } if args.len() == 1));
     let ops = operators("add field Box.size : Option I64 fill None");
     assert!(
-        matches!(&ops[0], OperatorKind::AddField { ty: Type { kind: TypeKind::Named { args, .. }, .. }, .. } if args.len() == 1)
+        matches!(&ops[0], OperatorKind::Field(FieldOperator::Add { ty: Type { kind: TypeKind::Named { args, .. }, .. }, .. }) if args.len() == 1)
     );
 }
 

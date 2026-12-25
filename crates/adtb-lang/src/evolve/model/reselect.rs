@@ -10,7 +10,7 @@ use crate::elab::FileRef;
 use crate::evolve::ctor::key_types;
 use crate::evolve::cx::NamedRelation;
 use crate::evolve::text::{arm_range, holds, match_arms};
-use crate::evolve::{Cx, Resolved, each_type};
+use crate::evolve::{Cx, Resolved, ResolvedCtor, each_type};
 use crate::schema::{Schema, Stage};
 use crate::span::{FileId, Span};
 use crate::types::{CheckScope, RelRef, TypeId};
@@ -419,7 +419,7 @@ impl Model {
         self.schema_now(run)?;
         self.remove_ctor(run, t, c, false)?;
         Ok(Applied {
-            resolved: Resolved::RemoveConstructor { ctor: c },
+            resolved: Resolved::Ctor(ResolvedCtor::Remove { ctor: c }),
             clauses: Vec::new(),
             maps: Ok(Vec::new()),
         })

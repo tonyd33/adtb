@@ -3,7 +3,8 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use adtb_lang::evolve::{
-    ArmTarget, Clause, IndexKind, Place, Replaying, Resolved, ResolvedOp, Source, Target,
+    ArmTarget, Clause, IndexKind, Place, Replaying, Resolved, ResolvedBody, ResolvedCtor,
+    ResolvedField, ResolvedOp, Source, Target,
 };
 use adtb_lang::ids::engine_ctor as k;
 use adtb_lang::schema::Schema;
@@ -368,10 +369,6 @@ fn two(p: Payload, f: Field, object: u64, g: Field, t: &str) -> Nested {
 }
 
 /// Returns `op` as a value of `catalog::Operator`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per operator; a split by family would need a catch-all arm in each part"
-)]
 fn operator(op: &Resolved) -> Nested {
     match op {
         Resolved::AddModule { module } => {
@@ -468,206 +465,10 @@ fn operator(op: &Resolved) -> Nested {
                 (o::REKEY_FIELDS, text(fields)),
             ],
         ),
-        Resolved::DefineFn { function: f, decl } => two(
-            o::DEFINE_FN,
-            o::DEFINE_FN_FUNCTION,
-            *f,
-            o::DEFINE_FN_DECL,
-            decl,
-        ),
-        Resolved::RedefineFn { function: f, decl } => two(
-            o::REDEFINE_FN,
-            o::REDEFINE_FN_FUNCTION,
-            *f,
-            o::REDEFINE_FN_DECL,
-            decl,
-        ),
-        Resolved::DropFn { function: f } => one(o::DROP_FN, o::DROP_FN_FUNCTION, *f),
-        Resolved::DefineAggregate { function: f, decl } => two(
-            o::DEFINE_AGGREGATE,
-            o::DEFINE_AGGREGATE_FUNCTION,
-            *f,
-            o::DEFINE_AGGREGATE_DECL,
-            decl,
-        ),
-        Resolved::DropAggregate { function: f } => {
-            one(o::DROP_AGGREGATE, o::DROP_AGGREGATE_FUNCTION, *f)
-        }
-        Resolved::AddConstraint {
-            constraint: c,
-            body,
-        } => two(
-            o::ADD_CONSTRAINT,
-            o::ADD_CONSTRAINT_CONSTRAINT,
-            *c,
-            o::ADD_CONSTRAINT_BODY,
-            body,
-        ),
-        Resolved::DropConstraint { constraint: c } => {
-            one(o::DROP_CONSTRAINT, o::DROP_CONSTRAINT_CONSTRAINT, *c)
-        }
-        Resolved::AddCheck {
-            constraint: c,
-            body,
-        } => two(
-            o::ADD_CHECK,
-            o::ADD_CHECK_CONSTRAINT,
-            *c,
-            o::ADD_CHECK_BODY,
-            body,
-        ),
-        Resolved::DropCheck { constraint: c } => one(o::DROP_CHECK, o::DROP_CHECK_CONSTRAINT, *c),
-        Resolved::AddConstructor {
-            ctor,
-            sum: of,
-            decl,
-            place,
-        } => Nested::of(
-            o::ADD_CONSTRUCTOR,
-            [
-                (o::ADD_CONSTRUCTOR_CTOR, id(*ctor)),
-                (o::ADD_CONSTRUCTOR_SUM, id(*of)),
-                (o::ADD_CONSTRUCTOR_DECL, text(decl)),
-                (o::ADD_CONSTRUCTOR_PLACE, placed(place)),
-            ],
-        ),
-        Resolved::RemoveConstructor { ctor } => {
-            one(o::REMOVE_CONSTRUCTOR, o::REMOVE_CONSTRUCTOR_CTOR, *ctor)
-        }
-        Resolved::RenameConstructor { ctor, name } => two(
-            o::RENAME_CONSTRUCTOR,
-            o::RENAME_CONSTRUCTOR_CTOR,
-            *ctor,
-            o::RENAME_CONSTRUCTOR_NAME,
-            name,
-        ),
-        Resolved::Enable { target: t } => Nested::of(o::ENABLE, [(o::ENABLE_TARGET, target(t))]),
-        Resolved::Disable { target: t } => Nested::of(o::DISABLE, [(o::DISABLE_TARGET, target(t))]),
-        Resolved::Deprecate { target: t } => {
-            Nested::of(o::DEPRECATE, [(o::DEPRECATE_TARGET, target(t))])
-        }
-        Resolved::Split {
-            ctor,
-            decl,
-            routing,
-        } => Nested::of(
-            o::SPLIT,
-            [
-                (o::SPLIT_CTOR, id(*ctor)),
-                (o::SPLIT_DECL, text(decl)),
-                (o::SPLIT_ROUTING, text(routing)),
-            ],
-        ),
-        Resolved::Merge {
-            ctor,
-            decl,
-            routing,
-        } => Nested::of(
-            o::MERGE,
-            [
-                (o::MERGE_CTOR, id(*ctor)),
-                (o::MERGE_DECL, text(decl)),
-                (o::MERGE_ROUTING, optional(routing.as_deref())),
-            ],
-        ),
-        Resolved::Nest { ctor, decl } => two(o::NEST, o::NEST_CTOR, *ctor, o::NEST_DECL, decl),
-        Resolved::Unnest { ctor } => one(o::UNNEST, o::UNNEST_CTOR, *ctor),
-        Resolved::AddField {
-            field,
-            owner,
-            decl,
-            fill,
-        } => Nested::of(
-            o::ADD_FIELD,
-            [
-                (o::ADD_FIELD_FIELD, id(*field)),
-                (o::ADD_FIELD_OWNER, id(*owner)),
-                (o::ADD_FIELD_DECL, text(decl)),
-                (o::ADD_FIELD_FILL, text(fill)),
-            ],
-        ),
-        Resolved::DropField { field } => one(o::DROP_FIELD, o::DROP_FIELD_FIELD, *field),
-        Resolved::AlterField { field, action } => two(
-            o::ALTER_FIELD,
-            o::ALTER_FIELD_FIELD,
-            *field,
-            o::ALTER_FIELD_ACTION,
-            action,
-        ),
-        Resolved::RenameField { field, name } => two(
-            o::RENAME_FIELD,
-            o::RENAME_FIELD_FIELD,
-            *field,
-            o::RENAME_FIELD_NAME,
-            name,
-        ),
-        Resolved::MoveField {
-            field,
-            header,
-            fill,
-        } => Nested::of(
-            o::MOVE_FIELD,
-            [
-                (o::MOVE_FIELD_FIELD, id(*field)),
-                (o::MOVE_FIELD_HEADER, flag(*header)),
-                (o::MOVE_FIELD_FILL, optional(fill.as_deref())),
-            ],
-        ),
-        Resolved::AddDefault {
-            default,
-            relation,
-            field,
-            value,
-        } => Nested::of(
-            o::ADD_DEFAULT,
-            [
-                (o::ADD_DEFAULT_DEFAULT, id(*default)),
-                (o::ADD_DEFAULT_RELATION, id(*relation)),
-                (o::ADD_DEFAULT_FIELD, id(*field)),
-                (o::ADD_DEFAULT_VALUE, text(value)),
-            ],
-        ),
+        Resolved::Body(op) => body_operator(op),
+        Resolved::Ctor(op) => ctor_operator(op),
+        Resolved::Field(op) => field_operator(op),
         Resolved::Revert { migration } => one(o::REVERT, o::REVERT_MIGRATION, *migration),
-        Resolved::DropDefault { default } => {
-            one(o::DROP_DEFAULT, o::DROP_DEFAULT_DEFAULT, *default)
-        }
-        Resolved::Store {
-            view,
-            function,
-            decl,
-        } => Nested::of(
-            o::STORE,
-            [
-                (o::STORE_VIEW, id(*view)),
-                (o::STORE_FUNCTION, id(*function)),
-                (o::STORE_DECL, text(decl)),
-            ],
-        ),
-        Resolved::Unstore { view } => one(o::UNSTORE, o::UNSTORE_VIEW, *view),
-        Resolved::AddComputed {
-            computed,
-            relation,
-            name,
-            decl,
-        } => Nested::of(
-            o::ADD_COMPUTED,
-            [
-                (o::ADD_COMPUTED_COMPUTED, id(*computed)),
-                (o::ADD_COMPUTED_RELATION, id(*relation)),
-                (o::ADD_COMPUTED_NAME, text(name)),
-                (o::ADD_COMPUTED_DECL, text(decl)),
-            ],
-        ),
-        Resolved::RedefineComputed { computed, decl } => two(
-            o::REDEFINE_COMPUTED,
-            o::REDEFINE_COMPUTED_COMPUTED,
-            *computed,
-            o::REDEFINE_COMPUTED_DECL,
-            decl,
-        ),
-        Resolved::DropComputed { computed } => {
-            one(o::DROP_COMPUTED, o::DROP_COMPUTED_COMPUTED, *computed)
-        }
         Resolved::Grant {
             privilege,
             target,
@@ -717,6 +518,226 @@ fn operator(op: &Resolved) -> Nested {
             ],
         ),
         Resolved::Script { write } => Nested::of(o::SCRIPT, [(o::SCRIPT_WRITE, text(write))]),
+    }
+}
+
+fn body_operator(op: &ResolvedBody) -> Nested {
+    match op {
+        ResolvedBody::DefineFn { function: f, decl } => two(
+            o::DEFINE_FN,
+            o::DEFINE_FN_FUNCTION,
+            *f,
+            o::DEFINE_FN_DECL,
+            decl,
+        ),
+        ResolvedBody::RedefineFn { function: f, decl } => two(
+            o::REDEFINE_FN,
+            o::REDEFINE_FN_FUNCTION,
+            *f,
+            o::REDEFINE_FN_DECL,
+            decl,
+        ),
+        ResolvedBody::DropFn { function: f } => one(o::DROP_FN, o::DROP_FN_FUNCTION, *f),
+        ResolvedBody::DefineAggregate { function: f, decl } => two(
+            o::DEFINE_AGGREGATE,
+            o::DEFINE_AGGREGATE_FUNCTION,
+            *f,
+            o::DEFINE_AGGREGATE_DECL,
+            decl,
+        ),
+        ResolvedBody::DropAggregate { function: f } => {
+            one(o::DROP_AGGREGATE, o::DROP_AGGREGATE_FUNCTION, *f)
+        }
+        ResolvedBody::AddConstraint {
+            constraint: c,
+            body,
+        } => two(
+            o::ADD_CONSTRAINT,
+            o::ADD_CONSTRAINT_CONSTRAINT,
+            *c,
+            o::ADD_CONSTRAINT_BODY,
+            body,
+        ),
+        ResolvedBody::DropConstraint { constraint: c } => {
+            one(o::DROP_CONSTRAINT, o::DROP_CONSTRAINT_CONSTRAINT, *c)
+        }
+        ResolvedBody::AddCheck {
+            constraint: c,
+            body,
+        } => two(
+            o::ADD_CHECK,
+            o::ADD_CHECK_CONSTRAINT,
+            *c,
+            o::ADD_CHECK_BODY,
+            body,
+        ),
+        ResolvedBody::DropCheck { constraint: c } => {
+            one(o::DROP_CHECK, o::DROP_CHECK_CONSTRAINT, *c)
+        }
+        ResolvedBody::Store {
+            view,
+            function,
+            decl,
+        } => Nested::of(
+            o::STORE,
+            [
+                (o::STORE_VIEW, id(*view)),
+                (o::STORE_FUNCTION, id(*function)),
+                (o::STORE_DECL, text(decl)),
+            ],
+        ),
+        ResolvedBody::Unstore { view } => one(o::UNSTORE, o::UNSTORE_VIEW, *view),
+    }
+}
+
+fn ctor_operator(op: &ResolvedCtor) -> Nested {
+    match op {
+        ResolvedCtor::Add {
+            ctor,
+            sum: of,
+            decl,
+            place,
+        } => Nested::of(
+            o::ADD_CONSTRUCTOR,
+            [
+                (o::ADD_CONSTRUCTOR_CTOR, id(*ctor)),
+                (o::ADD_CONSTRUCTOR_SUM, id(*of)),
+                (o::ADD_CONSTRUCTOR_DECL, text(decl)),
+                (o::ADD_CONSTRUCTOR_PLACE, placed(place)),
+            ],
+        ),
+        ResolvedCtor::Remove { ctor } => {
+            one(o::REMOVE_CONSTRUCTOR, o::REMOVE_CONSTRUCTOR_CTOR, *ctor)
+        }
+        ResolvedCtor::Rename { ctor, name } => two(
+            o::RENAME_CONSTRUCTOR,
+            o::RENAME_CONSTRUCTOR_CTOR,
+            *ctor,
+            o::RENAME_CONSTRUCTOR_NAME,
+            name,
+        ),
+        ResolvedCtor::Enable { target: t } => {
+            Nested::of(o::ENABLE, [(o::ENABLE_TARGET, target(t))])
+        }
+        ResolvedCtor::Disable { target: t } => {
+            Nested::of(o::DISABLE, [(o::DISABLE_TARGET, target(t))])
+        }
+        ResolvedCtor::Deprecate { target: t } => {
+            Nested::of(o::DEPRECATE, [(o::DEPRECATE_TARGET, target(t))])
+        }
+        ResolvedCtor::Split {
+            ctor,
+            decl,
+            routing,
+        } => Nested::of(
+            o::SPLIT,
+            [
+                (o::SPLIT_CTOR, id(*ctor)),
+                (o::SPLIT_DECL, text(decl)),
+                (o::SPLIT_ROUTING, text(routing)),
+            ],
+        ),
+        ResolvedCtor::Merge {
+            ctor,
+            decl,
+            routing,
+        } => Nested::of(
+            o::MERGE,
+            [
+                (o::MERGE_CTOR, id(*ctor)),
+                (o::MERGE_DECL, text(decl)),
+                (o::MERGE_ROUTING, optional(routing.as_deref())),
+            ],
+        ),
+        ResolvedCtor::Nest { ctor, decl } => two(o::NEST, o::NEST_CTOR, *ctor, o::NEST_DECL, decl),
+        ResolvedCtor::Unnest { ctor } => one(o::UNNEST, o::UNNEST_CTOR, *ctor),
+    }
+}
+
+fn field_operator(op: &ResolvedField) -> Nested {
+    match op {
+        ResolvedField::Add {
+            field,
+            owner,
+            decl,
+            fill,
+        } => Nested::of(
+            o::ADD_FIELD,
+            [
+                (o::ADD_FIELD_FIELD, id(*field)),
+                (o::ADD_FIELD_OWNER, id(*owner)),
+                (o::ADD_FIELD_DECL, text(decl)),
+                (o::ADD_FIELD_FILL, text(fill)),
+            ],
+        ),
+        ResolvedField::Drop { field } => one(o::DROP_FIELD, o::DROP_FIELD_FIELD, *field),
+        ResolvedField::Alter { field, action } => two(
+            o::ALTER_FIELD,
+            o::ALTER_FIELD_FIELD,
+            *field,
+            o::ALTER_FIELD_ACTION,
+            action,
+        ),
+        ResolvedField::Rename { field, name } => two(
+            o::RENAME_FIELD,
+            o::RENAME_FIELD_FIELD,
+            *field,
+            o::RENAME_FIELD_NAME,
+            name,
+        ),
+        ResolvedField::Move {
+            field,
+            header,
+            fill,
+        } => Nested::of(
+            o::MOVE_FIELD,
+            [
+                (o::MOVE_FIELD_FIELD, id(*field)),
+                (o::MOVE_FIELD_HEADER, flag(*header)),
+                (o::MOVE_FIELD_FILL, optional(fill.as_deref())),
+            ],
+        ),
+        ResolvedField::AddDefault {
+            default,
+            relation,
+            field,
+            value,
+        } => Nested::of(
+            o::ADD_DEFAULT,
+            [
+                (o::ADD_DEFAULT_DEFAULT, id(*default)),
+                (o::ADD_DEFAULT_RELATION, id(*relation)),
+                (o::ADD_DEFAULT_FIELD, id(*field)),
+                (o::ADD_DEFAULT_VALUE, text(value)),
+            ],
+        ),
+        ResolvedField::DropDefault { default } => {
+            one(o::DROP_DEFAULT, o::DROP_DEFAULT_DEFAULT, *default)
+        }
+        ResolvedField::AddComputed {
+            computed,
+            relation,
+            name,
+            decl,
+        } => Nested::of(
+            o::ADD_COMPUTED,
+            [
+                (o::ADD_COMPUTED_COMPUTED, id(*computed)),
+                (o::ADD_COMPUTED_RELATION, id(*relation)),
+                (o::ADD_COMPUTED_NAME, text(name)),
+                (o::ADD_COMPUTED_DECL, text(decl)),
+            ],
+        ),
+        ResolvedField::RedefineComputed { computed, decl } => two(
+            o::REDEFINE_COMPUTED,
+            o::REDEFINE_COMPUTED_COMPUTED,
+            *computed,
+            o::REDEFINE_COMPUTED_DECL,
+            decl,
+        ),
+        ResolvedField::DropComputed { computed } => {
+            one(o::DROP_COMPUTED, o::DROP_COMPUTED_COMPUTED, *computed)
+        }
     }
 }
 

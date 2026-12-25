@@ -810,57 +810,8 @@ pub enum OperatorKind {
     AddSet(SetDecl),
     DropSet(Ident, QName),
     RenameSet(Ident, QName, Ident),
-    AddConstructor {
-        path: CtorPath,
-        record: Option<Vec<FieldType>>,
-        place: Option<CtorPlace>,
-        joins: Vec<RelationRef>,
-        arms: Vec<ArmClause>,
-    },
-    RemoveConstructor(CtorPath),
-    RenameConstructor(CtorPath, Ident),
-    SplitConstructor {
-        path: CtorPath,
-        into: Vec<CtorDef>,
-        arms: Vec<Arm>,
-        clauses: Vec<SplitClause>,
-    },
-    MergeConstructor {
-        ty: QName,
-        sel: CtorSel,
-        into: CtorDef,
-        arms: Option<Vec<Arm>>,
-        clauses: Vec<ArmClause>,
-    },
-    NestConstructor {
-        ty: QName,
-        sel: CtorSel,
-        into: CtorDef,
-        clauses: Vec<ArmClause>,
-    },
-    UnnestConstructor(CtorPath, Vec<ArmClause>),
-    AddField {
-        path: FieldPath,
-        ty: Type,
-        on_delete: Option<RefAction>,
-        /// The field's name through its type and delete action.
-        decl: Span,
-        fill: Fill,
-    },
-    /// `alter field T.C.f on delete a`, with the span of `a`.
-    AlterField {
-        path: FieldPath,
-        action: RefAction,
-        span: Span,
-    },
-    DropField(FieldPath),
-    RenameField(FieldPath, Ident),
-    MoveField {
-        path: FieldPath,
-        to: QName,
-        sel: Option<CtorSel>,
-        fill: Option<Fill>,
-    },
+    Ctor(CtorOperator),
+    Field(FieldOperator),
     AddUnique(Vec<Expr>, RelationRef),
     DropUnique(Vec<Expr>, RelationRef),
     AddIndex {
@@ -878,17 +829,6 @@ pub enum OperatorKind {
         key: Vec<Ident>,
         carry: Vec<FieldPath>,
     },
-    AddDefault {
-        relation: QName,
-        ctor: Option<Ident>,
-        field: Ident,
-        value: DefaultValue,
-    },
-    DropDefault {
-        relation: QName,
-        ctor: Option<Ident>,
-        field: Ident,
-    },
     DefineFn(FnDecl),
     RedefineFn(FnDecl),
     DropFn(QName),
@@ -898,24 +838,8 @@ pub enum OperatorKind {
     DropCheck(QName),
     Store(StoreDecl),
     Unstore(QName),
-    AddComputed {
-        relation: QName,
-        field: Ident,
-        ty: Type,
-        expr: Expr,
-    },
-    RedefineComputed {
-        relation: QName,
-        field: Ident,
-        ty: Type,
-        expr: Expr,
-    },
-    DropComputed(QName, Ident),
     DefineAggregate(Box<AggregateDecl>),
     DropAggregate(QName),
-    Enable(CtorTarget),
-    Disable(CtorTarget),
-    Deprecate(CtorTarget),
     Revert {
         migration: String,
         fills: Vec<(FieldPath, Fill)>,
@@ -935,21 +859,111 @@ pub enum OperatorKind {
     Revoke(Revoke),
 }
 
+/// An operator on the constructors of a type or relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CtorOperator {
+    Add {
+        path: CtorPath,
+        record: Option<Vec<FieldType>>,
+        place: Option<CtorPlace>,
+        joins: Vec<RelationRef>,
+        arms: Vec<ArmClause>,
+    },
+    Remove(CtorPath),
+    Rename(CtorPath, Ident),
+    Split {
+        path: CtorPath,
+        into: Vec<CtorDef>,
+        arms: Vec<Arm>,
+        clauses: Vec<SplitClause>,
+    },
+    Merge {
+        ty: QName,
+        sel: CtorSel,
+        into: CtorDef,
+        arms: Option<Vec<Arm>>,
+        clauses: Vec<ArmClause>,
+    },
+    Nest {
+        ty: QName,
+        sel: CtorSel,
+        into: CtorDef,
+        clauses: Vec<ArmClause>,
+    },
+    Unnest(CtorPath, Vec<ArmClause>),
+    Enable(CtorTarget),
+    Disable(CtorTarget),
+    Deprecate(CtorTarget),
+}
+
+/// An operator on the fields of a type, or on the defaults and computed fields of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldOperator {
+    Add {
+        path: FieldPath,
+        ty: Type,
+        on_delete: Option<RefAction>,
+        /// The field's name through its type and delete action.
+        decl: Span,
+        fill: Fill,
+    },
+    /// `alter field T.C.f on delete a`, with the span of `a`.
+    Alter {
+        path: FieldPath,
+        action: RefAction,
+        span: Span,
+    },
+    Drop(FieldPath),
+    Rename(FieldPath, Ident),
+    Move {
+        path: FieldPath,
+        to: QName,
+        sel: Option<CtorSel>,
+        fill: Option<Fill>,
+    },
+    AddDefault {
+        relation: QName,
+        ctor: Option<Ident>,
+        field: Ident,
+        value: DefaultValue,
+    },
+    DropDefault {
+        relation: QName,
+        ctor: Option<Ident>,
+        field: Ident,
+    },
+    AddComputed {
+        relation: QName,
+        field: Ident,
+        ty: Type,
+        expr: Expr,
+    },
+    RedefineComputed {
+        relation: QName,
+        field: Ident,
+        ty: Type,
+        expr: Expr,
+    },
+    DropComputed(QName, Ident),
+}
+
 impl OperatorKind {
     /// Returns the `arm` clauses of the operator.
     pub fn arm_clauses(&self) -> Vec<&ArmClause> {
         match self {
-            OperatorKind::AddConstructor { arms, .. } => arms.iter().collect(),
-            OperatorKind::SplitConstructor { clauses, .. } => clauses
+            OperatorKind::Ctor(CtorOperator::Add { arms, .. }) => arms.iter().collect(),
+            OperatorKind::Ctor(CtorOperator::Split { clauses, .. }) => clauses
                 .iter()
                 .filter_map(|c| match c {
                     SplitClause::Arm(a) => Some(&**a),
                     _ => None,
                 })
                 .collect(),
-            OperatorKind::MergeConstructor { clauses, .. }
-            | OperatorKind::NestConstructor { clauses, .. }
-            | OperatorKind::UnnestConstructor(_, clauses) => clauses.iter().collect(),
+            OperatorKind::Ctor(
+                CtorOperator::Merge { clauses, .. }
+                | CtorOperator::Nest { clauses, .. }
+                | CtorOperator::Unnest(_, clauses),
+            ) => clauses.iter().collect(),
             _ => Vec::new(),
         }
     }
