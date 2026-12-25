@@ -368,7 +368,58 @@ fn followed(case: &Case<'_>) -> bool {
     case.ran.trace.writes == case.plan.writes
 }
 
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+/// Returns the write-outs `hit` damages: the one the consumers meet of its page and, for a fault
+/// that loses a write, those of the same op.
+fn lost_with(case: &Case<'_>, hit: &Hit) -> Vec<WriteOut> {
+    let written = match hit.fault {
+        Fault::UnreadableLasting => incarnation_met(case, hit.written),
+        _ => hit.written,
+    };
+    let mut batch = vec![written];
+    if is_lost(hit.fault) {
+        let writes = &case.plan.writes;
+        batch.extend(
+            writes
+                .iter()
+                .filter(|x| x.op == hit.written.op && x.pid != hit.written.pid),
+        );
+    }
+    batch
+}
+
+/// Returns the marks the sequence itself leaves, with no fault.
+fn planted_marks(plan: &Plan) -> BTreeSet<Quarantine> {
+    let mut marks = BTreeSet::new();
+    if plan.ops.contains(&Op::Damage)
+        && let Some((h, _)) = plan.ids.marks.get(&Rel::Scraps)
+    {
+        marks.insert(*h);
+    }
+    marks
+}
+
+/// Returns the marks the case may leave without owing them, `open_only` when a page damaged may
+/// stop the open.
+fn allowed_marks(case: &Case<'_>, pages: &[Page], open_only: bool) -> BTreeSet<Quarantine> {
+    let named: BTreeSet<Pid> = case
+        .observed
+        .verify
+        .iter()
+        .flatten()
+        .flatten()
+        .flat_map(|(_, at)| pages.iter().map(|p| p.pid).filter(|pid| names(at, *pid)))
+        .collect();
+    let mut allowed_marks = lost_page_keeps_its_mark(pages, &named);
+    allowed_marks.extend(unused_slot_marks_its_index(pages, &case.plan.ids));
+    if open_only {
+        allowed_marks.insert(Quarantine::Database);
+    }
+    if let Some(lost) = &case.lost_log {
+        allowed_marks.extend(past_lost_log(case, lost));
+    }
+    allowed_marks
+}
+
 fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let plan = case.plan;
     let ids = &plan.ids;
@@ -382,20 +433,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let follows = followed(case);
     let left = ledger::evidence(&case.ran.files);
     for hit in &case.hits {
-        let written = match hit.fault {
-            Fault::UnreadableLasting => incarnation_met(case, hit.written),
-            _ => hit.written,
-        };
-        let mut batch = vec![written];
-        if is_lost(hit.fault) {
-            let writes = &plan.writes;
-            batch.extend(
-                writes
-                    .iter()
-                    .filter(|x| x.op == hit.written.op && x.pid != hit.written.pid),
-            );
-        }
-        for w in batch {
+        for w in lost_with(case, hit) {
             let Some(kind) = world::class(w.kind, w.owner, ids) else {
                 continue;
             };
@@ -515,28 +553,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         .hits
         .iter()
         .any(|h| matches!(h.fault, Fault::UnreadableOnce | Fault::UnreadableLasting));
-    let named: BTreeSet<Pid> = case
-        .observed
-        .verify
-        .iter()
-        .flatten()
-        .flatten()
-        .flat_map(|(_, at)| pages.iter().map(|p| p.pid).filter(|pid| names(at, *pid)))
-        .collect();
-    let mut allowed_marks = lost_page_keeps_its_mark(&pages, &named);
-    allowed_marks.extend(unused_slot_marks_its_index(&pages, ids));
-    if open_only {
-        allowed_marks.insert(Quarantine::Database);
-    }
-    if let Some(lost) = &case.lost_log {
-        allowed_marks.extend(past_lost_log(case, lost));
-    }
-    let mut baseline = BTreeSet::new();
-    if plan.ops.contains(&Op::Damage)
-        && let Some((h, _)) = ids.marks.get(&Rel::Scraps)
-    {
-        baseline.insert(*h);
-    }
+    let allowed_marks = allowed_marks(case, &pages, open_only);
     Facts {
         case,
         pages,
@@ -548,7 +565,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         unwalked,
         unreadable,
         open_only,
-        baseline,
+        baseline: planted_marks(plan),
         copied,
     }
 }

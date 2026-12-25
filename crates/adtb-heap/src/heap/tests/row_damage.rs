@@ -122,7 +122,9 @@ fn nested_value(text: &str) -> Value {
 
 /// Returns one case for each stored kind of the row and its pages.
 fn cases() -> Vec<Case> {
-    let mut cases = row_cases();
+    let mut cases = tag_cases();
+    cases.extend(inline_cases());
+    cases.extend(out_of_line_cases());
     cases.extend(frame_cases());
     cases.extend(chunk_cases());
     cases.extend(misnaming_cases());
@@ -169,10 +171,8 @@ fn domain_cases() -> Vec<Case> {
     ]
 }
 
-/// Returns one case for each stored kind. A row of one variable-width field holds a two-byte end
-/// offset and a one-byte bitmap before it, after a split sum's tag padded to two bytes.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-fn row_cases() -> Vec<Case> {
+/// Returns one case for each place a row holds a sum's tag. A split sum's tag is padded to two bytes.
+fn tag_cases() -> Vec<Case> {
     vec![
         Case {
             kind: "tag of a sum in a fixed row",
@@ -223,6 +223,13 @@ fn row_cases() -> Vec<Case> {
             expect: Expect::Row(Undecoded::Tag),
             also: None,
         },
+    ]
+}
+
+/// Returns one case for each kind held in the row itself. A row of one variable-width field holds a
+/// two-byte end offset and a one-byte bitmap before it.
+fn inline_cases() -> Vec<Case> {
+    vec![
         Case {
             kind: "text of a variable-width field",
             row: vec![scalar(Scalar::Text)],
@@ -257,33 +264,11 @@ fn row_cases() -> Vec<Case> {
             also: None,
         },
         Case {
-            kind: "chunk of an out-of-line pointer",
-            row: vec![scalar(Scalar::Text)],
-            value: vec![Value::Text("x".repeat(9001))],
-            marker: 9001u64.to_le_bytes().to_vec(),
-            edit: |page, m| page[m.at + 8..m.at + 16].fill(0),
-            marked: On::Row,
-            blamed: On::Row,
-            expect: Expect::Row(Undecoded::Pointer),
-            also: None,
-        },
-        Case {
             kind: "out-of-line bit of an inline field",
             row: vec![scalar(Scalar::Text)],
             value: vec![Value::Text("bitmark".into())],
             marker: b"bitmark".to_vec(),
             edit: |page, m| page[m.at - 1] = 1,
-            marked: On::Row,
-            blamed: On::Row,
-            expect: Expect::Row(Undecoded::Pointer),
-            also: None,
-        },
-        Case {
-            kind: "length of an out-of-line pointer",
-            row: vec![scalar(Scalar::Text)],
-            value: vec![Value::Text("x".repeat(9001))],
-            marker: 9001u64.to_le_bytes().to_vec(),
-            edit: |page, m| page[m.at..m.at + 8].fill(0xff),
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
@@ -323,6 +308,34 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Text),
+            also: None,
+        },
+    ]
+}
+
+/// Returns one case for each part of a value held out of line.
+fn out_of_line_cases() -> Vec<Case> {
+    vec![
+        Case {
+            kind: "chunk of an out-of-line pointer",
+            row: vec![scalar(Scalar::Text)],
+            value: vec![Value::Text("x".repeat(9001))],
+            marker: 9001u64.to_le_bytes().to_vec(),
+            edit: |page, m| page[m.at + 8..m.at + 16].fill(0),
+            marked: On::Row,
+            blamed: On::Row,
+            expect: Expect::Row(Undecoded::Pointer),
+            also: None,
+        },
+        Case {
+            kind: "length of an out-of-line pointer",
+            row: vec![scalar(Scalar::Text)],
+            value: vec![Value::Text("x".repeat(9001))],
+            marker: 9001u64.to_le_bytes().to_vec(),
+            edit: |page, m| page[m.at..m.at + 8].fill(0xff),
+            marked: On::Row,
+            blamed: On::Row,
+            expect: Expect::Row(Undecoded::Pointer),
             also: None,
         },
         Case {

@@ -279,9 +279,7 @@
 
 [size_expects]
 "crates/adtb-conformance/src/scripted/session.rs" = 2
-"crates/adtb-heap/src/heap/tests/row_damage.rs" = 1
 "crates/adtb-lang/src/kernel.rs" = 1
-"crates/adtb-sim/tests/storage/damage_search/judge.rs" = 1
 "xtask/src/check.rs" = 1
 
 [stops_early_judgements]
