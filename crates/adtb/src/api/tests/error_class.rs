@@ -95,43 +95,8 @@ fn exec_row(error: exec::Error, class: Class, ends: bool, reply: Error) -> Row {
     row(error.into(), class, ends, reply)
 }
 
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-fn write_rows() -> Vec<Row> {
+fn transaction_rows() -> Vec<Row> {
     vec![
-        row(
-            write::Error::Rejected(Rejection::UserError {
-                message: "m".into(),
-            }),
-            Class::Reject,
-            false,
-            reject(RejectReason::UserError {
-                message: "m".into(),
-            }),
-        ),
-        row(
-            quarantined(By::Met),
-            Class::Damage,
-            true,
-            quarantined_reply(),
-        ),
-        row(
-            quarantined(By::Transactions),
-            Class::Transactions,
-            true,
-            quarantined_reply(),
-        ),
-        row(
-            quarantined(By::Found),
-            Class::Found,
-            true,
-            quarantined_reply(),
-        ),
-        row(
-            quarantined(By::Admitted),
-            Class::Refused,
-            false,
-            quarantined_reply(),
-        ),
         row(
             write::Error::Transactions(mvcc::Error::Corrupt(page())),
             Class::Transactions,
@@ -169,6 +134,35 @@ fn write_rows() -> Vec<Row> {
             true,
             closed(),
         ),
+    ]
+}
+
+fn storage_rows() -> Vec<Row> {
+    vec![
+        row(
+            quarantined(By::Met),
+            Class::Damage,
+            true,
+            quarantined_reply(),
+        ),
+        row(
+            quarantined(By::Transactions),
+            Class::Transactions,
+            true,
+            quarantined_reply(),
+        ),
+        row(
+            quarantined(By::Found),
+            Class::Found,
+            true,
+            quarantined_reply(),
+        ),
+        row(
+            quarantined(By::Admitted),
+            Class::Refused,
+            false,
+            quarantined_reply(),
+        ),
         row(
             write::Error::Unarmed(storage::Unarmed::LogBlock(Lsn::from_raw(3))),
             Class::Refused,
@@ -197,6 +191,21 @@ fn write_rows() -> Vec<Row> {
             Class::Damage,
             true,
             storage_failure("relation r has no key index"),
+        ),
+    ]
+}
+
+fn outcome_rows() -> Vec<Row> {
+    vec![
+        row(
+            write::Error::Rejected(Rejection::UserError {
+                message: "m".into(),
+            }),
+            Class::Reject,
+            false,
+            reject(RejectReason::UserError {
+                message: "m".into(),
+            }),
         ),
         row(
             write::Error::Denied("d".into()),
@@ -837,7 +846,9 @@ fn exec_slot(e: &exec::Error) -> usize {
 #[test]
 fn each_failure_is_of_its_class_and_ends_and_replies_as_its_row_states() {
     let schema = catalog::engine_schema();
-    let rows: Vec<Row> = (write_rows().into_iter())
+    let rows: Vec<Row> = (transaction_rows().into_iter())
+        .chain(storage_rows())
+        .chain(outcome_rows())
         .chain(exec_rows())
         .chain(broken_rows())
         .collect();

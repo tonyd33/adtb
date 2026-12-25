@@ -869,7 +869,6 @@ fn restore_entries<R: Runtime>(
 /// [`restore_entries`] does, at the name `aside` gives once the entries check, publishing it
 /// under no other name. Fail with `DumpDamaged` naming a bundle's entry when an open of the file
 /// built would refuse that bundle's registration.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn build_entries<R: Runtime>(
     rt: &R,
     input: Input<'_>,
@@ -945,47 +944,7 @@ fn build_entries<R: Runtime>(
         registrations: Vec::new(),
         ..options.clone()
     };
-    let unopened = |e: OpenError| match e {
-        OpenError::HostFnMissing { name } => Error::Fatal {
-            reason: FatalReason::MissingFunction { function: name },
-        },
-        OpenError::Io(error) => Error::storage(Failure::Open {
-            path: aside.clone(),
-            error,
-        }),
-        refused @ OpenError::Corrupt { .. } => Error::storage(Failure::Aside {
-            path: aside.clone(),
-            refused,
-        }),
-        OpenError::MigrationRefused {
-            reason:
-                reason @ Error::Rejected {
-                    reason: RejectReason::Internal { .. },
-                },
-            ..
-        } => reason,
-        OpenError::MigrationRefused {
-            reason: Error::Rejected { .. },
-            ..
-        } => damaged(LOG),
-        OpenError::MigrationRefused { reason, .. } => reason,
-        e @ (OpenError::Locked { .. }
-        | OpenError::AlreadyOpen
-        | OpenError::NotFound
-        | OpenError::KeyRequired
-        | OpenError::WrongKey
-        | OpenError::FormatTooNew { .. }
-        | OpenError::FormatTooOld { .. }) => Error::invalid(format!(
-            "the file the restore builds, `{aside}`, does not open: {e}"
-        )),
-        e @ (OpenError::Diverged { .. }
-        | OpenError::RegistrationRefused { .. }
-        | OpenError::HostFnMismatch { .. }
-        | OpenError::DowngradeRefused { .. }
-        | OpenError::PastLimits { .. }) => {
-            Error::invalid(format!("the dumped log does not open: {e}"))
-        }
-    };
+    let unopened = |e| unopened(&aside, e);
     let open = |log: Log, options: &OpenOptions| {
         Database::open_in(rt.clone(), &aside, &log, options).map_err(unopened)
     };
@@ -1028,6 +987,51 @@ fn build_entries<R: Runtime>(
             let closed = db.close();
             filled.and_then(|dormant| closed.map(|()| dormant))
         })
+}
+
+/// Returns the error of a restore whose built file, `aside`, does not open, failing with `e`.
+fn unopened(aside: &str, e: OpenError) -> Error {
+    match e {
+        OpenError::HostFnMissing { name } => Error::Fatal {
+            reason: FatalReason::MissingFunction { function: name },
+        },
+        OpenError::Io(error) => Error::storage(Failure::Open {
+            path: aside.to_owned(),
+            error,
+        }),
+        refused @ OpenError::Corrupt { .. } => Error::storage(Failure::Aside {
+            path: aside.to_owned(),
+            refused,
+        }),
+        OpenError::MigrationRefused {
+            reason:
+                reason @ Error::Rejected {
+                    reason: RejectReason::Internal { .. },
+                },
+            ..
+        } => reason,
+        OpenError::MigrationRefused {
+            reason: Error::Rejected { .. },
+            ..
+        } => damaged(LOG),
+        OpenError::MigrationRefused { reason, .. } => reason,
+        e @ (OpenError::Locked { .. }
+        | OpenError::AlreadyOpen
+        | OpenError::NotFound
+        | OpenError::KeyRequired
+        | OpenError::WrongKey
+        | OpenError::FormatTooNew { .. }
+        | OpenError::FormatTooOld { .. }) => Error::invalid(format!(
+            "the file the restore builds, `{aside}`, does not open: {e}"
+        )),
+        e @ (OpenError::Diverged { .. }
+        | OpenError::RegistrationRefused { .. }
+        | OpenError::HostFnMismatch { .. }
+        | OpenError::DowngradeRefused { .. }
+        | OpenError::PastLimits { .. }) => {
+            Error::invalid(format!("the dumped log does not open: {e}"))
+        }
+    }
 }
 
 /// Check each bundle of `e` that an open registers again, a live bundle a role registered by the

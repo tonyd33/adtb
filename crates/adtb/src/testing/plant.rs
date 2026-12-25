@@ -120,7 +120,6 @@ impl Planted {
 
 impl<R: Runtime> Testing<'_, R> {
     /// Plant `plant`.
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub fn plant(self, plant: Plant) -> Result<Planted, Failed> {
         let pager = self.db.tested_pager();
         match plant {
@@ -134,14 +133,7 @@ impl<R: Runtime> Testing<'_, R> {
             Plant::AddEntry { index, entry } => {
                 changed(self.index_object(index)?.insert(pager, &entry)?)?;
             }
-            Plant::AddRawEntry { index, entry } => {
-                let index = self.index_object(index)?;
-                let bytes = index
-                    .schema()
-                    .encode_entry(&entry)
-                    .map_err(crate::btree::Error::Key)?;
-                changed(index.tree().insert(pager, &bytes)?)?;
-            }
+            Plant::AddRawEntry { index, entry } => self.add_raw_entry(index, &entry)?,
             Plant::DropEntry { index, entry } => {
                 changed(self.index_object(index)?.delete(pager, &entry)?)?;
             }
@@ -191,17 +183,27 @@ impl<R: Runtime> Testing<'_, R> {
                     .map(|()| Planted::Done)
                     .map_err(Failed::Write);
             }
-            Plant::Unseed(name) => {
-                let (w, pager) = (self.db.tested_db(), self.db.tested_pager());
-                let catalog = self.db.tested_catalog();
-                return match catalog.unseed(pager, w.txns(), &name) {
-                    Ok(true) => Ok(Planted::Done),
-                    Ok(false) => Err(Failed::Unchanged),
-                    Err(e) => Err(Failed::Write(e.into())),
-                };
-            }
+            Plant::Unseed(name) => self.unseed(&name)?,
         }
         Ok(Planted::Done)
+    }
+
+    fn add_raw_entry(self, index: Object, entry: &Entry) -> Result<(), Failed> {
+        let index = self.index_object(index)?;
+        let bytes = index
+            .schema()
+            .encode_entry(entry)
+            .map_err(crate::btree::Error::Key)?;
+        changed(index.tree().insert(self.db.tested_pager(), &bytes)?)
+    }
+
+    fn unseed(self, name: &str) -> Result<(), Failed> {
+        let (w, pager) = (self.db.tested_db(), self.db.tested_pager());
+        let catalog = self.db.tested_catalog();
+        match catalog.unseed(pager, w.txns(), name) {
+            Ok(unseeded) => changed(unseeded),
+            Err(e) => Err(Failed::Write(e.into())),
+        }
     }
 
     fn restamp(self, version: u64, hash: Option<[u8; 32]>) -> Result<(), Failed> {
