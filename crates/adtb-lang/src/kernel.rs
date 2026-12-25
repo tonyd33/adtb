@@ -1177,7 +1177,10 @@ impl Kind {
     }
 
     /// Returns this kind with its children replaced by `cs`, given in the order of [`Kind::children`].
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per kind; goes if `Kind` holds its children apart from its other parts"
+    )]
     pub fn with_children(&self, cs: &[Tm]) -> Kind {
         let mut it = cs.iter().copied();
         let mut next = || it.next().expect("one child per child position");

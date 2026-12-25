@@ -32,7 +32,6 @@ impl NormalProgram {
     /// typing invariant, is not closed over its body's variables, is not in normal form or sits
     /// where its kind may not, or with the first broken node of `p`'s arena or of the normal
     /// forms', charged to the first body.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn normalised(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
         let (schema, p) = (c.schema(), c.program());
         let mut n = Normaliser::new(c, p.terms());
@@ -48,6 +47,7 @@ impl NormalProgram {
             .take(p.aggregates().len())
             .collect();
         let mut bodies = Vec::new();
+        let mut keep = |root, body, free| bodies.push(RootBody { root, body, free });
         for body in p.roots() {
             let root = body.root();
             match body {
@@ -55,77 +55,45 @@ impl NormalProgram {
                     let arity = schema.function(f).params.len().max(1);
                     let normal = n.function(root, FNS, t, arity)?;
                     if let Some((ps, t)) = &normal {
-                        bodies.push(RootBody {
-                            root,
-                            body: *t,
-                            free: ps.clone(),
-                        });
+                        keep(root, *t, ps.clone());
                     }
                     functions[f.0 as usize] = normal;
                 }
                 ProgramBody::Constraint(c, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![],
-                    });
+                    keep(root, t, vec![]);
                     constraints.insert(c, t);
                 }
                 ProgramBody::Check(c, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![],
-                    });
+                    keep(root, t, vec![]);
                     checks.insert(c, t);
                 }
                 ProgramBody::Domain(d, v, t) => {
                     let x = n.free_var(MAIN, v);
                     let t = n.root(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![x],
-                    });
+                    keep(root, t, vec![x]);
                     domains.insert(d, (x, t));
                 }
                 ProgramBody::Retag(r, t) => {
                     let (x, t) = n.row_function(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![x],
-                    });
+                    keep(root, t, vec![x]);
                     retags.insert(r, (x, t));
                 }
                 ProgramBody::Default(r, i, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![],
-                    });
+                    keep(root, t, vec![]);
                     defaults.insert((r, i), t);
                 }
                 ProgramBody::Computed(r, i, v, t) => {
                     let x = n.free_var(MAIN, v);
                     let t = n.root(root, t)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: t,
-                        free: vec![x],
-                    });
+                    keep(root, t, vec![x]);
                     computed.insert((r, i), (x, t));
                 }
                 ProgramBody::IndexField(r, i, j, f) => {
                     let (x, value) = n.row_function(root, f.value)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: value,
-                        free: vec![x],
-                    });
+                    keep(root, value, vec![x]);
                     let path = f.path.clone();
                     index_fields.insert(
                         IndexFieldAt {
@@ -138,11 +106,7 @@ impl NormalProgram {
                 }
                 ProgramBody::ViewIndexField(_, _, _, f) => {
                     let (x, value) = n.row_function(root, f.value)?;
-                    bodies.push(RootBody {
-                        root,
-                        body: value,
-                        free: vec![x],
-                    });
+                    keep(root, value, vec![x]);
                 }
                 ProgramBody::Aggregate(i, a) => {
                     let init = n.root(root, a.init)?;
@@ -150,17 +114,9 @@ impl NormalProgram {
                     let merge = n.function(root, MAIN, a.merge, 2)?;
                     let finish = n.function(root, MAIN, a.finish, 1)?;
                     if let (Some(step), Some(merge), Some(finish)) = (step, merge, finish) {
-                        bodies.push(RootBody {
-                            root,
-                            body: init,
-                            free: vec![],
-                        });
+                        keep(root, init, vec![]);
                         for (vs, t) in [&step, &merge, &finish] {
-                            bodies.push(RootBody {
-                                root,
-                                body: *t,
-                                free: vs.clone(),
-                            });
+                            keep(root, *t, vs.clone());
                         }
                         aggregates[i] = Some(NormalAggregate {
                             init,
@@ -185,18 +141,25 @@ impl NormalProgram {
             aggregates,
             bodies,
         };
+        program.validate(schema, p.terms())?;
+        Ok(program)
+    }
+
+    /// Refuse the first body that is not a normal form of `schema`, then a broken node of `source`
+    /// or of the normal forms.
+    fn validate(&self, schema: &Schema, source: &Terms) -> Result<(), Error> {
         for RootBody {
             root,
             body: t,
             free,
-        } in &program.bodies
+        } in &self.bodies
         {
-            normal(schema, &program.terms, *root, &[(*t, free.clone())])?;
+            normal(schema, &self.terms, *root, &[(*t, free.clone())])?;
         }
-        if let Some(RootBody { root, .. }) = program.bodies.first() {
-            unbroken(schema, *root, &[p.terms(), &program.terms])?;
+        if let Some(RootBody { root, .. }) = self.bodies.first() {
+            unbroken(schema, *root, &[source, &self.terms])?;
         }
-        Ok(program)
+        Ok(())
     }
 
     pub fn terms(&self) -> &Terms {

@@ -109,6 +109,19 @@ impl<'p, 'a> Walk<'p, 'a> {
 
     /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
     /// stores as a row.
+    /// Returns relation variable `rel` in the version translated to, and the rows `rows` written to
+    /// it there.
+    fn rows_into(&mut self, out: &mut Terms, rel: RelId, rows: Tm) -> R<(RelId, Tm)> {
+        self.written(rel, self.src.ty(rows), None)?;
+        let to = self.relation(rel)?;
+        let site = Site {
+            rel: to,
+            old: None,
+            only: None,
+        };
+        Ok((to, self.tm(out, rows, Some(site))?))
+    }
+
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -435,7 +448,6 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn kind(&mut self, out: &mut Terms, t: Tm, site: Option<Site>) -> R<Tm> {
         let kind = self.src.kind(t).clone();
         let src_ty = self.src.ty(t).clone();
@@ -471,17 +483,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 self.generic(out, &kind, site)?
             }
             Kind::Insert(rel, rows) => {
-                self.written(rel, self.src.ty(rows), None)?;
-                let to = self.relation(rel)?;
-                let rows = self.tm(
-                    out,
-                    rows,
-                    Some(Site {
-                        rel: to,
-                        old: None,
-                        only: None,
-                    }),
-                )?;
+                let (to, rows) = self.rows_into(out, rel, rows)?;
                 Kind::Insert(to, rows)
             }
             Kind::Replace(rel, rows, f) => return self.replace(out, rel, rows, f),
@@ -498,17 +500,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 otherwise,
                 single,
             } => {
-                self.written(rel, self.src.ty(rows), None)?;
-                let to = self.relation(rel)?;
-                let rows = self.tm(
-                    out,
-                    rows,
-                    Some(Site {
-                        rel: to,
-                        old: None,
-                        only: None,
-                    }),
-                )?;
+                let (to, rows) = self.rows_into(out, rel, rows)?;
                 let on = match on {
                     Conflict::Key => {
                         self.same_key(rel)?;
