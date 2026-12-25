@@ -469,7 +469,7 @@ Postconditions of the scheduler:
   which neither blocks nor yields, does nothing more.
 - A worker that waits inside a step for storage I/O or for a commit to be
   durable, its own or another thread's, hands on the completions on its
-  queue in the same way before each park and each spin of the wait
+  queue in the same way before each park of the wait
   (`adtb_sys::worker::hand_on`). Handing on runs no connection step and
   no call on the waiting stack: it puts each completion in its
   connection's inbox, marks the connection ready and unparks the idle
@@ -478,8 +478,9 @@ Postconditions of the scheduler:
 - A worker that waits for a page latch, or for the morsels other workers
   run of its query, hands on in the same way before each spin: the
   holder may be reading the device. One that waits for a lock
-  (`adtb_sys::lock`) does not, and its completions wait until the holder
-  lets go, a holder that waits for the device included.
+  (`adtb_sys::lock`) other than a `ParkLock` does not, and its completions
+  wait until the holder lets go, a holder that waits for the device
+  included.
 - A step parks its worker for nothing else. Work that must wait for a
   transaction, a lock's holder or time registers its waker and returns
   waiting, or asks to be woken a few milliseconds later to look again; a

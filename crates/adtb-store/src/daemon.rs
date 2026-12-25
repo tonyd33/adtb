@@ -342,7 +342,7 @@ impl<R: Runtime> Daemon<R> {
         c.thread = Some(t);
         c.starting = false;
         drop(c);
-        self.settled.announce();
+        self.settled.announce(&self.rt);
         true
     }
 
@@ -592,6 +592,6 @@ impl<R: Runtime> Running<R> {
         }
         step();
         d.control.lock(&d.rt).stepping = false;
-        d.settled.announce();
+        d.settled.announce(&d.rt);
     }
 }

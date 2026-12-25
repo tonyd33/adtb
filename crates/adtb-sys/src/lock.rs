@@ -6,8 +6,9 @@ use std::sync::{
     TryLockError, TryLockResult,
 };
 
-use crate::runtime::{LockWait, Threads};
+use crate::runtime::{LockWait, ThreadId, Threads};
 use crate::sync::{AtomicUsize, Condvar, Mutex, MutexGuard, Ordering, fence};
+use crate::worker;
 
 pub use rank::{HeldRank, Rank, held_beside};
 
@@ -207,6 +208,8 @@ pub struct Changes {
     /// The number of announcements made while a thread waited.
     announced: Mutex<u64>,
     wake: Condvar,
+    /// The threads that wait in [`Changes::park`].
+    parked: Mutex<Vec<ThreadId>>,
 }
 
 impl Default for Changes {
@@ -215,6 +218,31 @@ impl Default for Changes {
             waiting: AtomicUsize::new(0),
             announced: Mutex::new(0),
             wake: Condvar::new(),
+            parked: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+/// The calling thread's place among the parked threads of a [`Changes`], given up at the drop.
+struct Parked<'a> {
+    changes: &'a Changes,
+    thread: ThreadId,
+}
+
+impl<'a> Parked<'a> {
+    fn new(changes: &'a Changes, thread: ThreadId) -> Parked<'a> {
+        changes.parked().push(thread);
+        changes.join();
+        Parked { changes, thread }
+    }
+}
+
+impl Drop for Parked<'_> {
+    fn drop(&mut self) {
+        self.changes.waiting.fetch_sub(1, Ordering::Relaxed);
+        let mut parked = self.changes.parked();
+        if let Some(i) = parked.iter().position(|&t| t == self.thread) {
+            parked.remove(i);
         }
     }
 }
@@ -239,11 +267,35 @@ impl Changes {
         }
     }
 
-    fn sleep<T>(&self, mut look: impl FnMut() -> Option<T>) -> T {
+    /// Return what `look` returns once it returns something, the calling thread parked through
+    /// `threads` between looks. A scheduler's worker hands on the completions on its queue before
+    /// each park, and one that arrives while it is parked unparks it.
+    ///
+    /// Preconditions: a thread that makes `look` succeed calls [`Changes::announce`] afterwards.
+    pub fn park<T>(&self, threads: &impl Threads, mut look: impl FnMut() -> Option<T>) -> T {
+        if let Some(found) = look() {
+            return found;
+        }
+        let _place = Parked::new(self, threads.current());
+        loop {
+            if let Some(found) = look() {
+                return found;
+            }
+            worker::hand_on();
+            threads.park();
+        }
+    }
+
+    /// Count the calling thread as waiting.
+    fn join(&self) {
         self.waiting.fetch_add(1, Ordering::Relaxed);
         // Pairs with the fence of an announcement: it counts this thread, or this thread's look
         // sees the change it announces.
         fence(Ordering::SeqCst);
+    }
+
+    fn sleep<T>(&self, mut look: impl FnMut() -> Option<T>) -> T {
+        self.join();
         loop {
             let seen = *self.announced();
             if let Some(found) = look() {
@@ -260,12 +312,32 @@ impl Changes {
     /// Have each waiting thread look again.
     ///
     /// Preconditions: the change is made already.
-    pub fn announce(&self) {
+    pub fn announce(&self, threads: &impl Threads) {
+        if self.wake_blocked() {
+            // A simulated unpark may switch threads, so none runs under the host lock.
+            let parked = self.parked().clone();
+            for thread in parked {
+                threads.unpark(thread);
+            }
+        }
+    }
+
+    /// Have each thread in [`Changes::wait`], and none in [`Changes::park`], look again. Returns
+    /// whether any thread waits in either.
+    ///
+    /// Preconditions: the change is made already.
+    fn wake_blocked(&self) -> bool {
         fence(Ordering::SeqCst);
-        if self.waiting.load(Ordering::Relaxed) > 0 {
+        let waited = self.waiting.load(Ordering::Relaxed) > 0;
+        if waited {
             *self.announced() += 1;
             self.wake.notify_all();
         }
+        waited
+    }
+
+    fn parked(&self) -> MutexGuard<'_, Vec<ThreadId>> {
+        self.parked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn announced(&self) -> MutexGuard<'_, u64> {
@@ -315,6 +387,71 @@ impl<T> Lock<T> {
     }
 }
 
+/// A mutex whose waiters wait as [`Changes::park`] does, for one held across I/O.
+///
+/// The holder rules of [`Lock`] hold.
+#[derive(Debug, Default)]
+pub struct ParkLock<T> {
+    lock: Lock<T>,
+    released: Changes,
+}
+
+/// Has each thread parked for a lock look again when it drops.
+#[derive(Debug)]
+pub struct Unpark<'a, R: Threads> {
+    released: &'a Changes,
+    threads: &'a R,
+}
+
+impl<R: Threads> Drop for Unpark<'_, R> {
+    fn drop(&mut self) {
+        self.released.announce(self.threads);
+    }
+}
+
+/// The guard of a [`ParkLock`]. Its drop calls into the runtime.
+pub type ParkGuard<'a, T, R> = Guard<HostGuard<'a, T>, Unpark<'a, R>>;
+
+impl<T> ParkLock<T> {
+    pub fn new(value: T) -> ParkLock<T> {
+        ParkLock {
+            lock: Lock::new(value),
+            released: Changes::default(),
+        }
+    }
+
+    pub fn lock<'a, R: Threads>(&'a self, threads: &'a R) -> ParkGuard<'a, T, R> {
+        self.released.park(threads, || self.try_lock(threads))
+    }
+
+    /// Wait for the lock as [`ParkLock::lock`] does, or until `done` holds. Returns `None` once
+    /// it holds.
+    ///
+    /// Preconditions: a thread that makes `done` hold holds the lock meanwhile.
+    pub fn lock_unless<'a, R: Threads>(
+        &'a self,
+        threads: &'a R,
+        done: impl Fn() -> bool,
+    ) -> Option<ParkGuard<'a, T, R>> {
+        self.released.park(threads, || {
+            if done() {
+                return Some(None);
+            }
+            self.try_lock(threads).map(Some)
+        })
+    }
+
+    fn try_lock<'a, R: Threads>(&'a self, threads: &'a R) -> Option<ParkGuard<'a, T, R>> {
+        Some(Guard {
+            guard: self.lock.try_lock()?,
+            _after: Unpark {
+                released: &self.released,
+                threads,
+            },
+        })
+    }
+}
+
 /// A readers-writer lock whose waiters wait as [`Lock`]'s do.
 ///
 /// A reader waits only while a writer holds the lock, never for a writer that waits, so a thread
@@ -331,7 +468,7 @@ pub struct Release<'a>(&'a Changes);
 
 impl Drop for Release<'_> {
     fn drop(&mut self) {
-        self.0.announce();
+        self.0.wake_blocked();
     }
 }
 

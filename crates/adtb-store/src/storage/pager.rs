@@ -21,7 +21,7 @@ use super::quarantine::Marks;
 use super::record::{Edit, MapRoot, Record};
 use super::stamp::{self, Stamped};
 use super::{Lsn, Pid, Position};
-use adtb_sys::{fatal::Stop, lock::Lock};
+use adtb_sys::{fatal::Stop, lock::Lock, lock::ParkLock};
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -431,7 +431,7 @@ pub struct Shared<R: Runtime> {
     /// The thread holding the meta lock, `NO_HOLDER` while none does.
     meta_holder: AtomicU64,
     /// Held by the one thread writing and forcing a batch: the group commit leader.
-    segments: Lock<Segments>,
+    segments: ParkLock<Segments>,
     meta: Lock<Meta>,
     alloc: Allocation,
     marks: Marks,
@@ -891,7 +891,7 @@ impl<R: Runtime> Pager<R> {
             }),
             log_holder: AtomicU64::new(NO_HOLDER),
             meta_holder: AtomicU64::new(NO_HOLDER),
-            segments: Lock::new(segments),
+            segments: ParkLock::new(segments),
             meta: Lock::new(Meta {
                 table: DirtyTable::new(o.atomic_page_writes),
                 evidence,
@@ -1014,7 +1014,7 @@ impl<R: Runtime> Pager<R> {
         self.data
     }
 
-    pub(super) fn segments(&self) -> &Lock<Segments> {
+    pub(super) fn segments(&self) -> &ParkLock<Segments> {
         &self.segments
     }
 

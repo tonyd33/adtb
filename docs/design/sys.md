@@ -8,7 +8,7 @@ CRC-32C instruction. It exposes safe types to `adtb`. Every other crate has
 ## 1. Safe types
 
 The safe types are `Frame`, `PageRef`, `AlignedBuf`, `Lock`, `RwLock`,
-`confined::Roots` and `confined::Root`.
+`ParkLock`, `confined::Roots` and `confined::Root`.
 
 `adtb-sys` states its contract in its documentation; this file states
 what `adtb` may rely on.
@@ -106,8 +106,12 @@ RwLock::new(value) -> RwLock<T>
 rw.read(threads) -> ReadGuard<T>        // shared with other readers
 rw.write(threads) -> WriteGuard<T>
 Changes::default() -> Changes
+ParkLock::new(value) -> ParkLock<T>
+parks.lock(threads) -> ParkGuard<T>     // its drop has each waiter look again
+parks.lock_unless(threads, done) -> Option<ParkGuard<T>>    // None once done() holds
 changes.wait(threads, look) -> T        // until look returns one
-changes.announce()                      // have each waiter look again
+changes.park(threads, look) -> T        // the same, parked through the runtime
+changes.announce(threads)               // have each waiter look again
 ```
 
 `lock::RwLock<T>` waits as `Lock` does and follows the same rules, but
@@ -116,10 +120,16 @@ writer that waits, so a thread may read a lock it holds shared. Writers
 take no turn, and readers that overlap without end hold one off.
 `lock::Changes` is the wait for any other condition threads share.
 
+`lock::ParkLock<T>` is a mutex held across I/O, the log's segments among
+them. Its waiters park through `Threads::park`, on every runtime, so an op
+that completes on a waiter's queue wakes it; a scheduler's worker hands on
+the completions on its queue before each park.
+
 Invariants:
 
-- A waiter blocks in the host where `Threads::lock_wait` answers `Block`,
-  using no processor. Where it answers `Yield` it spins only through
+- A waiter of a `Lock` or an `RwLock`, or in `Changes::wait`, blocks in
+  the host where `Threads::lock_wait` answers `Block`, using no
+  processor. Where it answers `Yield` it spins only through
   `yield_waiting`, so a scheduler that switches threads only at runtime
   calls and page memory switch points runs the holder.
 - A lock whose holder panicked is handed to the next caller as it was
@@ -133,6 +143,10 @@ Preconditions:
   reads already.
 - A thread that makes the condition of a `Changes` hold announces it
   afterwards.
+- A thread that makes the `done` of a `ParkLock::lock_unless` hold does so
+  while it holds the lock.
+- A `ParkGuard` drops where a call into the runtime may run: its drop
+  unparks the waiters.
 
 `confined::Roots` holds the roots a configuration names, each relative
 one resolved against a base directory; `confined::Root` is one of them
@@ -189,7 +203,7 @@ OwnThread::held_by(HeldWait) -> OwnThread   // the leave of a listed wait, on an
 
 A wait that parks its thread takes an `OwnThread`, which is not `Send`, so
 a call that moves between workers cannot keep one. Of the waits a step
-reaches, only that for the device parks without it.
+reaches, only those for the device and for a `ParkLock` park without it.
 
 `crc32c::update(register, bytes) -> u32` advances a CRC-32C (Castagnoli,
 reflected polynomial `0x82F63B78`) register over `bytes`, starting from

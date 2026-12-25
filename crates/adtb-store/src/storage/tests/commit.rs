@@ -1,10 +1,12 @@
 //! The commit path of the log: group commit, the order of acknowledgements, safe snapshot markers,
 //! the pool's bounds and a failed create of the log.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb_sim::{Action, Config, Ledger, Match, Outcome, Plan, Sim, SimRuntime};
+use adtb_sys::fatal::contain;
 use adtb_testkit::process::finished;
 
 use crate::runtime::{Clock, Entropy, Io, IoError, Op, OpKind, Runtime, Threads};
@@ -149,6 +151,53 @@ fn waiting_for_a_record_never_appended_panics() {
     });
 }
 
+/// Waiters asleep behind a leader whose force of the log fails each raise the leader's failure.
+#[test]
+fn a_leader_whose_force_fails_wakes_its_waiters_to_raise_the_failure() {
+    const WAITERS: usize = 3;
+    let config = Config {
+        latency: (Duration::from_millis(1), Duration::from_millis(2)),
+        ..Config::default()
+    };
+    let mut sim = Sim::new(6, config);
+    create(&mut sim);
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options()).unwrap();
+        let forces = Match::kind(OpKind::Sync).containing("-log/");
+        rt.plan(Plan::new().rule(forces, Action::Fail(IoError::Failed)));
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let start = |name: &str, xid| {
+            let (pager, rt2, ended) = (pager.clone(), rt.clone(), ended.clone());
+            rt.spawn(name, move || {
+                let lsn = pager.commit(xid, &[], |_| {}).unwrap();
+                let from = rt2.now();
+                let got = contain(AssertUnwindSafe(|| pager.wait_durable(lsn)));
+                let got = got.map_err(|failure| failure.cause());
+                ended.lock().unwrap().push((from, rt2.now(), got));
+            })
+        };
+        let mut threads = vec![start("leader", 1)];
+        let mut io = rt.io();
+        io.submit(Op::Timer {
+            at: rt.now() + Duration::from_micros(500),
+        });
+        while io.poll().is_none() {
+            rt.park();
+        }
+        threads.extend((0..WAITERS).map(|i| start("waiter", 2 + i as u64)));
+        for t in threads {
+            rt.join(t);
+        }
+        let ended = ended.lock().unwrap();
+        let led = ended[0].1;
+        for (from, _, got) in ended.iter() {
+            assert_eq!(Err(IoError::Failed), *got);
+            assert!(*from < led, "a wait began after the force failed");
+        }
+        assert_eq!(1 + WAITERS, ended.len());
+    });
+}
+
 #[test]
 fn safe_snapshot_markers_are_logged_in_order_and_survive_a_crash() {
     let mut sim = Sim::new(5, Config::default());
@@ -204,7 +253,7 @@ fn a_pool_serves_five_frames_per_thread_and_an_open_with_fewer_panics() {
     });
     let mut sim = Sim::new(7, Config::default());
     create(&mut sim);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
         sim.run(|rt| drop(Pager::open(rt, &sized(4, 19))));
     }));
     let payload = caught.expect_err("an open of 19 frames for 4 threads panics");
@@ -257,7 +306,7 @@ fn a_pool_every_frame_of_which_stays_latched_reports_a_stall() {
 #[test]
 fn a_failed_create_of_the_log_ends_the_process_with_its_cause() {
     let mut sim = Sim::new(32, Config::default());
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
         sim.run(|rt| {
             rt.arm(Match::kind(OpKind::CreateNew).containing("-log/"));
             rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));

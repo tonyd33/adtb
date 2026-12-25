@@ -1221,7 +1221,7 @@ fn crash_replay_at_every_flush_boundary() {
         let c = client.clone();
         assert_eq!(
             Outcome::Finished,
-            sim.run(|rt| drive(rt.clone(), &Host::sim(&rt), &c, layout, 60))
+            sim.run(|rt| drive(rt.clone(), &Host::sim(&rt), &c, layout, 90))
         );
         let recording = sim.recording();
         let world = client.world.lock().unwrap();

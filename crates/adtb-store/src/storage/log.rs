@@ -802,23 +802,17 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Return once every record below `lsn` is durable, leading a flush when no other thread
-    /// is. A waiter rechecks durability between its attempts to lead, and raises the fatal I/O
-    /// failure that stopped the database once one has: the records a failed batch took are lost.
-    /// A waiter whose thread unwinds returns instead, writing nothing.
+    /// is. A waiter parks until the segments lock is released, then rechecks durability before it
+    /// tries to lead, and raises the fatal I/O failure that stopped the database once one has: the
+    /// records a failed batch took are lost. A waiter whose thread unwinds returns instead, writing
+    /// nothing.
     pub(super) fn force_below(&self, lsn: Lsn) {
-        loop {
-            if self.durable() >= lsn {
-                return;
-            }
-            let Some(mut segments) = self.segments().try_lock() else {
-                adtb_sys::worker::hand_on();
-                self.rt().yield_now();
-                continue;
-            };
+        let durable = || self.durable() >= lsn;
+        while let Some(mut segments) = self.segments().lock_unless(self.rt(), durable) {
             if self.stop().refuse().is_err() {
                 return;
             }
-            if self.durable() >= lsn {
+            if durable() {
                 return;
             }
             let Some(batch) = self.log().take() else {

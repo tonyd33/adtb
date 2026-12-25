@@ -7,14 +7,15 @@ use std::thread;
 use std::time::Duration;
 
 use super::{Backend, OsRuntime, clock};
-use crate::lock::{Lock, ReadGuard, RwLock};
+use crate::lock::{Lock, ParkLock, ReadGuard, RwLock};
 use crate::runtime::{LockWait, ThreadId, Threads};
 
 fn runtime() -> OsRuntime {
     OsRuntime::new(std::env::temp_dir(), Backend::Pool { threads: 1 })
 }
 
-/// The threads of the host runtime, telling when one finds a lock held and counting its yields.
+/// The threads of the host runtime, telling when one finds a lock held, as it asks how to wait or
+/// parks, and counting its yields.
 struct Told {
     rt: OsRuntime,
     held: Sender<()>,
@@ -29,6 +30,7 @@ impl Threads for Told {
         self.rt.current()
     }
     fn park(&self) {
+        self.held.send(()).expect("the holder listens");
         self.rt.park();
     }
     fn unpark(&self, thread: ThreadId) {
@@ -84,6 +86,7 @@ fn a_thread_that_waits_for_a_held_lock_uses_no_processor() {
     let rt = runtime();
     let lock = Lock::new(());
     let rw = RwLock::new(());
+    let parks = ParkLock::new(());
     let waits = [
         (
             "lock",
@@ -96,6 +99,10 @@ fn a_thread_that_waits_for_a_held_lock_uses_no_processor() {
         (
             "write",
             waited((rw.read(&rt), drop), HELD, |t| drop(rw.write(t))),
+        ),
+        (
+            "park",
+            waited((parks.lock(&rt), drop), HELD, |t| drop(parks.lock(t))),
         ),
     ];
     for (what, (used, yields)) in waits {
@@ -128,6 +135,10 @@ fn a_lock_whose_holder_panics_goes_to_the_thread_that_waits() {
     });
     waited((rw.write(&rt), poison), Duration::ZERO, |t| {
         assert_eq!(8, *rw.write(t));
+    });
+    let parks = ParkLock::new(9);
+    waited((parks.lock(&rt), poison), Duration::ZERO, |t| {
+        assert_eq!(9, *parks.lock(t));
     });
 }
 

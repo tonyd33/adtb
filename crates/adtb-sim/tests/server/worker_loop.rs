@@ -10,12 +10,13 @@ use std::task::Waker;
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, Runtime, Shut,
-    SocketId, ThreadId, Threads, Ticket,
+    Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, OpKind, Runtime,
+    Shut, SocketId, ThreadId, Threads, Ticket,
 };
 use adtb_exec::exec::{Connection, Cx, Entry, Priority, Resumable, Scheduler, Step, Stopped};
 use adtb_server::{Bounds, Endpoint, Served, Server, Service, Settings, Turn};
-use adtb_sim::{Config, NetFaults, Node, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, NetFaults, Node, Sim, SimRuntime};
+use adtb_store::storage::{Options, Pager};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::{Unwound, backends, profile, scratch::Scratch};
 
@@ -770,4 +771,127 @@ fn a_step_submits_ops_and_waits_for_the_device_in_any_order() {
         assert_eq!(adtb_sim::Outcome::Finished, outcome, "order {bits:04b}");
     }
     profile::assert_reached("an op submitted before a wait", early, 8);
+}
+
+/// Where and when a step ran.
+type Ran = Arc<Mutex<Option<(ThreadId, Instant)>>>;
+
+fn ran(rt: &SimRuntime, at: &Ran) {
+    *at.lock().unwrap() = Some((rt.current(), rt.now()));
+}
+
+/// Nap until `at` names a step that ran. Returns it.
+fn after(rt: &SimRuntime, at: &Ran) -> (ThreadId, Instant) {
+    let mut q = Q::new(rt);
+    loop {
+        let found = *at.lock().unwrap();
+        if let Some(found) = found {
+            return found;
+        }
+        sleep(&mut q, Duration::from_micros(50));
+    }
+}
+
+/// A connection whose first step submits a timer due in [`STALL`] and whose next ends it.
+struct Timed {
+    rt: SimRuntime,
+    submitted: Ran,
+    completed: Ran,
+}
+
+impl Connection<SimRuntime> for Timed {
+    fn step(&mut self, cx: &mut Cx<'_, SimRuntime>) -> bool {
+        if cx.completions().is_empty() {
+            let at = cx.now() + STALL;
+            cx.submit(Op::Timer { at });
+            ran(&self.rt, &self.submitted);
+            return false;
+        }
+        ran(&self.rt, &self.completed);
+        true
+    }
+
+    fn fatal(&mut self, failure: FatalIo) {
+        panic!("no op of the connection fails: {failure}");
+    }
+}
+
+/// A connection whose one step waits for the log to be durable.
+struct Flushes {
+    rt: SimRuntime,
+    pager: Pager<SimRuntime>,
+    began: Ran,
+    ended: Ran,
+}
+
+impl Connection<SimRuntime> for Flushes {
+    fn step(&mut self, _: &mut Cx<'_, SimRuntime>) -> bool {
+        ran(&self.rt, &self.began);
+        self.pager.flush_log();
+        ran(&self.rt, &self.ended);
+        true
+    }
+
+    fn fatal(&mut self, failure: FatalIo) {
+        panic!("no flush fails: {failure}");
+    }
+}
+
+/// A completion for one connection that arrives on the queue of a worker asleep behind another
+/// thread's flush of the log runs its connection on an idle worker before the flush ends.
+#[test]
+fn a_completion_reaching_a_worker_asleep_behind_a_flush_runs_its_connection_during_the_flush() {
+    for seed in 0..profile::count(4) {
+        let outcome = Sim::new(seed, Config::default()).run(move |rt| {
+            let pager = Pager::create(rt.clone(), &Options::new("waits.adt")).expect("create");
+            let sched = Scheduler::start(rt.clone(), 2);
+            let [busy, submitted, completed, began, ended, led] =
+                std::array::from_fn(|_| Ran::default());
+            let (rt2, busy2, began2) = (rt.clone(), busy.clone(), began.clone());
+            // Keeps the second worker busy until the first one waits for the flush.
+            sched.submit(Box::new(move || {
+                ran(&rt2, &busy2);
+                after(&rt2, &began2);
+            }));
+            after(&rt, &busy);
+            let timed = Timed {
+                rt: rt.clone(),
+                submitted: submitted.clone(),
+                completed: completed.clone(),
+            };
+            pager.commit(1, &[], |_| {}).expect("the commit appends");
+            let force = Match::kind(OpKind::Sync).containing("-log/");
+            rt.plan(adtb_sim::Plan::new().rule(force, Action::Slow(20 * STALL)));
+            let (rt2, leading, led2) = (rt.clone(), pager.clone(), led.clone());
+            let leader = rt.spawn("leader", move || {
+                leading.flush_log();
+                ran(&rt2, &led2);
+            });
+            sleep(&mut Q::new(&rt), STALL);
+            pager.commit(2, &[], |_| {}).expect("the commit appends");
+            let flushes = Flushes {
+                rt: rt.clone(),
+                pager,
+                began: began.clone(),
+                ended: ended.clone(),
+            };
+            let attach = |conn: Box<dyn Connection<SimRuntime>>| {
+                (sched.attach(conn)).unwrap_or_else(|_| panic!("the scheduler has shut down"))
+            };
+            let _timed = attach(Box::new(timed));
+            let (worker, sent) = after(&rt, &submitted);
+            let _flushes = attach(Box::new(flushes));
+            let (asleep, from) = after(&rt, &began);
+            let (by, at) = after(&rt, &completed);
+            rt.join(leader);
+            let (_, led) = after(&rt, &led);
+            assert!(led < after(&rt, &ended).1, "seed {seed}: it waited");
+            assert_eq!(worker, asleep, "seed {seed}: the waiting worker's queue");
+            assert_ne!(worker, by, "seed {seed}: another worker ran it");
+            assert!(from < sent + STALL, "seed {seed}: the wait began first");
+            assert!(at < sent + 5 * STALL, "seed {seed}: {at:?} after {sent:?}");
+            sched.shutdown();
+        });
+        assert_eq!(adtb_sim::Outcome::Finished, outcome, "seed {seed}");
+    }
 }
