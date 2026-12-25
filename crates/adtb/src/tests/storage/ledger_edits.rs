@@ -2,19 +2,30 @@
 //! each two in order: each is a finding naming the commit.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use adtb_sim::{Config, Sim};
+use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::Rng;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::finished;
 use adtb_testkit::profile::{assert_reached, every_case, sweep};
 use adtb_testkit::scratch::Scratch;
 
 use crate::api::Gathered;
-use crate::catalog::{At, AuditRow, Codec, Descriptor, TRUNCATE_HEAD};
+use crate::catalog::{At, AuditRow, Codec, Descriptor, Seal, TRUNCATE_HEAD};
 use crate::exec::Val;
 
+use crate::runtime::Threads as _;
+use crate::steps::Step;
+use crate::test_world::open;
+use crate::{Log, OpenOptions};
+
+use super::ledger::stated_hash;
 use super::ledger_verify::{
-    Ledgered, archived_seqs, at, flipped, ledgered, seq_of, stated_entry, stated_rows,
+    Ledgered, USERS, archived_head, archived_seqs, at, export, flipped, insert, ledgered, run,
+    seq_of, stated_entry, stated_root, stated_rows,
 };
 
 /// An edit of the rows a commit wrote or of its descriptor.
@@ -368,4 +379,178 @@ fn every_edit_of_a_commit_and_every_two_are_found_without_the_archives() {
     }
     let pairs = reached.keys().filter(|e| e.len() == 2).count();
     assert_reached("pairs of edits", pairs, 250);
+}
+
+/// Where a commit held back while an archive runs is.
+const DRAWN: usize = 1;
+const RELEASED: usize = 2;
+const COMMITTED: usize = 3;
+
+/// Returns a ledger of a commit that drew its number before an archive through a greater one and
+/// committed between the archive's snapshot and its commit, with the digest exported once a block
+/// held both, and the commit's position.
+fn passed_over(rt: &SimRuntime, dir: &Scratch) -> (Ledgered, At) {
+    let options = OpenOptions {
+        file_root: Some(dir.path().to_owned()),
+        ..open::options(2)
+    };
+    let db = open::opened(rt, open::FILE, &Log::new([USERS]), &options);
+    insert(&db, 1);
+    let stage = Arc::new(AtomicUsize::new(0));
+    let until = |rt: &SimRuntime, stage: &AtomicUsize, at: usize| {
+        for _ in 0..10_000 {
+            if stage.load(Ordering::Acquire) >= at {
+                return;
+            }
+            sleep(rt, Duration::from_millis(1));
+        }
+        panic!("the held commit never came to stage {at}");
+    };
+    let held = Arc::new(Mutex::new((None, 0)));
+    let archiver = Arc::new(Mutex::new(None));
+    {
+        let (rt, stage, held) = (rt.clone(), stage.clone(), held.clone());
+        let archiver = archiver.clone();
+        db.tested_pager().steps().set(Arc::new(move |step| {
+            if step != Step::WriteInserted {
+                return;
+            }
+            let me = Some(rt.current());
+            if *archiver.lock().unwrap() == me {
+                if stage.load(Ordering::Acquire) == DRAWN {
+                    stage.store(RELEASED, Ordering::Release);
+                    until(&rt, &stage, COMMITTED);
+                }
+                return;
+            }
+            let second = {
+                let mut held = held.lock().unwrap();
+                held.1 += usize::from(held.0 == me);
+                held.0 == me && held.1 == 2
+            };
+            if second {
+                stage.store(DRAWN, Ordering::Release);
+                until(&rt, &stage, RELEASED);
+            }
+        }));
+    }
+    let late = Arc::new(Mutex::new(None));
+    let writer = {
+        let (rt, db) = (rt.clone(), db.clone());
+        let (stage, held, late) = (stage.clone(), held, late.clone());
+        let threads = rt.clone();
+        threads.spawn("held writer", move || {
+            held.lock().unwrap().0 = Some(rt.current());
+            let text = r#"insert users { id: users.key(2), name: "late" }"#;
+            let done = db.query_text(text, &[], &crate::CallOptions::default());
+            let at = done.expect("the held insert runs").commit;
+            *late.lock().unwrap() = at;
+            stage.store(COMMITTED, Ordering::Release);
+        })
+    };
+    until(rt, &stage, DRAWN);
+    insert(&db, 3);
+    let through = (db.ledger_gathered().rows.iter().map(seq_of).max()).expect("a row");
+    sleep(rt, Duration::from_millis(1100));
+    export(&db);
+    *archiver.lock().unwrap() = Some(rt.current());
+    run(
+        &db,
+        &format!(r#"archive audit through {through} to "a.txt""#),
+    );
+    *archiver.lock().unwrap() = None;
+    rt.join(writer);
+    insert(&db, 4);
+    sleep(rt, Duration::from_millis(1100));
+    let digest = export(&db);
+    let late = (late.lock().unwrap().take()).expect("the held insert committed");
+    let l = Ledgered {
+        file: db.ledger_gathered(),
+        db,
+        digest,
+        archive: std::fs::read_to_string(dir.path().join("a.txt")).expect("the archive reads"),
+    };
+    let at = At {
+        epoch: late.epoch,
+        lsn: late.lsn,
+    };
+    let d = (l.file.ledger.descriptors.iter()).find(|d| d.position == at);
+    let seqs = &d.expect("the held commit has its entry").seqs;
+    assert!(
+        seqs.iter().all(|&q| q < through),
+        "the held commit drew a number the archive reaches: {seqs:?} and {through}"
+    );
+    (l, at)
+}
+
+/// Returns `file` with its block that holds the commit at `p` cut in two after that commit, as a
+/// sealer that closed the block there would have left it, and the digest of its last block.
+fn cut_after(file: &Gathered, archive: &str, p: At) -> (Gathered, Vec<u8>) {
+    let mut file = file.clone();
+    file.ledger.descriptors.sort_by_key(|d| d.position);
+    let seals = &mut file.ledger.seals;
+    seals.sort_by_key(|s| s.number);
+    let k = (seals.iter().position(|s| s.first <= p && p < s.last))
+        .expect("a block holds the commit before its last");
+    let (first, last) = (seals[k].first, seals[k].last);
+    let held: Vec<At> = (file.ledger.descriptors.iter().map(|d| d.position))
+        .filter(|&d| first <= d && d <= last)
+        .collect();
+    let kept = held.iter().filter(|&&d| d <= p).count();
+    let mut rest: Seal = seals[k].clone();
+    rest.entries = seals[k].entries.split_off(kept);
+    rest.first = held[kept];
+    seals[k].last = p;
+    seals.insert(k + 1, rest);
+    let from = seals[0].number;
+    for n in k..seals.len() {
+        let previous = n
+            .checked_sub(1)
+            .map_or(archived_head(archive), |b| seals[b].hash);
+        seals[n].number = from + n as u64;
+        seals[n].root = stated_root(&seals[n].hashes());
+        seals[n].hash = stated_hash(previous, &seals[n]);
+    }
+    let head = seals.last().expect("a block is sealed");
+    let mut digest = [head.number, head.last.epoch, head.last.lsn]
+        .map(u64::to_le_bytes)
+        .concat();
+    digest.extend(head.hash);
+    (file, digest)
+}
+
+/// Contract: a commit numbered below an archive's `through` that committed while the archive ran is
+/// not archived, so its rows deleted from a block before that of the `Truncate` row are a finding
+/// without the archives.
+#[test]
+fn a_commit_an_archive_passed_over_cannot_be_deleted_unseen() {
+    let mut deleted = 0;
+    for seed in sweep(98..100) {
+        let dir = Scratch::new("ledger-passed", &format!("seed-{seed}"));
+        let mut sim = Sim::new(seed, Config::default());
+        let (dir, deleted) = (&dir, &mut deleted);
+        finished(&mut sim, move |rt| {
+            let (l, p) = passed_over(&rt, dir);
+            let (mut file, digest) = cut_after(&l.file, &l.archive, p);
+            let clean = l.db.ledger_findings(&file, &[], &digest);
+            assert_eq!(Vec::<String>::new(), clean, "seed {seed}, unedited");
+            let d = (file.ledger.descriptors.iter()).find(|d| d.position == p);
+            let seqs = d.expect("the commit has its entry").seqs.clone();
+            let block = (file.ledger.seals.iter()).find(|s| s.first <= p && p <= s.last);
+            let block = block.expect("a block holds the commit").number;
+            file.rows.retain(|r| !seqs.contains(&seq_of(r)));
+            assert_eq!(
+                vec![format!(
+                    "block {block}: row {}, which the commit at {} wrote, is gone",
+                    seqs[0],
+                    at(p)
+                )],
+                l.db.ledger_findings(&file, &[], &digest),
+                "seed {seed}"
+            );
+            *deleted += 1;
+            l.db.close().expect("the database closes");
+        });
+    }
+    assert_reached("a commit passed over and deleted", deleted, 1);
 }

@@ -1271,6 +1271,12 @@ impl<R: Runtime> Database<R> {
             .position(upto.unwrap_or_else(|| self.pager.durable()))
     }
 
+    /// Returns the position every commit `tx` reads lies at or before, and every other commit
+    /// after.
+    pub(crate) fn reached(&self, tx: &Txn) -> Position {
+        self.pager.position(tx.taken.reached())
+    }
+
     /// Returns the value `rel`'s sequence draws next.
     pub(crate) fn sequence_next(&self, rel: RelId) -> i64 {
         self.sequences.lock(&self.rt).peek(rel.0)

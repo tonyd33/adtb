@@ -857,7 +857,7 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Call     { origin: Origin, args: Bytes, outcome: Outcome }
   | Denied   { origin: Origin }
   | Commit   { position: Position, origin: Origin, changes: Bytes }
-  | Truncate { through: I64, digest: Bytes }
+  | Truncate { through: I64, digest: Bytes, reached: Position }
   | Export   { digest: Bytes }
 relation catalog::audit : AuditEvent key seq
 type Origin = Registered  { bundle: Text, query: I32 }
@@ -907,8 +907,9 @@ change set covers ([catalog.md](catalog.md#14-visibility)). `outcome` is
 `Succeeded`, or `Failed` with the error value returned
 ([wire.md](wire.md#11-errors)). `position` is the commit position, and
 `version` the schema version produced or pinned. `Truncate` records an
-archive and truncation through the sequence number `through`, with
-the digest that covers it. `Export` records an export of the head
+archive and truncation through the sequence number `through` of the
+commits at or before the position `reached`, with the digest that covers
+it. `Export` records an export of the head
 digest by `ledger digest` (§8.3), `digest` the digest exported. A
 bundle's queries are named by ordinal; the name is in the catalog row
 of the bundle at the recorded version. The audit rows of a
@@ -948,7 +949,11 @@ first block that keeps a row. Its `Truncate` row holds `through`, which
 is `n`, and as `digest` the head digest of the last block whose seal
 has left the database, by this archive or an earlier one, or no bytes
 when none has: the block number and its last commit position's epoch
-and LSN, each as eight little-endian bytes, then the block hash. The
+and LSN, each as eight little-endian bytes, then the block hash. As
+`reached` it holds the commit position the archive's snapshot reached: the
+archive takes every row numbered at most `n` of each commit at or before
+it, and none of a later commit, which may have drawn a lower number and
+committed while the archive ran. The
 next block sealed after that block is numbered on from it and chains
 to its hash. The file appears at its path only once the archive
 commits: an archive that does not commit leaves no file, and one that
@@ -1022,18 +1027,20 @@ any open of the file to write recovers it.
 
 Tamper evidence detects a change to history before the last exported
 digest; it does not prevent one. What an archive removed counts as
-archived, when the archives are not given, only by a `Truncate` row in a
-block numbered at most the digest's. What only a later `Truncate` row
-accounts for, the deletion of a row or a block an editor hides behind a
-row of its own among them, is a finding that says that the digest does
-not cover the archive: give the archives, or a digest exported after it.
-A commit of which some rows are gone and some are left is a finding
-whatever `Truncate` row covers it, since an archive takes every row of a
-commit or none. So is an entry whose numbers, or whose hash of its rows
-kept with the block, were changed, whether its rows are there or gone.
-A block starts after the last position of the block before it, so one that
-does not is a finding, whatever its number: a commit added to history
-before the digest's position is found wherever it is put.
+archived, when the archives are not given, only by a `Truncate` row in
+a block numbered at most the digest's, and an entry only when each of
+its numbers is at most that row's `through` and its commit position at
+most that row's `reached`. What only a later `Truncate` row accounts
+for, the deletion of a row or a block an editor hides behind a row of
+its own among them, is a finding that says that the digest does not
+cover the archive: give the archives, or a digest exported after it. A
+commit of which some rows are gone and some are left is a finding
+whatever `Truncate` row covers it, since an archive takes every row of
+a commit or none. So is an entry whose numbers, or whose hash of its
+rows kept with the block, were changed, whether its rows are there or
+gone. A block starts after the last position of the block before it, so
+one that does not is a finding, whatever its number: a commit added to
+history before the digest's position is found wherever it is put.
 
 A digest covers the audit rows of the entries at or before its block. Rows
 of later entries, sealed or not, are not vouched for, whatever `seq` and
@@ -1042,14 +1049,14 @@ row's entry says that it came after the digest. `adtb ledger verify` prints
 how many such rows there are when there are any, on a line of its own after
 the findings, and its exit status does not depend on them. The rows of user
 relations are not in the ledger, which holds the hash of each change set:
-an edit of a user's row in the file is no finding of it.
+an edit of a user's row in the file is no finding of it. Nor is an edit of
+an index of `catalog::audit`, which `verify` finds
+([catalog.md](catalog.md#111-verification)), or of a version of an audit row
+that is no longer current, kept for reads of the past.
 
-Two changes stay hidden when the archives are not given. Every row of a
-commit is deleted that was numbered at most an archive's `through` and
-committed while that archive ran, so that the archive did not take it,
-and whose block comes before that of the archive's `Truncate` row.
-Archived rows are written back unchanged, for an entry the archive left
-in the file. Give the archives to find them.
+One change stays hidden when the archives are not given: archived rows are
+written back unchanged, for an entry the archive left in the file. Give the
+archives to find it.
 
 Rulings: security/audit/auth, security/audit/ops, security/audit/calls, security/audit/writes, security/audit-store/relation, security/tamper/ledger, spec/audit-relation/seq, security/dump-key-audit/param-only-omitted
 

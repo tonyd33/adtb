@@ -302,6 +302,7 @@ findings of one edit do not run on down the chain.
 | --- | --- |
 | A byte of a row in a sealed entry | the hash of the rows differs from the seal's |
 | A row deleted | a descriptor names a `seq` with no row and either a row that is left, or no `Truncate` row D covers that reaches it |
+| Every row deleted of a commit an archive passed over | its position is past the one the `Truncate` row holds as `reached` |
 | A row or a block deleted, and a `Truncate` row that reaches it added | that row's block, past D's |
 | A row inserted | a row no descriptor names |
 | A commit inserted before D's position, its entry open | a descriptor before the last sealed position that no block holds |
@@ -316,12 +317,9 @@ findings of one edit do not run on down the chain.
 Not detected: an edit of a block after the last exported digest, or of
 open descriptors, as security.md §8.3 states. Also not detected, when
 the archives are not given: a row archived from a block the archive left
-partly in the file, written back as it was; and the deletion of a row
-numbered at most an archive's `through` whose commit came while that
-archive ran, when more than 1024 entries were open as it committed and
-the row's block closed before the block of the `Truncate` row. A seal's
-count stored apart from its entry hashes does not decode, so the read
-fails before any check, and the command cannot run.
+partly in the file, written back as it was. A seal's count stored apart
+from its entry hashes does not decode, so the read fails before any
+check, and the command cannot run.
 
 A row the file holds that no descriptor names, a row two descriptors
 name, a commit two descriptors describe differently, a block two seals
@@ -345,17 +343,17 @@ Without the archives, an entry whose every row is gone is first rehashed
 from its descriptor's position and numbers and the seal's hash of its
 rows, and a difference from the seal's entry hash is a finding. It then
 counts as archived when, for each row, a `Truncate` row whose `through`
-is at least the row's `seq` lies in a later block numbered at most D's.
-An archive holds off the sealer and removes rows of sealed blocks alone,
-so each block it took a row of comes before its own row's. When only a
-`Truncate` row in a block past D's, or in none yet, reaches the row, no
-digest vouches for that row, which an editor could have written: the row
-gone is a finding of its own, which says that the digest does not cover
-the archive and asks for the archives or a digest exported after it.
-Else the row gone is a finding. The same holds for blocks gone: those
-numbered at most the block the latest `Truncate` row's digest names,
-past the one the latest `Truncate` row at or before D's block names, are
-that finding.
+is at least the row's `seq` and whose `reached` is at least the entry's
+position lies in a later block numbered at most D's. An archive holds
+off the sealer and removes rows of sealed blocks alone, so each block it
+took a row of comes before its own row's. When only a `Truncate` row in
+a block past D's, or in none yet, reaches the row, no digest vouches for
+that row, which an editor could have written: the row gone is a finding
+of its own, which says that the digest does not cover the archive and
+asks for the archives or a digest exported after it. Else the row gone
+is a finding. The same holds for blocks gone: those numbered at most the
+block the latest `Truncate` row's digest names, past the one the latest
+`Truncate` row at or before D's block names, are that finding.
 
 ## 4. The `Truncate` row
 
@@ -385,11 +383,20 @@ archived keeps its seal and its descriptors. The archive file holds
 what a dump's `audit` entry holds: the document of the rows removed,
 the descriptors of the entries those rows make up, and the seals that
 leave with the descriptors they count. The command's transaction writes
-one `Truncate` row, `through` = `n` and `digest` the head digest of the
+one `Truncate` row, `through` = `n`, `reached` the position of the latest
+commit its snapshot reads and `digest` the head digest of the
 last block whose seal has left, by this archive or an earlier one, or
 no bytes when none has, and that row is ledgered as any. The sealer
 numbers and chains the next block from the latest seal, or from the
 latest `Truncate` row's digest when no seal is left.
+
+A snapshot reads a prefix of the commits in position order, since a
+commit's record is logged and its transaction leaves the running ones under
+one lock, the lock a snapshot is taken under (`Taken::reached`). An archive
+removes every row numbered at most `n` that its snapshot reads or is refused.
+So `reached` and `through` together state exactly what it took. When the
+snapshot knows of no commit since the open, `reached` is the log's durable
+end at the open, past every commit before it and before every one after.
 
 `verify` starts the chain at the latest `Truncate` row's digest, so
 block `A + 1`'s previous hash must equal it. An entry of a later block
@@ -475,6 +482,11 @@ every hash restated. Each before D's position is a finding, with the archive
 and without. One after it is none and is counted, but in a block D covers,
 in a block that ends before it starts, and when its row states another
 position. Floor: each place in each form twice per seed.
+
+A commit that drew its number before an archive through a greater one, and
+committed between the archive's snapshot and its commit, is deleted from a
+copy whose block is cut after it, as a sealer closing the block there would
+have left it: the finding names its row.
 
 ### 5.3 Truncate
 

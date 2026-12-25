@@ -22,7 +22,7 @@ use super::dump::sections;
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
-    Digest, Truncated, block_hash, by_seq, entry_hash, last_truncate, merkle_root,
+    Digest, Truncated, block_hash, by_seq, entry_hash, last_truncate, merkle_root, position_of,
     read_ledger_text, rows_hash, truncates,
 };
 use super::sized::Sized;
@@ -314,7 +314,11 @@ fn verified(
         covered: digest.number,
         reaches: (truncates(schema, &file.rows))
             .filter(|_| archives.is_empty())
-            .map(|Truncated { seq, through, .. }| (block_of(&j, seq), through))
+            .map(|t| Reach {
+                block: block_of(&j, t.seq),
+                through: t.through,
+                reached: t.reached,
+            })
             .collect(),
     };
     if let Some(a) = start {
@@ -397,9 +401,15 @@ const UNCOVERED: &str = "a `Truncate` row past the block of the digest given acc
 struct Excused {
     /// The block of the digest given.
     covered: u64,
-    /// The block of each `Truncate` row, `u64::MAX` for one no sealed block holds, and its
-    /// `through`.
-    reaches: Vec<(u64, i64)>,
+    reaches: Vec<Reach>,
+}
+
+/// What an archive took, as its `Truncate` row states it.
+struct Reach {
+    /// The block of the row, `u64::MAX` when no sealed block holds it.
+    block: u64,
+    through: i64,
+    reached: At,
 }
 
 /// What accounts for a row gone from the file.
@@ -413,13 +423,14 @@ enum Gone {
 }
 
 impl Excused {
-    /// Returns what accounts for row `seq` of block `b` being gone. An archive takes rows of the
-    /// blocks sealed before its own row's alone.
-    fn gone(&self, b: u64, seq: i64) -> Gone {
+    /// Returns what accounts for row `seq` of the commit at `p` of block `b` being gone. An archive
+    /// takes rows of the blocks sealed before its own row's alone, of the commits its snapshot
+    /// reached.
+    fn gone(&self, b: u64, p: At, seq: i64) -> Gone {
         let mut out = Gone::Unexplained;
-        for &(at, through) in &self.reaches {
-            if at > b && seq <= through {
-                if at <= self.covered {
+        for r in &self.reaches {
+            if r.block > b && seq <= r.through && p <= r.reached {
+                if r.block <= self.covered {
                     return Gone::Archived;
                 }
                 out = Gone::Uncovered;
@@ -589,7 +600,7 @@ fn entry(
             return None;
         }
         for seq in gone {
-            match excused.gone(b, seq) {
+            match excused.gone(b, d.position, seq) {
                 Gone::Archived => {}
                 Gone::Uncovered => return Some(seq),
                 Gone::Unexplained => {
@@ -627,18 +638,6 @@ fn misplaced(schema: &CommittedSchema, j: &Joined<'_>, d: &Descriptor) -> bool {
             fields.get(field).and_then(position_of) != Some(d.position)
         }
         _ => false,
-    })
-}
-
-/// Returns the position the value `v` of type `Position` holds, `None` when it holds none.
-fn position_of(v: &Val) -> Option<At> {
-    let Val::Ctor(0, fields) = v else { return None };
-    let [Val::Int(epoch), Val::Int(lsn)] = fields.as_ref() else {
-        return None;
-    };
-    Some(At {
-        epoch: u64::try_from(*epoch).ok()?,
-        lsn: u64::try_from(*lsn).ok()?,
     })
 }
 

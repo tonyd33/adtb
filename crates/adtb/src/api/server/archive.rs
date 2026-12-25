@@ -265,7 +265,14 @@ impl<R: Runtime> Entered<'_, R> {
             for row in archived {
                 changes.delete(t.audit_relation(), row);
             }
-            t.audit_truncate(self, &mut changes, by, n, &digest)?;
+            t.audit_truncate(
+                self,
+                &mut changes,
+                by,
+                n,
+                &digest,
+                self.db.reached(&tx).into(),
+            )?;
             changes.apply(self, &tx, Some(grant)).map_err(failed)?;
             let gone = LedgerRead {
                 descriptors: cut.counted,

@@ -241,7 +241,7 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Call     { origin: Origin, args: Bytes, outcome: Outcome }
   | Denied   { origin: Origin }
   | Commit   { position: Position, origin: Origin, changes: Bytes }
-  | Truncate { through: I64, digest: Bytes }
+  | Truncate { through: I64, digest: Bytes, reached: Position }
   | Export   { digest: Bytes }
 relation catalog::audit : AuditEvent key seq
 

@@ -774,6 +774,7 @@ impl<R: Runtime> Transactions<R> {
             .hold(xmin, scope.clone(), self.pager.wall(), label.clone());
         let taken = Taken {
             upto: st.last_commit,
+            opened: st.opened,
             time: st.last_time,
         };
         drop(st);
@@ -804,11 +805,7 @@ impl<R: Runtime> Transactions<R> {
     ///
     /// Precondition: the serializer found the snapshot safe.
     pub fn log_safe_snapshot(&self, pager: &Pager<R>, taken: Taken, snapshot: &Snapshot) -> Lsn {
-        let at = pager.position(
-            taken
-                .upto
-                .unwrap_or_else(|| self.state.lock(&self.rt).opened),
-        );
+        let at = pager.position(taken.reached());
         let time = taken.time;
         let lsn = pager.log_safe_snapshot(at, &snapshot.encode());
         if self.history.get().is_some() {
@@ -1158,6 +1155,7 @@ impl<R: Runtime> Transactions<R> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
     upto: Option<Lsn>,
+    opened: Lsn,
     time: u64,
 }
 
@@ -1167,6 +1165,13 @@ impl Taken {
     /// only once the log is durable past this LSN.
     pub fn upto(self) -> Option<Lsn> {
         self.upto
+    }
+
+    /// Returns the LSN every commit the snapshot reads lies at or below, and every other commit
+    /// above: that of the latest commit it reads, or of the log's durable end at the open when it
+    /// knows of none.
+    pub fn reached(self) -> Lsn {
+        self.upto.unwrap_or(self.opened)
     }
 }
 

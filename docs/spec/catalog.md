@@ -1345,8 +1345,9 @@ ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
 or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
 `AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
-`version` at id 584, `AuditEvent.Export` its field `digest` at id 585, and
-`Request` its fields at ids 586 to 592.
+`version` at id 584, `AuditEvent.Export` its field `digest` at id 585,
+`Request` its fields at ids 586 to 592, and `AuditEvent.Truncate` its
+field `reached` at id 593.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;

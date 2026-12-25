@@ -13,7 +13,8 @@ use adtb_sys::lock::Lock;
 
 use crate::catalog::{
     At, AuditRow, COMMIT_HEAD, Codec, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal,
-    SealedEntry, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, engine_relation,
+    SealedEntry, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH,
+    engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -240,6 +241,20 @@ pub(super) struct Truncated<'v> {
     pub(super) seq: i64,
     pub(super) through: i64,
     pub(super) digest: &'v [u8],
+    /// The position its archive's snapshot reached.
+    pub(super) reached: At,
+}
+
+/// Returns the position the value `v` of type `Position` holds, `None` when it holds none.
+pub(super) fn position_of(v: &Val) -> Option<At> {
+    let Val::Ctor(0, fields) = v else { return None };
+    let [Val::Int(epoch), Val::Int(lsn)] = fields.as_ref() else {
+        return None;
+    };
+    Some(At {
+        epoch: u64::try_from(*epoch).ok()?,
+        lsn: u64::try_from(*lsn).ok()?,
+    })
 }
 
 /// Returns each `Truncate` row of `stored`, rows of `catalog::audit` of `schema`.
@@ -251,14 +266,17 @@ pub(super) fn truncates<'v>(
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
     let (_, through) = codec.place(TRUNCATE_THROUGH);
     let (_, digest) = codec.place(TRUNCATE_DIGEST);
+    let (_, reached) = codec.place(TRUNCATE_REACHED);
     stored.iter().filter_map(move |v| match v {
         Val::Ctor(c, fields) if *c == ctor => {
+            let reached = position_of(fields.get(reached)?)?;
             match (fields.get(seq), fields.get(through), fields.get(digest)) {
                 (Some(&Val::Int(seq)), Some(&Val::Int(through)), Some(Val::Bytes(digest))) => {
                     Some(Truncated {
                         seq,
                         through,
                         digest: &digest[..],
+                        reached,
                     })
                 }
                 _ => None,

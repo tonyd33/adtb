@@ -13,7 +13,7 @@ use crate::catalog::{
     Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER,
     LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE,
     RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD,
-    TRUNCATE_THROUGH, ctor_fields, engine_relation, field, relation,
+    TRUNCATE_REACHED, TRUNCATE_THROUGH, ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -22,7 +22,7 @@ use crate::write::{self, Txn};
 use adtb_wire::scram::Verifier;
 
 use super::super::cause::Broken;
-use super::super::{Entered, Error, OWNER_ROLE, TxnId};
+use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
 use super::store::Changes;
 use super::{Capability, denied};
 
@@ -642,7 +642,8 @@ impl<'s> Tables<'s> {
     }
 
     /// Record that `by` archived and removed the rows of
-    /// `catalog::audit` through `through`, the head digest `digest` covering them.
+    /// `catalog::audit` through `through` of the commits at or before `reached`, the head digest
+    /// `digest` covering them.
     pub(super) fn audit_truncate<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
@@ -650,10 +651,13 @@ impl<'s> Tables<'s> {
         by: Actor<'_>,
         through: i64,
         digest: &[u8],
+        reached: Position,
     ) -> Result<(), Error> {
+        let reached = [reached.epoch, reached.lsn].map(|n| Val::Int(n.cast_signed()));
         let event = vec![
             (TRUNCATE_THROUGH, Val::Int(through)),
             (TRUNCATE_DIGEST, Val::Bytes(Arc::from(digest))),
+            (TRUNCATE_REACHED, Val::ctor(0, reached.to_vec())),
         ];
         self.audit_row(e, changes, k::AUDIT_TRUNCATE, TRUNCATE_HEAD, by, event)
     }

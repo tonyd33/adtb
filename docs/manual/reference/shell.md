@@ -515,13 +515,11 @@ every archive `adtb audit archive` wrote, it starts at block 0 and checks
 the archived rows and blocks too. It prints one line for each finding,
 naming the block or the row it is about, and exits with 1 when there is one.
 An edit of a block sealed after the digest's block, or of an entry no block
-holds yet, can go unfound: when such entries hold rows, a last line says how
-many, and the exit status does not depend on it. The digest does not vouch
+holds yet, can go unfound. When such entries hold rows, a last line says how
+many, and the exit status does not depend on it: the digest does not vouch
 for those rows, however old the `seq` and `at` they hold look. `ledger
-digest` itself writes one after the block it exports. So can two more
-edits when you give no
-`--archive`: every row deleted of a commit that ran beside an archive, which
-passed it over, and archived rows written back unchanged
+digest` itself writes one after the block it exports. Archived rows written
+back unchanged go unfound too when you give no `--archive`
 ([the specification](../../spec/security.md#83-ledger)).
 
 It only reads `FILE`: it changes no byte of the file or its log, and it
@@ -555,7 +553,7 @@ file format, which cannot be undone, and prints the row of `sys::format`.
 
 ```console
 $ adtb upgrade shelter.db --finalize
-Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 9, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 10, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 ```
 
 `adtb migrate FILE MIGRATION...` runs the command `apply migrations`

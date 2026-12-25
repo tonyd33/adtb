@@ -91,7 +91,15 @@ const COMMIT: Fields = ctor_fields(
 );
 const TRUNCATE: Fields = ctor_fields(
     k::AUDIT_TRUNCATE,
-    &["seq", "at", "role", "principal", "through", "digest"],
+    &[
+        "seq",
+        "at",
+        "role",
+        "principal",
+        "through",
+        "digest",
+        "reached",
+    ],
 );
 const EXPORT: Fields = ctor_fields(
     k::AUDIT_EXPORT,
@@ -144,6 +152,7 @@ pub(crate) const COMMIT_ORIGIN: Field = field(COMMIT, "origin");
 pub(crate) const COMMIT_CHANGES: Field = field(COMMIT, "changes");
 pub(crate) const TRUNCATE_THROUGH: Field = field(TRUNCATE, "through");
 pub(crate) const TRUNCATE_DIGEST: Field = field(TRUNCATE, "digest");
+pub(crate) const TRUNCATE_REACHED: Field = field(TRUNCATE, "reached");
 pub(crate) const EXPORT_DIGEST: Field = field(EXPORT, "digest");
 
 impl Relation for relation::Audit {

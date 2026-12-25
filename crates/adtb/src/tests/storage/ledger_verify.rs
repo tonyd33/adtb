@@ -15,7 +15,7 @@ use adtb_testkit::scratch::Scratch;
 use crate::api::Gathered;
 use crate::catalog::{
     At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, SealedEntry, TRUNCATE_DIGEST,
-    TRUNCATE_HEAD, TRUNCATE_THROUGH,
+    TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH,
 };
 use crate::exec::Val;
 use crate::test_world::{api, open};
@@ -23,7 +23,7 @@ use crate::{
     CallOptions, Capability, Database, Error, Log, Login, OpenOptions, Registration, RejectReason,
 };
 
-const USERS: &str = r"module app
+pub(super) const USERS: &str = r"module app
 add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
@@ -46,13 +46,13 @@ const BUNDLE: &str = "web-1.0";
 /// The constructors of `AuditEvent` security.md declares.
 const AUDIT_CTORS: usize = 10;
 
-fn insert(db: &Database<SimRuntime>, id: u64) {
+pub(super) fn insert(db: &Database<SimRuntime>, id: u64) {
     let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
     let done = db.query_text(&text, &[], &CallOptions::default());
     done.unwrap_or_else(|e| panic!("user {id} is inserted: {e:?}"));
 }
 
-fn run(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
+pub(super) fn run(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
     let mut done = (db.query_text(text, &[], &CallOptions::default()))
         .unwrap_or_else(|e| panic!("`{text}` runs: {e:?}"));
     api::printed(done.items.pop().expect("the command has a result"))
@@ -65,7 +65,7 @@ fn unhex(hex: &str) -> Vec<u8> {
 }
 
 /// Returns the digest `ledger digest` exports on `db`.
-fn export(db: &Database<SimRuntime>) -> Vec<u8> {
+pub(super) fn export(db: &Database<SimRuntime>) -> Vec<u8> {
     let rows = run(db, "ledger digest");
     let [row] = rows.as_slice() else {
         panic!("one row: {rows:?}")
@@ -363,8 +363,8 @@ struct Copy<'l> {
     anchor: [u8; 32],
     /// The constructor of a `Truncate` row, whose removal moves the chain's start.
     truncate: u32,
-    /// The places of the `through` and `digest` fields of a `Truncate` row.
-    reach: [usize; 2],
+    /// The places of the `through`, `digest` and `reached` fields of a `Truncate` row.
+    reach: [usize; 3],
     /// The constructor of a `Commit` row.
     commit: u32,
 }
@@ -533,7 +533,7 @@ impl Copy<'_> {
         self.file.rows.retain(|r| !gone.contains(&seq_of(r)));
     }
 
-    /// Add a `Truncate` row reaching row `through` and stating `digest`, or the latest one's when
+    /// Add a `Truncate` row reaching row `through` of every commit there is and stating `digest`, or the latest one's when
     /// `None`, and the entry naming it past the last commit.
     fn forge(&mut self, through: i64, digest: Option<Vec<u8>>) {
         let latest = (self.file.rows.iter())
@@ -550,11 +550,13 @@ impl Copy<'_> {
         if let Some(digest) = digest {
             fields[self.reach[1]] = Val::Bytes(digest.into());
         }
-        self.file.rows.push(Val::Ctor(c, fields.into()));
         let last = (self.file.ledger.descriptors.iter())
             .map(|d| d.position)
             .max()
             .expect("an entry is open");
+        let all = [last.epoch, last.lsn].map(|n| Val::Int(n.cast_signed()));
+        fields[self.reach[2]] = Val::Ctor(0, all.to_vec().into());
+        self.file.rows.push(Val::Ctor(c, fields.into()));
         self.file.ledger.descriptors.push(Descriptor {
             position: At {
                 epoch: last.epoch,
@@ -1036,7 +1038,7 @@ fn ledger_verify_finds_every_edit_of_the_search_and_passes_an_unedited_ledger() 
                 truncate: Codec::<AuditRow>::new(l.db.tested_catalog().schema())
                     .place(TRUNCATE_HEAD.seq)
                     .0,
-                reach: [TRUNCATE_THROUGH, TRUNCATE_DIGEST].map(|field| {
+                reach: [TRUNCATE_THROUGH, TRUNCATE_DIGEST, TRUNCATE_REACHED].map(|field| {
                     Codec::<AuditRow>::new(l.db.tested_catalog().schema())
                         .place(field)
                         .1

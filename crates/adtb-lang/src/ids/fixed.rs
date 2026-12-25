@@ -655,6 +655,7 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "Request", "Request"), "attempts"),
     (fixed_ctor("catalog", "Request", "Request"), "committed"),
     (fixed_ctor("catalog", "Request", "Request"), "reply"),
+    (fixed_ctor("catalog", "AuditEvent", "Truncate"), "reached"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
