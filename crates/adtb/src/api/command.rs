@@ -877,8 +877,11 @@ impl<R: Runtime> Engine<R> {
                 keep,
             },
         ) = {
-            let mut settings = self.settings.lock(&self.rt);
-            settings.set(&decoded);
+            let settings = {
+                let mut settings = self.settings.lock(&self.rt);
+                settings.set(&decoded);
+                *settings
+            };
             self.background.configure(&settings);
             settings.keep_rows(&self.db);
             let Sampling { every, keep } = settings.sampling();

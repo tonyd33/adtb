@@ -17,6 +17,7 @@ use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{self, Codec, MigrationRow, Rot, engine_relation, saturated};
 use crate::exec::{self, F64};
+use crate::ranks;
 use crate::runtime::Runtime;
 use crate::verify::Mended;
 use crate::write::{self, Charge, Due, Found, Target};
@@ -146,18 +147,21 @@ impl<R: Runtime> Background<R> {
             scrubber: Daemon::changing(rt.clone(), Role::Background, &standstill),
             vacuumer: Daemon::changing(rt.clone(), Role::Vacuum, &standstill),
             rt,
-            control: Lock::new(Control {
-                every: settings.scrub,
-                budget: settings.budget,
-                window: settings.window,
-                fail: None,
-                vacuums: true,
-                scrubs: true,
-                owed: false,
-                mends: false,
-                lag: None,
-                mended: None,
-            }),
+            control: Lock::ranked(
+                ranks::MAINTENANCE,
+                Control {
+                    every: settings.scrub,
+                    budget: settings.budget,
+                    window: settings.window,
+                    fail: None,
+                    vacuums: true,
+                    scrubs: true,
+                    owed: false,
+                    mends: false,
+                    lag: None,
+                    mended: None,
+                },
+            ),
         }))
     }
 

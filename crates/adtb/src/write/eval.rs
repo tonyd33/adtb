@@ -161,15 +161,19 @@ impl Kept {
         p: Val,
         draw: impl FnOnce() -> Result<Val, Error>,
     ) -> Result<Val, Error> {
-        let mut items = self.0.lock(rt);
-        let kept = items.entry(item).or_default();
         let key = (arena, p);
-        if let Some(v) = kept.get(&key) {
-            return Ok(v.clone());
+        let kept = self
+            .0
+            .lock(rt)
+            .get(&item)
+            .and_then(|d| d.get(&key).cloned());
+        if let Some(v) = kept {
+            return Ok(v);
         }
         let v = draw()?;
-        kept.insert(key, v.clone());
-        Ok(v)
+        let mut items = self.0.lock(rt);
+        let kept = items.entry(item).or_default().entry(key).or_insert(v);
+        Ok(kept.clone())
     }
 }
 

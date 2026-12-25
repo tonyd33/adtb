@@ -3,10 +3,7 @@
 //! gapless. The tail past the last complete segment is never archived, so a restore from the
 //! archive reaches at most the end of the last complete segment.
 //!
-//! Lock order: at open, the marks lock, then the meta lock, then the header lock, each brief and
-//! never nested in each other; before the first pass, the segments lock alone. In
-//! a pass, the pass lock, then the log lock or the status lock, each brief and never nested in
-//! each other. A pass never takes the segments lock: a complete segment is never written again.
+//! A pass never takes the segments lock: a complete segment is never written again.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,6 +12,7 @@ use std::time::Duration;
 use adtb_sys::lock::Lock;
 
 use crate::daemon::{Daemon, Role, Running};
+use crate::ranks;
 use crate::runtime::{Done, IoError, Op, Runtime};
 
 use super::Lsn;
@@ -97,7 +95,7 @@ impl<R: Runtime> Archiver<R> {
             dest: dest.to_owned(),
             dir: epoch_dir(dest, &file_id, epoch),
             first: start - start % segment,
-            pass: Lock::new(0),
+            pass: Lock::ranked(ranks::ARCHIVE_PASS, 0),
             status: Lock::new(Status::default()),
             daemon: Daemon::new(pager.rt().clone(), Role::Archive),
             pager,

@@ -1,0 +1,50 @@
+-- host_locks: each naming of the host's `Mutex` or `RwLock` outside code an outer `cfg` marks as a
+-- test's or as the feature `testing`'s: a path ending `sync::Mutex` or `sync::RwLock`, or a `use`
+-- of `std::sync` binding one or a glob of it, renamed or not. A host lock has no rank, so nothing
+-- checks the order it is taken in.
+--
+-- The files the rule leaves out hold host locks no thread holds across a call into the engine or
+-- the runtime: catalog/memo.rs, exec/draws.rs, exec/memory.rs, api/file.rs, api/stop.rs and
+-- vacuum/run.rs, whose holders only look up and move entries and have no runtime at hand.
+--
+-- Not seen: a path written in a macro's arguments, and a lock reached through a type alias or a
+-- re-export of another crate.
+
+test_gate = r"^#\[\s*cfg\s*\(.*\b(test|testing)\b";
+
+-- Returns the items among the siblings `ns` that a test gate marks.
+marked gated ns = case ns of {
+  [] -> [];
+  n : rest -> if is_kind :attribute_item n then marked (gated `or` (text n ~ test_gate)) rest
+    else if is_extra n then marked gated rest
+    else if gated then n : marked False rest
+    else marked False rest;
+};
+
+among m ns = case ns of {
+  [] -> False;
+  n : rest -> (range n == range m) `or` among m rest;
+};
+
+gated n = has (parent | keep (\p -> among n (marked False (run children p)))) n;
+
+tested n = gated n `or` has (ancestors | keep gated) n;
+
+paths = do {
+  p <- descendants_of_kind :scoped_type_identifier `alt` descendants_of_kind :scoped_identifier;
+  guard $ text p ~ r"(^|::)sync::(Mutex|RwLock)$";
+  guard $ not (has (ancestors | of_kind :use_declaration) p);
+  return p;
+};
+
+imports = do {
+  u <- descendants_of_kind :use_declaration;
+  guard $ text u ~ r"\bstd\s*::(\s*\{[^;]*\b)?\s*sync\s*::\s*(\{[^;]*\b(Mutex|RwLock)\b|\{[^;]*\*|Mutex\b|RwLock\b|\*)";
+  return u;
+};
+
+main = do {
+  n <- paths `alt` imports;
+  guard $ not (tested n);
+  return ("host_locks", range n);
+};

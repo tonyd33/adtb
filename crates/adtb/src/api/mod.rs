@@ -86,6 +86,7 @@ use crate::catalog::{self, Catalog, GrantOf, saturated};
 use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
+use crate::ranks;
 use crate::runtime::{Runtime, ThreadId};
 use crate::write::{self, Setup};
 use adtb_store::daemon::{Daemon, Role};
@@ -470,7 +471,41 @@ impl<R: Runtime> Drop for Engine<R> {
     }
 }
 
+/// How an engine is reached while another is open.
+#[derive(Clone, Copy)]
+enum Stands {
+    /// By threads that hold no other engine open.
+    Alone,
+    /// By a thread that holds open the engine whose file it copies or replaces.
+    Within,
+}
+
+impl Stands {
+    /// Returns how an engine the calling thread opens is reached until the open ends.
+    fn here() -> Stands {
+        if ranks::OPEN.held_here() {
+            Stands::Within
+        } else {
+            Stands::Alone
+        }
+    }
+
+    /// Returns the open gate, open, and the close lock.
+    fn gates(self) -> (RwLock<bool>, Lock<()>) {
+        let (open, closing) = match self {
+            Stands::Alone => (ranks::OPEN, ranks::CLOSING),
+            Stands::Within => (ranks::COPY_OPEN, ranks::COPY_CLOSING),
+        };
+        (RwLock::ranked(open, true), Lock::ranked(closing, ()))
+    }
+}
+
 impl<R: Runtime> Engine<R> {
+    /// Reach the engine as `stands` says from now on.
+    fn stand(&mut self, stands: Stands) {
+        (self.open, self.closing) = stands.gates();
+    }
+
     fn schema(&self) -> &Arc<CommittedSchema> {
         self.compiled.shared_schema()
     }
@@ -1165,6 +1200,7 @@ impl<R: Runtime> Engine<R> {
             .clone()
             .map(|cb| metrics::report(rt.clone(), db.clone(), shared.clone(), cb));
         let hash = entered::call_hashes(catalog.version_hash(), db.clone(), shared.clone());
+        let (open, closing) = Stands::here().gates();
         Ok(Engine {
             reaper: expiry::Reaper::new(rt.clone(), db.txns().standstill()),
             sealer: ledger::Sealer::started(&verifier, shared, options),
@@ -1181,7 +1217,7 @@ impl<R: Runtime> Engine<R> {
             deployment: catalog.deployment(),
             activity,
             process,
-            sampler: Lock::new(None),
+            sampler: Lock::ranked(ranks::SLOT, None),
             settings: Lock::new(parts.settings),
             role_mentions: server::mentioned(catalog.source()),
             file: file.to_owned(),
@@ -1193,12 +1229,12 @@ impl<R: Runtime> Engine<R> {
             windows,
             reporter,
             archiver,
-            open: RwLock::new(true),
+            open,
             pausing: std::sync::atomic::AtomicBool::new(false),
             applying: Arc::default(),
-            closing: Lock::new(()),
+            closing,
             close: Arc::default(),
-            sched: Lock::new(None),
+            sched: Lock::ranked(ranks::SLOT, None),
             workers: options.workers(),
             reindexing: reindex::Jobs::default(),
             targets: Lock::new(options.file_root.clone()),

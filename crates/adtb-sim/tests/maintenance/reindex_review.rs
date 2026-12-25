@@ -493,10 +493,7 @@ fn stress_writers_and_verify() {
     db.close().unwrap();
     let db = unhurried(&p, &open::options(4));
     every(&db);
-    assert_eq!(
-        Vec::<String>::new(),
-        api::printed(db.testing().verify_holding().unwrap())
-    );
+    assert_verifies_clean(&db);
     db.close().unwrap();
 }
 
@@ -860,10 +857,7 @@ fn a_closed_job_leaves_a_clean_file() {
     go.store(true, Ordering::Release);
     db.close().unwrap();
     let db = unhurried(&p, &open::options(4));
-    assert_eq!(
-        Vec::<String>::new(),
-        api::printed(db.testing().verify_holding().unwrap())
-    );
+    assert_verifies_clean(&db);
     db.close().unwrap();
 }
 
@@ -917,6 +911,12 @@ fn wait_jobs(rt: &SimRuntime, db: &Database<SimRuntime>) {
 
 type Times = Arc<Mutex<Vec<(Reindex, adtb::runtime::Instant)>>>;
 
+#[track_caller]
+fn assert_verifies_clean<R: Runtime>(db: &Database<R>) {
+    let found = api::printed(db.testing().verify_holding().unwrap());
+    assert_eq!(Vec::<String>::new(), found);
+}
+
 fn seq_body(rt: &SimRuntime, times: Option<Times>) {
     let db = seq_db(rt.clone());
     for i in 1..=40 {
@@ -925,7 +925,11 @@ fn seq_body(rt: &SimRuntime, times: Option<Times>) {
     let (w, clock) = (db.clone(), rt.clone());
     steps::on_reindex(&db, move |phase| {
         if phase == Reindex::Build {
-            api::results(&w, "insert gs { v: 1 }");
+            steps::apart(
+                &clock,
+                &w,
+                Box::new(|w| api::results(w, "insert gs { v: 1 }")),
+            );
         }
         w.testing().flush_log();
         if let Some(t) = &times {
@@ -956,10 +960,7 @@ fn a_crash_at_the_swap_after_a_sequence_is_used_leaves_a_clean_file() {
     assert_eq!(Outcome::Crashed, sim.run(|rt| seq_body(&rt, None)));
     process::run(&mut sim, |rt| {
         let db = seq_db(rt);
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         db.close().unwrap();
     });
 }
@@ -1096,10 +1097,7 @@ fn a_damaged_history_key_index_is_rebuilt_from_the_history_heap() {
         );
         assert!(insert_ok(&db, 501), "a write after the rebuild");
         assert_eq!(vec!["1007"], api::query(&db, &read), "after the rebuild");
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         *keep.lock().unwrap() = read;
         db.close().unwrap();
     });
@@ -1111,10 +1109,7 @@ fn a_damaged_history_key_index_is_rebuilt_from_the_history_heap() {
             api::query(&db, &past.lock().unwrap()),
             "after a restart"
         );
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         db.close().unwrap();
     });
 }
@@ -1124,7 +1119,7 @@ fn a_history_page_damaged_during_the_build_is_not_released_unrepaired() {
     process::once(3, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
         let read = seed_history(&db);
-        let (d, r) = (db.clone(), read.clone());
+        let (d, r, hooked) = (db.clone(), read.clone(), rt.clone());
         let once = AtomicBool::new(false);
         steps::on_reindex(&db, move |phase| {
             if phase == Reindex::Build && !once.swap(true, Ordering::AcqRel) {
@@ -1134,7 +1129,9 @@ fn a_history_page_damaged_during_the_build_is_not_released_unrepaired() {
                         damage: Damage::Checksum,
                     })
                     .unwrap();
-                assert_eq!(vec!["1007"], api::query(&d, &r), "a read of the heaps");
+                let r = r.clone();
+                let read = steps::apart(&hooked, &d, Box::new(move |d| api::query(d, &r)));
+                assert_eq!(vec!["1007"], read, "a read of the heaps");
                 let t = d.testing();
                 let key = t.own_mark(t.index("app::ts", "key id").unwrap()).unwrap();
                 assert_eq!(
@@ -1154,10 +1151,7 @@ fn a_history_page_damaged_during_the_build_is_not_released_unrepaired() {
             "the rebuilt root leaves no record to map again"
         );
         assert_eq!(vec!["1007"], api::query(&db, &read));
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         db.close().unwrap();
     });
 }
@@ -1227,7 +1221,11 @@ fn a_heap_marked_while_the_rebuild_waits_stops_it() {
         let saw = phases.clone();
         steps::on_reindex(&db, move |p| saw.lock().unwrap().push(p));
         let held = db.testing().hold_vacuum();
-        api::results(&db, "reindex ts index (v)");
+        steps::apart(
+            &rt,
+            &db,
+            Box::new(|db| api::results(db, "reindex ts index (v)")),
+        );
         for _ in 0..2000 {
             rt.yield_now();
         }
@@ -1266,10 +1264,7 @@ fn a_heap_marked_during_the_build_stops_the_swap() {
         api::results(&db, "reindex ts index (v)");
         wait_jobs(&rt, &db);
         assert!(!reclaimed.load(Ordering::Acquire), "the swap ran");
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         assert_ts_marked(&db);
         db.close().unwrap();
     });
@@ -1498,10 +1493,7 @@ fn a_failed_force_at_the_swap_crashes_and_loses_no_row() {
     sim.set_faults(Faults::none(512));
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         for i in [1, 77, 400] {
             let got = api::query(&db, &format!("from t in ts where t.v == {i} select t.v"));
             assert_eq!(vec![i.to_string()], got);
@@ -1852,10 +1844,7 @@ fn a_panic_inside_the_swap_ends_the_run_and_the_next_open_leaves_a_clean_file() 
     );
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
-        assert_eq!(
-            Vec::<String>::new(),
-            api::printed(db.testing().verify_holding().unwrap())
-        );
+        assert_verifies_clean(&db);
         assert_eq!("change None", changing(&db));
         for i in 1..=3 {
             assert_eq!(

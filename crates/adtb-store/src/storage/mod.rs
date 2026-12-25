@@ -20,7 +20,6 @@ mod error;
 mod evidence;
 mod fs;
 mod header;
-mod holding;
 mod ids;
 mod log;
 mod lsnmap;

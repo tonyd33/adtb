@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use adtb_lang::types::RelId;
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Lock;
 
 use crate::mvcc::{self, Access, Begun, Hold, Label, Limits, Scope, SerialId, Serializer};
 use crate::mvcc::{Transactions, Waits, Xid};
@@ -55,8 +55,8 @@ impl<R: Runtime> Session<R> {
             pager,
             txns,
             ser,
-            readers: Ranked::new(ranks::READERS, BTreeMap::new()),
-            dead: Ranked::new(ranks::DEAD, vacuums::Dead::default()),
+            readers: Lock::ranked(ranks::READERS, BTreeMap::new()),
+            dead: Lock::ranked(ranks::DEAD, vacuums::Dead::default()),
             heaps,
             #[cfg(any(test, feature = "testing"))]
             dropped: std::sync::atomic::AtomicUsize::new(0),

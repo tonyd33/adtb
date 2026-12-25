@@ -251,6 +251,7 @@ fn serve<R: Runtime>(writer: &BundleWriter<'_, R>, checked: Arc<Checked>, claim:
     let mut served = e.registered.lock(&e.rt);
     served.retain(|c| c.name() != checked.name());
     served.push(checked);
+    drop(served);
     // A text checked against these bundles finds each in the registrations served.
     *e.bundles.lock(&e.rt) = Arc::new(explained);
 }

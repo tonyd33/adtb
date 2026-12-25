@@ -141,13 +141,19 @@ fn the_result_names_the_job_and_the_row_shows_its_phase_while_it_runs() {
         let db = app_db(rt.clone());
         seed_rows(&db, 3);
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let (shown, reader) = (seen.clone(), db.clone());
+        let (shown, reader, hooked) = (seen.clone(), db.clone(), rt.clone());
         steps::on_reindex(&db, move |phase| {
             if phase == Reindex::Build {
-                *shown.lock().unwrap() = api::printed(api::result(
+                *shown.lock().unwrap() = steps::apart(
+                    &hooked,
                     &reader,
-                    "from j in sys::jobs select { k: j.kind, t: j.target, p: j.phase, d: j.done }",
-                ));
+                    Box::new(|db| {
+                        api::printed(api::result(
+                            db,
+                            "from j in sys::jobs select { k: j.kind, t: j.target, p: j.phase, d: j.done }",
+                        ))
+                    }),
+                );
             }
         });
         let got = api::printed(api::results(&db, USER_REINDEX).remove(0));
@@ -251,11 +257,17 @@ fn a_write_keeps_its_uniqueness_check_across_a_rebuild() {
         let db = app_db(rt.clone());
         seed_rows(&db, 5);
         let refused = Arc::new(Mutex::new(Vec::new()));
-        let (writer, out) = (db.clone(), refused.clone());
+        let (writer, out, hooked) = (db.clone(), refused.clone(), rt.clone());
         steps::on_reindex(&db, move |phase| {
-            let e = api::failure(
+            let e = steps::apart(
+                &hooked,
                 &writer,
-                r#"insert identities.Google { id: identities.key(9000), user: users.key(1), gid: "g1" }"#,
+                Box::new(|db| {
+                    api::failure(
+                        db,
+                        r#"insert identities.Google { id: identities.key(9000), user: users.key(1), gid: "g1" }"#,
+                    )
+                }),
             );
             out.lock().unwrap().push(format!("{phase:?}: {e:?}"));
         });

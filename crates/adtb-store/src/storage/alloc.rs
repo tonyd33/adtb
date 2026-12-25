@@ -781,10 +781,9 @@ mod gate {
 
 mod owner {
     use std::collections::BTreeMap;
-    use std::sync::MutexGuard;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use adtb_sys::lock::Lock;
+    use adtb_sys::lock::{Lock, LockGuard};
 
     use crate::runtime::Runtime;
     use crate::storage::Pid;
@@ -835,14 +834,14 @@ mod owner {
     /// The allocation lock, held.
     pub(in crate::storage) struct AllocGuard<'a> {
         owner: &'a Allocation,
-        state: MutexGuard<'a, State>,
+        state: LockGuard<'a, State>,
     }
 
     impl Allocation {
         /// Returns the state of a file whose header counts `started` groups, holding no page.
         pub(in crate::storage) fn new(started: u64) -> Allocation {
             Allocation {
-                state: Lock::new(State::default()),
+                state: Lock::ranked(crate::ranks::ALLOCATION, State::default()),
                 started: AtomicU64::new(started),
             }
         }

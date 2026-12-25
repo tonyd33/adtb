@@ -8,6 +8,7 @@ use std::task::{Wake, Waker};
 use std::time::Duration;
 
 use adtb::daemon::Poke;
+use adtb::ranks;
 use adtb::runtime::{
     AlignedBuf, Completion, Done, FatalIo, Instant, IoError, Op, Peer, Runtime, Shut, SocketId,
     ThreadId,
@@ -193,11 +194,14 @@ impl<R: Runtime> Hub<R> {
             rt,
             sched: Lock::new(sched),
             make,
-            registry: Lock::new(Registry {
-                open: BTreeMap::new(),
-                next: 0,
-                waiter: None,
-            }),
+            registry: Lock::ranked(
+                ranks::REGISTRY,
+                Registry {
+                    open: BTreeMap::new(),
+                    next: 0,
+                    waiter: None,
+                },
+            ),
             reaper: Lock::new(None),
             held: AtomicUsize::new(0),
         }

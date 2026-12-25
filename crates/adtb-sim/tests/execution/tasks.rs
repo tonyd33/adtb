@@ -1609,8 +1609,16 @@ fn a_verify_of_a_damaged_commit_log_waits_for_no_vacuum_lock() {
         damage_commit_log(&f.db);
         refused_whole(rt, &f, "from i in items select i");
         let held = f.db.testing().hold_vacuum();
-        let task = f.owner.submit_text("verify", &[], read_opts()).unwrap();
-        task.supply(usize::MAX);
+        let owner = f.owner.clone();
+        let task = adtb_simkit::steps::apart(
+            rt,
+            &f.db,
+            Box::new(move |_| {
+                let task = owner.submit_text("verify", &[], read_opts()).unwrap();
+                task.supply(usize::MAX);
+                task
+            }),
+        );
         sleep(rt, Duration::from_secs(1));
         let (_, waker) = wakes(rt);
         let seen = task.observe(&waker);

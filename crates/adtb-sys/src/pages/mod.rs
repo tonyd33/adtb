@@ -18,7 +18,7 @@ use region::Region;
 #[cfg(all(test, adtb_loom))]
 use region_loom::Region;
 
-use crate::lock::Changes;
+use crate::lock::{Changes, check_latch};
 use crate::runtime::Threads;
 use crate::sync::{AtomicU64, Ordering, fence, thread_local};
 
@@ -75,6 +75,7 @@ mod held {
     }
 
     pub(super) fn take(mem: usize, pid: u64, exclusive: bool) {
+        crate::lock::latch_taken();
         HELD.try_with(|h| h.borrow_mut().push((mem, pid, exclusive)))
             .unwrap_or(());
     }
@@ -84,15 +85,12 @@ mod held {
             .unwrap_or(0)
     }
 
-    pub(super) fn count_all() -> usize {
-        HELD.try_with(|h| h.borrow().len()).unwrap_or(0)
-    }
-
     pub(super) fn release(mem: usize, pid: u64) {
         HELD.try_with(|h| {
             let mut h = h.borrow_mut();
             if let Some(i) = h.iter().position(|&(m, p, _)| m == mem && p == pid) {
                 h.swap_remove(i);
+                crate::lock::latch_released();
             }
         })
         .unwrap_or(());
@@ -107,15 +105,12 @@ mod held {
     pub(super) fn count(_: usize) -> usize {
         0
     }
-    pub(super) fn count_all() -> usize {
-        0
-    }
 }
 
 /// Returns the number of latches the calling thread holds in any page memory, in debug builds and
 /// when `latch-checks` is on; 0 otherwise.
 pub fn latched_by_this_thread() -> usize {
-    held::count_all()
+    crate::lock::latched()
 }
 
 thread_local! {
@@ -435,8 +430,10 @@ impl PageMemory {
     /// An evicted page is latched too; [`Exclusive::resident`] then says it must be filled.
     ///
     /// Panics:
-    /// - In debug builds, the calling thread holds a latch on `pid` already.
+    /// - In debug builds, the calling thread holds a latch on `pid` already, or a lock under
+    ///   which no latch is waited for.
     pub fn lock_exclusive(&self, pid: u64, threads: &impl Threads) -> Exclusive<'_> {
+        check_latch();
         held::refuse(self.id(), pid, false);
         switch_point();
         self.wait_for(pid, threads, Want::Exclusive, |s| {
@@ -458,8 +455,10 @@ impl PageMemory {
     /// count is full. Returns `None` if the page is evicted.
     ///
     /// Panics:
-    /// - In debug builds, the calling thread holds a latch on `pid` already.
+    /// - In debug builds, the calling thread holds a latch on `pid` already, or a lock under
+    ///   which no latch is waited for.
     pub fn lock_shared(&self, pid: u64, threads: &impl Threads) -> Option<Shared<'_>> {
+        check_latch();
         held::refuse(self.id(), pid, false);
         switch_point();
         self.wait_for(pid, threads, Want::Shared, |s| {
@@ -479,8 +478,10 @@ impl PageMemory {
     /// Wait through `threads` while `pid` is exclusive. Returns whether it is evicted then.
     ///
     /// Panics:
-    /// - In debug builds, the calling thread holds the exclusive latch on `pid`.
+    /// - In debug builds, the calling thread holds the exclusive latch on `pid`, or a lock under
+    ///   which no latch is waited for.
     pub fn wait_while_exclusive(&self, pid: u64, threads: &impl Threads) -> bool {
+        check_latch();
         held::refuse(self.id(), pid, true);
         self.wait_for(pid, threads, Want::Read, |s| Some(tag(s) == EVICTED))
     }

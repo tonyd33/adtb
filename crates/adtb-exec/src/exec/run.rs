@@ -12,6 +12,7 @@ use crate::batch::Batch;
 use crate::key::{Tid, Value};
 use crate::mvcc::StopsEarly;
 use crate::plan::{HeapId, IndexId};
+use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime};
 use crate::storage::Pid;
 
@@ -62,14 +63,18 @@ pub(super) struct Run {
 
 impl Run {
     pub(super) fn new(query: Arc<Query>, env: Frame) -> Run {
-        let builds = query.builds.iter().map(|_| Lock::new(None)).collect();
+        let builds = query
+            .builds
+            .iter()
+            .map(|_| Lock::ranked(ranks::BUILD, None))
+            .collect();
         let stops = query.total && matches!(query.sink, Sink::Exists | Sink::IsEmpty);
         Run {
             query,
             env,
             builds,
-            emitted: Lock::new(None),
-            deferred: Lock::new(Deferred::new()),
+            emitted: Lock::ranked(ranks::EMITTED, None),
+            deferred: Lock::ranked(ranks::DEFERRED, Deferred::new()),
             error: Lock::new(None),
             fatal: Lock::new(None),
             failed: AtomicBool::new(false),

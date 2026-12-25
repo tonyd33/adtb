@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
-use adtb_sys::lock::{Lock, Ranked, RankedGuard};
+use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::catalog::saturated;
 use crate::exec::{RowsRead, Val};
@@ -154,7 +154,7 @@ pub(super) type Keyed = (QueryKey, Arc<QueryTally>);
 #[derive(Debug)]
 pub(super) struct Queries {
     tallies: Lock<Tallies>,
-    holding: Ranked<Order>,
+    holding: Lock<Order>,
 }
 
 /// Each key's tally with the stamp of its last call, the ad hoc keys by that stamp, the most ad
@@ -192,21 +192,24 @@ impl Tallies {
 impl Default for Queries {
     fn default() -> Queries {
         Queries {
-            tallies: Lock::new(Tallies {
-                by_key: BTreeMap::new(),
-                ad_hoc: BTreeMap::new(),
-                stamp: 0,
-                limit: u64::MAX,
-                flushed: BTreeMap::new(),
-            }),
-            holding: Ranked::new(ranks::CALLS_HELD, Order::default()),
+            tallies: Lock::ranked(
+                ranks::TALLIES,
+                Tallies {
+                    by_key: BTreeMap::new(),
+                    ad_hoc: BTreeMap::new(),
+                    stamp: 0,
+                    limit: u64::MAX,
+                    flushed: BTreeMap::new(),
+                },
+            ),
+            holding: Lock::ranked(ranks::CALLS_HELD, Order::default()),
         }
     }
 }
 
 impl Queries {
     /// Returns the hold on what every registration's calls run, waiting for it.
-    pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> RankedGuard<'q, Order> {
+    pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> LockGuard<'q, Order> {
         self.holding.lock(rt)
     }
 

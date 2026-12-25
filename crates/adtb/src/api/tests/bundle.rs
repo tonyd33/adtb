@@ -1,5 +1,4 @@
 use super::*;
-use crate::ranks::RankedLock;
 
 fn row(id: i64, name: &str, family: &str) -> Row {
     Row {
@@ -47,34 +46,6 @@ fn a_file_recording_no_family_owners_gives_the_schema_owner_every_family_it_hold
     assert!(stored.deployed.registered.is_empty());
     stored.deployed.record(&legacy(&stored));
     assert_eq!(Vec::<Fact>::new(), legacy(&stored));
-}
-
-/// A wait for the bundle writer lock panics, naming both locks, while the thread holds a lock of
-/// its rank or any rank above it.
-#[test]
-fn the_bundle_writer_waited_for_at_or_under_a_higher_rank_panics() {
-    let ranks = RankedLock::ALL;
-    let writer = RankedLock::BundleWriter;
-    let at = ranks
-        .iter()
-        .position(|&l| l == writer)
-        .expect("the bundle writer lock is ranked");
-    let mut sim = adtb_sim::Sim::new(1, adtb_sim::Config::default());
-    let outcome = sim.run(|rt| {
-        let stored = StoredLock::new(Stored::default());
-        let mut want = Vec::new();
-        let mut got = Vec::new();
-        for held in &ranks[at..] {
-            let _held = held.rank().hold();
-            want.push(crate::ranks::broken(writer.name(), held.name()));
-            got.push(crate::ranks::order_broken(|| {
-                drop(stored.write(&rt, OwnThread::current()));
-            }));
-        }
-        adtb_testkit::profile::assert_reached("a rank at or above the writer's", got.len(), 1);
-        assert_eq!(want, got);
-    });
-    assert_eq!(adtb_sim::Outcome::Finished, outcome);
 }
 
 mod codecs {

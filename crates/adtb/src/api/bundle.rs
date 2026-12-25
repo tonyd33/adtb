@@ -12,7 +12,7 @@ use adtb_lang::parse::reads_as_bundle_name;
 use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
-use adtb_sys::lock::{Lock, Ranked, RankedGuard};
+use adtb_sys::lock::{Lock, LockGuard};
 use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{
@@ -1152,14 +1152,14 @@ pub(super) struct StoredLock {
     /// `peer_mappings`, so that the row a writer reads from `stored` is the one its write
     /// replaces, and none waits for another transaction's write of the row. A holder takes its
     /// memory grant first, and asks the query memory budget for none until it lets go.
-    writer: Ranked<()>,
+    writer: Lock<()>,
 }
 
 /// A holder of the writer lock of an engine's [`StoredLock`], the one way to change what it
 /// stores.
 pub(super) struct BundleWriter<'a, R: Runtime> {
     engine: &'a Engine<R>,
-    _held: RankedGuard<'a, ()>,
+    _held: LockGuard<'a, ()>,
     _rows: Option<write::OwnRowsHold<'a, R>>,
 }
 
@@ -1167,7 +1167,7 @@ impl StoredLock {
     pub(super) fn new(stored: Stored) -> StoredLock {
         StoredLock {
             stored: Lock::new(Arc::new(stored)),
-            writer: Ranked::new(crate::ranks::BUNDLE_WRITER, ()),
+            writer: Lock::ranked(crate::ranks::BUNDLE_WRITER, ()),
         }
     }
 
@@ -1177,7 +1177,7 @@ impl StoredLock {
     }
 
     /// Returns the writer lock, holding the thread `_own` while another has it.
-    pub(super) fn write<R: Runtime>(&self, rt: &R, _own: OwnThread) -> RankedGuard<'_, ()> {
+    pub(super) fn write<R: Runtime>(&self, rt: &R, _own: OwnThread) -> LockGuard<'_, ()> {
         self.writer.lock(rt)
     }
 }

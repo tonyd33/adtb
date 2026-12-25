@@ -6,6 +6,8 @@ use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile::assert_reached;
 
 use crate::mvcc::{Gate, Status, Xid};
+use adtb_sys::lock::Rank;
+
 use crate::ranks::{RankedLock, broken, order_broken};
 use crate::test_world::write_path::{self, WritePath};
 
@@ -114,56 +116,28 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
     assert_eq!(Outcome::Finished, outcome);
 }
 
-/// Returns a wait of the session for `lock`, `None` for a lock the session does not hold.
-fn take(lock: RankedLock) -> Option<fn(&Database<SimRuntime>)> {
-    match lock {
-        RankedLock::Vacuum => Some(|db| drop(db.holding_off_vacuum())),
-        RankedLock::CallsHeld => Some(|db| drop(db.stats.queries().holding(&db.rt))),
-        RankedLock::IndexLatch => Some(|db| {
-            let latch = db
-                .latches
-                .values()
-                .next()
-                .expect("the items have a key index");
-            drop(latch.lock(&db.rt));
-        }),
-        RankedLock::Serializer => Some(|db| drop(db.session.ser.lock(&db.rt))),
-        RankedLock::Readers => Some(|db| drop(db.session.readers.lock(&db.rt))),
-        RankedLock::Waits => Some(|db| drop(db.session.waits().running())),
-        RankedLock::Dead => Some(|db| drop(db.session.dead.lock(&db.rt))),
-        RankedLock::Sequences => Some(|db| drop(db.sequences.lock(&db.rt))),
-        RankedLock::State => Some(|db| drop(db.txns().running())),
-        RankedLock::BundleWriter
-        | RankedLock::TaskQueue
-        | RankedLock::Calls
-        | RankedLock::Idle
-        | RankedLock::ConnTable
-        | RankedLock::WorkerQueue => None,
-    }
+/// A wait for the vacuum lock, which no lock's own wait checks, panics, naming both locks, while
+/// the thread holds a lock of its rank or any after it, a leaf among them.
+#[test]
+fn a_wait_for_the_vacuum_lock_at_or_under_a_higher_rank_panics() {
+    at(9, |db| {
+        let vacuum = RankedLock::Vacuum;
+        let after = (RankedLock::ALL.iter()).skip_while(|&&l| l != vacuum);
+        let ranks: Vec<Rank> = after.map(|l| l.rank()).chain([Rank::leaf()]).collect();
+        assert_reached("a rank at or after the vacuum lock's", ranks.len(), 2);
+        for held in ranks {
+            let _held = held.hold();
+            assert_eq!(
+                broken(vacuum.name(), &held.to_string()),
+                order_broken(|| drop(db.holding_off_vacuum()))
+            );
+        }
+    });
 }
 
-/// A wait for each lock the session takes panics, naming both locks, while the thread holds a
-/// lock of its rank or any rank above it, and damage is never mapped under the serializer.
 #[test]
-fn every_ranked_lock_of_the_session_waited_for_at_or_under_a_higher_rank_panics() {
+fn damage_is_never_mapped_under_the_serializer() {
     at(9, |db| {
-        let mut want = Vec::new();
-        let mut got = Vec::new();
-        let mut taken = 0;
-        for (at, &lock) in RankedLock::ALL.iter().enumerate() {
-            let Some(take) = take(lock) else {
-                continue;
-            };
-            taken += 1;
-            for held in &RankedLock::ALL[at..] {
-                let _held = held.rank().hold();
-                want.push(broken(lock.name(), held.name()));
-                got.push(order_broken(|| take(db)));
-            }
-        }
-        assert_reached("a lock the session takes", taken, 1);
-        assert_reached("a pair of ranks", got.len(), 1);
-        assert_eq!(want, got);
         let _ser = db.session.ser.lock(&db.rt);
         assert_eq!(
             "damage is mapped under the serialization lock",

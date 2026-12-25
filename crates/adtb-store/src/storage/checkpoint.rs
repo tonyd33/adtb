@@ -2,16 +2,6 @@
 //! checkpoint each time the log forced since the last checkpoint reaches the threshold of the
 //! pager's options. Once the open's readers of the log have run, a cycle that finds a segment
 //! below the floor recycles, and the recycle's checkpoint is the cycle's.
-//!
-//! Lock order: the worker lock is a leaf, taken by a force under any page latch, with nothing
-//! taken under it. A cycle takes what a write-out and a checkpoint
-//! take: a page's shared latch, then the segments lock and the log lock to make the log durable to
-//! its LSN, then the meta lock; then the force lock and the meta lock; then the damage list's
-//! exclusive latch, the log lock and the meta lock; then the header lock alone. A cycle that
-//! cannot read the list page takes what an allocation takes before the list's latch, and what a
-//! free takes after the header lock. A recycling
-//! cycle takes the recycle lock first and holds it through the fold, the checkpoint and the
-//! removal, which take what a change of a map page and a checkpoint take.
 
 use std::sync::{Arc, Weak};
 
@@ -155,7 +145,7 @@ impl<R: Runtime> Pager<R> {
     /// Recycle as [`Pager::recycle_log`] does. Returns the number of segments removed, or `None`
     /// when it took no checkpoint.
     pub(super) fn recycle(&self) -> Option<usize> {
-        let _one = self.recycling().lock(self.rt());
+        let _one = self.recycling();
         let hook = self.archive_hook().lock(self.rt()).clone();
         let archived = match hook.map(|h| h()) {
             None => u64::MAX,

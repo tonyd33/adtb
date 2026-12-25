@@ -13,6 +13,7 @@ use adtb_sys::lock::Lock;
 
 use crate::catalog::{KeptRow, Rot, engine_relation, saturated};
 use crate::exec::Val;
+use crate::ranks;
 use crate::runtime::Runtime;
 use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 
@@ -175,8 +176,8 @@ impl<R: Runtime> Windows<R> {
             relation: held_id(schema.ids().relation_id(table)).raw(),
             verifier: verifier.clone(),
             layout,
-            state: Lock::new(state),
-            ticker: Lock::new(None),
+            state: Lock::ranked(ranks::WINDOWS, state),
+            ticker: Lock::ranked(ranks::SLOT, None),
         });
         (verifier.db).watch_windows(Arc::new(Source(Arc::downgrade(&windows))));
         if options.starts(Role::Windows) {

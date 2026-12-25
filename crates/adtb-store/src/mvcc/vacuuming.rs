@@ -42,7 +42,7 @@ pub(super) struct VacuumLock {
 impl VacuumLock {
     pub(super) fn new() -> VacuumLock {
         VacuumLock {
-            held: Lock::new(None),
+            held: Lock::ranked(crate::ranks::VACUUM_HOLDER, None),
         }
     }
 

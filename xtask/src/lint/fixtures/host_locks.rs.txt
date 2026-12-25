@@ -1,0 +1,20 @@
+use std::sync::{Arc, Mutex};
+use std::{fmt, sync::RwLock};
+use std::sync::*;
+use std::sync::Mutex as Host;
+fn a(m: &std::sync::Mutex<u8>) {}
+fn b() { let m = sync::RwLock::new(0); }
+#[cfg(test)]
+static HELD: std::sync::Mutex<u8> = std::sync::Mutex::new(0);
+struct S {
+    #[cfg(any(test, feature = "testing"))]
+    hook: std::sync::Mutex<u8>,
+    state: std::sync::Mutex<u8>,
+}
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+}
+use std::sync::{Arc, OnceLock, Weak};
+use adtb_sys::lock::{Lock, RwLock};
+fn c(g: std::sync::MutexGuard<'_, u8>) {}

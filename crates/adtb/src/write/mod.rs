@@ -60,7 +60,7 @@ use adtb_lang::kernel::{Terms, Tm, ValidTerms, Var};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Committed;
 use adtb_lang::types::RelId;
-use adtb_sys::lock::{Lock, Ranked};
+use adtb_sys::lock::Lock;
 use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::btree::{IndexLatch, IndexTrees};
@@ -292,10 +292,10 @@ struct Session<R: Runtime> {
     rt: R,
     pager: Pager<R>,
     txns: Arc<Transactions<R>>,
-    ser: Arc<Ranked<Serializer>>,
+    ser: Arc<Lock<Serializer>>,
     /// The snapshot of each running read-only transaction, for its safe snapshot marker.
-    readers: Ranked<BTreeMap<SerialId, (Taken, Snapshot)>>,
-    dead: Ranked<vacuums::Dead>,
+    readers: Lock<BTreeMap<SerialId, (Taken, Snapshot)>>,
+    dead: Lock<vacuums::Dead>,
     heaps: vacuums::RelHeaps,
     steps: Arc<crate::steps::Steps>,
     /// How many transactions ended by being dropped, but for those a panic dropped.
@@ -542,7 +542,7 @@ pub(crate) struct Database<R: Runtime> {
     /// Every structure of the file, each with the holder of its pages.
     structures: Structures,
     denials: Vec<check::Denial>,
-    sequences: Ranked<Sequences>,
+    sequences: Lock<Sequences>,
     uuids: AtomicU64,
     budget: Arc<Budget>,
     pool: Option<Arc<Scheduler<R>>>,
@@ -684,7 +684,7 @@ impl<R: Runtime> Database<R> {
             rels,
             structures: setup.structures,
             denials,
-            sequences: Ranked::new(ranks::SEQUENCES, sequences),
+            sequences: Lock::ranked(ranks::SEQUENCES, sequences),
             uuids: AtomicU64::new(seed >> 2),
             budget: setup.budget,
             pool: setup.pool,

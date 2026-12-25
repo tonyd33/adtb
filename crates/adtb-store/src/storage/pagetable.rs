@@ -3,7 +3,8 @@
 //! force covers its last write.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::MutexGuard;
+
+use adtb_sys::lock::LockGuard;
 
 use super::evidence::Refusal;
 use super::pager::{Appending, Forcing, Wrote};
@@ -146,7 +147,7 @@ impl DirtyTable {
 
     /// Returns the pages written so far, for the force of the data file that holds `held` and
     /// begins now.
-    pub(super) fn forcing<'f>(&mut self, held: &'f MutexGuard<'_, Forcing>) -> Covered<'f> {
+    pub(super) fn forcing<'f>(&mut self, held: &'f LockGuard<'_, Forcing>) -> Covered<'f> {
         Covered {
             pages: std::mem::take(&mut self.written),
             _held: held,
@@ -277,6 +278,8 @@ mod tests {
 
     use super::{DirtyTable, Logged};
     use crate::storage::evidence::refusal_for_test;
+    use adtb_sys::lock::Lock;
+
     use crate::storage::pager::{appending_for_test, forcing_for_test, wrote_for_test};
     use crate::storage::recovery::replaying_for_test;
     use crate::storage::{Lsn, Pid};
@@ -492,10 +495,8 @@ mod tests {
         sweep_until(0..64, &mut |seed| {
             let mut rng = Rng::new(seed);
             let atomic = seed % 4 == 3;
-            let lock = std::sync::Mutex::new(forcing_for_test());
-            let held = lock
-                .lock()
-                .expect("the test's forcing lock is never poisoned");
+            let lock = Lock::new(forcing_for_test());
+            let held = lock.try_lock().expect("no other thread has the lock");
             let mut table = DirtyTable::new(atomic);
             let mut model = Model {
                 atomic,

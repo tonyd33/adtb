@@ -74,7 +74,6 @@ impl Kept {
 }
 
 /// The statistics of a database's constructor relations.
-#[derive(Default)]
 pub(super) struct Stats {
     /// Held shared by each commit from before its commit point until its changes are counted,
     /// and exclusively while a gather takes its snapshot: a commit's changes count in the
@@ -84,6 +83,17 @@ pub(super) struct Stats {
     /// The wall clock time each relation's last vacuum since the open finished.
     vacuumed: Lock<BTreeMap<RelId, i64>>,
     queries: super::query_stats::Queries,
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        Stats {
+            gate: RwLock::ranked(crate::ranks::STATS_GATE, ()),
+            heaps: Lock::default(),
+            vacuumed: Lock::default(),
+            queries: super::query_stats::Queries::default(),
+        }
+    }
 }
 
 impl Stats {
@@ -403,6 +413,7 @@ impl<R: Runtime> Database<R> {
             .map(|of| {
                 let dead = self.session.dead.lock(&self.rt).of(of.heap);
                 let last_vacuum = self.stats.vacuumed.lock(&self.rt).get(&of.rel).copied();
+                let quarantined = self.quarantined_heap(of.heap);
                 let held = self.stats.heaps.lock(&self.rt);
                 let kept = held.get(&of.heap);
                 CtorCounts {
@@ -412,7 +423,7 @@ impl<R: Runtime> Database<R> {
                     dead_versions: dead,
                     last_vacuum,
                     serialization_failures: kept.map_or(0, |k| k.serialization_failures),
-                    quarantined: self.quarantined_heap(of.heap),
+                    quarantined,
                     pages: (kept.and_then(|k| k.gathered.as_ref())).map(|g| g.pages),
                     heap: of.heap,
                 }

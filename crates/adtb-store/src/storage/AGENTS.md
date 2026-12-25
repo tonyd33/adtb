@@ -20,6 +20,9 @@ tests of `damage_log.rs` read both tables from it.
   included. A new holder of a latch or a frame raises the sum it belongs to, and a test runs every
   holder at its bound at once.
 - A value standing for a held resource gives it back on drop, or cannot be dropped unconsumed.
+- A lock held while another lock or a page latch is waited for has a rank in the table of
+  `crates/adtb-store/src/ranks.rs`, whose text order is the order of all of the engine's locks; any
+  other is a leaf. State a lock order there, not in a comment.
 - The engine's tests that open a database sit in `crates/adtb/src/tests/storage/`,
   `crates/adtb/src/api/tests/`, `crates/adtb/src/api/compact/tests/` and
   `crates/adtb/src/write/tests/`; those of a pager alone in

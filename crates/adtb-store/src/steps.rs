@@ -40,7 +40,8 @@ pub enum Step {
     /// A descent of a B-tree read a child's page id from its parent and has yet to read the
     /// child, holding the lock its search runs under, if any: the vacuum lock, the bundle writer
     /// lock, an index latch, the serialization lock with the readers lock as a commit records
-    /// safe snapshot markers, or the transaction state lock as a commit records its time. A
+    /// safe snapshot markers, or the transaction state lock as a commit records its time, with
+    /// the marker lock as it keeps a marker. A
     /// descent of the record of the window may hold the latch of a heap page whose versions it
     /// judges.
     Descended,
@@ -194,7 +195,26 @@ impl Step {
 
 #[cfg(any(test, feature = "testing"))]
 impl Step {
-    /// Returns the ranks of the engine locks a thread reaching this step may hold. A statement
+    /// The ranks of the locks a whole call, seal, close, window or build may run under, which a
+    /// thread reaching any step may hold.
+    const AROUND: &[adtb_sys::lock::Rank] = {
+        use crate::ranks::*;
+        &[
+            CLOSING,
+            OPEN,
+            COPY_CLOSING,
+            COPY_OPEN,
+            SEALING,
+            SEAL_FAILED,
+            WINDOWS,
+            FINDINGS,
+            STATS_GATE,
+            BUILD,
+        ]
+    };
+
+    /// Returns the ranks of the engine locks a thread reaching this step may hold beside those
+    /// [`Step::AROUND`] it. A statement
     /// runs under the vacuum lock when a setting change runs it, and under the bundle writer
     /// lock when a registration does. A replan or registration begins and commits under the hold
     /// on what registered calls run. A setting change commits, and maps the damage recorded,
@@ -202,7 +222,8 @@ impl Step {
     /// under the bundle writer lock.
     fn holds(self) -> &'static [adtb_sys::lock::Rank] {
         use crate::ranks::{
-            BUNDLE_WRITER, CALLS_HELD, INDEX_LATCH, READERS, SERIALIZER, STATE, VACUUM,
+            BUNDLE_WRITER, CALLS_HELD, INDEX_LATCH, MARKED, READERS, RECYCLING, SERIALIZER, STATE,
+            VACUUM,
         };
         match self {
             Step::VersionRead
@@ -214,7 +235,8 @@ impl Step {
             | Step::TakeBack
             | Step::ActivityRead
             | Step::Map(_) => &[VACUUM, BUNDLE_WRITER],
-            Step::Checkpoint(_) | Step::Recycle(_) => &[],
+            Step::Checkpoint(_) => &[],
+            Step::Recycle(_) => &[RECYCLING],
             Step::Logged => &[VACUUM, BUNDLE_WRITER, CALLS_HELD, INDEX_LATCH, READERS],
             Step::CommitMap(_) => &[VACUUM, BUNDLE_WRITER, CALLS_HELD, SERIALIZER],
             Step::Reindex(Reindex::Sweep) | Step::Retire(Retire::Held) => &[VACUUM, INDEX_LATCH],
@@ -229,6 +251,7 @@ impl Step {
                 SERIALIZER,
                 READERS,
                 STATE,
+                MARKED,
             ],
         }
     }
@@ -281,7 +304,7 @@ impl Steps {
             latched == 0 || step.may_latch(),
             "{step:?} is reached while this thread latches {latched} pages"
         );
-        if let Some(held) = adtb_sys::lock::held_beside(step.holds()) {
+        if let Some(held) = adtb_sys::lock::held_beside(&[Step::AROUND, step.holds()]) {
             panic!("{step:?} is reached holding {held}");
         }
         let hook = self

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_sys::fatal::serving;
-use adtb_sys::lock::{Changes, Lock};
+use adtb_sys::lock::{Changes, Lock, LockGuard};
 
 use crate::runtime::{Completion, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
@@ -192,7 +192,7 @@ impl Standstill {
         rt: &R,
         role: Option<Role>,
         ready: impl Fn(&Standing) -> bool,
-    ) -> std::sync::MutexGuard<'_, Standing> {
+    ) -> LockGuard<'_, Standing> {
         loop {
             let mut s = self.0.lock(rt);
             if ready(&s) {
@@ -427,7 +427,7 @@ impl<R: Runtime> Daemon<R> {
     }
 
     /// Wait until `ready` holds. Returns the state it holds of.
-    fn once(&self, ready: impl Fn(&Control) -> bool) -> std::sync::MutexGuard<'_, Control> {
+    fn once(&self, ready: impl Fn(&Control) -> bool) -> LockGuard<'_, Control> {
         self.settled.wait(&self.rt, || {
             let c = self.control.lock(&self.rt);
             ready(&c).then_some(c)

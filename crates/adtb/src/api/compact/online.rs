@@ -26,7 +26,7 @@ use super::super::statements::Refusal;
 use super::super::text::{DynRows, Prepared};
 use super::super::verify::{Job, Started};
 use super::super::{
-    Database, Engine, Error, LastHandle, Log, OpenError, OpenOptions, Sized, TxnId, entry,
+    Database, Engine, Error, LastHandle, Log, OpenError, OpenOptions, Sized, Stands, TxnId, entry,
 };
 
 /// How long the job waits between looks for a moment with no call running and no transaction
@@ -195,7 +195,9 @@ impl<R: Runtime> Engine<R> {
         let rt = self.rt.clone();
         entry(move |marked| {
             let options = &Sized::of(options, || rt.host())?;
-            let engine = Engine::open(rt, name, &Log::default(), options, &mut |_| Ok(()), marked)?;
+            let mut engine =
+                Engine::open(rt, name, &Log::default(), options, &mut |_| Ok(()), marked)?;
+            engine.stand(Stands::Within);
             engine.sealer.stop();
             let schema = engine.schema().clone();
             let handle = Handle::starting(engine, false);
@@ -773,7 +775,11 @@ impl<R: Runtime> Engine<R> {
     }
 
     pub(in crate::api) fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {
-        let next = next.map(Handle::started).map_err(|e| format!("{why}: {e}"));
+        let next = next.map(|mut next| {
+            next.stand(Stands::Alone);
+            Handle::started(next)
+        });
+        let next = next.map_err(|e| format!("{why}: {e}"));
         if let Err(_twice) = self.next.set(next) {
             panic!("an engine switches to a successor once");
         }

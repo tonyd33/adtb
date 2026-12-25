@@ -502,13 +502,12 @@
 "crates/adtb-store/src/mvcc/xid.rs" = 1
 "crates/adtb-store/src/storage/alloc.rs" = 1
 "crates/adtb-store/src/storage/evidence.rs" = 2
-"crates/adtb-store/src/storage/holding.rs" = 1
 "crates/adtb-store/src/storage/ids.rs" = 2
 "crates/adtb-store/src/storage/log.rs" = 1
 "crates/adtb-store/src/storage/order.rs" = 1
 "crates/adtb-store/src/storage/pager.rs" = 3
 "crates/adtb-sys/src/buf.rs" = 1
-"crates/adtb-sys/src/lock.rs" = 2
+"crates/adtb-sys/src/lock.rs" = 1
 "crates/adtb-sys/src/runtime/ids.rs" = 2
 "crates/adtb-sys/src/runtime/mod.rs" = 2
 "crates/adtb-testkit/src/crash.rs" = 3

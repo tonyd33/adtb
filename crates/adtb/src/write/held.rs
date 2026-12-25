@@ -9,7 +9,7 @@ use std::sync::Arc;
 use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
 use adtb_lang::schema::Committed;
-use adtb_sys::lock::{Lock, RankedGuard};
+use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::exec;
 use crate::mvcc::{Conflict, On, Xid};
@@ -151,7 +151,7 @@ pub(crate) struct HeldSlots(Lock<BTreeMap<usize, (Replan, Runs)>>);
 /// the begin of its snapshot, and across the commit of its rows of `catalog::plans` and the
 /// install of their programs; an admission holds it across reading what its call runs.
 pub(crate) struct Holding<'d, R: Runtime> {
-    order: RankedGuard<'d, Order>,
+    order: LockGuard<'d, Order>,
     rt: &'d R,
 }
 

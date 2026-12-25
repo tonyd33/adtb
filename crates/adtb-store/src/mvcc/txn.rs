@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use adtb_sys::fatal::{contain, reraise};
-use adtb_sys::lock::{Lock, Ranked, ReadGuard, RwLock};
+use adtb_sys::lock::{Lock, ReadGuard, RwLock};
 
 use crate::btree;
 use crate::daemon::Standstill;
@@ -211,12 +211,12 @@ pub struct Shared<R: Runtime> {
     pager: Pager<R>,
     clog: RwLock<CommitLog>,
     /// Taken by every commit, around its record and its publication.
-    ser: Arc<Ranked<Serializer>>,
+    ser: Arc<Lock<Serializer>>,
     /// Holds every id from its begin until its end.
     waits: Waits<R>,
-    state: Ranked<State>,
+    state: Lock<State>,
     /// The ids out of the running ones whose abort the commit log did not record when they
-    /// ended, locked after the state when both are.
+    /// ended.
     unresolved: Lock<Unresolved>,
     /// The next id, as the state holds it: every id below it has begun.
     begun_below: AtomicU64,
@@ -342,14 +342,17 @@ impl<R: Runtime> Transactions<R> {
             waits: Waits::new(rt.clone()),
             rt,
             pager: pager.clone(),
-            clog: RwLock::new(clog),
-            ser: Arc::new(Ranked::new(crate::ranks::SERIALIZER, Serializer::default())),
+            clog: RwLock::ranked(crate::ranks::COMMIT_LOG, clog),
+            ser: Arc::new(Lock::ranked(
+                crate::ranks::SERIALIZER,
+                Serializer::default(),
+            )),
             begun_below: AtomicU64::new(state.next.get()),
-            state: Ranked::new(crate::ranks::STATE, state),
-            unresolved: Lock::new(Unresolved::default()),
+            state: Lock::ranked(crate::ranks::STATE, state),
+            unresolved: Lock::ranked(crate::ranks::UNRESOLVED, Unresolved::default()),
             history: OnceLock::new(),
             lost: OnceLock::new(),
-            marked: Lock::new(Lsn::MIN),
+            marked: Lock::ranked(crate::ranks::MARKED, Lsn::MIN),
             unrecorded: AtomicUsize::new(0),
             vacuum: VacuumLock::new(),
             standstill: Arc::default(),
@@ -367,7 +370,7 @@ impl<R: Runtime> Transactions<R> {
     }
 
     /// Returns the serializer, whose lock every commit takes.
-    pub fn serializer(&self) -> &Arc<Ranked<Serializer>> {
+    pub fn serializer(&self) -> &Arc<Lock<Serializer>> {
         &self.ser
     }
 

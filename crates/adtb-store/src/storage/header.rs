@@ -370,7 +370,10 @@ impl Header {
     /// Returns the header of a file opened from `header`, read from copy `copy`, naming no
     /// compaction.
     pub(super) fn new(header: FileHeader, copy: u64) -> Header {
-        Header(Lock::new((header, copy)), Lock::new(None))
+        Header(
+            Lock::ranked(crate::ranks::HEADER, (header, copy)),
+            Lock::new(None),
+        )
     }
 
     /// Name compaction note `note` in every copy written from the next.
@@ -456,7 +459,7 @@ impl Header {
         header.damage_list = list;
         header.seq += 1;
         *copy = 1 - *copy;
-        let note = self.1.lock(rt);
+        let note = self.1.lock(rt).clone();
         write(*copy, &header.encode_noted(*copy, note.as_deref()));
     }
 }

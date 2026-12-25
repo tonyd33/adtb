@@ -1,10 +1,11 @@
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use adtb_sys::pages::{self, PageMemory};
 
-use crate::runtime::{AlignedBuf, FileId, IoError, Runtime, ThreadId};
+use crate::ranks;
+use crate::runtime::{AlignedBuf, FileId, IoError, Runtime};
 
 use super::alloc::{Allocation, Hold, Reservation, diff};
 use super::damage_log::Recorded;
@@ -12,7 +13,6 @@ use super::driver::{Driver, Drivers, Drives};
 use super::error::{Damage, OpenError, Shape};
 use super::evidence::{Evidence, Judged, JudgedRead, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
-use super::holding::{Holding, NO_HOLDER};
 use super::log::{Log, LogPin, Segments};
 use super::lsnmap::Mapped;
 use super::page::{self, FIRST_EDITABLE, HEADER_LEN};
@@ -21,7 +21,7 @@ use super::quarantine::Marks;
 use super::record::{Edit, MapRoot, Record};
 use super::stamp::{self, Stamped};
 use super::{Lsn, Pid, Position};
-use adtb_sys::{fatal::Stop, lock::Lock, lock::ParkLock};
+use adtb_sys::{fatal::Stop, lock::Lock, lock::LockGuard, lock::ParkLock};
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -78,7 +78,7 @@ pub(super) struct Meta {
 }
 
 /// The dirty page table, under the meta lock.
-pub(super) struct Locked<'a>(Holding<'a, Meta>);
+pub(super) struct Locked<'a>(LockGuard<'a, Meta>);
 
 impl Deref for Locked<'_> {
     type Target = DirtyTable;
@@ -95,7 +95,7 @@ impl DerefMut for Locked<'_> {
 }
 
 /// The evidence of every page, under the meta lock.
-pub(super) struct Evidential<'a>(Holding<'a, Meta>);
+pub(super) struct Evidential<'a>(LockGuard<'a, Meta>);
 
 impl Deref for Evidential<'_> {
     type Target = Evidence;
@@ -118,7 +118,7 @@ pub(super) struct Appended {
 }
 
 /// The log lock, held without the meta lock.
-pub(crate) struct LogGuard<'a>(Holding<'a, Appended>);
+pub(crate) struct LogGuard<'a>(LockGuard<'a, Appended>);
 
 impl Deref for LogGuard<'_> {
     type Target = Log;
@@ -142,8 +142,8 @@ pub(super) use super::appending::appending_for_test;
 /// one hold.
 pub(super) struct Append<'a, R: Runtime> {
     pager: &'a Pager<R>,
-    log: Holding<'a, Appended>,
-    meta: Holding<'a, Meta>,
+    log: LockGuard<'a, Appended>,
+    meta: LockGuard<'a, Meta>,
     witness: Appending,
 }
 
@@ -419,16 +419,7 @@ impl<R: Runtime> Deref for Pager<R> {
 
 /// The state every handle on one pager shares.
 ///
-/// Lock order, as the code takes them: the recycle lock; page latches, with the allocation lock
-/// taken after a data page's latch and before a bitmap page's; the segments lock; the log lock;
-/// the meta lock; the marks lock. Only an [`Append`] holds the log and meta locks together. The
-/// force lock is taken with no latch held and before the meta lock, the archive and header locks
-/// under the recycle lock alone. The marks, driver and checkpointer locks are leaves. A latch
-/// tried under the meta lock waits for nothing.
-///
-/// The accessors of the log and meta locks check their order at runtime: a thread that holds
-/// either lock and takes either panics, except for the meta lock an [`Append`] takes under its
-/// log lock.
+/// Only an [`Append`] holds the log and meta locks together.
 pub struct Shared<R: Runtime> {
     rt: R,
     name: String,
@@ -443,10 +434,6 @@ pub struct Shared<R: Runtime> {
     forcing: Lock<Forcing>,
     header: Header,
     log: Lock<Appended>,
-    /// The thread holding the log lock, `NO_HOLDER` while none does.
-    log_holder: AtomicU64,
-    /// The thread holding the meta lock, `NO_HOLDER` while none does.
-    meta_holder: AtomicU64,
     /// Held by the one thread writing and forcing a batch: the group commit leader.
     segments: ParkLock<Segments>,
     meta: Lock<Meta>,
@@ -456,7 +443,7 @@ pub struct Shared<R: Runtime> {
     /// Set while an [`super::Opening`] of this pager lives.
     opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
     archive: Lock<Option<ArchiveHook>>,
-    /// Held across a recycle of the log, taken before any other lock or latch.
+    /// Held across a recycle of the log.
     recycling: Lock<()>,
     checkpointer: super::checkpoint::Worker<R>,
     /// Set once [`Pager::close`] begins.
@@ -902,28 +889,32 @@ impl<R: Runtime> Pager<R> {
             data,
             mem: PageMemory::reserve(header.page_size as usize, o.max_pages, rt.clone()),
             drivers: Drivers::new(reads_only),
-            forcing: Lock::new(Forcing(())),
+            forcing: Lock::ranked(ranks::FORCING, Forcing(())),
             header: Header::new(header, copy),
-            log: Lock::new(Appended {
-                log,
-                map: Mapped::default(),
-            }),
-            log_holder: AtomicU64::new(NO_HOLDER),
-            meta_holder: AtomicU64::new(NO_HOLDER),
-            segments: ParkLock::new(segments),
-            meta: Lock::new(Meta {
-                table: DirtyTable::new(o.atomic_page_writes),
-                evidence,
-                resident: Vec::new(),
-                hand: 0,
-                exhausted: 0,
-            }),
+            log: Lock::ranked(
+                ranks::LOG,
+                Appended {
+                    log,
+                    map: Mapped::default(),
+                },
+            ),
+            segments: ParkLock::ranked(ranks::SEGMENTS, segments),
+            meta: Lock::ranked(
+                ranks::META,
+                Meta {
+                    table: DirtyTable::new(o.atomic_page_writes),
+                    evidence,
+                    resident: Vec::new(),
+                    hand: 0,
+                    exhausted: 0,
+                },
+            ),
             alloc,
             marks,
             unmapped,
             opening: std::sync::Arc::default(),
             archive: Lock::new(None),
-            recycling: Lock::new(()),
+            recycling: Lock::ranked(ranks::RECYCLING, ()),
             checkpointer: super::checkpoint::Worker::new(rt.clone(), o.checkpoint_every),
             closed: std::sync::atomic::AtomicBool::new(false),
             steps: std::sync::Arc::default(),
@@ -1045,8 +1036,17 @@ impl<R: Runtime> Pager<R> {
         &self.archive
     }
 
-    pub(super) fn recycling(&self) -> &Lock<()> {
-        &self.recycling
+    /// Wait for the lock held across a recycle.
+    ///
+    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch,
+    /// which the recycle under way may wait for.
+    pub(super) fn recycling(&self) -> LockGuard<'_, ()> {
+        let latched = pages::latched_by_this_thread();
+        assert!(
+            latched == 0,
+            "a recycle of the log is waited for while this thread latches {latched} pages"
+        );
+        self.recycling.lock(&self.rt)
     }
 
     /// Returns the step hook every step function of this database reports to.
@@ -1074,40 +1074,16 @@ impl<R: Runtime> Pager<R> {
         &self.header
     }
 
-    fn own_meta(&self) -> Holding<'_, Meta> {
-        let me = self.rt.current();
-        assert_ne!(
-            self.log_holder.load(Ordering::Relaxed),
-            me.get(),
+    /// Take the meta lock.
+    ///
+    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds the log lock,
+    /// which only an [`Append`] holds beside it.
+    fn own_meta(&self) -> LockGuard<'_, Meta> {
+        assert!(
+            !ranks::LOG.held_here(),
             "the meta lock is taken under the log lock only by an append"
         );
-        self.take_meta(me)
-    }
-
-    fn take_meta(&self, me: ThreadId) -> Holding<'_, Meta> {
-        assert_ne!(
-            self.meta_holder.load(Ordering::Relaxed),
-            me.get(),
-            "a thread holding the meta lock does not take it again"
-        );
-        Holding::take(&self.meta, &self.meta_holder, &self.rt, me)
-    }
-
-    /// Take the log lock.
-    ///
-    /// Panic if the calling thread holds the log lock or the meta lock.
-    fn take_log(&self, me: ThreadId) -> Holding<'_, Appended> {
-        assert_ne!(
-            self.log_holder.load(Ordering::Relaxed),
-            me.get(),
-            "a thread holding the log lock does not take it again"
-        );
-        assert_ne!(
-            self.meta_holder.load(Ordering::Relaxed),
-            me.get(),
-            "the log lock is never taken under the meta lock"
-        );
-        Holding::take(&self.log, &self.log_holder, &self.rt, me)
+        self.meta.lock(&self.rt)
     }
 
     pub(super) fn dirty_table(&self) -> Locked<'_> {
@@ -1129,14 +1105,13 @@ impl<R: Runtime> Pager<R> {
     }
 
     pub(super) fn log(&self) -> LogGuard<'_> {
-        LogGuard(self.take_log(self.rt.current()))
+        LogGuard(self.log.lock(&self.rt))
     }
 
     /// Take the log lock, then the meta lock.
     pub(super) fn append(&self) -> Append<'_, R> {
-        let me = self.rt.current();
-        let log = self.take_log(me);
-        let meta = self.take_meta(me);
+        let log = self.log.lock(&self.rt);
+        let meta = self.meta.lock(&self.rt);
         let witness = Appending::of(&log, &meta);
         Append {
             pager: self,
@@ -1148,7 +1123,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Run `f` on the page LSN map's root and pages, under the log lock.
     pub(super) fn mapped<T>(&self, f: impl FnOnce(&mut Mapped) -> T) -> T {
-        f(&mut self.take_log(self.rt.current()).map)
+        f(&mut self.log.lock(&self.rt).map)
     }
 
     /// Run `f` on the calling thread's I/O queue.

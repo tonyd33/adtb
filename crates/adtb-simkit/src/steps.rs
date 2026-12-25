@@ -476,3 +476,19 @@ fn on_phase<R: Runtime>(db: &Database<R>, hook: Box<dyn Fn(Reindex) + Send + Syn
         }
     });
 }
+
+/// A call of a database.
+pub type Called<T> = Box<dyn FnOnce(&Database<SimRuntime>) -> T + Send>;
+
+/// Returns what `f` returns of `db`, run on a thread of its own, which holds none of the calling
+/// thread's locks.
+pub fn apart<T: Send + 'static>(rt: &SimRuntime, db: &Database<SimRuntime>, f: Called<T>) -> T {
+    let (db, out) = (db.clone(), Arc::new(Mutex::new(None)));
+    let to = out.clone();
+    let thread = rt.spawn("apart", move || {
+        *to.lock().unwrap() = Some(f(&db));
+    });
+    rt.join(thread);
+    let value = out.lock().unwrap().take();
+    value.expect("the thread returned a value")
+}

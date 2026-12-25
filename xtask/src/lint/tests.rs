@@ -759,7 +759,7 @@ fn each_held_wait_and_its_uses_each_leave_to_park_and_each_raw_park_or_waiter_co
     let mut tally = Tally::default();
     apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let count = |row: &str| tally.counts[row].values().sum::<u64>();
-    assert_eq!([2, 4, 3, 8], rows.map(count));
+    assert_eq!([2, 4, 3, 9], rows.map(count));
 }
 
 #[test]
@@ -772,6 +772,14 @@ fn a_file_whose_changes_are_another_type_counts_only_those_of_lock() {
     apply(&r, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
     let counts: Vec<u64> = tally.counts["raw_parks"].values().copied().collect();
     assert_eq!(vec![1, 2], counts);
+}
+
+#[test]
+fn a_host_lock_by_path_import_glob_or_rename_outside_test_code_is_a_site() {
+    assert_eq!(
+        sites_of("host-locks.tql", "host_locks", "host_locks.rs.txt"),
+        lines_of("host_locks.rs.txt", &[1, 2, 3, 4, 5, 6, 12])
+    );
 }
 
 #[test]

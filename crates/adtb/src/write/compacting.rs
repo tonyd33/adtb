@@ -355,12 +355,22 @@ pub(crate) enum Busy {
 }
 
 /// What the database keeps for a running compaction, and how many reindex jobs run.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Kept {
     /// Set exactly while `state` holds changes.
     on: AtomicBool,
     budget: Arc<Budget>,
     state: Lock<State>,
+}
+
+impl Default for Kept {
+    fn default() -> Kept {
+        Kept {
+            on: AtomicBool::default(),
+            budget: Arc::default(),
+            state: Lock::ranked(crate::ranks::COMPACTING, State::default()),
+        }
+    }
 }
 
 #[derive(Debug, Default)]

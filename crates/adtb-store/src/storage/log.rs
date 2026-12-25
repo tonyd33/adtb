@@ -853,7 +853,7 @@ impl<R: Runtime> Pager<R> {
     /// lives, or the path and failure of what it cannot read. Wait for a recycle under way to end
     /// first, so no pin lowers the floor it found.
     pub(crate) fn load_log(&self) -> Result<PinnedLog<'_, R>, (String, IoError)> {
-        drop(self.recycling().lock(self.rt()));
+        drop(self.recycling());
         let mut segments = self.segments().lock(self.rt());
         let img = self.io(|d| segments.try_load(d))?;
         let at = img.first().unwrap_or(Lsn::MIN);

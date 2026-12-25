@@ -287,16 +287,15 @@ impl std::fmt::Display for MarkFailure {
 
 mod marks {
     use std::collections::BTreeSet;
-    use std::sync::MutexGuard;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use adtb_sys::lock::Lock;
+    use adtb_sys::lock::{Lock, LockGuard};
 
     use super::Quarantine;
     use crate::runtime::Runtime;
     use crate::storage::{PageError, Pid};
 
-    /// The marks in memory, under the marks lock, a leaf, and whether any is set, read without
+    /// The marks in memory, under the marks lock, and whether any is set, read without
     /// it.
     ///
     /// Invariants:
@@ -523,7 +522,7 @@ mod marks {
     /// The marks lock, held. Its drop sets the flag from the marks.
     struct Guard<'a> {
         any: &'a AtomicBool,
-        state: MutexGuard<'a, State>,
+        state: LockGuard<'a, State>,
     }
 
     impl Drop for Guard<'_> {

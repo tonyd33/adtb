@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
-use adtb_sys::lock::{Ranked, RankedGuard};
+use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::key::{EncodeError, Entry, KeySchema};
 use crate::ranks;
@@ -165,11 +165,11 @@ impl IndexTrees {
 
 /// The latch of one index's inserts, through which alone its trees are taken over.
 #[derive(Debug)]
-pub struct IndexLatch(Ranked<IndexTrees>);
+pub struct IndexLatch(Lock<IndexTrees>);
 
 /// The guard of an [`IndexLatch`].
 #[derive(Debug)]
-pub struct IndexLatched<'a>(RankedGuard<'a, IndexTrees>);
+pub struct IndexLatched<'a>(LockGuard<'a, IndexTrees>);
 
 /// A tree of an index whose latch is held.
 #[derive(Clone, Copy, Debug)]
@@ -180,10 +180,10 @@ pub struct LatchedTree<'g> {
 
 impl IndexLatch {
     pub const fn new(trees: IndexTrees) -> IndexLatch {
-        IndexLatch(Ranked::new(ranks::INDEX_LATCH, trees))
+        IndexLatch(Lock::ranked(ranks::INDEX_LATCH, trees))
     }
 
-    /// Wait for the latch as [`Ranked::lock`] does.
+    /// Wait for the latch as [`Lock::lock`] does.
     pub fn lock(&self, threads: &impl Threads) -> IndexLatched<'_> {
         IndexLatched(self.0.lock(threads))
     }

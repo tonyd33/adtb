@@ -6,7 +6,7 @@ use crate::runtime::{Runtime, ThreadId};
 
 use super::conflict::deadlock;
 use super::{Conflict, Xid};
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Lock;
 
 #[derive(Debug, Default)]
 struct State {
@@ -96,7 +96,7 @@ impl<R: Runtime> Drop for Gated<'_, R> {
 #[derive(Debug)]
 pub struct Waits<R: Runtime> {
     rt: R,
-    state: Ranked<State>,
+    state: Lock<State>,
 }
 
 struct Unpark<R: Runtime> {
@@ -114,7 +114,7 @@ impl<R: Runtime> Waits<R> {
     pub fn new(rt: R) -> Waits<R> {
         Waits {
             rt,
-            state: Ranked::new(crate::ranks::WAITS, State::default()),
+            state: Lock::ranked(crate::ranks::WAITS, State::default()),
         }
     }
 

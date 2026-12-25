@@ -535,9 +535,12 @@ impl<R: Runtime> Sealer<R> {
             verifier: verifier.clone(),
             schema: schema.clone(),
             ticker: Lock::new(None),
-            sealing: Lock::new(()),
+            sealing: Lock::ranked(crate::ranks::SEALING, ()),
             passed: Lock::new(None),
-            failed: Lock::new(verifier.holds_task_findings(SEAL).then(String::new)),
+            failed: Lock::ranked(
+                crate::ranks::SEAL_FAILED,
+                verifier.holds_task_findings(SEAL).then(String::new),
+            ),
             #[cfg(test)]
             held: std::sync::atomic::AtomicUsize::new(0),
         });

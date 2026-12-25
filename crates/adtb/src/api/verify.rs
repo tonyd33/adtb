@@ -22,6 +22,7 @@ use crate::catalog::{
 use crate::exec::{F64, Val};
 use crate::key::{Value, hex_digits};
 use crate::mvcc::Transactions;
+use crate::ranks;
 use crate::runtime::Runtime;
 use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, OnWait, VerifyScope};
@@ -528,9 +529,9 @@ impl<R: Runtime> Verifier<R> {
             pager,
             db,
             catalog,
-            findings: Lock::new(findings),
+            findings: Lock::ranked(ranks::FINDINGS, findings),
             fail_kept: Lock::new(None),
-            marking: Lock::new(()),
+            marking: Lock::ranked(ranks::MARKING, ()),
         });
         verifier.keep_marks(schema);
         let source = Source {

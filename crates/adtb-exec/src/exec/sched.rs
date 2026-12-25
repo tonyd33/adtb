@@ -7,7 +7,7 @@ use std::task::{Wake, Waker};
 
 use adtb_store::daemon::{self, Daemon, Poke, Role, Running};
 use adtb_sys::fatal::contain;
-use adtb_sys::lock::{Changes, Lock, Ranked};
+use adtb_sys::lock::{Changes, Lock};
 use adtb_sys::{pages, worker};
 
 use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
@@ -270,10 +270,10 @@ fn stopping(call: Box<dyn Resumable>, why: Stopped) -> Task {
 }
 
 pub(super) struct Inner {
-    queue: Ranked<VecDeque<Task>>,
-    calls: Ranked<Calls>,
+    queue: Lock<VecDeque<Task>>,
+    calls: Lock<Calls>,
     /// Workers parked, or about to park, on an empty queue.
-    idle: Ranked<Vec<ThreadId>>,
+    idle: Lock<Vec<ThreadId>>,
     /// The threads parked until a task is queued or the run they wait for ends.
     helpers: Arc<Changes>,
     stop: AtomicBool,
@@ -372,9 +372,9 @@ impl<R: Runtime> Scheduler<R> {
     /// admission bounded by `admission`.
     pub fn start_with(rt: R, workers: usize, admission: Admission) -> Arc<Scheduler<R>> {
         let inner = Arc::new(Inner {
-            queue: Ranked::new(ranks::TASK_QUEUE, VecDeque::new()),
-            calls: Ranked::new(ranks::CALLS, Calls::new(admission)),
-            idle: Ranked::new(ranks::IDLE, Vec::new()),
+            queue: Lock::ranked(ranks::TASK_QUEUE, VecDeque::new()),
+            calls: Lock::ranked(ranks::CALLS, Calls::new(admission)),
+            idle: Lock::ranked(ranks::IDLE, Vec::new()),
             helpers: Arc::default(),
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
@@ -870,57 +870,5 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
             inner.unpark_idle(rt);
         }
         run.park();
-    }
-}
-
-#[cfg(test)]
-mod rank_tests {
-    use adtb_sim::{Config, Outcome, Sim, SimRuntime};
-
-    use super::Scheduler;
-    use crate::ranks::{broken, order_broken};
-
-    /// Run `body` over a scheduler of one worker in a simulator of `seed`.
-    fn at(seed: u64, body: impl Fn(&Scheduler<SimRuntime>, &SimRuntime)) {
-        let mut sim = Sim::new(seed, Config::default());
-        let outcome = sim.run(|rt| {
-            let s = Scheduler::start(rt.clone(), 1);
-            body(&s, &rt);
-            s.shutdown();
-        });
-        assert_eq!(Outcome::Finished, outcome, "seed {seed}");
-    }
-
-    #[test]
-    fn the_task_queue_waited_for_under_the_calls_panics() {
-        at(1, |s, rt| {
-            let _calls = s.inner.calls.lock(rt);
-            assert_eq!(
-                broken("the task queue lock", "the calls lock"),
-                order_broken(|| drop(s.inner.queue.lock(rt)))
-            );
-        });
-    }
-
-    #[test]
-    fn the_calls_waited_for_under_the_idle_workers_panics() {
-        at(2, |s, rt| {
-            let _idle = s.inner.idle.lock(rt);
-            assert_eq!(
-                broken("the calls lock", "the idle workers lock"),
-                order_broken(|| drop(s.inner.calls.lock(rt)))
-            );
-        });
-    }
-
-    #[test]
-    fn the_idle_workers_waited_for_under_themselves_panics() {
-        at(3, |s, rt| {
-            let _idle = s.inner.idle.lock(rt);
-            assert_eq!(
-                broken("the idle workers lock", "the idle workers lock"),
-                order_broken(|| drop(s.inner.idle.lock(rt)))
-            );
-        });
     }
 }

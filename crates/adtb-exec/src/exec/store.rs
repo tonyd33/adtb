@@ -15,7 +15,7 @@ use crate::plan::{self, HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::{Step, Steps};
 use crate::storage::{PageError, Pager, Pid, Quarantine};
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Lock;
 
 use super::memory::{Arena, Footprint, Grant, Held};
 use super::passed::Passed;
@@ -220,7 +220,7 @@ impl<R: Runtime> Store<R> {
     /// `serializer`, calls the step hook of `steps`, and reads the past through `past`.
     pub fn serializable(
         reader: Reader<Logged<R>>,
-        serializer: Arc<Ranked<Serializer>>,
+        serializer: Arc<Lock<Serializer>>,
         serial: SerialId,
         steps: Arc<Steps>,
         bindings: Bindings,
@@ -299,7 +299,7 @@ impl<R: Runtime> Store<R> {
 
     fn at_snapshot(
         reader: Reader<Logged<R>>,
-        serial: Option<(Arc<Ranked<Serializer>>, SerialId)>,
+        serial: Option<(Arc<Lock<Serializer>>, SerialId)>,
         steps: Arc<Steps>,
         bindings: Bindings,
     ) -> Store<R> {

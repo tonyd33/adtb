@@ -6,7 +6,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
 
 use adtb_sys::fatal::contain;
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Lock;
 use adtb_sys::pages;
 
 use super::sched::Inner;
@@ -124,8 +124,8 @@ struct Table<R: Runtime> {
 
 /// The connections of a scheduler and its workers' queues.
 pub(super) struct Links<R: Runtime> {
-    queues: Vec<Ranked<Queue<R>>>,
-    table: Ranked<Table<R>>,
+    queues: Vec<Lock<Queue<R>>>,
+    table: Lock<Table<R>>,
 }
 
 /// A connection to run, taken from the table.
@@ -145,10 +145,10 @@ impl<R: Runtime> Links<R> {
                         io: rt.io(),
                         routes: BTreeMap::new(),
                     };
-                    Ranked::new(ranks::WORKER_QUEUE, queue)
+                    Lock::ranked(ranks::WORKER_QUEUE, queue)
                 })
                 .collect(),
-            table: Ranked::new(
+            table: Lock::ranked(
                 ranks::CONN_TABLE,
                 Table {
                     slots: BTreeMap::new(),

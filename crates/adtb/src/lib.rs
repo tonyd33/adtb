@@ -17,8 +17,8 @@ mod write;
 pub use adtb_exec::batch;
 use adtb_exec::{exec, plan};
 use adtb_heap::{heap, history, vacuum};
-use adtb_store::{btree, faults, mvcc, ranks, steps};
-pub use adtb_store::{daemon, key};
+use adtb_store::{btree, faults, mvcc, steps};
+pub use adtb_store::{daemon, key, ranks};
 pub use adtb_sys::runtime;
 
 pub use adtb_store::storage::Passphrase;

@@ -937,27 +937,11 @@ pub(super) fn created(name: &str) -> (Bed, Pager<OsRuntime>) {
 }
 
 #[test]
-#[should_panic(expected = "the log lock is never taken under the meta lock")]
-fn taking_the_log_under_the_meta_lock_panics() {
-    let (_bed, pager) = created("meta-then-log");
-    let _meta = pager.dirty_table();
-    drop(pager.log());
-}
-
-#[test]
 #[should_panic(expected = "the meta lock is taken under the log lock only by an append")]
 fn taking_the_meta_lock_under_the_log_outside_an_append_panics() {
     let (_bed, pager) = created("log-then-meta");
     let _log = pager.log();
     drop(pager.dirty_table());
-}
-
-#[test]
-#[should_panic(expected = "a thread holding the log lock does not take it again")]
-fn an_append_under_a_held_log_guard_panics() {
-    let (_bed, pager) = created("append-under-log");
-    let _log = pager.log();
-    drop(pager.append());
 }
 
 /// The kinds of block a scan reports past a blank run.

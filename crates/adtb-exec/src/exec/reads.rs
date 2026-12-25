@@ -8,7 +8,7 @@ use crate::mvcc::{Conflict, Logged, Reader, ScanId, SerialId, Serializer, Status
 use crate::runtime::Runtime;
 use crate::steps::{Step, Steps};
 use crate::storage::{Pager, Pid};
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Lock;
 
 use super::Error;
 use crate::mvcc::StopsEarly;
@@ -65,14 +65,14 @@ pub trait Reads: Send + Sync {
 pub(super) struct AtSnapshot<R: Runtime> {
     rt: R,
     reader: Reader<Logged<R>>,
-    serial: Option<(Arc<Ranked<Serializer>>, SerialId)>,
+    serial: Option<(Arc<Lock<Serializer>>, SerialId)>,
     steps: Arc<Steps>,
 }
 
 impl<R: Runtime> AtSnapshot<R> {
     pub(super) fn new(
         reader: Reader<Logged<R>>,
-        serial: Option<(Arc<Ranked<Serializer>>, SerialId)>,
+        serial: Option<(Arc<Lock<Serializer>>, SerialId)>,
         steps: Arc<Steps>,
     ) -> AtSnapshot<R> {
         AtSnapshot {

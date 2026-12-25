@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use adtb_store::daemon::{Daemon, Role, Running, Standstill};
 use adtb_sys::gated::GatedWeak;
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::runtime::{Instant, Runtime, ThreadId};
 use crate::write::Txn;
@@ -146,7 +146,7 @@ impl<R: Runtime> Slot<R> {
     }
 
     /// Returns the slot's state once the reaper is not ending the transaction, waiting for it.
-    fn settled(&self) -> std::sync::MutexGuard<'_, Held> {
+    fn settled(&self) -> LockGuard<'_, Held> {
         loop {
             let mut h = self.held.lock(&self.rt);
             if !matches!(h.state, State::Ending) {
@@ -239,10 +239,19 @@ impl<R: Runtime> Slot<R> {
     /// Returns `f` of the open transaction, `None` once it has ended.
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn with_open<T>(&self, f: impl FnOnce(&Txn) -> T) -> Option<T> {
-        match &self.settled().state {
-            State::Open(tx) => Some(f(tx)),
-            State::Running | State::Ending | State::Ended(_) | State::Closed => None,
-        }
+        let tx = {
+            let mut h = self.settled();
+            match std::mem::replace(&mut h.state, State::Running) {
+                State::Open(tx) => tx,
+                other => {
+                    h.state = other;
+                    return None;
+                }
+            }
+        };
+        let found = f(&tx);
+        self.held.lock(&self.rt).state = State::Open(tx);
+        Some(found)
     }
 
     /// Returns whether the engine ended the transaction with a serialization failure.
@@ -351,10 +360,13 @@ struct Control<R: Runtime> {
 impl<R: Runtime> Reaper<R> {
     pub(super) fn new(rt: R, standstill: &Arc<Standstill>) -> Arc<Reaper<R>> {
         Arc::new(Reaper {
-            control: Lock::new(Control {
-                slots: Vec::new(),
-                until: None,
-            }),
+            control: Lock::ranked(
+                crate::ranks::REAPER,
+                Control {
+                    slots: Vec::new(),
+                    until: None,
+                },
+            ),
             engine: Lock::new(GatedWeak::new()),
             daemon: Daemon::changing(rt.clone(), Role::Reaper, standstill),
             rt,

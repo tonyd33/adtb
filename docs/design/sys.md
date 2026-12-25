@@ -112,8 +112,10 @@ Preconditions:
 shared between threads sits behind:
 
 ```text
-Lock::new(value) -> Lock<T>
-lock.lock(threads) -> MutexGuard<T>     // waits as threads.lock_wait() says
+Lock::new(value) -> Lock<T>             // a leaf
+Lock::ranked(rank, value) -> Lock<T>    // so RwLock and ParkLock too
+lock.lock(threads) -> LockGuard<T>      // waits as threads.lock_wait() says
+lock.try_lock() -> Option<LockGuard<T>>
 RwLock::new(value) -> RwLock<T>
 rw.read(threads) -> ReadGuard<T>        // shared with other readers
 rw.write(threads) -> WriteGuard<T>
@@ -137,6 +139,29 @@ them. Its waiters park through `Threads::park`, on every runtime, so an op
 that completes on a waiter's queue wakes it; a scheduler's worker hands on
 the completions on its queue before each park.
 
+A `lock::Rank` is a lock's place in the one order locks are taken in: a
+`lock::Place`, a group of ranks, then a number within it. The engine's
+order is the table of `adtb-store`'s `ranks` module, its text order the
+order of the ranks. A thread waits for a lock only while every lock it
+holds has a lower rank. A lock built without a rank is a leaf, and every
+leaf has the same rank, so its holder waits only for the few locks ranked
+above the leaves, those a call into the runtime takes. The places say how
+locks nest with page latches, which keep their own order among
+themselves:
+
+| Place | Waited for under a page latch | Holder waits for a page latch |
+| --- | --- | --- |
+| `AboveLatches` | no | yes |
+| `AmongLatches` | yes | yes |
+| `BelowLatches`, `Leaf`, `AboveLeaves`, `Runtime` | yes | no |
+
+A lock among the latches is taken under latches of some kinds of page and
+held as pages of a later kind are latched, so the latch order keeps its
+waits free of a cycle, not its rank. In debug builds and under the feature
+`latch-checks` a wait that breaks the order, for a lock or for a page
+latch, panics before it begins, naming both. In a release build without
+the feature a rank has no size and nothing is checked.
+
 Invariants:
 
 - A waiter of a `Lock` or an `RwLock`, or in `Changes::wait`, blocks in
@@ -151,8 +176,10 @@ Preconditions:
 
 - A holder may block in the runtime, as for I/O, but never parks
   waiting for a thread that needs the lock.
-- A thread never asks for a lock it holds, but to read an `RwLock` it
-  reads already.
+- A thread waits for a lock only as the ranks allow, but to read an
+  `RwLock` it reads already.
+- A lock taken by a `try` call is held with its rank, and its taking is
+  not checked, since it waits for nothing.
 - A thread that makes the condition of a `Changes` hold announces it
   afterwards.
 - A thread that makes the `done` of a `ParkLock::lock_unless` hold does so

@@ -4,10 +4,12 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
+use adtb_sys::lock::{HeldRank, Place, Rank};
 use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
@@ -147,22 +149,66 @@ const HOST: HostSize = HostSize::new(1 << 30, 8);
 /// deadlocked.
 const DAEMONS_ALONE: u64 = 1 << 20;
 
-/// Lock order: `plan` is never taken while `state` is held.
-struct Shared {
-    state: Mutex<State>,
-    plan: Mutex<Planner>,
-    turn: Condvar,
-    os: Mutex<Vec<JoinHandle<()>>>,
-    /// A stand-in for the payload of the first panic raised in engine code since the run began,
-    /// set at the panic before anything unwinds. The process crashes at the next step any thread
-    /// takes. Taken after `state`, and never held across a panic.
-    panic: Mutex<Option<Box<dyn Any + Send>>>,
+/// A host lock of the simulator and its rank. The calls the engine makes into its runtime take
+/// it, so it ranks above every lock of the engine.
+struct Ranked<T> {
+    lock: Mutex<T>,
+    rank: Rank,
 }
 
-type Guard<'a> = MutexGuard<'a, State>;
+/// The simulator's ranks, lowest first.
+#[derive(Clone, Copy)]
+enum Order {
+    Plan,
+    State,
+    Os,
+    Panic,
+}
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+impl<T> Ranked<T> {
+    const fn new(order: Order, value: T) -> Ranked<T> {
+        let name = match order {
+            Order::Plan => "the simulator's plan lock",
+            Order::State => "the simulator's state lock",
+            Order::Os => "the simulator's thread list lock",
+            Order::Panic => "the simulator's panic lock",
+        };
+        Ranked {
+            lock: Mutex::new(value),
+            rank: Rank::new(Place::Runtime, order as u16, name),
+        }
+    }
+}
+
+struct Shared {
+    state: Ranked<State>,
+    plan: Ranked<Planner>,
+    turn: Condvar,
+    os: Ranked<Vec<JoinHandle<()>>>,
+    /// A stand-in for the payload of the first panic raised in engine code since the run began,
+    /// set at the panic before anything unwinds. The process crashes at the next step any thread
+    /// takes. Never held across a panic.
+    panic: Ranked<Option<Box<dyn Any + Send>>>,
+    /// Set once `panic` holds a payload, so a step reads it without the lock.
+    panicked: AtomicBool,
+}
+
+impl Shared {
+    /// Returns the stand-in payload kept for a panic in engine code, keeping none.
+    fn settle_panic(&self) -> Option<Box<dyn Any + Send>> {
+        let mut panic = lock(&self.panic);
+        self.panicked.store(false, Ordering::Release);
+        panic.take()
+    }
+}
+
+type Held<'a, T> = adtb_sys::lock::Guard<MutexGuard<'a, T>, HeldRank>;
+type Guard<'a> = Held<'a, State>;
+
+fn lock<T>(m: &Ranked<T>) -> Held<'_, T> {
+    let here = m.rank.check();
+    let guard = (m.lock.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    Held::new(guard, m.rank.hold_in(here, 0, false))
 }
 
 fn nanos(d: Duration) -> u64 {
@@ -247,11 +293,12 @@ impl Sim {
         };
         Sim {
             shared: Arc::new(Shared {
-                state: Mutex::new(state),
-                plan: Mutex::default(),
+                state: Ranked::new(Order::State, state),
+                plan: Ranked::new(Order::Plan, Planner::default()),
                 turn: Condvar::new(),
-                os: Mutex::new(Vec::new()),
-                panic: Mutex::new(None),
+                os: Ranked::new(Order::Os, Vec::new()),
+                panic: Ranked::new(Order::Panic, None),
+                panicked: AtomicBool::new(false),
             }),
         }
     }
@@ -363,7 +410,7 @@ impl Sim {
             st.roots.clear();
             let process = st.process;
             st.net.end_process(process);
-            *lock(&self.shared.panic) = None;
+            self.shared.settle_panic();
             let (now, process) = (st.now, st.process);
             trace!(st.trace, "t={now} process {process} starts");
             process
@@ -382,11 +429,11 @@ impl Sim {
         settle(&self.shared, 0, result);
         {
             let st = lock(&self.shared.state);
-            drop(
-                self.shared
-                    .turn
-                    .wait_while(st, |st| matches!(st.phase, Phase::Running)),
-            );
+            let running = |st: &mut State| matches!(st.phase, Phase::Running);
+            drop(st.waited(|st| {
+                (self.shared.turn.wait_while(st, running))
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            }));
         }
         lock(&self.shared.plan).end_run();
         let handles = std::mem::take(&mut *lock(&self.shared.os));
@@ -428,6 +475,7 @@ fn crash_at_panic(shared: &Arc<Shared>) -> panics::End {
     Box::new(move |info| {
         if let Some(shared) = shared.upgrade() {
             lock(&shared.panic).get_or_insert_with(|| panics::payload_of(info));
+            shared.panicked.store(true, Ordering::Release);
         }
     })
 }
@@ -435,7 +483,10 @@ fn crash_at_panic(shared: &Arc<Shared>) -> panics::End {
 /// Crash the process at a panic raised in engine code, with its payload, if one was raised.
 /// Returns whether one was.
 fn crashed_at_panic(shared: &Shared, st: &mut State) -> bool {
-    let Some(payload) = lock(&shared.panic).take() else {
+    if !shared.panicked.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some(payload) = shared.settle_panic() else {
         return false;
     };
     st.crash();
@@ -451,7 +502,7 @@ fn settle(shared: &Shared, me: usize, result: thread::Result<()>) {
     }
     match result {
         Err(payload) if !payload.is::<Halt>() => {
-            lock(&shared.panic).take();
+            shared.settle_panic();
             st.crash();
             st.phase = Phase::Panicked(payload);
             wake_all(shared, &st);
@@ -538,16 +589,21 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
         return Ok(st);
     }
     let turn = Arc::clone(&st.threads[me].turn);
-    let st = turn
-        .wait_while(st, |st| {
-            matches!(st.phase, Phase::Running) && st.current != me
-        })
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let st = await_turn(&turn, st, me);
     if matches!(st.phase, Phase::Running) {
         Ok(st)
     } else {
         Err(Halt)
     }
+}
+
+/// Wait until the current thread is `me` or the process has ended.
+fn await_turn<'a>(turn: &Condvar, st: Guard<'a>, me: usize) -> Guard<'a> {
+    let others = |st: &mut State| matches!(st.phase, Phase::Running) && st.current != me;
+    st.waited(|st| {
+        turn.wait_while(st, others)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    })
 }
 
 impl State {
@@ -1360,11 +1416,7 @@ fn thread_main<F: FnOnce()>(shared: &Arc<Shared>, id: usize, body: F) {
     {
         let st = lock(&shared.state);
         let turn = Arc::clone(&st.threads[id].turn);
-        let st = turn
-            .wait_while(st, |st| {
-                matches!(st.phase, Phase::Running) && st.current != id
-            })
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let st = await_turn(&turn, st, id);
         if !matches!(st.phase, Phase::Running) {
             return;
         }
