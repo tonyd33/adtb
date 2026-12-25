@@ -1,6 +1,7 @@
 use crate::key::Tid;
 use crate::ranks;
 use crate::runtime::Runtime;
+use crate::steps::{Judging, Step};
 use crate::storage::{PageError, Pager, Pid};
 
 use super::handle::Heap;
@@ -11,20 +12,6 @@ use super::page::Slot;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrphanEntry {
     pub index: u32,
-}
-
-#[cfg(any(test, feature = "testing"))]
-std::thread_local! {
-    /// What the calling thread's next [`refuse_named`] runs before it first looks at the slot.
-    static BEFORE_LOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Run `hook` once on the calling thread, at its next [`refuse_named`], before that first looks
-/// at the slot.
-#[cfg(any(test, feature = "testing"))]
-pub fn before_next_refusal(hook: impl FnOnce() + 'static) {
-    BEFORE_LOOK.with(|b| *b.borrow_mut() = Some(Box::new(hook)));
 }
 
 /// Returns whether `tid` names no slot of `heap`: `Some(true)` when its page is not a page of
@@ -57,10 +44,7 @@ pub fn refuse_named<R: Runtime, E: From<PageError> + From<OrphanEntry>>(
     named: impl FnOnce() -> Result<bool, E>,
 ) -> Result<(), E> {
     ranks::unlatched(format_args!("an entry is refused"));
-    #[cfg(any(test, feature = "testing"))]
-    if let Some(hook) = BEFORE_LOOK.with(|b| b.borrow_mut().take()) {
-        hook();
-    }
+    pager.steps().at(Step::Judging(Judging::Entry));
     let pid = Pid::of(tid);
     let gone = || vacant(pager, heap, tid);
     let Some(foreign) = gone()? else {

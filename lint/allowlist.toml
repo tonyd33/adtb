@@ -315,8 +315,7 @@
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
 "crates/adtb-heap/src/heap/handle/observe.rs" = 11
 "crates/adtb-heap/src/heap/large.rs" = 3
-"crates/adtb-heap/src/heap/mod.rs" = 9
-"crates/adtb-heap/src/heap/named.rs" = 3
+"crates/adtb-heap/src/heap/mod.rs" = 8
 "crates/adtb-heap/src/heap/page.rs" = 3
 "crates/adtb-heap/src/heap/rooted.rs" = 5
 "crates/adtb-heap/src/heap/row.rs" = 15
@@ -348,8 +347,8 @@
 "crates/adtb-shell/src/serve.rs" = 4
 "crates/adtb-store/src/btree/index.rs" = 2
 "crates/adtb-store/src/btree/leaf.rs" = 2
-"crates/adtb-store/src/btree/mod.rs" = 2
-"crates/adtb-store/src/btree/tree.rs" = 9
+"crates/adtb-store/src/btree/mod.rs" = 1
+"crates/adtb-store/src/btree/tree.rs" = 6
 "crates/adtb-store/src/btree/verify.rs" = 5
 "crates/adtb-store/src/faults/armed.rs" = 10
 "crates/adtb-store/src/faults/mod.rs" = 7

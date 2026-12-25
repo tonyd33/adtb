@@ -135,10 +135,14 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.db.tested_db().set_step_hook(Arc::new(hook));
     }
 
-    /// Run `hook` once on the calling thread, at its next refusal of a read through an index
-    /// entry, before that looks at the slot the entry names.
-    pub fn before_next_refusal(self, hook: impl FnOnce() + 'static) {
-        crate::heap::before_next_refusal(hook);
+    /// Run `hook` at the first step of the database's work that `at` accepts and at no other, in
+    /// place of the hook set.
+    pub fn on_first_step(
+        self,
+        at: fn(super::Step) -> bool,
+        hook: impl FnOnce(super::Step) + Send + 'static,
+    ) {
+        self.db.tested_pager().steps().set_once(at, hook);
     }
 
     /// Returns the log archive's status as its last pass left it, `None` with no archive set.

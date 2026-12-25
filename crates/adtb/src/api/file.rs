@@ -34,47 +34,23 @@ pub(super) struct Taken {
     pub(super) name: String,
 }
 
-#[cfg(test)]
-type Collision = (PathBuf, Box<dyn FnOnce()>);
-
-#[cfg(test)]
-thread_local! {
-    static ON_COLLISION: std::cell::RefCell<Option<Collision>> = const { std::cell::RefCell::new(None) };
+/// A point of an attempt to lock a file at which another process may change what its path names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempted {
+    /// Its exclusive create found the file made, and it has yet to open that file.
+    Collided,
+    /// It opened the file and has yet to lock it.
+    Opened,
 }
 
-#[cfg(test)]
-pub(super) fn with_collision<T>(
+/// Open the file at `path` for what `how` says, calling `at` between a create that finds the file
+/// and the open after it. Returns the file and whether this call's exclusive create made it, or
+/// `None` when the name disappears before the fallback open.
+fn open_file(
     path: &Path,
-    action: impl FnOnce() + 'static,
-    f: impl FnOnce() -> T,
-) -> T {
-    struct Restore(Option<Collision>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            drop(ON_COLLISION.replace(self.0.take()));
-        }
-    }
-    let _restore = Restore(ON_COLLISION.replace(Some((path.to_owned(), Box::new(action)))));
-    f()
-}
-
-#[cfg(test)]
-fn collide(path: &Path) {
-    let action = ON_COLLISION.with_borrow_mut(|hook| {
-        if hook.as_ref().is_some_and(|(target, _)| target == path) {
-            hook.take().map(|(_, action)| action)
-        } else {
-            None
-        }
-    });
-    if let Some(action) = action {
-        action();
-    }
-}
-
-/// Open the file at `path` for what `how` says. Returns the file and whether this call's
-/// exclusive create made it, or `None` when the name disappears before the fallback open.
-fn open_file(path: &Path, how: OpenFor) -> std::io::Result<Option<(File, bool)>> {
+    how: OpenFor,
+    at: &mut impl FnMut(Attempted),
+) -> std::io::Result<Option<(File, bool)>> {
     let mut opening = File::options();
     opening.read(true).write(how != OpenFor::Reading);
     let create = how == OpenFor::Creating;
@@ -82,10 +58,7 @@ fn open_file(path: &Path, how: OpenFor) -> std::io::Result<Option<(File, bool)>>
         match opening.clone().create_new(true).open(path) {
             Ok(file) => return Ok(Some((file, true))),
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-            Err(_) => {
-                #[cfg(test)]
-                collide(path);
-            }
+            Err(_) => at(Attempted::Collided),
         }
     }
     match opening.open(path) {
@@ -136,23 +109,23 @@ impl Held {
     /// - The name returned names the locked inode, and keeps naming it for as long as every
     ///   other opener that renames or unlinks it does so holding the lock.
     pub(super) fn take(path: &Path, create: bool) -> Result<Taken, OpenError> {
-        Held::take_opened(path, OpenFor::writing(create), || {})
+        Held::take_calling(path, OpenFor::writing(create), |_| {})
     }
 
     /// Lock the database file at `path` as [`Held::take`] does, needing permission only to read
     /// it.
     pub(super) fn take_reading(path: &Path) -> Result<Taken, OpenError> {
-        Held::take_opened(path, OpenFor::Reading, || {})
+        Held::take_calling(path, OpenFor::Reading, |_| {})
     }
 
-    /// Run [`Held::take`], calling `opened` after each open of the file.
-    fn take_opened(
+    /// Run [`Held::take`], calling `at` at each point of each attempt.
+    fn take_calling(
         path: &Path,
         how: OpenFor,
-        mut opened: impl FnMut(),
+        mut at: impl FnMut(Attempted),
     ) -> Result<Taken, OpenError> {
         for _ in 0..TAKE_ATTEMPTS {
-            if let Some(taken) = Held::attempt(path, how, &mut opened)? {
+            if let Some(taken) = Held::attempt(path, how, &mut at)? {
                 return Ok(taken);
             }
         }
@@ -169,19 +142,19 @@ impl Held {
     fn attempt(
         path: &Path,
         how: OpenFor,
-        opened: &mut impl FnMut(),
+        at: &mut impl FnMut(Attempted),
     ) -> Result<Option<Taken>, OpenError> {
         if path.file_name().is_some_and(|n| n.to_str().is_none()) {
             return Err(no_file(path));
         }
-        let Some((file, created)) = open_file(path, how).map_err(|e| match e.kind() {
+        let Some((file, created)) = open_file(path, how, at).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => OpenError::NotFound,
             _ => OpenError::Io(e),
         })?
         else {
             return Ok(None);
         };
-        opened();
+        at(Attempted::Opened);
         let canonical = match path.canonicalize() {
             Ok(canonical) => canonical,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -334,7 +307,10 @@ mod tests {
         let mut opens = 0;
         let Taken {
             lock: held, name, ..
-        } = Held::take_opened(&path, OpenFor::Writing, || {
+        } = Held::take_calling(&path, OpenFor::Writing, |at| {
+            if at != Attempted::Opened {
+                return;
+            }
             opens += 1;
             if opens == 1 {
                 scratch.replace(&path);
@@ -352,7 +328,10 @@ mod tests {
         let scratch = Scratch::new("unlinked");
         let path = scratch.path("db");
         let mut opens = 0;
-        let Taken { lock: held, .. } = Held::take_opened(&path, OpenFor::Creating, || {
+        let Taken { lock: held, .. } = Held::take_calling(&path, OpenFor::Creating, |at| {
+            if at != Attempted::Opened {
+                return;
+            }
             opens += 1;
             if opens == 1 {
                 std::fs::remove_file(&path).expect("the unlink");
@@ -369,7 +348,10 @@ mod tests {
         let scratch = Scratch::new("gone");
         let path = scratch.path("db");
         File::create(&path).expect("the file");
-        let got = Held::take_opened(&path, OpenFor::Writing, || {
+        let got = Held::take_calling(&path, OpenFor::Writing, |at| {
+            if at != Attempted::Opened {
+                return;
+            }
             std::fs::remove_file(&path).expect("the unlink");
         });
         assert!(matches!(got, Err(OpenError::NotFound)), "{got:?}");
@@ -381,7 +363,10 @@ mod tests {
         let path = scratch.path("db");
         File::create(&path).expect("the file");
         let mut opens = 0;
-        let got = Held::take_opened(&path, OpenFor::Writing, || {
+        let got = Held::take_calling(&path, OpenFor::Writing, |at| {
+            if at != Attempted::Opened {
+                return;
+            }
             opens += 1;
             scratch.replace(&path);
         });
@@ -391,5 +376,35 @@ mod tests {
         };
         assert_eq!(std::io::ErrorKind::ResourceBusy, e.kind());
         Held::take(&path, false).expect("no attempt left the path held");
+    }
+
+    #[test]
+    fn a_create_that_finds_the_file_counts_as_made_only_one_it_made_after_an_unlink() {
+        for (what, retained) in [("kept", true), ("replaced", true), ("unlinked", false)] {
+            let scratch = Scratch::new(&format!("collided-{what}"));
+            let path = scratch.path("db");
+            File::create(&path).expect("the file");
+            let mut collisions = 0;
+            let Taken { lock: held, .. } = Held::take_calling(&path, OpenFor::Creating, |at| {
+                if at != Attempted::Collided {
+                    return;
+                }
+                collisions += 1;
+                match what {
+                    "kept" => {}
+                    "replaced" => scratch.replace(&path),
+                    "unlinked" => std::fs::remove_file(&path).expect("the unlink"),
+                    _ => panic!("{what} is no case"),
+                }
+            })
+            .expect("the open after the collision takes the lock");
+            assert_eq!(1, collisions, "{what}");
+            assert!(
+                names(&path, &held.file).expect("the locked inode"),
+                "{what}"
+            );
+            held.remove_created();
+            assert_eq!(retained, path.exists(), "{what}");
+        }
     }
 }

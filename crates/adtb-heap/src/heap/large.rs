@@ -4,6 +4,7 @@ use crate::faults::{self, Step};
 use crate::key::Tid;
 use crate::mvcc::{StatusError, Xid};
 use crate::runtime::Runtime;
+use crate::steps;
 use crate::storage::{
     LATCHES_PER_THREAD, Lsn, PageError, PageExclusive, Pager, Pid, Shape, Stopped, Undecoded, Walk,
     kind_fault, lsn,
@@ -104,24 +105,6 @@ const _: () = assert!(
     BYTES <= HEADER_LEN,
     "every slot of a framed page holds a chunk header"
 );
-
-#[cfg(test)]
-type TailHook = Box<dyn FnOnce(Tid, &mut [u8])>;
-
-#[cfg(test)]
-std::thread_local! {
-    /// What the calling thread's next chunk insert that makes a chunk a tail runs on the staged
-    /// copy of that chunk's page, given the chunk's TID.
-    static BEFORE_TAIL: std::cell::RefCell<Option<TailHook>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Run `hook` once on the calling thread, at its next chunk insert that makes a chunk a tail, on
-/// the staged copy of that chunk's page before the chunk is changed.
-#[cfg(test)]
-pub(super) fn before_next_tail(hook: impl FnOnce(Tid, &mut [u8]) + 'static) {
-    BEFORE_TAIL.with(|b| *b.borrow_mut() = Some(Box::new(hook)));
-}
 
 /// Why a value's chunks do not decode, when the blame lies with the pointer naming it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,6 +357,9 @@ impl LargeStore {
                 },
             );
             tuple.extend_from_slice(piece);
+            if let Some(inserted) = next {
+                pager.steps().at(steps::Step::ChunkInserted(inserted));
+            }
             next = Some(self.insert(pager, &tuple, next, heap)?);
         }
         Ok(Pointer {
@@ -422,10 +408,6 @@ impl LargeStore {
                 continue;
             };
             if let Some(t) = tail {
-                #[cfg(test)]
-                if let Some(hook) = BEFORE_TAIL.with(|b| b.borrow_mut().take()) {
-                    hook(t, stage.page(pager, Rank::Store(Pid::of(t)))?);
-                }
                 self.update(stage, pager, t, |c| {
                     c.head = false;
                     true

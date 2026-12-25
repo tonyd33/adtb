@@ -189,21 +189,6 @@ pub(super) struct Split {
 /// latch.
 const OPTIMISTIC_TRIES: usize = 4;
 
-#[cfg(any(test, feature = "testing"))]
-std::thread_local! {
-    /// What the calling thread's next [`BTree::refuse_holding`] runs between its first descent
-    /// and its refusal.
-    static BEFORE_STRAY_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Run `hook` once on the calling thread, at its next [`BTree::refuse_holding`], after its first
-/// descent and before it latches the leaf reached.
-#[cfg(any(test, feature = "testing"))]
-pub fn before_next_stray_refusal(hook: impl FnOnce() + 'static) {
-    BEFORE_STRAY_REFUSAL.with(|b| *b.borrow_mut() = Some(Box::new(hook)));
-}
-
 pub(super) fn node_of(page: &[u8], owner: u32) -> Result<Node<'_>, Malformed> {
     Node::new(page)
         .ok()
@@ -750,10 +735,7 @@ impl BTree {
                 Ok(descent) => descent.pid,
                 Err(e) => return e,
             };
-            #[cfg(any(test, feature = "testing"))]
-            if let Some(hook) = BEFORE_STRAY_REFUSAL.with(|b| b.borrow_mut().take()) {
-                hook();
-            }
+            pager.steps().at(steps::Step::Judging(steps::Judging::Leaf));
             let moved = std::cell::Cell::new(false);
             let judge = |p: &PageExclusive<'_, R>| {
                 let n = node_of(p, owner).ok()?;

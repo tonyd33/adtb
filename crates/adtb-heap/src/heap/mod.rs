@@ -32,8 +32,6 @@ pub use handle::Laid;
 pub use handle::Pruned;
 pub use handle::{Headed, Heap, HeapNo, Link, Oversize, RowLimits, Slots, Version};
 pub use large::{LargeStore, OvercountedHead};
-#[cfg(any(test, feature = "testing"))]
-pub use named::before_next_refusal;
 pub use named::{OrphanEntry, refuse_named, vacant};
 #[cfg(any(test, feature = "testing"))]
 pub use page::{Slot, slots_of};

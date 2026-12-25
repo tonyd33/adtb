@@ -1,19 +1,6 @@
 use super::*;
 use crate::heap::row::Failed;
-
-#[cfg(test)]
-std::thread_local! {
-    /// What the calling thread's next [`Heap::refuse_bad`] runs once it has released its latches.
-    static BEFORE_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Run `hook` once on the calling thread, at its next [`Heap::refuse_bad`], after that releases
-/// the caller's latches and before it judges the page.
-#[cfg(test)]
-pub(in crate::heap) fn before_next_row_refusal(hook: impl FnOnce() + 'static) {
-    BEFORE_REFUSAL.with(|b| *b.borrow_mut() = Some(Box::new(hook)));
-}
+use crate::steps::{Judging, Step};
 
 /// Why a stored row does not decode.
 pub(in crate::heap) enum Bad {
@@ -43,10 +30,7 @@ impl Heap {
         bad: Bad,
     ) -> Result<(), PageError> {
         drop(held);
-        #[cfg(test)]
-        if let Some(hook) = BEFORE_REFUSAL.with(|b| b.borrow_mut().take()) {
-            hook();
-        }
+        pager.steps().at(Step::Judging(Judging::Row));
         match bad {
             Bad::Page => self.refuse_row(pager, pid, ()),
             Bad::Pointer { version } => self.refuse_pointer(pager, pid, &version),

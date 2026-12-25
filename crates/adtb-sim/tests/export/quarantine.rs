@@ -1,4 +1,4 @@
-use adtb::testing::{Damage, Failed, Object, Pid, Plant, Quarantine};
+use adtb::testing::{Damage, Failed, Object, Pid, Plant, Quarantine, Step};
 use adtb_testkit::{process, profile};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1162,7 +1162,7 @@ fn an_insert_probes_again_when_its_orphan_entry_gives_way_to_a_row_of_its_key() 
         .unwrap();
         let replaced = Arc::new(AtomicBool::new(false));
         let (other, done) = (db.clone(), replaced.clone());
-        t.before_next_refusal(move || {
+        t.on_first_step(|s| matches!(s, Step::Judging(_)), move |_| {
             other
                 .testing()
                 .plant(Plant::DropEntry {

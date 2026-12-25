@@ -11,6 +11,7 @@ use crate::verify::Inventory;
 use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
 use adtb_store::btree::BuildError;
 use adtb_store::btree::{BTree, Cursor, Error, Index, Rot};
+use adtb_store::steps::{Judging, Step};
 use adtb_store::storage::{Options, Pager, Pid};
 
 use crate::test_world as harness;
@@ -906,7 +907,8 @@ fn a_stray_refusal_follows_a_split_that_moves_its_entry_right() {
         let first = tree.descend_tested(&pager, tree.root(), &stray, 0).unwrap();
         let moved = Arc::new(Mutex::new(None));
         let (by, at, to) = (pager.clone(), stray.clone(), moved.clone());
-        adtb_store::btree::before_next_stray_refusal(move || {
+        let at_leaf = |s| s == Step::Judging(Judging::Leaf);
+        pager.steps().set_once(at_leaf, move |_| {
             for j in 0..200 {
                 tree.insert(&by, &padded(&format!("k0150a{j:04}"))).unwrap();
                 let now = tree.descend_tested(&by, tree.root(), &at, 0).unwrap();

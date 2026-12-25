@@ -54,6 +54,22 @@ pub enum Step {
     /// A read of `sys::calls` or `sys::sessions` took the calls it shows and has yet to show
     /// them.
     ActivityRead,
+    /// A read that met damage released its latches and has yet to judge the page it blames.
+    Judging(Judging),
+    /// An insert of a value kept out of line inserted this chunk and is to insert the next, which
+    /// makes it a tail.
+    ChunkInserted(crate::key::Tid),
+}
+
+/// What a read that met damage is to judge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judging {
+    /// The leaf its descent reached, for an index entry that is stray or does not decode.
+    Leaf,
+    /// The slot an index entry names, for an entry that names no version.
+    Entry,
+    /// The page of a stored row or value that does not decode.
+    Row,
 }
 
 /// A point of the damage mapper's work.
@@ -168,6 +184,8 @@ pub enum StepFn {
     Record,
     Wait,
     Activity,
+    Judge,
+    Chunk,
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -189,6 +207,8 @@ impl Step {
             Step::Recording => StepFn::Record,
             Step::Logged => StepFn::Wait,
             Step::ActivityRead => StepFn::Activity,
+            Step::Judging(_) => StepFn::Judge,
+            Step::ChunkInserted(_) => StepFn::Chunk,
         }
     }
 }
@@ -243,7 +263,7 @@ impl Step {
             Step::Vacuum(_) | Step::Reindex(_) | Step::Retire(Retire::Deleted | Retire::Freed) => {
                 &[VACUUM]
             }
-            Step::Descended | Step::Recording => &[
+            Step::Descended | Step::Recording | Step::Judging(_) | Step::ChunkInserted(_) => &[
                 VACUUM,
                 BUNDLE_WRITER,
                 CALLS_HELD,
@@ -328,6 +348,21 @@ impl Steps {
     /// Returns the value limit a test lowered, if one did.
     pub fn value_limit(&self) -> Option<u64> {
         Some(self.value_limit.load(std::sync::atomic::Ordering::Relaxed)).filter(|&l| l > 0)
+    }
+
+    /// Set a hook that runs `run` at the first step `at` accepts and at no other.
+    pub fn set_once(&self, at: fn(Step) -> bool, run: impl FnOnce(Step) + Send + 'static) {
+        let run = std::sync::Mutex::new(Some(run));
+        self.set(std::sync::Arc::new(move |step| {
+            if at(step)
+                && let Some(run) = run
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            {
+                run(step);
+            }
+        }));
     }
 
     pub fn set(&self, hook: StepHook) {

@@ -1,10 +1,8 @@
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use crate::heap::handle::before_next_row_refusal;
-use crate::heap::large::before_next_tail;
 use crate::heap::page::{HeapPage, Slot};
 use crate::heap::version::tid_bits;
 use crate::heap::{
@@ -12,6 +10,7 @@ use crate::heap::{
 };
 use crate::key::{CtorId, Scalar, Tid, Value};
 use crate::mvcc::{Fate, Transactions, Xid};
+use crate::steps::{Judging, Step};
 use crate::storage::{Damage, PageError, Pager, Pid, Shape, Undecoded, Walk};
 use crate::verify::{self, Finding, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -906,8 +905,12 @@ fn a_chain_walk_whose_refusal_finds_the_page_mended_reads_the_chain_again_whole(
         let was = pager.read(pid).unwrap()[tag];
         pager.update(&[pid], |p| p[0][tag] = 0x77).unwrap();
         let mender = pager.clone();
-        before_next_row_refusal(move || {
+        let mended = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&mended);
+        let at_row = |s| s == Step::Judging(Judging::Row);
+        pager.steps().set_once(at_row, move |_| {
             mender.update(&[pid], |p| p[0][tag] = was).unwrap();
+            done.store(true, Ordering::Relaxed);
         });
         let mut walked = Vec::new();
         let none = walk(&pager, heap.id(), &[&heap], first, |link, _| {
@@ -916,6 +919,7 @@ fn a_chain_walk_whose_refusal_finds_the_page_mended_reads_the_chain_again_whole(
         });
         assert_eq!(Ok(None), none.map(|found| found.map(|(link, _)| link.tid)));
         assert_eq!(vec![first, second.tid], walked);
+        assert!(mended.load(Ordering::Relaxed), "the page was mended");
         assert_eq!(BTreeMap::new(), pager.damaged());
     });
 }
@@ -972,14 +976,20 @@ fn a_chunk_insert_refuses_the_page_of_a_tail_it_cannot_find() {
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FRAMES)).unwrap();
         let large = LargeStore::create(&pager, 9).unwrap();
-        let tail = Rc::new(Cell::new(None));
-        let seen = Rc::clone(&tail);
-        before_next_tail(move |t, page| {
-            page[40 + 8 * usize::from(t.slot()) + 4] = 9;
-            seen.set(Some(t));
+        let broken = Arc::new(Mutex::new(None));
+        let (seen, breaker) = (Arc::clone(&broken), pager.clone());
+        let inserted = |s| matches!(s, Step::ChunkInserted(_));
+        pager.steps().set_once(inserted, move |step| {
+            let Step::ChunkInserted(t) = step else {
+                panic!("it runs at a chunk inserted, not {step:?}");
+            };
+            let pid = Pid::of(t);
+            let line = 40 + 8 * usize::from(t.slot()) + 4;
+            breaker.update(&[pid], |p| p[0][line] = 9).unwrap();
+            *seen.lock().unwrap() = Some(pid);
         });
         let got = large.write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), &[7; 5000]);
-        let pid = Pid::from_raw(tail.get().expect("the hook ran").page());
+        let pid = broken.lock().unwrap().expect("a chunk was broken");
         let damage = Damage::Shape(Shape::Frame);
         assert_eq!(Err(Error::Page(PageError { pid, damage })), got.map(|_| ()));
         assert_eq!(BTreeMap::from([(pid, damage)]), pager.damaged());

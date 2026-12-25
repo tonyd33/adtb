@@ -29,8 +29,6 @@ mod put;
 mod successor;
 
 use decode::Bad;
-#[cfg(test)]
-pub(in crate::heap) use decode::before_next_row_refusal;
 pub use heap_no::HeapNo;
 pub use limits::{Oversize, RowLimits};
 use limits::{TooLong, arrangement_of, oversize, smallest};
