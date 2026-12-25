@@ -52,7 +52,7 @@ fn put_u16(pager: &Pager<OsRuntime>, pid: Pid, at: usize, value: u16) {
 /// its map's pages.
 fn heap_over_two_leaves(pager: &Pager<OsRuntime>, id: u32) -> (Heap, Vec<Pid>) {
     let row = vec![FieldType::Scalar(Scalar::I64)];
-    let heap = Heap::create_with_fanout(pager, (id, id + 100), row, 2).unwrap();
+    let heap = Heap::create_with_fanout(pager, id, id + 100, row, 2).unwrap();
     let map = Space::open(id, heap.root()).vm(&mut Stage::new(), pager);
     let reach = vm::reach(pager.page_size(), 0);
     Vm::open(map.unwrap().unwrap(), id, heap.root())

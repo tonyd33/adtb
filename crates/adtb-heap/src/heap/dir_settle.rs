@@ -23,7 +23,7 @@ impl Space {
             for k in (0..path.len() - 1).rev() {
                 let l = (path.len() - 1 - k) as u32;
                 let i = digit(u64::from(position), l, cap);
-                if !self.repair(pager, (path[k], l), i, path[k + 1])? {
+                if !self.repair(pager, path[k], l, i, path[k + 1])? {
                     continue 'walk;
                 }
             }
@@ -63,7 +63,7 @@ impl Space {
             if !self.settle_node(pager, child, parent_of(pid, &node))? {
                 return Ok(false);
             }
-            self.repair(pager, (pid, level(&node)), i, child)?;
+            self.repair(pager, pid, level(&node), i, child)?;
         }
         Ok(true)
     }

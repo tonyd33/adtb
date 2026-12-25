@@ -104,15 +104,17 @@ impl<R: Runtime> Pasts<R> {
     }
 
     /// Returns whether the snapshot of `marker` sees the commit of `x`, the writer of the roots
-    /// version at `at`.
+    /// version `slots` holds on page `at`.
     fn sees_commit(
         &self,
         marker: &Marker,
-        (x, at): (Xid, (Pid, Slots)),
+        x: Xid,
+        at: Pid,
+        slots: Slots,
     ) -> Result<bool, exec::Error> {
         match self.txns.counts_committed(&self.pager, &marker.snapshot, x) {
             Ok(counted) => Ok(counted),
-            Err(e) => match Heap::refuse_unreserved(&self.pager, at, (), e) {
+            Err(e) => match Heap::refuse_unreserved(&self.pager, at, slots, (), e) {
                 Refused::Page(e) => Err(e.into()),
                 Refused::Gone => Err(exec::Rot::MigrationWriter(x.get()).into()),
             },
@@ -121,8 +123,8 @@ impl<R: Runtime> Pasts<R> {
 
     /// Returns the schema version at the state `marker` reads.
     fn version_at(&self, marker: &Marker) -> Result<u64, exec::Error> {
-        for (&v, &made) in self.retained.migrations.iter().rev() {
-            if self.sees_commit(marker, made)? {
+        for (&v, &(x, (at, slots))) in self.retained.migrations.iter().rev() {
+            if self.sees_commit(marker, x, at, slots)? {
                 return Ok(v);
             }
         }
@@ -145,7 +147,7 @@ impl<R: Runtime> Pasts<R> {
             .filter(|m| m.time >= cutoff && m.at <= self.upto)
         {
             match made {
-                Some(made) if !self.sees_commit(m, made)? => break,
+                Some((x, (at, slots))) if !self.sees_commit(m, x, at, slots)? => break,
                 _ => oldest = m.at,
             }
         }

@@ -797,16 +797,16 @@ impl Space {
             loop {
                 let Some(i) = (0..count(&node)).find(|&i| u16::from(entry(&node, i).1) >= need)
                 else {
-                    let Some((parent, j)) = above else {
+                    let Some((parent, l, j)) = above else {
                         return Ok(None);
                     };
-                    self.repair(pager, parent, j, here)?;
+                    self.repair(pager, parent, l, j, here)?;
                     continue 'search;
                 };
                 position += i as u64 * cap.pow(level(&node));
                 let child = entry(&node, i).0;
                 if level(&node) > 0 {
-                    above = Some(((here, level(&node)), i));
+                    above = Some((here, level(&node), i));
                     let below = self
                         .node(stage, pager, child, parent_of(here, &node))
                         .map_err(unchanged)?;
@@ -910,7 +910,8 @@ impl Space {
     fn repair<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        (parent, l): (Pid, u32),
+        parent: Pid,
+        l: u32,
         i: usize,
         child: Pid,
     ) -> Result<bool, PageError> {

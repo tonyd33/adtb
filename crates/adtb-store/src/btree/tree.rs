@@ -8,6 +8,7 @@ use crate::storage::{PageError, PageExclusive, PageOptimistic, Pager, Pid, Shape
 
 use super::leaf;
 use super::node::{self, Bounds, FORMAT, Item, Malformed, Node, NodeMut, kind_of};
+use super::unlink::Downlink;
 
 /// A B-link tree of byte strings ordered by `memcmp`, rooted at a page that
 /// never moves.
@@ -1026,30 +1027,33 @@ impl BTree {
         }
     }
 
-    /// Returns the exclusive latch on the page at `level` whose right link names `lpid`,
-    /// the child at slot `j` of the latched `parent`, given by page id and
-    /// node, with low key `low`, or `None` if the page at the parent's first
-    /// slot has no such left neighbour now.
+    /// Returns the exclusive latch on the page at `level` whose right link names the
+    /// child of `link`, a downlink of the latched parent `pn` with id `ppid`, with low key `low`, or
+    /// `None` if the page at the parent's first slot has no such left neighbour now.
     ///
     /// For a later slot, walks right from the child before it under the same
     /// parent; for the first, takes `before`, the page a descent to the keys just below `low`
     /// reached before the parent was latched, and returns `None` when, latched, it is not a live
-    /// node of this tree at `level` linking to `lpid` with high key `low`: that descent held no
+    /// node of this tree at `level` linking to the child with high key `low`: that descent held no
     /// latch, so such a page is a stale read, not damage. Refuses, under its
     /// latch, a page of the walk whose right link passes `low` without naming
-    /// `lpid` or names a page whose low key is not its high key.
+    /// the child or names a page whose low key is not its high key.
     pub(super) fn left_of<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-        parent: (Pid, &Node),
+        ppid: Pid,
+        pn: &Node,
         before: Option<Pid>,
-        j: usize,
-        lpid: Pid,
+        link: &Downlink,
         level: u16,
         low: &[u8],
     ) -> Result<Option<PageExclusive<'p, R>>, Error> {
-        let (ppid, pn) = parent;
         let pm = node_fault(ppid);
+        let Downlink {
+            slot: j,
+            child: lpid,
+            ..
+        } = *link;
         if j == 0 {
             let Some(start) = before.filter(|&b| b != ppid) else {
                 return Ok(None);

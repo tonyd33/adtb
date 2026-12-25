@@ -850,10 +850,10 @@ impl<R: Runtime> Ctx<R> {
     ) -> Result<(), Error> {
         self.check_cancel()?;
         if at.step > 0 {
-            return self.steps(run, at, (f, sel), out);
+            return self.steps(run, at, f, sel, out);
         }
         let (since, rows) = (self.since(), sel.len());
-        self.steps(run, at, (f, sel), out)?;
+        self.steps(run, at, f, sel, out)?;
         self.meter(&**at.chain, since, rows);
         Ok(())
     }
@@ -862,7 +862,8 @@ impl<R: Runtime> Ctx<R> {
         self: &Arc<Self>,
         run: &Run,
         at: StepAt<'_>,
-        (mut f, mut sel): (Frame, Sel),
+        mut f: Frame,
+        mut sel: Sel,
         out: &mut Distinct,
     ) -> Result<(), Error> {
         debug_assert!(
@@ -1043,9 +1044,9 @@ impl<R: Runtime> Ctx<R> {
                     check: &check,
                 };
                 let found = |r: u32, prefix: &[Value], each: &mut Each<'_>| {
-                    let span = (los.get(&r).cloned(), his.get(&r).cloned());
+                    let (lo, hi) = (los.get(&r).cloned(), his.get(&r).cloned());
                     self.store
-                        .range_each(*index, prefix, span, &ctors, bounds, each)
+                        .range_each(*index, prefix, lo, hi, &ctors, bounds, each)
                 };
                 let at = IndexEnd {
                     index: *index,

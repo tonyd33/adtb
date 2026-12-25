@@ -110,7 +110,7 @@ impl Catalog {
             let Some(desc) = held.and_then(|n| Some((n, self.relations.get(&n)?))) else {
                 continue;
             };
-            if let Some(d) = viewed_relation(now, past, (desc.0, r), desc.1) {
+            if let Some(d) = viewed_relation(now, past, desc.0, r, desc.1) {
                 relations.insert(r, d);
             }
         }
@@ -137,7 +137,8 @@ impl Catalog {
 fn viewed_relation(
     now: &Schema,
     past: &Schema,
-    (at_now, at_past): (RelId, RelId),
+    at_now: RelId,
+    at_past: RelId,
     desc: &RelationDesc,
 ) -> Option<RelationDesc> {
     let (now_def, past_def) = (

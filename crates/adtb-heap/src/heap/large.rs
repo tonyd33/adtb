@@ -341,7 +341,8 @@ impl LargeStore {
     pub(crate) fn write<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        (xid, heap): (Xid, HeapNo),
+        xid: Xid,
+        heap: HeapNo,
         bytes: &[u8],
     ) -> Result<Pointer, Error> {
         let limit = value_limit(pager);
@@ -761,8 +762,7 @@ impl LargeStore {
                 let done = match resolved(c.writer) {
                     Ok(done) => done,
                     Err(e) => {
-                        match Heap::refuse_unreserved(pager, (pid, Slots::Chunks(self.id())), (), e)
-                        {
+                        match Heap::refuse_unreserved(pager, pid, Slots::Chunks(self.id()), (), e) {
                             Refused::Page(e) => return Err(e.into()),
                             Refused::Gone => continue,
                         }

@@ -451,7 +451,7 @@ impl<R: Runtime> Scheduler<R> {
     /// started would hold more of the admission bounds than those of every caller leave free, in
     /// calls or in bytes.
     pub fn admit(&self, entry: Entry, call: Box<dyn Resumable>) -> Result<Admitted<R>, Refused> {
-        self.admit_as((State::Queued, Fits::Share), entry, call)
+        self.admit_as(State::Queued, Fits::Share, entry, call)
     }
 
     /// Queue `call` as [`Scheduler::admit`] does, not to start before the first wake of
@@ -462,7 +462,7 @@ impl<R: Runtime> Scheduler<R> {
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        self.admit_as((State::Held, Fits::Share), entry, call)
+        self.admit_as(State::Held, Fits::Share, entry, call)
     }
 
     /// Queue `call` as [`Scheduler::admit`] does, past the admission bounds, against which it
@@ -474,12 +474,13 @@ impl<R: Runtime> Scheduler<R> {
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        self.admit_as((State::Queued, Fits::Anything), entry, call)
+        self.admit_as(State::Queued, Fits::Anything, entry, call)
     }
 
     fn admit_as(
         &self,
-        (state, fits): (State, Fits),
+        state: State,
+        fits: Fits,
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {

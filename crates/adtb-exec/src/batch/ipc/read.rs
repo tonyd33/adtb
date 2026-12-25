@@ -156,7 +156,7 @@ impl<'f, S: io::Read> Batches<'f, S> {
             });
         }
         let plans = (file.fields.iter().zip(got))
-            .map(|(f, g)| check(r, g, (&f.name, form(&f.ty)), false, ""))
+            .map(|(f, g)| check(r, g, &f.name, form(&f.ty), false, ""))
             .collect::<R<Vec<_>>>()?;
         let per_row: usize = file.fields.iter().map(|f| cost(form(&f.ty))).sum();
         let meter = Meter {
@@ -185,7 +185,8 @@ impl<'f, S: io::Read> Batches<'f, S> {
             match kind {
                 2 => dictionary(
                     r,
-                    (header, body),
+                    header,
+                    body,
                     &self.names,
                     &mut self.dicts,
                     &mut self.meter,
@@ -211,7 +212,8 @@ impl<'f, S: io::Read> Batches<'f, S> {
 
 fn dictionary(
     r: Reader<'_>,
-    (header, body): (Tab, &[u8]),
+    header: Tab,
+    body: &[u8],
     names: &Enums<'_>,
     dicts: &mut HashMap<i64, Vec<Option<usize>>>,
     meter: &mut Meter,

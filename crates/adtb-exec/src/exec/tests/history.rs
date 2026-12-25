@@ -151,7 +151,8 @@ struct VacuumOnFetch {
 impl crate::exec::Reads for VacuumOnFetch {
     fn saw(
         &self,
-        (at, heap): (Pid, HeapNo),
+        at: Pid,
+        heap: HeapNo,
         writers: &Writers,
     ) -> Result<Option<bool>, crate::exec::Error> {
         match self.reader.sees(writers) {
@@ -159,7 +160,8 @@ impl crate::exec::Reads for VacuumOnFetch {
             Err(e) => {
                 match Heap::refuse_unreserved(
                     self.db.pager(),
-                    (at, Slots::Versions(heap.get())),
+                    at,
+                    Slots::Versions(heap.get()),
                     (),
                     e,
                 ) {

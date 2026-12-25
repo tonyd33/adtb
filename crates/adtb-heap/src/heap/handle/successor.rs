@@ -72,7 +72,8 @@ impl Heap {
                 };
                 let change = Change::Update { heap_only: true };
                 return Undoable::committed(
-                    (committed, self.id()),
+                    committed,
+                    self.id(),
                     (updated, self.superseded(at, change)),
                     Some(Undo::Restore(at, xid)),
                     Some(Undo::Kill(t, xid)),
@@ -107,7 +108,8 @@ impl Heap {
                 };
                 let change = Change::Update { heap_only: false };
                 return Undoable::committed(
-                    (committed, self.id()),
+                    committed,
+                    self.id(),
                     (updated, self.superseded(at, change)),
                     Some(Undo::Restore(at, xid)),
                     Some(Undo::Kill(t, xid)),
@@ -143,7 +145,8 @@ impl Heap {
         &self,
         pager: &Pager<R>,
         succ: Successor<'_>,
-        (to, sum): (&Heap, &[H]),
+        to: &Heap,
+        sum: &[H],
         judge: &mut Judge<'_>,
     ) -> Undoable<(Tid, Superseded)> {
         let holds = |h: &Heap| sum.iter().any(|s| s.borrow().id == h.id);
@@ -187,7 +190,8 @@ impl Heap {
                 )?;
                 let committed = write.commit(Took::Found(to, n), &held);
                 return Undoable::committed(
-                    (committed, self.id()),
+                    committed,
+                    self.id(),
                     (t, self.superseded(at, Change::Retag)),
                     Some(Undo::Restore(at, xid)),
                     Some(Undo::Kill(t, xid)),

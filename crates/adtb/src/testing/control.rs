@@ -266,6 +266,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let heap = self.heap_object(heap)?;
         let ix = self.index_object(index)?;
         let named = || Ok::<_, Failed>(ix.probe(pager, &entry.key)?.contains(entry));
-        crate::heap::refuse_named(pager, (&heap, entry.tid), ix.tree().owner(), named)
+        crate::heap::refuse_named(pager, &heap, entry.tid, ix.tree().owner(), named)
     }
 }

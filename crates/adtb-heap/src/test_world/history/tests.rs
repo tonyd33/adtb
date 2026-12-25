@@ -671,11 +671,12 @@ fn sees<R: Runtime>(
 ) -> Result<bool, PageError> {
     let reader = txns.reader_at(pager, pinned);
     let seen = reader.sees(&h.writers);
-    let at = (Pid::of(at), Slots::Versions(heap.get()));
-    let refused = |e| match Heap::refuse_unreserved(pager, at, (), e) {
-        Refused::Page(e) => e,
-        Refused::Gone => panic!("a version this test reads keeps its writer"),
-    };
+
+    let refused =
+        |e| match Heap::refuse_unreserved(pager, Pid::of(at), Slots::Versions(heap.get()), (), e) {
+            Refused::Page(e) => e,
+            Refused::Gone => panic!("a version this test reads keeps its writer"),
+        };
     Ok(seen.map_err(refused)?.visible())
 }
 

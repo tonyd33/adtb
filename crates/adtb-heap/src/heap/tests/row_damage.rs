@@ -824,7 +824,7 @@ fn a_sweep_meeting_a_next_chunk_on_a_page_of_no_store_refuses_the_chunk_naming_i
         let txns = Transactions::create(rt, &pager).unwrap();
         let large = LargeStore::create(&pager, 9).unwrap();
         let pointer = large
-            .write(&pager, (Xid::from_raw(1), HeapNo::from_raw(10)), &[7; 9001])
+            .write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), &[7; 9001])
             .unwrap();
         let head = pointer.first;
         assert_eq!(
@@ -921,11 +921,7 @@ fn a_sweep_refuses_a_touched_page_out_of_frame() {
             let txns = Transactions::create(rt, &pager).unwrap();
             let large = LargeStore::create(&pager, 9).unwrap();
             let pointer = large
-                .write(
-                    &pager,
-                    (Xid::from_raw(1), HeapNo::from_raw(10)),
-                    b"sweepmark",
-                )
+                .write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), b"sweepmark")
                 .unwrap();
             let pid = Pid::of(pointer.first);
             pager.update(&[pid], |p| edit(p[0])).unwrap();
@@ -969,7 +965,7 @@ fn a_chunk_insert_refuses_the_page_of_a_tail_it_cannot_find() {
             page[40 + 8 * usize::from(t.slot()) + 4] = 9;
             seen.set(Some(t));
         });
-        let got = large.write(&pager, (Xid::from_raw(1), HeapNo::from_raw(10)), &[7; 5000]);
+        let got = large.write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), &[7; 5000]);
         let pid = Pid::from_raw(tail.get().expect("the hook ran").page());
         let damage = Damage::Shape(Shape::Frame);
         assert_eq!(Err(Error::Page(PageError { pid, damage })), got.map(|_| ()));

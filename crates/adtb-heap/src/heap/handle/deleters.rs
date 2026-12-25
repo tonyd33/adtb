@@ -42,7 +42,8 @@ impl Heap {
         let committed = write.commit_in_place();
         let old = self.superseded(target.tid, Change::Delete);
         Undoable::committed(
-            (committed, self.id()),
+            committed,
+            self.id(),
             old,
             Some(Undo::Restore(target.tid, xid)),
             None,

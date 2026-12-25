@@ -171,16 +171,17 @@ impl BTree {
         let key = low.unwrap_or_default();
         let ppid = parent.pid();
         let pn = latched(parent, ppid, self.owner())?;
-        let Some((j, lpid, next_link)) = downlink(&pn, low).map_err(node_fault(ppid))? else {
+        let Some(link) = downlink(&pn, low).map_err(node_fault(ppid))? else {
             return Ok(None);
         };
         let left = match low {
             None => None,
-            Some(low) => match self.left_of(pager, (ppid, &pn), before, j, lpid, level, low)? {
+            Some(low) => match self.left_of(pager, ppid, &pn, before, &link, level, low)? {
                 Some(x) => Some(x),
                 None => return Ok(None),
             },
         };
+        let lpid = link.child;
         let page = pager.exclusive(lpid)?;
         let ln = latched(&page, lpid, self.owner())?;
         if ln.level() != level {
@@ -197,9 +198,9 @@ impl BTree {
         let x_page = (left.as_ref())
             .map(|x| self.sibling(x, lhigh.len() + cost))
             .transpose()?;
-        let next_link = next_link.filter(|(c, k)| *c == rpid && *k == lhigh);
+        let next_link = link.next.filter(|(c, k)| *c == rpid && *k == lhigh);
         Ok(Some(Doomed {
-            j,
+            j: link.slot,
             page,
             left,
             x_page,
@@ -302,7 +303,11 @@ impl BTree {
 }
 
 /// The slot of a downlink, its child, and the downlink after it with its key.
-type Downlink = (usize, Pid, Option<(Pid, Vec<u8>)>);
+pub(super) struct Downlink {
+    pub(super) slot: usize,
+    pub(super) child: Pid,
+    next: Option<(Pid, Vec<u8>)>,
+}
 
 /// Returns the slot of the downlink in `pn` whose key is `low`, `None` for the first of the level,
 /// its child and the downlink after it with its key; `None` when `pn` has no such downlink.
@@ -315,5 +320,9 @@ fn downlink(pn: &Node, low: Option<&[u8]>) -> Result<Option<Downlink>, Malformed
     let next = (j + 1 < pn.count())
         .then(|| Ok((pn.child(j + 1)?, pn.key(j + 1)?.to_vec())))
         .transpose()?;
-    Ok(Some((j, pn.child(j)?, next)))
+    Ok(Some(Downlink {
+        slot: j,
+        child: pn.child(j)?,
+        next,
+    }))
 }

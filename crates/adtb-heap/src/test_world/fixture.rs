@@ -150,7 +150,7 @@ impl<R: Runtime> Storage<R> {
     pub fn heap(&mut self, row: Vec<FieldType>, fanout: u16) -> &Heap {
         let owner = self.owner();
         let store = self.owner();
-        let heap = Heap::create_with_fanout(&self.pager, (owner, store), row.clone(), fanout)
+        let heap = Heap::create_with_fanout(&self.pager, owner, store, row.clone(), fanout)
             .expect("a heap");
         self.layout.heaps.push(HeapAt {
             owner,

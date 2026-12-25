@@ -69,7 +69,8 @@ impl<T> Undoable<T> {
     /// `new` that take it back, or the commit's failure with them when the update wrote the pages.
     /// Fail with the commit's failure when the update did not.
     pub(super) fn committed(
-        (committed, heap): (Result<(), Failed>, HeapNo),
+        committed: Result<(), Failed>,
+        heap: HeapNo,
         done: T,
         old: Option<Undo>,
         new: Option<Undo>,

@@ -168,7 +168,8 @@ fn same(r: Reader<'_>, got: Tab, want: &Table, skip: Option<u16>) -> Result<bool
 pub(super) fn check(
     r: Reader<'_>,
     got: Tab,
-    (name, f): (&str, Form<'_>),
+    name: &str,
+    f: Form<'_>,
     nullable: bool,
     path: &str,
 ) -> Result<Plan, IpcError> {
@@ -223,7 +224,7 @@ pub(super) fn check(
         let j = j.filter(|j| !used[*j]).ok_or_else(|| differs("children"))?;
         used[j] = true;
         let (n, k) = &want[j];
-        plan.kids.push((j, check(r, g, (n, *k), false, &path)?));
+        plan.kids.push((j, check(r, g, n, *k, false, &path)?));
     }
     Ok(plan)
 }

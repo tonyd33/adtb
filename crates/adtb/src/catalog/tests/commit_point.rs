@@ -1380,7 +1380,8 @@ fn retag(w: &Wide, fail: Option<(Site, usize)>, what: &str) -> (Vec<Run>, bool) 
         let put = w.other.retag_pruning(
             &w.pager,
             Successor::of(tid, w.writer.xid(), &row),
-            (&w.heap, &[&w.heap, &w.other]),
+            &w.heap,
+            &[&w.heap, &w.other],
             &mut w.removed(),
         );
         let (_, old) = put.record(list, true, false)?;

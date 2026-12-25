@@ -89,14 +89,14 @@ fn versions(
     let stored = &later.stored(heap).heap;
     stored
         .scan(later.pager(), |v| {
-            let at = (Pid::of(v.tid), stored.id());
+            let at = Pid::of(v.tid);
             let seen = match (
                 later
                     .reads()
-                    .saw(at, &v.header.writers)
+                    .saw(at, stored.id(), &v.header.writers)
                     .expect("a visibility check"),
                 mine.reads()
-                    .saw(at, &v.header.writers)
+                    .saw(at, stored.id(), &v.header.writers)
                     .expect("a visibility check"),
             ) {
                 (Some(true), Some(true)) => panic!("both snapshots see {:?}", v.row),

@@ -210,8 +210,9 @@ impl<'a> Describe<'a> {
         for (c, arm) in arms.by().iter().enumerate() {
             let Some((_, a)) = arm else { continue };
             let c = u32::try_from(c).expect("a sum has fewer than 2^32 constructors");
-            n.arms
-                .push(named(ctor_of(self.schema, arms.ty(), c)?, child(a)?));
+            let (ctor, name) = ctor_of(self.schema, arms.ty(), c)?;
+            let child = child(a)?;
+            n.arms.push(Arm { ctor, name, child });
         }
         Ok(n)
     }
@@ -233,10 +234,9 @@ impl<'a> Describe<'a> {
                 let mut n = Node::new("Lookup", self.index(l.index)?, Vec::new()).estimated(sum);
                 for (f, e) in l.routes.iter().zip(each) {
                     let fetch = Node::new("Fetch", self.heap(f.heap)?, Vec::new()).estimated(e);
-                    n.arms.push(named(
-                        self.heap_ctor(f.heap, f.ctor)?,
-                        with(fetch, ran.of(f)),
-                    ));
+                    let (ctor, name) = self.heap_ctor(f.heap, f.ctor)?;
+                    let child = with(fetch, ran.of(f));
+                    n.arms.push(Arm { ctor, name, child });
                 }
                 n.pruned = self.pruned(l.index, l.routes.iter().map(|f| f.ctor))?;
                 n
@@ -500,7 +500,12 @@ impl<'a> Describe<'a> {
                 let mut n = Node::new(kind, detail, Vec::new()).estimated(sum);
                 for ((f, c), e) in routes.iter().zip(each) {
                     let chain = self.chained(ran, c)?.estimated(e);
-                    n.arms.push(named(self.fetched(f)?, chain));
+                    let (ctor, name) = self.fetched(f)?;
+                    n.arms.push(Arm {
+                        ctor,
+                        name,
+                        child: chain,
+                    });
                 }
                 n.pruned = self.pruned(*index, routes.iter().map(|(f, _)| f.ctor))?;
                 n
@@ -528,10 +533,6 @@ fn bound(end: &str, inclusive: Option<bool>) -> String {
         Some(true) => format!("{end} inclusive"),
         Some(false) => format!("{end} exclusive"),
     }
-}
-
-fn named((ctor, name): (Option<CatCtorId>, String), child: Node) -> Arm {
-    Arm { ctor, name, child }
 }
 
 fn aggregate(op: AggOp) -> &'static str {

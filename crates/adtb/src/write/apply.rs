@@ -339,7 +339,8 @@ impl<R: Runtime> Stmt<'_, R> {
                     .retag_pruning(
                         pager,
                         Successor::of(tid, xid, &row),
-                        (into, &source.sum),
+                        into,
+                        &source.sum,
                         &mut judge,
                     )
                     .record(room, from, to)?;
@@ -441,13 +442,21 @@ impl<R: Runtime> Stmt<'_, R> {
                     };
                     let heap = r.ctors[c as usize].heap;
                     let run = self.db.bindings.heaps()[&heap].heap.hot_run(pager, e.tid)?;
-                    let at = (&*self.db.bindings.heaps()[&heap].heap, e.tid);
-                    if run.is_empty() && heap::vacant(pager, at)?.is_some() {
+                    let named = &*self.db.bindings.heaps()[&heap].heap;
+                    if run.is_empty() && heap::vacant(pager, named, e.tid)?.is_some() {
                         drop(latch);
-                        heap::refuse_named(pager, at, stored.index.tree().owner(), || {
-                            let found = stored.index.probe(pager, &key)?;
-                            Ok::<_, Error>(found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)))
-                        })?;
+                        heap::refuse_named(
+                            pager,
+                            named,
+                            e.tid,
+                            stored.index.tree().owner(),
+                            || {
+                                let found = stored.index.probe(pager, &key)?;
+                                Ok::<_, Error>(
+                                    found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)),
+                                )
+                            },
+                        )?;
                         continue 'probe;
                     }
                     for link in run {
@@ -461,7 +470,7 @@ impl<R: Runtime> Stmt<'_, R> {
                                 let slots = Slots::Versions(
                                     self.db.bindings.heaps()[&heap].heap.id().get(),
                                 );
-                                match Heap::refuse_unreserved(pager, (at, slots), latch, e) {
+                                match Heap::refuse_unreserved(pager, at, slots, latch, e) {
                                     Refused::Page(e) => return Err(e.into()),
                                     Refused::Gone => continue 'probe,
                                 }

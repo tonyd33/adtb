@@ -49,7 +49,7 @@ struct Db {
 /// page has room for a heap-only update of each row left. Returns the TIDs of the rows left.
 fn build(rt: SimRuntime, pool_frames: usize) -> (Db, Vec<(i64, Tid)>) {
     let pager = Pager::create(rt, &options(pool_frames)).expect("create");
-    let heap = Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
+    let heap = Heap::create_with_fanout(&pager, HEAP_ID, LARGE_ID, row_type(), FANOUT).unwrap();
     let mut kept = Vec::new();
     for key in 0..ROWS {
         let tid = heap
@@ -327,7 +327,7 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
         finished(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(64)).expect("create");
             let heap =
-                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
+                Heap::create_with_fanout(&pager, HEAP_ID, LARGE_ID, row_type(), FANOUT).unwrap();
             let head = heap
                 .insert(&pager, Xid::from_raw(2), &row(0, 0))
                 .expect("insert");
@@ -420,7 +420,7 @@ fn large_values_written_beside_a_sweep_freeing_store_pages_stay_whole() {
         finished(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(256)).expect("create");
             let heap =
-                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
+                Heap::create_with_fanout(&pager, HEAP_ID, LARGE_ID, row_type(), FANOUT).unwrap();
             let large = heap.large();
             let txns = Transactions::create(rt.clone(), &pager).unwrap();
             let db = Arc::new(Db { pager, heap });
@@ -527,8 +527,7 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
         );
         let rounds = adtb_testkit::process::run(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(64)).expect("create");
-            let heap =
-                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), 2).unwrap();
+            let heap = Heap::create_with_fanout(&pager, HEAP_ID, LARGE_ID, row_type(), 2).unwrap();
             let mut on: Vec<(Pid, Vec<Tid>)> = Vec::new();
             for key in 0.. {
                 if on.len() > 2 * VACATE_PAIRS {

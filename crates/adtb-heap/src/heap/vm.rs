@@ -207,11 +207,12 @@ impl Vm {
         stage: &'s mut Stage<'p, R>,
         pager: &'p Pager<R>,
         at: Pid,
-        parent: (Pid, u32),
+        parent: Pid,
+        l: u32,
     ) -> Result<Option<&'s mut PageCopy>, Refused> {
-        if let Some(shape) = self.latch_shape(stage, pager, at, Some(parent.1))? {
+        if let Some(shape) = self.latch_shape(stage, pager, at, Some(l))? {
             return self
-                .refuse(stage, pager, parent.0, shape, at)
+                .refuse(stage, pager, parent, shape, at)
                 .map_or(Ok(None), Err);
         }
         Ok(Some(stage.page(pager, Rank::Vm(at))?))
@@ -249,13 +250,14 @@ impl Vm {
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
         pid: Pid,
-        parent: (Pid, u32),
+        parent: Pid,
+        l: u32,
     ) -> Result<Option<PageCopy>, Refused> {
         let node = stage.read_any(pager, Rank::Vm(pid))?;
-        let Some(shape) = misshapen(&node, self.owner, Some(parent.1)) else {
+        let Some(shape) = misshapen(&node, self.owner, Some(l)) else {
             return Ok(Some(node));
         };
-        match self.refuse(stage, pager, parent.0, shape, pid) {
+        match self.refuse(stage, pager, parent, shape, pid) {
             Some(e) => Err(e),
             None => Ok(None),
         }
@@ -279,7 +281,7 @@ impl Vm {
                 let Some(c) = child(&node, child_index(size, level(&node), pid)) else {
                     return Ok(None);
                 };
-                let Some(below) = self.child(stage, pager, c, (at, level(&node)))? else {
+                let Some(below) = self.child(stage, pager, c, at, level(&node))? else {
                     continue 'leaf;
                 };
                 (at, node) = (c, below);
@@ -361,7 +363,7 @@ impl Vm {
             let mut stage = Stage::new();
             let node = match parent {
                 None => self.root_latched(&mut stage, pager)?,
-                Some(p) => match self.latched(&mut stage, pager, at, p)? {
+                Some((p, l)) => match self.latched(&mut stage, pager, at, p, l)? {
                     Some(node) => node,
                     None => {
                         (at, parent) = (self.root, None);
@@ -408,7 +410,7 @@ impl Vm {
         while let Some((at, base, parent)) = todo.pop() {
             let node = match parent {
                 None => self.top(&mut Stage::new(), pager)?.into_bytes(),
-                Some(parent) => match self.child(&mut Stage::new(), pager, at, parent)? {
+                Some((p, l)) => match self.child(&mut Stage::new(), pager, at, p, l)? {
                     Some(node) => node.into_bytes(),
                     None => return Ok(None),
                 },

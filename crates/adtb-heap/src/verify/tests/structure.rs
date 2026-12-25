@@ -37,8 +37,8 @@ impl Db {
             FieldType::Scalar(Scalar::I32),
         ];
         let heaps = vec![
-            Heap::create_with_fanout(&pager, (10, 9), slotted, 3).unwrap(),
-            Heap::create_with_fanout(&pager, (11, 12), fixed, 3).unwrap(),
+            Heap::create_with_fanout(&pager, 10, 9, slotted, 3).unwrap(),
+            Heap::create_with_fanout(&pager, 11, 12, fixed, 3).unwrap(),
         ];
         let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)]);
         let index = Index::create(

@@ -14,7 +14,10 @@ use super::super::{Abandons, Error, Refused};
 use super::{Heap, Judge, tid, version_bytes};
 
 /// A version ready to put, and the pointers of its out-of-line values.
-type Ready = (Vec<u8>, Vec<Pointer>);
+pub(super) struct Ready {
+    pub(super) version: Vec<u8>,
+    pub(super) held: Vec<Pointer>,
+}
 
 impl Heap {
     /// Insert the rows of `rows` as `xid`, in order, each as [`Heap::insert_pruning`] inserts one,
@@ -37,14 +40,14 @@ impl Heap {
         let mut ready: Vec<Ready> = Vec::new();
         let mut waiting: Vec<V> = Vec::new();
         loop {
-            let mut bytes: usize = ready.iter().map(|(v, _)| v.len()).sum();
+            let mut bytes: usize = ready.iter().map(|r| r.version.len()).sum();
             while bytes < self.page_size {
                 let Some(row) = rows.next() else { break };
                 let row = row?;
                 let (body, held) = self.body(pager, xid, row.as_ref(), &[])?;
                 let version = version_bytes(Header::new(xid), &body);
                 bytes += version.len();
-                ready.push((version, held));
+                ready.push(Ready { version, held });
                 waiting.push(row);
             }
             let Some((first, rest)) = ready.split_first() else {
@@ -66,18 +69,18 @@ impl Heap {
     pub(super) fn put_run<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        (first, held): &Ready,
+        first: &Ready,
         rest: &[Ready],
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<(Vec<Tid>, Result<(), Failed>), Error> {
         loop {
-            let pid = self.candidate(pager, first.len())?;
+            let pid = self.candidate(pager, first.version.len())?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(self, pid)])?;
-            if let Some(t) = self.try_put(write.stage(), pager, pid, first, Flags::NONE)? {
+            if let Some(t) = self.try_put(write.stage(), pager, pid, &first.version, Flags::NONE)? {
                 let mut tids = vec![t];
-                let mut retain = held.clone();
-                for (version, held) in rest {
+                let mut retain = first.held.clone();
+                for Ready { version, held } in rest {
                     let Some(t) = put_staged(write.stage(), pager, pid, version)? else {
                         break;
                     };

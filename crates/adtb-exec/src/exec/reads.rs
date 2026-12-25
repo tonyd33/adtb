@@ -30,7 +30,7 @@ pub trait Reads: Send + Sync {
     /// page `at` when a writer it looks up is not reserved. Returns `None` when no slot of the
     /// page names that writer under its exclusive latch: the caller reads the page again, as
     /// often as [`Heap::refuse_unreserved`] bounds.
-    fn saw(&self, at: (Pid, HeapNo), writers: &Writers) -> Result<Option<bool>, Error>;
+    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error>;
 
     /// Record that a scan of heap `heap` began, covering every version of the heap until
     /// [`Reads::scanned`] ends it. Returns the scan, `None` when it records none.
@@ -96,29 +96,30 @@ impl<R: Runtime> std::fmt::Debug for AtSnapshot<R> {
 /// `None` when the page no longer names it.
 fn unreserved<R: Runtime>(
     pager: &Pager<R>,
-    (at, heap): (Pid, HeapNo),
+    at: Pid,
+    heap: HeapNo,
     e: StatusError,
 ) -> Result<Option<bool>, Error> {
-    match Heap::refuse_unreserved(pager, (at, Slots::Versions(heap.get())), (), e) {
+    match Heap::refuse_unreserved(pager, at, Slots::Versions(heap.get()), (), e) {
         Refused::Page(e) => Err(e.into()),
         Refused::Gone => Ok(None),
     }
 }
 
 impl<R: Runtime> Reads for AtSnapshot<R> {
-    fn saw(&self, at: (Pid, HeapNo), writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
         let seen = match self.reader.sees(writers) {
             Ok(seen) => seen,
-            Err(e) => return unreserved(self.reader.pager(), at, e),
+            Err(e) => return unreserved(self.reader.pager(), at, heap, e),
         };
         if let Some((s, id)) = &self.serial {
             let writer = match self.reader.before(seen) {
                 Ok(writer) => writer,
-                Err(e) => return unreserved(self.reader.pager(), at, e),
+                Err(e) => return unreserved(self.reader.pager(), at, heap, e),
             };
             if let Some(writer) = writer {
                 s.lock(&self.rt)
-                    .read_from(*id, writer, at.1.get())
+                    .read_from(*id, writer, heap.get())
                     .map_err(Error::Serialization)?;
             }
         }
@@ -185,10 +186,10 @@ impl<R: Runtime> AtMarker<R> {
 }
 
 impl<R: Runtime> Reads for AtMarker<R> {
-    fn saw(&self, at: (Pid, HeapNo), writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
         match self.reader.sees(writers) {
             Ok(seen) => Ok(Some(seen.visible())),
-            Err(e) => unreserved(self.reader.pager(), at, e),
+            Err(e) => unreserved(self.reader.pager(), at, heap, e),
         }
     }
 

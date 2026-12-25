@@ -31,7 +31,8 @@ pub fn before_next_refusal(hook: impl FnOnce() + 'static) {
 /// `heap`, `Some(false)` when its slot is unused, `None` when the slot is in use.
 pub fn vacant<R: Runtime>(
     pager: &Pager<R>,
-    (heap, tid): (&Heap, Tid),
+    heap: &Heap,
+    tid: Tid,
 ) -> Result<Option<bool>, PageError> {
     heap.viewed(pager, Pager::read_formatted, Pid::of(tid), |page| {
         Ok(Ok(page.map_or(Some(true), |p| {
@@ -50,7 +51,8 @@ pub fn vacant<R: Runtime>(
 /// Preconditions: the caller holds no page latch and no index latch.
 pub fn refuse_named<R: Runtime, E: From<PageError> + From<OrphanEntry>>(
     pager: &Pager<R>,
-    (heap, tid): (&Heap, Tid),
+    heap: &Heap,
+    tid: Tid,
     index: u32,
     named: impl FnOnce() -> Result<bool, E>,
 ) -> Result<(), E> {
@@ -60,7 +62,7 @@ pub fn refuse_named<R: Runtime, E: From<PageError> + From<OrphanEntry>>(
         hook();
     }
     let pid = Pid::of(tid);
-    let gone = || vacant(pager, (heap, tid));
+    let gone = || vacant(pager, heap, tid);
     let Some(foreign) = gone()? else {
         return Ok(());
     };

@@ -268,7 +268,7 @@ fn a_store_page_found_refused_leaves_a_page_no_longer_of_the_store_alone() {
         let other = Heap::create(&pager, 42, 40, fields()).unwrap();
         let large = other.large();
         large
-            .write(&pager, (Xid::from_raw(1), HeapNo::from_raw(42)), &[1; 100])
+            .write(&pager, Xid::from_raw(1), HeapNo::from_raw(42), &[1; 100])
             .unwrap();
         let pages = large.pages(&pager).unwrap();
         assert_eq!(1, pages.len(), "one store page");

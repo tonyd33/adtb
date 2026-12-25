@@ -553,9 +553,9 @@ impl Counted {
 }
 
 impl Reads for Counted {
-    fn saw(&self, at: (Pid, HeapNo), writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
         self.seen.fetch_add(1, Ordering::Relaxed);
-        self.inner.saw(at, writers)
+        self.inner.saw(at, heap, writers)
     }
 
     fn scanning(&self, heap: HeapNo) -> Result<Option<ScanId>, Conflict> {

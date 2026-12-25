@@ -216,16 +216,17 @@ impl<R: Runtime> std::fmt::Debug for Store<R> {
 
 impl<R: Runtime> Store<R> {
     /// Returns the store of a serializable transaction's statements: it reads every heap and
-    /// index of `bindings` at `reader`'s snapshot, records SIREAD locks as `serial` in its
-    /// serializer, calls the step hook of `steps`, and reads the past through `past`.
+    /// index of `bindings` at `reader`'s snapshot, records SIREAD locks as `serial` in
+    /// `serializer`, calls the step hook of `steps`, and reads the past through `past`.
     pub fn serializable(
         reader: Reader<Logged<R>>,
-        serial: (Arc<Ranked<Serializer>>, SerialId),
+        serializer: Arc<Ranked<Serializer>>,
+        serial: SerialId,
         steps: Arc<Steps>,
         bindings: Bindings,
         past: Option<Arc<dyn PastReads<R>>>,
     ) -> Store<R> {
-        let mut store = Store::at_snapshot(reader, Some(serial), steps, bindings);
+        let mut store = Store::at_snapshot(reader, Some((serializer, serial)), steps, bindings);
         store.past = past;
         store
     }
@@ -542,7 +543,7 @@ impl<R: Runtime> Store<R> {
                 if !judged.insert(v.tid) {
                     continue;
                 }
-                match self.reads.saw((pid, heap.id()), &v.header.writers)? {
+                match self.reads.saw(pid, heap.id(), &v.header.writers)? {
                     Some(true) => {
                         if let ControlFlow::Break(b) = each(v)? {
                             return Ok(ControlFlow::Break(b));
@@ -567,14 +568,13 @@ impl<R: Runtime> Store<R> {
         sum: &[Arc<Heap>],
         start: Tid,
     ) -> Result<Option<(Link, Vec<Value>)>, Error> {
-        let saw = |l: &Link, _: &[Value]| match self
-            .reads
-            .saw((Pid::of(l.tid), l.heap), &l.header.writers)
-        {
-            Ok(Some(visible)) => Ok(visible),
-            Ok(None) => Err(Unseen::Gone),
-            Err(e) => Err(Unseen::Failed(e)),
-        };
+        let saw =
+            |l: &Link, _: &[Value]| match self.reads.saw(Pid::of(l.tid), l.heap, &l.header.writers)
+            {
+                Ok(Some(visible)) => Ok(visible),
+                Ok(None) => Err(Unseen::Gone),
+                Err(e) => Err(Unseen::Failed(e)),
+            };
         loop {
             match walk(&self.pager, heap.id(), sum, start, saw) {
                 Ok(walked) => return Ok(walked),
@@ -597,7 +597,7 @@ impl<R: Runtime> Store<R> {
         each: impl FnMut(Batch) -> Result<ControlFlow<StopsEarly>, Error>,
     ) -> Result<(), Error> {
         if let Some(past) = self.past_heap(id)? {
-            return self.scan_past(id, &listing.pages, past, (rows, grant, sp), each);
+            return self.scan_past(id, &listing.pages, past, rows, grant, sp, each);
         }
         let flow = self.scan_pages(id, &listing.pages, rows, grant, each)?;
         if let ControlFlow::Break((early, n)) = flow {
@@ -616,7 +616,9 @@ impl<R: Runtime> Store<R> {
         id: HeapId,
         pages: &[Pid],
         past: &StoredHeap,
-        (rows, grant, sp): (usize, &Arc<Grant>, &Spill<R>),
+        rows: usize,
+        grant: &Arc<Grant>,
+        sp: &Spill<R>,
         mut each: impl FnMut(Batch) -> Result<ControlFlow<StopsEarly>, Error>,
     ) -> Result<(), Error> {
         let h = self.heap(id)?;
@@ -702,15 +704,20 @@ impl<R: Runtime> Store<R> {
             };
             let seen = loop {
                 let Some(v) = stored.heap.read(&self.pager, e.tid)? else {
-                    let at = (&*stored.heap, e.tid);
-                    refuse_named(&self.pager, at, ix.index.tree().owner(), || {
-                        let found = past.probe(&self.pager, key)?;
-                        Ok::<_, Error>(found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)))
-                    })?;
+                    refuse_named(
+                        &self.pager,
+                        &stored.heap,
+                        e.tid,
+                        ix.index.tree().owner(),
+                        || {
+                            let found = past.probe(&self.pager, key)?;
+                            Ok::<_, Error>(found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)))
+                        },
+                    )?;
                     break None;
                 };
-                let at = (Pid::of(v.tid), stored.heap.id());
-                if let Some(visible) = self.reads.saw(at, &v.header.writers)? {
+                let at = Pid::of(v.tid);
+                if let Some(visible) = self.reads.saw(at, stored.heap.id(), &v.header.writers)? {
                     break visible.then_some(v);
                 }
             };
@@ -756,7 +763,7 @@ impl<R: Runtime> Store<R> {
                         {
                             continue;
                         }
-                        match self.reads.saw((pid, stored.heap.id()), &v.header.writers)? {
+                        match self.reads.saw(pid, stored.heap.id(), &v.header.writers)? {
                             Some(true) => return Ok(Some((heap, v.row))),
                             Some(false) => {}
                             None => continue 'read,
@@ -843,7 +850,7 @@ impl<R: Runtime> Store<R> {
             && let Some((index, entry)) = &at.entry
         {
             let ix = &self.index(*index)?.index;
-            refuse_named(&self.pager, (heap, tid), ix.tree().owner(), || {
+            refuse_named(&self.pager, heap, tid, ix.tree().owner(), || {
                 let found = ix.probe(&self.pager, &entry.key)?;
                 Ok::<_, Error>(
                     found
@@ -891,7 +898,7 @@ impl<R: Runtime> Store<R> {
     ) -> Result<(), Error> {
         let bytes = self.encode_prefix(id, prefix)?;
         let end = prefix_end(&bytes);
-        self.entries(id, (Bound::Included(bytes), end), routes, bounds, each)
+        self.entries(id, Bound::Included(bytes), end, routes, bounds, each)
     }
 
     /// Pass the entries of index `id` whose leading key fields are `prefix` and whose next
@@ -903,7 +910,8 @@ impl<R: Runtime> Store<R> {
         &self,
         id: IndexId,
         prefix: &[Value],
-        (lo, hi): (Edge, Edge),
+        lo: Edge,
+        hi: Edge,
         routes: &Routes,
         bounds: ProbeBounds<'_>,
         each: &mut dyn FnMut(Named) -> Result<(), Error>,
@@ -934,7 +942,7 @@ impl<R: Runtime> Store<R> {
             Some((v, true)) => prefix_end(&at(&v)?),
             Some((v, false)) => Bound::Excluded(at(&v)?),
         };
-        self.entries(id, (start, end), routes, bounds, each)
+        self.entries(id, start, end, routes, bounds, each)
     }
 
     fn encode_prefix(&self, id: IndexId, prefix: &[Value]) -> Result<Vec<u8>, Error> {
@@ -947,7 +955,8 @@ impl<R: Runtime> Store<R> {
     fn entries(
         &self,
         id: IndexId,
-        (lo, hi): (Bound<Vec<u8>>, Bound<Vec<u8>>),
+        lo: Bound<Vec<u8>>,
+        hi: Bound<Vec<u8>>,
         routes: &Routes,
         bounds: ProbeBounds<'_>,
         each: &mut dyn FnMut(Named) -> Result<(), Error>,
@@ -962,7 +971,7 @@ impl<R: Runtime> Store<R> {
                 .pager
                 .is_quarantined(Quarantine::Index(ix.index.tree().owner()))
         {
-            for n in self.entries_from_heaps(id, rows, (&lo, &hi), routes, bounds)? {
+            for n in self.entries_from_heaps(id, rows, &lo, &hi, routes, bounds)? {
                 each(n)?;
             }
             return Ok(());
@@ -1016,13 +1025,14 @@ impl<R: Runtime> Store<R> {
         &self,
         id: IndexId,
         rows: &IndexedRows,
-        range: (&Bound<Vec<u8>>, &Bound<Vec<u8>>),
+        lo: &Bound<Vec<u8>>,
+        hi: &Bound<Vec<u8>>,
         routes: &Routes,
         bounds: ProbeBounds<'_>,
     ) -> Result<Held<Vec<Named>>, Error> {
         let schema = self.index(id)?.index.schema();
         let types = self.key_types(id)?;
-        let (lo, hi) = range;
+
         let mut found: Held<Vec<Found>> = bounds.grant.held();
         for (&c, &heap) in rows.heaps.iter().filter(|(c, _)| routes.contains_key(c)) {
             let listing = self.pages(heap)?;
@@ -1036,7 +1046,7 @@ impl<R: Runtime> Store<R> {
                     let _page = bounds.grant.take(size)?;
                     let mut on_page = Vec::new();
                     for v in versions {
-                        match self.reads.saw((pid, stored.id()), &v.header.writers)? {
+                        match self.reads.saw(pid, stored.id(), &v.header.writers)? {
                             Some(true) => {}
                             Some(false) => continue,
                             None => continue 'read,

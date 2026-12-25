@@ -34,6 +34,7 @@ pub(in crate::heap) use decode::before_next_row_refusal;
 pub use heap_no::HeapNo;
 pub use limits::{Oversize, RowLimits};
 use limits::{arrangement_of, oversize, smallest};
+use put::Ready;
 
 #[cfg(any(test, feature = "testing"))]
 mod observe;
@@ -216,14 +217,15 @@ impl Heap {
         store: u32,
         row: Vec<FieldType>,
     ) -> Result<Heap, Error> {
-        Heap::create_with_fanout(pager, (id, store), row, fanout(pager.page_size()))
+        Heap::create_with_fanout(pager, id, store, row, fanout(pager.page_size()))
     }
 
     /// Create an empty heap and its store, of ids `ids`, whose directory pages hold `fanout`
     /// entries each.
     pub fn create_with_fanout<R: Runtime>(
         pager: &Pager<R>,
-        (id, store): (u32, u32),
+        id: u32,
+        store: u32,
         row: Vec<FieldType>,
         fanout: u16,
     ) -> Result<Heap, Error> {
@@ -301,7 +303,8 @@ impl Heap {
     /// Precondition: `held` is every latch or lock the caller holds.
     pub fn refuse_unreserved<R: Runtime>(
         pager: &Pager<R>,
-        (pid, slots): (Pid, Slots),
+        pid: Pid,
+        slots: Slots,
         held: impl Sized,
         e: StatusError,
     ) -> Refused {
@@ -508,7 +511,7 @@ impl Heap {
             let Stored::Inline(bytes) = &stored[j] else {
                 unreachable!()
             };
-            stored[j] = Stored::Out(self.large.write(pager, (xid, self.id()), bytes)?);
+            stored[j] = Stored::Out(self.large.write(pager, xid, self.id(), bytes)?);
         }
         let held = stored
             .iter()
@@ -547,7 +550,8 @@ impl Heap {
     /// through `stage` when its format byte names another row format.
     fn listed<'g, 'p, R: Runtime>(
         &self,
-        (stage, pager): (&mut Stage<'p, R>, &'p Pager<R>),
+        stage: &mut Stage<'p, R>,
+        pager: &'p Pager<R>,
         pid: Pid,
         page: &'g impl Owned,
     ) -> Result<Option<HeapPage<'g>>, PageError> {
@@ -572,7 +576,7 @@ impl Heap {
         flags: Flags,
     ) -> Result<Option<Tid>, Error> {
         let mut page = stage.read(pager, Rank::Heap(pid))?;
-        if self.listed((stage, pager), pid, &page)?.is_none() {
+        if self.listed(stage, pager, pid, &page)?.is_none() {
             return Ok(None);
         }
         let mut heap_page = HeapPageMut::any(&mut page).expect("a listed page is a heap page");
@@ -603,7 +607,7 @@ impl Heap {
         let mut write = HeapWrite::new(pager);
         write.latch(&[(self, pid)])?;
         let page = write.stage().read(pager, Rank::Heap(pid))?;
-        if self.listed((write.stage(), pager), pid, &page)?.is_none() {
+        if self.listed(write.stage(), pager, pid, &page)?.is_none() {
             return Ok(());
         }
         Ok(write.commit_refused(self, pid)?)
@@ -767,7 +771,7 @@ impl Heap {
             let fates = match prune::judge(page, &mut judge) {
                 Ok(fates) => fates,
                 Err(e) => {
-                    match Heap::refuse_unreserved(pager, (pid, Slots::Versions(self.id)), (), e) {
+                    match Heap::refuse_unreserved(pager, pid, Slots::Versions(self.id), (), e) {
                         Refused::Page(e) => return Err(e),
                         Refused::Gone => continue,
                     }
@@ -807,7 +811,7 @@ impl Heap {
         let mut write = HeapWrite::new(pager);
         write.latch(&[(self, pid)])?;
         let copy = write.stage().read(pager, Rank::Heap(pid))?;
-        let Some(page) = self.listed((write.stage(), pager), pid, &copy)? else {
+        let Some(page) = self.listed(write.stage(), pager, pid, &copy)? else {
             return Ok(Pruned::default());
         };
         let fates = match prune::judge(page, judge) {
@@ -964,10 +968,14 @@ impl Heap {
         judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<Tid>, Error> {
         let (body, held) = self.body(pager, xid, row, &[])?;
-        let ready = (version_bytes(Header::new(xid), &body), held);
+        let ready = Ready {
+            version: version_bytes(Header::new(xid), &body),
+            held,
+        };
         let (tids, committed) = self.put_run(pager, &ready, &[], judge)?;
         Undoable::committed(
-            (committed, self.id()),
+            committed,
+            self.id(),
             tids[0],
             None,
             Some(Undo::Kill(tids[0], xid)),

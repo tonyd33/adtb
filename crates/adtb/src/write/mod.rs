@@ -1377,7 +1377,8 @@ impl<R: Runtime> Database<R> {
         };
         Arc::new(exec::Store::serializable(
             reader,
-            (self.session.ser.clone(), sid),
+            self.session.ser.clone(),
+            sid,
             self.session.steps.clone(),
             self.bindings.clone(),
             self.pasts(self.pager.position(upto)),

@@ -194,7 +194,8 @@ type Stretch = (Vec<(Link, Vec<Value>)>, Option<Tid>);
 /// to. A version in `seen` ends the chain; each version returned is added to it.
 fn stretch<R: Runtime>(
     pager: &Pager<R>,
-    (heap, sum): (HeapNo, &[impl Borrow<Heap>]),
+    heap: HeapNo,
+    sum: &[impl Borrow<Heap>],
     seen: &mut BTreeSet<Tid>,
     mut prior: Option<Link>,
     mut at: Tid,
@@ -268,7 +269,7 @@ pub fn walk<R: Runtime, E: From<PageError>>(
     let mut prior = None;
     let mut seen = BTreeSet::new();
     loop {
-        let (found, next) = stretch(pager, (heap, sum), &mut seen, prior, at)?;
+        let (found, next) = stretch(pager, heap, sum, &mut seen, prior, at)?;
         prior = found.last().map(|(link, _)| *link);
         for (link, row) in found {
             if accept(&link, &row)? {
