@@ -12,7 +12,7 @@ use super::pager::Pager;
 use super::{Lsn, Pid};
 
 /// The file format this build writes, and the only one it opens.
-pub const FILE_FORMAT: u16 = 8;
+pub const FILE_FORMAT: u16 = 9;
 
 /// The bytes of a header copy at the start of its page; the rest of the page is unused.
 pub(super) const REGION: usize = 4096;

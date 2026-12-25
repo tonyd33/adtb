@@ -14,8 +14,8 @@ use adtb_testkit::scratch::Scratch;
 
 use crate::api::Gathered;
 use crate::catalog::{
-    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, TRUNCATE_DIGEST, TRUNCATE_HEAD,
-    TRUNCATE_THROUGH,
+    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, Seal, SealedEntry, TRUNCATE_DIGEST,
+    TRUNCATE_HEAD, TRUNCATE_THROUGH,
 };
 use crate::exec::Val;
 use crate::test_world::{api, open};
@@ -33,6 +33,12 @@ const NOTES: &str = r"module app
 add type Note = { id: Key notes, body: Text }
 add relation notes : Note key id generate sequence
 grant read users to web
+";
+
+const LABELS: &str = r"module app
+add type Label = { id: Key labels, word: Text }
+add relation labels : Label key id generate sequence
+grant read users to bob
 ";
 
 const BUNDLE: &str = "web-1.0";
@@ -84,7 +90,7 @@ fn version_hash(log: &[&str]) -> String {
 
 /// Write a row of each constructor of `AuditEvent` but `SchemaOp`, `Truncate`, `Export` and
 /// `Retire` into `db`, whose schema is `log` and whose roles `web` and `bob` hold no grant but
-/// `web`'s of `read` on `users`: a role grant's, a registration's, a login's, an
+/// `web`'s and `bob`'s of `read` on `users`: a role grant's, a registration's, a login's, an
 /// ad hoc call's, a denied call's and commits'.
 fn every_event(rt: &SimRuntime, db: &Database<SimRuntime>, log: &[&str]) {
     let authority = db.role_authority();
@@ -120,17 +126,18 @@ fn every_event(rt: &SimRuntime, db: &Database<SimRuntime>, log: &[&str]) {
 }
 
 /// What a verify reads of a database with three sealed blocks or more past an archive of its
-/// first, an open entry, the digest exported at its last sealed block and the archive's text.
-struct Ledgered {
-    db: Database<SimRuntime>,
-    file: Gathered,
-    digest: Vec<u8>,
-    archive: String,
+/// first and of the first two entries of its second, one of several rows and one of one, an open
+/// entry, the digest exported at its last sealed block and the archive's text.
+pub(super) struct Ledgered {
+    pub(super) db: Database<SimRuntime>,
+    pub(super) file: Gathered,
+    pub(super) digest: Vec<u8>,
+    pub(super) archive: String,
 }
 
 /// Returns the database of seed `seed` in `dir`, built as [`Ledgered`] states. The caller closes
 /// it.
-fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
+pub(super) fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
     let mut rng = Rng::new(seed);
     let options = OpenOptions {
         file_root: Some(dir.path().to_owned()),
@@ -149,16 +156,20 @@ fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
     }
     db.close().expect("the database closes");
     let db = open::opened(rt, open::FILE, &Log::new([USERS, NOTES]), &options);
-    every_event(rt, &db, &[USERS, NOTES]);
+    inserts(&db, &mut rng);
+    inserts(&db, &mut rng);
+    db.close().expect("the database closes");
+    let db = open::opened(rt, open::FILE, &Log::new([USERS, NOTES, LABELS]), &options);
+    every_event(rt, &db, &[USERS, NOTES, LABELS]);
     inserts(&db, &mut rng);
     sleep(rt, Duration::from_millis(1100));
     export(&db);
-    let first = (db.ledger_gathered().ledger.seals.iter())
-        .min_by_key(|s| s.number)
-        .expect("block 0 is sealed")
-        .clone();
-    let through = (db.ledger_gathered().ledger.descriptors.iter())
-        .filter(|d| d.position <= first.last)
+    let mut sealed = db.ledger_gathered().ledger;
+    sealed.descriptors.sort_by_key(|d| d.position);
+    let first = (sealed.seals.iter().min_by_key(|s| s.number)).expect("block 0 is sealed");
+    let second = (sealed.descriptors.iter()).position(|d| d.position > first.last);
+    let second = second.expect("block 1 holds an entry");
+    let through = (sealed.descriptors[..second + 2].iter())
         .flat_map(|d| d.seqs.clone())
         .max()
         .expect("block 0 holds a row");
@@ -186,7 +197,21 @@ fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
     }
 }
 
-fn seq_of(row: &Val) -> i64 {
+/// Returns the number of each row `archive` holds that no entry of `file` names.
+pub(super) fn archived_seqs(archive: &str, file: &Gathered) -> Vec<i64> {
+    let named: BTreeSet<i64> = (file.ledger.descriptors.iter())
+        .flat_map(|d| d.seqs.iter().copied())
+        .collect();
+    (archive.split("seq: audit.key(").skip(1))
+        .map(|rest| {
+            let (seq, _) = rest.split_once(')').expect("a key closes");
+            seq.parse().expect("an audit key is a number")
+        })
+        .filter(|seq| !named.contains(seq))
+        .collect()
+}
+
+pub(super) fn seq_of(row: &Val) -> i64 {
     match row {
         Val::Ctor(_, fields) => match fields.first() {
             Some(&Val::Int(seq)) => seq,
@@ -196,12 +221,12 @@ fn seq_of(row: &Val) -> i64 {
     }
 }
 
-fn at(p: At) -> String {
+pub(super) fn at(p: At) -> String {
     format!("{}/{}", p.epoch, p.lsn)
 }
 
 /// Returns `row` with its `at` field, its second, one bit flipped.
-fn flipped(row: &Val) -> Val {
+pub(super) fn flipped(row: &Val) -> Val {
     let Val::Ctor(c, fields) = row else {
         panic!("an audit row is a constructor: {row}")
     };
@@ -221,6 +246,29 @@ fn renumbered(row: &Val, seq: i64) -> Val {
     let mut fields = fields.to_vec();
     fields[0] = Val::Int(seq);
     Val::Ctor(*c, fields.into())
+}
+
+/// Returns the BLAKE3-256 of the wire encodings, in `seq` order, of the rows `d` names that `file`,
+/// read from `db`, holds.
+pub(super) fn stated_rows(db: &Database<SimRuntime>, file: &Gathered, d: &Descriptor) -> [u8; 32] {
+    let mut rows: Vec<&Val> = (file.rows.iter())
+        .filter(|r| d.seqs.contains(&seq_of(r)))
+        .collect();
+    rows.sort_by_key(|r| seq_of(r));
+    let encoded: Vec<Vec<u8>> = rows.iter().map(|r| db.audit_encoding(r)).collect();
+    *blake3::hash(&encoded.concat()).as_bytes()
+}
+
+/// Returns the hash of the entry of `d` as security.md states it, `rows` the hash of its rows:
+/// BLAKE3-256 of the position, the count of rows and the number of each, each integer as eight
+/// little-endian bytes, then `rows`.
+pub(super) fn stated_entry(d: &Descriptor, rows: &[u8; 32]) -> [u8; 32] {
+    let mut bytes = [d.position.epoch, d.position.lsn, d.seqs.len() as u64]
+        .map(u64::to_le_bytes)
+        .concat();
+    bytes.extend(d.seqs.iter().flat_map(|s| s.to_le_bytes()));
+    bytes.extend(rows);
+    *blake3::hash(&bytes).as_bytes()
 }
 
 /// Returns the RFC 6962 Merkle tree hash of `leaves` with BLAKE3-256, as security.md states it.
@@ -258,8 +306,6 @@ enum Kind {
     /// A commit's one row deleted, and its number in its descriptor changed to an archived row's,
     /// verified with the archive.
     NumberChanged,
-    /// The same verified without the archive, which finds nothing.
-    NumberChangedUnseen,
     DescriptorPosition,
     DescriptorMoved,
     EntryHash,
@@ -275,7 +321,7 @@ enum Kind {
 }
 
 /// The kinds the search draws an edit of; it edits a byte of every row of a sealed block.
-const DRAWN: [Kind; 21] = [
+const DRAWN: [Kind; 20] = [
     Kind::RowDeleted,
     Kind::RowHidden,
     Kind::RowInserted,
@@ -285,7 +331,6 @@ const DRAWN: [Kind; 21] = [
     Kind::NumbersDropped,
     Kind::NumberAdded,
     Kind::NumberChanged,
-    Kind::NumberChangedUnseen,
     Kind::DescriptorPosition,
     Kind::DescriptorMoved,
     Kind::EntryHash,
@@ -336,6 +381,13 @@ fn within(found: Vec<String>) -> Verdict {
         found: found.into_iter().collect(),
         exact: false,
     }
+}
+
+fn rows_differ(b: u64, d: &Descriptor) -> String {
+    format!(
+        "block {b}: the rows of the commit at {} differ from their hash in the seal",
+        at(d.position)
+    )
 }
 
 fn entry_differs(b: u64, d: &Descriptor) -> String {
@@ -398,9 +450,10 @@ impl Copy<'_> {
         held
     }
 
-    /// Returns each row of a sealed block of the file, with the block and the descriptor of its
+    /// Returns each row the file holds of a sealed block, with the block and the descriptor of its
     /// entry.
     fn sealed_rows(&self) -> Vec<(i64, u64, Descriptor)> {
+        let present: BTreeSet<i64> = self.file.rows.iter().map(seq_of).collect();
         (self.seals.iter())
             .flat_map(|s| {
                 (self.held(s).into_iter()).flat_map(move |d| {
@@ -410,6 +463,15 @@ impl Copy<'_> {
                         .map(move |q| (q, s.number, d.clone()))
                 })
             })
+            .filter(|(q, ..)| present.contains(q))
+            .collect()
+    }
+
+    /// Returns the entries of the file's first block whose rows the archive took.
+    fn archived_entries(&self) -> Vec<Descriptor> {
+        let present: BTreeSet<i64> = self.file.rows.iter().map(seq_of).collect();
+        (self.held(&self.seals[0]).into_iter())
+            .filter(|d| d.seqs.iter().all(|q| !present.contains(q)))
             .collect()
     }
 
@@ -437,16 +499,6 @@ impl Copy<'_> {
         (self.file.ledger.descriptors.iter_mut())
             .find(|x| *x == d)
             .expect("the ledger holds the descriptor")
-    }
-
-    /// Returns the number of each row the archive holds.
-    fn archived_seqs(&self) -> Vec<i64> {
-        (self.archive.split("seq: audit.key(").skip(1))
-            .map(|rest| {
-                let (seq, _) = rest.split_once(')').expect("a key closes");
-                seq.parse().expect("an audit key is a number")
-            })
-            .collect()
     }
 
     /// Returns the block that holds the `Truncate` row the archive wrote.
@@ -537,7 +589,6 @@ impl Copy<'_> {
             | Kind::DescriptorSeqs
             | Kind::NumbersDropped
             | Kind::NumberAdded
-            | Kind::NumberChangedUnseen
             | Kind::DescriptorPosition
             | Kind::DescriptorMoved => (self.edit_rows(kind, rng), false),
             Kind::NumberChanged => (self.edit_rows(kind, rng), true),
@@ -589,7 +640,7 @@ impl Copy<'_> {
                 let (ra, rb) = (self.file.rows[ia].clone(), self.file.rows[ib].clone());
                 self.file.rows[ia] = renumbered(&rb, a.0);
                 self.file.rows[ib] = renumbered(&ra, b.0);
-                within(vec![entry_differs(a.1, &a.2), entry_differs(b.1, &b.2)])
+                within(vec![rows_differ(a.1, &a.2), rows_differ(b.1, &b.2)])
             }
             Kind::Truncated => {
                 let from = self.drawn_block(rng);
@@ -606,8 +657,7 @@ impl Copy<'_> {
             Kind::DescriptorSeqs
             | Kind::NumbersDropped
             | Kind::NumberAdded
-            | Kind::NumberChanged
-            | Kind::NumberChangedUnseen => self.edit_numbers(kind, rng),
+            | Kind::NumberChanged => self.edit_numbers(kind, rng),
             Kind::DescriptorPosition => {
                 let (_, b, d) = rng.pick(&rows).clone();
                 let s = self.seals.iter().find(|s| s.number == b).unwrap().clone();
@@ -652,7 +702,11 @@ impl Copy<'_> {
                     .find(|x| **x == d)
                     .unwrap();
                 edited.seqs.pop();
-                exact(vec![entry_differs(b, &d), unnamed(dropped)])
+                exact(vec![
+                    entry_differs(b, &d),
+                    rows_differ(b, &d),
+                    unnamed(dropped),
+                ])
             }
             Kind::NumbersDropped => {
                 let (_, b, d) = rng.pick(&rows).clone();
@@ -662,28 +716,26 @@ impl Copy<'_> {
             }
             Kind::NumberAdded => {
                 let (seq, b, d) = rng.pick(&rows).clone();
-                let archived = *rng.pick(&self.archived_seqs());
+                let archived = *rng.pick(&archived_seqs(&self.archive, &self.file));
                 let i = self.row_index(seq);
                 self.file.rows[i] = flipped(&self.file.rows[i]);
                 let edited = self.descriptor_mut(&d);
                 edited.seqs.push(archived);
-                exact(split(b, edited, &[archived]).into_iter().collect())
+                let mut found = vec![entry_differs(b, edited)];
+                found.extend(split(b, edited, &[archived]));
+                exact(found)
             }
-            Kind::NumberChanged | Kind::NumberChangedUnseen => {
+            Kind::NumberChanged => {
                 let covered = self.truncate_block();
                 let alone: Vec<_> = (rows.iter())
                     .filter(|(_, b, d)| *b < covered && d.seqs.len() == 1)
                     .collect();
                 let (seq, b, d) = (*rng.pick(&alone)).clone();
-                let archived = *rng.pick(&self.archived_seqs());
+                let archived = *rng.pick(&archived_seqs(&self.archive, &self.file));
                 let i = self.row_index(seq);
                 self.file.rows.remove(i);
                 self.descriptor_mut(&d).seqs = vec![archived];
-                if kind == Kind::NumberChanged {
-                    within(vec![entry_differs(b, &d)])
-                } else {
-                    exact(Vec::new())
-                }
+                within(vec![entry_differs(b, &d)])
             }
             _ => unreachable!("{kind:?} edits no number"),
         }
@@ -709,6 +761,15 @@ impl Copy<'_> {
         let mut found = vec![hidden];
         if self.archived_to() == 0 {
             let last = self.seals[0].number - 1;
+            let archived = self.archived_entries();
+            let least = archived.iter().flat_map(|d| &d.seqs).min();
+            found.push(format!(
+                "block {}: {} of its entries lack a row, the first gone row {}, and {}",
+                self.seals[0].number,
+                archived.len(),
+                least.expect("the archive took an entry of the first block left"),
+                uncovered()
+            ));
             found.push(format!(
                 "blocks 0 to {last}: they are gone, and {}",
                 uncovered()
@@ -751,7 +812,7 @@ impl Copy<'_> {
                 let s = rng.pick(&self.seals).clone();
                 let i = rng.below(s.entries.len() as u64) as usize;
                 let d = self.held(&s)[i].clone();
-                self.seal_mut(s.number).entries[i][0] ^= 1;
+                self.seal_mut(s.number).entries[i].hash[0] ^= 1;
                 exact(vec![
                     entry_differs(s.number, &d),
                     format!(
@@ -879,21 +940,11 @@ impl Copy<'_> {
         let (seq, b, d) = rng.pick(&rows).clone();
         let i = self.row_index(seq);
         self.file.rows[i] = flipped(&self.file.rows[i]);
-        let by_seq: BTreeMap<i64, Val> = self
-            .file
-            .rows
-            .iter()
-            .map(|r| (seq_of(r), r.clone()))
-            .collect();
-        let mut seqs = d.seqs.clone();
-        seqs.sort_unstable();
-        let mut entry = [d.position.epoch, d.position.lsn]
-            .map(u64::to_le_bytes)
-            .concat();
-        for q in &seqs {
-            entry.extend(self.db.audit_encoding(&by_seq[q]));
-        }
-        let hash = *blake3::hash(&entry).as_bytes();
+        let rehashed = stated_rows(self.db, &self.file, &d);
+        let restated = SealedEntry {
+            hash: stated_entry(&d, &rehashed),
+            rows: rehashed,
+        };
         let s = self.seals.iter().find(|s| s.number == b).unwrap().clone();
         let e = self.held(&s).iter().position(|x| *x == d).unwrap();
         let (mut previous, anchor) = (None, self.anchor);
@@ -903,8 +954,8 @@ impl Copy<'_> {
                 .map(|s| s.hash);
             let seal = self.seal_mut(n);
             if n == b {
-                seal.entries[e] = hash;
-                seal.root = stated_root(&seal.entries);
+                seal.entries[e] = restated;
+                seal.root = stated_root(&seal.hashes());
             }
             let prev = previous.or(before).unwrap_or(anchor);
             seal.hash = super::ledger::stated_hash(prev, seal);
@@ -1015,7 +1066,7 @@ fn ledger_verify_finds_every_edit_of_the_search_and_passes_an_unedited_ledger() 
                 });
                 c.file.rows[i] = flipped(&c.file.rows[i]);
                 let verdict = Verdict {
-                    found: [entry_differs(b, &d)].into(),
+                    found: [rows_differ(b, &d)].into(),
                     exact: true,
                 };
                 check(

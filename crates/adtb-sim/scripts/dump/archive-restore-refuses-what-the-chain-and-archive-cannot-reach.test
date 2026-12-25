@@ -89,7 +89,7 @@ advance 3s
 query
   from a in sys::archive select a
 ----
-ArchiveState { destination: "store", archived: Some { value: Position { epoch: 1, lsn: 360448 } }, lag: 3072, failure: None }
+ArchiveState { destination: "store", archived: Some { value: Position { epoch: 1, lsn: 360448 } }, lag: 3584, failure: None }
 
 restore bk to copy.adt at Position { epoch: 1, lsn: 999999999 } error RestorePointUnavailable { oldest: Position { epoch: 1, lsn: 311296 }, newest: Position { epoch: 1, lsn: 358400 } }
 
@@ -97,7 +97,7 @@ restore bk to copy.adt at version 2 error RestorePointUnavailable { oldest: Posi
 
 probe files store
 ----
-store/1c353521b95127ee22142ec21ced59d0/0000000000000001/0000000000000000-02f8cdad490d192a4efa9ccc13906b5a0778853319e4f04f70d85db0d1195516
+store/1c353521b95127ee22142ec21ced59d0/0000000000000001/0000000000000000-5391022a912f0e3cfa26ce5c670652adf8469fd3a1025b9b0f90ce0002d5a7b4
 store/1c353521b95127ee22142ec21ced59d0/0000000000000001/0000000000004000-67065630510cc48e3f4b68ccb6d1acd383e494b7b99c1aca65abb283f97ca832
 store/1c353521b95127ee22142ec21ced59d0/0000000000000001/0000000000008000-ec64b3a94a7de581a77636534d930a42e64f360d34fd595e21711b0ddcdc737d
 store/1c353521b95127ee22142ec21ced59d0/0000000000000001/000000000000c000-92f99df69d5102909e4a3a6d8254dd9bde3e1ebce5bc29bcc620810886214b87

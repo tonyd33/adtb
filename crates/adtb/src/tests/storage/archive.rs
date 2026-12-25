@@ -99,7 +99,9 @@ fn ledger_lines(descriptors: &[&Descriptor], seals: &[&Seal]) -> String {
         out.push_str(&format!("descriptor {e} {l} {}\n", seqs.join(",")));
     }
     for s in seals {
-        let entries: Vec<String> = s.entries.iter().map(|e| hex(e)).collect();
+        let entries: Vec<String> = (s.entries.iter())
+            .map(|e| format!("{}:{}", hex(&e.hash), hex(&e.rows)))
+            .collect();
         out.push_str(&format!(
             "seal {} {} {} {} {} {} {} {} {}\n",
             s.number,

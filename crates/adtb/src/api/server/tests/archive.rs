@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use adtb_testkit::Rng;
 use adtb_testkit::profile::{assert_reached, sweep_until};
 
-use crate::catalog::{At, Descriptor, LedgerRead, Seal};
+use crate::catalog::{At, Descriptor, LedgerRead, Seal, SealedEntry};
 
 use super::super::super::ledger::Digest;
 use super::{Cut, Exported, cut};
@@ -49,7 +49,13 @@ fn ledger(rng: &mut Rng) -> LedgerRead {
             first: block[0].position,
             last: block[block.len() - 1].position,
             version: 4,
-            entries: vec![[number as u8; 32]; block.len()],
+            entries: vec![
+                SealedEntry {
+                    hash: [number as u8; 32],
+                    rows: [number as u8 + 50; 32],
+                };
+                block.len()
+            ],
             root: [0; 32],
             hash: [number as u8 + 100; 32],
         });

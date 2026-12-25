@@ -9,7 +9,9 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_store::storage::{self, Pager};
 
-use crate::catalog::{At, AuditRow, COMMIT_POSITION, Catalog, Codec, Descriptor, LedgerRead, Seal};
+use crate::catalog::{
+    At, AuditRow, COMMIT_POSITION, Catalog, Codec, Descriptor, LedgerRead, Seal, SealedEntry,
+};
 use crate::exec::Val;
 use crate::runtime::Runtime;
 use crate::write;
@@ -20,8 +22,8 @@ use super::dump::sections;
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
-    Digest, Truncated, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash,
-    truncates,
+    Digest, Truncated, block_hash, by_seq, entry_hash, last_truncate, merkle_root,
+    read_ledger_text, rows_hash, truncates,
 };
 use super::sized::Sized;
 use super::{Database, Entered, Error, OpenError, TxnId, VerifyFileError, migrate, setup_of};
@@ -398,8 +400,8 @@ impl Excused {
 /// Add to `out` each finding of the blocks of `j` from `start`, the number and the previous hash
 /// of the first, and each descriptor before the last sealed position that no block holds.
 ///
-/// An entry whose every row is gone and which `excused` holds archived counts by its hash in the
-/// seal.
+/// An entry whose every row is gone and which `excused` holds archived counts by the hash of its
+/// rows in the seal.
 fn walk(
     schema: &CommittedSchema,
     j: &Joined<'_>,
@@ -461,7 +463,7 @@ fn walk(
                 at(last.position)
             ));
         }
-        if merkle_root(&s.entries) != s.root {
+        if merkle_root(&s.hashes()) != s.root {
             out.push(format!(
                 "block {b}: its root differs from the root of its entries' hashes"
             ));
@@ -490,16 +492,17 @@ fn listed(seqs: impl IntoIterator<Item = i64>) -> String {
     seqs.join(", ")
 }
 
-/// Add to `out` each finding of the entry of `d`, of block `b`, whose hash the seal stores as
-/// `stored`. An entry of some rows gone and some held is a finding whatever `excused` holds; one of
-/// every row gone counts by `stored` when `excused` holds them all archived. Returns a row gone
-/// that only a `Truncate` row past the digest's block accounts for.
+/// Add to `out` each finding of the entry of `d`, of block `b`, whose seal keeps `stored` of it. An
+/// entry of some rows gone and some held is a finding whatever `excused` holds; one of every row
+/// gone is a finding unless its position, its numbers and the stored hash of its rows hash to the
+/// stored hash and `excused` holds the rows all archived. Returns a row gone that only a
+/// `Truncate` row past the digest's block accounts for.
 fn entry(
     schema: &CommittedSchema,
     j: &Joined<'_>,
     b: u64,
     d: &Descriptor,
-    stored: &[u8; 32],
+    stored: &SealedEntry,
     excused: &Excused,
     out: &mut Vec<String>,
 ) -> Option<i64> {
@@ -513,37 +516,45 @@ fn entry(
             None => gone.push(seq),
         }
     }
-    if !gone.is_empty() && !rows.is_empty() {
+    let differs = entry_hash(d.position, &d.seqs, &stored.rows) != stored.hash;
+    if differs {
         out.push(format!(
-            "block {b}: the commit at {p} lacks rows {} and holds rows {}, and an archive takes \
-             every row of a commit or none",
-            listed(gone),
-            listed(rows.iter().map(|(seq, _)| *seq))
+            "block {b}: the entry of the commit at {p} differs from its hash in the seal"
         ));
-        return None;
     }
-    let whole = !gone.is_empty();
-    for seq in gone {
-        match excused.gone(b, seq) {
-            Gone::Archived => {}
-            Gone::Uncovered => return Some(seq),
-            Gone::Unexplained => {
-                out.push(format!(
-                    "block {b}: row {seq}, which the commit at {p} wrote, is gone"
-                ));
-                return None;
+    if !gone.is_empty() {
+        if !rows.is_empty() {
+            out.push(format!(
+                "block {b}: the commit at {p} lacks rows {} and holds rows {}, and an archive \
+                 takes every row of a commit or none",
+                listed(gone),
+                listed(rows.iter().map(|(seq, _)| *seq))
+            ));
+            return None;
+        }
+        if differs {
+            return None;
+        }
+        for seq in gone {
+            match excused.gone(b, seq) {
+                Gone::Archived => {}
+                Gone::Uncovered => return Some(seq),
+                Gone::Unexplained => {
+                    out.push(format!(
+                        "block {b}: row {seq}, which the commit at {p} wrote, is gone"
+                    ));
+                    return None;
+                }
             }
         }
-    }
-    if whole {
         return None;
     }
-    match rows_hash(schema, d.position, rows.iter().copied()) {
+    match rows_hash(schema, rows.iter().copied()) {
         Err(_) => out.push(format!(
             "block {b}: a row the commit at {p} wrote has no wire encoding"
         )),
-        Ok(hash) if hash != *stored => out.push(format!(
-            "block {b}: the entry of the commit at {p} differs from its hash in the seal"
+        Ok(hash) if hash != stored.rows => out.push(format!(
+            "block {b}: the rows of the commit at {p} differ from their hash in the seal"
         )),
         Ok(_) => {}
     }

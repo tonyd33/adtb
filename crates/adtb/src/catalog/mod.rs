@@ -108,7 +108,7 @@ pub(crate) use kept::{KeptField, KeptRow};
 pub(crate) use keyed::Writer;
 pub(crate) use keying::{IndexKeys, element_types};
 use keying::{index_keys, row_key};
-pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal};
+pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal, SealedEntry};
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;

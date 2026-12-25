@@ -37,16 +37,24 @@ pub(crate) struct Descriptor {
     pub(crate) seqs: Vec<i64>,
 }
 
+/// What the seal of a block keeps of one of its entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SealedEntry {
+    pub(crate) hash: [u8; 32],
+    /// The hash of the rows the entry's commit wrote.
+    pub(crate) rows: [u8; 32],
+}
+
 /// The seal of block `number`: its `count` descriptors from position `first` to `last`, the
-/// catalog version its rows are encoded at, the hash of each entry in commit order, their Merkle
-/// root and the block's hash.
+/// catalog version its rows are encoded at, the hashes of each entry in commit order, the Merkle
+/// root of the entries' own and the block's hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Seal {
     pub(crate) number: u64,
     pub(crate) first: At,
     pub(crate) last: At,
     pub(crate) version: u64,
-    pub(crate) entries: Vec<[u8; 32]>,
+    pub(crate) entries: Vec<SealedEntry>,
     pub(crate) root: [u8; 32],
     pub(crate) hash: [u8; 32],
 }
@@ -127,6 +135,11 @@ impl Descriptor {
 }
 
 impl Seal {
+    /// Returns the hash of each entry, the leaves of the root.
+    pub(crate) fn hashes(&self) -> Vec<[u8; 32]> {
+        self.entries.iter().map(|e| e.hash).collect()
+    }
+
     fn encode(&self) -> Result<Vec<Value>, Error> {
         Ok(vec![
             int(self.number)?,
@@ -134,7 +147,7 @@ impl Seal {
             position_value(self.first)?,
             position_value(self.last)?,
             int(self.version)?,
-            Value::Bytes(self.entries.concat()),
+            Value::Bytes((self.entries.iter().flat_map(|e| [e.hash, e.rows].concat())).collect()),
             Value::Bytes(self.root.to_vec()),
             Value::Bytes(self.hash.to_vec()),
         ])
@@ -155,10 +168,13 @@ impl Seal {
             return None;
         };
         let count = usize::try_from(u64_of(count)?).ok()?;
-        let (chunks, []) = entries.as_chunks::<32>() else {
+        let (hashes, []) = entries.as_chunks::<32>() else {
             return None;
         };
-        if chunks.len() != count {
+        let (pairs, []) = hashes.as_chunks::<2>() else {
+            return None;
+        };
+        if pairs.len() != count {
             return None;
         }
         Some(Seal {
@@ -166,7 +182,9 @@ impl Seal {
             first: position_of(first)?,
             last: position_of(last)?,
             version: u64_of(version)?,
-            entries: chunks.to_vec(),
+            entries: (pairs.iter())
+                .map(|&[hash, rows]| SealedEntry { hash, rows })
+                .collect(),
             root: hash_of(root)?,
             hash: hash_of(hash)?,
         })

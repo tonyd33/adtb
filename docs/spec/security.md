@@ -963,12 +963,16 @@ a chain of blocks:
 - Each commit that writes rows of `catalog::audit` contributes an
   entry, and a commit writing none contributes none. The entry's hash
   is the BLAKE3-256 hash of its commit position, the epoch then the LSN,
-  each as eight little-endian bytes, followed by the wire encodings
-  ([wire.md](wire.md#4-value-encoding)) of the audit rows its commit
-  wrote, one after another in `seq` order, its `Commit` row, which
-  holds the hash of the change set, included.
-  Each row is encoded at the catalog version its block records.
-  BLAKE3-256 is the function schema version hashes use.
+  the count of the audit rows its commit wrote, the `seq` of each in
+  ascending order, each integer as eight little-endian bytes, and the 32
+  bytes of the hash of those rows. The hash of the rows is the BLAKE3-256
+  of their wire encodings ([wire.md](wire.md#4-value-encoding)), one after
+  another in `seq` order, the `Commit` row, which holds the hash of the
+  change set, included. Each row is encoded at the catalog version its
+  block records. The ledger keeps the hash of each entry's rows with the
+  block, beside the entry's hash, so the entry's hash is checked once an
+  archive has removed the rows. BLAKE3-256 is the function schema version
+  hashes use.
 - A block holds the entries of consecutive commits in commit order, at
   most 1024, and closes within 1 second of its first entry's commit
   and on clean shutdown. Blocks are numbered from 0. Its hash is the
@@ -1024,10 +1028,14 @@ row of its own among them, is a finding that says that the digest does
 not cover the archive: give the archives, or a digest exported after it.
 A commit of which some rows are gone and some are left is a finding
 whatever `Truncate` row covers it, since an archive takes every row of a
-commit or none. One change stays hidden when the archives are not given:
-every row of a commit is deleted from a block before that of a `Truncate`
-row the digest covers, and their numbers in the ledger are changed to
-those of archived rows. Give the archives to find it.
+commit or none. So is an entry whose numbers, or whose hash of its rows
+kept with the block, were changed, whether its rows are there or gone.
+Two changes stay hidden when the archives are not given. Every row of a
+commit is deleted that was numbered at most an archive's `through` and
+committed while that archive ran, so that the archive did not take it,
+and whose block comes before that of the archive's `Truncate` row.
+Archived rows are written back unchanged, for an entry the archive left
+in the file. Give the archives to find them.
 
 Rulings: security/audit/auth, security/audit/ops, security/audit/calls, security/audit/writes, security/audit-store/relation, security/tamper/ledger, spec/audit-relation/seq, security/dump-key-audit/param-only-omitted
 

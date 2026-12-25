@@ -87,9 +87,10 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
         let mut v = 0;
         while t.probe().appended().get() < at + 3 * SEGMENT {
             v += 1;
-            // Each commit appends a `Commit` row: few commits keep the audit heap in its pages.
+            // Each commit appends a `Commit` row and an entry of the ledger: few commits keep the
+            // audit heap in its pages and the seal of their block inside its row.
             let mut tx = db.begin(&TxnOptions::default()).expect("a transaction");
-            for id in 1..=4 {
+            for id in 1..=8 {
                 let update = statement(&Op::Update(Rel::Users, vec![id]), id, v);
                 tx.query_text(&update, &[], &TxnCallOptions::default())
                     .expect("an update within its pages");

@@ -502,8 +502,10 @@ $ adtb audit archive app.adt --through 4000 --to audit-2026-10.txt
 
 `adtb ledger verify FILE --digest DIGEST` recomputes the ledger of `FILE`
 and compares it with the head digest the file `DIGEST` holds, the line
-`adtb ledger digest` printed. It rehashes each entry whose rows are present
-and checks it against its block's seal, recomputes each block's root and
+`adtb ledger digest` printed. It checks the rows present of each entry
+against the hash of them its block's seal keeps, rehashes the entry from
+that hash and the numbers of its rows, whether the rows are present or
+archived, and checks it against the seal, recomputes each block's root and
 hash, follows the chain from block to block and compares the block the
 digest names with the digest. With no `--archive`, the chain starts at the
 block the latest archive removed last, and what an archive removed after
@@ -513,9 +515,10 @@ every archive `adtb audit archive` wrote, it starts at block 0 and checks
 the archived rows and blocks too. It prints one line for each finding,
 naming the block or the row it is about, and nothing when the ledger
 verifies. An edit of a block sealed after the digest's block, or of an
-entry no block holds yet, can go unfound. So can one more when you give no
-`--archive`: every row of a commit deleted, and their numbers in the ledger
-changed to those of archived rows. Give the archives to find it.
+entry no block holds yet, can go unfound. So can two more when you give no
+`--archive`: every row deleted of a commit that ran beside an archive, which
+passed it over, and archived rows written back unchanged
+([the specification](../../spec/security.md#83-ledger)).
 
 It only reads `FILE`: it changes no byte of the file or its log, and it
 runs on a file you may read and not write. A file whose last use ended
@@ -546,7 +549,7 @@ file format, which cannot be undone, and prints the row of `sys::format`.
 
 ```console
 $ adtb upgrade shelter.db --finalize
-Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 8, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 9, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 ```
 
 `adtb migrate FILE MIGRATION...` runs the command `apply migrations`

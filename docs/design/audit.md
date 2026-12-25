@@ -196,9 +196,11 @@ Postconditions of `Transactions::commit_stamped`:
 An entry is one committed transaction that wrote at least one row of
 `catalog::audit` (§6): its commit position and the `seq` of each row
 it wrote. Its hash is the BLAKE3-256 of its commit position, the epoch
-then the LSN, followed by the wire encoding of those rows in `seq` order
-(§6). The position is hashed for every entry, whether or not it holds a
-`Commit` row.
+then the LSN, the count of those rows, the `seq` of each, ascending, and
+the hash of the rows, the BLAKE3-256 of their wire encodings in `seq`
+order (§6). The position is hashed for every entry, whether or not it
+holds a `Commit` row. One function, `entry_hash` of the `adtb` api layer,
+computes it for the sealer and for every check of `verify`.
 
 ### 3.2 Descriptors
 
@@ -236,14 +238,15 @@ it before writing anything.
 
 Sealing reads the rows each descriptor names, computes each entry hash,
 the Merkle root over them in position order and the block hash
-`BLAKE3-256(previous hash, number, first position, last position, root)`,
-and inserts the seal: the number, the count of descriptors, the first
-and last position, the catalog version the rows are encoded at, the
-entry hashes, the root and the hash. Block 0's previous hash is 32 zero
-bytes. A seal is visible only once its transaction commits, so a crash
-before then leaves its descriptors open, and the sealer of the next
-open seals them. A digest is exported only for a block whose seal is
-durable, so a boundary no durable seal holds was never exported.
+`BLAKE3-256(previous hash, number, first position, last position,
+root)`, and inserts the seal: the number, the count of descriptors, the
+first and last position, the catalog version the rows are encoded at,
+for each entry its hash and the hash of its rows, the root and the hash.
+Block 0's previous hash is 32 zero bytes. A seal is visible only once
+its transaction commits, so a crash before then leaves its descriptors
+open, and the sealer of the next open seals them. A digest is exported
+only for a block whose seal is durable, so a boundary no durable seal
+holds was never exported.
 
 Two seals never number one block: the sealer holds a lock across each
 seal, and the close seals only after the thread has stopped.
@@ -256,7 +259,10 @@ not a relation: `verify` reaches their pages, damage to them marks
 `catalog::audit`, and the vacuum of the catalog's rows sweeps them
 with its own heap, so the commit log is truncated past an aborted
 descriptor only once it is swept. Each seal stores its boundaries, so they
-never depend on the clock or on xids at verify. A dump writes the seals
+never depend on the clock or on xids at verify. It stores the hash of each
+entry's rows beside the entry's hash, 64 KiB of hashes for a block of 1024
+entries, since a descriptor is written before its commit stamps the
+position its `Commit` row holds. A dump writes the seals
 and open descriptors in its `audit` entry and a restore writes them back
 as they are, so the head digest is unchanged; a physical
 replica replays their page records. A dump's open descriptors stay
@@ -277,27 +283,30 @@ old file.
 
 ### 3.5 What verify detects
 
-`adtb ledger verify FILE --digest D` rehashes every entry whose rows are
-present, checks each against the seal's stored entry hash, recomputes
-each root and block hash, follows the chain and compares the block D
-names with D. It opens the pager to read alone
-([storage.md §2.3](storage.md#23-page-access)) with no engine over it, so
-no recovery, checkpoint, mark or seal is written and no thread runs that
+`adtb ledger verify FILE --digest D` rehashes the rows of every entry
+whose rows are present and checks them against the hash of them the seal
+stores, rehashes every entry from its descriptor's position and numbers
+and that stored hash, checks it against the seal's stored entry hash,
+recomputes each root and block hash, follows the chain and compares the
+block D names with D. It opens the pager to read alone ([storage.md
+§2.3](storage.md#23-page-access)) with no engine over it, so no
+recovery, checkpoint, mark or seal is written and no thread runs that
 could write one, and it refuses a file that needs recovery. It reads the
-file at one snapshot and joins it with the
-archives given. Each check compares a stored value with the one
-recomputed from the stored values of the level below, so an edit is
-found at the block it edited, and an edit of a block's hash also at the
-next block, whose hash covers it; the findings of one edit do not run on
-down the chain.
+file at one snapshot and joins it with the archives given. Each check
+compares a stored value with the one recomputed from the stored values
+of the level below, so an edit is found at the block it edited, and an
+edit of a block's hash also at the next block, whose hash covers it; the
+findings of one edit do not run on down the chain.
 
 | Edit | Detected by |
 | --- | --- |
-| A byte of a row in a sealed entry | entry hash differs from the seal's |
+| A byte of a row in a sealed entry | the hash of the rows differs from the seal's |
 | A row deleted | a descriptor names a `seq` with no row and either a row that is left, or no `Truncate` row D covers that reaches it |
 | A row or a block deleted, and a `Truncate` row that reaches it added | that row's block, past D's |
 | A row inserted | a row no descriptor names |
 | A descriptor's `seq` list or position | entry hash or block hash differs |
+| A stored hash of an entry's rows | entry hash differs |
+| Every row of an entry deleted, and its descriptor's `seq` list changed to archived numbers | entry hash differs, before any `Truncate` row accounts for the numbers |
 | A stored entry hash | root differs |
 | A seal's root, hash or count, a block removed or reordered | the next block's previous hash, or D |
 | Rows, entries and seals rewritten consistently | D, for every block at or before D's |
@@ -312,13 +321,6 @@ the row's block closed before the block of the `Truncate` row. A seal's
 count stored apart from its entry hashes does not decode, so the read
 fails before any check, and the command cannot run.
 
-A third such edit, when the archives are not given: every row of an entry
-deleted, in a block before that of a `Truncate` row D covers, and the
-descriptor's numbers changed to archived ones. The descriptors that named
-those numbers left with their blocks, and the entry counts by its stored
-hash. With the archives, two descriptors name the archived rows and the
-entry's hash differs.
-
 A row the file holds that no descriptor names, a row two descriptors
 name, a commit two descriptors describe differently, a block two seals
 number differently, a block whose count or bounds differ from the
@@ -331,18 +333,21 @@ gone and some are left is a finding, with the archives or without and
 whatever `Truncate` row reaches the rows gone. It names the block, the
 commit, the rows gone and the rows left.
 
-Without the archives, an entry whose every row is gone counts by its
-stored hash when, for each row, a `Truncate` row whose `through` is at
-least the row's `seq` lies in a later block numbered at most D's. An archive holds off the
-sealer and removes rows of sealed blocks alone, so each block it took a
-row of comes before its own row's. When only a `Truncate` row in a block
-past D's, or in none yet, reaches the row, no digest vouches for that
-row, which an editor could have written: the row gone is a finding of
-its own, which says that the digest does not cover the archive and asks
-for the archives or a digest exported after it. Else the row gone is a
-finding. The same holds for blocks gone: those numbered at most the
-block the latest `Truncate` row's digest names, past the one the latest
-`Truncate` row at or before D's block names, are that finding.
+Without the archives, an entry whose every row is gone is first rehashed
+from its descriptor's position and numbers and the seal's hash of its
+rows, and a difference from the seal's entry hash is a finding. It then
+counts as archived when, for each row, a `Truncate` row whose `through`
+is at least the row's `seq` lies in a later block numbered at most D's.
+An archive holds off the sealer and removes rows of sealed blocks alone,
+so each block it took a row of comes before its own row's. When only a
+`Truncate` row in a block past D's, or in none yet, reaches the row, no
+digest vouches for that row, which an editor could have written: the row
+gone is a finding of its own, which says that the digest does not cover
+the archive and asks for the archives or a digest exported after it.
+Else the row gone is a finding. The same holds for blocks gone: those
+numbered at most the block the latest `Truncate` row's digest names,
+past the one the latest `Truncate` row at or before D's block names, are
+that finding.
 
 ## 4. The `Truncate` row
 
@@ -380,7 +385,8 @@ latest `Truncate` row's digest when no seal is left.
 
 `verify` starts the chain at the latest `Truncate` row's digest, so
 block `A + 1`'s previous hash must equal it. An entry of a later block
-whose rows are archived counts by its stored hash (§3.5). A row with
+whose rows are archived counts by the hash of them the seal stores
+(§3.5). A row with
 `seq` at most `through` still present is no finding by itself: an audit
 row's `seq` is drawn outside the transaction that writes it, so a row
 numbered at most `n` may commit after an archive through `n`. Its entry
@@ -422,17 +428,34 @@ reopened file each keep every row and the head digest.
 
 ### 5.2 Ledger edits
 
-A database with at least three sealed blocks past an archive of block
-0, an open one and a row of each audit constructor in a sealed block, a
-digest exported at the last sealed block, then each edit of §3.5 applied
-to a copy of what `verify` reads of the file and to the archive's text,
-as a page rewrite with its checksum resealed would leave it once it
-decodes. `verify` must report the finding naming the block the test
-edited; the unedited copy must pass, with the archive and without.
-Floor: each edit kind once per seed and each audit constructor's row
-edit once, over three seeds in the default profile. One kind moves the
-position of an entry with no `Commit` row to one between its neighbours
-in its block.
+A database with at least three sealed blocks past an archive of block 0
+and of two entries of block 1, one of several rows and one of one, an
+open one and a row of each audit constructor in a sealed block, a digest
+exported at the last sealed block, then each edit of §3.5 applied to a
+copy of what `verify` reads of the file and to the archive's text, as a
+page rewrite with its checksum resealed would leave it once it decodes.
+`verify` must report the finding naming the block the test edited; the
+unedited copy must pass, with the archive and without. Floor: each edit
+kind once per seed and each audit constructor's row edit once, over
+three seeds in the default profile. One kind moves the position of an
+entry with no `Commit` row to one between its neighbours in its block.
+
+A second search verifies without the archives, over a commit of one row
+and one of several whose rows are archived, one of each whose rows are
+present in a block before the `Truncate` row's, and one after it. It
+applies each edit of the rows and the descriptor alone to each, and each
+two edits in order to one of them, to every one in the deep profile: rows
+edited or deleted, numbers dropped, added, reordered or changed to
+archived ones, the position moved, each of the seal's two hashes flipped
+or restated to agree, and the numbers, the hash of the rows, both hashes
+or all three exchanged with another commit's. Each commit whose entry the
+edits changed must be named by a finding, or its block when the position
+moved or the entry's hash was restated. Floors: each edit alone but the
+restating of an entry's hash, which changes nothing by itself; all rows
+deleted behind archived numbers, with the entry's hash restated and
+without, for both commits before the `Truncate` row; and 250 of the 306
+ordered pairs. A pair whose second edit changes nothing, or undoes the
+first, is not counted.
 
 ### 5.3 Truncate
 
@@ -469,8 +492,8 @@ the switch and one block sealed after it.
 - A `Commit` row is written for each commit that stores a row of a user
   relation, a migration's included, and an entry for each commit writing
   an audit row; an internal commit writing none contributes no entry.
-- An entry hashes its commit position, then its rows in `seq` order, old
-  rows encoded at the catalog version their seal records; the root is the Merkle tree hash of
+- An entry hashes its commit position, the count and the numbers of its
+  rows, then the hash of its rows in `seq` order, old rows encoded at the catalog version their seal records; the root is the Merkle tree hash of
   RFC 6962 with BLAKE3-256, integers as little-endian `u64`.
 - `archive audit` through an `n` that splits an entry is refused, naming
   the greatest number below it that splits none.

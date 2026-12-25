@@ -13,7 +13,7 @@ use adtb_sys::lock::Lock;
 
 use crate::catalog::{
     At, AuditRow, COMMIT_HEAD, Codec, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal,
-    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, engine_relation,
+    SealedEntry, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_THROUGH, engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -129,12 +129,26 @@ enum Sealing {
     Open,
 }
 
-/// Returns the hash of the entry of `d` as [`rows_hash`] hashes its position and each row it
-/// names, in `seq` order, `rows` holding each row of `catalog::audit` of `schema` by `seq`.
+/// Returns the hash of the entry of the commit at `position` that wrote the rows numbered `seqs`,
+/// whose hash by [`rows_hash`] is `rows`: the BLAKE3-256 of the position's epoch and LSN, the
+/// count of `seqs` and each of them, each integer as eight little-endian bytes, then `rows`.
+pub(super) fn entry_hash(position: At, seqs: &[i64], rows: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    hash_position(&mut h, position);
+    h.update(&(seqs.len() as u64).to_le_bytes());
+    for seq in seqs {
+        h.update(&seq.to_le_bytes());
+    }
+    h.update(rows);
+    *h.finalize().as_bytes()
+}
+
+/// Returns the hash by [`rows_hash`] of the rows `d` names, `rows` holding each row of
+/// `catalog::audit` of `schema` by `seq`.
 ///
 /// Fail with `Corrupt` naming the entry's commit position and the row when a row it names is not
 /// in `rows` or has no wire encoding.
-fn entry_hash(
+fn named_hash(
     schema: &CommittedSchema,
     rows: &BTreeMap<i64, &Val>,
     d: &Descriptor,
@@ -154,11 +168,11 @@ fn entry_hash(
             .ok_or_else(|| rot(seq, "which is gone".to_owned()))
     });
     let named = named.collect::<Result<Vec<_>, _>>()?;
-    rows_hash(schema, d.position, named)
+    rows_hash(schema, named)
         .map_err(|(seq, why)| rot(seq, format!("which has no wire encoding: {why}")))
 }
 
-/// Fail with `Corrupt` as [`entry_hash`] does for the first descriptor of `ledger` past `after`,
+/// Fail with `Corrupt` as [`named_hash`] does for the first descriptor of `ledger` past `after`,
 /// in position order, whose entry cannot be sealed, `stored` the rows of `catalog::audit` of
 /// `schema`.
 pub(super) fn unsealable(
@@ -173,24 +187,21 @@ pub(super) fn unsealable(
         .collect();
     open.sort_by_key(|d| d.position);
     for d in open {
-        entry_hash(schema, &rows, d)?;
+        named_hash(schema, &rows, d)?;
     }
     Ok(())
 }
 
-/// Returns the hash of the entry of the commit at `position`: the BLAKE3-256 of its epoch and its
-/// LSN, each as eight little-endian bytes, then the wire encoding of each of `rows`, rows of
-/// `catalog::audit` of `schema` by `seq`, one after another.
+/// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` of
+/// `schema` by `seq`, one after another.
 ///
 /// Fail with the `seq` of the first that has no wire encoding, and why.
 pub(super) fn rows_hash<'v>(
     schema: &CommittedSchema,
-    position: At,
     rows: impl IntoIterator<Item = (i64, &'v Val)>,
 ) -> Result<[u8; 32], (i64, Unencoded)> {
     let audit = engine_relation(schema, engine_rel::AUDIT);
     let mut h = blake3::Hasher::new();
-    hash_position(&mut h, position);
     for (seq, row) in rows {
         h.update(&row_encoding(schema, audit, row).map_err(|why| (seq, why))?);
     }
@@ -315,8 +326,9 @@ fn position_text(p: At) -> String {
 /// Returns the ledger part of a dump's `audit` entry: a line `ledger`, then a line for each
 /// descriptor of `read`, `descriptor`, its position's epoch and LSN and each `seq` separated by
 /// commas, then one for each seal, `seal`, its number, its first and last position, its catalog
-/// version, its root, its hash and its entries' hashes separated by commas, each hash in
-/// lowercase hex; descriptors in position order, seals in number order.
+/// version, its root, its hash and its entries separated by commas, the hash of each and that of
+/// its rows with a colon between, each hash in lowercase hex; descriptors in position order, seals
+/// in number order.
 pub(super) fn ledger_text(read: &LedgerRead) -> String {
     let mut descriptors: Vec<&Descriptor> = read.descriptors.iter().collect();
     descriptors.sort_by_key(|d| d.position);
@@ -332,7 +344,7 @@ pub(super) fn ledger_text(read: &LedgerRead) -> String {
         let entries: Vec<String> = s
             .entries
             .iter()
-            .map(|e| hex_digits(e).to_string())
+            .map(|e| format!("{}:{}", hex_digits(&e.hash), hex_digits(&e.rows)))
             .collect();
         out.push_str(&format!(
             "seal {} {} {} {} {} {} {}\n",
@@ -367,6 +379,13 @@ pub(super) fn read_ledger_text(text: &str) -> Option<(&str, LedgerRead)> {
                 lsn: l.parse().ok()?,
             })
         };
+        let entry = |e: &str| {
+            let (hash, rows) = e.split_once(':')?;
+            Some(SealedEntry {
+                hash: unhex(hash)?,
+                rows: unhex(rows)?,
+            })
+        };
         match words.as_slice() {
             ["descriptor", e, l, seqs] => read.descriptors.push(Descriptor {
                 position: position(e, l)?,
@@ -379,7 +398,7 @@ pub(super) fn read_ledger_text(text: &str) -> Option<(&str, LedgerRead)> {
                 first: position(e0, l0)?,
                 last: position(e1, l1)?,
                 version: v.parse().ok()?,
-                entries: (entries.split(',').filter(|e| !e.is_empty()).map(unhex))
+                entries: (entries.split(',').filter(|e| !e.is_empty()).map(entry))
                     .collect::<Option<_>>()?,
                 root: unhex(root)?,
                 hash: unhex(hash)?,
@@ -649,9 +668,14 @@ impl<R: Runtime> Sealer<R> {
         let rows = by_seq(&self.schema, &stored);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {
-            entries.push(entry_hash(&self.schema, &rows, d)?);
+            let rows = named_hash(&self.schema, &rows, d)?;
+            entries.push(SealedEntry {
+                hash: entry_hash(d.position, &d.seqs, &rows),
+                rows,
+            });
         }
-        let root = merkle_root(&entries);
+        let hashes: Vec<[u8; 32]> = entries.iter().map(|e| e.hash).collect();
+        let root = merkle_root(&hashes);
         let number = anchor.map_or(0, |a| a.number + 1);
         let previous = anchor.map_or([0; 32], |a| a.hash);
         let (first, last) = (first.position, end.position);
@@ -682,7 +706,7 @@ mod tests {
     use crate::exec::Val;
     use crate::write;
 
-    use super::{entry_hash, merkle_root};
+    use super::{merkle_root, named_hash};
 
     /// An entry naming a row with no wire encoding cannot be sealed: the failure is damage naming
     /// the entry's commit and the row.
@@ -696,7 +720,7 @@ mod tests {
             seqs: vec![5],
         };
         let Err(write::Error::Corrupt(write::Rot::Catalog(Rot::CatalogRow { row, detail }))) =
-            entry_hash(&schema, &rows, &d)
+            named_hash(&schema, &rows, &d)
         else {
             panic!("an entry with a row of no wire encoding is damage");
         };

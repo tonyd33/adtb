@@ -788,8 +788,9 @@ one for each seal in block number order, fields separated by one space:
   audit row the commit wrote, ascending, separated by commas;
 - `seal N EPOCH LSN EPOCH LSN V ROOT HASH ENTRIES`: the block number,
   its first and last commit position, the catalog version its rows are
-  encoded at, its Merkle root, its hash and the hash of each entry in
-  commit order separated by commas, each hash in lowercase hex.
+  encoded at, its Merkle root, its hash and its entries in commit order
+  separated by commas, for each the hash of the entry, a colon and the
+  hash of its rows, each hash in lowercase hex.
 
 A restore writes them back as they are.
 

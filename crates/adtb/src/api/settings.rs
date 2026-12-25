@@ -271,7 +271,7 @@ pub(super) fn process_options(
 
 /// The first release that opens a file of [`FILE_FORMAT`](adtb_store::storage::FILE_FORMAT).
 const READABLE_BY: &str = match adtb_store::storage::FILE_FORMAT {
-    8 => "0.1.0",
+    9 => "0.1.0",
     _ => panic!("name the first release that opens the file format"),
 };
 
