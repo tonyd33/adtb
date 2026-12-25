@@ -1,5 +1,3 @@
-use std::fmt;
-
 use adtb_lang::collation::{self, CaseFirst, MaxVariable, Strength};
 use icu_casemap::CaseMapper;
 use icu_collator::options::{self, AlternateHandling, CaseLevel, CollatorOptions};
@@ -44,13 +42,8 @@ pub(crate) fn graphemes(t: &str) -> usize {
 }
 
 /// A collator built from a collation name.
+#[derive(Debug)]
 pub(crate) struct Collator(CollatorBorrowed<'static>);
-
-impl fmt::Debug for Collator {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Collator")
-    }
-}
 
 impl Collator {
     pub(crate) fn new(name: &str) -> Result<Collator, String> {

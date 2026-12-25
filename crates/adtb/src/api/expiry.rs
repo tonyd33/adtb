@@ -341,12 +341,6 @@ pub(super) struct Reaper<R: Runtime> {
     daemon: Arc<Daemon<R>>,
 }
 
-impl<R: Runtime> std::fmt::Debug for Reaper<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Reaper").finish_non_exhaustive()
-    }
-}
-
 struct Control<R: Runtime> {
     slots: Vec<Weak<Slot<R>>>,
     /// When the thread looks at the transactions next, `None` while it looks or while none

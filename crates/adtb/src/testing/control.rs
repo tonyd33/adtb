@@ -27,11 +27,7 @@ pub struct PageHold<'a, R: Runtime> {
     _latch: PageExclusive<'a, R>,
 }
 
-impl<R: Runtime> std::fmt::Debug for PageHold<'_, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PageHold")
-    }
-}
+adtb_sys::debug_name!([R: Runtime] PageHold<'_, R>);
 
 impl<'a, R: Runtime> Testing<'a, R> {
     /// Write the log, then every changed page.

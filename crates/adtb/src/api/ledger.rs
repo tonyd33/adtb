@@ -429,6 +429,8 @@ pub(super) struct Sealer<R: Runtime> {
     held: std::sync::atomic::AtomicUsize,
 }
 
+adtb_sys::debug_name!([R: Runtime] Sealer<R>);
+
 /// A hold keeping the sealer's thread from sealing, released when dropped.
 #[cfg(test)]
 #[derive(Debug)]
@@ -459,12 +461,6 @@ impl<R: Runtime> Drop for SealHold<R> {
         self.0
             .held
             .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-    }
-}
-
-impl<R: Runtime> std::fmt::Debug for Sealer<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sealer").finish_non_exhaustive()
     }
 }
 

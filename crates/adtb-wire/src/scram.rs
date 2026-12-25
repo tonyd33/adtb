@@ -164,18 +164,13 @@ fn printable_nonce(nonce: &str) -> bool {
 }
 
 /// The server's side of one exchange, between its challenge and the client's final message.
+#[derive(Debug)]
 pub struct Server {
     header: String,
     first_bare: String,
     server_first: String,
     nonce: String,
     verifier: Verifier,
-}
-
-impl std::fmt::Debug for Server {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Server").finish_non_exhaustive()
-    }
 }
 
 impl Server {
@@ -276,7 +271,10 @@ pub struct Client {
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Client").finish_non_exhaustive()
+        f.debug_struct("Client")
+            .field("header", &self.header)
+            .field("nonce", &self.nonce)
+            .finish_non_exhaustive()
     }
 }
 

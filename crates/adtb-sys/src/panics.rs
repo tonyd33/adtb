@@ -92,11 +92,7 @@ pub fn end_with(end: End) -> Ending {
     }
 }
 
-impl std::fmt::Debug for Ending {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ending").finish_non_exhaustive()
-    }
-}
+crate::debug_name!(Ending);
 
 impl Drop for Ending {
     fn drop(&mut self) {

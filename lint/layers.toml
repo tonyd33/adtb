@@ -150,6 +150,7 @@
   "mvcc",
 ]
 "adtb-sys" = [
+  "debug",
   "buf",
   "crc32c",
   "fatal",

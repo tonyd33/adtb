@@ -123,8 +123,4 @@ impl<'d, R: Runtime> Vacuuming<'d, R> {
     }
 }
 
-impl<R: Runtime> std::fmt::Debug for Vacuuming<'_, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Vacuuming")
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Vacuuming<'_, R>);

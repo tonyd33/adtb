@@ -126,11 +126,7 @@ pub struct Wire<R: Runtime> {
     opening: Option<u32>,
 }
 
-impl<R: Runtime> std::fmt::Debug for Wire<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Wire").finish_non_exhaustive()
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Wire<R>);
 
 impl<R: Runtime> Wire<R> {
     pub fn new(config: Arc<Config<R>>) -> Wire<R> {

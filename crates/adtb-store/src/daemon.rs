@@ -141,10 +141,10 @@ pub fn spawn_worker<R: Runtime>(
 }
 
 /// The hold on every daemon of an open database that may change its file.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Standstill(Lock<Standing>);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Standing {
     holds: usize,
     /// The daemons running, neither waiting in [`Running::park`] nor held off.
@@ -153,23 +153,13 @@ struct Standing {
     waiting: Vec<(ThreadId, Option<Role>)>,
 }
 
-impl std::fmt::Debug for Standstill {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Standstill").finish_non_exhaustive()
-    }
-}
-
 /// The guard that keeps every daemon that may change the file waiting until it drops.
 pub struct Still<'s, R: Runtime> {
     standstill: &'s Standstill,
     rt: &'s R,
 }
 
-impl<R: Runtime> std::fmt::Debug for Still<'_, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Still").finish_non_exhaustive()
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Still<'_, R>);
 
 impl<R: Runtime> Still<'_, R> {
     /// Returns the role of each daemon that has woken since the hold began and waits for its end.

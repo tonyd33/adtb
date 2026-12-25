@@ -293,11 +293,7 @@ pub struct Scheduler<R: Runtime> {
     successor: OnceLock<Arc<Scheduler<R>>>,
 }
 
-impl<R: Runtime> std::fmt::Debug for Scheduler<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Scheduler").finish_non_exhaustive()
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Scheduler<R>);
 
 /// An admitted call.
 pub struct Admitted<R: Runtime> {

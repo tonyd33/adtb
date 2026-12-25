@@ -46,12 +46,6 @@ impl<R: Runtime> Drop for WritePath<R> {
     }
 }
 
-impl<R: Runtime> std::fmt::Debug for WritePath<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WritePath").finish_non_exhaustive()
-    }
-}
-
 /// Create the file of [`super::options`] with the engine's catalog, apply the migration adding
 /// module `app` with the declarations of `f`, load its rows as
 /// [`super::load::committed_noise`] does, and close the file.

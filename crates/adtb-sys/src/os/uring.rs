@@ -66,11 +66,7 @@ pub(crate) struct Uring {
     reaper: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl fmt::Debug for Uring {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Uring").finish_non_exhaustive()
-    }
-}
+crate::debug_name!(Uring);
 
 /// The ops submitted and not yet completed.
 ///

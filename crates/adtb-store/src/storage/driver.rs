@@ -348,8 +348,4 @@ impl<R: Runtime> Driver<R> {
     }
 }
 
-impl<R: Runtime> std::fmt::Debug for Driver<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Driver")
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Driver<R>);

@@ -19,7 +19,7 @@ use adtb_sys::confined::{Root, RootError, Roots};
 use unicode_normalization::UnicodeNormalization;
 
 /// The files a file scan reads.
-pub trait Files: Send + Sync {
+pub trait Files: std::fmt::Debug + Send + Sync {
     /// Returns the files `path` names, each by its name with its contents, in name order. A
     /// component of `path` holding `*` or `?` matches every name it matches in its directory.
     fn read(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, String>;

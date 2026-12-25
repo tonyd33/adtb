@@ -95,6 +95,8 @@ pub(crate) struct VacuumHold<'d, R: Runtime> {
     _rank: HeldRank,
 }
 
+adtb_sys::debug_name!([R: Runtime] VacuumHold<'_, R>);
+
 /// A turn of the one rebuild at a time the vacuum lock admits, held while the lock is.
 #[derive(Debug)]
 pub(crate) struct RebuildTurn<'h>(std::marker::PhantomData<&'h ()>);
@@ -135,12 +137,6 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         mapping: &Mapping<'_, R>,
     ) -> Result<bool, Failure> {
         self.db.rebuild(job, grant, mapping)
-    }
-}
-
-impl<R: Runtime> std::fmt::Debug for VacuumHold<'_, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("VacuumHold")
     }
 }
 

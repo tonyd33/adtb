@@ -20,7 +20,6 @@ mod tests;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,11 +61,7 @@ pub struct OsRuntime {
     backend: Arc<Shared>,
 }
 
-impl fmt::Debug for OsRuntime {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OsRuntime").finish_non_exhaustive()
-    }
-}
+crate::debug_name!(OsRuntime);
 
 #[derive(Debug)]
 struct Shared {

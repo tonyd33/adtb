@@ -267,11 +267,7 @@ pub struct Steps {
     value_limit: std::sync::atomic::AtomicU64,
 }
 
-impl std::fmt::Debug for Steps {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Steps")
-    }
-}
+adtb_sys::debug_name!(Steps);
 
 #[cfg(any(test, feature = "testing"))]
 impl Steps {

@@ -200,9 +200,6 @@ pub struct Closure {
     env: Env,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Source<'a>(pub(crate) &'a dyn Files);
-
 /// An observer, with the elements the generators of a `for` bound before the one under way.
 #[derive(Clone, Copy)]
 pub(crate) struct Observer<'a> {
@@ -213,18 +210,6 @@ pub(crate) struct Observer<'a> {
 /// Tells an observer that a parameter is bound.
 type Bind = fn(&dyn Observe, &Terms, Var);
 
-impl std::fmt::Debug for Observer<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Observer")
-    }
-}
-
-impl std::fmt::Debug for Source<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Source")
-    }
-}
-
 /// The reference interpreter over one database value.
 #[derive(Debug)]
 pub struct Interpreter<'a> {
@@ -234,7 +219,7 @@ pub struct Interpreter<'a> {
     caller: Option<Value>,
     change: Option<&'a Change>,
     pub(crate) fix_limit: usize,
-    files: Option<Source<'a>>,
+    files: Option<&'a dyn Files>,
     pub(crate) compiled: Rc<Compiled>,
 }
 
@@ -268,7 +253,7 @@ impl<'a> Interpreter<'a> {
     /// Set the files a file scan reads; without them it reads the file system, a relative path
     /// against the working directory.
     pub fn with_files(mut self, files: &'a dyn Files) -> Self {
-        self.files = Some(Source(files));
+        self.files = Some(files);
         self
     }
 
@@ -281,7 +266,7 @@ impl<'a> Interpreter<'a> {
         row: &Ty,
     ) -> R<Vec<Record<Value>>> {
         let read = match self.files {
-            Some(Source(files)) => adtb_file::records(self.schema, files, format, path, row),
+            Some(files) => adtb_file::records(self.schema, files, format, path, row),
             None => adtb_file::records(self.schema, &Disk::default(), format, path, row),
         };
         read.map_err(|e| match e {

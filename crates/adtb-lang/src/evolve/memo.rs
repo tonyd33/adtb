@@ -1,6 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use super::*;
 use crate::ids::{Slot, Space};
@@ -95,6 +94,30 @@ impl BuildInputs {
     }
 }
 
+/// The entries a memo and its clones share, none of which its `Debug` prints.
+#[derive(Default)]
+struct Shared<T>(Arc<Mutex<T>>);
+
+impl<T> Shared<T> {
+    fn entries(&self) -> MutexGuard<'_, T> {
+        self.0.lock().expect(
+            "no panic while the memo's lock is held: it only compares, looks up and moves entries",
+        )
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Shared<T> {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shared")
+    }
+}
+
 struct Built {
     inputs: BuildInputs,
     built: Prebuilt,
@@ -103,24 +126,12 @@ struct Built {
 /// A bounded memo of builds by their inputs, most recently used first.
 ///
 /// A source and its clones share one, and so do the models lifted from it and their clones.
-#[derive(Clone, Default)]
-pub(super) struct BuiltMemo(Arc<Mutex<VecDeque<Built>>>);
-
-impl fmt::Debug for BuiltMemo {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("BuiltMemo")
-    }
-}
+#[derive(Clone, Debug, Default)]
+pub(super) struct BuiltMemo(Shared<VecDeque<Built>>);
 
 impl BuiltMemo {
-    fn entries(&self) -> std::sync::MutexGuard<'_, VecDeque<Built>> {
-        self.0
-            .lock()
-            .expect("no panic while the memo's lock is held: it only compares and moves entries")
-    }
-
     pub(super) fn get(&self, inputs: &BuildInputs) -> Option<Prebuilt> {
-        let mut entries = self.entries();
+        let mut entries = self.0.entries();
         let at = entries.iter().position(|b| b.inputs == *inputs)?;
         let hit = entries.remove(at)?;
         let built = hit.built.clone();
@@ -129,7 +140,7 @@ impl BuiltMemo {
     }
 
     pub(super) fn put(&self, inputs: BuildInputs, built: Prebuilt) {
-        let mut entries = self.entries();
+        let mut entries = self.0.entries();
         entries.push_front(Built { inputs, built });
         entries.truncate(BOUND);
     }
@@ -169,7 +180,7 @@ impl BuiltMemo {
 
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
-        self.entries().len()
+        self.0.entries().len()
     }
 }
 
@@ -189,32 +200,20 @@ fn same_as_uncached(inputs: &BuildInputs, hit: &Prebuilt) {
 
 /// A memo of the module files a source and its clones parsed, by their text, emptied when it is
 /// full.
-#[derive(Clone, Default)]
-pub(super) struct ParsedMemo(Arc<Mutex<HashMap<String, ast::SchemaFile>>>);
+#[derive(Clone, Debug, Default)]
+pub(super) struct ParsedMemo(Shared<HashMap<String, ast::SchemaFile>>);
 
 /// The most files one parse memo holds.
 const PARSED_BOUND: usize = 256;
 
-impl fmt::Debug for ParsedMemo {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ParsedMemo")
-    }
-}
-
 impl ParsedMemo {
-    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, ast::SchemaFile>> {
-        self.0
-            .lock()
-            .expect("no panic while the memo's lock is held: it only looks up and moves entries")
-    }
-
     /// Returns the parse of module file `text`, as `parse_schema` with elisions gives it.
     pub(super) fn parsed(&self, text: &str) -> Result<ast::SchemaFile, Vec<Diag>> {
-        if let Some(f) = self.entries().get(text) {
+        if let Some(f) = self.0.entries().get(text) {
             return Ok(f.clone());
         }
         let f = parse_schema(text, Options { elisions: true }).ok()?;
-        let mut entries = self.entries();
+        let mut entries = self.0.entries();
         if entries.len() >= PARSED_BOUND {
             entries.clear();
         }
@@ -272,22 +271,10 @@ const RELABEL_BOUND: usize = 32;
 
 /// A bounded memo of relabelled builds, most recently used first. A model and its clones share
 /// one, from the start of a migration run to the start of the next.
-#[derive(Clone, Default)]
-pub(super) struct RelabelMemo(Arc<Mutex<VecDeque<Relabel>>>);
-
-impl fmt::Debug for RelabelMemo {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RelabelMemo")
-    }
-}
+#[derive(Clone, Debug, Default)]
+pub(super) struct RelabelMemo(Shared<VecDeque<Relabel>>);
 
 impl RelabelMemo {
-    fn entries(&self) -> std::sync::MutexGuard<'_, VecDeque<Relabel>> {
-        self.0
-            .lock()
-            .expect("no panic while the memo's lock is held: it only compares and moves entries")
-    }
-
     /// Returns what `relabel` gives, held once per build `build` and `read`.
     ///
     /// Preconditions: `relabel` reads nothing but `build`, the files built with it and `read`.
@@ -311,7 +298,7 @@ impl RelabelMemo {
                 && r.states == *states
         };
         let hit = {
-            let mut entries = self.entries();
+            let mut entries = self.0.entries();
             let at = entries.iter().position(same);
             at.and_then(|at| entries.remove(at)).map(|hit| {
                 let out = hit.relabelled.clone();
@@ -330,7 +317,7 @@ impl RelabelMemo {
             return out;
         }
         let out = relabel();
-        let mut entries = self.entries();
+        let mut entries = self.0.entries();
         entries.push_front(Relabel {
             build: build.clone(),
             held: held.clone(),

@@ -33,11 +33,7 @@ pub struct Server<R: Runtime> {
     reaper: Arc<Daemon<R>>,
 }
 
-impl<R: Runtime> std::fmt::Debug for Server<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Server").finish_non_exhaustive()
-    }
-}
+adtb_sys::debug_name!([R: Runtime] Server<R>);
 
 impl<R: Runtime> Server<R> {
     /// Returns a server listening nowhere whose connections run on `sched`, each serving a

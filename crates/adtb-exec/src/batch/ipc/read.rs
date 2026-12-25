@@ -1,6 +1,6 @@
 use std::collections::HashMap;
+use std::io;
 use std::ops::Range;
-use std::{fmt, io};
 
 use super::flat::{Reader, Tab};
 use super::schema::{Plan, check, kids, resolve};
@@ -120,11 +120,7 @@ pub struct Batches<'f, S> {
     meter: Meter,
 }
 
-impl<S> fmt::Debug for Batches<'_, S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Batches").finish_non_exhaustive()
-    }
-}
+adtb_sys::debug_name!([S] Batches<'_, S>);
 
 impl<'f, S: io::Read> Batches<'f, S> {
     /// Returns the batches of the stream of `len` bytes `src` reads, once its schema message

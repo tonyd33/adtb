@@ -129,11 +129,7 @@ pub struct SwitchPoints {
     previous: Option<Box<dyn Fn()>>,
 }
 
-impl fmt::Debug for SwitchPoints {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SwitchPoints").finish_non_exhaustive()
-    }
-}
+crate::debug_name!(SwitchPoints);
 
 impl Drop for SwitchPoints {
     fn drop(&mut self) {

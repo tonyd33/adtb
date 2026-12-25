@@ -92,11 +92,7 @@ impl<T> Clone for GatedWeak<T> {
     }
 }
 
-impl<T> std::fmt::Debug for GatedWeak<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GatedWeak").finish_non_exhaustive()
-    }
-}
+crate::debug_name!([T] GatedWeak<T>);
 
 /// A [`Gated`] value borrowed with the calling thread marked as running engine code.
 #[derive(Debug)]
