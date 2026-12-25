@@ -801,6 +801,42 @@ fn backup_restore_and_verify_of_a_backup_exit_as_documented() {
 }
 
 #[test]
+fn a_subcommand_refuses_a_path_nfc_changes_before_it_opens_a_file() {
+    let (_dir, schema, file) = scratch("decomposed");
+    create(&schema, &file);
+    let dir = file.parent().unwrap();
+    let decomposed = dir.join("cafe\u{301}");
+    std::fs::create_dir(&decomposed).unwrap();
+    std::fs::write(decomposed.join("notes.adt"), "").unwrap();
+    let before = tree(dir);
+    let (db, missing) = (file.to_str().unwrap(), dir.join("missing"));
+    let key = ["--encrypt-with", missing.to_str().unwrap()];
+    let cases: [(&[&str], &str, &[&str]); 5] = [
+        (&["backup", db], "new", &["--verify"]),
+        (&["dump", db], "new", &key),
+        (&["migrate", db], "notes.adt", &[]),
+        (&["register", db], "notes.adt", &[]),
+        (
+            &["audit", "archive", db, "--through", "1", "--to"],
+            "new",
+            &[],
+        ),
+    ];
+    for (command, name, flags) in cases {
+        let path = decomposed.join(name);
+        let path = path.to_str().unwrap();
+        let ran = adtb(&[command, &[path], flags].concat(), "");
+        let why = "the path is not in Unicode NFC, the form a text of the language is read in";
+        assert_eq!(
+            format!("{}: {why}\n", std::path::absolute(path).unwrap().display()),
+            stderr(&ran)
+        );
+        assert_eq!(Some(2), ran.status.code(), "{command:?}: {ran:?}");
+        assert_eq!(before, tree(dir), "{command:?}");
+    }
+}
+
+#[test]
 fn dump_and_restore_of_a_dump_exit_as_documented_and_keep_the_rows() {
     let (_dir, schema, file) = scratch("dump_tool");
     create(&schema, &file);

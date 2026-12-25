@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adtb::{ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, Proof, RestorePoint};
+use adtb_lang::lex::decode_text;
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty};
 use clap::{Parser, Subcommand};
@@ -311,13 +312,10 @@ fn run_tool(tool: &Tool) -> Result<bool, String> {
             target,
             encrypt_with,
             log: LogFiles { paths },
-        } => passphrase("--encrypt-with", encrypt_with.as_deref()).and_then(|key| {
-            written(
-                file,
-                (target, key.as_deref().map(String::as_str), ""),
-                "dump",
-                paths,
-            )
+        } => quoted_path(target).and_then(|to| {
+            let key = passphrase("--encrypt-with", encrypt_with.as_deref())?;
+            let key = key.as_deref().map(String::as_str);
+            written(file, (&to, key, ""), "dump", paths)
         }),
         Tool::Restore {
             source,
@@ -511,13 +509,22 @@ fn ran(file: &Path, text: &str) -> Result<bool, String> {
 
 /// Returns `path` absolute, as a quoted string of the language.
 ///
-/// Returns an error when the path is not UTF-8: the language has no text for it.
+/// Returns an error when the language has no text for the path: it is not UTF-8, or its literal
+/// reads back as another path.
 fn quoted_path(path: &Path) -> Result<String, String> {
     let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = absolute
         .to_str()
         .ok_or_else(|| format!("{}: the path is not UTF-8", path.display()))?;
-    print(&adtb::Value::text(text), &Form::Base(Base::Text)).map_err(|e| e.to_string())
+    let literal =
+        print(&adtb::Value::text(text), &Form::Base(Base::Text)).map_err(|e| e.to_string())?;
+    if decode_text(&literal) != text {
+        return Err(format!(
+            "{}: the path is not in Unicode NFC, the form a text of the language is read in",
+            absolute.display()
+        ));
+    }
+    Ok(literal)
 }
 
 /// Returns each of `paths` absolute, as a quoted string of the language, separated by spaces.
@@ -552,27 +559,27 @@ fn backed_up(
     (verify, incremental): (bool, bool),
     paths: &[PathBuf],
 ) -> Result<bool, String> {
+    let to = quoted_path(target)?;
     let tail = if incremental { " incremental" } else { "" };
-    written(file, (target, None, tail), "backup", paths)?;
+    written(file, (&to, None, tail), "backup", paths)?;
     if verify {
         return proved(target, paths);
     }
     Ok(true)
 }
 
-/// Run the command `command to "target"` followed by `tail` on the database `file`, encrypting
-/// under `key` when given. Returns true, or why it could not run.
+/// Run the command `command to TO`, `to` a path [`quoted_path`] printed, followed by `tail` on the
+/// database `file`, encrypting under `key` when given. Returns true, or why it could not run.
 fn written(
     file: &Path,
-    (target, key, tail): (&Path, Option<&str>, &str),
+    (to, key, tail): (&str, Option<&str>, &str),
     command: &str,
     paths: &[PathBuf],
 ) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let log = log(paths)?;
     let db = adtb::open(file, &log, &OpenOptions::default()).map_err(|e| failed(&e))?;
-    let path = quoted_path(target).map_err(|e| failed(&e))?;
-    let mut text = format!("{command} to {path}{tail}");
+    let mut text = format!("{command} to {to}{tail}");
     let params: Vec<_> = key
         .map(|k| ("k", Ty::Base(Base::Text), adtb::Value::text(k)))
         .into_iter()
@@ -804,22 +811,57 @@ mod tests {
         Args::try_parse_from(line.split(' ')).unwrap_or_else(|e| panic!("{line}: {e}"))
     }
 
+    /// Pieces of a name that stay as they are in NFC.
+    const KEPT: [&str; 11] = [
+        "plain",
+        " ",
+        "\"",
+        "\\",
+        "\n",
+        "\r",
+        "\t",
+        "caf\u{e9}",
+        "q\u{301}",
+        "\u{d55c}",
+        "\u{1f600}",
+    ];
+    /// Pieces that NFC changes: a composition, a singleton, a sequence of jamo and marks out of
+    /// order.
+    const CHANGED: [&str; 4] = [
+        "cafe\u{301}",
+        "\u{212b}",
+        "\u{1112}\u{1161}\u{11ab}",
+        "q\u{301}\u{323}",
+    ];
+
     #[test]
-    fn a_path_prints_as_the_text_the_language_reads_back() {
+    fn a_path_is_read_back_as_itself_or_refused_when_nfc_changes_it() {
         use adtb_lang::ast::{AdhocItem, Command};
         use adtb_lang::parse::{Options, parse_adhoc};
 
         let dir = std::env::current_dir().expect("the test has a directory");
-        for name in [
-            "plain.adtbm",
-            "quo\"te.adtbm",
-            "back\\slash.adtbm",
-            "new\nline.adtbm",
-            "all\"\\\n\t\r.adtbm",
-            "caf\u{e9} \u{1f600}.adtbm",
-        ] {
-            let path = PathBuf::from(name);
-            let text = format!("backup to {}", quoted_path(&path).expect("a path prints"));
+        let mut rng = adtb_testkit::Rng::new(1);
+        let (mut read_back, mut refused) = (0, 0);
+        for _ in 0..400 {
+            let mut changed = false;
+            let mut name = String::new();
+            for _ in 0..=rng.below(4) {
+                let changes = rng.below(5) == 0;
+                changed |= changes;
+                name += rng.pick(if changes { &CHANGED[..] } else { &KEPT[..] });
+            }
+            name += ".adtbm";
+            let path = dir.join(&name);
+            let printed = quoted_path(Path::new(&name));
+            if changed {
+                let why = "the path is not in Unicode NFC, the form a text of the language is \
+                           read in";
+                let want = format!("{}: {why}", path.display());
+                assert_eq!(Err(want), printed, "{name:?}");
+                refused += 1;
+                continue;
+            }
+            let text = format!("backup to {}", printed.expect("a path prints"));
             let items = parse_adhoc(&text, Options::default())
                 .ok()
                 .unwrap_or_else(|d| panic!("{name:?} printed as {text:?}: {d:?}"));
@@ -827,8 +869,13 @@ mod tests {
             else {
                 panic!("{name:?} printed as {text:?} parsed as other than one backup");
             };
-            assert_eq!(dir.join(name).to_str(), Some(read.as_str()), "{name:?}");
+            assert_eq!(path.to_str(), Some(read.as_str()), "{name:?}");
+            read_back += 1;
         }
+        assert!(
+            read_back >= 100 && refused >= 100,
+            "{read_back} read back, {refused} refused"
+        );
     }
 
     #[cfg(unix)]

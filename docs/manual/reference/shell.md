@@ -242,6 +242,16 @@ order rows print in is not promised.
 Errors print on standard error, one per failed text. In the examples on
 these pages they appear where they happen.
 
+## Paths the shell refuses
+
+`adtb backup`, `adtb dump`, `adtb migrate`, `adtb register` and `adtb audit
+archive` pass the path you name to the engine as a text of the language, which
+is UTF-8 in Unicode normal form NFC. A path that is not, an `e` followed by a
+combining accent among them, is refused by name with exit status 2 before any
+file is opened or made. The whole path counts, the working directory a relative
+one starts from included. Rename the file or directory, or name it through a
+link.
+
 ## Backup and restore
 
 `adtb backup FILE TARGET` copies the database to the empty directory `TARGET`
