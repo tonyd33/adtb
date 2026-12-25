@@ -183,7 +183,13 @@ impl Inverse {
                 term(text);
                 all(Space::Shared, after);
                 all(Space::Set, joins);
-                for (c, _, beside, ts) in arms {
+                for PlacedArms {
+                    constraint: c,
+                    beside,
+                    arms: ts,
+                    ..
+                } in arms
+                {
                     id(Space::Constraint, c);
                     if let Some(b) = beside {
                         shared(b);
@@ -296,7 +302,12 @@ impl Inverse {
             } => {
                 let mut out = vec![shared(ty)];
                 out.extend(joins.iter().map(|&s| (Space::Set, s)));
-                for (c, _, beside, _) in arms {
+                for PlacedArms {
+                    constraint: c,
+                    beside,
+                    ..
+                } in arms
+                {
                     out.push((Space::Constraint, *c));
                     out.extend(beside.iter().map(shared));
                 }
@@ -347,7 +358,7 @@ impl Inverse {
             }
             Inverse::Readd { joins, arms, .. } => {
                 joins.retain(|&s| !gone.contains(&(Space::Set, s)));
-                arms.retain(|a| kept(a.0));
+                arms.retain(|a| kept(a.constraint));
             }
             _ => {}
         }
@@ -369,7 +380,8 @@ impl Model {
         }
     }
 
-    fn holds(&self, (space, id): Obj) -> bool {
+    fn holds(&self, obj: Obj) -> bool {
+        let (space, id) = obj;
         let clauses = || self.relations.values().flat_map(|r| &r.clauses);
         match space {
             Space::Shared => {

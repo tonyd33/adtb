@@ -11,10 +11,33 @@ use crate::parse::{Options, parse_schema};
 use crate::schema::KeyKind;
 use crate::span::FileId;
 
-/// The parts of a structural inverse: the uniques and indexes it drops first, its operator, the
-/// operators that add their replacements, how it applies its operator, and the text each check
-/// takes.
-pub(super) type Restructuring = (Vec<u64>, Term, Term, Undo, Vec<(u64, Term)>);
+/// The parts of a structural inverse.
+pub(super) struct Restructuring {
+    /// The uniques and indexes it drops first.
+    pub(super) drops: Vec<u64>,
+    pub(super) op: Term,
+    /// The operators that add their replacements.
+    pub(super) adds: Term,
+    /// How it applies its operator.
+    pub(super) how: Undo,
+    /// The text each check takes.
+    pub(super) checks: Vec<(u64, Term)>,
+}
+
+/// A constructor put back into type `ty`.
+pub(super) struct Readded {
+    pub(super) ty: u64,
+    /// The id it held.
+    pub(super) ctor: u64,
+    pub(super) name: String,
+    pub(super) text: String,
+    /// The constructors it goes after the first held one of, else first.
+    pub(super) after: Vec<u64>,
+    /// The sets it is a member of.
+    pub(super) joins: Vec<u64>,
+    /// Its arms in each constraint.
+    pub(super) arms: Vec<PlacedArms>,
+}
 
 impl Model {
     /// Apply a structural inverse: drop its uniques and indexes, apply its operator as `how`
@@ -23,11 +46,18 @@ impl Model {
     pub(super) fn restructure(
         &mut self,
         run: &mut Run,
-        (drops, op, adds, how, checks): Restructuring,
+        parts: Restructuring,
         of: &str,
         gone: &Gone,
         undone: &mut Undone,
     ) -> Res<()> {
+        let Restructuring {
+            drops,
+            op,
+            adds,
+            how,
+            checks,
+        } = parts;
         let text = self.spell_copies(&op, of, gone)?;
         let adds = self.spell_copies(&adds, of, gone)?;
         let mut set = Vec::new();
@@ -165,19 +195,24 @@ impl Model {
         Ok(())
     }
 
-    /// Put back constructor `name` of type `ty` as `text`, which held id `ctor`, after the first
-    /// constructor of `after` the type holds, else first; as a member of each set of `joins`; and with its
-    /// arms in each constraint of `arms`.
+    /// Put back constructor `readded`.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn readd(
         &mut self,
         run: &mut Run,
-        (ty, ctor, name): (u64, u64, &str),
-        text: &str,
-        (after, joins, arms): (Vec<u64>, Vec<u64>, Vec<PlacedArms>),
+        readded: Readded,
         of: &str,
         gone: &Gone,
     ) -> Res<()> {
+        let Readded {
+            ty,
+            ctor,
+            name,
+            text,
+            after,
+            joins,
+            arms,
+        } = readded;
         if !self.types.contains_key(&ty) {
             return broken(UNHELD);
         }
@@ -196,7 +231,13 @@ impl Model {
         let def = schema.ids().type_of(cat_type(ty)).expect("a held type");
         let refs = check::schema_refs(schema);
         let mut placed = Vec::new();
-        for (c, n, beside, texts) in arms {
+        for PlacedArms {
+            constraint: c,
+            nth: n,
+            beside,
+            arms: texts,
+        } in arms
+        {
             let Some(item) = self.decl_of(DeclOf::Object(KeyKind::Constraint, c)) else {
                 return broken(UNHELD);
             };
@@ -240,7 +281,7 @@ impl Model {
             }
         }
         let c = self.fresh(Space::Shared);
-        let (cname, fields) = ctor_parts(text).ok_or(Fail::Broken(
+        let (cname, fields) = ctor_parts(&text).ok_or(Fail::Broken(
             "a constructor put back whose text does not parse".into(),
         ))?;
         let mut held = None;
@@ -295,7 +336,7 @@ impl Model {
                 .get_mut(&s)
                 .expect("a held set")
                 .members
-                .push(Term::name((Space::Shared, c), name));
+                .push(Term::name((Space::Shared, c), &name));
         }
         let again: inverse::Recreated = [((Space::Shared, ctor), c)].into_iter().collect();
         placed.sort_by_key(|p| std::cmp::Reverse(p.1));

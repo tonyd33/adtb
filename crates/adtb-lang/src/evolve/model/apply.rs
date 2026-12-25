@@ -13,7 +13,11 @@ use crate::span::{Diag, FileDiag, FileId, Span};
 
 /// An operator as it was resolved before it applied, with the image it left when it is
 /// structural.
-pub(super) type Input = (Op, Option<Arc<structural::Image>>);
+#[derive(Clone)]
+pub(super) struct Input {
+    pub(super) op: Op,
+    pub(super) image: Option<Arc<structural::Image>>,
+}
 
 /// A migration applied to a model.
 pub(in crate::evolve) struct Migrated {
@@ -578,7 +582,7 @@ impl Model {
                     if !self.ctors.contains_key(&last) {
                         continue;
                     }
-                    self.ctors_written(&built, FileId::at(i), (first, last), record)
+                    self.ctors_written(&built, FileId::at(i), first, last, record)
                         .map_err(broken)?
                 }
                 Late::Arm { key, nth } => {
@@ -693,7 +697,14 @@ impl Model {
             ties.extend(after.into_ties());
             run.note_names(ties);
         }
-        Ok(((resolved, image.map(Arc::new)), r, m))
+        Ok((
+            Input {
+                op: resolved,
+                image: image.map(Arc::new),
+            },
+            r,
+            m,
+        ))
     }
 
     /// Apply operator `op`. Returns it resolved, and the image it leaves when it is structural.
@@ -743,14 +754,14 @@ impl Model {
                 action,
                 fill,
                 from,
-            } => self.add_field(run, part, (&name, from), ty, action, &fill)?,
+            } => self.add_field(run, part, &name, from, ty, action, &fill)?,
             Op::DropField(f) => self.drop_field(f)?,
             Op::AlterField {
                 field,
                 part,
                 name,
                 action,
-            } => self.alter_field(run, (field, part), &name, action)?,
+            } => self.alter_field(run, field, part.ctor, &name, action)?,
             Op::AddIndex {
                 kind,
                 relation,
@@ -796,7 +807,8 @@ impl Model {
                 arms,
             } => self.add_constructor(
                 run,
-                (ty, &path),
+                ty,
+                &path,
                 record.as_deref(),
                 place.as_ref(),
                 &joins,
@@ -809,14 +821,14 @@ impl Model {
                 into,
                 arms,
                 clauses,
-            } => left(self.split(run, (ty, ctor), &into, &arms, &clauses)?),
+            } => left(self.split(run, ty, ctor, &into, &arms, &clauses)?),
             Op::Merge {
                 ty,
                 sel,
                 into,
                 arms,
                 clauses,
-            } => left(self.merge(run, (ty, &sel), &into, arms.as_deref(), &clauses, false)?),
+            } => left(self.merge(run, ty, &sel, &into, arms.as_deref(), &clauses, false)?),
             Op::Nest {
                 ty,
                 sel,
@@ -828,14 +840,14 @@ impl Model {
                 ctor,
                 path,
                 clauses,
-            } => left(self.unnest(run, (ty, ctor), &path, &clauses)?),
+            } => left(self.unnest(run, ty, ctor, &path, &clauses)?),
             Op::MoveField {
                 field,
                 part,
                 path,
                 sel,
                 fill,
-            } => self.move_field(run, (field, part), &path, sel.as_ref(), fill.as_ref())?,
+            } => self.move_field(run, field, part, &path, sel.as_ref(), fill.as_ref())?,
             Op::Rekey {
                 relation,
                 key,

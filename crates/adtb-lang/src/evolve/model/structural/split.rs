@@ -79,23 +79,23 @@ pub(super) fn replacements(
 }
 
 impl Model {
-    /// Check routing `arms` over the rows of `sources` of type `t` against the products `made`,
-    /// in the schema the operator gives with `sources` kept: `made` after the other
-    /// constructors, every selection and reference to `sources` outside a check put to them,
-    /// with `whole` as the operator's, the arms of `given` in the bodies, checked whole, and no
-    /// unique or index on a relation variable of `t`. `built` resolves the declarations before
-    /// the operator.
+    /// Check routing `arms` over the rows of the sources of `r` against its products, in the
+    /// schema the operator gives with the sources kept: the products after the other
+    /// constructors, every selection and reference to the sources outside a check put to them,
+    /// with `whole` as the operator's, the arms `r` writes in the bodies, checked whole, and no
+    /// unique or index on a relation variable of the type.
     ///
     /// Preconditions:
-    /// - `made` are constructors of `t` that its body does not yet list.
+    /// - The products are constructors of the type that its body does not yet list.
     pub(super) fn routing(
         &self,
         run: &mut Run,
-        built: &Built,
-        (t, sources, made): (u64, &[u64], &[u64]),
-        (arms, given): (&[ast::Arm], &[ast::ArmClause]),
+        r: &Restructure<'_>,
+        arms: &[ast::Arm],
         whole: bool,
     ) -> Res<Routing> {
+        let (built, given) = (r.built(), r.arms());
+        let (t, sources, made) = (r.image().ty(), r.image().sources(), r.image().products());
         let mut probe = self.clone();
         let mode = Mode::structural("the routing", false);
         probe.reselect_products(run, t, sources, made, mode)?;
@@ -103,8 +103,8 @@ impl Model {
             cs.extend(made);
         }
         let mut edits = probe.reselect(built, t, sources, made, mode)?;
-        edits.extend(probe.reselect_rows(built, t, (sources, made), "the routing", whole)?);
-        edits.extend(probe.arm_writes(run, built, t, (sources, &[]), given)?.0);
+        edits.extend(probe.reselect_rows(built, t, sources, made, "the routing", whole)?);
+        edits.extend(probe.arm_writes(run, built, t, sources, &[], given)?.0);
         probe.edit_decls(edits)?;
         for (r, ..) in probe.rels_of(built, t) {
             probe
@@ -246,7 +246,8 @@ impl Model {
     pub(in crate::evolve::model) fn split(
         &mut self,
         run: &mut Run,
-        (t, c): (u64, u64),
+        t: u64,
+        c: u64,
         into: &[ast::CtorDef],
         arms: &[ast::Arm],
         given: &[SplitClause],
@@ -260,13 +261,7 @@ impl Model {
             .iter()
             .map(|d| self.new_ctor(run, t, &d.name, d.record.as_deref()))
             .collect();
-        let image = self.routed_image(
-            (Structural::Split, t),
-            (&[c], &made),
-            &[c],
-            arms,
-            Vec::new(),
-        );
+        let image = self.routed_image(Structural::Split, t, &[c], &made, &[c], arms, Vec::new());
         let r = Restructure::split(run, built, image, arms, given);
         self.apply_structural(run, r)
     }
@@ -278,7 +273,8 @@ impl Model {
     pub(super) fn stated_clauses(
         &self,
         built: &Built,
-        (t, made): (u64, &[u64]),
+        t: u64,
+        made: &[u64],
         stated: &[Stated],
         rewrite: &mut Rewrite,
     ) -> Res<(Option<u64>, Vec<usize>)> {
@@ -326,7 +322,8 @@ impl Model {
         after: &Built,
         arms: Vec<Clause>,
         given: &[SplitClause],
-        (first, replaced_at): (Option<u64>, Vec<usize>),
+        first: Option<u64>,
+        replaced_at: Vec<usize>,
     ) -> Res<Vec<Clause>> {
         let mut replaced = replaced_at.into_iter();
         let mut arms = arms.into_iter();

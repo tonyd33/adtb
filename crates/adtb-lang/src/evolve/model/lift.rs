@@ -114,8 +114,7 @@ impl<'a> Lifting<'a> {
     }
 
     fn term(&self, span: Span) -> Term {
-        let resolved = (self.names, self.ahead);
-        Term::lift(self.text, span.range(), resolved, self.fine)
+        Term::lift(self.text, span.range(), self.names, self.ahead, self.fine)
     }
 
     /// Returns whether the token before `span` is `(`.
@@ -424,12 +423,7 @@ impl<'a> Lifting<'a> {
                                 // A held value prints as the text at `e.span`.
                                 let own = held.map(|(t, _)| t.fine(m, e.span.start as usize));
                                 let fine = own.as_deref().unwrap_or(self.fine);
-                                Term::lift(
-                                    self.text,
-                                    e.span.range(),
-                                    (self.names, self.ahead),
-                                    fine,
-                                )
+                                Term::lift(self.text, e.span.range(), self.names, self.ahead, fine)
                             }
                         };
                         let from = match held {

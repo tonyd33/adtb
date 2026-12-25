@@ -5,6 +5,7 @@ use crate::ast::{self, Fill};
 use crate::canon::{Names, canonical_term};
 use crate::capability::RootKind;
 use crate::check::{self, RowBody};
+use crate::evolve::model::op::RecordPart;
 use crate::evolve::{Clause, Resolved, RowFn, RowMap};
 use crate::schema::{CtorRef, Schema};
 use crate::span::{FileId, Span};
@@ -79,7 +80,7 @@ impl Model {
         let written = Self::field_written(built, file, ctor.as_deref(), &self.fields[&f].name)?;
         let (names, ahead) = (built.names(file), built.ahead_ranges(file));
         let fine = self.origins_at(file.get() as usize);
-        let lift = |span: Span| Term::lift(built.text(file), span.range(), (&names, &ahead), &fine);
+        let lift = |span: Span| Term::lift(built.text(file), span.range(), &names, &ahead, &fine);
         let held = self.fields.get_mut(&f).expect("the field");
         held.ty = lift(written.ty.span);
         held.action = written.on_delete.as_ref().map(|a| lift(a.span));
@@ -216,17 +217,19 @@ impl Model {
         Ok((fun, text, reads))
     }
 
-    /// Add field `field` of type `ty` and delete action `action` to the part `(t, ctor)`,
+    /// Add field `field` of type `ty` and delete action `action` to `part`,
     /// every existing row taking `fill`.
     pub(super) fn add_field(
         &mut self,
         run: &mut Run,
-        (t, ctor): (u64, Option<u64>),
-        (field, from): (&ast::Ident, std::ops::Range<usize>),
+        part: RecordPart,
+        field: &ast::Ident,
+        from: std::ops::Range<usize>,
         ty: Term,
         action: Option<Term>,
         fill: &Fill,
     ) -> Res<Applied> {
+        let RecordPart { ty: t, ctor } = part;
         let name = field.text.clone();
         if !self.field_free(t, ctor, &name) {
             return refuse_at(
@@ -367,7 +370,8 @@ impl Model {
     pub(super) fn alter_field(
         &mut self,
         run: &mut Run,
-        (f, (_, ctor)): (u64, (u64, Option<u64>)),
+        f: u64,
+        ctor: Option<u64>,
         name: &str,
         action: Term,
     ) -> Res<Applied> {

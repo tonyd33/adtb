@@ -634,7 +634,8 @@ impl Model {
     fn assigned(
         schema: &Schema,
         files: &[(FileId, ast::SchemaFile)],
-        (placed, known): (&BTreeMap<Slot, u64>, &BTreeMap<ObjectKey, u64>),
+        placed: &BTreeMap<Slot, u64>,
+        known: &BTreeMap<ObjectKey, u64>,
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
         let objs = objects(schema, files, Some(ELEMENT_REFS));
@@ -695,7 +696,7 @@ impl Model {
             let next = RefCell::new(self.next.clone());
             let placed = placed.iter().cloned().collect();
             let schema = built.schema().relabelled(
-                &|s| Self::assigned(s, &files, (&placed, &known), &mut next.borrow_mut()),
+                &|s| Self::assigned(s, &files, &placed, &known, &mut next.borrow_mut()),
                 &states,
             );
             (schema, next.into_inner())

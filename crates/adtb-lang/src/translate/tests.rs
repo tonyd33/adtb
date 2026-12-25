@@ -87,8 +87,8 @@ fn normalised(pinned: &(Source, Compiled<Schema>), body: &str) -> Vec<NormalQuer
         .ok()
         .expect("the body parses");
     let vis = signature::visible(from, &imports).expect("auth is visible");
-    let pasts = LogPasts::new(from_compiled, &pinned.0, (&imports, RootKind::Query));
-    let calls = signature::calls(from_compiled, (&vis, &pasts), &imports, &items)
+    let pasts = LogPasts::new(from_compiled, &pinned.0, &imports, RootKind::Query);
+    let calls = signature::calls(from_compiled, &vis, &pasts, &imports, &items)
         .unwrap_or_else(|d| panic!("`{body}` checks at its pin: {}", d.message));
     calls
         .iter()
@@ -425,8 +425,8 @@ fn translated_reads(log: &[&str], pin: usize, body: &str, hide_new: bool) -> Rea
         .ok()
         .expect("the body parses");
     let vis = signature::visible(from.schema(), &imports).expect("auth is visible");
-    let pasts = LogPasts::new(from, from_source, (&imports, RootKind::Query));
-    let calls = signature::calls(from, (&vis, &pasts), &imports, &items)
+    let pasts = LogPasts::new(from, from_source, &imports, RootKind::Query);
+    let calls = signature::calls(from, &vis, &pasts, &imports, &items)
         .unwrap_or_else(|d| panic!("`{body}` checks at its pin: {}", d.message));
     let [c] = calls.as_slice() else {
         panic!("`{body}` holds one query")

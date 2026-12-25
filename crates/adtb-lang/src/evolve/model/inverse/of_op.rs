@@ -34,7 +34,10 @@ pub(super) struct Run<'a> {
 }
 
 /// A source with the model of it.
-pub(super) type Modelled<'a> = (&'a Source, &'a Model);
+pub(super) struct Modelled<'a> {
+    pub(super) source: &'a Source,
+    pub(super) model: &'a Model,
+}
 
 impl<'a> Run<'a> {
     pub(super) fn new(logged: &'a Logged, spelling: &'a Spelling, fills: &'a Fills<'a>) -> Self {
@@ -45,26 +48,27 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Returns the inversion of `op`, resolved as `resolved`, from `before` to `after`, with
+    /// Returns the inversion of `op`, resolved as `input`, from `before` to `after`, with
     /// `start` the last source at or before `before` that builds.
     pub(super) fn at(
         self,
-        (before, after): (Modelled<'a>, Modelled<'a>),
+        before: Modelled<'a>,
+        after: Modelled<'a>,
         start: &'a Source,
         op: &'a Operator,
-        (resolved, image): &'a Input,
+        input: &'a Input,
     ) -> Inverting<'a> {
         Inverting {
-            before: before.0,
-            after: after.0,
+            before: before.source,
+            after: after.source,
             start,
-            before_m: before.1,
-            after_m: after.1,
+            before_m: before.model,
+            after_m: after.model,
             logged: self.logged,
             spelling: self.spelling,
             op,
-            resolved,
-            image: image.as_deref(),
+            resolved: &input.op,
+            image: input.image.as_deref(),
             fills: self.fills,
         }
     }
@@ -525,7 +529,7 @@ impl Cx<'_> {
             Op::AddField { part, name, .. } => {
                 let f = at
                     .after_m
-                    .field_of(part.0, part.1, &name.text)
+                    .field_of(part.ty, part.ctor, &name.text)
                     .ok_or_else(|| vec![Diag::new(self.span, "the log does not hold the field")])?;
                 let mut text = Term::from("drop field ");
                 text.append(at.field_path(at.after_m, f)?);
@@ -602,7 +606,7 @@ impl Cx<'_> {
             }
             Op::MoveField {
                 field, path, sel, ..
-            } => self.move_inverse(&at, (*field, path), sel.as_ref()),
+            } => self.move_inverse(&at, *field, path, sel.as_ref()),
             Op::Grant(_) | Op::Revoke(_) | Op::AdoptTzdb { .. } => Ok(Vec::new()),
             Op::Script(_) => self.err("a `script` has no inverse"),
             Op::Revert { migration, .. } => self.replay_inverse(at, migration),
@@ -657,7 +661,7 @@ impl Cx<'_> {
         let (m, t) = (at.module_of(&path.ty), &path.ty.name.text);
         let c = path.ctor.as_ref().map(|c| c.text.as_str());
         let key = self.named_now(at.before, &m, t, c, &path.field.text);
-        let fill = self.fill_for((at.fills, at.before, Some(f)), at.of(), || {
+        let fill = self.fill_for(at.fills, at.before, Some(f), at.of(), || {
             let ty = ObjectKey::named(KeyKind::Type, Owner::Module(m.clone()), t);
             let owner = (at.before.ids.get(&ty).copied().into_iter())
                 .chain(c.and_then(|c| at.before.ctor_key_id(&m, t, c)))

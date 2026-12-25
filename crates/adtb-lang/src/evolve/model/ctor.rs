@@ -55,7 +55,8 @@ impl Model {
     pub(super) fn add_constructor(
         &mut self,
         run: &mut Run,
-        (t, path): (u64, &ast::CtorPath),
+        t: u64,
+        path: &ast::CtorPath,
         record: Option<&[ast::FieldType]>,
         place: Option<&CtorPlace>,
         joins: &[ast::RelationRef],
@@ -165,7 +166,7 @@ impl Model {
             .map(|set| Clause::Joins { set })
             .collect();
         if !arms.is_empty() {
-            clauses.extend(self.arms_added(run, &built, (t, c), arms)?);
+            clauses.extend(self.arms_added(run, &built, t, c, arms)?);
         }
         Ok((
             Resolved::AddConstructor {
@@ -204,7 +205,7 @@ impl Model {
         c: u64,
         record: bool,
     ) -> Res<Option<String>> {
-        self.ctors_written(built, file, (c, c), record)
+        self.ctors_written(built, file, c, c, record)
     }
 
     /// Returns the canonical form of the constructors of the type declared in `file` of `built`
@@ -214,7 +215,8 @@ impl Model {
         &self,
         built: &Built,
         file: FileId,
-        (first, last): (u64, u64),
+        first: u64,
+        last: u64,
         record: bool,
     ) -> Res<Option<String>> {
         let Some(ast::Decl::Type(td)) = built.decl(file) else {

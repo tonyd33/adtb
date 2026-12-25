@@ -171,7 +171,8 @@ impl Model {
     pub(super) fn edit_default(
         &mut self,
         names: &Model,
-        (r, f): (u64, u64),
+        r: u64,
+        f: u64,
         range: Range<usize>,
         with: Term,
     ) -> Result<(), String> {

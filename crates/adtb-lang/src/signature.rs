@@ -204,7 +204,7 @@ pub fn bundle(
         RootKind::Query
     };
     let pasts = pasts.of(&compiled, &file.imports, kind);
-    let calls = calls(&compiled, (&vis, &*pasts), &file.imports, &file.items)
+    let calls = calls(&compiled, &vis, &*pasts, &file.imports, &file.items)
         .map_err(|diag| diag.message)?
         .into_iter()
         .map(|c| c.signature)
@@ -225,7 +225,8 @@ pub fn bundle(
 /// declared twice, a generic imported function, and a feed or aggregate.
 pub fn calls<'a>(
     c: &Compiled<impl AsSchema>,
-    (vis, pasts): (&Visible, &dyn Pasts),
+    vis: &Visible,
+    pasts: &dyn Pasts,
     imports: &'a [Import],
     items: &'a [BundleItem],
 ) -> Result<Vec<Call<'a>>, Diag> {
@@ -244,7 +245,7 @@ pub fn calls<'a>(
                 if q.limit.is_some() {
                     return Err(Diag::new(q.span, failed(no_limit)));
                 }
-                let checked = check_query_in(c, (vis.clone(), pasts), q).map_err(|mut diag| {
+                let checked = check_query_in(c, vis.clone(), pasts, q).map_err(|mut diag| {
                     diag.message = failed(&diag.message);
                     diag
                 })?;
@@ -260,7 +261,7 @@ pub fn calls<'a>(
                 if t.limit.is_some() {
                     return Err(Diag::new(t.span, failed(no_limit)));
                 }
-                let checked = check_txn_in(c, (vis.clone(), pasts), t).map_err(|mut diag| {
+                let checked = check_txn_in(c, vis.clone(), pasts, t).map_err(|mut diag| {
                     diag.message = failed(&diag.message);
                     diag
                 })?;

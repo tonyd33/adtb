@@ -72,16 +72,16 @@ impl Rewrite {
         added.len() - 1
     }
 
-    fn edit(&mut self, at: (u64, usize), new: bool, elems: Vec<Term>, parts: Vec<Part>) {
+    fn edit(&mut self, r: u64, at: usize, new: bool, elems: Vec<Term>, parts: Vec<Part>) {
         self.edits.push(Edit {
-            at,
+            at: (r, at),
             new,
             elems,
             parts,
         });
     }
 
-    fn remove(&mut self, (r, at): (u64, usize)) {
+    fn remove(&mut self, r: u64, at: usize) {
         self.gone.entry(r).or_default().insert(at);
     }
 }
@@ -101,7 +101,7 @@ impl Reached<'_> {
                     .map(|&j| self.taken[j].1[k])
                     .collect::<Option<_>>()?;
                 let to: Vec<&Path> = taken.iter().map(|(_, to)| to).collect();
-                Some(model.element(e, (&taken.first()?.0, &to), kept))
+                Some(model.element(e, &taken.first()?.0, &to, kept))
             })
             .collect()
     }
@@ -139,7 +139,7 @@ impl Model {
                 .iter()
                 .flat_map(|&x| made.iter().map(move |&p| (x, p)));
             let taken = pairs
-                .map(|(x, p)| (p, cl.terms.iter().map(|e| image.take((x, p), e)).collect()))
+                .map(|(x, p)| (p, cl.terms.iter().map(|e| image.take(x, p, e)).collect()))
                 .collect();
             let r = Reached {
                 cl,
@@ -214,7 +214,7 @@ impl Model {
         rw: &mut Rewrite,
     ) -> Res<()> {
         let (cl, made) = (&r.cl, image.products());
-        let at = (cl.relation, cl.at);
+
         let shown = cl.shown();
         let written = self.scope_written(cl.relation, cl.at);
         if cl.reached.as_ref().is_some_and(|x| x.len() > 1) {
@@ -225,7 +225,7 @@ impl Model {
                     let head = element_head(f).0;
                     let keeps = |p: u64| {
                         self.field_of(image.ty(), Some(p), head).is_some()
-                            && !image.renames(self, (c, p), e)
+                            && !image.renames(self, c, p, e)
                     };
                     Some((f, *made.iter().find(|&&p| !keeps(p))?))
                 });
@@ -236,8 +236,10 @@ impl Model {
                         "`{shown} in {written}` names `{f}`, which `{p}` does not keep under that name"
                     ));
                 }
-                (Some(_), _) => rw.remove(at),
-                (None, Some(parts)) => rw.edit(at, true, cl.terms.clone(), parts.clone()),
+                (Some(_), _) => rw.remove(cl.relation, cl.at),
+                (None, Some(parts)) => {
+                    rw.edit(cl.relation, cl.at, true, cl.terms.clone(), parts.clone());
+                }
                 (None, None) => {}
             }
             return Ok(());
@@ -265,10 +267,10 @@ impl Model {
                 return unnamed();
             };
             let parts = cl.parts.clone().expect("a clause over a named set");
-            rw.edit(at, false, elems, parts);
+            rw.edit(cl.relation, cl.at, false, elems, parts);
             return Ok(());
         }
-        rw.remove(at);
+        rw.remove(cl.relation, cl.at);
         let apart: Vec<Vec<usize>> = match one {
             Some(_) => vec![each],
             None if stated => return Ok(()),
@@ -284,7 +286,7 @@ impl Model {
             let parts: Vec<Part> = js.iter().map(|&j| self.part(made[j])).collect();
             let was = cl.id.into_iter().collect::<Vec<u64>>();
             let held = ones.entry(cl.relation).or_default();
-            let x = self.image_identity(at, &elems, parts.clone());
+            let x = self.image_identity(cl.relation, cl.at, &elems, parts.clone());
             let found =
                 (x.as_ref()).and_then(|x| held.iter().find(|(y, _)| x.is_one(y)).map(|(_, k)| *k));
             let added = rw.added.entry(cl.relation).or_default();
@@ -311,7 +313,7 @@ impl Model {
         rw: &mut Rewrite,
     ) -> Res<()> {
         let (cl, sources, c) = (&r.cl, image.sources(), image.products()[0]);
-        let at = (cl.relation, cl.at);
+
         let shown = cl.shown();
         let mut fields: Option<Vec<String>> = None;
         for (j, &x) in r.inside.iter().enumerate() {
@@ -347,7 +349,7 @@ impl Model {
             let Some(held) = r.held(self, &[0], &[]) else {
                 return broken("the merged constructor holds each field the routing carries to it");
             };
-            let Some(x) = self.image_identity(at, &held, vec![self.part(c)]) else {
+            let Some(x) = self.image_identity(cl.relation, cl.at, &held, vec![self.part(c)]) else {
                 return partial();
             };
             let clause = (cl.at, *one, shown, cl.id);
@@ -367,10 +369,18 @@ impl Model {
             return broken("the merged constructor holds each field the routing carries to it");
         };
         match &cl.rescoped {
-            None => rw.edit(at, false, elems, cl.parts.clone().expect("a scoped clause")),
-            Some(parts) if fields == cl.elems => rw.edit(at, true, cl.terms.clone(), parts.clone()),
+            None => rw.edit(
+                cl.relation,
+                cl.at,
+                false,
+                elems,
+                cl.parts.clone().expect("a scoped clause"),
+            ),
+            Some(parts) if fields == cl.elems => {
+                rw.edit(cl.relation, cl.at, true, cl.terms.clone(), parts.clone());
+            }
             Some(parts) => {
-                rw.remove(at);
+                rw.remove(cl.relation, cl.at);
                 let was = cl.id.into_iter().collect();
                 let parts = Some(parts.clone());
                 rw.append(cl.relation, NewIndex::new(cl.kind, elems, parts, was));
@@ -403,7 +413,7 @@ impl Model {
                 }
             }
             for (at, ..) in &clauses {
-                rw.remove((r, *at));
+                rw.remove(r, *at);
             }
             let was = clauses.iter().filter_map(|(_, _, _, id)| *id).collect();
             let parts = c.map(|&c| vec![self.part(c)]);
@@ -442,7 +452,7 @@ impl Model {
                 return unimaged();
             }
             target = Some(p);
-            elems.push(self.element(e, (from, &[to]), &[]));
+            elems.push(self.element(e, from, &[to], &[]));
         }
         let (new, parts) = match (target, &cl.rescoped) {
             (None, None) => return Ok(()),
@@ -463,7 +473,7 @@ impl Model {
             (Some(_), None) => (false, cl.parts.clone().expect("a scoped clause")),
             (Some(_), Some(parts)) => (true, parts.clone()),
         };
-        rw.edit((cl.relation, cl.at), new, elems, parts);
+        rw.edit(cl.relation, cl.at, new, elems, parts);
         Ok(())
     }
 }

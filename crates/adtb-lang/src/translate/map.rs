@@ -478,7 +478,7 @@ impl<'a> Map<'a> {
                 if !seen.insert((*def, set.clone())) {
                     return Ok(());
                 }
-                self.whole_def(*def, args, set, (exact, ordered, named), seen)
+                self.whole_def(*def, args, set, exact, ordered, named, seen)
             }
         }
     }
@@ -488,7 +488,9 @@ impl<'a> Map<'a> {
         def: TypeId,
         args: &[Ty],
         set: Vec<u32>,
-        (exact, ordered, named): (bool, bool, bool),
+        exact: bool,
+        ordered: bool,
+        named: bool,
         seen: &mut BTreeSet<(TypeId, Vec<u32>)>,
     ) -> Result<(), Loss> {
         let name = || self.from.ty(def).name.clone();

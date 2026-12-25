@@ -10,9 +10,10 @@ use crate::span::*;
 use crate::types::*;
 
 pub use crate::elab::{
-    Adhoc, AdhocCommand, AggregateTerms, AsCommitted, AsSchema, Bundles, Checker, Command,
-    Compiled, Explained, InScope, Pasts, Program, ProgramBody, Query, Ref, RestorePoint, RowBody,
-    Source, Txn, check_feed, check_row, element_refs, row_query, schema_refs, scope_refs,
+    Adhoc, AdhocCommand, AggregateTerms, AsCommitted, AsSchema, AtBlock, BodyApart, Bundles,
+    Checker, Command, Compiled, Explained, InScope, Pasts, Program, ProgramBody, Query, Ref,
+    RestorePoint, RowBody, Source, Txn, check_feed, check_row, element_refs, row_query,
+    schema_refs, scope_refs,
 };
 pub(crate) use crate::elab::{Judge, Judged, view_element_refs};
 use crate::elab::{adhoc_in, bodies, past_in, query_in, script, txn_in};
@@ -77,7 +78,7 @@ pub fn check_adhoc_recording(
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
 ) -> Result<Adhoc, Vec<Diag>> {
-    check_adhoc_in(c, (None, &InScope), items, params, bundles, record).map(|(adhoc, _)| adhoc)
+    check_adhoc_in(c, None, &InScope, items, params, bundles, record).map(|(adhoc, _)| adhoc)
 }
 
 /// Type checks ad hoc text as [`check_adhoc_recording`] does, its names finding only what `scope`
@@ -85,13 +86,14 @@ pub fn check_adhoc_recording(
 /// its normal forms, as [`crate::norm::adhoc`] gives them.
 pub fn check_adhoc_in(
     c: &Compiled<impl AsCommitted>,
-    (scope, pasts): (Option<&crate::schema::Scope>, &dyn Pasts),
+    scope: Option<&crate::schema::Scope>,
+    pasts: &dyn Pasts,
     items: &[ast::AdhocItem],
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
 ) -> Result<(Adhoc, NormalAdhoc), Vec<Diag>> {
-    let adhoc = adhoc_in(c, (scope, pasts), items, params, bundles, record)?;
+    let adhoc = adhoc_in(c, scope, pasts, items, params, bundles, record)?;
     let spans: Vec<Span> = items
         .iter()
         .filter_map(|i| match i {
@@ -122,17 +124,18 @@ pub fn check_query(
     module: ModuleId,
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
-    check_query_in(c, (Visible::module(module), &InScope), q)
+    check_query_in(c, Visible::module(module), &InScope, q)
 }
 
 /// Type checks a registered query of a bundle that reads the modules of `vis`, its `at` blocks
 /// that `pasts` keeps apart typed there, as [`check_query`] does.
 pub fn check_query_in(
     c: &Compiled<impl AsSchema>,
-    vis: (Visible, &dyn Pasts),
+    vis: Visible,
+    pasts: &dyn Pasts,
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
-    let query = query_in(c, vis, q)?;
+    let query = query_in(c, vis, pasts, q)?;
     crate::analysis::query_diag(c, query.terms(), query.term(), q.span)?;
     Ok(query)
 }
@@ -143,11 +146,12 @@ pub fn check_query_in(
 pub fn check_past_in(
     c: &Compiled<impl AsSchema>,
     vis: Visible,
-    at: (bool, &ast::Version),
+    instant: bool,
+    pins: &ast::Version,
     body: &ast::Expr,
     enclosing: &[(String, Result<Ty, String>)],
 ) -> Result<Query, Diag> {
-    let query = past_in(c, vis, at, body, enclosing)?;
+    let query = past_in(c, vis, instant, pins, body, enclosing)?;
     crate::analysis::query_diag(c, query.terms(), query.term(), body.span)?;
     Ok(query)
 }
@@ -158,17 +162,18 @@ pub fn check_txn(
     module: ModuleId,
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
-    check_txn_in(c, (Visible::module(module), &InScope), t)
+    check_txn_in(c, Visible::module(module), &InScope, t)
 }
 
 /// Type checks a registered transaction of a bundle that reads the modules of `vis`, its `at`
 /// blocks that `pasts` keeps apart typed there, as [`check_txn`] does.
 pub fn check_txn_in(
     c: &Compiled<impl AsSchema>,
-    vis: (Visible, &dyn Pasts),
+    vis: Visible,
+    pasts: &dyn Pasts,
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
-    let txn = txn_in(c, vis, t)?;
+    let txn = txn_in(c, vis, pasts, t)?;
     crate::analysis::query_diag(c, txn.terms(), txn.term(), t.span)?;
     Ok(txn)
 }

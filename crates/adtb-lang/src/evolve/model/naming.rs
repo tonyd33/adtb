@@ -61,7 +61,7 @@ impl Naming {
     /// `by` adds names.
     pub(super) fn added(&mut self, by: Adder, relation: u64) {
         for (r, _) in self.ahead.iter().filter(|(_, b)| *b == by) {
-            (self.names).tie(Span::new(r.start, r.end), (Space::Shared, relation));
+            (self.names).tie(Span::new(r.start, r.end), Space::Shared, relation);
         }
     }
 
@@ -196,8 +196,11 @@ impl Model {
             self.name_pending(
                 &mut naming,
                 &built,
-                (&placed, &printed, &made),
-                (false, new_text),
+                &placed,
+                &printed,
+                &made,
+                false,
+                new_text,
             );
         }
         self.naming = naming;
@@ -212,8 +215,7 @@ impl Model {
         let mut naming = std::mem::take(&mut self.naming);
         match self.built(&[], &[]) {
             Ok((built, _)) => {
-                let places = (placed.as_slice(), printed.as_slice(), &[][..]);
-                self.name_pending(&mut naming, &built, places, (true, new_text));
+                self.name_pending(&mut naming, &built, &placed, &printed, &[], true, new_text);
             }
             Err(_) => naming
                 .missing
@@ -237,8 +239,11 @@ impl Model {
         &self,
         naming: &mut Naming,
         built: &Built,
-        (placed, printed, made): (&[Placed], &[Printed], &[Range<usize>]),
-        (last, new_text): (bool, bool),
+        placed: &[Placed],
+        printed: &[Printed],
+        made: &[Range<usize>],
+        last: bool,
+        new_text: bool,
     ) {
         let mut kept = Vec::new();
         for (from, named, was_placed) in std::mem::take(&mut naming.pending) {

@@ -6,6 +6,7 @@ use crate::ast::{self, CtorSel, Fill};
 use crate::canon::{Names, canonical_term};
 use crate::evolve::ctor::{deciding, fill_image};
 use crate::evolve::field::{carried_fields, path_text};
+use crate::evolve::model::op::RecordPart;
 use crate::evolve::{Clause, Granted, Resolved, RowMap};
 use crate::ids::CatFieldId;
 use crate::schema::Schema;
@@ -15,11 +16,13 @@ impl Model {
     pub(super) fn move_field(
         &mut self,
         run: &mut Run,
-        (f, (t, ctor)): (u64, (u64, Option<u64>)),
+        f: u64,
+        part: RecordPart,
         path: &ast::FieldPath,
         sel: Option<&CtorSel>,
         fill: Option<&Fill>,
     ) -> Res<Applied> {
+        let RecordPart { ty: t, ctor } = part;
         let tname = self.types[&t].name.clone();
         let TypeBody::Ctors(ctors) = self.types[&t].body.clone() else {
             return refuse_at(
@@ -201,7 +204,7 @@ impl Model {
             fill,
         };
         let (filled, text, reads) = self.fill(run, &filling)?;
-        self.lift_grants((built.schema(), &filled.schema), t, (c, f), (fill, &reads));
+        self.lift_grants(built.schema(), &filled.schema, t, c, f, fill, &reads);
         let maps = before.up_maps(run, t, &[(c, f)], f, &others, Some(fill));
         Ok((
             Resolved::MoveField {
@@ -291,10 +294,13 @@ impl Model {
     /// `schema` resolves the grants and `filled` the fields of `reads`.
     fn lift_grants(
         &mut self,
-        (schema, filled): (&Schema, &Schema),
+        schema: &Schema,
+        filled: &Schema,
         t: u64,
-        (c, f): (u64, u64),
-        (fill, reads): (&Fill, &FillReads),
+        c: u64,
+        f: u64,
+        fill: &Fill,
+        reads: &FillReads,
     ) {
         let names = |fs: Vec<u64>| -> Vec<String> {
             fs.iter().map(|x| self.fields[x].name.clone()).collect()
@@ -395,7 +401,7 @@ impl Model {
                     ),
                 );
             }
-            let (t, c) = resolving.part(p)?;
+            let RecordPart { ty: t, ctor: c } = resolving.part(p)?;
             fields.push(self.field_of(t, c, &p.field.text).expect("a carried field"));
             listed.push(entry);
         }

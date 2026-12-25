@@ -167,7 +167,7 @@ impl Model {
                 let Some(&f) = order.get(j - own) else {
                     return broken("an edit of a default the relation variable does not hold");
                 };
-                self.edit_default(&names, (r, f), range.clone(), e.with.clone())
+                self.edit_default(&names, r, f, range.clone(), e.with.clone())
                     .map_err(Fail::Broken)?;
             }
         }

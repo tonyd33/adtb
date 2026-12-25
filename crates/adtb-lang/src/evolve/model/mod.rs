@@ -427,7 +427,8 @@ impl Model {
 
     /// Returns the name the object of `obj` has now, `None` for an object the model does not
     /// hold or one without a name.
-    fn name(&self, (space, id): Obj) -> Option<&str> {
+    fn name(&self, obj: Obj) -> Option<&str> {
+        let (space, id) = obj;
         match space {
             Space::Shared => self
                 .types
@@ -450,7 +451,8 @@ impl Model {
     }
 
     /// Returns the module of the declaration declaring the object of `obj`.
-    fn module_of(&self, (space, id): Obj) -> Option<&str> {
+    fn module_of(&self, obj: Obj) -> Option<&str> {
+        let (space, id) = obj;
         let item = match space {
             Space::Shared if self.types.contains_key(&id) => Item::Type(id),
             Space::Shared if self.relations.contains_key(&id) => Item::Relation(id),
@@ -524,7 +526,7 @@ impl Model {
             (_, c) => vec![c],
         };
         for rel in self.relations.values_mut() {
-            rel.rebind_scopes((&was, &now), &|o| live.contains(&o), &reach);
+            rel.rebind_scopes(&was, &now, &|o| live.contains(&o), &reach);
         }
     }
 

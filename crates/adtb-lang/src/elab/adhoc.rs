@@ -915,7 +915,8 @@ pub(super) fn temp_relations(
 /// included.
 pub(crate) fn adhoc_in(
     c: &Compiled<impl AsCommitted>,
-    (scope, pasts): (Option<&schema::Scope>, &dyn Pasts),
+    scope: Option<&schema::Scope>,
+    pasts: &dyn Pasts,
     items: &[AdhocItem],
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,

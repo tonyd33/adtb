@@ -95,12 +95,12 @@ impl Names {
             .map(|&(start, end)| Span::new(start as usize, end as usize))
     }
 
-    /// Record that the identifier at `span` names the object of catalog id `id`.
-    pub fn tie(&mut self, span: Span, id: (Space, u64)) {
+    /// Record that the identifier at `span` names the object of catalog id `id` in `space`.
+    pub fn tie(&mut self, span: Span, space: Space, id: u64) {
         self.ids
             .entry((span.start, span.end))
             .or_default()
-            .insert(id);
+            .insert((space, id));
     }
 
     /// Returns each name inside `range` that resolves to a catalog object, by its range, with the

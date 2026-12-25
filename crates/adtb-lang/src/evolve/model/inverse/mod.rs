@@ -1,4 +1,5 @@
 use crate::evolve::grant::HeldGrant;
+use crate::evolve::model::inverse::of_op::Modelled;
 use crate::evolve::resolved::Reached;
 use crate::evolve::*;
 use crate::ids::Space;
@@ -501,27 +502,10 @@ impl<'a> Spelling<'a> {
 /// after each, the operators as the model resolved them, and the names of its text, each operand
 /// naming an object tied to its id, when the replay gives them.
 pub(in crate::evolve::model) struct Replayed {
-    states: Vec<Source>,
-    models: Vec<Model>,
-    ops: Vec<Input>,
-    spelling: Replaying<Names>,
-}
-
-impl Replayed {
-    /// Returns the replay that passes through `states` and `models` applying `ops`, with
-    /// `spelling` the names of its text.
-    pub(in crate::evolve::model) fn new(
-        (states, models): (Vec<Source>, Vec<Model>),
-        ops: Vec<Input>,
-        spelling: Replaying<Names>,
-    ) -> Replayed {
-        Replayed {
-            states,
-            models,
-            ops,
-            spelling,
-        }
-    }
+    pub(in crate::evolve::model) states: Vec<Source>,
+    pub(in crate::evolve::model) models: Vec<Model>,
+    pub(in crate::evolve::model) ops: Vec<Input>,
+    pub(in crate::evolve::model) spelling: Replaying<Names>,
 }
 
 /// The objects a migration passing through `states` both adds and drops, when every operator
@@ -693,9 +677,16 @@ impl Cx<'_> {
                 steps.push((Vec::new(), removed(before, state)));
                 continue;
             }
-            let around = ((before, &models[i]), (state, &models[i + 1]));
+            let was = Modelled {
+                source: before,
+                model: &models[i],
+            };
+            let is = Modelled {
+                source: state,
+                model: &models[i + 1],
+            };
             let run = Run::new(&logged, &cell, &fills);
-            let mut step = self.inverse(&run.at(around, start, op, &ops[i]))?;
+            let mut step = self.inverse(&run.at(was, is, start, op, &ops[i]))?;
             // A replay applies the grants and revokes of the migration it applies again.
             if !step.iter().any(|s| matches!(s, Inverse::Replay { .. })) {
                 let (gone, kept) = grants_back(before, state, &logged.text()[op.span.range()]);
@@ -748,7 +739,9 @@ impl Cx<'_> {
     /// key there while it holds `id`, else its key in `src`.
     pub(super) fn fill_for(
         &self,
-        (fills, src, id): (&Fills, &Source, Option<u64>),
+        fills: &Fills,
+        src: &Source,
+        id: Option<u64>,
         of: String,
         unfilled: impl FnOnce() -> (Vec<u64>, String),
     ) -> Result<Written, Vec<Inverse>> {

@@ -722,7 +722,8 @@ impl<'a> Build<'a> {
         rel: RelId,
         rows: Tm,
         on: Conflict,
-        (old, new): (Var, Var),
+        old: Var,
+        new: Var,
         otherwise: Tm,
         single: bool,
     ) -> Tm {

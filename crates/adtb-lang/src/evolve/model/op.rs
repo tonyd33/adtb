@@ -68,6 +68,13 @@ impl StateKey {
     }
 }
 
+/// The fields of a type a field path reaches: those of constructor `ctor`, `None` for the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RecordPart {
+    pub(super) ty: u64,
+    pub(super) ctor: Option<u64>,
+}
+
 /// An operator with every name it writes resolved to the object it names in the model it
 /// applies to. Text it adds is a term; a part the operator reads by its structure stays as
 /// parsed, at its span of the text of the run applying it.
@@ -101,10 +108,9 @@ pub(super) enum Op {
         verb: &'static str,
         shown: String,
     },
-    /// A field `name` added to `part`, a type and the constructor whose fields it names, `None`
-    /// for the header; with its type and delete action.
+    /// A field `name` added to `part`, with its type and delete action.
     AddField {
-        part: (u64, Option<u64>),
+        part: RecordPart,
         name: ast::Ident,
         ty: Term,
         action: Option<Term>,
@@ -116,7 +122,7 @@ pub(super) enum Op {
     /// Field `field` of `part`, named `name`, given the delete action `action`.
     AlterField {
         field: u64,
-        part: (u64, Option<u64>),
+        part: RecordPart,
         name: String,
         action: Term,
     },
@@ -202,7 +208,7 @@ pub(super) enum Op {
     /// to the header.
     MoveField {
         field: u64,
-        part: (u64, Option<u64>),
+        part: RecordPart,
         path: ast::FieldPath,
         sel: Option<CtorSel>,
         fill: Option<ast::Fill>,
@@ -593,13 +599,13 @@ impl<'a> Resolving<'a> {
         span.range()
     }
 
-    fn tie(&self, span: Span, obj: Obj) {
-        self.ties.borrow_mut().tie(span, obj);
+    fn tie(&self, span: Span, space: Space, id: u64) {
+        self.ties.borrow_mut().tie(span, space, id);
     }
 
     /// Returns `id`, tying the name at `span` to it in `space`.
     fn tied(&self, span: Span, space: Space, id: u64) -> u64 {
-        self.tie(span, (space, id));
+        self.tie(span, space, id);
         id
     }
 
@@ -641,8 +647,8 @@ impl<'a> Resolving<'a> {
         let m = self.module_of(q);
         match self.model.find(&m, kind, &q.name.text) {
             Some(item) => {
-                if let Some(obj) = self.model.named_obj(item) {
-                    self.tie(q.name.span, obj);
+                if let Some((space, id)) = self.model.named_obj(item) {
+                    self.tie(q.name.span, space, id);
                 }
                 Ok(item)
             }
@@ -656,7 +662,7 @@ impl<'a> Resolving<'a> {
     pub(super) fn set(&self, name: &ast::Ident, rel: &QName) -> Res<u64> {
         let m = self.module_of(rel);
         if let Some(r) = self.model.relation_named(&m, &rel.name.text) {
-            self.tie(rel.name.span, (Space::Shared, r));
+            self.tie(rel.name.span, Space::Shared, r);
         }
         match self
             .model
@@ -688,20 +694,26 @@ impl<'a> Resolving<'a> {
         }
     }
 
-    /// Returns the type a field path names and the constructor whose fields it names, `None`
-    /// for the header.
-    pub(super) fn part(&self, path: &ast::FieldPath) -> Res<(u64, Option<u64>)> {
+    /// Returns the part of a type a field path names.
+    pub(super) fn part(&self, path: &ast::FieldPath) -> Res<RecordPart> {
         let t = self.ty(&path.ty)?;
         let ty = &self.model.types[&t];
         match (&ty.body, &path.ctor) {
             (TypeBody::New { .. }, _) => refuse(format!("newtype `{}` has no fields", ty.name)),
-            (TypeBody::Record { ctor }, None) => Ok((t, Some(*ctor))),
-            (TypeBody::Record { ctor }, Some(c)) if c.text == ty.name => {
-                Ok((t, Some(self.tied(c.span, Space::Shared, *ctor))))
-            }
-            (TypeBody::Ctors(_), None) => Ok((t, None)),
+            (TypeBody::Record { ctor }, None) => Ok(RecordPart {
+                ty: t,
+                ctor: Some(*ctor),
+            }),
+            (TypeBody::Record { ctor }, Some(c)) if c.text == ty.name => Ok(RecordPart {
+                ty: t,
+                ctor: Some(self.tied(c.span, Space::Shared, *ctor)),
+            }),
+            (TypeBody::Ctors(_), None) => Ok(RecordPart { ty: t, ctor: None }),
             (TypeBody::Ctors(_), Some(c)) => match self.model.ctor_named(t, &c.text) {
-                Some(k) => Ok((t, Some(self.tied(c.span, Space::Shared, k)))),
+                Some(k) => Ok(RecordPart {
+                    ty: t,
+                    ctor: Some(self.tied(c.span, Space::Shared, k)),
+                }),
                 None => refuse_at(
                     c.span,
                     format!("`{}` is not a constructor of `{}`", c.text, ty.name),
@@ -715,7 +727,8 @@ impl<'a> Resolving<'a> {
     }
 
     fn field(&self, path: &ast::FieldPath) -> Res<u64> {
-        let (t, c) = self.part(path)?;
+        let part = self.part(path)?;
+        let RecordPart { ty: t, ctor: c } = part;
         let found = self
             .model
             .own_fields(t, c)
@@ -768,10 +781,11 @@ impl<'a> Resolving<'a> {
     }
 
     /// Returns the type and constructor a field path names and the field of them it names.
-    fn field_at(&self, path: &ast::FieldPath) -> Res<((u64, Option<u64>), u64)> {
-        let (t, c) = self.part(path)?;
+    fn field_at(&self, path: &ast::FieldPath) -> Res<(RecordPart, u64)> {
+        let part = self.part(path)?;
+        let RecordPart { ty: t, ctor: c } = part;
         match self.model.field_of(t, c, &path.field.text) {
-            Some(f) => Ok(((t, c), self.tied(path.field.span, Space::Field, f))),
+            Some(f) => Ok((part, self.tied(path.field.span, Space::Field, f))),
             None => refuse_at(
                 path.field.span,
                 format!(

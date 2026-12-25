@@ -124,7 +124,7 @@ pub fn element_refs(
     elems: &[ast::Expr],
 ) -> (Vec<(Span, Ref)>, Vec<Span>) {
     let r = schema.relation(rel);
-    rows_element_refs(schema, (r.module, &r.elem, Some(rel)), ctors, elems)
+    rows_element_refs(schema, r.module, &r.elem, Some(rel), ctors, elems)
 }
 
 /// Returns the schema objects the names of index elements `elems` of stored view `f` resolve
@@ -145,12 +145,14 @@ pub(crate) fn view_element_refs(
             d.name
         );
     };
-    rows_element_refs(schema, (d.module, row, None), ctors, elems)
+    rows_element_refs(schema, d.module, row, None, ctors, elems)
 }
 
 fn rows_element_refs(
     schema: &Schema,
-    (module, row, rel): (ModuleId, &Ty, Option<RelId>),
+    module: ModuleId,
+    row: &Ty,
+    rel: Option<RelId>,
     ctors: Option<&CtorSet>,
     elems: &[ast::Expr],
 ) -> (Vec<(Span, Ref)>, Vec<Span>) {

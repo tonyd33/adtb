@@ -149,7 +149,8 @@ impl Term {
     pub(super) fn lift(
         text: &str,
         range: Range<usize>,
-        (names, ahead): (&Names, &[(Range<usize>, Adder)]),
+        names: &Names,
+        ahead: &[(Range<usize>, Adder)],
         fine: &[Fine],
     ) -> Term {
         let mut found: Vec<(Range<usize>, Piece)> = names

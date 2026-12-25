@@ -268,13 +268,13 @@ impl Model {
             });
             check::element_refs(&schema, rel, ctors.as_ref(), fields)
         };
-        let found = self.indexes_dropped(r, (kind, scope.as_deref()), &mut |reach| {
+        let found = self.indexes_dropped(r, kind, scope.as_deref(), &mut |reach| {
             let (refs, checked) = refs(reach);
             let names = noted(&schema, &refs);
             fields
                 .iter()
                 .map(|e| {
-                    schema::placed_tree(e, &mut |q, p| drop_name(&names, &checked, &module, (q, p)))
+                    schema::placed_tree(e, &mut |q, p| drop_name(&names, &checked, &module, q, p))
                 })
                 .collect()
         });
@@ -287,7 +287,7 @@ impl Model {
                     return refuse_at(on.span, e);
                 }
                 let own = scope.as_deref().and_then(|ps| self.drop_reach(ps));
-                if let Some(at) = self.unmatched_name(&schema, (r, own, &module), fields, &refs) {
+                if let Some(at) = self.unmatched_name(&schema, r, own, &module, fields, &refs) {
                     return refuse_at(at, format!("no `{}` in scope", &run.text()[at.range()]));
                 }
                 return refuse(missing);
@@ -341,7 +341,9 @@ impl Model {
     fn unmatched_name(
         &self,
         schema: &schema::Schema,
-        (r, own, module): (u64, Option<BTreeSet<u64>>, &str),
+        r: u64,
+        own: Option<BTreeSet<u64>>,
+        module: &str,
         fields: &[Expr],
         refs: &dyn Fn(Option<&BTreeSet<u64>>) -> ElementRefs,
     ) -> Option<Span> {
@@ -363,7 +365,7 @@ impl Model {
             let mut here = Vec::new();
             for e in fields {
                 schema::placed_tree(e, &mut |q, p| {
-                    let n = drop_name(&names, &checked, module, (q, p));
+                    let n = drop_name(&names, &checked, module, q, p);
                     if let Some(w @ DropName::Unheld { .. }) = &n
                         && !rel.names_dropped(w)
                     {
@@ -664,7 +666,8 @@ fn drop_name(
     names: &Names,
     checked: &[Span],
     module: &str,
-    (q, place): (&ast::QName, Place),
+    q: &ast::QName,
+    place: Place,
 ) -> Option<DropName> {
     let ids = ids_at(names, q.name.span);
     if !ids.is_empty() {

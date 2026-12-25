@@ -68,7 +68,7 @@ impl Schema {
                             span: t.row_span,
                         })
                         .collect();
-                    let def = defs.push_record(&t.name, module, fields, (t.row_span, t.span));
+                    let def = defs.push_record(&t.name, module, fields, t.row_span, t.span);
                     let elem = Ty::Data {
                         def,
                         args: Vec::new(),

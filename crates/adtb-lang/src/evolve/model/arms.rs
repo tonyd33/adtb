@@ -38,7 +38,8 @@ impl Model {
         run: &mut Run,
         built: &Built,
         t: u64,
-        (cs, removed): (&[u64], &[u64]),
+        cs: &[u64],
+        removed: &[u64],
         arms: &[ast::ArmClause],
     ) -> Res<(Vec<Edit>, Vec<ArmM>)> {
         let schema = built.schema();
@@ -140,10 +141,11 @@ impl Model {
         &mut self,
         run: &mut Run,
         built: &Built,
-        (t, c): (u64, u64),
+        t: u64,
+        c: u64,
         arms: &[ast::ArmClause],
     ) -> Res<Vec<Clause>> {
-        let (edits, written) = self.arm_writes(run, built, t, (&[c], &[]), arms)?;
+        let (edits, written) = self.arm_writes(run, built, t, &[c], &[], arms)?;
         self.edit_decls(edits)?;
         let after = self.build_adopting(&[], &run.ahead(self));
         self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)

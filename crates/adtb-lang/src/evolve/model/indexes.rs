@@ -150,19 +150,27 @@ impl<N> Identity<N> {
     /// Returns whether they are one, as `schema::same_unique` and `schema::same_index` decide,
     /// `name` deciding whether two names are one.
     fn same<M>(&self, other: &Identity<M>, name: &dyn Fn(&N, &M) -> bool) -> bool {
-        let interval = |k: IndexKind| k == IndexKind::Interval;
         match (self.kind, other.kind) {
-            (IndexKind::Unique, IndexKind::Unique) => schema::same_unique(
-                (&self.reach, &self.trees),
-                (&other.reach, &other.trees),
-                name,
-            ),
+            (IndexKind::Unique, IndexKind::Unique) => {
+                schema::same_unique(&self.unique(), &other.unique(), name)
+            }
             (IndexKind::Unique, _) | (_, IndexKind::Unique) => false,
-            _ => schema::same_index(
-                (interval(self.kind), self.written.as_ref(), &self.trees),
-                (interval(other.kind), other.written.as_ref(), &other.trees),
-                name,
-            ),
+            _ => schema::same_index(&self.index(), &other.index(), name),
+        }
+    }
+
+    fn unique(&self) -> schema::UniqueShape<'_, u64, N> {
+        schema::UniqueShape {
+            reach: &self.reach,
+            trees: &self.trees,
+        }
+    }
+
+    fn index(&self) -> schema::IndexShape<'_, PartId, N> {
+        schema::IndexShape {
+            interval: self.kind == IndexKind::Interval,
+            written: self.written.as_ref(),
+            trees: &self.trees,
         }
     }
 }
@@ -603,7 +611,8 @@ impl Held {
         &self,
         model: &Model,
         every: &BTreeSet<u64>,
-        (kind, scope): (IndexKind, Option<&[DropPart]>),
+        kind: IndexKind,
+        scope: Option<&[DropPart]>,
         trees: &mut dyn FnMut(Option<&BTreeSet<u64>>) -> DropElems,
     ) -> Option<Identity<DropName>> {
         let Some(scope) = scope else {
@@ -649,7 +658,8 @@ impl Held {
     /// of that key.
     fn rebind(
         &mut self,
-        (was, now): (&BTreeMap<Obj, ObjectKey>, &BTreeMap<ObjectKey, Obj>),
+        was: &BTreeMap<Obj, ObjectKey>,
+        now: &BTreeMap<ObjectKey, Obj>,
         live: &dyn Fn(Obj) -> bool,
         reach: &dyn Fn(Obj) -> Vec<u64>,
     ) {
@@ -1135,12 +1145,13 @@ impl RelM {
     /// object of that key.
     pub(super) fn rebind_scopes(
         &mut self,
-        keys: (&BTreeMap<Obj, ObjectKey>, &BTreeMap<ObjectKey, Obj>),
+        was: &BTreeMap<Obj, ObjectKey>,
+        now: &BTreeMap<ObjectKey, Obj>,
         live: &dyn Fn(Obj) -> bool,
         reach: &dyn Fn(Obj) -> Vec<u64>,
     ) {
         for h in &mut self.clauses.held {
-            h.rebind(keys, live, reach);
+            h.rebind(was, now, live, reach);
         }
     }
 
@@ -1192,7 +1203,8 @@ impl Model {
     /// its image does not keep the pieces of its term.
     pub(super) fn image_identity(
         &self,
-        (r, at): (u64, usize),
+        r: u64,
+        at: usize,
         terms: &[Term],
         parts: Vec<Part>,
     ) -> Option<ImageIdentity> {
@@ -1309,7 +1321,8 @@ impl Model {
     pub(super) fn indexes_dropped(
         &self,
         r: u64,
-        (kind, scope): (IndexKind, Option<&[DropPart]>),
+        kind: IndexKind,
+        scope: Option<&[DropPart]>,
         trees: &mut dyn FnMut(Option<&BTreeSet<u64>>) -> DropElems,
     ) -> Vec<usize> {
         let Some(rel) = self.relations.get(&r) else {
@@ -1333,7 +1346,7 @@ impl Model {
                 let Some(held) = h.identity(self, &every) else {
                     return false;
                 };
-                h.wanted(self, &every, (kind, scope), &mut cached)
+                h.wanted(self, &every, kind, scope, &mut cached)
                     .is_some_and(|w| held.same(&w, &held_is))
             })
             .map(|(k, _)| k)

@@ -95,15 +95,30 @@ pub(crate) fn each_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
     w.expr(e);
 }
 
+/// A unique as another is judged one with it: the constructors its scope reaches and its elements'
+/// trees.
+pub(crate) struct UniqueShape<'a, C, N> {
+    pub(crate) reach: &'a BTreeSet<C>,
+    pub(crate) trees: &'a [Tree<N>],
+}
+
+/// An index as another is judged one with it: whether it is an interval index, the constructors
+/// and named sets its `in` names, and its elements' trees.
+pub(crate) struct IndexShape<'a, P, N> {
+    pub(crate) interval: bool,
+    pub(crate) written: Option<&'a BTreeSet<P>>,
+    pub(crate) trees: &'a [Tree<N>],
+}
+
 /// Returns whether two uniques of one relation variable are one: their scopes reach the same
 /// constructors, every constructor counted alike however written, and their elements' trees
 /// are alike, `name` deciding whether two names are one.
 pub(crate) fn same_unique<C: Ord, A, B>(
-    a: (&BTreeSet<C>, &[Tree<A>]),
-    b: (&BTreeSet<C>, &[Tree<B>]),
+    a: &UniqueShape<'_, C, A>,
+    b: &UniqueShape<'_, C, B>,
     name: &dyn Fn(&A, &B) -> bool,
 ) -> bool {
-    a.0 == b.0 && alike(a.1, b.1, name)
+    a.reach == b.reach && alike(a.trees, b.trees, name)
 }
 
 /// Returns whether two indexes of one relation variable are one: they are of one kind,
@@ -113,11 +128,11 @@ pub(crate) fn same_unique<C: Ord, A, B>(
 /// Preconditions:
 /// - Neither is a unique.
 pub(crate) fn same_index<P: Ord, A, B>(
-    a: (bool, Option<&BTreeSet<P>>, &[Tree<A>]),
-    b: (bool, Option<&BTreeSet<P>>, &[Tree<B>]),
+    a: &IndexShape<'_, P, A>,
+    b: &IndexShape<'_, P, B>,
     name: &dyn Fn(&A, &B) -> bool,
 ) -> bool {
-    a.0 == b.0 && a.1 == b.1 && alike(a.2, b.2, name)
+    a.interval == b.interval && a.written == b.written && alike(a.trees, b.trees, name)
 }
 
 fn alike<A, B>(a: &[Tree<A>], b: &[Tree<B>], name: &dyn Fn(&A, &B) -> bool) -> bool {

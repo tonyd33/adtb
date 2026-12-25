@@ -1,6 +1,7 @@
 use super::field::{Applied, Maps};
 use super::op::{Fail, Refused, Res, StateKey, broken, refuse, refuse_at};
 use super::run::Run;
+use super::undo::{Readded, Restructuring};
 use super::*;
 use crate::ast::{self, Fill, OperatorKind};
 use crate::canon::Names;
@@ -270,11 +271,12 @@ fn replayed(logged: &Logged, span: Span) -> Res<Replayed> {
         .chain(got.afters().iter().cloned())
         .collect();
     let ops = got.inputs().iter().flatten().cloned().collect();
-    Ok(Replayed::new(
-        (states, models),
+    Ok(Replayed {
+        states,
+        models,
         ops,
-        names.map_err(Failed::Refused),
-    ))
+        spelling: names.map_err(Failed::Refused),
+    })
 }
 
 /// Returns the refusal of the first of `ds`.
@@ -450,7 +452,14 @@ impl Model {
                 of,
             } => {
                 arms.into_iter().for_each(|(_, a)| op.append(a));
-                self.restructure(run, (drops, op, adds, how, checks), &of, gone, undone)
+                let parts = Restructuring {
+                    drops,
+                    op,
+                    adds,
+                    how,
+                    checks,
+                };
+                self.restructure(run, parts, &of, gone, undone)
             }
             Inverse::Apply { text, of } | Inverse::RestoreIndex { text, of, .. } => {
                 let text = self.spell_copies(&text, &of, gone)?;
@@ -496,14 +505,16 @@ impl Model {
                 of,
             } => {
                 let text = self.spell(&text, &of, gone)?;
-                self.readd(
-                    run,
-                    (ty, ctor, &name),
-                    &text,
-                    (after, joins, arms),
-                    &of,
-                    gone,
-                )
+                let readded = Readded {
+                    ty,
+                    ctor,
+                    name,
+                    text,
+                    after,
+                    joins,
+                    arms,
+                };
+                self.readd(run, readded, &of, gone)
             }
             Inverse::States { states, .. } => self.set_states(states),
             Inverse::Grants { back, .. } => {
@@ -516,14 +527,14 @@ impl Model {
                 name,
                 text,
                 of,
-            } => self.restore(run, (&module, kind, &name), &text, &of, gone),
+            } => self.restore(run, &module, kind, &name, &text, &of, gone),
             Inverse::RestoreRelation {
                 module,
                 name,
                 text,
                 of,
                 ..
-            } => self.restore(run, (&module, op::Kind::Relation, &name), &text, &of, gone),
+            } => self.restore(run, &module, op::Kind::Relation, &name, &text, &of, gone),
             Inverse::Redeclare { decl, text, of } => {
                 let Some(item) = self.decl_of(decl) else {
                     return broken(UNHELD);
@@ -573,7 +584,7 @@ impl Model {
                 texts,
                 again,
                 of,
-            } => self.replay((&logged, &texts), again, (&of, gone), undone),
+            } => self.replay(&logged, &texts, again, &of, gone, undone),
         }
     }
 
@@ -653,7 +664,7 @@ impl Model {
                 ) => op::Resolving::new(self, module)
                     .ty(ty)
                     .and_then(|t| {
-                        self.merge(&mut sub, (t, sel), into, arms.as_deref(), clauses, true)
+                        self.merge(&mut sub, t, sel, into, arms.as_deref(), clauses, true)
                     })
                     .map(|((op, clauses, maps), _)| (ResolvedOp { op, clauses }, maps)),
                 (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => self
@@ -795,7 +806,9 @@ impl Model {
     fn restore(
         &mut self,
         run: &mut Run,
-        (module, kind, name): (&str, op::Kind, &str),
+        module: &str,
+        kind: op::Kind,
+        name: &str,
         text: &Term,
         of: &str,
         gone: &Gone,
@@ -917,9 +930,11 @@ impl Model {
     /// created it again under.
     fn replay(
         &mut self,
-        (logged, texts): (&Logged, &[Term]),
+        logged: &Logged,
+        texts: &[Term],
         again: Recreated,
-        (of, gone): (&str, &Gone),
+        of: &str,
+        gone: &Gone,
         undone: &mut Undone,
     ) -> Res<()> {
         let ahead = self.ahead.clone();

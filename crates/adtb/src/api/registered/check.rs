@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use adtb_lang::ast::{self, BundleItem, FnDecl, QName};
-use adtb_lang::check::{Bundles, Compiled, InScope, Pasts, check_adhoc_in};
+use adtb_lang::check::{Bundles, Compiled, InScope, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
@@ -59,7 +59,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
     };
     let kind = super::root_kind(r.header());
     let past = Past::new(over, Some(&imports), kind);
-    let calls = signature::calls(compiled, (&vis, &past), &imports, &items)
+    let calls = signature::calls(compiled, &vis, &past, &imports, &items)
         .map_err(|d| past.fault().unwrap_or_else(|| Error::diagnostics(vec![d])))?;
     let mut entries = Vec::new();
     let mut source_reads = Reads::default();
@@ -231,14 +231,22 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
         .cloned()
         .zip(def.params.iter().map(|(_, t)| t.clone()))
         .collect();
-    let scope = (None, &InScope as &dyn Pasts);
-    let (_, normal) = check_adhoc_in(compiled, scope, &items, &types, &Bundles::default(), None)
-        .map_err(|mut ds| {
-            if let Some(first) = ds.first_mut() {
-                first.message = format!("fn `{}`: {}", f.name.text, first.message);
-            }
-            Error::diagnostics(ds)
-        })?;
+
+    let (_, normal) = check_adhoc_in(
+        compiled,
+        None,
+        &InScope,
+        &items,
+        &types,
+        &Bundles::default(),
+        None,
+    )
+    .map_err(|mut ds| {
+        if let Some(first) = ds.first_mut() {
+            first.message = format!("fn `{}`: {}", f.name.text, first.message);
+        }
+        Error::diagnostics(ds)
+    })?;
     let [body] = normal.items() else {
         return Err(Error::internal(Broken::CallNotOneItem));
     };

@@ -1013,7 +1013,7 @@ fn translations(
                 return Ok(Err((e.name.clone(), u)));
             }
         };
-        let split = p.query_split(&q, (&e.present, &e.reads), Some(c.schema()));
+        let split = p.query_split(&q, &e.present, &e.reads, Some(c.schema()));
         let ((terms, params, body), reads) = match split {
             Ok((q, reads)) => (q.into_parts(), reads),
             Err(r) => {

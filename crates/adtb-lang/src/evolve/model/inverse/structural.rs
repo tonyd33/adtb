@@ -219,7 +219,8 @@ impl Inverting<'_> {
     fn restructure(
         &self,
         ty: &QName,
-        (op, arms): (Term, Vec<(Obj, Term)>),
+        op: Term,
+        arms: Vec<(Obj, Term)>,
         how: Undo,
         checks: Vec<(u64, Term)>,
     ) -> R<Vec<Inverse>> {
@@ -270,7 +271,7 @@ impl Cx<'_> {
         } else {
             self.carried_checks_back(at, image.ty(), named)?
         };
-        let mut out = at.restructure(&ty, (text, arms), how, checks)?;
+        let mut out = at.restructure(&ty, text, arms, how, checks)?;
         if matches!(op, Structural::Merge | Structural::Nest) {
             out.push(self.placed_back(at, image.ty(), named)?);
         }
@@ -450,7 +451,8 @@ impl Cx<'_> {
     pub(super) fn move_inverse(
         &self,
         at: &Inverting,
-        (moved, path): (u64, &ast::FieldPath),
+        moved: u64,
+        path: &ast::FieldPath,
         sel: Option<&CtorSel>,
     ) -> R<Vec<Inverse>> {
         let (before, after) = (at.before(), at.after());
@@ -471,7 +473,7 @@ impl Cx<'_> {
                 op.push(".");
                 op.append(ctor_spelled(before, &m, t, &c.text));
                 let mut out =
-                    at.restructure(&path.ty, (op, Vec::new()), Undo::Written, Vec::new())?;
+                    at.restructure(&path.ty, op, Vec::new(), Undo::Written, Vec::new())?;
                 out.push(at.reorder(moved));
                 Ok(out)
             }
@@ -497,8 +499,8 @@ impl Cx<'_> {
                 if schema.ty(def).ctors().len() > names.len() {
                     let key = self.named_now(after, &m, t, Some(first), f);
                     let id = after.field_key_id(&m, t, Some(first), f);
-                    let fill = self.fill_for((at.fills(), after, id), at.of(), || {
-                        self.move_down_unfilled((before, after), (&m, t), &names, path, &key)
+                    let fill = self.fill_for(at.fills(), after, id, at.of(), || {
+                        self.move_down_unfilled(before, after, &m, t, &names, path, &key)
                     });
                     let fill = match fill {
                         Ok(fill) => fill,
@@ -518,7 +520,7 @@ impl Cx<'_> {
                         )]
                     })?;
                 let mut out =
-                    at.restructure(&path.ty, (op, Vec::new()), Undo::UpFrom(from), Vec::new())?;
+                    at.restructure(&path.ty, op, Vec::new(), Undo::UpFrom(from), Vec::new())?;
                 out.push(at.reorder(moved));
                 Ok(out)
             }
@@ -531,8 +533,10 @@ impl Cx<'_> {
     /// type and each of its constructors, with the refusal naming the fill `key` it needs.
     fn move_down_unfilled(
         &self,
-        (before, after): (&Source, &Source),
-        (m, t): (&str, &str),
+        before: &Source,
+        after: &Source,
+        m: &str,
+        t: &str,
         names: &[String],
         path: &ast::FieldPath,
         key: &str,
@@ -733,7 +737,12 @@ impl Cx<'_> {
                 let Some(id) = schema.ids().constraint_id(k) else {
                     return self.err("the log does not hold the constraint the operator rewrites");
                 };
-                out.push((id.raw(), n, beside, texts));
+                out.push(PlacedArms {
+                    constraint: id.raw(),
+                    nth: n,
+                    beside,
+                    arms: texts,
+                });
             }
         }
         Ok(out)
@@ -825,7 +834,13 @@ fn fixed_text(at: &Inverting, v: &Fixed) -> R<Term> {
     Ok(out)
 }
 
-/// Arms of a constructor an inverse puts back in a match of a constraint: the constraint's id,
-/// the match's position among those over the type in it, the constructor of the arm they follow,
-/// none for first, and the arms.
-pub(in crate::evolve) type PlacedArms = (u64, usize, Option<u64>, Vec<Term>);
+/// Arms of a constructor an inverse puts back in a match of a constraint.
+#[derive(Clone, Debug)]
+pub(in crate::evolve) struct PlacedArms {
+    pub(in crate::evolve) constraint: u64,
+    /// The match's position among those over the type in the constraint.
+    pub(in crate::evolve) nth: usize,
+    /// The constructor of the arm they follow, `None` for first.
+    pub(in crate::evolve) beside: Option<u64>,
+    pub(in crate::evolve) arms: Vec<Term>,
+}

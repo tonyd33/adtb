@@ -73,20 +73,31 @@ fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
     }
 }
 
+/// An `at` block of a text, pinned at `pins`, by an instant or by a point, with each variable in
+/// scope at it, named and typed at the version being checked.
+#[derive(Clone, Copy, Debug)]
+pub struct AtBlock<'a> {
+    pub instant: bool,
+    pub pins: &'a ast::Version,
+    pub body: &'a ast::Expr,
+    pub enclosing: &'a [(String, Ty)],
+}
+
+/// The body of an `at` block typed at the version it pins and kept apart, its type at the version
+/// being checked, and the position among the enclosing variables of each it reads, in the order
+/// of its args.
+#[derive(Debug)]
+pub struct BodyApart {
+    pub body: crate::kernel::Apart,
+    pub ty: Ty,
+    pub read: Vec<usize>,
+}
+
 /// The `at` blocks of a text that pin a version before the one it is checked at.
 pub trait Pasts {
-    /// Returns `body`, the body of an `at` block pinned at `pins`, typed at that version with each
-    /// variable of `enclosing`, named and typed at the version being checked, in scope, and kept
-    /// apart; with its type at the version being checked and the position in `enclosing` of each
-    /// variable it reads, in the order of its args. Returns `None` when `pins` is the version
-    /// being checked, which the checker types itself.
-    fn apart(
-        &self,
-        instant: bool,
-        pins: &ast::Version,
-        body: &ast::Expr,
-        enclosing: &[(String, Ty)],
-    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>>;
+    /// Returns the body of `block` typed at the version it pins and kept apart, `None` when that
+    /// is the version being checked, which the checker types itself.
+    fn apart(&self, block: &AtBlock<'_>) -> R<Option<BodyApart>>;
 }
 
 /// The pasts that type every `at` block in the scope being checked, for text checked with no log.
@@ -94,13 +105,7 @@ pub trait Pasts {
 pub struct InScope;
 
 impl Pasts for InScope {
-    fn apart(
-        &self,
-        _: bool,
-        _: &ast::Version,
-        _: &ast::Expr,
-        _: &[(String, Ty)],
-    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>> {
+    fn apart(&self, _: &AtBlock<'_>) -> R<Option<BodyApart>> {
         Ok(None)
     }
 }
@@ -117,13 +122,8 @@ impl NotYet {
 }
 
 impl Pasts for NotYet {
-    fn apart(
-        &self,
-        _: bool,
-        pins: &ast::Version,
-        body: &ast::Expr,
-        _: &[(String, Ty)],
-    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>> {
+    fn apart(&self, block: &AtBlock<'_>) -> R<Option<BodyApart>> {
+        let AtBlock { pins, body, .. } = *block;
         Err(diag(
             body.span,
             format!(
@@ -744,7 +744,8 @@ impl<'a> Source<'a> {
 /// Type checks a registered query of a bundle that reads the modules of `vis` against `c`.
 pub(crate) fn query_in(
     c: &Compiled<impl AsSchema>,
-    (vis, pasts): (Visible, &dyn Pasts),
+    vis: Visible,
+    pasts: &dyn Pasts,
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
     let mut c = Checker::registered(c, vis);

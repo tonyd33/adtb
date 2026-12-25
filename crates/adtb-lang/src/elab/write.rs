@@ -858,7 +858,7 @@ impl Checker<'_> {
         let binding = binding.map(|t| if p.single { t } else { Ty::Set(Box::new(t)) });
         let tm = self
             .b()
-            .upsert(p.rel, rows, on, (old, new), otherwise, p.single);
+            .upsert(p.rel, rows, on, old, new, otherwise, p.single);
         Ok((tm, binding, Effect::done().either(eff), p.rel))
     }
 

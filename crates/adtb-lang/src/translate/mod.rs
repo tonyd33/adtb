@@ -29,7 +29,7 @@ mod walk;
 
 use map::Later;
 pub use map::{Loss, Map, Part};
-pub use past::{Kept, LogPasts, OfLog, Unkept, kept_apart};
+pub use past::{Kept, LogPasts, LogVersion, OfLog, Unkept, kept_apart};
 
 /// Why a callable has no translation: the operator it fails across, when one is to blame, and
 /// the reason.
@@ -255,7 +255,7 @@ impl<'a> Pinned<'a> {
         q: &NormalQuery,
         reads: &ReadSet,
     ) -> Result<(NormalQuery, ReadNeeds), Refused> {
-        self.query_split(q, (reads, reads), None)
+        self.query_split(q, reads, reads, None)
     }
 
     /// Returns what [`Pinned::query`] does, where `present` is what `q` reads outside the bodies
@@ -266,7 +266,8 @@ impl<'a> Pinned<'a> {
     pub fn query_split(
         &self,
         q: &NormalQuery,
-        (present, reads): (&ReadSet, &ReadSet),
+        present: &ReadSet,
+        reads: &ReadSet,
         typed: Option<&Arc<Committed>>,
     ) -> Result<(NormalQuery, ReadNeeds), Refused> {
         self.uncrossed(q)?;

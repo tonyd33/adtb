@@ -130,15 +130,16 @@ impl Model {
             return broken("a nesting field's sum without an id");
         };
         self.paths_image(t, &sources, "the nest")?;
-        let image = self.nest_image(t, (&sources, c), &named, sum)?;
-        let r = Restructure::new(built, image, (None, arms), None);
+        let image = self.nest_image(t, &sources, c, &named, sum)?;
+        let r = Restructure::new(built, image, None, arms, None);
         self.apply_structural(run, r)
     }
 
     pub(in crate::evolve::model) fn unnest(
         &mut self,
         run: &mut Run,
-        (t, c): (u64, u64),
+        t: u64,
+        c: u64,
         path: &ast::CtorPath,
         arms: &[ast::ArmClause],
     ) -> Res<Restructured> {
@@ -208,8 +209,8 @@ impl Model {
             made.push(p);
         }
         self.paths_image(t, &[c], "the unnest")?;
-        let image = self.unnest_image(t, (c, &made), &inner_ctors)?;
-        let r = Restructure::new(built, image, (None, arms), None);
+        let image = self.unnest_image(t, c, &made, &inner_ctors)?;
+        let r = Restructure::new(built, image, None, arms, None);
         self.apply_structural(run, r)
     }
 }

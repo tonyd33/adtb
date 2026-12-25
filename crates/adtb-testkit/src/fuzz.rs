@@ -169,7 +169,7 @@ impl Front {
         let Ok(vis) = signature::visible(self.compiled.schema(), &imports) else {
             return;
         };
-        let calls = match signature::calls(&self.compiled, (&vis, &InScope), &imports, &items) {
+        let calls = match signature::calls(&self.compiled, &vis, &InScope, &imports, &items) {
             Ok(calls) => calls,
             Err(d) => return sound([&d]),
         };

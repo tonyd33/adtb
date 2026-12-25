@@ -182,7 +182,9 @@ impl Builder<'_> {
             names: None,
         };
         let params = self.resolve_named(
-            (file, &scope, FnTypes::Refused(FN_AGGREGATE)),
+            file,
+            &scope,
+            FnTypes::Refused(FN_AGGREGATE),
             "parameter",
             a.params.iter().map(|p| (&p.name, &p.ty)),
         );
@@ -190,7 +192,9 @@ impl Builder<'_> {
             .resolve_type(file, &scope, &a.result, FnTypes::Refused(FN_AGGREGATE))
             .unwrap_or(Ty::Unit);
         let fields = self.resolve_named(
-            (file, &scope, FnTypes::Refused(FN_FIELD)),
+            file,
+            &scope,
+            FnTypes::Refused(FN_FIELD),
             "state field",
             a.state.iter().map(|f| (&f.name, &f.ty)),
         );
@@ -204,7 +208,9 @@ impl Builder<'_> {
     /// resolve, reporting a name given twice as a duplicate `what`.
     fn resolve_named<'n>(
         &mut self,
-        (file, scope, fns): (FileId, &TypeScope<'_>, FnTypes),
+        file: FileId,
+        scope: &TypeScope<'_>,
+        fns: FnTypes,
         what: &str,
         named: impl Iterator<Item = (&'n ast::Ident, &'n ast::Type)>,
     ) -> Vec<(String, Ty)> {
@@ -258,7 +264,9 @@ impl Builder<'_> {
             names: None,
         };
         let params = self.resolve_named(
-            (file, &scope, FnTypes::Allowed),
+            file,
+            &scope,
+            FnTypes::Allowed,
             "parameter",
             f.params.iter().map(|p| (&p.name, &p.ty)),
         );

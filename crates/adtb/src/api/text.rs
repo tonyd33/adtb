@@ -336,7 +336,8 @@ impl Prepared {
         let past = Past::new(over, None, RootKind::Adhoc).scoped(scope);
         let checked = check_adhoc_in(
             compiled,
-            (scope, &past),
+            scope,
+            &past,
             items,
             &types,
             bundles,

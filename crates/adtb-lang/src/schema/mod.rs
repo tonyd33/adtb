@@ -56,7 +56,8 @@ use ids::{declared, engine};
 pub use inputs::{States, build_with};
 pub use prelude::{Prelude, ctor};
 pub(crate) use same::{
-    Atom, Place, Said, Tree, each_expr, one_refusal, placed_tree, same_index, same_unique, tree,
+    Atom, IndexShape, Place, Said, Tree, UniqueShape, each_expr, one_refusal, placed_tree,
+    same_index, same_unique, tree,
 };
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
@@ -476,7 +477,8 @@ impl SchemaDefs {
         name: &str,
         module: ModuleId,
         fields: Vec<FieldDef>,
-        (ctor_span, span): (Span, Span),
+        ctor_span: Span,
+        span: Span,
     ) -> TypeId {
         let id = TypeId(self.types.len() as u32);
         self.types.push(TypeDef {

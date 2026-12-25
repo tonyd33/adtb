@@ -150,20 +150,20 @@ impl Model {
             let (selection, predicate) = match (op, product) {
                 (Structural::Split | Structural::Unnest, _) => {
                     let renamed =
-                        self.split_reads((run, &mut pruned), schema, image, (chk, &w), refs)?;
+                        self.split_reads(run, &mut pruned, schema, image, chk, &w, refs)?;
                     (self.rescoped(image, idents, sets(&[chk.relation])), renamed)
                 }
                 (Structural::Merge, Some(c)) => {
-                    let read = self.check_reads((run, &mut pruned), (schema, refs), chk.file, t);
+                    let read = self.check_reads(run, &mut pruned, schema, refs, chk.file, t);
                     let read = read.as_ref().map_err(String::as_str);
-                    let renamed = self.carried_reads(schema, (image, c), (chk, &w), refs, read)?;
-                    let matched = (partial.then(|| self.told_apart((image, c), (chk, cd), inside)))
+                    let renamed = self.carried_reads(schema, image, c, chk, &w, refs, read)?;
+                    let matched = (partial.then(|| self.told_apart(image, c, chk, cd, inside)))
                         .transpose()?;
                     (in_place(c)?, Some((renamed, matched)))
                 }
                 (Structural::Nest, Some(c)) if all => (in_place(c)?, None),
                 (Structural::Nest, Some(c)) => {
-                    let nested = self.nested(schema, (image, c), (chk, &w), refs, inside)?;
+                    let nested = self.nested(schema, image, c, chk, &w, refs, inside)?;
                     (Some(self.selection(&[c])), Some(nested))
                 }
                 (_, None) => return broken("a merge or nest without its product"),
@@ -186,8 +186,10 @@ impl Model {
     /// Refuse when no one field tells them apart or a source gives it no value.
     fn told_apart(
         &self,
-        (image, c): (&Image, u64),
-        (chk, cd): (&CheckDef, &ast::CheckDecl),
+        image: &Image,
+        c: u64,
+        chk: &CheckDef,
+        cd: &ast::CheckDecl,
         inside: Vec<bool>,
     ) -> Res<Matched> {
         let Some((on, values)) = image.tag() else {
@@ -211,8 +213,10 @@ impl Model {
     fn nested(
         &self,
         schema: &Schema,
-        (image, c): (&Image, u64),
-        (chk, w): (&CheckDef, &Written),
+        image: &Image,
+        c: u64,
+        chk: &CheckDef,
+        w: &Written,
         refs: &[(FileId, Span, Ref)],
         inside: Vec<bool>,
     ) -> Res<Carried> {
@@ -228,7 +232,7 @@ impl Model {
             arms: patterns.into_iter().zip(inside).collect(),
             paren: true,
         };
-        let reads = self.field_reads(schema, image.ty(), (chk, w), refs)?;
+        let reads = self.field_reads(schema, image.ty(), chk, w, refs)?;
         let bound = (reads.into_iter())
             .filter(|r| sources.contains(&self.fields[&r.2].owner))
             .map(|(at, _, f)| (at, Term::text(&self.fields[&f].name)))
@@ -248,10 +252,12 @@ impl Model {
     /// whole. Otherwise return `None` for each of those. Returns `None` for an unnest.
     fn split_reads(
         &self,
-        (run, pruned): (&mut Run, &mut Option<Pruned>),
+        run: &mut Run,
+        pruned: &mut Option<Pruned>,
         schema: &Schema,
         image: &Image,
-        (chk, w): (&CheckDef, &Written),
+        chk: &CheckDef,
+        w: &Written,
         refs: &[(FileId, Span, Ref)],
     ) -> Res<Option<Carried>> {
         if image.op() == Structural::Unnest {
@@ -261,7 +267,7 @@ impl Model {
         // with the check's predicate as written.
         let read = run
             .is_new_text()
-            .then(|| self.check_reads((run, pruned), (schema, refs), chk.file, image.ty()));
+            .then(|| self.check_reads(run, pruned, schema, refs, chk.file, image.ty()));
         let read = read.as_ref().map(|r| r.as_ref().map_err(String::as_str));
         let no_image = |why: String| match read {
             Some(_) => refuse(format!(
@@ -279,7 +285,7 @@ impl Model {
         };
         let sources = image.sources();
         let mut spans: BTreeMap<(usize, usize), Routed> = BTreeMap::new();
-        for (at, pun, f) in self.field_reads(schema, image.ty(), (chk, w), refs)? {
+        for (at, pun, f) in self.field_reads(schema, image.ty(), chk, w, refs)? {
             let source = sources.contains(&self.fields[&f].owner);
             let seen = (spans.entry((at.start, at.end))).or_insert(((at, pun, f), vec![], vec![]));
             match (source, whole(f)) {
@@ -376,7 +382,8 @@ impl Model {
         &self,
         schema: &Schema,
         t: u64,
-        (chk, w): (&CheckDef, &Written),
+        chk: &CheckDef,
+        w: &Written,
         refs: &[(FileId, Span, Ref)],
     ) -> Res<Vec<Read>> {
         let def = def_in(schema, t);
@@ -413,8 +420,10 @@ impl Model {
     fn carried_reads(
         &self,
         schema: &Schema,
-        (image, product): (&Image, u64),
-        (chk, w): (&CheckDef, &Written),
+        image: &Image,
+        product: u64,
+        chk: &CheckDef,
+        w: &Written,
         refs: &[(FileId, Span, Ref)],
         read: Result<&BTreeSet<FieldRef>, &str>,
     ) -> Res<Vec<Rename>> {
@@ -439,7 +448,7 @@ impl Model {
             )
         };
         let mut spans: BTreeMap<(usize, usize), (Read, u64)> = BTreeMap::new();
-        for (at, pun, f) in self.field_reads(schema, image.ty(), (chk, w), refs)? {
+        for (at, pun, f) in self.field_reads(schema, image.ty(), chk, w, refs)? {
             let g = carried(f)?;
             let seen = spans.entry((at.start, at.end)).or_insert(((at, pun, f), g));
             if self.fields[&seen.1].name != self.fields[&g].name {
@@ -557,8 +566,10 @@ impl Model {
     /// `schema` and `refs` are what this model builds and the names its declarations resolve.
     fn check_reads(
         &self,
-        (run, pruned): (&mut Run, &mut Option<Pruned>),
-        (schema, refs): (&Schema, &[(FileId, Span, Ref)]),
+        run: &mut Run,
+        pruned: &mut Option<Pruned>,
+        schema: &Schema,
+        refs: &[(FileId, Span, Ref)],
         file: FileId,
         t: u64,
     ) -> Result<BTreeSet<FieldRef>, String> {

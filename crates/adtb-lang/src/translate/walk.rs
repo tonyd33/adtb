@@ -449,7 +449,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 pins,
                 body,
             } if let Some(typed) = self.typed => {
-                return self.apart(out, t, (instant, point, pins), (typed, body));
+                return self.apart(out, t, instant, point, pins, typed, body);
             }
             Kind::Prim(Prim::ReadFile { .. }, _) => {
                 self.map
@@ -585,8 +585,11 @@ impl<'p, 'a> Walk<'p, 'a> {
         &mut self,
         out: &mut Terms,
         t: Tm,
-        (instant, point, pins): (bool, Tm, Option<StatedVersion>),
-        (typed, body): (&Arc<Committed>, Tm),
+        instant: bool,
+        point: Tm,
+        pins: Option<StatedVersion>,
+        typed: &Arc<Committed>,
+        body: Tm,
     ) -> R<Tm> {
         let src_ty = self.src.ty(t);
         (self.map.whole(src_ty, true, true)).map_err(|l| self.p.lost(&l, "reads the past as"))?;

@@ -188,20 +188,29 @@ enum Callee {
 
 /// How an occurrence is used: whether whole, how, and whether within a field of a product a term
 /// builds whose value decides nothing.
-type How = (Whole, Use, bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct How {
+    whole: Whole,
+    used: Use,
+    built: bool,
+}
 
 impl Occurrence {
-    fn at(t: Tm, (whole, used, built): How) -> Occurrence {
+    fn at(t: Tm, how: How) -> Occurrence {
         Occurrence {
             t,
-            whole,
-            used,
-            built,
+            whole: how.whole,
+            used: how.used,
+            built: how.built,
         }
     }
 
     fn how(self) -> How {
-        (self.whole, self.used, self.built)
+        How {
+            whole: self.whole,
+            used: self.used,
+            built: self.built,
+        }
     }
 }
 
@@ -245,7 +254,14 @@ fn read(compiled: &Compiled<impl AsSchema>, src: Source<'_>, past: bool) -> Resu
     reads.occurrences(
         &mut bodies,
         src.terms(),
-        [(src.root(), (Whole::Yes, Use::Value, false))],
+        [(
+            src.root(),
+            How {
+                whole: Whole::Yes,
+                used: Use::Value,
+                built: false,
+            },
+        )],
         &Context::query(),
     );
     limit::charge(Pass::Reads, 0)?;
@@ -297,7 +313,8 @@ impl ReadSet {
     fn callee(
         &mut self,
         bodies: &mut Bodies,
-        (callee, how): (Callee, How),
+        callee: Callee,
+        how: How,
         ctx: Context,
     ) -> Option<Params> {
         let key = (callee, how, ctx);
@@ -335,8 +352,11 @@ impl ReadSet {
                     .into_iter()
                     .flat_map(|p| parameters(program.terms(), p))
                     .flat_map(|p| uses.get(&p).cloned().unwrap_or_default())
-                    .filter(|&(_, used, _)| matches!(used, Use::Decides { .. }))
-                    .map(|(whole, used, _)| (whole, used, false))
+                    .filter(|how| matches!(how.used, Use::Decides { .. }))
+                    .map(|how| How {
+                        built: false,
+                        ..how
+                    })
                     .collect();
                 vec![every]
             }
@@ -406,7 +426,11 @@ impl ReadSet {
                 if live {
                     stack.extend(operands(bodies, &mut arena, o));
                 } else {
-                    let unused = (Whole::No, Use::Unused, false);
+                    let unused = How {
+                        whole: Whole::No,
+                        used: Use::Unused,
+                        built: false,
+                    };
                     stack.extend(
                         terms
                             .children(o.t)
@@ -426,13 +450,13 @@ impl ReadSet {
     fn passed(&mut self, bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurrence> {
         let terms = arena.terms;
         let live = o.used != Use::Unused;
-        let any = (
-            Whole::Yes,
-            Use::Decides {
+        let any = How {
+            whole: Whole::Yes,
+            used: Use::Decides {
                 distinguishes: true,
             },
-            false,
-        );
+            built: false,
+        };
         let mut passed: Vec<(Tm, BTreeSet<How>)> = Vec::new();
         if let Kind::App(_, a) = terms.kind(o.t)
             && live
@@ -440,17 +464,29 @@ impl ReadSet {
             passed.push((*a, BTreeSet::from([any])));
         }
         if let Kind::Call { func, args, .. } = terms.kind(o.t) {
-            let root = (o.whole, o.used, false);
+            let root = How {
+                whole: o.whole,
+                used: o.used,
+                built: false,
+            };
             let flows = args.iter().map(|&a| arena.flows.flow(bodies, a)).collect();
             let ctx = Context::call(flows, arena.flows.at(o.t));
-            match self.callee(bodies, (Callee::Function(*func), root), ctx) {
+            match self.callee(bodies, Callee::Function(*func), root, ctx) {
                 Some(params) if params.len() == args.len() => {
                     passed.extend(args.iter().copied().zip(params));
                 }
-                _ if live => passed.extend(
-                    args.iter()
-                        .map(|&a| (a, BTreeSet::from([(Whole::Yes, o.used, o.built), any]))),
-                ),
+                _ if live => passed.extend(args.iter().map(|&a| {
+                    (
+                        a,
+                        BTreeSet::from([
+                            How {
+                                whole: Whole::Yes,
+                                ..o.how()
+                            },
+                            any,
+                        ]),
+                    )
+                })),
                 _ => {}
             }
         }
@@ -460,13 +496,13 @@ impl ReadSet {
             ..
         } = terms.kind(o.t)
         {
-            let parts = (
-                Whole::Yes,
-                if live { Use::Value } else { Use::Unused },
-                false,
-            );
+            let parts = How {
+                whole: Whole::Yes,
+                used: if live { Use::Value } else { Use::Unused },
+                built: false,
+            };
             let ctx = Context::aggregate(arena.flows.at(o.t));
-            match self.callee(bodies, (Callee::Aggregate(*a), parts), ctx) {
+            match self.callee(bodies, Callee::Aggregate(*a), parts, ctx) {
                 Some(every) => passed.extend(every.into_iter().map(|d| (*body, d))),
                 None if live => passed.push((*body, BTreeSet::from([any]))),
                 None => {}

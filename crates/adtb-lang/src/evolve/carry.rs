@@ -292,7 +292,8 @@ impl Carry {
     /// discriminators and the source fields its routing matches on.
     pub(super) fn new(
         plan: &Plan,
-        (reaches, given): (Reaches, Given),
+        reaches: Reaches,
+        given: Given,
         discriminators: &[u64],
         matched: BTreeSet<u64>,
     ) -> Carry {
@@ -555,8 +556,9 @@ impl Carry {
             let mut g = g.clone();
             let kind = Kind::of(&g.privilege);
             let role = g.role.clone();
-            let unstated_of =
-                |relation, p| self.unstated(&role, revoke.as_deref(), relation, kind, p);
+            let unstated_of = |relation, (p, name): (u64, String)| {
+                self.unstated(&role, revoke.as_deref(), relation, kind, p, &name)
+            };
             let carry = |t: &mut GrantTarget, fields: Option<&mut GrantFields>| {
                 let moves = kind == Kind::Read
                     || (kind == Kind::Update && self.retags(&held, &role, t.relation));
@@ -630,14 +632,15 @@ impl Carry {
     }
 
     /// Returns the refusal of the `kind` grant of `role` on `relation` that cannot reach
-    /// `product`, by its id and name; for a dormant grant it names its `revoke` first.
+    /// `product`, named `name`; for a dormant grant it names its `revoke` first.
     fn unstated(
         &self,
         role: &str,
         revoke: Option<&str>,
         relation: u64,
         kind: Kind,
-        product: (u64, String),
+        product: u64,
+        name: &str,
     ) -> Unstated {
         let sources: Vec<String> = self.sources.iter().map(|(_, s)| format!("`{s}`")).collect();
         let rel = self
@@ -650,7 +653,7 @@ impl Carry {
             role: role.to_string(),
             relation,
             kind,
-            product: product.0,
+            product,
             pairs: Vec::new(),
             shown: Vec::new(),
             stated: BTreeSet::new(),
@@ -659,9 +662,9 @@ impl Carry {
                 "{} of {} into `{}` cannot carry the `{k}` grant of `{role}` on `{rel}`, which does not cover each of them alike",
                 self.what.the(),
                 sources.join(", "),
-                product.1,
+                name,
             ),
-            on: format!("{rel}.{}", product.1),
+            on: format!("{rel}.{name}"),
             revoke: revoke.map(str::to_owned),
         }
     }

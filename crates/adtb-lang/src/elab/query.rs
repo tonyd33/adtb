@@ -27,7 +27,8 @@ const MAX_FIX_NESTING: u32 = 8;
 pub(crate) fn past_in(
     c: &Compiled<impl AsSchema>,
     vis: Visible,
-    (instant, pins): (bool, &ast::Version),
+    instant: bool,
+    pins: &ast::Version,
     body: &Expr,
     enclosing: &[(String, Result<Ty, String>)],
 ) -> R<Query> {
@@ -75,7 +76,18 @@ impl Checker<'_> {
         let enclosing: Vec<(String, Ty)> = (locals.iter())
             .map(|(n, l)| (n.clone(), l.ty.clone()))
             .collect();
-        let Some((apart, ty, read)) = self.pasts.apart(instant, v, body, &enclosing)? else {
+        let block = AtBlock {
+            instant,
+            pins: v,
+            body,
+            enclosing: &enclosing,
+        };
+        let Some(BodyApart {
+            body: apart,
+            ty,
+            read,
+        }) = self.pasts.apart(&block)?
+        else {
             return self.at_body(instant, p.tm, pins, body);
         };
         let args = (read.into_iter())

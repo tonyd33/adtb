@@ -119,7 +119,8 @@ impl Model {
     pub(in crate::evolve::model) fn merge(
         &mut self,
         run: &mut Run,
-        (t, sel): (u64, &CtorSel),
+        t: u64,
+        sel: &CtorSel,
         into: &ast::CtorDef,
         arms: Option<&[ast::Arm]>,
         given: &[ast::ArmClause],
@@ -154,13 +155,13 @@ impl Model {
                     })
                     .collect()
             }
-            (None, a) => self.fixed_tags(run.text(), a.unwrap_or_default(), t, (&sources, c)),
+            (None, a) => self.fixed_tags(run.text(), a.unwrap_or_default(), t, &sources, c),
         };
         let image = match arms {
-            Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), &named, a, tags),
+            Some(a) => self.routed_image(Structural::Merge, t, &sources, &[c], &named, a, tags),
             None => {
                 let ps = probed.schema();
-                self.by_name_image((t, ps), (&sources, c), &named, &mfields, tags)?
+                self.by_name_image(t, ps, &sources, c, &named, &mfields, tags)?
             }
         };
         let map = match (arms, &disc) {
@@ -175,7 +176,7 @@ impl Model {
             }
             _ => None,
         };
-        let r = Restructure::new(built, image, (arms, given), map);
+        let r = Restructure::new(built, image, arms, given, map);
         self.apply_structural(run, r)
     }
 
@@ -221,7 +222,8 @@ impl Model {
         text: &str,
         arms: &[ast::Arm],
         t: u64,
-        (sources, c): (&[u64], u64),
+        sources: &[u64],
+        c: u64,
     ) -> Vec<Tag> {
         let mut out = Vec::new();
         for (from, given) in arms.iter().filter_map(written_out) {

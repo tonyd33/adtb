@@ -4,16 +4,15 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use adtb_lang::ast::{Expr, Import, Version};
+use adtb_lang::ast::{Expr, Import};
 use adtb_lang::capability::RootKind;
-use adtb_lang::check::Pasts;
+use adtb_lang::check::{AtBlock, BodyApart, Pasts};
 use adtb_lang::kernel::{Apart, Terms};
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::permission::ReadNeeds;
 use adtb_lang::schema::Scope;
 use adtb_lang::span::{Diag, DiagKind, Span};
-use adtb_lang::translate::{Unkept, kept_apart};
-use adtb_lang::types::Ty;
+use adtb_lang::translate::{LogVersion, Unkept, kept_apart};
 
 use super::super::error::Error;
 use super::check::not_normal;
@@ -98,13 +97,8 @@ impl<'a, 'o> Past<'a, 'o> {
 }
 
 impl Pasts for Past<'_, '_> {
-    fn apart(
-        &self,
-        instant: bool,
-        pins: &Version,
-        body: &Expr,
-        enclosing: &[(String, Ty)],
-    ) -> Result<Option<(Apart, Ty, Vec<usize>)>, Diag> {
+    fn apart(&self, block: &AtBlock<'_>) -> Result<Option<BodyApart>, Diag> {
+        let AtBlock { pins, body, .. } = *block;
         let failed = |why: String| Diag::new(body.span, why);
         if pins.number >= self.over.source.version() {
             return Ok(None);
@@ -115,12 +109,20 @@ impl Pasts for Past<'_, '_> {
             Err(e) => return Err(self.faulted(e, body)),
         };
         let kept = kept_apart(
-            (self.over.compiled, self.over.source),
-            (&pin.compiled, &pin.source),
-            (self.imports, self.scope, self.kind),
-            (instant, pins, body, enclosing),
+            &LogVersion {
+                compiled: self.over.compiled,
+                source: self.over.source,
+            },
+            &LogVersion {
+                compiled: &pin.compiled,
+                source: &pin.source,
+            },
+            self.imports,
+            self.scope,
+            self.kind,
+            block,
         );
-        let (apart, ty, read, needs) = match kept {
+        let kept = match kept {
             Ok(kept) => kept,
             Err(Unkept::Refused(d)) => return Err(d),
             Err(Unkept::NotNormal(e)) => return Err(self.faulted(not_normal(e), body)),
@@ -141,8 +143,10 @@ impl Pasts for Past<'_, '_> {
                 norm::program(&pin.compiled).map_err(|e| self.faulted(not_normal(e), body))?;
             (self.programs.borrow_mut()).insert(pins.number, Arc::new(program));
         }
-        self.needs.borrow_mut().push((apart.clone(), needs));
-        Ok(Some((apart, ty, read)))
+        self.needs
+            .borrow_mut()
+            .push((kept.apart.body.clone(), kept.needs));
+        Ok(Some(kept.apart))
     }
 }
 

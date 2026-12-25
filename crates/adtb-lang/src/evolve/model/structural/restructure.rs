@@ -35,7 +35,8 @@ impl<'a> Restructure<'a> {
     pub(super) fn new(
         built: Built,
         image: Image,
-        (routing, arms): (Option<&'a [ast::Arm]>, &[ast::ArmClause]),
+        routing: Option<&'a [ast::Arm]>,
+        arms: &[ast::ArmClause],
         map: Option<RowMap>,
     ) -> Restructure<'a> {
         Restructure {
@@ -59,14 +60,45 @@ impl<'a> Restructure<'a> {
         given: &'a [SplitClause],
     ) -> Restructure<'a> {
         let (stated, arms) = replacements(run, given);
-        let r = Restructure::new(built, image, (Some(routing), &arms), None);
+        let r = Restructure::new(built, image, Some(routing), &arms, None);
         Restructure { given, stated, ..r }
+    }
+
+    pub(super) fn built(&self) -> &Built {
+        &self.built
+    }
+
+    pub(super) fn image(&self) -> &Image {
+        &self.image
+    }
+
+    pub(super) fn arms(&self) -> &[ast::ArmClause] {
+        &self.arms
     }
 }
 
-/// The edits of a structural operator: of the declarations, of the uniques and indexes, the
-/// arms it writes, and the relation variable its stated clauses go to with their places there.
-type Edits = (Vec<Edit>, Rewrite, Vec<ArmM>, (Option<u64>, Vec<usize>));
+/// The edits of a structural operator.
+struct Edits {
+    decls: Vec<Edit>,
+    clauses: Rewrite,
+    /// The arms it writes.
+    written: Vec<ArmM>,
+    /// The relation variable its stated clauses go to.
+    first: Option<u64>,
+    /// The places of its stated clauses there.
+    replaced_at: Vec<usize>,
+}
+
+/// What a structural operator carries from its sources to its products.
+struct Carried {
+    /// The write states.
+    stages: Stages,
+    /// How the grants go across.
+    plan: Plan,
+    routing: Option<Routing>,
+    /// The source fields the routing decides by.
+    decided: Vec<u64>,
+}
 
 impl Model {
     /// Apply the structural operator of `r`: carry its sources' defaults, checks, uniques,
@@ -83,47 +115,59 @@ impl Model {
         if op == Structural::Split {
             self.reselect_products(run, t, sources, products, mode)?;
         }
-        let plan = self.carry_plan(run, built, op, t, (sources, products));
+        let plan = self.carry_plan(run, built, op, t, sources, products);
         let mut edits = self.carried_checks(run, built, image)?;
-        let mut rows = Some(self.reselect_rows(built, t, (sources, products), op.the(), whole));
+        let mut rows = Some(self.reselect_rows(built, t, sources, products, op.the(), whole));
         if matches!(op, Structural::Split | Structural::Merge)
             && let Some(rows) = rows.take()
         {
             edits.extend(rows?);
         }
         let mut rewrite = self.clause_images(built, image, !r.stated.is_empty())?;
-        let replaced = self.stated_clauses(built, (t, products), &r.stated, &mut rewrite)?;
-        let (arm_edits, written) = self.arm_writes(run, built, t, (sources, sources), &r.arms)?;
+        let (first, replaced_at) =
+            self.stated_clauses(built, t, products, &r.stated, &mut rewrite)?;
+        let (arm_edits, written) = self.arm_writes(run, built, t, sources, sources, &r.arms)?;
         edits.extend(arm_edits);
         if let Some(rows) = rows {
             edits.extend(rows?);
         }
         edits.extend(self.reselect(built, t, sources, products, mode)?);
         let routing = match r.routing {
-            Some(a) => {
-                Some(self.routing(run, built, (t, sources, products), (a, &r.arms), whole)?)
-            }
+            Some(a) => Some(self.routing(run, &r, a, whole)?),
             None => None,
         };
         let decided = match (&routing, op, sources) {
-            (Some(routing), Structural::Split, &[c]) => decided(self, (t, c), routing),
+            (Some(routing), Structural::Split, &[c]) => decided(self, t, c, routing),
             _ => Vec::new(),
         };
-        let carried = (stages, plan, routing, decided);
-        self.commit(run, r, (edits, rewrite, written, replaced), carried)
+        let edits = Edits {
+            decls: edits,
+            clauses: rewrite,
+            written,
+            first,
+            replaced_at,
+        };
+        let carried = Carried {
+            stages,
+            plan,
+            routing,
+            decided,
+        };
+        self.commit(run, r, edits, carried)
     }
 
     /// Apply `edits` of the structural operator of `r`, put its products in place of its sources
-    /// with the write states `stages`, and carry the grants across it by `plan` with the source
-    /// fields `decided` its routing decides by.
+    /// and carry what `carried` holds across it.
     /// Returns its resolved form, its clauses, its row map and its image.
     fn commit(
         &mut self,
         run: &mut Run,
         r: Restructure,
-        (edits, rewrite, written, (first, replaced_at)): Edits,
-        (stages, plan, routing, decided): (Stages, Plan, Option<Routing>, Vec<u64>),
+        edits: Edits,
+        carried: Carried,
     ) -> Res<Restructured> {
+        let first = edits.first;
+        let routing = carried.routing;
         let mut image = r.image;
         if let (Some(arms), Some(x)) = (r.routing, &routing) {
             image.fix(arms, &x.names);
@@ -138,11 +182,11 @@ impl Model {
             .and_then(|e| self.ctors.get(e.1))
             .is_some_and(|c| c.fields.is_some());
         let before = self.clone();
-        self.edit_decls(edits)?;
-        let (rels, base) = self.rewrite_clauses(rewrite);
+        self.edit_decls(edits.decls)?;
+        let (rels, base) = self.rewrite_clauses(edits.clauses);
         let replaced_at: Vec<usize> = first
             .and_then(|r| base.get(&r))
-            .map(|b| replaced_at.iter().map(|k| b + k).collect())
+            .map(|b| edits.replaced_at.iter().map(|k| b + k).collect())
             .unwrap_or_default();
         if op == Structural::Split {
             self.identify();
@@ -150,9 +194,9 @@ impl Model {
         self.replace_ctors(t, sources, products);
         self.rebind(&before);
         self.indexes_hold(&before)?;
-        self.restate(products, &stages);
+        self.restate(products, &carried.stages);
         let after = self.rebuilt(run, t, &rels)?;
-        let armed = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)?;
+        let armed = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), edits.written)?;
         let after = after.ok();
         if after.is_none() && !replaced_at.is_empty() {
             run.late(Late::Unresolved);
@@ -163,7 +207,7 @@ impl Model {
             (Structural::Unnest, ..) => Resolved::Unnest { ctor: source },
             (Structural::Split, Some((&first, &last)), Some(routing)) => {
                 let decl = match &after {
-                    Some(after) => (self.ctors_written(after, file, (first, last), record)?)
+                    Some(after) => (self.ctors_written(after, file, first, last, record)?)
                         .unwrap_or_else(|| run.late(Late::Unresolved)),
                     None => run.late(Late::Ctors {
                         first,
@@ -195,7 +239,7 @@ impl Model {
         };
         let clauses = match (op, &after) {
             (Structural::Split, Some(after)) => {
-                self.split_resolved(run, after, armed, r.given, (first, replaced_at))?
+                self.split_resolved(run, after, armed, r.given, first, replaced_at)?
             }
             (Structural::Merge | Structural::Nest, _) => (image.named().iter())
                 .map(|&ctor| Clause::Member { ctor })
@@ -204,7 +248,7 @@ impl Model {
             _ => armed,
         };
         self.settle_ids(run);
-        self.carry_grants(plan, &image, &decided);
+        self.carry_grants(carried.plan, &image, &carried.decided);
         let schema = r.built.schema();
         let map = match (routing, r.map) {
             (Some(x), None) => RowMap::Route {
@@ -221,7 +265,7 @@ impl Model {
 }
 
 /// Returns the fields of source `c` of type `t` in `before` that `routing` decides by.
-fn decided(before: &Model, (t, c): (u64, u64), routing: &Routing) -> Vec<u64> {
+fn decided(before: &Model, t: u64, c: u64, routing: &Routing) -> Vec<u64> {
     let schema = &routing.rows.schema;
     let from = [ctor_in(schema, c)];
     let field = |n: &String| (before.field_of(t, None, n)).or(before.field_of(t, Some(c), n));

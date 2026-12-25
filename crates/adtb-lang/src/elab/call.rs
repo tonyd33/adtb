@@ -20,14 +20,15 @@ impl Checker<'_> {
     /// every argument is then placed at its parameter's type under that solution.
     pub(super) fn solve_args(
         &mut self,
-        callee: (&str, &[String]),
+        callee: &str,
+        type_params: &[String],
         params: &[Ty],
         es: &[&Expr],
         result: Option<(&Ty, &Ty)>,
         span: Span,
     ) -> R<(Vec<Placed>, Vec<Option<Ty>>)> {
         let mut mine = Vec::new();
-        let solved = self.solve_args_with(callee, params, es, result, span, &mut mine);
+        let solved = self.solve_args_with(callee, type_params, params, es, result, span, &mut mine);
         for e in mine {
             self.solved_parts.remove(&e);
         }
@@ -38,14 +39,15 @@ impl Checker<'_> {
     #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn solve_args_with(
         &mut self,
-        callee: (&str, &[String]),
+        callee: &str,
+        type_params: &[String],
         params: &[Ty],
         es: &[&Expr],
         result: Option<(&Ty, &Ty)>,
         span: Span,
         mine: &mut Vec<*const Expr>,
     ) -> R<(Vec<Placed>, Vec<Option<Ty>>)> {
-        let n = callee.1.len();
+        let n = type_params.len();
         let mut bounds: Vec<Bounds> = vec![Bounds::default(); n];
         let mut literals: Vec<Bounds> = vec![Bounds::default(); n];
         let mut deferred: Vec<(&Expr, usize)> = Vec::new();
@@ -81,8 +83,8 @@ impl Checker<'_> {
             diag(
                 span,
                 format!(
-                    "the type argument `{}` of `{}` has no solution: {why}",
-                    callee.1[j], callee.0
+                    "the type argument `{}` of `{callee}` has no solution: {why}",
+                    type_params[j]
                 ),
             )
         };
@@ -128,7 +130,7 @@ impl Checker<'_> {
             self.keep_part(e, o, mine);
         }
         let mut sol: Vec<Option<Ty>> = Vec::new();
-        for (j, (b, name)) in bounds.iter().zip(callee.1).enumerate() {
+        for (j, (b, name)) in bounds.iter().zip(type_params).enumerate() {
             let refused = |why: String| refused(j, why);
             let lower = lowers[j].take();
             let mut upper: Option<Ty> = None;
@@ -168,8 +170,7 @@ impl Checker<'_> {
                 return Err(diag(
                     span,
                     format!(
-                        "the type argument `{name}` of `{}` is not fixed by its arguments",
-                        callee.0
+                        "the type argument `{name}` of `{callee}` is not fixed by its arguments"
                     ),
                 ));
             }
@@ -549,7 +550,8 @@ impl Checker<'_> {
         let es: Vec<&Expr> = es.iter().collect();
         let names: Vec<String> = def.type_params.iter().map(|(n, _)| n.clone()).collect();
         let (tms, sol) = self.solve_args(
-            (&def.name, &names),
+            &def.name,
+            &names,
             &params,
             &es,
             expected.map(|e| (&def.result, e)),

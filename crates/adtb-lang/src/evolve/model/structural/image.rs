@@ -193,8 +193,10 @@ impl Image {
     /// Returns the image of `op` replacing `sources` of type `t` with `products` by `routes`,
     /// named in the order of `named`, with no tags and no fields read.
     fn new(
-        (op, t): (Structural, u64),
-        (sources, products): (&[u64], &[u64]),
+        op: Structural,
+        t: u64,
+        sources: &[u64],
+        products: &[u64],
         routes: Vec<Route>,
         named: &[u64],
     ) -> Image {
@@ -352,7 +354,7 @@ impl Image {
 
     /// Returns the source and product paths of the first route from `source` to `product` whose
     /// source path clause element `e` starts with.
-    pub(super) fn take(&self, (source, product): (u64, u64), e: &Term) -> Option<&(Path, Path)> {
+    pub(super) fn take(&self, source: u64, product: u64, e: &Term) -> Option<&(Path, Path)> {
         let names = e.path();
         self.between(source, product)
             .find(|(from, _)| from.starts(&names))
@@ -375,7 +377,7 @@ impl Image {
 
     /// Returns whether a route from `source` to `product` gives the source field clause element
     /// `e` starts with to a field of another name.
-    pub(super) fn renames(&self, model: &Model, (source, product): (u64, u64), e: &Term) -> bool {
+    pub(super) fn renames(&self, model: &Model, source: u64, product: u64, e: &Term) -> bool {
         let names = e.path();
         self.between(source, product).any(|(from, to)| {
             from.inner.is_none()
@@ -405,7 +407,7 @@ impl Model {
     /// Returns clause element `e`, which starts with source path `from`, with `from` replaced by
     /// product path `to[0]`, its head held by the head field of each of `to` and by each field
     /// of a constructor of `kept` it held.
-    pub(super) fn element(&self, e: &Term, (from, to): (&Path, &[&Path]), kept: &[u64]) -> Term {
+    pub(super) fn element(&self, e: &Term, from: &Path, to: &[&Path], kept: &[u64]) -> Term {
         let mut ids: Vec<Obj> = to.iter().map(|p| (Space::Field, p.field)).collect();
         let held = e.path().first().copied().unwrap_or_default();
         ids.extend(held.iter().filter(|o| {
@@ -426,8 +428,10 @@ impl Model {
     /// `named`, with `products`, routed by `arms`, its products told apart by `tags`.
     pub(super) fn routed_image(
         &self,
-        (op, t): (Structural, u64),
-        (sources, products): (&[u64], &[u64]),
+        op: Structural,
+        t: u64,
+        sources: &[u64],
+        products: &[u64],
         named: &[u64],
         arms: &[ast::Arm],
         tags: Vec<Tag>,
@@ -483,7 +487,7 @@ impl Model {
         Image {
             tags,
             read,
-            ..Image::new((op, t), (sources, products), routes, named)
+            ..Image::new(op, t, sources, products, routes, named)
         }
     }
 
@@ -494,8 +498,10 @@ impl Model {
     /// types them.
     pub(super) fn by_name_image(
         &self,
-        (t, ps): (u64, &Schema),
-        (sources, c): (&[u64], u64),
+        t: u64,
+        ps: &Schema,
+        sources: &[u64],
+        c: u64,
         named: &[u64],
         mfields: &[FieldDef],
         tags: Vec<Tag>,
@@ -554,7 +560,7 @@ impl Model {
             }
             routes.push(Route::new(s, Some(c), carried));
         }
-        let image = Image::new((Structural::Merge, t), (sources, &[c]), routes, named);
+        let image = Image::new(Structural::Merge, t, sources, &[c], routes, named);
         Ok(Image { tags, ..image })
     }
 
@@ -564,7 +570,8 @@ impl Model {
     pub(super) fn nest_image(
         &self,
         t: u64,
-        (sources, c): (&[u64], u64),
+        sources: &[u64],
+        c: u64,
         named: &[u64],
         inner: u64,
     ) -> Res<Image> {
@@ -588,8 +595,10 @@ impl Model {
             routes.push(route);
         }
         Ok(Image::new(
-            (Structural::Nest, t),
-            (sources, &[c]),
+            Structural::Nest,
+            t,
+            sources,
+            &[c],
             routes,
             named,
         ))
@@ -597,12 +606,7 @@ impl Model {
 
     /// Returns the image of an unnest of `c` of type `t` into `made`, each the product of the
     /// value constructor of `inner` at its place, its fields copies of that constructor's.
-    pub(super) fn unnest_image(
-        &self,
-        t: u64,
-        (c, made): (u64, &[u64]),
-        inner: &[u64],
-    ) -> Res<Image> {
+    pub(super) fn unnest_image(&self, t: u64, c: u64, made: &[u64], inner: &[u64]) -> Res<Image> {
         let Some(&[field]) = self.ctors[&c].fields.as_deref() else {
             return broken("an unnested constructor without one field");
         };
@@ -616,7 +620,7 @@ impl Model {
             route.held = Some(v);
             routes.push(route);
         }
-        let image = Image::new((Structural::Unnest, t), (&[c], made), routes, &[c]);
+        let image = Image::new(Structural::Unnest, t, &[c], made, routes, &[c]);
         Ok(Image {
             read: vec![field],
             ..image

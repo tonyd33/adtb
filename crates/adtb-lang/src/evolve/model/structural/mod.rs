@@ -322,7 +322,8 @@ impl Model {
         built: &Built,
         what: Structural,
         t: u64,
-        (sources, products): (&[u64], &[u64]),
+        sources: &[u64],
+        products: &[u64],
     ) -> Plan {
         let relations: Vec<(u64, String)> = self
             .rels_of(built, t)
@@ -380,8 +381,8 @@ impl Model {
             .filter(|p| held.contains(p))
             .map(|&p| (self.ctors[&p].name.clone(), p))
             .collect();
-        let routed = image.given(self);
-        let carry = Carry::new(&plan, routed, &image.told(), image.matched(decided));
+        let (reaches, given) = image.given(self);
+        let carry = Carry::new(&plan, reaches, given, &image.told(), image.matched(decided));
         assert!(
             plan.carries(&self.grants),
             "a structural operator changes no grant between its plan and its carry"
@@ -416,7 +417,8 @@ impl Model {
         &self,
         built: &Built,
         t: u64,
-        (gone, by): (&[u64], &[u64]),
+        gone: &[u64],
+        by: &[u64],
         what: &str,
         whole: bool,
     ) -> Res<Vec<Edit>> {

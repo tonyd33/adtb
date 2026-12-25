@@ -1104,14 +1104,9 @@ impl<'a> Normaliser<'a> {
         let (ot, nt) = (self.var_tm(o), self.var_tm(n));
         let inner = cx.with(*old, Val::Tm(ot)).with(*new, Val::Tm(nt));
         let otherwise = self.tm(*otherwise, &inner)?;
-        Ok(Val::Tm(self.b().upsert(
-            *rel,
-            rows,
-            *on,
-            (o, n),
-            otherwise,
-            *single,
-        )))
+        Ok(Val::Tm(
+            self.b().upsert(*rel, rows, *on, o, n, otherwise, *single),
+        ))
     }
 
     fn keys(
