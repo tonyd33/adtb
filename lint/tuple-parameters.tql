@@ -1,0 +1,25 @@
+-- tuple_parameters: a parameter of a function or method that a tuple pattern takes apart or whose
+-- type is a tuple of two or more, or a reference to one. A closure's parameter and a `let`, `for`
+-- or `match` pattern are not counted, nor is a tuple inside another type, such as
+-- `&[(String, Ty)]`, `Option<(A, B)>` or `impl Fn((A, B))`.
+--
+-- Not seen, left to review: a parameter of a plain name whose type is an alias of a tuple, a tuple
+-- under a wrapper made to carry it, a tuple struct standing for the group, and a function a macro
+-- writes.
+
+pairs n = has (keep (is_kind :tuple_type) | keep (\t -> length (run named_children t) > 1)) n;
+
+tupled n = pairs n
+  `or` ((is_kind :reference_type n) `and` has (#type | keep tupled) n);
+
+taken_apart n = is_kind :tuple_pattern n
+  `or` ((is_kind :reference_pattern n `or` is_kind :mut_pattern n) `and` has (named_children | keep taken_apart) n);
+
+tuple_parameters = do {
+  p <- descendants_of_kind :parameter;
+  guard $ has (parent | keep (is_kind :parameters)) p;
+  guard $ has (#pattern | keep taken_apart) p `or` has (#type | keep tupled) p;
+  return p;
+};
+
+main = tuple_parameters | arr range;

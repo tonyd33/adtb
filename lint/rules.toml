@@ -827,3 +827,23 @@ fix = "Take the leave from the caller, through `OnWait`, `HoldWait` or a paramet
 kind = "ratchet"
 why = "A park or a spin that asks for no `OwnThread` can hold a scheduler's worker, and hides it from the types. So can a wait for a `ParkLock` or a `Changes`, which ask for none."
 fix = "Suspend the call, or wait through `Waits`, `Database::nap` or a function that takes an `OwnThread`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count. A new `ParkLock` is right only for a lock held across I/O that a worker may wait for, since its waiters hand on their completions before they park. A new `Changes` is right only where no scheduler's worker waits in `Changes::wait`, which blocks it and hands on none."
+
+[[rule]]
+query = "tuple-parameters.tql"
+include = ["crates/*/src/**/*.rs", "xtask/src/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "**/test_world/**",
+  "crates/adtb-codegen-tests/**",
+  "crates/adtb-heap-cap/**",
+  "crates/adtb-sim/**",
+  "crates/adtb-simkit/**",
+  "crates/adtb-testkit/**",
+]
+within = "shipped"
+
+[rule.rows.tuple_parameters]
+kind = "zero"
+why = "A tuple parameter hides how many arguments a function takes from the argument count lint, and its call site groups values under no name."
+fix = "Write each value as a parameter of its own, or, when the group is a concept, pass a struct with named fields whose name says what it is; a type alias of the tuple, a tuple struct, a slice or `Option` of one tuple, or a `let` that takes a plain parameter apart does not count."

@@ -1044,3 +1044,18 @@ fn each_star_of_a_visible_use_is_a_site_and_a_private_use_is_not() {
         lines_of("glob_reexports.rs.txt", &[1, 2, 3, 4, 5, 10, 18])
     );
 }
+
+#[test]
+fn each_parameter_of_a_function_that_is_a_tuple_or_taken_apart_as_one_is_a_site() {
+    assert_eq!(
+        sites_of(
+            "tuple-parameters.tql",
+            "tuple_parameters",
+            "tuple_parameters.rs.txt"
+        ),
+        lines_of(
+            "tuple_parameters.rs.txt",
+            &[1, 2, 3, 4, 5, 6, 9, 14, 17, 20]
+        )
+    );
+}

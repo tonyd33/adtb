@@ -1,0 +1,34 @@
+fn split((a, b): (u8, u16)) {}
+fn plain(pair: (u8, u16)) {}
+fn borrowed(pair: &(u8, u16)) {}
+fn twice(pair: &mut &(u8, u16)) {}
+fn aliased((a, b): Pair) {}
+fn through(&(a, b): &Pair) {}
+fn nested(
+    n: usize,
+    (a, (b, c)): (u8, (u16, u32)),
+    m: usize,
+) {
+}
+impl T {
+    fn method(&self, (a, b): (u8, u16), c: u32) {}
+}
+trait U {
+    fn declared(&self, pair: (u8, u16));
+}
+fn outer() {
+    fn inner((a, b): (u8, u16)) {}
+}
+fn unit(u: (), one: (u8,)) {}
+fn many(pairs: &[(u8, u16)], some: Option<(u8, u16)>, each: impl Fn((u8, u16))) {}
+fn named(p: Pair, f: fn((u8, u16))) -> (u8, u16) {
+    let (a, b) = p;
+    let g = |(x, y): (u8, u16)| x;
+    let h = |z: (u8, u16)| z.0;
+    for (i, j) in [(1, 2)] {}
+    match p {
+        (0, _) => {}
+        _ => {}
+    }
+    (a, b)
+}
