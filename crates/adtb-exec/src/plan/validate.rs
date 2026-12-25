@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use adtb_lang::analysis::Totality;
-use adtb_lang::kernel::{Terms, Tm, Var};
+use adtb_lang::kernel::{CaseArm, Terms, Tm, Var};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::Ty;
 
@@ -185,9 +185,12 @@ impl<'a> Walk<'a, '_> {
                 self.eval(b)
             }
             Eval::Case(s, arms) => {
-                self.case(*s, arms.iter().map(|(c, _, _)| *c))?;
-                arms.iter()
-                    .try_for_each(|(_, v, a)| self.under(&[*v], |w| w.eval(a)))
+                self.case(*s, arms.iter().map(|a| a.ctor))?;
+                arms.iter().try_for_each(
+                    |CaseArm {
+                         var: v, body: a, ..
+                     }| self.under(&[*v], |w| w.eval(a)),
+                )
             }
             Eval::Try(a) => self.eval(a),
             Eval::Lookup(l) => {
@@ -328,9 +331,12 @@ impl<'a> Walk<'a, '_> {
                 self.spine(b)
             }
             Spine::Case(s, arms) => {
-                self.case(*s, arms.iter().map(|(c, _, _)| *c))?;
-                arms.iter()
-                    .try_for_each(|(_, v, a)| self.under(&[*v], |w| w.spine(a)))
+                self.case(*s, arms.iter().map(|a| a.ctor))?;
+                arms.iter().try_for_each(
+                    |CaseArm {
+                         var: v, body: a, ..
+                     }| self.under(&[*v], |w| w.spine(a)),
+                )
             }
             Spine::Let(x, e, b) => {
                 self.eval(e)?;
@@ -405,9 +411,12 @@ impl<'a> Walk<'a, '_> {
                 self.chain(b)
             }
             End::Case(s, arms) => {
-                self.case(*s, arms.iter().map(|(c, _, _)| *c))?;
-                arms.iter()
-                    .try_for_each(|(_, v, a)| self.under(&[*v], |w| w.chain(a)))
+                self.case(*s, arms.iter().map(|a| a.ctor))?;
+                arms.iter().try_for_each(
+                    |CaseArm {
+                         var: v, body: a, ..
+                     }| self.under(&[*v], |w| w.chain(a)),
+                )
             }
             End::Index {
                 index,

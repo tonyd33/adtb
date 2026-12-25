@@ -34,12 +34,17 @@ pub(super) fn ctor_extent(text: &str, name: &ast::Ident, record: bool) -> Range<
     }
 }
 
+/// A constructor of a type declaration's text.
+pub(super) struct CtorExtent {
+    pub(super) name: String,
+    /// The range of the name, local to the text.
+    pub(super) at: Range<usize>,
+    /// The end of the constructor, local to the text.
+    pub(super) end: usize,
+}
+
 /// The constructors of a type declaration with constructors: name, the range of the name and the end of the constructor, local to `text`.
-pub(super) fn ctor_extents(
-    text: &str,
-    h: usize,
-    t: &ast::TypeDecl,
-) -> Vec<(String, Range<usize>, usize)> {
+pub(super) fn ctor_extents(text: &str, h: usize, t: &ast::TypeDecl) -> Vec<CtorExtent> {
     let ast::TypeBody::Ctors(cs) = &t.body else {
         return Vec::new();
     };
@@ -50,7 +55,11 @@ pub(super) fn ctor_extents(
                 Some(_) => braces_at(text, name.end).map_or(name.end, |b| b.end),
                 None => name.end,
             };
-            (c.name.text.clone(), name, end)
+            CtorExtent {
+                name: c.name.text.clone(),
+                at: name,
+                end,
+            }
         })
         .collect()
 }
@@ -93,7 +102,7 @@ pub(super) fn decl_exprs(d: &Decl) -> Vec<&Expr> {
             ast::TypeBody::New(_, Some(e)) => vec![e],
             _ => Vec::new(),
         },
-        Decl::Aggregate(a) => vec![&a.init, &a.step.2, &a.merge.2, &a.finish.1],
+        Decl::Aggregate(a) => vec![&a.init, &a.step.body, &a.merge.body, &a.finish.1],
         Decl::Set(_) | Decl::Store(_) => Vec::new(),
     }
 }

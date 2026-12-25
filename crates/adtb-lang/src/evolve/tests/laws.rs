@@ -324,7 +324,10 @@ fn grants(s: &Source, objects: &BTreeMap<Object, u64>) -> Vec<Held> {
                 Granted::Delete(t) => Privilege::Delete(target(t)),
                 Granted::Retag(a, b, except) => Privilege::Retag(
                     Box::new((target(a), target(b))),
-                    except.iter().map(|(x, y)| (shared(x), shared(y))).collect(),
+                    except
+                        .iter()
+                        .map(|CtorPair { from: x, to: y }| (shared(x), shared(y)))
+                        .collect(),
                 ),
                 Granted::CallFn(f) => Privilege::CallFn(of(Space::Function, *f)),
             };
@@ -825,7 +828,11 @@ fn token_form(text: &str) -> String {
 fn lawful(src: &Source, text: &str, seen: &mut Seen) -> Option<Source> {
     let m = parse_migration(text, Options::default()).ok().ok()?;
     match src.record(&m, text, false) {
-        Ok((next, _, recorded)) => {
+        Ok(Migrated {
+            source: next,
+            recorded,
+            ..
+        }) => {
             seen.applied += 1;
             for (space, &n) in &src.next {
                 assert!(

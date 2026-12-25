@@ -1,6 +1,13 @@
 use super::*;
 use crate::span::DiagKind;
 
+/// A source migrated, with what the model gave.
+pub(super) struct Migrating {
+    pub(super) source: Source,
+    pub(super) compiled: Compiled<Schema>,
+    pub(super) got: model::Migrated,
+}
+
 impl Source {
     /// Returns the source of a schema declared directly, every constructor enabled at version 0.
     pub fn new(decls: Vec<SourceDecl>) -> Result<Source, Vec<FileDiag>> {
@@ -170,7 +177,8 @@ impl Source {
     /// what only new text may not state: a `revert` fill no inverse takes, and a split carrying a
     /// check that reads a field the split does not hold whole under one name.
     pub fn accept(&self, m: &MigrationFile, text: &str) -> Result<Source, Failed> {
-        self.migrating(m, text, &[], true, false).map(|(s, ..)| s)
+        self.migrating(m, text, &[], true, false)
+            .map(|Migrating { source: s, .. }| s)
     }
 
     /// Apply a migration as [`Source::migrate`] does, putting back after each operator every
@@ -181,7 +189,8 @@ impl Source {
         text: &str,
         kept: &[Kept],
     ) -> Result<Source, Failed> {
-        self.migrating(m, text, kept, false, false).map(|(s, ..)| s)
+        self.migrating(m, text, kept, false, false)
+            .map(|Migrating { source: s, .. }| s)
     }
 
     /// Apply migration `m` as [`Source::migrate_keeping`] does, refusing as [`Source::accept`]
@@ -194,7 +203,7 @@ impl Source {
         kept: &[Kept],
         new_text: bool,
         naming: bool,
-    ) -> Result<(Source, Compiled<Schema>, model::Migrated), Failed> {
+    ) -> Result<Migrating, Failed> {
         let got = model::migrated(self, m, text, kept, new_text, naming).map_err(Failed::Broken)?;
         let refusals = got.refusals(m);
         let mut next = got.source();
@@ -215,7 +224,11 @@ impl Source {
                     ..self.clone()
                 }),
             ));
-            return Ok((next, checked, got));
+            return Ok(Migrating {
+                source: next,
+                compiled: checked,
+                got,
+            });
         }
         // A text spent past its allowance is refused once, by the first pass that ran out.
         let spent = refusals.iter().any(|(_, d)| d.kind == DiagKind::Spent);

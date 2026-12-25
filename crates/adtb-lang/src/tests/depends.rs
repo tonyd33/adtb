@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use super::changed;
 use crate::check::Compiled;
 use crate::evolve::Source;
-use crate::norm::Root;
+use crate::norm::{Root, RootBody};
 use crate::parse::{Options, parse_migration};
 use crate::schema::{Schema, ValueDef};
 use crate::types::FnId;
@@ -111,7 +111,7 @@ fn a_redefinition_changes_every_body_that_reaches_it_and_only_when_its_body_chan
     let every: BTreeSet<Root> = new
         .bodies()
         .into_iter()
-        .map(|(r, _, _)| r)
+        .map(|RootBody { root: r, .. }| r)
         .filter(|&r| of_app(b, r))
         .collect();
     assert_eq!(every, changed(&old_compiled, &new_compiled));
@@ -166,7 +166,7 @@ add relation items : Item key id generate sequence
         .program()
         .bodies()
         .into_iter()
-        .map(|(r, _, _)| r)
+        .map(|RootBody { root: r, .. }| r)
         .filter(|&r| matches!(r, Root::IndexField(..)) && of_app(b, r))
         .collect::<Vec<_>>();
     let [index] = index.as_slice() else {

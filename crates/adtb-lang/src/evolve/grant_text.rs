@@ -1,3 +1,4 @@
+use super::grant::CtorPair;
 use super::*;
 
 impl Granted {
@@ -68,7 +69,9 @@ impl Granted {
                 if whole && !except.is_empty() {
                     let pairs = except
                         .iter()
-                        .map(|&(x, y)| Some(format!("{} -> {}", names.ctor(x)?, names.ctor(y)?)))
+                        .map(|&CtorPair { from: x, to: y }| {
+                            Some(format!("{} -> {}", names.ctor(x)?, names.ctor(y)?))
+                        })
                         .collect::<Option<Vec<_>>>()?;
                     out.push_str(&format!(" except ({})", pairs.join(", ")));
                 }

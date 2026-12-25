@@ -1,5 +1,5 @@
 use super::*;
-use crate::capability::Root;
+use crate::capability::{Root, RootBody};
 
 impl Program {
     /// Returns every body of the program, by the object it belongs to.
@@ -44,16 +44,26 @@ impl Program {
                 .iter()
                 .map(|(&(r, i), &(v, t))| ProgramBody::Computed(r, i, v, t)),
         );
-        out.extend(
-            index_fields
-                .iter()
-                .map(|(&(r, i, j), f)| ProgramBody::IndexField(r, i, j, f)),
-        );
-        out.extend(
-            view_index_fields
-                .iter()
-                .map(|(&(v, i, j), f)| ProgramBody::ViewIndexField(v, i, j, f)),
-        );
+        out.extend(index_fields.iter().map(
+            |(
+                &IndexFieldAt {
+                    of: r,
+                    index: i,
+                    field: j,
+                },
+                f,
+            )| ProgramBody::IndexField(r, i, j, f),
+        ));
+        out.extend(view_index_fields.iter().map(
+            |(
+                &IndexFieldAt {
+                    of: v,
+                    index: i,
+                    field: j,
+                },
+                f,
+            )| ProgramBody::ViewIndexField(v, i, j, f),
+        ));
         for (i, a) in aggregates.iter().enumerate() {
             out.extend(a.as_ref().map(|a| ProgramBody::Aggregate(i, a)));
         }
@@ -62,12 +72,16 @@ impl Program {
 
     /// Returns every term of every body of the program, by the object it belongs to, with the
     /// variables free in it; the parts of an aggregate under one root.
-    pub fn bodies(&self) -> Vec<(Root, Tm, Vec<Var>)> {
+    pub fn bodies(&self) -> Vec<RootBody> {
         self.roots()
             .into_iter()
             .flat_map(|b| {
                 let root = b.root();
-                b.terms().into_iter().map(move |(t, vs)| (root, t, vs))
+                b.terms().into_iter().map(move |(t, vs)| RootBody {
+                    root,
+                    body: t,
+                    free: vs,
+                })
             })
             .collect()
     }
@@ -76,7 +90,11 @@ impl Program {
     pub fn body_terms(&self) -> Vec<(Tm, Vec<Var>)> {
         self.bodies()
             .into_iter()
-            .map(|(_, t, vs)| (t, vs))
+            .map(
+                |RootBody {
+                     body: t, free: vs, ..
+                 }| (t, vs),
+            )
             .collect()
     }
 }

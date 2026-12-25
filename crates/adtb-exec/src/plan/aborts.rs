@@ -1,5 +1,5 @@
 use adtb_lang::analysis::{Totality, literal_count};
-use adtb_lang::kernel::{Agg, Terms, Tm};
+use adtb_lang::kernel::{Agg, CaseArm, Terms, Tm};
 use adtb_lang::types::{Base, Ty};
 
 use super::{Build, Chain, End, Eval, Pipeline, Query, Sink, Spine, Step};
@@ -127,7 +127,7 @@ impl<'a, 's> Aborts<'a, 's> {
             Eval::Case(s, arms) => {
                 let live: Vec<&Eval> = arms
                     .iter()
-                    .map(|(_, _, a)| a)
+                    .map(|CaseArm { body: a, .. }| a)
                     .filter(|a| !self.dead_eval(a))
                     .collect();
                 self.term(*s).max(self.evals(live))
@@ -162,7 +162,7 @@ impl<'a, 's> Aborts<'a, 's> {
             Spine::Case(s, arms) => {
                 let live: Vec<&Spine> = arms
                     .iter()
-                    .map(|(_, _, a)| a)
+                    .map(|CaseArm { body: a, .. }| a)
                     .filter(|a| !self.dead_spine(a))
                     .collect();
                 live.into_iter()
@@ -208,7 +208,7 @@ impl<'a, 's> Aborts<'a, 's> {
             End::Case(s, arms) => {
                 let live: Vec<&Chain> = arms
                     .iter()
-                    .map(|(_, _, a)| a)
+                    .map(|CaseArm { body: a, .. }| a)
                     .filter(|a| !self.dead_chain(a))
                     .collect();
                 live.into_iter()

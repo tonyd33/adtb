@@ -50,9 +50,10 @@ pub use crate::schema::{Adder, Stage};
 pub use call_ids::Ids;
 pub use expected::Expected;
 pub use grant::{
-    Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
-    GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, RowTarget, Stated,
-    closes_option_cycle, deployment_grant, deployment_revoke, family_query, target_covers,
+    Ascending, CallSignatures, CtorPair, DeployedGrant, DeploymentGrant, DeploymentRevoke,
+    GrantFields, GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE,
+    RowTarget, Stated, closes_option_cycle, deployment_grant, deployment_revoke, family_query,
+    target_covers,
 };
 pub use grant_text::GrantNames;
 pub use keep::Kept;
@@ -62,7 +63,7 @@ pub use resolved::{
     ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedOp, Target,
 };
 pub(crate) use resolved::{Does, Reached};
-pub use rowmap::{Merged, OpSteps, RowFn, RowMap, Step};
+pub use rowmap::{CopiedField, FieldTaken, Merged, OpSteps, RowFn, RowMap, Step, Unnested};
 
 /// Returns the operator a fault the end of a migration finds is blamed on: the last operator after
 /// which the fault holds in every later state, `holds(k)` saying whether it holds in the state

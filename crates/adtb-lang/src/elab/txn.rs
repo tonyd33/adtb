@@ -1,4 +1,4 @@
-use super::write::{LetKind, Nested, ungroup};
+use super::write::{LetKind, LetParts, Nested, ungroup};
 use super::*;
 use crate::ast::{BlockItem, LetValue, TransactBlock, TxnOption};
 use crate::kernel::{Durability, TxnOptions};
@@ -111,7 +111,7 @@ impl Checker<'_> {
                     self.hoist.push(Vec::new());
                     let parts = self.let_parts(w);
                     let nested = self.hoist.pop().expect("pushed");
-                    let (kind, ty, rel) = parts?;
+                    let LetParts { kind, ty, rel } = parts?;
                     self.scope.push();
                     let v = self.bind(&name.text, ty.clone(), Some(rel), Provenance::Proposed);
                     pending.push(Pending::LetWrite {

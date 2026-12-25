@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::kernel::{Agg, Form, Kind, Search, Terms, Tm, Var};
+use crate::kernel::{Agg, CaseArm, Form, Kind, Search, Terms, Tm, Var};
 
 /// Returns an error when the `sum` or `avg` at `t` ranges over a comprehension whose `select` may merge equal values of distinct bindings.
 pub fn ranges_over_bindings(terms: &Terms, t: Tm) -> Result<(), String> {
@@ -26,14 +26,22 @@ pub fn ranges_over_bindings(terms: &Terms, t: Tm) -> Result<(), String> {
     Ok(())
 }
 
+/// What [`Keyed::selects`] is asked: the term, whether of its bindings, and the chain.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Asked {
+    term: Tm,
+    bindings: bool,
+    chain: Chain,
+}
+
 struct Keyed<'t> {
     terms: &'t Terms,
     /// The generators enclosing the current position.
     chain: Chain,
     /// Arm variables standing for the generator variable their `case` scrutinises.
     alias: HashMap<Var, Var>,
-    /// The result of [`Keyed::selects`] at each term, flag and chain it was asked at.
-    selected: HashMap<(Tm, bool, Chain), bool>,
+    /// The result of [`Keyed::selects`] by what it was asked.
+    selected: HashMap<Asked, bool>,
 }
 
 /// Generators, each with whether its source has distinct elements.
@@ -74,7 +82,11 @@ impl Keyed<'_> {
 
     /// Returns whether every element `t` yields is the variable of a generator over distinct elements, or, when `bindings`, the record of every generator's variable.
     fn selects(&mut self, t: Tm, bindings: bool) -> bool {
-        let key = (t, bindings, self.chain.clone());
+        let key = Asked {
+            term: t,
+            bindings,
+            chain: self.chain.clone(),
+        };
         if let Some(&r) = self.selected.get(&key) {
             return r;
         }
@@ -97,12 +109,16 @@ impl Keyed<'_> {
             }
             Form::Case(scrutinee, arms) => {
                 let s = self.terms.kind(scrutinee).as_var().map(|v| self.resolve(v));
-                arms.iter().all(|(_, v, e)| {
-                    if let Some(s) = s {
-                        self.alias.insert(*v, s);
-                    }
-                    self.selects(*e, bindings)
-                })
+                arms.iter().all(
+                    |CaseArm {
+                         var: v, body: e, ..
+                     }| {
+                        if let Some(s) = s {
+                            self.alias.insert(*v, s);
+                        }
+                        self.selects(*e, bindings)
+                    },
+                )
             }
             Form::Let(_, _, b) => self.selects(b, bindings),
             Form::Empty => true,
@@ -141,7 +157,7 @@ impl Keyed<'_> {
 fn sources(kind: &Kind) -> Vec<Tm> {
     match kind {
         Kind::Union(a, b) | Kind::If(_, a, b) => vec![*a, *b],
-        Kind::Case { arms, .. } => arms.iter().map(|(_, _, e)| *e).collect(),
+        Kind::Case { arms, .. } => arms.iter().map(|a| a.body).collect(),
         Kind::Let(_, _, b)
         | Kind::Restrict(b, _)
         | Kind::Top { source: b, .. }

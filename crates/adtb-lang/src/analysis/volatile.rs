@@ -60,12 +60,12 @@ fn visit(
         }
         Form::Case(scrutinee, arms) => {
             if dirty(scrutinee, tainted) {
-                if arms.iter().any(|(_, _, b)| terms.writes(*b)) {
+                if arms.iter().any(|a| terms.writes(a.body)) {
                     return Search::Found;
                 }
-                tainted.extend(arms.iter().map(|(_, v, _)| *v));
+                tainted.extend(arms.iter().map(|a| a.var));
             }
-            Search::Into(arms.iter().map(|(_, _, b)| *b).collect())
+            Search::Into(arms.iter().map(|a| a.body).collect())
         }
         Form::Empty
         | Form::One(_)

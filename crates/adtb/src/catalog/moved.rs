@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use adtb_lang::evolve::{Merged, RowFn, RowMap};
+use adtb_lang::evolve::{CopiedField, FieldTaken, Merged, RowFn, RowMap, Unnested};
 use adtb_lang::kernel::{Form, Terms, Tm, Var};
 use adtb_lang::norm::NormalQuery;
 use adtb_lang::schema::Schema;
@@ -227,22 +227,17 @@ fn instance_ids(
 }
 
 /// Returns the position in `def` of `b` of the product `products` pairs with `inner`.
-fn product(
-    b: &Schema,
-    def: TypeId,
-    products: &[(CatCtorId, CatCtorId)],
-    inner: CatCtorId,
-) -> Option<u32> {
-    let (_, p) = products.iter().find(|(i, _)| *i == inner)?;
-    type_ctor_index(b, def, *p)
+fn product(b: &Schema, def: TypeId, products: &[Unnested], inner: CatCtorId) -> Option<u32> {
+    let p = products.iter().find(|u| u.inner == inner)?.product;
+    type_ctor_index(b, def, p)
 }
 
 /// Returns the field `pairs` gives field `id` from, `id` itself where it pairs none.
-fn paired(pairs: &[(CatFieldId, CatFieldId)], id: Option<CatFieldId>) -> Option<CatFieldId> {
+fn paired(pairs: &[FieldTaken], id: Option<CatFieldId>) -> Option<CatFieldId> {
     pairs
         .iter()
-        .find(|(to, _)| Some(*to) == id)
-        .map(|(_, from)| *from)
+        .find(|t| Some(t.field) == id)
+        .map(|t| t.from)
         .or(id)
 }
 
@@ -274,8 +269,8 @@ fn ends(terms: &Terms, t: Tm, row: Var, c: u32, out: &mut BTreeSet<u32>) -> bool
         Form::Case(scrutinee, arms) => {
             let on_row = terms.kind(scrutinee).as_var() == Some(row);
             arms.iter()
-                .filter(|(k, _, _)| !on_row || *k == c)
-                .all(|(_, _, b)| ends(terms, *b, row, c, out))
+                .filter(|a| !on_row || a.ctor == c)
+                .all(|a| ends(terms, a.body, row, c, out))
         }
         Form::Empty
         | Form::One(_)
@@ -595,10 +590,10 @@ impl Mapping<'_> {
         Ok(())
     }
 
-    fn copies(&mut self, def: TypeId, copied: &[(u32, CatFieldId, CatFieldId)]) {
+    fn copies(&mut self, def: TypeId, copied: &[CopiedField]) {
         let (a, b) = (self.a, self.b);
         for (ra, rid, rb) in relations_of(a, b, def) {
-            for &(c, from, to) in copied {
+            for &CopiedField { ctor: c, from, to } in copied {
                 let Some(cb) = ctor_index(b, rb, ctor_id(a, ra, c)) else {
                     continue;
                 };
@@ -835,7 +830,7 @@ impl Mapping<'_> {
 
     /// Add to `out.routes` the unnest of constructor `from` of type `def` into `products`, for
     /// the values of `def` other rows hold.
-    fn held_unnests(&mut self, def: TypeId, from: u32, products: &[(CatCtorId, CatCtorId)]) {
+    fn held_unnests(&mut self, def: TypeId, from: u32, products: &[Unnested]) {
         let Some((tid, db)) = self.held_type(def) else {
             return;
         };
@@ -980,12 +975,7 @@ impl Mapping<'_> {
         Ok(())
     }
 
-    fn unnest(
-        &mut self,
-        def: TypeId,
-        from: u32,
-        products: &[(CatCtorId, CatCtorId)],
-    ) -> Result<(), Failed> {
+    fn unnest(&mut self, def: TypeId, from: u32, products: &[Unnested]) -> Result<(), Failed> {
         self.held_unnests(def, from, products);
         let (a, b) = (self.a, self.b);
         for (ra, rid, rb) in relations_of(a, b, def) {
@@ -1009,8 +999,8 @@ impl Mapping<'_> {
                 };
                 let p = products
                     .iter()
-                    .find(|(inner, _)| *inner == type_ctor_id(a, s, k))
-                    .map(|(_, p)| *p)
+                    .find(|u| u.inner == type_ctor_id(a, s, k))
+                    .map(|u| u.product)
                     .ok_or_else(|| Failed::from(Broken::NoCtor(ctor_name(a, s, k).to_owned())))?;
                 let cb = ctor_index(b, rb, p)
                     .ok_or_else(|| Failed::from(Broken::NoCtor(p.to_string())))?;

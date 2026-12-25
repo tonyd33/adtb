@@ -5,7 +5,10 @@ use std::sync::Arc;
 use super::prim_ty::{Bounds, prim_ty};
 use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, Var};
 use crate::ast::FnBody;
-use crate::schema::{Schema, ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype};
+use crate::kernel::CaseArm;
+use crate::schema::{
+    CtorField, Schema, ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype,
+};
 use crate::types::{Base, CtorSet, FnId, KeyCtors, RelId, RelRef, Ty, TypeId};
 
 /// A node that breaks the kernel's typing invariants, with the invariant it breaks.
@@ -318,7 +321,7 @@ fn tails(kind: &Kind) -> Vec<Tm> {
         Kind::Let(_, _, b) | Kind::Transact(b, _) | Kind::At { body: b, .. } => vec![*b],
         Kind::Block(_, k) | Kind::LetBang(_, _, k) => vec![*k],
         Kind::If(_, a, b) => vec![*a, *b],
-        Kind::Case { arms, .. } => arms.iter().map(|(_, _, b)| *b).collect(),
+        Kind::Case { arms, .. } => arms.iter().map(|a| a.body).collect(),
         _ => Vec::new(),
     }
 }
@@ -1000,7 +1003,7 @@ impl Validator<'_> {
                 })?;
                 ctor_fields(self.schema, *def, args, ctor)
                     .into_iter()
-                    .map(|(n, t, _)| (n, t))
+                    .map(|CtorField { name: n, ty: t, .. }| (n, t))
                     .collect()
             }
             Ty::Sum { ctors, sel } => {
@@ -1036,17 +1039,22 @@ impl Validator<'_> {
         Ok(())
     }
 
-    fn case(&self, scrutinee: Tm, arms: &[(u32, Var, Tm)], ty: &Ty) -> Checked {
+    fn case(&self, scrutinee: Tm, arms: &[CaseArm<Tm>], ty: &Ty) -> Checked {
         let st = self.ty(scrutinee);
         let Some(names) = ctor_names(self.schema, st) else {
             return Err("the scrutinee is not a sum".into());
         };
         let want: Vec<u32> = names.iter().map(|(c, _)| *c).collect();
-        let got: Vec<u32> = arms.iter().map(|(c, _, _)| *c).collect();
+        let got: Vec<u32> = arms.iter().map(|a| a.ctor).collect();
         expect(want == got, || {
             format!("the arms are {got:?}, the scrutinee's constructors {want:?}")
         })?;
-        for (c, x, body) in arms {
+        for CaseArm {
+            ctor: c,
+            var: x,
+            body,
+        } in arms
+        {
             if !matches!(st, Ty::Tag(_)) {
                 let row = restrict(self.schema, st, vec![*c]);
                 self.same("an arm's variable", &self.terms.var_info(*x).ty, &row)?;

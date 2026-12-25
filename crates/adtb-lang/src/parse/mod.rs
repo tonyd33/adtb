@@ -8,6 +8,7 @@ mod ty;
 mod write;
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use crate::ast::*;
 use crate::lex::{self, Kw, Tok, Token};
@@ -35,10 +36,18 @@ pub(crate) type PResult<T> = Result<T, Fail>;
 pub const MAX_DEPTH: u32 = 64;
 
 /// A production the parser tries and backtracks from.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Attempt {
     Write,
     TypeCall,
+}
+
+/// A parse attempted at a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Tried {
+    at: usize,
+    depth: u32,
+    attempt: Attempt,
 }
 
 pub(crate) struct Parser<'s> {
@@ -49,7 +58,7 @@ pub(crate) struct Parser<'s> {
     opts: Options,
     depth: u32,
     peak: u32,
-    failed: HashSet<(usize, u32, Attempt)>,
+    failed: HashSet<Tried>,
     /// Whether a type being parsed is the result of a call signature, which `to` ends.
     in_signature_result: bool,
 }
@@ -246,6 +255,12 @@ pub fn reads_as_bundle_name(name: &str) -> bool {
     Parser::split_bundle_name(name).is_some()
 }
 
+/// A bundle's name, split at its version.
+struct BundleRun<'a> {
+    family: &'a str,
+    version: &'a str,
+}
+
 impl<'s> Parser<'s> {
     fn tok(&self) -> Token {
         self.toks[self.pos]
@@ -360,7 +375,11 @@ impl<'s> Parser<'s> {
     /// Run `f` as production `what`, rewinding the position and dropping its diagnostics when
     /// it fails, and skipping it where it failed before at the same position and depth.
     fn attempt<T>(&mut self, what: Attempt, f: impl FnOnce(&mut Self) -> PResult<T>) -> Option<T> {
-        let key = (self.pos, self.depth, what);
+        let key = Tried {
+            at: self.pos,
+            depth: self.depth,
+            attempt: what,
+        };
         if self.failed.contains(&key) {
             return None;
         }
@@ -581,7 +600,7 @@ impl<'s> Parser<'s> {
     }
 
     /// Scan a run of bundle-name characters at the current token: `web-2.4`, `web`.
-    fn scan_bundle_run(&self) -> Option<(usize, usize)> {
+    fn scan_bundle_run(&self) -> Option<Range<usize>> {
         let t = self.tok();
         if t.tok != Tok::Lower {
             return None;
@@ -599,30 +618,30 @@ impl<'s> Parser<'s> {
         while end > start && bytes[end - 1] == b'.' {
             end -= 1;
         }
-        Some((start, end))
+        Some(start..end)
     }
 
-    fn split_bundle_name(run: &str) -> Option<(&str, &str)> {
+    fn split_bundle_name(run: &str) -> Option<BundleRun<'_>> {
         let dash = run.rfind('-')?;
         let (family, version) = (&run[..dash], &run[dash + 1..]);
         let version_ok = version.starts_with(|c: char| c.is_ascii_digit())
             && version.chars().all(|c| c.is_ascii_digit() || c == '.');
         let family_ok =
             family.starts_with(|c: char| c.is_ascii_lowercase()) && !family.contains('.');
-        (version_ok && family_ok).then_some((family, version))
+        (version_ok && family_ok).then_some(BundleRun { family, version })
     }
 
     fn at_bundle_name(&self) -> bool {
         self.scan_bundle_run()
-            .is_some_and(|(s, e)| Self::split_bundle_name(&self.src[s..e]).is_some())
+            .is_some_and(|run| Self::split_bundle_name(&self.src[run]).is_some())
     }
 
     fn bundle_name(&mut self) -> PResult<BundleName> {
-        let Some((start, end)) = self.scan_bundle_run() else {
+        let Some(Range { start, end }) = self.scan_bundle_run() else {
             return Err(self.error_here("expected a bundle name"));
         };
         let run = &self.src[start..end];
-        let Some((family, version)) = Self::split_bundle_name(run) else {
+        let Some(BundleRun { family, version }) = Self::split_bundle_name(run) else {
             return Err(self.error_here("expected a bundle name such as `web-2.4`"));
         };
         let name = BundleName {
@@ -639,7 +658,7 @@ impl<'s> Parser<'s> {
         if self.at_bundle_name() {
             return Ok(CallTarget::Bundle(self.bundle_name()?));
         }
-        let Some((start, end)) = self.scan_bundle_run() else {
+        let Some(Range { start, end }) = self.scan_bundle_run() else {
             return Err(self.error_here("expected a bundle or family name"));
         };
         let family = self.src[start..end].to_string();

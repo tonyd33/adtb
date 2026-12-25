@@ -6,6 +6,7 @@ use crate::ast::{self, SplitClause};
 use crate::evolve::carry::{Plan, Structural};
 use crate::evolve::ctor::deciding;
 use crate::evolve::model::arms::ArmM;
+use crate::evolve::model::field::Applied;
 use crate::evolve::model::op::{Res, broken};
 use crate::evolve::model::reselect::{Edit, Mode};
 use crate::evolve::model::run::{Built, Late, Run};
@@ -166,7 +167,6 @@ impl Model {
         edits: Edits,
         carried: Carried,
     ) -> Res<Restructured> {
-        let first = edits.first;
         let routing = carried.routing;
         let mut image = r.image;
         if let (Some(arms), Some(x)) = (r.routing, &routing) {
@@ -184,7 +184,8 @@ impl Model {
         let before = self.clone();
         self.edit_decls(edits.decls)?;
         let (rels, base) = self.rewrite_clauses(edits.clauses);
-        let replaced_at: Vec<usize> = first
+        let replaced_at: Vec<usize> = edits
+            .first
             .and_then(|r| base.get(&r))
             .map(|b| edits.replaced_at.iter().map(|k| b + k).collect())
             .unwrap_or_default();
@@ -239,7 +240,7 @@ impl Model {
         };
         let clauses = match (op, &after) {
             (Structural::Split, Some(after)) => {
-                self.split_resolved(run, after, armed, r.given, first, replaced_at)?
+                self.split_resolved(run, after, armed, r.given, edits.first, replaced_at)?
             }
             (Structural::Merge | Structural::Nest, _) => (image.named().iter())
                 .map(|&ctor| Clause::Member { ctor })
@@ -260,7 +261,12 @@ impl Model {
             (None, None) => image.held_map(schema)?,
             _ => return broken("a structural operator with two row maps"),
         };
-        Ok(((resolved, clauses, Ok(vec![map])), image))
+        let applied = Applied {
+            resolved,
+            clauses,
+            maps: Ok(vec![map]),
+        };
+        Ok((applied, image))
     }
 }
 

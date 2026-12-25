@@ -63,6 +63,13 @@ pub struct Diag {
     pub kind: DiagKind,
 }
 
+/// A 1-based line and column, the column counted in characters (Unicode scalar values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineCol {
+    pub line: usize,
+    pub col: usize,
+}
+
 impl Diag {
     pub fn new(span: Span, message: impl Into<String>) -> Diag {
         Diag {
@@ -96,17 +103,19 @@ impl Diag {
         }
     }
 
-    /// Returns the 1-based line and column of the start of the span, the column counted in
-    /// characters (Unicode scalar values).
-    pub fn line_col(&self, src: &str) -> (usize, usize) {
+    /// Returns where the span starts.
+    pub fn line_col(&self, src: &str) -> LineCol {
         let upto = &src[..(self.span.start as usize).min(src.len())];
         let line = upto.matches('\n').count() + 1;
         let start = upto.rfind('\n').map_or(0, |i| i + 1);
-        (line, upto[start..].chars().count() + 1)
+        LineCol {
+            line,
+            col: upto[start..].chars().count() + 1,
+        }
     }
 
     pub fn render(&self, src: &str) -> String {
-        let (line, col) = self.line_col(src);
+        let LineCol { line, col } = self.line_col(src);
         format!("{line}:{col}: {}", self.message)
     }
 }

@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::evolve::Failed;
 use crate::kernel::{Build, Terms, Tm, Var};
 use crate::schema::{DefaultValue, Schema};
+use crate::translate::walk::{CaseArm, Spliced};
 use crate::types::*;
 
 use super::super::{Fill, Given, Map, R, Untranslatable, map, refused};
@@ -134,7 +135,11 @@ impl Walk<'_, '_> {
             } else {
                 fallback
             };
-            arms.push((c, y, body));
+            arms.push(CaseArm {
+                ctor: c,
+                var: y,
+                body,
+            });
         }
         Ok(self.b(out).case(row, arms, fty.clone()))
     }
@@ -207,7 +212,11 @@ impl Walk<'_, '_> {
             }),
         );
         let x = w.tm(out, fun.query.body(), None).map_err(blamed)?;
-        let (spliced, fresh, projected) = w.spliced();
+        let Spliced {
+            needs: spliced,
+            fresh,
+            projected,
+        } = w.spliced();
         self.spliced.union(spliced);
         self.spliced.union(
             at.read_set(fun.reads(), &fresh, &projected, false)

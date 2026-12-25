@@ -34,7 +34,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use adtb_lang::kernel::{Agg, Terms, Tm, Var};
+use adtb_lang::kernel::{Agg, CaseArm, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -76,7 +76,7 @@ pub enum Eval {
     Let(Var, Box<Eval>, Box<Eval>),
     If(Tm, Box<Eval>, Box<Eval>),
     /// One arm per constructor the scrutinee may hold, each binding its variable to the scrutinee's value.
-    Case(Tm, Vec<(u32, Var, Eval)>),
+    Case(Tm, Vec<CaseArm<Eval>>),
     /// Returns `Ok { value }` of the inner value, or `Err { error }` of the fault it raises.
     Try(Box<Eval>),
     Lookup(Lookup),
@@ -170,7 +170,7 @@ pub enum Spine {
     Pipeline(Pipeline),
     Union(Vec<Spine>),
     If(Tm, Box<Spine>, Box<Spine>),
-    Case(Tm, Vec<(u32, Var, Spine)>),
+    Case(Tm, Vec<CaseArm<Spine>>),
     Let(Var, Eval, Box<Spine>),
 }
 
@@ -229,7 +229,7 @@ pub enum End {
     Fork(Vec<Chain>),
     If(Tm, Box<Chain>, Box<Chain>),
     /// Route the row by the constructor of the scrutinee's value, binding the arm's variable to it.
-    Case(Tm, Vec<(u32, Var, Chain)>),
+    Case(Tm, Vec<CaseArm<Chain>>),
     /// Probe the index with the key values, for a prefix of its fields, and route each entry by its constructor to a fetch of its row from that heap, bound to `var`; drop entries of constructors with no route.
     Index {
         index: IndexId,

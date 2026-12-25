@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use adtb_file::{Disk, Files, Record};
 use adtb_lang::check::Program;
-use adtb_lang::kernel::{Agg, Const, FileFormat, Form, Kind, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{Agg, CaseArm, Const, FileFormat, Form, Kind, Terms, Tm, Transition, Var};
 use adtb_lang::schema::{Committed, TypeDefKind, ctor};
 use adtb_lang::textual::PrintError;
 use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty};
@@ -463,12 +463,12 @@ pub(crate) fn into_set(v: Value) -> R<BTreeSet<Value>> {
 }
 
 /// Returns the variable and body of the arm of a `Case` that the scrutinee's value takes.
-pub(crate) fn case_arm(arms: &[(u32, Var, Tm)], v: &Value) -> R<(Var, Tm)> {
+pub(crate) fn case_arm(arms: &[CaseArm<Tm>], v: &Value) -> R<(Var, Tm)> {
     let Some(c) = v.tag() else {
         return internal(format!("a case scrutinee is a constructor value: {v:?}"));
     };
-    match arms.iter().find(|(d, _, _)| *d == c) {
-        Some((_, x, body)) => Ok((*x, *body)),
+    match arms.iter().find(|a| a.ctor == c) {
+        Some(CaseArm { var: x, body, .. }) => Ok((*x, *body)),
         None => internal(format!("a case names constructor {c} of its scrutinee")),
     }
 }

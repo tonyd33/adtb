@@ -1,4 +1,4 @@
-use super::image::{Image, Path};
+use super::image::{CarriedPath, Image, Path};
 use super::{Scoped, sel_text};
 use crate::evolve::carry::Structural;
 use crate::evolve::ctor::element_head;
@@ -41,22 +41,27 @@ struct Reached<'i> {
 
 /// The source and product paths of the route that takes a clause element, `None` when none
 /// does.
-type Taken<'i> = Option<&'i (Path, Path)>;
+type Taken<'i> = Option<&'i CarriedPath>;
 
-/// A clause over one merge source alone: its position, the source, its text and its id.
-type Alone = (usize, u64, String, Option<u64>);
+/// A clause over one merge source alone.
+struct Alone {
+    /// Its position.
+    at: usize,
+    source: u64,
+    text: String,
+    id: Option<u64>,
+}
 
-/// The clauses over one merge source alone whose images over the merged constructor are one:
-/// their relation variable, kind, elements as the merge maps them, printed and as terms, the
-/// image's identity, and the clauses.
-type Alike = (
-    u64,
-    IndexKind,
-    Vec<String>,
-    Vec<Term>,
-    ImageIdentity,
-    Vec<Alone>,
-);
+/// The clauses over one merge source alone whose images over the merged constructor are one.
+struct Alike {
+    relation: u64,
+    kind: IndexKind,
+    /// The elements as the merge maps them, printed.
+    printed: Vec<String>,
+    elems: Vec<Term>,
+    identity: ImageIdentity,
+    clauses: Vec<Alone>,
+}
 
 impl Rewrite {
     /// Returns the relation variables it appends clauses to, a split's every relation variable
@@ -96,12 +101,12 @@ impl Reached<'_> {
                 if self.header[k] {
                     return Some(e.clone());
                 }
-                let taken: Vec<&(Path, Path)> = pairs
+                let taken: Vec<&CarriedPath> = pairs
                     .iter()
                     .map(|&j| self.taken[j].1[k])
                     .collect::<Option<_>>()?;
-                let to: Vec<&Path> = taken.iter().map(|(_, to)| to).collect();
-                Some(model.element(e, &taken.first()?.0, &to, kept))
+                let to: Vec<&Path> = taken.iter().map(|CarriedPath { to, .. }| to).collect();
+                Some(model.element(e, &taken.first()?.from, &to, kept))
             })
             .collect()
     }
@@ -222,7 +227,7 @@ impl Model {
             let unkept = (cl.elems.iter().zip(&cl.terms).zip(&r.header))
                 .filter(|(_, h)| !**h)
                 .find_map(|((f, e), _)| {
-                    let head = element_head(f).0;
+                    let head = element_head(f);
                     let keeps = |p: u64| {
                         self.field_of(image.ty(), Some(p), head).is_some()
                             && !image.renames(self, c, p, e)
@@ -352,13 +357,25 @@ impl Model {
             let Some(x) = self.image_identity(cl.relation, cl.at, &held, vec![self.part(c)]) else {
                 return partial();
             };
-            let clause = (cl.at, *one, shown, cl.id);
+            let clause = Alone {
+                at: cl.at,
+                source: *one,
+                text: shown,
+                id: cl.id,
+            };
             match alone
                 .iter_mut()
-                .find(|a| a.0 == cl.relation && a.4.is_one(&x))
+                .find(|a| a.relation == cl.relation && a.identity.is_one(&x))
             {
-                Some(a) => a.5.push(clause),
-                None => alone.push((cl.relation, cl.kind, fields, held, x, vec![clause])),
+                Some(a) => a.clauses.push(clause),
+                None => alone.push(Alike {
+                    relation: cl.relation,
+                    kind: cl.kind,
+                    printed: fields,
+                    elems: held,
+                    identity: x,
+                    clauses: vec![clause],
+                }),
             }
             return Ok(());
         }
@@ -393,15 +410,24 @@ impl Model {
     /// over the merged constructor keyed by the discriminator, refusing a group missing a source.
     fn merge_alone(&self, image: &Image, mut alone: Vec<Alike>, rw: &mut Rewrite) -> Res<()> {
         let (sources, c) = (image.sources(), image.products().first());
-        alone.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        for (r, kind, _, held, _, clauses) in alone {
+        alone.sort_by(|a, b| {
+            (a.relation, a.kind, &a.printed).cmp(&(b.relation, b.kind, &b.printed))
+        });
+        for Alike {
+            relation: r,
+            kind,
+            elems: held,
+            clauses,
+            ..
+        } in alone
+        {
             let each = sources
                 .iter()
-                .all(|s| clauses.iter().any(|(_, one, _, _)| one == s));
+                .all(|s| clauses.iter().any(|Alone { source: one, .. }| one == s));
             if !each || (kind == IndexKind::Unique && image.told().is_empty()) {
                 return refuse(format!(
                     "`{} in {}` ranges over some but not all of the merged constructors and has no image under the merge",
-                    clauses[0].2, self.ctors[&clauses[0].1].name
+                    clauses[0].text, self.ctors[&clauses[0].source].name
                 ));
             }
             let mut elems = held;
@@ -412,10 +438,10 @@ impl Model {
                     }
                 }
             }
-            for (at, ..) in &clauses {
+            for Alone { at, .. } in &clauses {
                 rw.remove(r, *at);
             }
-            let was = clauses.iter().filter_map(|(_, _, _, id)| *id).collect();
+            let was = clauses.iter().filter_map(|a| a.id).collect();
             let parts = c.map(|&c| vec![self.part(c)]);
             rw.append(r, NewIndex::new(kind, elems, parts, was));
         }
@@ -445,7 +471,7 @@ impl Model {
             let hit = (r.taken.iter())
                 .filter(|_| usable)
                 .find_map(|(p, t)| Some((*p, t[k]?)));
-            let Some((p, (from, to))) = hit else {
+            let Some((p, CarriedPath { from, to })) = hit else {
                 return unimaged();
             };
             if target.is_some_and(|x| x != p) {

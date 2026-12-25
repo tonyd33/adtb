@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adtb_lang::calendar::{date_in_range, time_in_range};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::textual::Textual;
-use adtb_lang::types::{Base, Ty, decimal_in_range};
+use adtb_lang::types::{Base, IntRange, Ty, decimal_in_range};
 use unicode_normalization::is_nfc;
 
 use crate::exec;
@@ -204,7 +204,7 @@ fn scalar(base: Base, value: &Val) -> bool {
     match (base, value) {
         (Base::I8 | Base::I16 | Base::I32 | Base::I64, Val::Int(n)) => base
             .int_range()
-            .is_some_and(|(lo, hi)| (lo..=hi).contains(n)),
+            .is_some_and(|IntRange { lo, hi }| (lo..=hi).contains(n)),
         (Base::Decimal(scale), Val::Decimal(n)) => scale <= 38 && decimal_in_range(*n),
         (Base::Text, Val::Text(text)) => is_nfc(text),
         (Base::Date, Val::Date(day)) => date_in_range(i64::from(*day)),

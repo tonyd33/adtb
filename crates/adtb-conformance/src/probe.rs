@@ -15,7 +15,7 @@ use adtb_lang::ast::AdhocItem;
 use adtb_lang::check::{check_adhoc, check_schema};
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
-use adtb_lang::span::{Diag, FileDiag, FileId};
+use adtb_lang::span::{Diag, FileDiag, FileId, LineCol};
 use adtb_lang::textual::{self, Form, Named};
 use adtb_lang::types::Base;
 use adtb_sim::{Config, Outcome, Sim};
@@ -119,7 +119,7 @@ fn modules(text: &str) -> Vec<(usize, String)> {
 
 /// Returns `d` as `LABEL:LINE:COL: MESSAGE`, then its source line and a caret under its start.
 fn render(label: &str, src: &str, first_line: usize, d: &Diag) -> String {
-    let (line, col) = d.line_col(src);
+    let LineCol { line, col } = d.line_col(src);
     let source = src.lines().nth(line - 1).unwrap_or_default();
     format!(
         "{label}:{}:{col}: {}\n  {source}\n  {:>col$}\n",

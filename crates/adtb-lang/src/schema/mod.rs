@@ -54,16 +54,18 @@ pub use ids::{
 };
 use ids::{declared, engine};
 pub use inputs::{States, build_with};
+pub use names::RuleName;
 pub use prelude::{Prelude, ctor};
 pub(crate) use same::{
     Atom, IndexShape, Place, Said, Tree, UniqueShape, each_expr, one_refusal, placed_tree,
     same_index, same_unique, tree,
 };
+pub(crate) use scope::HeldInScope;
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
 pub(crate) use ty::{
-    ctor_fields, ctor_names, elem, fields, held_fields, key_value_ty, meet, occurs_in_field,
-    restrict, sum_sel, sum_selected,
+    CtorField, ctor_fields, ctor_names, elem, fields, held_fields, key_value_ty, meet,
+    occurs_in_field, restrict, sum_sel, sum_selected,
 };
 pub use ty::{join, key_field_ty, key_names, subtype};
 
@@ -433,6 +435,14 @@ impl std::ops::Deref for Schema {
     }
 }
 
+/// A relation variable a later operator adds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AheadRelation {
+    pub module: ModuleId,
+    pub name: String,
+    pub by: Adder,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchemaDefs {
     pub modules: Vec<ModuleDef>,
@@ -446,7 +456,7 @@ pub struct SchemaDefs {
     pub principal: TypeId,
     /// The relation variables a later operator of the migration being applied adds, by module and
     /// name, with what adds each; `AheadId::at(i)` names entry `i`.
-    pub ahead: Vec<(ModuleId, String, Adder)>,
+    pub ahead: Vec<AheadRelation>,
     /// The relation variables the migration being applied adds with their type: a reference
     /// type's selection of their constructors resolves when it ends.
     pub late_sels: Vec<RelRef>,
@@ -523,6 +533,14 @@ impl Stage {
 
 pub const PRELUDE: ModuleId = ModuleId(0);
 
+/// What fields sort by: type, then constructor, the header first, then name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FieldOrder<'a> {
+    pub def: TypeId,
+    pub ctor: Option<u32>,
+    pub name: &'a str,
+}
+
 impl Schema {
     fn defs_mut(&mut self) -> &mut SchemaDefs {
         Arc::make_mut(&mut self.defs)
@@ -581,7 +599,7 @@ impl Schema {
 
     /// Returns the module and name of the relation variable a later operator of the migration adds.
     pub fn ahead_relation(&self, id: AheadId) -> (ModuleId, &str) {
-        let (module, name, _) = &self.ahead[id.index()];
+        let AheadRelation { module, name, .. } = &self.ahead[id.index()];
         (*module, name)
     }
 
@@ -628,9 +646,13 @@ impl Schema {
             .map(|(i, c)| (CheckIdx::at(i), c))
     }
 
-    /// Returns the key that orders fields by type, then constructor (the header first), then name.
-    pub fn field_order(&self, f: FieldRef) -> (TypeId, Option<u32>, &str) {
-        (f.def(), f.ctor(), &self.ty(f.def()).field_def(f).name)
+    /// Returns what `f` sorts by among fields.
+    pub fn field_order(&self, f: FieldRef) -> FieldOrder<'_> {
+        FieldOrder {
+            def: f.def(),
+            ctor: f.ctor(),
+            name: &self.ty(f.def()).field_def(f).name,
+        }
     }
 
     pub fn engine_ctors(&self) -> EngineCtors {
@@ -715,7 +737,13 @@ impl Schema {
         };
         self.ahead
             .iter()
-            .position(|(am, n, _)| *am == m && *n == name.name.text)
+            .position(
+                |AheadRelation {
+                     module: am,
+                     name: n,
+                     ..
+                 }| *am == m && *n == name.name.text,
+            )
             .map(AheadId::at)
     }
 
@@ -1193,6 +1221,14 @@ impl ReferenceField {
     }
 }
 
+/// The reference a field holds.
+struct ReferenceOf {
+    target: RelRef,
+    /// The constructors of the target selected.
+    ctors: Option<CtorSet>,
+    optional: bool,
+}
+
 impl Schema {
     /// Returns each reference field of `rel`, header fields first, then each constructor's own
     /// in declaration order.
@@ -1202,7 +1238,11 @@ impl Schema {
         let all: CtorSet = (0..def.ctors().len() as u32).collect();
         def.field_refs()
             .filter_map(|(field_ref, f)| {
-                let (target, target_ctors, optional) = self.reference(rel, f)?;
+                let ReferenceOf {
+                    target,
+                    ctors: target_ctors,
+                    optional,
+                } = self.reference(rel, f)?;
                 let ctor = field_ref.ctor();
                 let at = match ctor {
                     None => field_ref.pos() as usize,
@@ -1270,7 +1310,7 @@ impl Schema {
 
     /// Returns the target, its constructor selection and whether the field is optional, if
     /// field `f` of `rel`'s sum holds a reference.
-    fn reference(&self, rel: RelId, f: &FieldDef) -> Option<(RelRef, Option<CtorSet>, bool)> {
+    fn reference(&self, rel: RelId, f: &FieldDef) -> Option<ReferenceOf> {
         let r = self.relation(rel);
         let option = self.prelude().option();
         let (key, optional) = match f.ty.subst(r.elem_args()) {
@@ -1288,7 +1328,11 @@ impl Schema {
                     KeyCtors::All | KeyCtors::Late(_) => None,
                     KeyCtors::Only(cs) => Some(cs),
                 };
-                Some((target, ctors, optional))
+                Some(ReferenceOf {
+                    target,
+                    ctors,
+                    optional,
+                })
             }
             _ => None,
         }
@@ -1353,12 +1397,20 @@ impl<'a> TypeScope<'a> {
     }
 }
 
+/// The argument of a `Span a`, which must be ordered.
+#[derive(Clone, Debug)]
+pub struct OrderedArg {
+    pub ty: Ty,
+    pub file: FileId,
+    pub span: Span,
+}
+
 struct Builder<'a> {
     schema: Schema,
     diags: Vec<FileDiag>,
     files: &'a [(FileId, &'a ast::SchemaFile)],
     /// Spans of `Span a` uses whose argument must be ordered, checked once every type is known.
-    ordered_args: Vec<(Ty, FileId, Span)>,
+    ordered_args: Vec<OrderedArg>,
     ahead: &'a [Ahead],
 }
 

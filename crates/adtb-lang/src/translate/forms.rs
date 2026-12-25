@@ -239,7 +239,7 @@ pub(super) fn yields(terms: &Terms, set: Tm, v: Var) -> bool {
         Kind::Singleton(x) if terms.kind(*x).as_var() == Some(v) => Search::Into(Vec::new()),
         Kind::If(_, a, b) => Search::Into(vec![*a, *b]),
         Kind::Let(_, _, body) | Kind::For(_, _, body) => Search::Into(vec![*body]),
-        Kind::Case { arms, .. } => Search::Into(arms.iter().map(|&(_, _, body)| body).collect()),
+        Kind::Case { arms, .. } => Search::Into(arms.iter().map(|a| a.body).collect()),
         Kind::Var(..)
         | Kind::Const(..)
         | Kind::Prim(..)

@@ -93,7 +93,7 @@ impl Schema {
 
     /// Returns what adds relation variable `id`.
     pub fn ahead_adder(&self, id: AheadId) -> Adder {
-        self.ahead[id.index()].2
+        self.ahead[id.index()].by
     }
 
     /// Returns the refusal of a relation a later operator of the migration adds when a value of

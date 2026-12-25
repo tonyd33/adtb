@@ -4,11 +4,13 @@ use std::rc::Rc;
 use crate::ids::CatRelId;
 use std::sync::Arc;
 
-use crate::kernel::{Agg, Apart, Build, Conflict, Form, Kind, Prim, StatedVersion, Terms, Tm, Var};
+use crate::kernel::{
+    Agg, Apart, Build, CaseArm, Conflict, Form, Kind, Prim, StatedVersion, Terms, Tm, Var,
+};
 use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
 
-use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};
+use super::{Fresh, Given, Map, Pinned, Projected, ProjectedField, R, carries, forms, refused};
 use crate::evolve::{Does, Reached};
 use crate::ids::Space;
 use crate::permission::ReadNeeds;
@@ -62,11 +64,24 @@ pub(super) struct Walk<'p, 'a> {
     typed: Option<&'p Arc<Committed>>,
 }
 
+/// What the defaults and fills a walk splices reach.
+pub(super) struct Spliced {
+    /// What they read.
+    pub(super) needs: ReadNeeds,
+    /// The new constructors reached.
+    pub(super) fresh: Fresh,
+    /// The header fields projected of rows that may hold a new constructor.
+    pub(super) projected: Projected,
+}
+
 impl<'p, 'a> Walk<'p, 'a> {
-    /// Returns what the spliced defaults and fills read, the new constructors reached, and the
-    /// header fields projected of rows that may hold a new constructor.
-    pub(super) fn spliced(self) -> (ReadNeeds, Fresh, Projected) {
-        (self.spliced, self.fresh, self.projected)
+    /// Returns what the defaults and fills spliced reach.
+    pub(super) fn spliced(self) -> Spliced {
+        Spliced {
+            needs: self.spliced,
+            fresh: self.fresh,
+            projected: self.projected,
+        }
     }
 
     /// Returns a pass over `src`, keeping each read of the past's body typed at `typed`; with no
@@ -1049,7 +1064,11 @@ impl<'p, 'a> Walk<'p, 'a> {
         };
         for &k in held {
             if self.map.ctor_back(def, k).is_none() {
-                self.projected.insert((*to, k, f));
+                self.projected.insert(ProjectedField {
+                    def: *to,
+                    ctor: k,
+                    field: f,
+                });
             }
         }
     }
@@ -1121,7 +1140,11 @@ impl<'p, 'a> Walk<'p, 'a> {
                 }
                 None => b.unreachable(fty.clone()),
             };
-            arms.push((k, y, body));
+            arms.push(CaseArm {
+                ctor: k,
+                var: y,
+                body,
+            });
         }
         Ok(self.b(out).case(x2, arms, fty))
     }
@@ -1210,13 +1233,21 @@ impl<'p, 'a> Walk<'p, 'a> {
             let arm_ty = restricted(self.map.to, &to_ty, k);
             let y = out.var("stored", arm_ty.clone());
             let Some(c) = self.map.ctor_back(*def, k) else {
-                arms.push((k, y, self.b(out).unreachable(to_ty.clone())));
+                arms.push(CaseArm {
+                    ctor: k,
+                    var: y,
+                    body: self.b(out).unreachable(to_ty.clone()),
+                });
                 continue;
             };
             if let Some(Kind::Restrict(_, kept)) = site.only.map(|r| self.src.kind(r))
                 && !kept.contains(&c)
             {
-                arms.push((k, y, x));
+                arms.push(CaseArm {
+                    ctor: k,
+                    var: y,
+                    body: x,
+                });
                 continue;
             }
             let y_tm = self.b(out).var(y);
@@ -1241,7 +1272,11 @@ impl<'p, 'a> Walk<'p, 'a> {
                 let value = self.missing(out, site, &lacked, &mut given)?;
                 given.give(n, value);
             }
-            arms.push((k, y, self.value(out, given, k, to_ty.clone())));
+            arms.push(CaseArm {
+                ctor: k,
+                var: y,
+                body: self.value(out, given, k, to_ty.clone()),
+            });
         }
         Ok(self.b(out).case(x, arms, to_ty))
     }
@@ -1251,7 +1286,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         out: &mut Terms,
         t: Tm,
         scrutinee: Tm,
-        arms: &[(u32, Var, Tm)],
+        arms: &[CaseArm<Tm>],
         site: Option<Site>,
     ) -> R<Tm> {
         let sty = self.src.ty(scrutinee).clone();
@@ -1269,8 +1304,8 @@ impl<'p, 'a> Walk<'p, 'a> {
         {
             let arm = arms
                 .iter()
-                .find(|(c, _, _)| self.map.ctor(def, *c) == Some(g.ctor));
-            let Some(&(_, y, body)) = arm else {
+                .find(|a| self.map.ctor(def, a.ctor) == Some(g.ctor));
+            let Some(&CaseArm { var: y, body, .. }) = arm else {
                 return Err(refused(
                     None,
                     "the fill of a field it writes has no arm for its constructor",
@@ -1295,7 +1330,12 @@ impl<'p, 'a> Walk<'p, 'a> {
         };
         let s_ty = out.ty(s).clone();
         let mut by_ctor = BTreeMap::new();
-        for &(c, y, body) in arms {
+        for &CaseArm {
+            ctor: c,
+            var: y,
+            body,
+        } in arms
+        {
             let Some(k) = self.map.ctor(def, c) else {
                 continue;
             };
@@ -1316,7 +1356,11 @@ impl<'p, 'a> Walk<'p, 'a> {
                     (y, self.b(out).unreachable(ty.clone()))
                 }
             };
-            new_arms.push((k, y, body));
+            new_arms.push(CaseArm {
+                ctor: k,
+                var: y,
+                body,
+            });
         }
         Ok(self.b(out).case(s, new_arms, ty))
     }

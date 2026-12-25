@@ -2,6 +2,7 @@ use super::prim_ty::{Bounds, prim_ty};
 use super::{
     Agg, Conflict, Const, Kind, Prim, Site, StatedVersion, Terms, Tm, Transition, TxnOptions, Var,
 };
+use crate::kernel::CaseArm;
 use crate::schema::{Generator, Schema, elem, held_fields, restrict};
 use crate::span::Span;
 use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, canonical};
@@ -141,9 +142,9 @@ impl<'a> Build<'a> {
 
     /// Returns a `Case` over `scrutinee` at `ty` holding the arms of the constructors its
     /// scrutinee's type names, the others dropped.
-    pub(crate) fn kept_case(&mut self, scrutinee: Tm, mut arms: Vec<(u32, Var, Tm)>, ty: Ty) -> Tm {
+    pub(crate) fn kept_case(&mut self, scrutinee: Tm, mut arms: Vec<CaseArm<Tm>>, ty: Ty) -> Tm {
         if let Ty::Data { ctors: Some(s), .. } = self.terms.ty(scrutinee) {
-            arms.retain(|(c, _, _)| s.contains(c));
+            arms.retain(|CaseArm { ctor: c, .. }| s.contains(c));
         }
         self.case(scrutinee, arms, ty)
     }
@@ -442,8 +443,8 @@ impl<'a> Build<'a> {
         self.put(Kind::Ctor { ctor, fields }, ty)
     }
 
-    pub fn case(&mut self, scrutinee: Tm, mut arms: Vec<(u32, Var, Tm)>, ty: Ty) -> Tm {
-        arms.sort_by_key(|(c, _, _)| *c);
+    pub fn case(&mut self, scrutinee: Tm, mut arms: Vec<CaseArm<Tm>>, ty: Ty) -> Tm {
+        arms.sort_by_key(|a| a.ctor);
         self.put(Kind::Case { scrutinee, arms }, ty)
     }
 

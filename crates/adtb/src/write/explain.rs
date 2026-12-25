@@ -1,7 +1,7 @@
 //! The operators of a statement for `explain`: one per write form, over the plan of each query
 //! the statement evaluates.
 
-use adtb_lang::kernel::{Form, Kind, Tm};
+use adtb_lang::kernel::{CaseArm, Form, Kind, Tm};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::Describe;
@@ -162,7 +162,10 @@ impl<R: Runtime> Stmt<'_, R> {
             Kind::Case { scrutinee, arms } if self.is_write(t) => {
                 let ty = self.terms().ty(scrutinee).clone();
                 let mut n = Node::new("Route by constructor", "", Vec::new());
-                for (c, _, w) in arms {
+                for CaseArm {
+                    ctor: c, body: w, ..
+                } in arms
+                {
                     let child = self.write_node(d, w);
                     let (ctor, name) = ctor_of(self.schema(), &ty, c).map_err(unexplained)?;
                     n.arms.push(Arm {

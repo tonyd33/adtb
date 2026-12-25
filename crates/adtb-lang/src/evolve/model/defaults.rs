@@ -4,6 +4,7 @@ use super::clause::after_eq;
 use super::field::Applied;
 use super::op::{Res, broken, refuse, refuse_at};
 use super::print::Printed;
+use super::reselect::RelationName;
 use super::run::{Built, Late, Run};
 use super::structural::Image;
 use super::*;
@@ -86,6 +87,13 @@ impl Defaults {
             f(&mut h.value);
         }
     }
+}
+
+/// The default of a field in a relation variable.
+pub(super) struct FieldDefault {
+    pub(super) relation: u64,
+    pub(super) field: u64,
+    pub(super) value: Term,
 }
 
 impl Model {
@@ -310,7 +318,11 @@ impl Model {
                 relation: r,
                 default,
             });
-            return Ok((resolved(value), members, Ok(Vec::new())));
+            return Ok(Applied {
+                resolved: resolved(value),
+                clauses: members,
+                maps: Ok(Vec::new()),
+            });
         };
         let Some(k) = self.default_place(r, default) else {
             return broken("an added default its build does not hold");
@@ -322,7 +334,11 @@ impl Model {
                 default,
             })
         });
-        Ok((resolved(value), members, Ok(Vec::new())))
+        Ok(Applied {
+            resolved: resolved(value),
+            clauses: members,
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Drop the defaults `drop default` names: of `ctor`'s field `field`, or of every field named
@@ -359,7 +375,11 @@ impl Model {
             rel.defaults.0.remove(f);
         }
         self.settle_ids(run);
-        Ok((Resolved::DropDefault { default }, members, Ok(Vec::new())))
+        Ok(Applied {
+            resolved: Resolved::DropDefault { default },
+            clauses: members,
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Returns the canonical form of the value of `default` clause `k` of the relation
@@ -420,12 +440,16 @@ impl Model {
 
     /// Returns the default of each field of `fields` in each relation variable, by the relation
     /// variable and the field, with its value, in the relation variables' and the fields' order.
-    pub(super) fn defaults_of(&self, fields: &[u64]) -> Vec<(u64, u64, Term)> {
+    pub(super) fn defaults_of(&self, fields: &[u64]) -> Vec<FieldDefault> {
         let mut out = Vec::new();
         for (&r, rel) in &self.relations {
             for &f in fields {
                 if let Some(h) = rel.defaults.0.get(&f) {
-                    out.push((r, f, h.value.clone()));
+                    out.push(FieldDefault {
+                        relation: r,
+                        field: f,
+                        value: h.value.clone(),
+                    });
                 }
             }
         }
@@ -442,7 +466,7 @@ impl Model {
             .iter()
             .flat_map(|s| self.ctors[s].fields.clone().unwrap_or_default())
             .collect();
-        for (r, ..) in self.rels_of(built, t) {
+        for RelationName { id: r, .. } in self.rels_of(built, t) {
             let on: Vec<u64> = self
                 .default_order(r)
                 .into_iter()

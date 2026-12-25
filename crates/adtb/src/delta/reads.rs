@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use adtb_lang::kernel::{Form, Kind, Tm, Var};
+use adtb_lang::kernel::{CaseArm, Form, Kind, Tm, Var};
 use adtb_lang::types::Ty;
 
 use super::{
@@ -85,7 +85,7 @@ impl Compiler<'_> {
             }
             Form::Case(scrutinee, arms) => {
                 self.nested(scrutinee, &mut Within::in_top(choices), out);
-                for (i, (_, _, a)) in arms.iter().enumerate() {
+                for (i, CaseArm { body: a, .. }) in arms.iter().enumerate() {
                     self.top_choice(t, i + 1, *a, binders, choices, out);
                 }
             }
@@ -157,7 +157,7 @@ impl Compiler<'_> {
             }
             Form::Case(scrutinee, arms) => {
                 self.nested(scrutinee, within, out);
-                for (i, (_, _, a)) in arms.iter().enumerate() {
+                for (i, CaseArm { body: a, .. }) in arms.iter().enumerate() {
                     within.arms.push((t, i));
                     self.nested(*a, within, out);
                     within.arms.pop();

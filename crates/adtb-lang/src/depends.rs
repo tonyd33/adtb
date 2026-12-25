@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::FnBody;
 use crate::check::{AsSchema, Compiled, Judge, Program};
 use crate::kernel::{Agg, Kind, Tm, alpha_equal_under};
-use crate::norm::Root;
+use crate::norm::{Root, RootBody};
 use crate::schema::Schema;
 use crate::types::{DenialIdx, FnId, RelId, RelRef, Ty, TypeId};
 
@@ -79,7 +79,7 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
 
 fn by_root(p: &Program) -> BTreeMap<Root, Vec<Tm>> {
     let mut out: BTreeMap<Root, Vec<Tm>> = BTreeMap::new();
-    for (root, t, _) in p.bodies() {
+    for RootBody { root, body: t, .. } in p.bodies() {
         out.entry(root).or_default().push(t);
     }
     out

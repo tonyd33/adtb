@@ -11,9 +11,14 @@ use crate::schema::{CtorRef, Schema};
 use crate::span::{FileId, Span};
 use crate::types::{Ty, TypeId};
 
-/// An operator's result: its resolved form, its clauses and its row maps.
-/// An operator applied: its resolved form, its clauses, and its row maps or why they fail.
-pub(super) type Applied = (Resolved, Vec<Clause>, Maps);
+/// An operator applied.
+pub(super) struct Applied {
+    /// Its resolved form.
+    pub(super) resolved: Resolved,
+    pub(super) clauses: Vec<Clause>,
+    /// Its row maps, or why they fail.
+    pub(super) maps: Maps,
+}
 
 /// The row maps of an operator's one step, or why they cannot be stated.
 pub(super) type Maps = Result<Vec<RowMap>, String>;
@@ -30,6 +35,14 @@ pub(super) struct Filling<'a> {
 
 /// What a fill reads as checked of the rows of each constructor it fills, by position.
 pub(super) type FillReads = BTreeMap<u32, crate::reads::ReadSet>;
+
+/// A fill checked.
+pub(super) struct Filled {
+    pub(super) fun: RowFn,
+    /// Its canonical form.
+    pub(super) text: String,
+    pub(super) reads: FillReads,
+}
 
 impl Model {
     /// Returns whether a field named `name` may join `ctor` of type `t`, the header when `None`.
@@ -138,11 +151,7 @@ impl Model {
     /// Check `filling` in the declarations now. Returns its row function, its canonical form
     /// and what it reads as checked of the rows of each of its constructors: the arm of a
     /// `match` for that constructor alone when the fill begins with one on the row.
-    pub(super) fn fill(
-        &self,
-        run: &mut Run,
-        filling: &Filling<'_>,
-    ) -> Res<(RowFn, String, FillReads)> {
+    pub(super) fn fill(&self, run: &mut Run, filling: &Filling<'_>) -> Res<Filled> {
         let Filling {
             t,
             ref ctors,
@@ -214,7 +223,7 @@ impl Model {
                 Err(Fail::Broken(format!("a fill does not normalise: {e:?}")))
             }
         })?;
-        Ok((fun, text, reads))
+        Ok(Filled { fun, text, reads })
     }
 
     /// Add field `field` of type `ty` and delete action `action` to `part`,
@@ -292,7 +301,9 @@ impl Model {
             ty: &fty,
             fill,
         };
-        let (_, fill_text, _) = self.fill(run, &filling)?;
+        let Filled {
+            text: fill_text, ..
+        } = self.fill(run, &filling)?;
         let mut before = self.clone();
         before.remove_field(id);
         let maps = match before.fill_map(run, filling, id) {
@@ -300,16 +311,16 @@ impl Model {
             Err(Fail::Refused(r)) => Err(r.into_why()),
             Err(e) => return Err(e),
         };
-        Ok((
-            Resolved::AddField {
+        Ok(Applied {
+            resolved: Resolved::AddField {
                 field: id,
                 owner,
                 decl,
                 fill: fill_text,
             },
-            Vec::new(),
+            clauses: Vec::new(),
             maps,
-        ))
+        })
     }
 
     /// Returns the map that gives field `field` of the rows `filling` covers their fill, over
@@ -321,7 +332,7 @@ impl Model {
             .def_in(before, filling.t)
             .expect("a type the model holds");
         let all: Vec<u32> = (0..before.ty(def).ctors().len() as u32).collect();
-        let (row_fn, ..) = self.fill(run, &filling)?;
+        let Filled { fun: row_fn, .. } = self.fill(run, &filling)?;
         Ok(RowMap::Fill {
             def,
             ctors: filling.ctors.unwrap_or(all),
@@ -363,7 +374,11 @@ impl Model {
 
     pub(super) fn drop_field(&mut self, f: u64) -> Res<Applied> {
         self.remove_field(f);
-        Ok((Resolved::DropField { field: f }, Vec::new(), Ok(Vec::new())))
+        Ok(Applied {
+            resolved: Resolved::DropField { field: f },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Give field `f`, named `name`, the delete action `action`.
@@ -386,10 +401,10 @@ impl Model {
                     action_only: true,
                 })
             });
-        Ok((
-            Resolved::AlterField { field: f, action },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+        Ok(Applied {
+            resolved: Resolved::AlterField { field: f, action },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 }

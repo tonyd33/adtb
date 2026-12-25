@@ -120,6 +120,13 @@ pub enum Base {
     Period,
 }
 
+/// The least and greatest values of an integer type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntRange {
+    pub lo: i64,
+    pub hi: i64,
+}
+
 impl Base {
     pub fn from_name(name: &str) -> Option<Base> {
         Some(match name {
@@ -154,20 +161,32 @@ impl Base {
         )
     }
 
-    /// Returns the least and greatest values of an integer type.
-    pub fn int_range(self) -> Option<(i64, i64)> {
+    /// Returns the range of an integer type.
+    pub fn int_range(self) -> Option<IntRange> {
         Some(match self {
-            Base::I8 => (i64::from(i8::MIN), i64::from(i8::MAX)),
-            Base::I16 => (i64::from(i16::MIN), i64::from(i16::MAX)),
-            Base::I32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
-            Base::I64 => (i64::MIN, i64::MAX),
+            Base::I8 => IntRange {
+                lo: i64::from(i8::MIN),
+                hi: i64::from(i8::MAX),
+            },
+            Base::I16 => IntRange {
+                lo: i64::from(i16::MIN),
+                hi: i64::from(i16::MAX),
+            },
+            Base::I32 => IntRange {
+                lo: i64::from(i32::MIN),
+                hi: i64::from(i32::MAX),
+            },
+            Base::I64 => IntRange {
+                lo: i64::MIN,
+                hi: i64::MAX,
+            },
             _ => return None,
         })
     }
 
     /// Returns `v` when it is a value of this integer type.
     pub fn fit_int(self, v: i128) -> Option<i64> {
-        let (lo, hi) = self.int_range()?;
+        let IntRange { lo, hi } = self.int_range()?;
         i64::try_from(v).ok().filter(|v| (lo..=hi).contains(v))
     }
 }

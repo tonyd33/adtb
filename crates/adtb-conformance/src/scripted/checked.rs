@@ -7,7 +7,7 @@ use adtb::Database;
 
 use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Checker, Compiled, check_adhoc, check_schema};
-use adtb_lang::kernel::{Terms, Tm, Var};
+use adtb_lang::kernel::{IndexFieldAt, Terms, Tm, Var};
 use adtb_lang::norm;
 use adtb_lang::parse::{Options, parse_adhoc, parse_type};
 use adtb_lang::resolve::Visible;
@@ -169,7 +169,15 @@ fn index(c: &Compiled, name: &str) -> Result<Vec<String>, String> {
         .position(|r| r.name == name)
         .ok_or_else(|| format!("no relation `{name}`"))?;
     let mut out = Vec::new();
-    for ((r, i, j), f) in c.program().index_fields() {
+    for (
+        IndexFieldAt {
+            of: r,
+            index: i,
+            field: j,
+        },
+        f,
+    ) in c.program().index_fields()
+    {
         if r.0 as usize == rel {
             out.push(format!("index {i} field {j} path {:?}", f.path));
             printed(s, c.program().terms(), f.value, &mut out);

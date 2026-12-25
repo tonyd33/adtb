@@ -5,7 +5,7 @@ impl Cx<'_> {
     pub(in crate::evolve) fn key_fields(schema: &Schema, def: TypeId) -> BTreeSet<String> {
         Self::relations_of(schema, def)
             .into_iter()
-            .flat_map(|(r, _, _)| schema.relation(r).key.clone())
+            .flat_map(|r| schema.relation(r.rel).key.clone())
             .collect()
     }
 }
@@ -24,13 +24,9 @@ pub(super) fn key_types(t: &Ty, out: &mut Vec<(RelRef, Option<CtorSet>)>) {
     t.children().into_iter().for_each(|c| key_types(c, out));
 }
 
-/// Returns the field an index element `e` names first, and the rest of it from the dot after
-/// that field.
-pub(super) fn element_head(e: &str) -> (&str, &str) {
-    match e.find('.') {
-        Some(at) => (e[..at].trim(), &e[at..]),
-        None => (e.trim(), ""),
-    }
+/// Returns the field an index element `e` names first.
+pub(super) fn element_head(e: &str) -> &str {
+    e.split_once('.').map_or(e, |(head, _)| head).trim()
 }
 
 /// The bindings of a routing or fill arm's pattern: the constructor it matches, a binder of the
@@ -115,12 +111,23 @@ pub(super) fn deciding(
         .collect()
 }
 
-/// Returns the constructor fill arm `a` matches, and the field of the source or the header its
-/// value is whole, `None` when its value is no field whole.
-pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
+/// What a fill's arm gives.
+pub(super) struct FillImage {
+    /// The constructor it matches.
+    pub(super) from: Option<String>,
+    /// The field of the source or the header its value is whole, `None` when its value is no field
+    /// whole.
+    pub(super) field: Option<String>,
+}
+
+/// Returns what fill arm `a` gives.
+pub(super) fn fill_image(a: &ast::Arm) -> FillImage {
     let b = ArmBinding::of(a);
     let carried = b.carried(&a.body);
-    (b.from, carried)
+    FillImage {
+        from: b.from,
+        field: carried,
+    }
 }
 
 /// What one branch of a routing arm's body makes: the product it writes out, `None` for any

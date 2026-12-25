@@ -8,7 +8,7 @@ use std::sync::Arc;
 use adtb_lang::ast::{self, BundleName, ExprKind, KeyArgs, RecordExpr};
 use adtb_lang::check::{Command, Compiled, Explained};
 use adtb_lang::ids::engine_rel;
-use adtb_lang::kernel::{Build, Terms, Tm, alpha_equal};
+use adtb_lang::kernel::{Build, IndexFieldAt, Terms, Tm, alpha_equal};
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
@@ -447,7 +447,13 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
     let named = &r.indexes[i];
     let fields = |j: usize| {
         (0..named.fields.len())
-            .map(|k| program.index_fields().get(&(rel, j, k)))
+            .map(|k| {
+                program.index_fields().get(&IndexFieldAt {
+                    of: rel,
+                    index: j,
+                    field: k,
+                })
+            })
             .collect::<Option<Vec<_>>>()
     };
     let Some(want) = fields(i) else {

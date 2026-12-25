@@ -97,11 +97,18 @@ fn stack_height(kind: &Kind, height: impl Fn(Tm) -> u32) -> u32 {
     }
 }
 
+/// How many loops nest in an output term, and its height.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shape {
+    loops: u32,
+    height: u32,
+}
+
 /// What normalising one root has spent.
 #[derive(Default)]
 pub(super) struct Budget {
     /// The loops nested in each output term and its height, up to the terms measured so far.
-    shapes: Vec<(u32, u32)>,
+    shapes: Vec<Shape>,
     pub(super) depth: u32,
 }
 
@@ -118,17 +125,20 @@ impl Budget {
             let inner = out
                 .children(at)
                 .iter()
-                .map(|c| self.shapes[c.0 as usize].0)
+                .map(|c| self.shapes[c.0 as usize].loops)
                 .max()
                 .unwrap_or(0);
-            let height = stack_height(out.kind(at), |c| self.shapes[c.0 as usize].1);
+            let height = stack_height(out.kind(at), |c| self.shapes[c.0 as usize].height);
             let k = out.kind(at);
             let own = k.is_for() || k.is_reduction() || k.is_fix();
             let nested = inner + u32::from(own);
             if nested > MAX_LOOPS || height > MAX_HEIGHT {
                 return Err(Cause::TooLarge(None));
             }
-            self.shapes.push((nested, height));
+            self.shapes.push(Shape {
+                loops: nested,
+                height,
+            });
         }
         if self.depth > MAX_RECURSION {
             return Err(Cause::TooLarge(None));

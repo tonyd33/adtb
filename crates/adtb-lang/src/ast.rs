@@ -699,6 +699,14 @@ pub fn stored_function<'a>(verb: &str, q: &'a QName) -> Result<&'a Ident, String
     }
 }
 
+/// An expression over two variables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TwoBinders {
+    pub first: Ident,
+    pub second: Ident,
+    pub body: Expr,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AggregateDecl {
     pub name: Ident,
@@ -706,8 +714,8 @@ pub struct AggregateDecl {
     pub result: Type,
     pub state: Vec<FieldType>,
     pub init: Expr,
-    pub step: (Ident, Ident, Expr),
-    pub merge: (Ident, Ident, Expr),
+    pub step: TwoBinders,
+    pub merge: TwoBinders,
     pub finish: (Ident, Expr),
     pub span: Span,
 }
@@ -982,10 +990,17 @@ pub struct GrantField {
     pub name: Ident,
 }
 
+/// A retag from one constructor to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExceptedPair {
+    pub from: Ident,
+    pub to: Ident,
+}
+
 /// The `except` pairs of a `retag` privilege, in written order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Excepted {
-    pub pairs: Vec<(Ident, Ident)>,
+    pub pairs: Vec<ExceptedPair>,
     pub span: Span,
 }
 

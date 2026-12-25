@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use adtb_lang::evolve::{GrantSel, GrantTarget, Granted, LogGrant};
+use adtb_lang::evolve::{GrantSel, GrantTarget, Granted, LogGrant, Migrated};
 
 use super::*;
 
@@ -220,7 +220,7 @@ fn steered(walk: &Walk, k: u64, kind: Kind, steer: bool) -> Option<Migration> {
         let next = parsed(&text)
             .ok()
             .and_then(|file| walk.source.record(&file, &text, true).ok());
-        if let Some((next, _, _)) = next
+        if let Some(Migrated { source: next, .. }) = next
             && carried(&walk.source, &next)
                 .iter()
                 .any(|g| shapes(kind, &g.privilege).contains(&SHAPES[4]))

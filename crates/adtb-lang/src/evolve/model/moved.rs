@@ -1,14 +1,14 @@
-use super::field::{Applied, FillReads, Filling, Maps};
+use super::field::{Applied, FillReads, Filled, Filling, Maps};
 use super::op::{Fail, Res, Resolving, broken, refuse, refuse_at};
 use super::run::Run;
 use super::*;
 use crate::ast::{self, CtorSel, Fill};
 use crate::canon::{Names, canonical_term};
 use crate::evolve::ctor::{deciding, fill_image};
-use crate::evolve::field::{carried_fields, path_text};
+use crate::evolve::field::{CarriedField, carried_fields, path_text};
 use crate::evolve::model::op::RecordPart;
-use crate::evolve::{Clause, Granted, Resolved, RowMap};
-use crate::ids::CatFieldId;
+use crate::evolve::{Clause, CopiedField, Granted, Resolved, RowMap};
+
 use crate::schema::Schema;
 use crate::types::Ty;
 
@@ -126,22 +126,26 @@ impl Model {
             .iter()
             .filter_map(|&c| {
                 let k = before.ctor_index(&schema, c)?;
-                Some((k, cat_field(f), cat_field(given[&c])))
+                Some(CopiedField {
+                    ctor: k,
+                    from: cat_field(f),
+                    to: cat_field(given[&c]),
+                })
             })
             .collect();
         let maps = Ok(vec![RowMap::Copy { def, copied }]);
-        Ok((
-            Resolved::MoveField {
+        Ok(Applied {
+            resolved: Resolved::MoveField {
                 field: given[&targets[0]],
                 header: false,
                 fill: None,
             },
-            targets
+            clauses: targets
                 .iter()
                 .map(|&ctor| Clause::Member { ctor })
                 .collect(),
             maps,
-        ))
+        })
     }
 
     /// Move field `f` of constructor `c` of `t` to the header, the other constructors taking
@@ -175,15 +179,15 @@ impl Model {
         if others.is_empty() {
             self.built_for(run)?;
             let maps = before.up_maps(run, t, &[(c, f)], f, &[], None);
-            return Ok((
-                Resolved::MoveField {
+            return Ok(Applied {
+                resolved: Resolved::MoveField {
                     field: f,
                     header: true,
                     fill: None,
                 },
-                Vec::new(),
+                clauses: Vec::new(),
                 maps,
-            ));
+            });
         }
         let Some(fill) = fill else {
             return refuse(
@@ -203,18 +207,22 @@ impl Model {
             ty: &fty,
             fill,
         };
-        let (filled, text, reads) = self.fill(run, &filling)?;
+        let Filled {
+            fun: filled,
+            text,
+            reads,
+        } = self.fill(run, &filling)?;
         self.lift_grants(built.schema(), &filled.schema, t, c, f, fill, &reads);
         let maps = before.up_maps(run, t, &[(c, f)], f, &others, Some(fill));
-        Ok((
-            Resolved::MoveField {
+        Ok(Applied {
+            resolved: Resolved::MoveField {
                 field: f,
                 header: true,
                 fill: Some(text),
             },
-            Vec::new(),
+            clauses: Vec::new(),
             maps,
-        ))
+        })
     }
 
     /// Returns the positions in `schema` of the constructors `others` of `t` and the type of its
@@ -254,11 +262,15 @@ impl Model {
         let built = self.schema_now(run).map_err(refused)?;
         let schema = built.schema();
         let def = self.def_in(schema, t).expect("the type");
-        let copied: Vec<(u32, CatFieldId, CatFieldId)> = moved
+        let copied: Vec<CopiedField> = moved
             .iter()
             .map(|&(c, f)| {
                 let k = self.ctor_index(schema, c).expect("the constructor");
-                (k, cat_field(f), cat_field(holder))
+                CopiedField {
+                    ctor: k,
+                    from: cat_field(f),
+                    to: cat_field(holder),
+                }
             })
             .collect();
         let Some(fty) = moved
@@ -322,9 +334,9 @@ impl Model {
                 _ => header.iter().chain(&source).cloned().collect(),
             };
             arms.iter()
-                .filter(|a| fill_image(a).0.as_ref().is_none_or(|x| x == dn))
+                .filter(|a| fill_image(a).from.as_ref().is_none_or(|x| x == dn))
                 .map(|a| {
-                    let mut covered = vec![fill_image(a).1?];
+                    let mut covered = vec![fill_image(a).field?];
                     covered.extend(decided.iter().cloned());
                     if a.guard.is_some() {
                         covered.extend(header.iter().chain(&source).cloned());
@@ -387,11 +399,11 @@ impl Model {
             let def = self
                 .def_in(schema, resolving.ty(&p.ty)?)
                 .expect("a held type");
-            let entry = (
+            let entry = CarriedField {
                 def,
-                p.ctor.as_ref().map(|c| c.text.clone()),
-                p.field.text.clone(),
-            );
+                ctor: p.ctor.as_ref().map(|c| c.text.clone()),
+                name: p.field.text.clone(),
+            };
             if !needed.contains(&entry) {
                 return refuse_at(
                     p.field.span,
@@ -405,7 +417,9 @@ impl Model {
             fields.push(self.field_of(t, c, &p.field.text).expect("a carried field"));
             listed.push(entry);
         }
-        if let Some((def, ctor, f)) = needed.iter().find(|e| !listed.contains(e)) {
+        if let Some(CarriedField { def, ctor, name: f }) =
+            needed.iter().find(|e| !listed.contains(e))
+        {
             let t = &schema.ty(*def).name;
             let p = match ctor {
                 Some(c) => format!("{t}.{c}.{f}"),
@@ -441,18 +455,18 @@ impl Model {
                 }
             }
         }
-        Ok((
-            Resolved::Rekey {
+        Ok(Applied {
+            resolved: Resolved::Rekey {
                 relation: r,
                 key: key_id,
                 fields: canonical_term(run.text(), first.span.to(last.span), &Names::default())
                     .map_err(|u| Fail::Broken(format!("a key does not resolve: {u:?}")))?,
             },
-            fields
+            clauses: fields
                 .into_iter()
                 .map(|field| Clause::Carry { field })
                 .collect(),
             maps,
-        ))
+        })
     }
 }

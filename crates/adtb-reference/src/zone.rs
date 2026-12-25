@@ -1,5 +1,6 @@
 //! Convert between instants and civil times in named zones.
 
+use adtb_lang::calendar::CivilDate;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, TimeZone};
@@ -55,7 +56,11 @@ fn jiff_civil(micros: i64) -> DateTime {
         micros.div_euclid(MICROS_PER_DAY),
         micros.rem_euclid(MICROS_PER_DAY),
     );
-    let (y, m, d) = civil_from_days(days);
+    let CivilDate {
+        year: y,
+        month: m,
+        day: d,
+    } = civil_from_days(days);
     let s = rest / MICROS_PER_SECOND;
     DateTime::new(
         y as i16,

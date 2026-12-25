@@ -1,4 +1,5 @@
 use crate::plan::{Catalog, Chain, End, Eval, HeapId, Pipeline, Reads, Sink, Source, Spine, Step};
+use adtb_lang::kernel::CaseArm;
 
 /// Add `heap` and the heap of every other constructor of its relation to `out`.
 fn fetched(c: &Catalog, heap: HeapId, out: &mut Reads) {
@@ -15,7 +16,9 @@ pub(super) fn collect_eval(c: &Catalog, e: &Eval, out: &mut Reads) {
             collect_eval(c, a, out);
             collect_eval(c, b, out);
         }
-        Eval::Case(_, arms) => arms.iter().for_each(|(_, _, a)| collect_eval(c, a, out)),
+        Eval::Case(_, arms) => arms
+            .iter()
+            .for_each(|CaseArm { body: a, .. }| collect_eval(c, a, out)),
         Eval::Try(a) => collect_eval(c, a, out),
         Eval::At(a) => collect_eval(c, &a.body, out),
         Eval::Typed(p) => collect_eval(&p.catalog, &p.plan.root, out),
@@ -73,7 +76,9 @@ fn collect_spine(c: &Catalog, s: &Spine, out: &mut Reads) {
             collect_spine(c, a, out);
             collect_spine(c, b, out);
         }
-        Spine::Case(_, arms) => arms.iter().for_each(|(_, _, s)| collect_spine(c, s, out)),
+        Spine::Case(_, arms) => arms
+            .iter()
+            .for_each(|CaseArm { body: s, .. }| collect_spine(c, s, out)),
         Spine::Let(_, e, b) => {
             collect_eval(c, e, out);
             collect_spine(c, b, out);
@@ -101,7 +106,9 @@ fn collect_chain(c: &Catalog, ch: &Chain, out: &mut Reads) {
             collect_chain(c, a, out);
             collect_chain(c, b, out);
         }
-        End::Case(_, arms) => arms.iter().for_each(|(_, _, x)| collect_chain(c, x, out)),
+        End::Case(_, arms) => arms
+            .iter()
+            .for_each(|CaseArm { body: x, .. }| collect_chain(c, x, out)),
         End::Index { index, routes, .. } | End::Range { index, routes, .. } => {
             out.indexes.insert(*index);
             for r in routes {

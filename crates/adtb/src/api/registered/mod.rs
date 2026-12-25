@@ -13,7 +13,7 @@ use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spent;
-use adtb_lang::norm::{NormalProgram, NormalQuery};
+use adtb_lang::norm::{NormalProgram, NormalQuery, QueryParts};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
@@ -22,7 +22,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::signature;
 use adtb_lang::span::{Diag, Span};
 use adtb_lang::translate::{
-    Pinned, Refused, Untranslatable, held_other_code, host_conflict, operator_text,
+    HostConflict, Pinned, Refused, Untranslatable, held_other_code, host_conflict, operator_text,
 };
 use adtb_lang::types::Ty;
 
@@ -896,7 +896,11 @@ pub(super) fn recheck(
         let lines = blocked.entry(&c.name).or_default();
         let conflict = host_conflict(catalog.source(), &l.source, &next)
             .map_err(|ds| Error::internal(Broken::HostCode(ds)))?;
-        if let Some((op, f)) = conflict {
+        if let Some(HostConflict {
+            operator: op,
+            function: f,
+        }) = conflict
+        {
             operator.get_or_insert(op);
             lines.push((
                 format!("bundle {} pins {pins}: its version holds another code of host or Wasm function ", c.name),
@@ -1016,7 +1020,14 @@ fn translations(
             }
         };
         let split = p.query_split(&q, &e.present, &e.reads, Some(c.schema()));
-        let ((terms, params, body), reads) = match split {
+        let (
+            QueryParts {
+                terms,
+                params,
+                body,
+            },
+            reads,
+        ) = match split {
             Ok((q, reads)) => (q.into_parts(), reads),
             Err(r) => {
                 let u = unserved(r, &e.name, false)?;

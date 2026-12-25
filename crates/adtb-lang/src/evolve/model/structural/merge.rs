@@ -1,14 +1,14 @@
 use super::Restructured;
 use super::image::Tag;
 use super::restructure::Restructure;
-use super::{ctor_in, def_in};
+use super::{SelectedCtors, ctor_in, def_in};
 use crate::ast::{self, CtorSel};
 use crate::evolve::carry::Structural;
 use crate::evolve::model::op::{Fail, Res, broken, refuse_at};
 use crate::evolve::model::reselect::Mode;
 use crate::evolve::model::run::Run;
 use crate::evolve::model::*;
-use crate::evolve::{Merged, RowMap};
+use crate::evolve::{FieldTaken, Merged, RowMap};
 use crate::ids::{CatCtorId, CatFieldId};
 use crate::schema::{FieldDef, Schema, TypeDefKind};
 use crate::types::Ty;
@@ -128,7 +128,10 @@ impl Model {
     ) -> Res<Restructured> {
         let built = self.schema_now(run)?;
         let schema = built.schema();
-        let (sources, named) = self.sources(t, sel)?;
+        let SelectedCtors {
+            declared: sources,
+            named,
+        } = self.sources(t, sel)?;
         self.fresh_ctor(t, into)?;
         let names: Vec<String> = sources.iter().map(|c| self.ctors[c].name.clone()).collect();
         let def = def_in(schema, t);
@@ -151,7 +154,11 @@ impl Model {
                 let named = sources.iter().zip(&names).zip(tags);
                 named
                     .filter_map(|((&s, n), x)| {
-                        Some((s, d?, Term::name((Space::Shared, x.raw()), n)))
+                        Some(Tag {
+                            source: s,
+                            field: d?,
+                            value: Term::name((Space::Shared, x.raw()), n),
+                        })
                     })
                     .collect()
             }
@@ -206,7 +213,10 @@ impl Model {
                     .filter_map(|g| {
                         let name = &self.fields[&g].name;
                         let f = own(s).into_iter().find(|f| self.fields[f].name == *name)?;
-                        Some((cat_field(g), cat_field(f)))
+                        Some(FieldTaken {
+                            field: cat_field(g),
+                            from: cat_field(f),
+                        })
                     })
                     .collect();
                 Merged::new(from, tag, fields)
@@ -235,7 +245,11 @@ impl Model {
                     continue;
                 }
                 if let Some(f) = self.field_of(t, Some(c), &g.text) {
-                    out.push((s, f, Term::text(&text[e.span.range()])));
+                    out.push(Tag {
+                        source: s,
+                        field: f,
+                        value: Term::text(&text[e.span.range()]),
+                    });
                 }
             }
         }

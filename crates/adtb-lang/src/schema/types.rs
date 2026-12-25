@@ -324,7 +324,7 @@ pub fn resolve_type(
     scope: &TypeScope,
     t: &ast::Type,
     fns: FnTypes,
-    ordered_args: &mut Vec<(Ty, FileId, Span)>,
+    ordered_args: &mut Vec<OrderedArg>,
     file: FileId,
 ) -> Result<Ty, Diag> {
     Resolver {
@@ -337,7 +337,7 @@ pub fn resolve_type(
 
 type Resolved<T> = Result<T, Diag>;
 
-type Ordered = Vec<(Ty, FileId, Span)>;
+type Ordered = Vec<OrderedArg>;
 
 struct Resolver<'a> {
     schema: &'a Schema,
@@ -586,7 +586,7 @@ impl Resolver<'_> {
                 arity(schema.ty(def).params.len())?;
                 let targs = self.type_args(args, fns.under(FN_TYPE_ARGUMENT), ordered_args)?;
                 if def == schema.prelude().span() {
-                    ordered_args.push((targs[0].clone(), self.file, t.span));
+                    ordered_args.push(OrderedArg { ty: targs[0].clone(), file: self.file, span: t.span });
                 }
                 Ok(Ty::Data {
                     def,

@@ -42,7 +42,10 @@ fn pipelines(s: &Spine) -> Vec<&Pipeline> {
         Spine::Pipeline(p) => vec![p],
         Spine::Union(ss) => ss.iter().flat_map(pipelines).collect(),
         Spine::If(_, a, b) => pipelines(a).into_iter().chain(pipelines(b)).collect(),
-        Spine::Case(_, arms) => arms.iter().flat_map(|(_, _, s)| pipelines(s)).collect(),
+        Spine::Case(_, arms) => arms
+            .iter()
+            .flat_map(|CaseArm { body: s, .. }| pipelines(s))
+            .collect(),
         Spine::Let(_, _, b) => pipelines(b),
     }
 }
@@ -55,7 +58,7 @@ fn ends(c: &Chain) -> Vec<&End> {
             out.extend(ends(a));
             out.extend(ends(b));
         }
-        End::Case(_, arms) => out.extend(arms.iter().flat_map(|(_, _, c)| ends(c))),
+        End::Case(_, arms) => out.extend(arms.iter().flat_map(|CaseArm { body: c, .. }| ends(c))),
         End::Index { routes, .. } | End::Range { routes, .. } => {
             out.extend(routes.iter().flat_map(|r| ends(&r.chain)));
         }
@@ -72,7 +75,7 @@ fn steps(c: &Chain) -> Vec<&Step> {
             out.extend(steps(a));
             out.extend(steps(b));
         }
-        End::Case(_, arms) => out.extend(arms.iter().flat_map(|(_, _, c)| steps(c))),
+        End::Case(_, arms) => out.extend(arms.iter().flat_map(|CaseArm { body: c, .. }| steps(c))),
         End::Index { routes, .. } | End::Range { routes, .. } => {
             out.extend(routes.iter().flat_map(|r| steps(&r.chain)));
         }

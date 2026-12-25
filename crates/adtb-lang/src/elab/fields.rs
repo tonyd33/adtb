@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::IndexFieldAt;
 
 impl Program {
     /// Returns the arena of every body.
@@ -24,7 +25,7 @@ impl Program {
 
     /// Returns each index field, its value a `Lam` over the row, keyed by relation, index
     /// position and field position.
-    pub fn index_fields(&self) -> &BTreeMap<(RelId, usize, usize), IndexField> {
+    pub fn index_fields(&self) -> &BTreeMap<IndexFieldAt<RelId>, IndexField> {
         &self.index_fields
     }
 

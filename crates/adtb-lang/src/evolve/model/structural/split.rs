@@ -1,7 +1,7 @@
 use super::Restructured;
 use super::clauses::Rewrite;
 use super::restructure::Restructure;
-use super::{Routing, ctor_in, def_in, sel_text};
+use super::{Routing, ctor_in, def_in};
 use crate::ast::{self, CtorScope, SplitClause};
 use crate::canon::Names;
 use crate::capability::RootKind;
@@ -12,7 +12,7 @@ use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
 use crate::evolve::model::indexes::{Held, NewIndex, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at, refuse_first};
-use crate::evolve::model::reselect::Mode;
+use crate::evolve::model::reselect::{Mode, RelationName};
 use crate::evolve::model::run::{Built, Run, checked_in_migration};
 use crate::evolve::model::*;
 use crate::evolve::{Clause, Cx};
@@ -20,13 +20,14 @@ use crate::schema::Schema;
 use crate::span::{FileDiag, FileId};
 use crate::types::{KeyCtors, RelRef, Ty, TypeId};
 
-/// A model without the declarations that do not check, each declaration removed, and the schema
-/// the rest builds with its program, or the failures of another declaration.
-pub(super) type Pruned = (
-    Model,
-    Vec<Item>,
-    Result<check::Compiled<Schema>, Vec<FileDiag>>,
-);
+/// A model without the declarations that do not check.
+pub(super) struct Pruned {
+    pub(super) model: Model,
+    /// Each declaration removed, in the order removed.
+    pub(super) removed: Vec<Item>,
+    /// The schema the model builds with its program, or the failures of another declaration.
+    pub(super) compiled: Result<check::Compiled<Schema>, Vec<FileDiag>>,
+}
 
 /// Returns the names of scope `s`.
 fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
@@ -36,11 +37,16 @@ fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
     }
 }
 
-/// A unique or index a split states: its text, its kind, its elements as written, and the
-/// names of its scope.
-pub(super) type Stated = (String, IndexKind, Term, Vec<ast::Ident>);
+/// A unique or index a split states.
+pub(super) struct Stated {
+    pub(super) kind: IndexKind,
+    /// Its elements as written.
+    pub(super) elems: Term,
+    /// The names of its scope.
+    pub(super) scope: Vec<ast::Ident>,
+}
 
-/// Returns the replacements `given` states, each with its text, and its arms.
+/// Returns the replacements `given` states, and its arms.
 pub(super) fn replacements(
     run: &mut Run,
     given: &[SplitClause],
@@ -64,16 +70,11 @@ pub(super) fn replacements(
         let span = fields[0].span.to(fields[fields.len() - 1].span);
         let elems = &run.text()[span.range()];
         let names = scope_names(scope);
-        out.push((
-            format!(
-                "{} ({elems}) in {}",
-                kind.word(),
-                sel_text(&names.iter().map(|n| n.text.clone()).collect::<Vec<_>>())
-            ),
+        out.push(Stated {
             kind,
-            Term::verbatim(elems, run.copied(span.range()).map(|r| r.start)),
-            names,
-        ));
+            elems: Term::verbatim(elems, run.copied(span.range()).map(|r| r.start)),
+            scope: names,
+        });
     }
     (out, arms)
 }
@@ -106,14 +107,14 @@ impl Model {
         edits.extend(probe.reselect_rows(built, t, sources, made, "the routing", whole)?);
         edits.extend(probe.arm_writes(run, built, t, sources, &[], given)?.0);
         probe.edit_decls(edits)?;
-        for (r, ..) in probe.rels_of(built, t) {
+        for RelationName { id: r, .. } in probe.rels_of(built, t) {
             probe
                 .relations
                 .get_mut(&r)
                 .expect("a relation variable")
                 .drop_indexes();
         }
-        let compiled = match probe.without_dependents(run).2 {
+        let compiled = match probe.without_dependents(run).compiled {
             Ok(c) => c,
             Err(ds) => return refuse_first(&ds, str::to_string),
         };
@@ -176,7 +177,13 @@ impl Model {
         let mut removed: Vec<Item> = Vec::new();
         loop {
             let ds = match self.schema(&run.ahead(&self)).map(checked_in_migration) {
-                Ok(Ok(c)) => return (self, removed, Ok(c)),
+                Ok(Ok(c)) => {
+                    return Pruned {
+                        model: self,
+                        removed,
+                        compiled: Ok(c),
+                    };
+                }
                 Ok(Err(ds)) | Err(ds) => ds,
             };
             let failing: Vec<Item> = ds
@@ -191,7 +198,11 @@ impl Model {
                 })
                 .collect();
             if failing.is_empty() {
-                return (self, removed, Err(ds));
+                return Pruned {
+                    model: self,
+                    removed,
+                    compiled: Err(ds),
+                };
             }
             for item in failing {
                 self.remove(item);
@@ -281,12 +292,18 @@ impl Model {
         let first = self
             .rels_of(built, t)
             .into_iter()
-            .map(|r| r.0)
+            .map(|r| r.id)
             .find(|r| rewrite.appending().contains(r));
         let mut replaced_at = Vec::new();
         for r in rewrite.appending() {
             let rel = Self::rel_in(built.schema(), r)?;
-            for (_, kind, elems, names) in stated {
+            for Stated {
+                kind,
+                elems,
+                scope: names,
+                ..
+            } in stated
+            {
                 let found = scope_objects(built.schema(), rel, names);
                 let parts = names
                     .iter()

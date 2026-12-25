@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::ExceptedPair;
 use crate::check::Checker;
 use crate::privilege::Statement;
 use crate::schema::KeyKind;
@@ -19,6 +20,13 @@ pub struct LogGrant {
     pub dormant: bool,
 }
 
+/// A retag from one constructor to another, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CtorPair {
+    pub from: u64,
+    pub to: u64,
+}
+
 /// A privilege on schema objects, each named by its catalog id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Granted {
@@ -28,7 +36,7 @@ pub enum Granted {
     Delete(GrantTarget),
     /// A retag between the two targets, except between each pair of constructor ids of the
     /// third.
-    Retag(GrantTarget, GrantTarget, Ascending<(u64, u64)>),
+    Retag(GrantTarget, GrantTarget, Ascending<CtorPair>),
     CallFn(u64),
 }
 
@@ -72,8 +80,14 @@ pub enum GrantSel {
 }
 
 /// Ids in ascending order, each once.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ascending<T>(Vec<T>);
+
+impl<T> Default for Ascending<T> {
+    fn default() -> Ascending<T> {
+        Ascending(Vec::new())
+    }
+}
 
 impl<T: Ord> FromIterator<T> for Ascending<T> {
     fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
@@ -201,7 +215,12 @@ impl Granted {
             Granted::Retag(a, b, except) => {
                 let pairs = except
                     .iter()
-                    .filter_map(|&(x, y)| Some((f(IdKind::Ctor, x)?, f(IdKind::Ctor, y)?)))
+                    .filter_map(|&CtorPair { from: x, to: y }| {
+                        Some(CtorPair {
+                            from: f(IdKind::Ctor, x)?,
+                            to: f(IdKind::Ctor, y)?,
+                        })
+                    })
                     .collect();
                 Granted::Retag(a.mapped(f)?, b.mapped(f)?, pairs)
             }
@@ -245,13 +264,22 @@ impl Granted {
     }
 }
 
+/// A grant held.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HeldAs {
+    /// Its place among the grants.
+    pub(super) place: usize,
+    pub(super) grant_option: bool,
+    pub(super) dormant: bool,
+}
+
 /// What a role holds of a privilege: its place among the grants, its grant option and its
 /// dormancy, `None` when it holds nothing.
 #[derive(Clone, Debug)]
 pub(super) struct HeldGrant {
     pub(super) role: String,
     pub(super) privilege: Granted,
-    pub(super) held: Option<(usize, bool, bool)>,
+    pub(super) held: Option<HeldAs>,
 }
 
 /// Set what each role of `back` holds of its privilege in `grants` to what it states, putting a
@@ -259,21 +287,35 @@ pub(super) struct HeldGrant {
 pub(super) fn hold(grants: &mut Vec<LogGrant>, back: Vec<HeldGrant>) {
     let (gone, mut kept): (Vec<HeldGrant>, Vec<HeldGrant>) =
         back.into_iter().partition(|h| h.held.is_none());
-    kept.sort_by_key(|h| h.held.map(|(place, ..)| place));
+    kept.sort_by_key(|h| h.held.map(|h| h.place));
     for h in gone.into_iter().chain(kept) {
         let privilege = h.privilege;
         let at = grants
             .iter()
             .position(|x| x.role == h.role && x.privilege == privilege);
         match (at, h.held) {
-            (Some(i), Some((_, grant_option, dormant))) => {
+            (
+                Some(i),
+                Some(HeldAs {
+                    grant_option,
+                    dormant,
+                    ..
+                }),
+            ) => {
                 grants[i].grant_option = grant_option;
                 grants[i].dormant = dormant;
             }
             (Some(i), None) => {
                 grants.remove(i);
             }
-            (None, Some((i, grant_option, dormant))) => grants.insert(
+            (
+                None,
+                Some(HeldAs {
+                    place: i,
+                    grant_option,
+                    dormant,
+                }),
+            ) => grants.insert(
                 i.min(grants.len()),
                 LogGrant {
                     role: h.role,
@@ -388,8 +430,16 @@ struct Resolving<'a> {
     span: Span,
 }
 
+/// What a grant's relation reference names.
+struct Targeted {
+    rel: RelId,
+    target: GrantTarget,
+    /// The constructors it covers.
+    ctors: CtorSet,
+}
+
 impl Resolving<'_> {
-    fn target(&mut self, r: &ast::RelationRef) -> R<(RelId, GrantTarget, CtorSet)> {
+    fn target(&mut self, r: &ast::RelationRef) -> R<Targeted> {
         let schema = self.schema;
         let rel = self
             .names
@@ -438,7 +488,11 @@ impl Resolving<'_> {
             }
         };
         let relation = ids.relation_id(rel).expect(USER_IDS).raw();
-        Ok((rel, GrantTarget { relation, sel }, ctors))
+        Ok(Targeted {
+            rel,
+            target: GrantTarget { relation, sel },
+            ctors,
+        })
     }
 
     /// Returns the fields of a `read` or `update`: without a list, those its constructors have
@@ -524,10 +578,13 @@ impl Resolving<'_> {
         from: RelId,
         to: RelId,
         e: Option<&ast::Excepted>,
-    ) -> R<Ascending<(u64, u64)>> {
+    ) -> R<Ascending<CtorPair>> {
         let mut pairs = Vec::new();
-        for (x, y) in e.iter().flat_map(|e| &e.pairs) {
-            pairs.push((self.ctor_id(from, x)?, self.ctor_id(to, y)?));
+        for ExceptedPair { from: x, to: y } in e.iter().flat_map(|e| &e.pairs) {
+            pairs.push(CtorPair {
+                from: self.ctor_id(from, x)?,
+                to: self.ctor_id(to, y)?,
+            });
         }
         Ok(pairs.into_iter().collect())
     }
@@ -569,7 +626,11 @@ impl Resolving<'_> {
         let mut unlisted = false;
         let privilege = match p {
             ast::Privilege::Read(r, fs) | ast::Privilege::Update(r, fs) => {
-                let (rel, t, ctors) = self.target(r)?;
+                let Targeted {
+                    rel,
+                    target: t,
+                    ctors,
+                } = self.target(r)?;
                 covering(rel, &ctors, &mut covered);
                 unlisted = fs.is_none();
                 let fields = self.fields(rel, &ctors, fs.as_ref())?;
@@ -580,7 +641,11 @@ impl Resolving<'_> {
                 }
             }
             ast::Privilege::Insert(r) | ast::Privilege::Delete(r) => {
-                let (rel, t, ctors) = self.target(r)?;
+                let Targeted {
+                    rel,
+                    target: t,
+                    ctors,
+                } = self.target(r)?;
                 covering(rel, &ctors, &mut covered);
                 if matches!(p, ast::Privilege::Insert(_)) {
                     Granted::Insert(t)
@@ -589,10 +654,18 @@ impl Resolving<'_> {
                 }
             }
             ast::Privilege::Retag(a, b, except) => {
-                let (from, x, ctors) = self.target(a)?;
+                let Targeted {
+                    rel: from,
+                    target: x,
+                    ctors,
+                } = self.target(a)?;
                 let mut sources = BTreeSet::new();
                 covering(from, &ctors, &mut sources);
-                let (to, y, ctors) = self.target(b)?;
+                let Targeted {
+                    rel: to,
+                    target: y,
+                    ctors,
+                } = self.target(b)?;
                 let mut products = BTreeSet::new();
                 covering(to, &ctors, &mut products);
                 let excepted = self.excepted(from, to, except.as_ref())?;
@@ -602,7 +675,7 @@ impl Resolving<'_> {
                     || sources.iter().any(|&s| {
                         products
                             .iter()
-                            .any(|&p| p != s && !excepted.contains(&(s, p)))
+                            .any(|&p| p != s && !excepted.contains(&CtorPair { from: s, to: p }))
                     });
                 let privilege = Granted::Retag(x, y, excepted);
                 if self.statement == Statement::Grant && !self.system && !moves {

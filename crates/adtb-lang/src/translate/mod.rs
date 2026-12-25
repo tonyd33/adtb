@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
+use walk::Spliced;
 
 use crate::check::Compiled;
 use crate::evolve::{
@@ -15,7 +16,7 @@ use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId, Spac
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::ReadNeeds;
-use crate::reads::ReadSet;
+use crate::reads::{Charge, ReadSet};
 use crate::schema::{Adder, Committed, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
 use crate::types::*;
@@ -139,9 +140,18 @@ type R<T> = Result<T, Failed<Untranslatable>>;
 /// relation.
 type Fresh = BTreeSet<(RelId, u32)>;
 
+/// A header field projected of rows that may hold a constructor new since the pin, the type and
+/// the constructor at the later version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ProjectedField {
+    def: TypeId,
+    ctor: u32,
+    field: FieldRef,
+}
+
 /// Header fields projected of rows that may hold a constructor new since the pin: the type and
 /// the constructor at the later version, with the field.
-type Projected = BTreeSet<(TypeId, u32, FieldRef)>;
+type Projected = BTreeSet<ProjectedField>;
 
 /// What an operator does to an object, and the object.
 type Touch = (Does, Reached);
@@ -286,7 +296,11 @@ impl<'a> Pinned<'a> {
             .whole(q.terms().ty(q.body()), false, false)
             .map_err(|l| self.lost(&l, "returns"))?;
         let body = w.tm(&mut out, q.body(), None)?;
-        let (mut needs, fresh, projected) = w.spliced();
+        let Spliced {
+            mut needs,
+            fresh,
+            projected,
+        } = w.spliced();
         needs.union(self.read_set(present, &fresh, &projected, false)?);
         needs.union(self.read_set(reads, &Fresh::new(), &Projected::new(), true)?);
         Ok((
@@ -373,7 +387,12 @@ impl<'a> Pinned<'a> {
                 out.range(to, at, k);
             }
         }
-        for &(r, c, f) in reads.charged().keys() {
+        for &Charge {
+            rel: r,
+            ctor: c,
+            field: f,
+        } in reads.charged().keys()
+        {
             let Some(at) = self.map.relation(r) else {
                 if kept {
                     continue;
@@ -407,7 +426,9 @@ impl<'a> Pinned<'a> {
         for &(at, n) in fresh {
             out.range(to, at, n);
             let def = to.relation(at).elem_def;
-            for &(_, _, f) in projected.iter().filter(|p| (p.0, p.1) == (def, n)) {
+            for &ProjectedField { field: f, .. } in
+                projected.iter().filter(|p| (p.def, p.ctor) == (def, n))
+            {
                 out.read_field(to, at, n, f);
             }
         }
@@ -797,16 +818,22 @@ fn runs_outside(c: &Code) -> bool {
     matches!(c, Code::Host { .. } | Code::Wasm { .. })
 }
 
+/// An operator that takes a function from its host or Wasm code, and the function's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostConflict {
+    pub operator: String,
+    pub function: String,
+}
+
 /// Returns the first function `pin` holds that the last migration, by a `redefine fn`, a `drop fn`
 /// or a `revert` when it resolves, takes from its code in `before` to one other than its code at
-/// `pin`, a host or Wasm function's at any of the three, as the operator to blame and the
-/// function's name. A function `next` lacks has no code. Fail when a source's functions do not
+/// `pin`, a host or Wasm function's at any of the three, with the operator to blame. A function `next` lacks has no code. Fail when a source's functions do not
 /// resolve.
 pub fn host_conflict(
     before: &Source,
     pin: &Source,
     next: &Source,
-) -> Result<Option<(String, String)>, Vec<FileDiag>> {
+) -> Result<Option<HostConflict>, Vec<FileDiag>> {
     let (was, now) = (codes(before)?, codes(next)?);
     let mut functions = pin.functions()?.into_iter().filter(|f| {
         let now = now.get(&f.id);
@@ -817,7 +844,12 @@ pub fn host_conflict(
                 && (runs_outside(&f.code) || runs_outside(was) || now.is_some_and(runs_outside))
         })
     });
-    Ok(functions.find_map(|f| blamed(next, f.id).map(|op| (op, f.name))))
+    Ok(functions.find_map(|f| {
+        blamed(next, f.id).map(|op| HostConflict {
+            operator: op,
+            function: f.name,
+        })
+    }))
 }
 
 fn codes(s: &Source) -> Result<BTreeMap<u64, Code>, Vec<FileDiag>> {

@@ -8,9 +8,14 @@ pub struct Recorded {
     resolved: Result<Vec<ResolvedOp>, Vec<Diag>>,
 }
 
-/// The source a migration leaves, its schema and checked program, and the migration as
-/// [`Recorded`].
-pub type Migrated = (Source, Compiled<Schema>, Recorded);
+/// What a migration leaves.
+#[derive(Debug)]
+pub struct Migrated {
+    pub source: Source,
+    /// Its schema and checked program.
+    pub compiled: Compiled<Schema>,
+    pub recorded: Recorded,
+}
 
 impl Recorded {
     /// Returns the steps of each operator in order, each taken from the source the operators
@@ -36,15 +41,19 @@ impl Source {
         text: &str,
         new_text: bool,
     ) -> Result<Migrated, Failed> {
-        let (next, checked, mut got) = self.migrating(m, text, &[], new_text, true)?;
-        let steps = got.op_steps(m);
-        let unavailable = next.unavailable(&m.operators);
-        let resolved = match got.names() {
+        let mut run = self.migrating(m, text, &[], new_text, true)?;
+        let steps = run.got.op_steps(m);
+        let unavailable = run.source.unavailable(&m.operators);
+        let resolved = match run.got.names() {
             _ if !unavailable.is_empty() => Err(unavailable),
             Some(Err(ds)) => Err(ds.clone()),
-            _ => Ok(got.resolved()),
+            _ => Ok(run.got.resolved()),
         };
-        Ok((next, checked, Recorded { steps, resolved }))
+        Ok(Migrated {
+            source: run.source,
+            compiled: run.compiled,
+            recorded: Recorded { steps, resolved },
+        })
     }
 
     /// Apply the operators of migration `m` as [`Source::migrate`] does, each once, without

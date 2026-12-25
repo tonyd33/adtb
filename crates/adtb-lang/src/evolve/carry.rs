@@ -1,4 +1,4 @@
-use super::grant::IdKind;
+use super::grant::{CtorPair, IdKind};
 use super::*;
 
 /// How a structural operator carries the grants on the constructors it replaces to the
@@ -27,8 +27,11 @@ pub(super) struct Carry {
 /// is dormant.
 pub(super) type Planned = (LogGrant, Option<String>);
 
-/// A product by id and name, with the ordered pairs of constructor ids a grant must state for it.
-type Asked = ((u64, String), Vec<(u64, u64)>);
+/// A product by id and name, with the pairs a grant must state for it.
+struct AskedOf {
+    product: (u64, String),
+    pairs: Vec<CtorPair>,
+}
 
 /// A structural operator that carries grants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,12 +89,34 @@ impl Kind {
     }
 }
 
+/// A field of a product as a source's rows give it, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct GivenField {
+    pub(super) source: u64,
+    pub(super) product: u64,
+    pub(super) field: u64,
+}
+
 /// For each source, product and field of the product, by id, how each routing of the source's
 /// rows gives the field: the source's field it carries whole, `None` when it computes it.
-pub(super) type Given = BTreeMap<(u64, u64, u64), Vec<Option<u64>>>;
+pub(super) type Given = BTreeMap<GivenField, Vec<Option<u64>>>;
+
+/// A source with a product its rows go to, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Reach {
+    pub(super) source: u64,
+    pub(super) product: u64,
+}
 
 /// Each source with a product its rows go to, by id.
-pub(super) type Reaches = BTreeSet<(u64, u64)>;
+pub(super) type Reaches = BTreeSet<Reach>;
+
+/// A retag between the constructors of two targets.
+#[derive(Clone, Debug)]
+pub(super) struct TargetPair {
+    pub(super) from: GrantTarget,
+    pub(super) to: GrantTarget,
+}
 
 /// A grant a structural operator of the migration being applied could not carry to a
 /// constructor it made, which a grant operator later in the migration must state.
@@ -102,11 +127,11 @@ pub(super) struct Unstated {
     kind: Kind,
     product: u64,
     /// For a `retag`, the pairs of targets between whose constructors a grant must state it.
-    pairs: Vec<(GrantTarget, GrantTarget)>,
+    pairs: Vec<TargetPair>,
     /// Each pair of `pairs` as a `retag` grant writes it.
     shown: Vec<String>,
     /// The ordered pairs of constructors grants of the migration have stated since.
-    stated: BTreeSet<(u64, u64)>,
+    stated: BTreeSet<CtorPair>,
     pub(super) span: Span,
     /// The refusal up to its remedy.
     refusal: String,
@@ -136,12 +161,14 @@ impl Unstated {
 
     fn asking(
         mut self,
-        pairs: Vec<(GrantTarget, GrantTarget)>,
+        pairs: Vec<TargetPair>,
         named: &dyn Fn(&GrantTarget) -> Option<String>,
     ) -> Unstated {
         self.shown = pairs
             .iter()
-            .filter_map(|(a, b)| Some(format!("{} -> {}", named(a)?, named(b)?)))
+            .filter_map(|TargetPair { from: a, to: b }| {
+                Some(format!("{} -> {}", named(a)?, named(b)?))
+            })
             .collect();
         self.pairs = pairs;
         self
@@ -180,16 +207,18 @@ impl Unstated {
         if role != self.role || Kind::of(p) != self.kind {
             return false;
         }
-        let asked: BTreeSet<(u64, u64)> = self
+        let asked: BTreeSet<CtorPair> = self
             .pairs
             .iter()
-            .flat_map(|(a, b)| {
+            .flat_map(|TargetPair { from: a, to: b }| {
                 let to = b.ctors(schema);
-                a.ctors(schema)
-                    .into_iter()
-                    .flat_map(move |x| to.clone().into_iter().map(move |y| (x, y)))
+                a.ctors(schema).into_iter().flat_map(move |x| {
+                    to.clone()
+                        .into_iter()
+                        .map(move |y| CtorPair { from: x, to: y })
+                })
             })
-            .filter(|(x, y)| x != y)
+            .filter(|CtorPair { from: x, to: y }| x != y)
             .collect();
         if asked.is_empty() {
             return covered.contains(&self.product)
@@ -200,7 +229,7 @@ impl Unstated {
             self.stated.extend(
                 asked
                     .iter()
-                    .filter(|(x, y)| from.contains(x) && to.contains(y)),
+                    .filter(|CtorPair { from: x, to: y }| from.contains(x) && to.contains(y)),
             );
         }
         asked.is_subset(&self.stated)
@@ -336,8 +365,8 @@ impl Carry {
             let reach: BTreeSet<u64> = self
                 .reaches
                 .iter()
-                .filter(|(_, q)| q == pid)
-                .map(|(s, _)| *s)
+                .filter(|Reach { product: q, .. }| q == pid)
+                .map(|r| r.source)
                 .collect();
             let cov: BTreeSet<u64> = reach.intersection(&covered).copied().collect();
             if cov.is_empty() {
@@ -355,12 +384,21 @@ impl Carry {
                 let image = |s: u64| -> BTreeSet<u64> {
                     self.given
                         .iter()
-                        .filter(|((x, q, _), from)| {
-                            *x == s
-                                && q == pid
-                                && from.iter().all(|f| f.is_some_and(|f| fs.ids.contains(&f)))
-                        })
-                        .map(|((_, _, g), _)| *g)
+                        .filter(
+                            |(
+                                GivenField {
+                                    source: x,
+                                    product: q,
+                                    ..
+                                },
+                                from,
+                            )| {
+                                *x == s
+                                    && q == pid
+                                    && from.iter().all(|f| f.is_some_and(|f| fs.ids.contains(&f)))
+                            },
+                        )
+                        .map(|(GivenField { field: g, .. }, _)| *g)
                         .collect()
                 };
                 let mut images = cov.iter().map(|&s| image(s));
@@ -403,13 +441,22 @@ impl Carry {
     /// Returns whether fields `fs` cover some but not all of the fields a field of product `p`
     /// is given from, for a source of `sources`.
     fn partly(&self, sources: &BTreeSet<u64>, p: u64, fs: &GrantFields) -> bool {
-        self.given.iter().any(|((s, q, _), from)| {
-            let n = from
-                .iter()
-                .filter(|f| f.is_some_and(|f| fs.ids.contains(&f)))
-                .count();
-            sources.contains(s) && *q == p && n > 0 && n < from.len()
-        })
+        self.given.iter().any(
+            |(
+                GivenField {
+                    source: s,
+                    product: q,
+                    ..
+                },
+                from,
+            )| {
+                let n = from
+                    .iter()
+                    .filter(|f| f.is_some_and(|f| fs.ids.contains(&f)))
+                    .count();
+                sources.contains(s) && *q == p && n > 0 && n < from.len()
+            },
+        )
     }
 
     /// Returns whether `grants` give `role` a `retag` between every ordered pair of distinct
@@ -425,7 +472,7 @@ impl Carry {
                 for &x in &self.covered(a) {
                     pairs.extend(
                         to.iter()
-                            .filter(|&&y| y != x && !except.contains(&(x, y)))
+                            .filter(|&&y| y != x && !except.contains(&CtorPair { from: x, to: y }))
                             .map(|&y| (x, y)),
                     );
                 }
@@ -443,37 +490,44 @@ impl Carry {
         }
         products
             .iter()
-            .filter(|(_, p)| self.reaches.contains(&(x, *p)))
+            .filter(|(_, p)| {
+                self.reaches.contains(&Reach {
+                    source: x,
+                    product: *p,
+                })
+            })
             .map(|&(_, id)| id)
             .collect()
     }
 
     /// Returns excepted pairs `except` with each source replaced by every product it reaches,
     /// without a pair of a constructor with itself.
-    fn excepted(&self, except: &[(u64, u64)], products: &[(String, u64)]) -> Ascending<(u64, u64)> {
+    fn excepted(&self, except: &[CtorPair], products: &[(String, u64)]) -> Ascending<CtorPair> {
         except
             .iter()
-            .flat_map(|&(x, y)| {
+            .flat_map(|&CtorPair { from: x, to: y }| {
                 let to = self.images(y, products);
-                self.images(x, products)
-                    .into_iter()
-                    .flat_map(move |x| to.clone().into_iter().map(move |y| (x, y)))
+                self.images(x, products).into_iter().flat_map(move |x| {
+                    to.clone()
+                        .into_iter()
+                        .map(move |y| CtorPair { from: x, to: y })
+                })
             })
-            .filter(|(x, y)| x != y)
+            .filter(|CtorPair { from: x, to: y }| x != y)
             .collect()
     }
 
     /// Returns, for each product of a merge or nest whose sources excepted pairs `except` tell
     /// apart, the ordered pairs a grant must state: the product with each constructor outside the
     /// sources that is excepted with some of them but not all, in that direction.
-    fn told_apart(&self, except: &[(u64, u64)], products: &[(String, u64)]) -> Vec<Asked> {
+    fn told_apart(&self, except: &[CtorPair], products: &[(String, u64)]) -> Vec<AskedOf> {
         if !matches!(self.what, Structural::Merge | Structural::Nest) {
             return Vec::new();
         }
         let sources: BTreeSet<u64> = self.sources.iter().map(|(s, _)| *s).collect();
         let outside: BTreeSet<u64> = except
             .iter()
-            .flat_map(|&(x, y)| [x, y])
+            .flat_map(|&CtorPair { from: x, to: y }| [x, y])
             .filter(|z| !sources.contains(z))
             .collect();
         let partly = |n: usize| n != 0 && n != sources.len();
@@ -483,21 +537,24 @@ impl Carry {
             for &z in &outside {
                 let from = sources
                     .iter()
-                    .filter(|&&s| except.contains(&(s, z)))
+                    .filter(|&&s| except.contains(&CtorPair { from: s, to: z }))
                     .count();
                 let to = sources
                     .iter()
-                    .filter(|&&s| except.contains(&(z, s)))
+                    .filter(|&&s| except.contains(&CtorPair { from: z, to: s }))
                     .count();
                 if partly(from) {
-                    pairs.push((*p, z));
+                    pairs.push(CtorPair { from: *p, to: z });
                 }
                 if partly(to) {
-                    pairs.push((z, *p));
+                    pairs.push(CtorPair { from: z, to: *p });
                 }
             }
             if !pairs.is_empty() {
-                out.push(((*p, name.clone()), pairs));
+                out.push(AskedOf {
+                    product: (*p, name.clone()),
+                    pairs,
+                });
             }
         }
         out
@@ -593,21 +650,33 @@ impl Carry {
                         sel: GrantSel::Ctors([c].into_iter().collect()),
                     };
                     for p in from {
-                        let pairs = vec![(one(p.0), b.clone())];
+                        let pairs = vec![TargetPair {
+                            from: one(p.0),
+                            to: b.clone(),
+                        }];
                         note(
                             &mut unstated,
                             unstated_of(a.relation, p).asking(pairs, named),
                         );
                     }
                     for p in to {
-                        let pairs = vec![(a.clone(), one(p.0))];
+                        let pairs = vec![TargetPair {
+                            from: a.clone(),
+                            to: one(p.0),
+                        }];
                         note(
                             &mut unstated,
                             unstated_of(a.relation, p).asking(pairs, named),
                         );
                     }
-                    for (p, pairs) in apart {
-                        let pairs = pairs.into_iter().map(|(x, y)| (one(x), one(y))).collect();
+                    for AskedOf { product: p, pairs } in apart {
+                        let pairs = pairs
+                            .into_iter()
+                            .map(|CtorPair { from: x, to: y }| TargetPair {
+                                from: one(x),
+                                to: one(y),
+                            })
+                            .collect();
                         note(
                             &mut unstated,
                             unstated_of(a.relation, p).asking(pairs, named),
@@ -619,7 +688,7 @@ impl Carry {
                                 products
                                     .iter()
                                     .filter(|(_, y)| y != x)
-                                    .map(|&(_, y)| (*x, y)),
+                                    .map(|&(_, y)| CtorPair { from: *x, to: y }),
                             );
                         }
                     }

@@ -3,7 +3,7 @@ use super::placed::Placed;
 use super::*;
 use crate::ast::{CallArgs, Expr, ExprKind};
 use crate::kernel::{Agg, Prim};
-use crate::schema::Unbound;
+use crate::schema::{CtorField, Unbound};
 
 /// What the callee of a call denotes.
 pub(super) enum Callee {
@@ -242,7 +242,8 @@ impl Checker<'_> {
                 }
                 let ftys = ctor_fields(self.schema, d, args, c);
                 for (name, f) in fs {
-                    if let Some((_, t, _)) = ftys.iter().find(|(m, _, _)| *m == name.text) {
+                    if let Some(CtorField { ty: t, .. }) = ftys.iter().find(|f| f.name == name.text)
+                    {
                         self.literal_parts(f, t, literals, deferred, mine)?;
                     }
                 }

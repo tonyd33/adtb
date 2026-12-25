@@ -4,7 +4,7 @@ use adtb_lang::check::check_schema;
 use adtb_lang::parse::{Options, parse_schema};
 use adtb_lang::schema::{Committed, build};
 use adtb_lang::span::FileId;
-use adtb_lang::types::{Base, Ctors, Fields, Ty};
+use adtb_lang::types::{Base, Ctors, Fields, IntRange, Ty};
 
 use super::{STEPS, valid};
 use crate::exec::{F32, F64, Val};
@@ -22,7 +22,7 @@ fn schema(text: &str) -> Committed {
 fn scalar_cases() -> Vec<(Ty, Val, bool)> {
     let mut cases = Vec::new();
     for base in [Base::I8, Base::I16, Base::I32, Base::I64] {
-        let (lo, hi) = base.int_range().unwrap();
+        let IntRange { lo, hi } = base.int_range().unwrap();
         for n in [lo, hi] {
             cases.push((Ty::Base(base), Val::Int(n), true));
         }

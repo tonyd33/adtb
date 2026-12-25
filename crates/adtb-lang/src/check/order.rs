@@ -1,5 +1,6 @@
 use super::*;
 use crate::canon::decl_refs;
+use crate::elab::FileRef;
 
 /// Returns the indexes of the declarations of `file` in an order that adds each after the
 /// declarations it needs, `others` being the files of the other modules.
@@ -46,7 +47,12 @@ pub fn declaration_order(
             need(i, &r, soft);
         }
     }
-    for (f, span, r) in schema_refs(&schema) {
+    for FileRef {
+        file: f,
+        span,
+        to: r,
+    } in schema_refs(&schema)
+    {
         let holder = decls.iter().position(|d| {
             let at = d.span();
             at.start <= span.start && span.end <= at.end

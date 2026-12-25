@@ -1,3 +1,4 @@
+use super::CaseArm;
 use std::collections::{HashMap, HashSet};
 
 use crate::kernel::{Kind, Prim, Terms, Tm, Var};
@@ -98,7 +99,7 @@ impl Strata<'_> {
             },
             Kind::Case { scrutinee, arms } => positive.then(|| {
                 let mut ops = vec![(*scrutinee, Pos::Not("a scrutinee"))];
-                ops.extend(arms.iter().map(|(_, _, e)| (*e, pos)));
+                ops.extend(arms.iter().map(|a| (a.body, pos)));
                 ops
             }),
             Kind::Let(_, a, b) => {
@@ -304,7 +305,10 @@ impl Bounds<'_> {
             Kind::Case { scrutinee, arms } => {
                 let ts = self.taint(*scrutinee);
                 let mut r = Taint::None;
-                for (_, v, e) in arms {
+                for CaseArm {
+                    var: v, body: e, ..
+                } in arms
+                {
                     self.vars.insert(*v, ts);
                     r = r.max(self.taint(*e));
                 }
@@ -416,9 +420,9 @@ impl Bounds<'_> {
                 self.flow(*b);
             }
             Kind::Case { scrutinee, arms } => {
-                for (_, v, e) in arms {
-                    self.origins.insert(*v, vec![*scrutinee]);
-                    self.flow(*e);
+                for arm in arms {
+                    self.origins.insert(arm.var, vec![*scrutinee]);
+                    self.flow(arm.body);
                 }
             }
             Kind::Singleton(x)

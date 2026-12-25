@@ -1,5 +1,7 @@
+use super::model::Replay;
 use super::*;
 use crate::canon;
+use crate::elab::FileRef;
 
 impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
@@ -18,7 +20,7 @@ impl Source {
                 canon::decl_names(schema, module, d, &mut out[file.get() as usize]);
             }
         }
-        for (file, span, r) in check::schema_refs(schema) {
+        for FileRef { file, span, to: r } in check::schema_refs(schema) {
             if let Some(names) = out.get_mut(file.get() as usize) {
                 names.note(schema, span, &r);
             }
@@ -45,7 +47,7 @@ impl Logged {
 
     /// Returns the source before this migration's first operator and after each.
     pub fn states(&self) -> Replaying<Vec<Source>> {
-        Ok(model::replay(self)?.0)
+        Ok(model::replay(self)?.states)
     }
 
     /// Returns the source before operator `k` of this migration and the steps operator `k` takes
@@ -53,7 +55,11 @@ impl Logged {
     ///
     /// Fail with the refusals of the operators that do not apply, or why the steps fail.
     pub fn stepped(&self, k: usize) -> Replaying<(Source, Vec<Step>)> {
-        let (mut states, _, mut got) = model::replay(self)?;
+        let Replay {
+            mut states,
+            mut got,
+            ..
+        } = model::replay(self)?;
         let m = model::logged_file(self);
         let steps = got.op_steps(&m).into_iter().nth(k);
         let steps = steps.ok_or_else(|| {

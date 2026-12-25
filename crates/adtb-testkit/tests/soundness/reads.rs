@@ -318,7 +318,11 @@ impl Seen<'_> {
             let def = self.schema.relation(r).elem_def;
             for (f, _) in self.schema.ty(def).field_refs() {
                 if f.ctor().is_none_or(|k| k == c) {
-                    at.charged.insert((r, c, f));
+                    at.charged.insert(Charge {
+                        rel: r,
+                        ctor: c,
+                        field: f,
+                    });
                 }
             }
         }
@@ -395,7 +399,11 @@ impl Observe for Seen<'_> {
         let mut at = self.at.borrow_mut();
         at.fields.insert(f);
         if let Some((r, c)) = self.stored(value, base) {
-            at.charged.insert((r, c, f));
+            at.charged.insert(Charge {
+                rel: r,
+                ctor: c,
+                field: f,
+            });
             at.read_rels.insert(r);
         }
         if let Some(top) = at.stack.last_mut() {
@@ -491,7 +499,7 @@ impl Observe for Seen<'_> {
     fn chose(&self, terms: &Terms, t: Tm) {
         let mut at = self.at.borrow_mut();
         if let Kind::Case { arms, .. } = terms.kind(t) {
-            if arms.iter().all(|&(_, _, b)| b == arms[0].2) {
+            if arms.iter().all(|a| a.body == arms[0].body) {
                 return;
             }
             at.matched = true;
@@ -592,7 +600,12 @@ fn granted(
             fields.entry(target(*r, c).1).or_default();
         }
     }
-    for &(r, c, f) in rs.charged().keys() {
+    for &Charge {
+        rel: r,
+        ctor: c,
+        field: f,
+    } in rs.charged().keys()
+    {
         let (t, id) = field(r, c, f);
         fields.entry(t).or_default().insert(id);
     }
@@ -621,7 +634,12 @@ fn granted(
         ));
     }
     let mut refused = 0;
-    for &(r, c, f) in observed {
+    for &Charge {
+        rel: r,
+        ctor: c,
+        field: f,
+    } in observed
+    {
         let name = &schema.ty(f.def()).field_def(f).name;
         if schema.relation(r).key.contains(name) {
             continue;
@@ -645,9 +663,13 @@ fn granted(
 /// neither ranged over with every constructor nor reached by a dereference.
 fn selected_read(at: &Recorded) -> bool {
     !at.derefs
-        && at.charged.iter().any(|(r, c, _)| {
-            !at.unselected.contains(r) && at.selected.get(r).is_some_and(|cs| cs.contains(c))
-        })
+        && at.charged.iter().any(
+            |Charge {
+                 rel: r, ctor: c, ..
+             }| {
+                !at.unselected.contains(r) && at.selected.get(r).is_some_and(|cs| cs.contains(c))
+            },
+        )
 }
 
 /// What the judge looks up in the schema: the relations of each row type, and the two relations
@@ -774,7 +796,12 @@ impl Run {
                 missed.push(format!("type {} used whole", schema.ty(*d).name));
             }
         }
-        for c @ &(r, k, f) in &at.charged {
+        for c @ &Charge {
+            rel: r,
+            ctor: k,
+            field: f,
+        } in &at.charged
+        {
             if !rs.charged().contains_key(c) {
                 let rel = schema.relation(r);
                 let ctor = &schema.ty(rel.elem_def).ctors()[k as usize].name;

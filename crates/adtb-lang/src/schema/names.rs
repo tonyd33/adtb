@@ -3,11 +3,18 @@ use crate::ast::{CtorSel, Expr, ExprKind};
 use crate::ids::Rule;
 use crate::types::RelId;
 
+/// The name of a generated constraint within its module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleName {
+    pub module: String,
+    pub name: String,
+}
+
 impl Schema {
     /// Returns the module of generated constraint `rule` and its canonical name within it.
     ///
     /// Precondition: `rule` is a constraint this schema generates.
-    pub fn rule_name(&self, rule: Rule) -> (String, String) {
+    pub fn rule_name(&self, rule: Rule) -> RuleName {
         let of_rel = |rel: RelId| {
             let r = self.relation(rel);
             (self.module(r.module).name.clone(), r.name.as_str())
@@ -15,7 +22,10 @@ impl Schema {
         match rule {
             Rule::Key(rel) => {
                 let (m, r) = of_rel(rel);
-                (m, format!("{r}.key"))
+                RuleName {
+                    module: m,
+                    name: format!("{r}.key"),
+                }
             }
             Rule::Unique(rel, at) => {
                 let (m, _) = of_rel(rel);
@@ -24,21 +34,30 @@ impl Schema {
                     .strip_prefix(&format!("{m}::"))
                     .expect("a unique's name is qualified by its module")
                     .to_string();
-                (m, name)
+                RuleName { module: m, name }
             }
             Rule::Reference(rel, f) => {
                 let (m, r) = of_rel(rel);
                 let td = self.ty(f.def());
                 let field = &td.field_def(f).name;
                 match f.ctor().and_then(|c| td.ctor_at(c)) {
-                    None => (m, format!("{r}.{field}")),
-                    Some(c) => (m, format!("{r}.{}.{field}", td.ctor_def(c).name)),
+                    None => RuleName {
+                        module: m,
+                        name: format!("{r}.{field}"),
+                    },
+                    Some(c) => RuleName {
+                        module: m,
+                        name: format!("{r}.{}.{field}", td.ctor_def(c).name),
+                    },
                 }
             }
             Rule::Domain(def) => {
                 let td = self.ty(def);
                 let m = self.module(td.module).name.clone();
-                (m, format!("{}.domain", td.name))
+                RuleName {
+                    module: m,
+                    name: format!("{}.domain", td.name),
+                }
             }
         }
     }

@@ -256,7 +256,7 @@ impl<R: Runtime> WritePath<R> {
             .map(|(n, t)| (normal.params()[*n], t.clone()))
             .collect();
         let item = *item;
-        (normal.into_parts().0, item, params)
+        (normal.into_parts().terms, item, params)
     }
 }
 

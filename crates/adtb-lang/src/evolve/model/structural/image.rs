@@ -1,11 +1,11 @@
 use crate::ast;
-use crate::canon::Names;
-use crate::evolve::RowMap;
-use crate::evolve::carry::{Given, Reaches, Structural};
+use crate::canon::{Names, TiedName};
+use crate::evolve::carry::{Given, GivenField, Reach, Reaches, Structural};
 use crate::evolve::ctor::arm_branches;
 use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::reselect::reselected;
 use crate::evolve::model::*;
+use crate::evolve::{RowMap, Unnested};
 use crate::schema::{FieldDef, Schema};
 use crate::span::Span;
 use crate::types::{KeyCtors, RelRef};
@@ -27,6 +27,13 @@ pub(in crate::evolve::model) struct Image {
     named: Vec<u64>,
 }
 
+/// A source path given whole to a product path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CarriedPath {
+    pub(super) from: Path,
+    pub(super) to: Path,
+}
+
 /// Rows of `source` that one branch of a routing arm sends on.
 #[derive(Debug)]
 pub(in crate::evolve::model) struct Route {
@@ -34,7 +41,7 @@ pub(in crate::evolve::model) struct Route {
     /// The product the branch writes out, `None` for a body that writes out no one product.
     product: Option<u64>,
     /// Each source path the branch gives whole to a product path, in the order it gives them.
-    carried: Vec<(Path, Path)>,
+    carried: Vec<CarriedPath>,
     /// Each source field the arm's pattern fixes, with the value it fixes it to.
     fixed: Vec<(u64, Fixed)>,
     /// The product the arm's body writes as one constructor in any record form, `None` for a
@@ -49,13 +56,20 @@ pub(in crate::evolve::model) struct Route {
     arm: Option<usize>,
 }
 
+/// A field a pattern fixes.
+#[derive(Debug)]
+pub(in crate::evolve::model) struct FixedField {
+    /// The span of its name.
+    pub(in crate::evolve::model) span: Span,
+    pub(in crate::evolve::model) value: Fixed,
+}
+
 /// A value a routing pattern fixes a field to: the span of its literal or constructor, and, for
-/// a constructor pattern with a record, each field it fixes in turn, by the id the routing's
-/// check resolved it to and the span of its name.
+/// a constructor pattern with a record, each field it fixes in turn.
 #[derive(Debug)]
 pub(in crate::evolve::model) struct Fixed {
     at: Span,
-    fields: Option<Vec<(u64, Span, Fixed)>>,
+    fields: Option<Vec<FixedField>>,
 }
 
 impl Fixed {
@@ -76,7 +90,11 @@ impl Fixed {
                 let fixes = |x: &ast::FieldPat| match x.usage() {
                     ast::FieldUse::Fixes(v) => {
                         let at = x.field.span;
-                        Some((field_at(names, at)?, at, Fixed::of(names, v)?))
+                        field_at(names, at)?;
+                        Some(FixedField {
+                            span: at,
+                            value: Fixed::of(names, v)?,
+                        })
                     }
                     _ => None,
                 };
@@ -105,13 +123,13 @@ impl Fixed {
 
     /// Returns each field a constructor pattern with a record fixes, with the span of its name
     /// and its value.
-    pub(in crate::evolve::model) fn fields(&self) -> Option<&[(u64, Span, Fixed)]> {
+    pub(in crate::evolve::model) fn fields(&self) -> Option<&[FixedField]> {
         self.fields.as_deref()
     }
 }
 
 impl Route {
-    fn new(source: u64, product: Option<u64>, carried: Vec<(Path, Path)>) -> Route {
+    fn new(source: u64, product: Option<u64>, carried: Vec<CarriedPath>) -> Route {
         Route {
             source,
             product,
@@ -146,20 +164,32 @@ impl Route {
 
     /// Returns the product field the route gives source field `f` whole.
     pub(in crate::evolve::model) fn carries(&self, f: u64) -> Option<u64> {
-        let whole = |(from, to): &&(Path, Path)| *from == Path::whole(f) && to.inner.is_none();
-        self.carried.iter().find(whole).map(|(_, to)| to.field)
+        let whole =
+            |CarriedPath { from, to }: &&CarriedPath| *from == Path::whole(f) && to.inner.is_none();
+        self.carried.iter().find(whole).map(|c| c.to.field)
     }
 }
 
-/// A source, a product field that tells the sources apart, and the value the source's rows give
-/// it.
-pub(super) type Tag = (u64, u64, Term);
+/// A product field that tells the sources apart, and the value the rows of `source` give it.
+#[derive(Clone, Debug)]
+pub(super) struct Tag {
+    pub(super) source: u64,
+    pub(super) field: u64,
+    pub(super) value: Term,
+}
+
+/// A field of a value constructor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InnerField {
+    ctor: u64,
+    field: u64,
+}
 
 /// A field, and within its value one field of a value constructor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Path {
     field: u64,
-    inner: Option<(u64, u64)>,
+    inner: Option<InnerField>,
 }
 
 impl Path {
@@ -170,7 +200,7 @@ impl Path {
     fn within(field: u64, v: u64, g: u64) -> Path {
         Path {
             field,
-            inner: Some((v, g)),
+            inner: Some(InnerField { ctor: v, field: g }),
         }
     }
 
@@ -183,9 +213,9 @@ impl Path {
     fn starts(&self, names: &[&[Obj]]) -> bool {
         let holds = |k: usize, o: Obj| names.get(k).is_some_and(|n| n.contains(&o));
         holds(0, (Space::Field, self.field))
-            && self
-                .inner
-                .is_none_or(|(v, g)| holds(1, (Space::Shared, v)) && holds(2, (Space::Field, g)))
+            && self.inner.is_none_or(|InnerField { ctor: v, field: g }| {
+                holds(1, (Space::Shared, v)) && holds(2, (Space::Field, g))
+            })
     }
 }
 
@@ -226,7 +256,8 @@ impl Image {
     /// the nest gives each field of `source`, in the order of the source's fields.
     pub(super) fn wrapped(&self, source: u64) -> Option<(u64, Vec<u64>)> {
         let r = self.routes.iter().find(|r| r.source == source)?;
-        let fields = (r.carried.iter()).filter_map(|(_, to)| to.inner.map(|(_, g)| g));
+        let fields =
+            (r.carried.iter()).filter_map(|c| c.to.inner.map(|InnerField { field: g, .. }| g));
         Some((r.held?, fields.collect()))
     }
 
@@ -250,7 +281,10 @@ impl Image {
                 def,
                 from: super::ctor_in(schema, c),
                 products: (routes.iter())
-                    .map(|&(_, v, p)| (cat_ctor(v), cat_ctor(p)))
+                    .map(|&(_, v, p)| Unnested {
+                        inner: cat_ctor(v),
+                        product: cat_ctor(p),
+                    })
                     .collect(),
             }),
             _ => broken("a row map of an image routed by match"),
@@ -293,15 +327,15 @@ impl Image {
         let (f, _) = self.tag()?;
         self.tags
             .iter()
-            .find(|x| x.0 == source && x.1 == f)
-            .map(|x| &x.2)
+            .find(|x| x.source == source && x.field == f)
+            .map(|x| &x.value)
     }
 
     /// Returns the product fields that tell the sources apart, in the order a unique keyed by
     /// them lists them.
     pub(super) fn told(&self) -> Vec<u64> {
         let mut out = Vec::new();
-        for &(_, f, _) in &self.tags {
+        for &Tag { field: f, .. } in &self.tags {
             if !out.contains(&f) {
                 out.push(f);
             }
@@ -318,8 +352,8 @@ impl Image {
         product: u64,
     ) -> Option<u64> {
         self.between(model.fields[&f].owner, product)
-            .find(|(from, _)| *from == Path::whole(f))
-            .map(|(_, to)| to.field)
+            .find(|c| c.from == Path::whole(f))
+            .map(|c| c.to.field)
     }
 
     /// Returns each source with each product its rows reach, and, for each source, product and
@@ -331,15 +365,24 @@ impl Image {
         let mut given = Given::new();
         for r in &self.routes {
             for p in r.product.map_or_else(|| self.products.clone(), |p| vec![p]) {
-                reaches.insert((r.source, p));
+                reaches.insert(Reach {
+                    source: r.source,
+                    product: p,
+                });
                 for g in model.ctors[&p].fields.iter().flatten() {
-                    let entries = given.entry((r.source, p, *g)).or_default();
-                    let into = r.carried.iter().filter(|(_, to)| to.field == *g);
+                    let entries = given
+                        .entry(GivenField {
+                            source: r.source,
+                            product: p,
+                            field: *g,
+                        })
+                        .or_default();
+                    let into = r.carried.iter().filter(|c| c.to.field == *g);
                     if self.op == Structural::Nest {
-                        entries.extend(into.map(|(from, _)| Some(from.field)));
+                        entries.extend(into.map(|c| Some(c.from.field)));
                     } else {
-                        let whole = into.clone().find(|(_, to)| to.inner.is_none());
-                        entries.push(whole.map(|(from, _)| from.field));
+                        let whole = into.clone().find(|c| c.to.inner.is_none());
+                        entries.push(whole.map(|c| c.from.field));
                     }
                 }
             }
@@ -354,10 +397,10 @@ impl Image {
 
     /// Returns the source and product paths of the first route from `source` to `product` whose
     /// source path clause element `e` starts with.
-    pub(super) fn take(&self, source: u64, product: u64, e: &Term) -> Option<&(Path, Path)> {
+    pub(super) fn take(&self, source: u64, product: u64, e: &Term) -> Option<&CarriedPath> {
         let names = e.path();
         self.between(source, product)
-            .find(|(from, _)| from.starts(&names))
+            .find(|c| c.from.starts(&names))
     }
 
     /// Returns whether clause element `e` starts at a field of the header.
@@ -368,7 +411,7 @@ impl Image {
             .is_some_and(|n| header.any(|&h| n.contains(&(Space::Field, h))))
     }
 
-    fn between(&self, source: u64, product: u64) -> impl Iterator<Item = &(Path, Path)> {
+    fn between(&self, source: u64, product: u64) -> impl Iterator<Item = &CarriedPath> {
         self.routes
             .iter()
             .filter(move |r| r.source == source && r.product == Some(product))
@@ -379,11 +422,12 @@ impl Image {
     /// `e` starts with to a field of another name.
     pub(super) fn renames(&self, model: &Model, source: u64, product: u64, e: &Term) -> bool {
         let names = e.path();
-        self.between(source, product).any(|(from, to)| {
-            from.inner.is_none()
-                && from.starts(&names)
-                && model.fields[&from.field].name != model.fields[&to.field].name
-        })
+        self.between(source, product)
+            .any(|CarriedPath { from, to }| {
+                from.inner.is_none()
+                    && from.starts(&names)
+                    && model.fields[&from.field].name != model.fields[&to.field].name
+            })
     }
 
     /// Returns the one product field that tells the sources apart and the value each source's
@@ -396,8 +440,8 @@ impl Image {
         let value = |s: &u64| {
             self.tags
                 .iter()
-                .find(|x| x.0 == *s && x.1 == f)
-                .map(|x| &x.2)
+                .find(|x| x.source == *s && x.field == f)
+                .map(|x| &x.value)
         };
         Some((f, self.sources.iter().map(value).collect::<Option<_>>()?))
     }
@@ -414,7 +458,7 @@ impl Model {
             o.0 == Space::Field && (self.fields.get(&o.1)).is_some_and(|f| kept.contains(&f.owner))
         }));
         let mut out = Term::names(ids, &self.fields[&to[0].field].name);
-        if let Some((v, g)) = to[0].inner {
+        if let Some(InnerField { ctor: v, field: g }) = to[0].inner {
             out.push(".");
             out.append(Term::name((Space::Shared, v), &self.ctors[&v].name));
             out.push(".");
@@ -466,7 +510,10 @@ impl Model {
                         .filter_map(|(g, f)| {
                             let from = source_field(f.as_deref()?)?;
                             let to = self.field_of(t, Some(product?), g)?;
-                            Some((Path::whole(from), Path::whole(to)))
+                            Some(CarriedPath {
+                                from: Path::whole(from),
+                                to: Path::whole(to),
+                            })
                         })
                         .collect();
                     let mut route = Route::new(s, product, carried);
@@ -509,7 +556,7 @@ impl Model {
         let m = &self.ctors[&c].name;
         let discs: Vec<&str> = tags
             .iter()
-            .map(|x| self.fields[&x.1].name.as_str())
+            .map(|x| self.fields[&x.field].name.as_str())
             .collect();
         let def = super::def_in(ps, t);
         let td = ps.ty(def);
@@ -540,7 +587,10 @@ impl Model {
                 let to = self.field_of(t, Some(c), &f.name);
                 match (counterpart, self.field_of(t, Some(s), &f.name), to) {
                     (Some(g), Some(from), Some(to)) if g.ty.alike_keyed(&f.ty, &keys) => {
-                        carried.push((Path::whole(from), Path::whole(to)));
+                        carried.push(CarriedPath {
+                            from: Path::whole(from),
+                            to: Path::whole(to),
+                        });
                     }
                     _ => {
                         return refuse(format!(
@@ -588,7 +638,10 @@ impl Model {
                 let Some(g) = self.field_of(inner, Some(v), &self.fields[&f].name) else {
                     return broken("a nested field the nesting field's sum does not hold");
                 };
-                carried.push((Path::whole(f), Path::within(field, v, g)));
+                carried.push(CarriedPath {
+                    from: Path::whole(f),
+                    to: Path::within(field, v, g),
+                });
             }
             let mut route = Route::new(s, Some(c), carried);
             route.held = Some(v);
@@ -614,7 +667,10 @@ impl Model {
         for (&v, &p) in inner.iter().zip(made) {
             let own = self.ctors[&p].fields.iter().flatten();
             let carried = (self.ctors[&v].fields.iter().flatten().zip(own))
-                .map(|(&g, &f)| (Path::within(field, v, g), Path::whole(f)))
+                .map(|(&g, &f)| CarriedPath {
+                    from: Path::within(field, v, g),
+                    to: Path::whole(f),
+                })
                 .collect();
             let mut route = Route::new(c, Some(p), carried);
             route.held = Some(v);
@@ -630,7 +686,7 @@ impl Model {
 
 /// Returns the one field `names` resolves the name at `at` to.
 fn field_at(names: &Names, at: Span) -> Option<u64> {
-    let (_, ids, _) = (names.ids_within(at.range())).find(|n| n.0 == at.range())?;
+    let TiedName { ids, .. } = (names.ids_within(at.range())).find(|n| n.range == at.range())?;
     match ids.iter().collect::<Vec<_>>().as_slice() {
         [(Space::Field, f)] => Some(*f),
         _ => None,

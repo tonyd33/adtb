@@ -10,6 +10,13 @@ pub struct Scope {
     functions: BTreeSet<FnId>,
 }
 
+/// What a scope holds of the restricted modules.
+pub(crate) struct HeldInScope<'a> {
+    pub(crate) types: &'a BTreeSet<TypeId>,
+    pub(crate) relations: &'a BTreeSet<RelId>,
+    pub(crate) functions: &'a BTreeSet<FnId>,
+}
+
 impl Scope {
     /// Returns the scope restricting every user module of `schema` to `types`, `relations` and
     /// `functions`.
@@ -31,8 +38,12 @@ impl Scope {
     }
 
     /// Returns the types, relation variables and functions of a restricted module it holds.
-    pub(crate) fn held(&self) -> (&BTreeSet<TypeId>, &BTreeSet<RelId>, &BTreeSet<FnId>) {
-        (&self.types, &self.relations, &self.functions)
+    pub(crate) fn held(&self) -> HeldInScope<'_> {
+        HeldInScope {
+            types: &self.types,
+            relations: &self.relations,
+            functions: &self.functions,
+        }
     }
 
     fn type_open(&self, m: ModuleId, t: TypeId) -> bool {

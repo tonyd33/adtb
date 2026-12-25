@@ -65,15 +65,21 @@ impl Printed {
     pub(super) fn name(&mut self, s: &str, from: Option<std::ops::Range<usize>>) {
         let start = self.text.len();
         self.text.push_str(s);
-        (self.fine).extend(from.map(|f| (start..self.text.len(), f, Some(false))));
+        (self.fine).extend(from.map(|f| Fine {
+            printed: start..self.text.len(),
+            copied: f,
+            pun: Some(false),
+        }));
     }
 
     /// Record that the text from `start` on copies each of `from`, ranges of the migration's
     /// text.
     fn copies(&mut self, start: usize, from: &[std::ops::Range<usize>]) {
         let end = self.text.len();
-        self.origins
-            .extend(from.iter().map(|f| (start..end, f.clone())));
+        self.origins.extend(from.iter().map(|f| Origin {
+            printed: start..end,
+            copied: f.clone(),
+        }));
     }
 
     pub(super) fn term(&mut self, t: &Term, model: &Model) {
@@ -141,8 +147,11 @@ impl Model {
         }
         let from = self.naming.origins(Holder::Decl(self.decls[i].item));
         if let Item::Held(..) = self.decls[i].item {
-            out.fine
-                .extend(from.iter().map(|f| (0..f.len(), f.clone(), None)));
+            out.fine.extend(from.iter().map(|f| Fine {
+                printed: 0..f.len(),
+                copied: f.clone(),
+                pun: None,
+            }));
         }
         out.copies(0, from);
         out
@@ -357,7 +366,14 @@ impl Model {
     /// Returns the write states as a schema takes them.
     pub(super) fn schema_states(&self) -> schema::States {
         let mut states = schema::States::default();
-        for (&(r, c), s) in &self.states {
+        for (
+            &CtorOf {
+                relation: r,
+                ctor: c,
+            },
+            s,
+        ) in &self.states
+        {
             states.set_relation(cat_rel(r), cat_ctor(c), s.stage);
         }
         for (&c, s) in &self.value_states {

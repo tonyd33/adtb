@@ -10,11 +10,12 @@ pub(super) use image::{Fixed, Image};
 
 use super::indexes::Part;
 use super::op::{Res, refuse, refuse_at};
-use super::reselect::{Edit, reselected, sel_range};
+use super::reselect::{Edit, RelationName, reselected, sel_range};
 use super::run::{Built, Run};
 use super::*;
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
+use crate::elab::FileRef;
 use crate::evolve::carry::{self, Carry, Plan, Structural};
 use crate::evolve::text::ctor_extent;
 use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
@@ -60,13 +61,21 @@ pub(super) fn sel_text<S: AsRef<str>>(names: &[S]) -> String {
     }
 }
 
+/// The constructors a selection names.
+pub(super) struct SelectedCtors {
+    /// In declaration order.
+    pub(super) declared: Vec<u64>,
+    /// As the selection names them.
+    pub(super) named: Vec<u64>,
+}
+
 impl Model {
     /// Returns the clause of a relation variable over `t` whose scope reaches the constructors
     /// `gone`, by relation and position, with its kind, elements as printed, scope reached and
     /// scope rewritten with `by` in place of each of `gone` it lists, `None` when it lists none.
     fn scoped(&self, built: &Built, t: u64, gone: &[u64], by: &[u64]) -> Vec<Scoped> {
         let mut out = Vec::new();
-        for (r, ..) in self.rels_of(built, t) {
+        for RelationName { id: r, .. } in self.rels_of(built, t) {
             for (k, h) in self.relations[&r].indexes() {
                 out.push(Scoped {
                     relation: r,
@@ -117,7 +126,7 @@ impl Model {
 
     /// Returns the constructors of type `t` that `sel` names, in declaration order, and as `sel`
     /// names them.
-    pub(super) fn sources(&self, t: u64, sel: &CtorSel) -> Res<(Vec<u64>, Vec<u64>)> {
+    pub(super) fn sources(&self, t: u64, sel: &CtorSel) -> Res<SelectedCtors> {
         let all = self.ctors_of(t);
         let mut at = Vec::new();
         for x in sel.idents() {
@@ -137,7 +146,10 @@ impl Model {
         let named = at.iter().map(|&k| all[k]).collect();
         at.sort_unstable();
         at.dedup();
-        Ok((at.into_iter().map(|k| all[k]).collect(), named))
+        Ok(SelectedCtors {
+            declared: at.into_iter().map(|k| all[k]).collect(),
+            named,
+        })
     }
 
     /// Refuse a constructor named `d`'s name that type `t` already has.
@@ -184,13 +196,16 @@ impl Model {
         let mut owners: Vec<(Option<u64>, String)> = self
             .rels_of(built, t)
             .into_iter()
-            .map(|(r, _, name)| (Some(r), name))
+            .map(|RelationName { id: r, name, .. }| (Some(r), name))
             .collect();
         owners.push((None, self.types[&t].name.clone()));
         let mut out = Vec::new();
         for (owner, shown) in owners {
             let state = |c: u64| match owner {
-                Some(r) => self.states.get(&(r, c)),
+                Some(r) => self.states.get(&CtorOf {
+                    relation: r,
+                    ctor: c,
+                }),
                 None => self.value_states.get(&c),
             };
             let of: Vec<Stage> = sources
@@ -219,7 +234,13 @@ impl Model {
             for &(owner, stage) in stages {
                 let state = State { stage, since };
                 match owner {
-                    Some(r) => self.states.insert((r, p), state),
+                    Some(r) => self.states.insert(
+                        CtorOf {
+                            relation: r,
+                            ctor: p,
+                        },
+                        state,
+                    ),
                     None => self.value_states.insert(p, state),
                 };
             }
@@ -328,7 +349,7 @@ impl Model {
         let relations: Vec<(u64, String)> = self
             .rels_of(built, t)
             .into_iter()
-            .map(|(r, _, n)| (r, n))
+            .map(|RelationName { id: r, name: n, .. }| (r, n))
             .collect();
         let mut sets = BTreeMap::new();
         for (r, _) in &relations {
@@ -427,8 +448,8 @@ impl Model {
         let gone_ix: Vec<u32> = gone.iter().map(|&c| ctor_in(schema, c)).collect();
         let noted: BTreeSet<(FileId, u32)> = check::schema_refs(schema)
             .into_iter()
-            .filter(|(_, _, r)| matches!(r, Ref::Ctor(d, c) if *d == def && gone_ix.contains(c)))
-            .map(|(f, s, _)| (f, s.start))
+            .filter(|FileRef { to: r, .. }| matches!(r, Ref::Ctor(d, c) if *d == def && gone_ix.contains(c)))
+            .map(|FileRef { file: f, span: s, .. }| (f, s.start))
             .collect();
         let tname = &self.types[&t].name;
         let tmodule = self.module_of((Space::Shared, t)).unwrap_or_default();

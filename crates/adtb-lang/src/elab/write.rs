@@ -311,6 +311,49 @@ fn payload_lits(rec: Option<&RecordExpr>) -> Option<Payload> {
     Some(out)
 }
 
+/// The relation an insert writes, the type of the rows it takes and how many constructors they
+/// may have.
+struct Target {
+    rel: RelId,
+    row_ty: Ty,
+    ctors: usize,
+}
+
+/// An upsert checked.
+struct Upserted {
+    tm: Tm,
+    /// Its binding's type, or why `let` cannot bind it.
+    binding: R<Ty>,
+    effect: Effect,
+    rel: RelId,
+}
+
+/// The rows an `update .. in` or `delete .. in` ranges over.
+struct Ranged {
+    rel: RelId,
+    rows: Out,
+    /// A row's type.
+    elem: Ty,
+}
+
+/// An update checked.
+struct Updated {
+    rel: RelId,
+    /// The old rows.
+    rows: Tm,
+    /// The function giving a row its new value.
+    new: Tm,
+    /// The new values' type.
+    ty: Ty,
+}
+
+/// A write bound by `let`: how it binds, the bound type and the relation written.
+pub(super) struct LetParts {
+    pub(super) kind: LetKind,
+    pub(super) ty: Ty,
+    pub(super) rel: RelId,
+}
+
 impl Checker<'_> {
     pub(super) fn singleton(&mut self, x: Tm, elem: &Ty) -> Tm {
         self.singleton_checked(x, Ty::Set(Box::new(elem.clone())))
@@ -389,7 +432,9 @@ impl Checker<'_> {
                 upsert: Some(u),
                 rejects,
             } => {
-                let (tm, _, eff, _) = self.upsert(target, *from, source, u, w.span)?;
+                let Upserted {
+                    tm, effect: eff, ..
+                } = self.upsert(target, *from, source, u, w.span)?;
                 let tm = match rejects {
                     Some(j) => self.rejects(j, tm, source, *from, w.span)?,
                     None => tm,
@@ -402,8 +447,12 @@ impl Checker<'_> {
                 filter,
                 value,
             } => {
-                let (rel, rows, f, new_ty) =
-                    self.update(binder, source.as_ref(), filter.as_ref(), value)?;
+                let Updated {
+                    rel,
+                    rows,
+                    new: f,
+                    ty: new_ty,
+                } = self.update(binder, source.as_ref(), filter.as_ref(), value)?;
                 let tm = self.b().replace(rel, rows, f);
                 Ok((tm, Effect::wrote(rel, new_ty)))
             }
@@ -456,7 +505,7 @@ impl Checker<'_> {
     }
 
     /// Resolve an insert's target to its relation and row type.
-    fn target(&mut self, target: &ast::RelationRef) -> R<(RelId, Ty, usize)> {
+    fn target(&mut self, target: &ast::RelationRef) -> R<Target> {
         let rel = match self.lookup_value(&target.relation) {
             Ok(ValueDef::Relation(r)) => r,
             Ok(_) => {
@@ -483,7 +532,11 @@ impl Checker<'_> {
             None => self.schema.ty(def).ctors().len(),
         };
         let row_ty = row_ty(&r.elem, ctors);
-        Ok((rel, row_ty, n))
+        Ok(Target {
+            rel,
+            row_ty,
+            ctors: n,
+        })
     }
 
     /// Check an insert's rows, filling what the relation supplies.
@@ -494,7 +547,11 @@ impl Checker<'_> {
         source: &Expr,
         span: Span,
     ) -> R<Proposed> {
-        let (rel, row_ty, n) = self.target(target)?;
+        let Target {
+            rel,
+            row_ty,
+            ctors: n,
+        } = self.target(target)?;
         let site = Site { rel, old: None };
         if !from {
             if n > 1 {
@@ -777,7 +834,7 @@ impl Checker<'_> {
         Ok(self.b().rejects(into, insert))
     }
 
-    /// Check an upsert. Returns its write, its binding's type or why `let` cannot bind it, its effect and its relation.
+    /// Check an upsert.
     fn upsert(
         &mut self,
         target: &ast::RelationRef,
@@ -785,7 +842,7 @@ impl Checker<'_> {
         source: &Expr,
         u: &ast::Upsert,
         span: Span,
-    ) -> R<(Tm, R<Ty>, Effect, RelId)> {
+    ) -> R<Upserted> {
         let p = self.proposed(target, from, source, span)?;
         let r = self.schema.relation(p.rel);
         let def = r.elem_def;
@@ -859,7 +916,12 @@ impl Checker<'_> {
         let tm = self
             .b()
             .upsert(p.rel, rows, on, old, new, otherwise, p.single);
-        Ok((tm, binding, Effect::done().either(eff), p.rel))
+        Ok(Upserted {
+            tm,
+            binding,
+            effect: Effect::done().either(eff),
+            rel: p.rel,
+        })
     }
 
     /// The type of the row an upsert binds: the target's row type joined with the new values its
@@ -929,7 +991,7 @@ impl Checker<'_> {
     }
 
     /// The rows of `R` an `update ... in` or `delete ... in` ranges over.
-    fn ranged(&mut self, source: &Expr, what: &str) -> R<(RelId, Out, Ty)> {
+    fn ranged(&mut self, source: &Expr, what: &str) -> R<Ranged> {
         once(source, self.once)?;
         let o = self.synth(source)?;
         if o.provenance == Provenance::Proposed {
@@ -942,7 +1004,7 @@ impl Checker<'_> {
         }
         let elem = self.elem_ty(&o.ty);
         match (o.rows, elem) {
-            (Some(rel), Some(elem @ Ty::Data { .. })) => Ok((rel, o, elem)),
+            (Some(rel), Some(elem @ Ty::Data { .. })) => Ok(Ranged { rel, rows: o, elem }),
             _ => Err(diag(
                 source.span,
                 format!(
@@ -982,17 +1044,17 @@ impl Checker<'_> {
         }
     }
 
-    /// Check an update. Returns its relation, old rows, new-value function and new values' type.
+    /// Check an update.
     fn update(
         &mut self,
         binder: &ast::Ident,
         source: Option<&Expr>,
         filter: Option<&Expr>,
         value: &Expr,
-    ) -> R<(RelId, Tm, Tm, Ty)> {
+    ) -> R<Updated> {
         let (rel, rows, elem, x) = match source {
             Some(src) => {
-                let (rel, o, elem) = self.ranged(src, "update")?;
+                let Ranged { rel, rows: o, elem } = self.ranged(src, "update")?;
                 self.scope.push();
                 let x = self.bind(&binder.text, elem.clone(), Some(rel), Provenance::Snapshot);
                 let rows = match filter {
@@ -1043,7 +1105,12 @@ impl Checker<'_> {
         let f = self
             .b()
             .lam(x, new.tm, Ty::Fn(Box::new(elem), Box::new(whole)));
-        Ok((rel, rows, f, new.ty))
+        Ok(Updated {
+            rel,
+            rows,
+            new: f,
+            ty: new.ty,
+        })
     }
 
     /// `for x' in rows do if p then {x'} else {}`, `p` checked with `x` in scope.
@@ -1068,7 +1135,7 @@ impl Checker<'_> {
     ) -> R<(RelId, Tm)> {
         match source {
             Some(src) => {
-                let (rel, o, elem) = self.ranged(src, "delete")?;
+                let Ranged { rel, rows: o, elem } = self.ranged(src, "delete")?;
                 let rows = match filter {
                     Some(p) => {
                         self.scope.push();
@@ -1140,8 +1207,8 @@ impl Checker<'_> {
     }
 
     /// Check `let name = w` in a block, then the items after it.
-    /// Check a write bound by `let`: how it binds, the bound type and relation.
-    pub(super) fn let_parts(&mut self, w: &Write) -> R<(LetKind, Ty, RelId)> {
+    /// Check a write bound by `let`.
+    pub(super) fn let_parts(&mut self, w: &Write) -> R<LetParts> {
         match &w.kind {
             WriteKind::Insert {
                 target,
@@ -1156,15 +1223,15 @@ impl Checker<'_> {
                 } else {
                     Ty::Set(Box::new(p.row_ty.clone()))
                 };
-                Ok((
-                    LetKind::Insert {
+                Ok(LetParts {
+                    kind: LetKind::Insert {
                         rel: p.rel,
                         value: p.value,
                         single: p.single,
                     },
                     ty,
-                    p.rel,
-                ))
+                    rel: p.rel,
+                })
             }
             WriteKind::Insert {
                 target,
@@ -1177,7 +1244,11 @@ impl Checker<'_> {
                 let rows = self.rows_of(&p);
                 let ins = self.insert_checked(p.rel, rows);
                 let tm = self.rejects(j, ins, source, *from, w.span)?;
-                Ok((LetKind::Bang(tm), Ty::Set(Box::new(p.row_ty)), p.rel))
+                Ok(LetParts {
+                    kind: LetKind::Bang(tm),
+                    ty: Ty::Set(Box::new(p.row_ty)),
+                    rel: p.rel,
+                })
             }
             WriteKind::Insert {
                 target,
@@ -1186,13 +1257,17 @@ impl Checker<'_> {
                 upsert: Some(u),
                 rejects,
             } => {
-                let (tm, ty, _, rel) = self.upsert(target, *from, source, u, w.span)?;
-                let ty = ty?;
+                let u = self.upsert(target, *from, source, u, w.span)?;
+                let ty = u.binding?;
                 let tm = match rejects {
-                    Some(j) => self.rejects(j, tm, source, *from, w.span)?,
-                    None => tm,
+                    Some(j) => self.rejects(j, u.tm, source, *from, w.span)?,
+                    None => u.tm,
                 };
-                Ok((LetKind::Bang(tm), ty, rel))
+                Ok(LetParts {
+                    kind: LetKind::Bang(tm),
+                    ty,
+                    rel: u.rel,
+                })
             }
             WriteKind::Update {
                 binder,
@@ -1200,10 +1275,13 @@ impl Checker<'_> {
                 filter,
                 value,
             } => {
-                let (rel, rows, f, new_ty) =
-                    self.update(binder, source.as_ref(), filter.as_ref(), value)?;
-                let tm = self.b().replace(rel, rows, f);
-                Ok((LetKind::Bang(tm), Ty::Set(Box::new(new_ty)), rel))
+                let u = self.update(binder, source.as_ref(), filter.as_ref(), value)?;
+                let tm = self.b().replace(u.rel, u.rows, u.new);
+                Ok(LetParts {
+                    kind: LetKind::Bang(tm),
+                    ty: Ty::Set(Box::new(u.ty)),
+                    rel: u.rel,
+                })
             }
             WriteKind::Delete {
                 binder,
@@ -1214,7 +1292,11 @@ impl Checker<'_> {
                 let elem = self
                     .elem_ty(self.terms.ty(rows))
                     .expect("deleted rows are a set");
-                Ok((LetKind::Delete { rel, rows }, Ty::Set(Box::new(elem)), rel))
+                Ok(LetParts {
+                    kind: LetKind::Delete { rel, rows },
+                    ty: Ty::Set(Box::new(elem)),
+                    rel,
+                })
             }
             _ => Err(diag(
                 w.span,

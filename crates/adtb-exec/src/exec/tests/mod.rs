@@ -6,7 +6,7 @@ mod textual;
 use std::sync::Arc;
 
 use adtb_lang::check::check_schema;
-use adtb_lang::kernel::{Build, Const, Kind, Prim, Terms, Tm};
+use adtb_lang::kernel::{Build, CaseArm, Const, Kind, Prim, Terms, Tm};
 use adtb_lang::parse::{Options, parse_schema};
 use adtb_lang::schema::{Committed, Schema, build};
 use adtb_lang::span::FileId;
@@ -408,7 +408,22 @@ fn true_only_case(schema: &Schema, terms: &mut Terms, scrutinee: u32) -> Tm {
     let s = b.ctor(scrutinee, Vec::new(), at(None));
     let dead = b.unreachable(Ty::Base(Base::I64));
     let one = b.constant(Const::Int(1), Ty::Base(Base::I64));
-    b.case(s, vec![(no, x, dead), (yes, y, one)], Ty::Base(Base::I64))
+    b.case(
+        s,
+        vec![
+            CaseArm {
+                ctor: no,
+                var: x,
+                body: dead,
+            },
+            CaseArm {
+                ctor: yes,
+                var: y,
+                body: one,
+            },
+        ],
+        Ty::Base(Base::I64),
+    )
 }
 
 #[test]

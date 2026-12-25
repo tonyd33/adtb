@@ -21,7 +21,15 @@ impl Model {
             states: self
                 .states
                 .iter()
-                .map(|(&(r, c), &s)| ((cat_rel(r), cat_ctor(c)), s))
+                .map(
+                    |(
+                        &CtorOf {
+                            relation: r,
+                            ctor: c,
+                        },
+                        &s,
+                    )| ((cat_rel(r), cat_ctor(c)), s),
+                )
                 .collect(),
             value_states: self
                 .value_states

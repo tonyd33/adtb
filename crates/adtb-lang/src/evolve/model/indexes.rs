@@ -322,6 +322,12 @@ impl ScopeIds {
     }
 }
 
+/// The first field an element's name reads and its first field of another name.
+struct NamedApart {
+    first: u64,
+    other: u64,
+}
+
 impl Elem {
     /// Returns element `e`, lifted as `term`, with its tree.
     pub(super) fn lift(term: Term, e: &Expr) -> Elem {
@@ -365,7 +371,7 @@ impl Elem {
 
     /// Returns the first name of the element reading fields `model` names differently: its
     /// first field and its first field of another name.
-    fn names_apart(&self, model: &Model) -> Option<(u64, u64)> {
+    fn names_apart(&self, model: &Model) -> Option<NamedApart> {
         let name = |f: u64| model.fields.get(&f).map(|x| x.name.as_str());
         self.term.held_names().into_iter().find_map(|ids| {
             let mut fields = ids
@@ -374,7 +380,7 @@ impl Elem {
                 .map(|o| o.1);
             let first = fields.next()?;
             let other = fields.find(|&f| name(f) != name(first))?;
-            Some((first, other))
+            Some(NamedApart { first, other })
         })
     }
 }
@@ -1382,7 +1388,9 @@ impl Model {
         };
         for (&r, rel) in &self.relations {
             for (at, h) in rel.indexes() {
-                let Some((f, g)) = h.elems.iter().find_map(|e| e.names_apart(self)) else {
+                let Some(NamedApart { first: f, other: g }) =
+                    h.elems.iter().find_map(|e| e.names_apart(self))
+                else {
                     continue;
                 };
                 let of = |x: u64| -> (&str, &str) {

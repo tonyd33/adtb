@@ -57,6 +57,14 @@ pub(crate) fn past_in(
     })
 }
 
+/// The record of the binders a group or aggregate ranges over.
+struct BinderRecord {
+    /// Each binder by its field name.
+    labels: Vec<(String, Var)>,
+    term: Tm,
+    ty: Ty,
+}
+
 impl Checker<'_> {
     pub(super) fn at(
         &mut self,
@@ -202,7 +210,7 @@ impl Checker<'_> {
     }
 
     /// The record of `binders` a group or aggregate ranges over, labelled by name.
-    fn binder_record(&mut self, binders: &[Var]) -> (Vec<(String, Var)>, Tm, Ty) {
+    fn binder_record(&mut self, binders: &[Var]) -> BinderRecord {
         let mut labels: Vec<(String, Var)> = Vec::new();
         for &v in binders {
             let mut name = self.terms.var_info(v).name.clone();
@@ -220,7 +228,11 @@ impl Checker<'_> {
         }
         let ty = Ty::Record(Fields::new(tys));
         let tm = self.b().record(fields, ty.clone());
-        (labels, tm, ty)
+        BinderRecord {
+            labels,
+            term: tm,
+            ty,
+        }
     }
 
     /// Elaborate a comprehension's clauses and `select`, leaving the scope of the `select` open.
@@ -248,7 +260,11 @@ impl Checker<'_> {
         if let Some((g, after)) = &c.group {
             let value = self.synth(&g.value)?;
             let key = self.synth(&g.by)?;
-            let (labels, rec, rec_ty) = self.binder_record(&binders);
+            let BinderRecord {
+                labels,
+                term: rec,
+                ty: rec_ty,
+            } = self.binder_record(&binders);
             let b_ty = Ty::Set(Box::new(rec_ty.clone()));
             let one = self.singleton_checked(rec, b_ty.clone());
             let b_tm = self.assemble(std::mem::take(&mut frames), one, &b_ty);
@@ -1036,7 +1052,11 @@ impl Checker<'_> {
                 let pt = self.check(p, &bt)?;
                 frames.push(Frame::Where(pt.tm));
             }
-            let (labels, rec, rec_ty) = self.binder_record(&binders);
+            let BinderRecord {
+                labels,
+                term: rec,
+                ty: rec_ty,
+            } = self.binder_record(&binders);
             let set_ty = set_of(rec_ty.clone());
             let one = self.singleton_checked(rec, set_ty.clone());
             let source = self.assemble(frames, one, &set_ty);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::evolve::ids::QualifiedName;
 use crate::evolve::model::ClauseM;
 use crate::evolve::model::op::{Res, refuse};
 use crate::ids::Space;
@@ -78,7 +79,7 @@ pub(in crate::evolve) fn recreate(
 impl Source {
     /// Returns the module and name of the type relation `r` of module `m` is declared over, a
     /// type written unqualified being of module `m`.
-    pub(in crate::evolve) fn relation_type(&self, m: &str, r: &str) -> Option<(String, String)> {
+    pub(in crate::evolve) fn relation_type(&self, m: &str, r: &str) -> Option<QualifiedName> {
         let Some(Decl::Relation(rd)) = self.parsed(self.find("relation", m, r)?) else {
             return None;
         };
@@ -86,7 +87,10 @@ impl Source {
             return None;
         };
         let module = name.module.map_or_else(|| m.to_string(), |x| x.text);
-        Some((module, name.name.text))
+        Some(QualifiedName {
+            module,
+            name: name.name.text,
+        })
     }
 }
 
@@ -210,7 +214,9 @@ impl Inverse {
                     term(t);
                 }
             }
-            Inverse::Module { decls, .. } => decls.iter_mut().for_each(|(_, _, t)| term(t)),
+            Inverse::Module { decls, .. } => {
+                decls.iter_mut().for_each(|d| term(&mut d.text));
+            }
             Inverse::KeyClause { relation, text, .. } => {
                 shared(relation);
                 term(text);

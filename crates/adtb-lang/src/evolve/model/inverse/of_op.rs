@@ -2,6 +2,9 @@ use std::cell::OnceCell;
 
 use super::*;
 use crate::evolve::carry::Structural;
+use crate::evolve::ids::QualifiedName;
+use crate::evolve::model::CtorOf;
+use crate::evolve::model::defaults::FieldDefault;
 use crate::evolve::model::structural::Image;
 
 /// The names of a migration's text, each operand naming an object tied to its id, computed once.
@@ -168,7 +171,7 @@ impl Inverting<'_> {
 
     /// Returns type `t` of the model before the operator qualified by its module, held by its id.
     fn type_term(&self, t: u64) -> R<Term> {
-        let (m, name) = self.type_named(t)?;
+        let QualifiedName { module: m, name } = self.type_named(t)?;
         let mut out = Term::from(format!("{m}::"));
         out.push_name(&name, Space::Shared, Some(t));
         Ok(out)
@@ -192,17 +195,20 @@ impl Inverting<'_> {
     }
 
     /// Returns the module and name of type `t` in the model before the operator.
-    fn type_named(&self, t: u64) -> R<(String, String)> {
+    fn type_named(&self, t: u64) -> R<QualifiedName> {
         let m = self.before_m;
         let missing = || vec![Diag::new(self.op.span, "the log does not hold the type")];
         let name = m.types.get(&t).ok_or_else(missing)?.name.clone();
         let module = m.module_of((Space::Shared, t)).ok_or_else(missing)?;
-        Ok((module.to_string(), name))
+        Ok(QualifiedName {
+            module: module.to_string(),
+            name,
+        })
     }
 
     /// Returns type `t` of the model before the operator as a name qualified by its module.
     pub(super) fn type_qname(&self, t: u64) -> R<QName> {
-        let (m, name) = self.type_named(t)?;
+        let QualifiedName { module: m, name } = self.type_named(t)?;
         let ident = |text: String| ast::Ident {
             text,
             span: Span::default(),
@@ -291,7 +297,7 @@ impl Inverting<'_> {
                 let typed = self.before.relation_type(&module, &name).is_some_and(|t| {
                     self.logged.operators().iter().any(|op| {
                         matches!(&op.kind, OperatorKind::DropType(q)
-                            if self.module_of(q) == t.0 && q.name.text == t.1)
+                            if self.module_of(q) == t.module && q.name.text == t.name)
                     })
                 });
                 let mut out = vec![Inverse::RestoreRelation {
@@ -463,7 +469,15 @@ impl Inverting<'_> {
         let states = m
             .states
             .iter()
-            .map(|(&(r, c), &v)| (StateKey::Relation(r, c), Some(v)))
+            .map(
+                |(
+                    &CtorOf {
+                        relation: r,
+                        ctor: c,
+                    },
+                    &v,
+                )| (StateKey::Relation(r, c), Some(v)),
+            )
             .chain(
                 m.value_states
                     .iter()
@@ -480,7 +494,14 @@ impl Inverting<'_> {
     /// Returns the write state `key` names in the model before the operator.
     fn state(&self, key: StateKey) -> Option<State> {
         match key {
-            StateKey::Relation(r, c) => self.before_m.states.get(&(r, c)).copied(),
+            StateKey::Relation(r, c) => self
+                .before_m
+                .states
+                .get(&CtorOf {
+                    relation: r,
+                    ctor: c,
+                })
+                .copied(),
             StateKey::Value(c) => self.before_m.value_states.get(&c).copied(),
         }
     }
@@ -512,7 +533,11 @@ impl Cx<'_> {
                     .filter(|&i| at.before.decls[i].module == m.text)
                     .map(|i| {
                         let item = at.before_m.decls[i].item;
-                        Ok((OpKind::of(item), at.before_m.decl_name(item), at.decl(i)?))
+                        Ok(PutBack {
+                            kind: OpKind::of(item),
+                            name: at.before_m.decl_name(item),
+                            text: at.decl(i)?,
+                        })
                     })
                     .collect::<R<Vec<_>>>()?;
                 let installed = at.before.installed.contains(&m.text);
@@ -807,7 +832,12 @@ impl Inverting<'_> {
     /// each line but the first after a line break.
     pub(super) fn defaults_back(&self, only: Option<u64>, fields: &[u64]) -> R<Term> {
         let mut out = Term::default();
-        for (r, f, value) in self.before_m.defaults_of(fields) {
+        for FieldDefault {
+            relation: r,
+            field: f,
+            value,
+        } in self.before_m.defaults_of(fields)
+        {
             if only.is_some_and(|o| o != r) {
                 continue;
             }

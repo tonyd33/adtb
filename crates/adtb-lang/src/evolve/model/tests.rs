@@ -213,8 +213,9 @@ fn recorded(src: &Source, text: &str) -> Recorded {
         .ok()
         .expect("the migration parses");
     src.record(&m, text, false)
-        .map(|(s, _, _)| {
-            s.decls
+        .map(|m| {
+            m.source
+                .decls
                 .into_iter()
                 .map(|d| (d.module, flat(&d.text)))
                 .collect()

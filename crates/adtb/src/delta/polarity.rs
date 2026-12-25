@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use adtb_lang::kernel::{Kind, Prim, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{CaseArm, Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -104,7 +104,7 @@ impl Walk<'_> {
             }
             Kind::Case { scrutinee, arms } => {
                 self.visit(scrutinee, at.both());
-                for (_, _, a) in arms {
+                for CaseArm { body: a, .. } in arms {
                     self.visit(a, at);
                 }
             }

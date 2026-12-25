@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-pub use crate::capability::Root;
 use crate::capability::{self, RootKind};
+pub use crate::capability::{Root, RootBody};
 use crate::elab::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
-use crate::kernel::{Agg, Build, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
+use crate::kernel::{Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -20,7 +20,9 @@ pub use fix::{bounded, stratified};
 pub use limit::MAX_RUN_HEIGHT;
 pub use limit::Written;
 use limit::{Budget, within_run_bound};
-pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
+pub use normal::{
+    AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery, QueryParts,
+};
 pub use totality::{Totality, literal_count};
 
 /// Why a body has no normal form.
@@ -96,8 +98,8 @@ pub fn program(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
             .bodies()
             .into_iter()
             // A function is planned only inlined into its caller, which passes the bound itself.
-            .filter(|(root, ..)| !matches!(root, Root::Function(_)))
-            .map(|(root, t, _)| (root, t)),
+            .filter(|RootBody { root, .. }| !matches!(root, Root::Function(_)))
+            .map(|RootBody { root, body: t, .. }| (root, t)),
     )?;
     Ok(program)
 }
@@ -147,7 +149,12 @@ pub(crate) fn adhoc_over(c: &Compiled<impl AsSchema>, a: &Adhoc) -> Result<Norma
     NormalAdhoc::validated(
         schema,
         &[a.terms(), p.terms()],
-        (n.out, items, commands, params),
+        AdhocParts {
+            terms: n.out,
+            items,
+            commands,
+            params,
+        },
     )
 }
 
@@ -202,7 +209,7 @@ enum Val {
     Tm(Tm),
     Lam { var: Var, body: Tm, cx: Cx },
     If(Tm, Rc<Val>, Rc<Val>),
-    Case(Tm, Rc<Vec<(u32, Var, Val)>>),
+    Case(Tm, Rc<Vec<CaseArm<Val>>>),
     Let(Var, Tm, Rc<Val>),
     Fix(Vec<(Var, Tm)>, Rc<Val>),
 }
@@ -308,7 +315,15 @@ enum Wrap {
     Memo(MemoKey),
 }
 
-type MemoKey = (usize, Tm, Vec<Ty>, Vec<Option<Tm>>);
+/// What the normal form of a term depends on.
+#[derive(PartialEq, Eq, Hash)]
+struct MemoKey {
+    arena: usize,
+    term: Tm,
+    targs: Vec<Ty>,
+    /// The terms its free variables are bound to, in the order [`Normaliser::free_vars`] gives.
+    vals: Vec<Option<Tm>>,
+}
 
 /// Each free variable of a term with its number of occurrences.
 type FreeVars = Rc<Vec<(Var, usize)>>;
@@ -568,7 +583,12 @@ impl<'a> Normaliser<'a> {
                 None => vals.push(None),
             }
         }
-        Some((cx.arena, t, cx.within.targs.to_vec(), vals))
+        Some(MemoKey {
+            arena: cx.arena,
+            term: t,
+            targs: cx.within.targs.to_vec(),
+            vals,
+        })
     }
 
     fn norm(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
@@ -898,43 +918,69 @@ impl<'a> Normaliser<'a> {
     fn case_step(
         &mut self,
         scrutinee: Tm,
-        arms: &[(u32, Var, Tm)],
+        arms: &[CaseArm<Tm>],
         ty: Ty,
         cx: &Cx,
     ) -> Result<Val, Cause> {
         let s = self.tm(scrutinee, cx)?;
         if let Some((c, fields)) = self.ctor_value(s)
             && fields.into_iter().all(|f| self.copyable(f))
-            && let Some((_, v, e)) = arms.iter().find(|(a, _, _)| *a == c)
+            && let Some(CaseArm {
+                var: v, body: e, ..
+            }) = arms.iter().find(|a| a.ctor == c)
         {
             let cx = cx.with(*v, Val::Tm(s));
             return self.norm(*e, &cx);
         }
         if let Some(c) = sole_ctor(self.schema, self.out.ty(s))
             && self.copyable(s)
-            && let Some((_, v, e)) = arms.iter().find(|(a, _, _)| *a == c)
+            && let Some(CaseArm {
+                var: v, body: e, ..
+            }) = arms.iter().find(|a| a.ctor == c)
         {
             let cx = cx.with(*v, Val::Tm(s));
             return self.norm(*e, &cx);
         }
         let named = self.node(cx.arena, scrutinee).kind.as_var();
         let mut out = Vec::with_capacity(arms.len());
-        for (c, v, e) in arms {
+        for CaseArm {
+            ctor: c,
+            var: v,
+            body: e,
+        } in arms
+        {
             let x = self.fresh(*v, cx);
             let xt = self.var_tm(x);
             let mut cx = cx.with(*v, Val::Tm(xt));
             if let Some(y) = named {
                 cx = cx.with(y, Val::Tm(xt));
             }
-            out.push((*c, x, self.norm(*e, &cx)?));
+            out.push(CaseArm {
+                ctor: *c,
+                var: x,
+                body: self.norm(*e, &cx)?,
+            });
         }
-        if out.iter().all(|(_, _, v)| matches!(v, Val::Tm(_))) {
+        if out
+            .iter()
+            .all(|CaseArm { body: v, .. }| matches!(v, Val::Tm(_)))
+        {
             let arms = out
                 .into_iter()
-                .map(|(c, x, v)| match v {
-                    Val::Tm(t) => (c, x, t),
-                    _ => unreachable!("checked first-order"),
-                })
+                .map(
+                    |CaseArm {
+                         ctor: c,
+                         var: x,
+                         body: v,
+                     }| match v {
+                        Val::Tm(t) => CaseArm {
+                            ctor: c,
+                            var: x,
+                            body: t,
+                        },
+                        _ => unreachable!("checked first-order"),
+                    },
+                )
                 .collect();
             return Ok(Val::Tm(self.b().kept_case(s, arms, ty)));
         }
@@ -1187,7 +1233,10 @@ impl<'a> Normaliser<'a> {
                 self.copyable(*c) && self.spine_copyable(a) && self.spine_copyable(b)
             }
             Val::Case(s, arms) => {
-                self.copyable(*s) && arms.iter().all(|(_, _, v)| self.spine_copyable(v))
+                self.copyable(*s)
+                    && arms
+                        .iter()
+                        .all(|CaseArm { body: v, .. }| self.spine_copyable(v))
             }
             Val::Let(_, b, v) => self.copyable(*b) && self.spine_copyable(v),
             Val::Fix(..) => false,
@@ -1224,16 +1273,38 @@ impl<'a> Normaliser<'a> {
             Val::Case(s, arms) => {
                 let ty = k.ty().clone();
                 let mut out = Vec::with_capacity(arms.len());
-                for (c, x, v) in arms.iter() {
-                    out.push((*c, *x, self.then(v.clone(), k.clone())?));
+                for CaseArm {
+                    ctor: c,
+                    var: x,
+                    body: v,
+                } in arms.iter()
+                {
+                    out.push(CaseArm {
+                        ctor: *c,
+                        var: *x,
+                        body: self.then(v.clone(), k.clone())?,
+                    });
                 }
-                if out.iter().all(|(_, _, v)| matches!(v, Val::Tm(_))) {
+                if out
+                    .iter()
+                    .all(|CaseArm { body: v, .. }| matches!(v, Val::Tm(_)))
+                {
                     let arms = out
                         .into_iter()
-                        .map(|(c, x, v)| match v {
-                            Val::Tm(t) => (c, x, t),
-                            _ => unreachable!("checked first-order"),
-                        })
+                        .map(
+                            |CaseArm {
+                                 ctor: c,
+                                 var: x,
+                                 body: v,
+                             }| match v {
+                                Val::Tm(t) => CaseArm {
+                                    ctor: c,
+                                    var: x,
+                                    body: t,
+                                },
+                                _ => unreachable!("checked first-order"),
+                            },
+                        )
                         .collect();
                     let t = self.b().kept_case(s, arms, ty);
                     return Ok(Val::Tm(self.bound_afresh(t)));

@@ -1,6 +1,6 @@
 //! A generator over a sum read through `match` as the union of its arm queries.
 
-use adtb_lang::kernel::{Build, Form, Kind, Tm, Var};
+use adtb_lang::kernel::{Build, CaseArm, Form, Kind, Tm, Var};
 use adtb_lang::types::Ty;
 
 use super::Compiler;
@@ -81,7 +81,11 @@ fn read_by_arms(
     if let Kind::Case { scrutinee, arms } = kind
         && terms.kind(*scrutinee).as_var() == Some(x)
     {
-        if ranged || !ctors.iter().all(|k| arms.iter().any(|(c, _, _)| c == k)) {
+        if ranged
+            || !ctors
+                .iter()
+                .all(|k| arms.iter().any(|CaseArm { ctor: c, .. }| c == k))
+        {
             return false;
         }
         *cases += 1;
@@ -128,7 +132,7 @@ fn arm_of(
         if terms.kind(scrutinee).as_var() != Some(x) {
             return None;
         }
-        let i = arms.iter().position(|(c, _, _)| *c == k)?;
+        let i = arms.iter().position(|a| a.ctor == k)?;
         Some(new[1 + i])
     })
 }
@@ -137,7 +141,7 @@ fn collect_arm_vars(terms: &adtb_lang::kernel::Terms, t: Tm, x: Var, k: u32, out
     if let Kind::Case { scrutinee, arms } = terms.kind(t)
         && terms.kind(*scrutinee).as_var() == Some(x)
     {
-        out.extend(arms.iter().filter(|(c, _, _)| *c == k).map(|(_, v, _)| *v));
+        out.extend(arms.iter().filter(|a| a.ctor == k).map(|a| a.var));
     }
     for c in terms.children(t) {
         collect_arm_vars(terms, c, x, k, out);

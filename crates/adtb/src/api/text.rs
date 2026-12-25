@@ -6,7 +6,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::limit::{self, Spend};
-use adtb_lang::norm::NormalProgram;
+use adtb_lang::norm::{AdhocParts, NormalProgram};
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
@@ -382,7 +382,12 @@ impl Prepared {
                     .map_err(TextError::Other)?;
             }
         }
-        let (terms, items, commands, _) = normal.into_parts();
+        let AdhocParts {
+            terms,
+            items,
+            commands,
+            ..
+        } = normal.into_parts();
         let text = compiled.of_text(&adhoc);
         let schema: &Schema = text.shared_schema();
         let mut depths = Depths::default();

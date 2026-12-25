@@ -26,6 +26,16 @@ pub(super) enum Added {
     As(CatRelId),
 }
 
+/// An expected relation variable as the operator adding it states it.
+pub(super) struct ExpectedParts<'a> {
+    pub(super) module: &'a str,
+    /// Its name as the operator spells it.
+    pub(super) relation: &'a str,
+    /// Whether the migration also adds its type.
+    pub(super) typed: bool,
+    pub(super) by: Adder,
+}
+
 impl Expected {
     /// Returns relation variable `relation` of module `module`, which `by` adds, `typed` when the
     /// migration also adds its type.
@@ -57,10 +67,13 @@ impl Expected {
         }
     }
 
-    /// Returns its module, its name as the adding operator spells it, whether the migration also
-    /// adds its type, and its adder.
-    pub(super) fn parts(&self) -> (&str, &str, bool, Adder) {
-        (&self.module, &self.relation, self.typed, self.by)
+    pub(super) fn parts(&self) -> ExpectedParts<'_> {
+        ExpectedParts {
+            module: &self.module,
+            relation: &self.relation,
+            typed: self.typed,
+            by: self.by,
+        }
     }
 }
 
@@ -90,8 +103,8 @@ impl Source {
                         AheadState::UnlessDeclared,
                     ),
                     (Added::As(id), _) if e.typed => {
-                        let (module, relation) = self.relation_named(id)?;
-                        (module, relation, AheadState::Declared)
+                        let named = self.relation_named(id)?;
+                        (named.module, named.name, AheadState::Declared)
                     }
                     (Added::As(_), _) => return None,
                 };

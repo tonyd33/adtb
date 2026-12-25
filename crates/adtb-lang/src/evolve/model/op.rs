@@ -560,6 +560,12 @@ pub(super) struct Resolving<'a> {
     ties: RefCell<Names>,
 }
 
+/// A type and a constructor of it, by id.
+struct TypeCtor {
+    ty: u64,
+    ctor: u64,
+}
+
 impl<'a> Resolving<'a> {
     pub(super) fn new(model: &'a Model, module: &'a str) -> Resolving<'a> {
         Resolving {
@@ -680,10 +686,13 @@ impl<'a> Resolving<'a> {
         }
     }
 
-    fn ctor(&self, path: &ast::CtorPath) -> Res<(u64, u64)> {
+    fn ctor(&self, path: &ast::CtorPath) -> Res<TypeCtor> {
         let t = self.ty(&path.ty)?;
         match self.model.ctor_named(t, &path.ctor.text) {
-            Some(c) => Ok((t, self.tied(path.ctor.span, Space::Shared, c))),
+            Some(c) => Ok(TypeCtor {
+                ty: t,
+                ctor: self.tied(path.ctor.span, Space::Shared, c),
+            }),
             None => refuse_at(
                 path.ctor.span,
                 format!(
@@ -771,7 +780,7 @@ impl<'a> Resolving<'a> {
                 ))
             }
             CtorTarget::Type(p) => {
-                let (t, c) = self.ctor(p)?;
+                let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
                 Ok((
                     StateKey::Value(c),
                     format!("{}.{}", self.model.types[&t].name, p.ctor.text),
@@ -892,7 +901,7 @@ impl<'a> Resolving<'a> {
             OperatorKind::RenameRelation(q, to) => rename((Space::Shared, self.relation(q)?), to),
             OperatorKind::RenameSet(s, r, to) => rename((Space::Set, self.set(s, r)?), to),
             OperatorKind::RenameConstructor(p, to) => {
-                let (t, c) = self.ctor(p)?;
+                let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
                 if let TypeBody::Record { .. } = self.model.types[&t].body {
                     return refuse_at(
                         p.ctor.span,
@@ -1036,7 +1045,7 @@ impl<'a> Resolving<'a> {
                 arms,
                 clauses,
             } => {
-                let (ty, ctor) = self.ctor(path)?;
+                let TypeCtor { ty, ctor } = self.ctor(path)?;
                 Ok(Op::Split {
                     ty,
                     ctor,

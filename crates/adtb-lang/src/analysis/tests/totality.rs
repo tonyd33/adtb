@@ -4,7 +4,7 @@ use super::{adhoc, adhoc_normal, reachable};
 use crate::analysis::Totality;
 use crate::capability::RootKind;
 use crate::check::check_schema;
-use crate::kernel::{Build, FileFormat, Kind, Prim};
+use crate::kernel::{Build, CaseArm, FileFormat, Kind, Prim};
 use crate::norm;
 
 const SPEC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/");
@@ -465,7 +465,18 @@ fn an_unreachable_is_partial_and_a_case_is_judged_on_the_arms_it_reaches() {
     let mut terms = n.terms().clone();
     let mut b = Build::new(&s, &mut terms);
     let never = b.unreachable(ty.clone());
-    let narrowed = b.case(scrutinee, vec![arms[0], (arms[1].0, arms[1].1, never)], ty);
+    let narrowed = b.case(
+        scrutinee,
+        vec![
+            arms[0],
+            CaseArm {
+                ctor: arms[1].ctor,
+                var: arms[1].var,
+                body: never,
+            },
+        ],
+        ty,
+    );
     let mut totality = Totality::new(&s, RootKind::Query);
     assert!(!totality.total(&terms, never));
     assert!(totality.total(&terms, narrowed));

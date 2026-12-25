@@ -4,6 +4,7 @@ use super::*;
 use crate::ast::{Arm, CtorSel, Expr, ExprKind, Lit, Pattern, PatternKind, Payload, UnOp};
 use crate::kernel::Prim;
 use crate::limit::{self, Pass};
+use crate::schema::CtorField;
 
 /// A pattern elaborated against the type of the value it matches.
 #[derive(Clone, Debug)]
@@ -205,7 +206,7 @@ impl Checker<'_> {
     fn ctor_cols(&self, ty: &Ty, c: u32) -> Vec<(String, Ty)> {
         fields_of_ctor(self.schema, ty, c)
             .into_iter()
-            .map(|(n, t, _)| (n, t))
+            .map(|CtorField { name: n, ty: t, .. }| (n, t))
             .collect()
     }
 
@@ -381,7 +382,11 @@ impl Checker<'_> {
                     let xt = self.var_tm(x);
                     let y = Scrutinee { tm: xt, ty: &row };
                     let m = self.chain(Some(c), y, &irs, &selected, &ty);
-                    case_arms.push((c, x, m));
+                    case_arms.push(CaseArm {
+                        ctor: c,
+                        var: x,
+                        body: m,
+                    });
                 }
                 let xt = self.var_tm(xi);
                 self.b().case(xt, case_arms, ty.clone())
@@ -1001,9 +1006,11 @@ impl Checker<'_> {
         let params: Vec<Ty> = (0..n).map(Ty::Param).collect();
         let fields = ctor_fields(self.schema, def, &params, c);
         (0..n).all(|i| {
-            fields
-                .iter()
-                .any(|(f, fty, _)| given.contains(&f.as_str()) && call::mentions(fty, i))
+            fields.iter().any(
+                |CtorField {
+                     name: f, ty: fty, ..
+                 }| given.contains(&f.as_str()) && call::mentions(fty, i),
+            )
         })
     }
 
@@ -1298,7 +1305,11 @@ impl Checker<'_> {
                 .collect();
             let y = Scrutinee { tm: y, ty: &row };
             let body = self.select_chain(Some(c), y, &here, name, ty);
-            arms.push((c, x, body));
+            arms.push(CaseArm {
+                ctor: c,
+                var: x,
+                body,
+            });
         }
         self.b().case(xt, arms, ty.clone())
     }
@@ -1407,12 +1418,16 @@ impl Checker<'_> {
                     } else {
                         f
                     };
-                    arms.push((d, x, body));
+                    arms.push(CaseArm {
+                        ctor: d,
+                        var: x,
+                        body,
+                    });
                 }
                 // A settled pattern of every constructor of a field keeps its case.
                 let covers_field =
-                    self.terms.kind(y).as_field().is_some() && arms.iter().all(|(_, _, b)| *b == k);
-                if settled && !covers_field && arms.iter().all(|(_, _, b)| *b == k || *b == f) {
+                    self.terms.kind(y).as_field().is_some() && arms.iter().all(|a| a.body == k);
+                if settled && !covers_field && arms.iter().all(|a| a.body == k || a.body == f) {
                     return k;
                 }
                 self.b().case(y, arms, cx.res.clone())

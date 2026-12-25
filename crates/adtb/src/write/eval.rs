@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use adtb_file::Record;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
+use adtb_lang::kernel::{CaseArm, Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
@@ -807,10 +807,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             Kind::Case { scrutinee, arms } => {
                 let v = self.eval(Arena::Statement, scrutinee, env)?;
                 let c = v.ctor_of()?;
-                let (_, x, w) = arms
-                    .iter()
-                    .find(|(d, _, _)| *d == c)
-                    .ok_or(Broken::NoArm(c))?;
+                let CaseArm {
+                    var: x, body: w, ..
+                } = arms.iter().find(|a| a.ctor == c).ok_or(Broken::NoArm(c))?;
                 self.write(*w, &bind(env, *x, (*v).clone()), out)
             }
             Kind::Let(x, e, w) => {

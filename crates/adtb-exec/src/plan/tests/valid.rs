@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use adtb_lang::analysis::Totality;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Build, Const, Var};
+use adtb_lang::kernel::{Build, CaseArm, Const, Var};
 use adtb_lang::types::{Base, Ty};
 
 use super::super::validate::{Judges, validate};
 use super::*;
 
 /// An arm of a `Spine::Case`.
-type SpineArm = (u32, Var, Spine);
+type SpineArm = CaseArm<Spine>;
 
 /// Returns the judgement of `p` over `catalog`, as of a plan built bounded when `bounded` is set.
 fn check_in(f: &Fixture, catalog: &Catalog, p: &Plan, bounded: bool) -> Result<(), Broken> {
@@ -36,7 +36,7 @@ fn first_pipeline(s: &mut Spine) -> &mut Pipeline {
         Spine::Pipeline(p) => p,
         Spine::Union(ss) => first_pipeline(&mut ss[0]),
         Spine::If(_, a, _) => first_pipeline(a),
-        Spine::Case(_, arms) => first_pipeline(&mut arms[0].2),
+        Spine::Case(_, arms) => first_pipeline(&mut arms[0].body),
         Spine::Let(_, _, b) => first_pipeline(b),
     }
 }
@@ -126,7 +126,7 @@ fn a_case_missing_repeating_or_inventing_an_arm_is_refused() {
         let Spine::Case(_, arms) = spine_mut(&mut p) else {
             panic!("a case at the spine's root")
         };
-        assert_eq!(vec![0, 1], arms.iter().map(|a| a.0).collect::<Vec<_>>());
+        assert_eq!(vec![0, 1], arms.iter().map(|a| a.ctor).collect::<Vec<_>>());
         edit(arms);
         check(&f, &p)
     };
@@ -144,7 +144,7 @@ fn a_case_missing_repeating_or_inventing_an_arm_is_refused() {
         Err(Broken::ArmNotCtor(2)),
         broken(&|arms| {
             let mut extra = arms[1].clone();
-            extra.0 = 2;
+            extra.ctor = 2;
             arms.push(extra);
         })
     );

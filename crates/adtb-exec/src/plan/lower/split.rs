@@ -1,4 +1,4 @@
-use adtb_lang::kernel::{Build, Kind, PathStep, Prim, Tm, Var};
+use adtb_lang::kernel::{Build, CaseArm, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::schema::CtorRef;
 use adtb_lang::types::{CtorSet, Ty};
 
@@ -26,11 +26,20 @@ impl Planner<'_> {
                 continue;
             };
             if self.kind(scrutinee).as_var() == Some(y) {
-                let live: Vec<&(u32, Var, Tm)> = arms
+                let live: Vec<&CaseArm<Tm>> = arms
                     .iter()
-                    .filter(|(_, _, a)| self.literal(*a) != Some(false))
+                    .filter(|a| self.literal(a.body) != Some(false))
                     .collect();
-                let [(k, v, arm)] = live[..] else { continue };
+                let [
+                    CaseArm {
+                        ctor: k,
+                        var: v,
+                        body: arm,
+                    },
+                ] = live[..]
+                else {
+                    continue;
+                };
                 let (k, v, arm) = (*k, *v, *arm);
                 let cs = prefix.with(slot, arm)?;
                 let inner = self.guarded(&cs, rest, &ty);
@@ -48,14 +57,27 @@ impl Planner<'_> {
                 continue;
             }
             let mut out = Vec::new();
-            for (k, v, arm) in arms {
+            for CaseArm {
+                ctor: k,
+                var: v,
+                body: arm,
+            } in arms
+            {
                 if self.literal(arm) == Some(false) {
-                    out.push((k, v, self.empty(ty.clone())));
+                    out.push(CaseArm {
+                        ctor: k,
+                        var: v,
+                        body: self.empty(ty.clone()),
+                    });
                     continue;
                 }
                 let cs = prefix.with(slot, arm)?;
                 let inner = self.guarded(&cs, rest, &ty);
-                out.push((k, v, self.b().for_(y, src, inner, ty.clone())));
+                out.push(CaseArm {
+                    ctor: k,
+                    var: v,
+                    body: self.b().for_(y, src, inner, ty.clone()),
+                });
             }
             return Ok(Some(self.b().case(scrutinee.place(), out, ty)));
         }
@@ -107,7 +129,11 @@ impl Planner<'_> {
             } else {
                 no
             };
-            arms.push((k, v, body));
+            arms.push(CaseArm {
+                ctor: k,
+                var: v,
+                body,
+            });
         }
         let case = self.b().case(other, arms, bool_ty);
         self.part(c, case)
@@ -168,13 +194,13 @@ impl Planner<'_> {
     /// Returns the constructor of the one arm of `arms` that `dead` does not hold of.
     pub(super) fn arm_ctor(
         &self,
-        arms: &[(u32, Var, Tm)],
+        arms: &[CaseArm<Tm>],
         dead: impl Fn(&Self, Tm) -> bool,
     ) -> Option<u32> {
         let live: Vec<u32> = arms
             .iter()
-            .filter(|(_, _, a)| !dead(self, *a))
-            .map(|(c, _, _)| *c)
+            .filter(|a| !dead(self, a.body))
+            .map(|a| a.ctor)
             .collect();
         match live[..] {
             [c] => Some(c),

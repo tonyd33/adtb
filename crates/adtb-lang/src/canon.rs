@@ -15,47 +15,76 @@ use crate::types::{ModuleId, RelId, Ty, TypeId};
 #[path = "tests/canon.rs"]
 mod tests;
 
+/// Where a name lies in its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct NameRange {
+    start: u32,
+    end: u32,
+}
+
+impl NameRange {
+    fn at(start: u32, end: u32) -> NameRange {
+        NameRange { start, end }
+    }
+
+    fn of(span: Span) -> NameRange {
+        NameRange::at(span.start, span.end)
+    }
+
+    /// Returns the bounds of the names that start in `lo..hi`.
+    fn starting(lo: u32, hi: u32) -> Range<NameRange> {
+        NameRange::at(lo, lo)..NameRange::at(hi, hi)
+    }
+}
+
 /// The module each schema object name of a text resolves to, by the span of the name's identifier.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Names {
     /// `None` for a name written unqualified: of the prelude, or of an anonymous constructor.
-    modules: BTreeMap<(u32, u32), Option<String>>,
+    modules: BTreeMap<NameRange, Option<String>>,
     /// The catalog ids of the objects each name of a user module resolves to, fields included: a
     /// field name of a grant resolves to the field of each constructor it covers.
-    ids: BTreeMap<(u32, u32), BTreeSet<(Space, u64)>>,
+    ids: BTreeMap<NameRange, BTreeSet<(Space, u64)>>,
     /// The field names written as a pun, standing for the field and a variable of its name.
-    puns: BTreeSet<(u32, u32)>,
+    puns: BTreeSet<NameRange>,
     /// The names of a type, relation variable, constructor or named set the schema does not declare.
-    unresolved: BTreeSet<(u32, u32)>,
+    unresolved: BTreeSet<NameRange>,
+}
+
+/// A name that resolves to catalog objects.
+#[derive(Debug)]
+pub struct TiedName<'a> {
+    pub range: Range<usize>,
+    /// The ids it resolves to.
+    pub ids: &'a BTreeSet<(Space, u64)>,
+    /// Whether it stands for a field and a variable of its name.
+    pub pun: bool,
 }
 
 impl Names {
     /// Record that the identifier at `span` names an object of `module`.
     pub fn qualify(&mut self, schema: &Schema, span: Span, module: ModuleId) {
         let name = (module != PRELUDE).then(|| schema.module(module).name.clone());
-        self.modules.insert((span.start, span.end), name);
+        self.modules.insert(NameRange::of(span), name);
     }
 
     /// Record that the identifier at `span` declares an object of module `module`.
     pub fn declare(&mut self, span: Span, module: &str) {
         self.modules
-            .insert((span.start, span.end), Some(module.to_string()));
+            .insert(NameRange::of(span), Some(module.to_string()));
     }
 
     /// Record the object a checked body names at `span`: its catalog id, and its module unless it
     /// is a field or a `match`.
     pub fn note(&mut self, schema: &Schema, span: Span, r: &Ref) {
         if let Some(id) = catalog_id(schema, r) {
-            self.ids
-                .entry((span.start, span.end))
-                .or_default()
-                .insert(id);
+            self.ids.entry(NameRange::of(span)).or_default().insert(id);
         }
         if let Ref::Field { pun: true, .. } = r {
-            self.puns.insert((span.start, span.end));
+            self.puns.insert(NameRange::of(span));
         }
         if let Ref::Unresolved = r {
-            self.unresolved.insert((span.start, span.end));
+            self.unresolved.insert(NameRange::of(span));
         }
         let module = match r {
             Ref::Type(d) | Ref::Ctor(d, _) => schema.ty(*d).module,
@@ -70,9 +99,7 @@ impl Names {
 
     /// Returns the module the identifier at `span` names an object of, `Some(None)` for the prelude.
     pub fn get(&self, span: Span) -> Option<Option<&str>> {
-        self.modules
-            .get(&(span.start, span.end))
-            .map(|m| m.as_deref())
+        self.modules.get(&NameRange::of(span)).map(|m| m.as_deref())
     }
 
     /// Returns whether every name of a type, relation variable, constructor or named set resolves.
@@ -92,50 +119,52 @@ impl Names {
             .chain(self.ids.keys())
             .chain(&self.puns)
             .chain(&self.unresolved)
-            .map(|&(start, end)| Span::new(start as usize, end as usize))
+            .map(|&NameRange { start, end }| Span::new(start as usize, end as usize))
     }
 
     /// Record that the identifier at `span` names the object of catalog id `id` in `space`.
     pub fn tie(&mut self, span: Span, space: Space, id: u64) {
         self.ids
-            .entry((span.start, span.end))
+            .entry(NameRange::of(span))
             .or_default()
             .insert((space, id));
     }
 
     /// Returns each name inside `range` that resolves to a catalog object, by its range, with the
     /// ids it resolves to and whether it is a pun, in text order.
-    pub fn ids_within(
-        &self,
-        range: Range<usize>,
-    ) -> impl Iterator<Item = (Range<usize>, &BTreeSet<(Space, u64)>, bool)> + '_ {
+    pub fn ids_within(&self, range: Range<usize>) -> impl Iterator<Item = TiedName<'_>> {
         let (lo, hi) = (range.start as u32, range.end as u32);
         self.ids
-            .range((lo, lo)..(hi, hi))
-            .filter(move |((_, e), _)| *e <= hi)
-            .map(|(&(s, e), ids)| (s as usize..e as usize, ids, self.puns.contains(&(s, e))))
+            .range(NameRange::starting(lo, hi))
+            .filter(move |(NameRange { end: e, .. }, _)| *e <= hi)
+            .map(|(&NameRange { start: s, end: e }, ids)| TiedName {
+                range: s as usize..e as usize,
+                ids,
+                pun: self.puns.contains(&NameRange::at(s, e)),
+            })
     }
 
     /// Copy the names of `from` inside `range`, moved so that `range.start` lands at `to`.
     pub fn copy(&mut self, from: &Names, range: Range<usize>, to: usize) {
         let (lo, hi) = (range.start as u32, range.end as u32);
         let at = |x: u32| (x - lo) + to as u32;
-        for (&(s, e), m) in from.modules.range((lo, lo)..(hi, hi)) {
+        for (&NameRange { start: s, end: e }, m) in from.modules.range(NameRange::starting(lo, hi))
+        {
             if e <= hi {
-                self.modules.insert((at(s), at(e)), m.clone());
+                self.modules.insert(NameRange::at(at(s), at(e)), m.clone());
             }
         }
-        for (&(s, e), ids) in from.ids.range((lo, lo)..(hi, hi)) {
+        for (&NameRange { start: s, end: e }, ids) in from.ids.range(NameRange::starting(lo, hi)) {
             if e <= hi {
                 self.ids
-                    .entry((at(s), at(e)))
+                    .entry(NameRange::at(at(s), at(e)))
                     .or_default()
                     .extend(ids.iter().copied());
             }
         }
-        for &(s, e) in from.puns.range((lo, lo)..(hi, hi)) {
+        for &NameRange { start: s, end: e } in from.puns.range(NameRange::starting(lo, hi)) {
             if e <= hi {
-                self.puns.insert((at(s), at(e)));
+                self.puns.insert(NameRange::at(at(s), at(e)));
             }
         }
     }
@@ -144,11 +173,19 @@ impl Names {
     /// `pun`.
     pub fn rename(&mut self, from: &Names, range: Range<usize>, to: Range<usize>, pun: bool) {
         let (lo, hi) = (range.start as u32, range.end as u32);
-        let key = (to.start as u32, to.end as u32);
-        if let Some((_, m)) = from.modules.range((lo, lo)..=(lo, hi)).next() {
+        let key = NameRange::at(to.start as u32, to.end as u32);
+        if let Some((_, m)) = from
+            .modules
+            .range(NameRange::at(lo, lo)..=NameRange::at(lo, hi))
+            .next()
+        {
             self.modules.insert(key, m.clone());
         }
-        if let Some((_, ids)) = from.ids.range((lo, lo)..=(lo, hi)).next() {
+        if let Some((_, ids)) = from
+            .ids
+            .range(NameRange::at(lo, lo)..=NameRange::at(lo, hi))
+            .next()
+        {
             self.ids.entry(key).or_default().extend(ids.iter().copied());
         }
         if pun {

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Kind, Search, Terms, Tm, Var};
+use crate::kernel::CaseArm;
 use crate::types::RelId;
 
 /// A write a term makes itself, by what it charges.
@@ -189,7 +190,7 @@ impl Terms {
                     stack.extend([(*a, kept.clone()), (*b, kept)]);
                 }
                 Kind::Case { arms, .. } => {
-                    stack.extend(arms.iter().map(|&(_, _, b)| (b, kept.clone())));
+                    stack.extend(arms.iter().map(|a| (a.body, kept.clone())));
                 }
                 Kind::Restrict(x, cs) => {
                     let cs = cs.iter().copied();
@@ -242,7 +243,12 @@ impl Terms {
                 }
                 Kind::Case { scrutinee, arms } => {
                     let of_old = self.is_row_of(*scrutinee, old);
-                    for &(_, x, b) in arms.iter().filter(|&&(c, ..)| !of_old || c == from) {
+                    for &CaseArm {
+                        var: x, body: b, ..
+                    } in arms
+                        .iter()
+                        .filter(|&&CaseArm { ctor: c, .. }| !of_old || c == from)
+                    {
                         if of_old {
                             old.insert(x);
                         }
@@ -319,8 +325,8 @@ impl Terms {
                     true
                 }
                 Kind::Case { scrutinee, arms } => {
-                    let bodies = arms.iter().rev().map(|&(.., b)| b).collect();
-                    let xs = arms.iter().map(|&(_, x, _)| x).collect();
+                    let bodies = arms.iter().rev().map(|a| a.body).collect();
+                    let xs = arms.iter().map(|a| a.var).collect();
                     then.extend([Then::Each(bodies, test, false), Then::Bind(xs)]);
                     next = (*scrutinee, &Self::row_end);
                     continue;

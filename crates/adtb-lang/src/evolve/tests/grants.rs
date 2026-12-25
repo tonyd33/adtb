@@ -114,7 +114,9 @@ fn held(src: &Source) -> Vec<String> {
                 Granted::Retag(a, b, except) => {
                     let mut pairs: Vec<String> = except
                         .iter()
-                        .map(|&(x, y)| format!("{} -> {}", name("ctor ", x), name("ctor ", y)))
+                        .map(|&CtorPair { from: x, to: y }| {
+                            format!("{} -> {}", name("ctor ", x), name("ctor ", y))
+                        })
                         .collect();
                     pairs.sort();
                     format!(
@@ -795,8 +797,10 @@ fn printed_grants(schema: &Schema) -> Vec<Granted> {
             out.push(Granted::Insert(target(sel)));
             out.push(Granted::Delete(target(sel)));
             for (to, ds) in &targets {
-                let pairs = cs.iter().flat_map(|&x| ds.iter().map(move |&y| (x, y)));
-                let except = pairs.filter(|(x, y)| x != y).collect();
+                let pairs = cs
+                    .iter()
+                    .flat_map(|&x| ds.iter().map(move |&y| CtorPair { from: x, to: y }));
+                let except = pairs.filter(|CtorPair { from: x, to: y }| x != y).collect();
                 out.push(Granted::Retag(target(sel), target(to), except));
                 out.push(Granted::Retag(
                     target(sel),
@@ -807,7 +811,7 @@ fn printed_grants(schema: &Schema) -> Vec<Granted> {
         }
     }
     for (a, b) in wholes.iter().zip(&wholes[1..]) {
-        let except = [(a.1, b.1)].into_iter().collect();
+        let except = [CtorPair { from: a.1, to: b.1 }].into_iter().collect();
         out.push(Granted::Retag(a.0.clone(), b.0.clone(), except));
     }
     out

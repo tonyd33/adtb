@@ -14,7 +14,7 @@ use crate::norm;
 use crate::permission::ReadNeeds;
 use crate::reads;
 use crate::resolve::Visible;
-use crate::schema::{Committed, Schema, Scope};
+use crate::schema::{Committed, HeldInScope, Schema, Scope};
 use crate::signature;
 use crate::span::Diag;
 use crate::types::Ty;
@@ -134,7 +134,11 @@ pub fn kept_apart(
 /// each declaration of `pin` with the catalog id of one `scope` holds, every user module of `pin`
 /// restricted.
 fn scope_at(scope: &Scope, now: &Schema, pin: &Schema) -> Scope {
-    let (types, relations, functions) = scope.held();
+    let HeldInScope {
+        types,
+        relations,
+        functions,
+    } = scope.held();
     let (now, at) = (now.ids(), pin.ids());
     Scope::of_user_modules(
         pin,

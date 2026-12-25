@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use crate::kernel::Bounds;
-use crate::kernel::{Agg, Kind, Prim, Terms, Tm};
+use crate::kernel::{Agg, Kind, Prim, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -243,6 +243,15 @@ pub fn kind_of(schema: &Schema, root: Root) -> RootKind {
         Root::Item(_) | Root::Command(_) => RootKind::Adhoc,
         Root::Query => RootKind::Query,
     }
+}
+
+/// A body of a program with the object it belongs to.
+#[derive(Clone, Debug)]
+pub struct RootBody {
+    pub root: Root,
+    pub body: Tm,
+    /// The variables free in it.
+    pub free: Vec<Var>,
 }
 
 /// A body of a program or of ad hoc text, by the object it belongs to.

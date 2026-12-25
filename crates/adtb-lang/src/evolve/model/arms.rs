@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::ctor::ArmOf;
 use super::op::{Res, broken, refuse_at, refuse_diag};
 use super::reselect::Edit;
 use super::run::{Built, Late, Run};
@@ -7,6 +8,7 @@ use super::*;
 use crate::ast;
 use crate::canon::canonical_term;
 use crate::check::{self, Ref};
+use crate::elab::FileRef;
 use crate::evolve::text::{holds, match_end};
 use crate::evolve::{ArmTarget, Clause};
 use crate::span::{FileDiag, FileId, Span};
@@ -48,18 +50,22 @@ impl Model {
         let refs = check::schema_refs(schema);
         let mut placed: Vec<Placed> = Vec::new();
         for (n, a) in arms.iter().enumerate() {
-            let (item, target, k) = self.arm_target(run, a)?;
+            let ArmOf {
+                item,
+                target,
+                clause: k,
+            } = self.arm_target(run, a)?;
             let j = self.decl_at(item).expect("a declared target");
             let file = FileId::at(j);
             let within = computed_span(built, file, k);
             let mut found: Vec<Span> = refs
                 .iter()
-                .filter(|(f, s, r)| {
+                .filter(|FileRef { file: f, span: s, to: r }| {
                     *f == file
                         && within.is_none_or(|w| w.start <= s.start && s.end <= w.end)
                         && matches!(r, Ref::Match(ty) if cis.iter().any(|&c| holds(schema, ty, def, c)))
                 })
-                .map(|(_, s, _)| *s)
+                .map(|f| f.span)
                 .collect();
             found.sort_by_key(|s| (s.start, s.end));
             found.dedup();

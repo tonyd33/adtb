@@ -56,7 +56,11 @@ pub fn row_query(
         None,
         BTreeSet::new(),
     );
-    let (v, tm, ty) = row_body(&mut c, compiled, row, body, expected, kind)?;
+    let CheckedBody {
+        row: v,
+        body: tm,
+        ty,
+    } = row_body(&mut c, compiled, row, body, expected, kind)?;
     let term = Build::new(compiled.schema(), &mut c.terms).lam(
         v,
         tm,
@@ -68,6 +72,13 @@ pub fn row_query(
     })
 }
 
+/// A body over a row, `row` the variable bound to it.
+struct CheckedBody {
+    row: Var,
+    body: Tm,
+    ty: Ty,
+}
+
 fn row_body(
     c: &mut Checker<'_>,
     compiled: &Compiled<impl AsSchema>,
@@ -75,7 +86,7 @@ fn row_body(
     body: RowBody,
     expected: Option<&Ty>,
     kind: RootKind,
-) -> Result<(Var, Tm, Ty), Diag> {
+) -> Result<CheckedBody, Diag> {
     c.scope.push();
     let v = c.bind(ROW, row.clone(), None, Provenance::Built);
     let (out, span) = match body {
@@ -106,7 +117,11 @@ fn row_body(
     Judge::new(compiled)
         .judge(kind, &c.terms, out.tm)
         .map_err(|r| diag(span, r.to_string()))?;
-    Ok((v, out.tm, out.ty))
+    Ok(CheckedBody {
+        row: v,
+        body: out.tm,
+        ty: out.ty,
+    })
 }
 
 /// The name a row body binds its row to, which no source text can spell.

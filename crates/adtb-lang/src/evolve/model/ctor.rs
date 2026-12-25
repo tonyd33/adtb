@@ -11,6 +11,14 @@ use crate::schema::Stage;
 use crate::span::FileId;
 use crate::span::Span;
 
+/// What an `arm` clause names.
+pub(super) struct ArmOf {
+    pub(super) item: Item,
+    pub(super) target: ArmTarget,
+    /// For a computed field, the position of its clause.
+    pub(super) clause: Option<usize>,
+}
+
 impl Model {
     /// Make record `t` a sum of its one constructor, the key fields of its relation variables
     /// moving to the header.
@@ -151,7 +159,13 @@ impl Model {
             since: self.version,
         };
         for &r in &rels {
-            self.states.insert((r, c), declared);
+            self.states.insert(
+                CtorOf {
+                    relation: r,
+                    ctor: c,
+                },
+                declared,
+            );
         }
         self.value_states.insert(c, declared);
         let built = match self.build_adopting(&[], &run.ahead(self)) {
@@ -168,16 +182,16 @@ impl Model {
         if !arms.is_empty() {
             clauses.extend(self.arms_added(run, &built, t, c, arms)?);
         }
-        Ok((
-            Resolved::AddConstructor {
+        Ok(Applied {
+            resolved: Resolved::AddConstructor {
                 ctor: c,
                 sum: t,
                 decl,
                 place: placed,
             },
             clauses,
-            Ok(Vec::new()),
-        ))
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Returns the canonical form of constructor `c` of the type declared in `file` of `built`,
@@ -288,11 +302,7 @@ impl Model {
 
     /// Returns the declaration an `arm` clause names, the target it resolves to, and for a
     /// computed field the position of its clause.
-    pub(super) fn arm_target(
-        &self,
-        run: &mut Run,
-        a: &ast::ArmClause,
-    ) -> Res<(Item, ArmTarget, Option<usize>)> {
+    pub(super) fn arm_target(&self, run: &mut Run, a: &ast::ArmClause) -> Res<ArmOf> {
         let resolving = Resolving::new(self, run.module());
         let m = resolving.module_of(&a.target);
         if let Some(f) = &a.field {
@@ -314,22 +324,24 @@ impl Model {
                     ),
                 );
             };
-            return Ok((
-                Item::Relation(r),
-                ArmTarget::OfComputed { computed },
-                Some(k),
-            ));
+            return Ok(ArmOf {
+                item: Item::Relation(r),
+                target: ArmTarget::OfComputed { computed },
+                clause: Some(k),
+            });
         }
         match self.find(&m, Kind::Fn, &a.target.name.text) {
-            Some(Item::Fn(function)) => {
-                Ok((Item::Fn(function), ArmTarget::OfFn { function }, None))
-            }
+            Some(Item::Fn(function)) => Ok(ArmOf {
+                item: Item::Fn(function),
+                target: ArmTarget::OfFn { function },
+                clause: None,
+            }),
             _ => match self.find(&m, Kind::Constraint, &a.target.name.text) {
-                Some(Item::Constraint(constraint)) => Ok((
-                    Item::Constraint(constraint),
-                    ArmTarget::OfConstraint { constraint },
-                    None,
-                )),
+                Some(Item::Constraint(constraint)) => Ok(ArmOf {
+                    item: Item::Constraint(constraint),
+                    target: ArmTarget::OfConstraint { constraint },
+                    clause: None,
+                }),
                 _ => {
                     self.unheld(&m, Kind::Fn, &a.target.name.text)?;
                     self.unheld(&m, Kind::Constraint, &a.target.name.text)?;

@@ -5,13 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast;
+use crate::ast::TwoBinders;
 use crate::capability::RootKind;
-use crate::kernel::{Build, Frees, IndexField, Kind, PathStep, Terms, Tm, Var};
+use crate::kernel::{
+    Build, CaseArm, Frees, IndexField, IndexFieldAt, Kind, PathStep, Terms, Tm, Var,
+};
 use crate::resolve::{Scope, Visible};
 use crate::schema::{
-    self, Committed, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes, PRELUDE,
-    Schema, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields, ctor_names,
-    elem, held_fields, join, occurs_in_field, restrict, subtype,
+    self, Committed, CtorField, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes,
+    PRELUDE, Schema, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields,
+    ctor_names, elem, held_fields, join, occurs_in_field, restrict, subtype,
 };
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 use crate::types::*;
@@ -61,13 +64,17 @@ pub(crate) use txn::txn_in;
 type R<T> = Result<T, Diag>;
 
 /// The fields of one constructor of a sum type at its arguments, header first.
-fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
+fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<CtorField> {
     match ty {
         Ty::Data { def, args, .. } => ctor_fields(schema, *def, args, c),
         Ty::Sum { ctors, .. } => ctors[c as usize]
             .1
             .iter()
-            .map(|(n, t)| (n.clone(), t.clone(), false))
+            .map(|(n, t)| CtorField {
+                name: n.clone(),
+                ty: t.clone(),
+                header: false,
+            })
             .collect(),
         _ => Vec::new(),
     }
@@ -196,10 +203,10 @@ pub struct Program {
     /// Each computed field's expression over its `self` variable, keyed by relation and position.
     computed: BTreeMap<(RelId, usize), (Var, Tm)>,
     /// Each index field, its value a `Lam` over the row, keyed by relation, index position and field position.
-    index_fields: BTreeMap<(RelId, usize, usize), IndexField>,
+    index_fields: BTreeMap<IndexFieldAt<RelId>, IndexField>,
     /// Each index field of a stored view, its value a `Lam` over the row, keyed by function,
     /// index position and field position.
-    view_index_fields: BTreeMap<(FnId, usize, usize), IndexField>,
+    view_index_fields: BTreeMap<IndexFieldAt<FnId>, IndexField>,
     /// Each user-defined aggregate's parts, by position among `Schema::aggregates`.
     aggregates: Vec<Option<AggregateTerms>>,
     /// The relation whose rows each function returns, for `key` over a view's rows.
@@ -316,6 +323,14 @@ struct GroupInfo {
     rows_ty: Ty,
 }
 
+/// A field of a row of type `def`, of the constructors `ctors`, `None` for every one.
+#[derive(Clone)]
+struct RowField {
+    def: TypeId,
+    ctors: Option<CtorSet>,
+    name: String,
+}
+
 pub struct Checker<'a> {
     pub schema: &'a Schema,
     /// The `fix` expressions around the expression being checked.
@@ -350,7 +365,7 @@ pub struct Checker<'a> {
     /// A row whose header fields a constructor of its type built here takes when it omits them.
     carry: Option<(Var, TypeId)>,
     /// The locals that stand for a field of a row, which a bare field name in an index or check binds.
-    row_fields: BTreeMap<Var, (TypeId, Option<CtorSet>, String)>,
+    row_fields: BTreeMap<Var, RowField>,
     /// The temp relations of ad hoc text not yet declared at the item being checked.
     hidden: BTreeSet<RelId>,
     /// The checked schema, which ad hoc text names the index fields of.
@@ -622,11 +637,19 @@ pub(crate) enum Judged {
     ByMigration,
 }
 
+/// A schema object a name of a file names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRef {
+    pub file: FileId,
+    pub span: Span,
+    pub to: Ref,
+}
+
 /// Returns every schema object the bodies of a schema name, by file and span, with each `match` the bodies hold.
 ///
 /// A body that does not check contributes the names resolved before its first error; a match that misses
 /// constructors is not an error here.
-pub fn schema_refs(schema: &Schema) -> Vec<(FileId, Span, Ref)> {
+pub fn schema_refs(schema: &Schema) -> Vec<FileRef> {
     let mut refs = Vec::new();
     bodies(schema, Some(&mut refs), Judged::Here);
     refs
@@ -736,8 +759,8 @@ impl<'a> Source<'a> {
             return None;
         }
         arms.iter()
-            .find(|&&(c, _, _)| c == ctor)
-            .map(|&(_, _, b)| Source::new(self.terms, b))
+            .find(|&&CaseArm { ctor: c, .. }| c == ctor)
+            .map(|a| Source::new(self.terms, a.body))
     }
 }
 
@@ -858,9 +881,17 @@ impl Checker<'_> {
         };
         let state = &def.state;
         let init = self.check(&a.init, state)?.tm;
-        let (s, x, e) = &a.step;
+        let TwoBinders {
+            first: s,
+            second: x,
+            body: e,
+        } = &a.step;
         let step = self.lam_over(&[(s, state), (x, input)], e, state)?;
-        let (l, r, e) = &a.merge;
+        let TwoBinders {
+            first: l,
+            second: r,
+            body: e,
+        } = &a.merge;
         let merge = self.lam_over(&[(l, state), (r, state)], e, state)?;
         let (f, e) = &a.finish;
         let finish = self.lam_over(&[(f, state)], e, &def.result)?;
@@ -932,8 +963,14 @@ impl Checker<'_> {
         for (name, fty) in &fields {
             let v = self.bind(name, fty.clone(), None, Provenance::Built);
             if let Ty::Data { def, ctors, .. } = elem {
-                self.row_fields
-                    .insert(v, (*def, ctors.clone(), name.clone()));
+                self.row_fields.insert(
+                    v,
+                    RowField {
+                        def: *def,
+                        ctors: ctors.clone(),
+                        name: name.clone(),
+                    },
+                );
             }
             let xt = self.var_tm(x);
             let ft = self.b().field(xt, name.clone());
@@ -1179,11 +1216,19 @@ impl Checker<'_> {
                 let mut arms = Vec::with_capacity(sig.len());
                 for (d, _) in sig {
                     if d == want {
-                        arms.push((d, y, body.tm));
+                        arms.push(CaseArm {
+                            ctor: d,
+                            var: y,
+                            body: body.tm,
+                        });
                     } else {
                         let z = self.fresh(restrict(self.schema, &o.ty, vec![d]));
                         let none = self.b().unreachable(body.ty.clone());
-                        arms.push((d, z, none));
+                        arms.push(CaseArm {
+                            ctor: d,
+                            var: z,
+                            body: none,
+                        });
                     }
                 }
                 let tm = self.b().case(o.tm, arms, body.ty.clone());

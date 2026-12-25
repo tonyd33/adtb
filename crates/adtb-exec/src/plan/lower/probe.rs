@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use adtb_lang::kernel::{Form, Kind, PathStep, Prim, Tm, Var};
+use adtb_lang::kernel::{CaseArm, Form, IndexFieldAt, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
 
@@ -240,14 +240,21 @@ impl Planner<'_> {
     fn live_arm(
         &self,
         scrutinee: Tm,
-        cases: &[(u32, Var, Tm)],
+        cases: &[CaseArm<Tm>],
         x: Var,
         arms: &mut HashMap<Var, Vec<PathStep>>,
         dead: impl Fn(&Self, Tm) -> bool,
     ) -> Option<Tm> {
         let mut path = self.path_of(scrutinee, x, arms).filter(|p| !p.is_empty())?;
-        let live: Vec<&(u32, Var, Tm)> = cases.iter().filter(|(_, _, a)| !dead(self, *a)).collect();
-        let [(c, v, body)] = live[..] else {
+        let live: Vec<&CaseArm<Tm>> = cases.iter().filter(|a| !dead(self, a.body)).collect();
+        let [
+            CaseArm {
+                ctor: c,
+                var: v,
+                body,
+            },
+        ] = live[..]
+        else {
             return None;
         };
         path.push(PathStep::Ctor(*c));
@@ -262,7 +269,11 @@ impl Planner<'_> {
                 matches!(fixed.path.as_deref(), Some([PathStep::Field(g)]) if g == f)
             }
             Element::Derived { index, element } => {
-                let (x0, f) = &self.normal.index_fields()[&(rel, *index, *element)];
+                let (x0, f) = &self.normal.index_fields()[&IndexFieldAt {
+                    of: rel,
+                    index: *index,
+                    field: *element,
+                }];
                 if !f.path.is_empty() {
                     return fixed.path.as_ref() == Some(&f.path);
                 }

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::expected::ExpectedParts;
 use super::{LogGrant, Source, State};
 use crate::ast::{self, MigrationFile};
 use crate::ids::{FIRST_LOG_ID, Space};
@@ -38,12 +39,26 @@ mod undo;
 pub(super) use apply::Migrated;
 use decl::{cat_ctor, cat_field, cat_rel, cat_type};
 use naming::Holder;
-pub(super) use revert::{logged_file, replay};
+pub(super) use revert::{Replay, logged_file, replay};
 pub(in crate::evolve) use term::Term;
 use term::{Fine, Origin};
 
 /// A catalog object, by the space of its id and the id.
 pub(super) type Obj = (Space, u64);
+
+/// A computed field of a relation variable, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ComputedOf {
+    relation: u64,
+    field: u64,
+}
+
+/// A constructor of the type a relation variable is over, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CtorOf {
+    relation: u64,
+    ctor: u64,
+}
 
 /// A source as a model: every declaration of the user modules, each object held by its catalog
 /// id, with the write states, grants and id counters of the source.
@@ -57,7 +72,7 @@ pub(super) struct Model {
     unbuilt_clauses: BTreeSet<Obj>,
     /// The computed fields added or redefined while the declarations did not build, by their
     /// relation variable and id.
-    computed_unbuilt: BTreeSet<(u64, u64)>,
+    computed_unbuilt: BTreeSet<ComputedOf>,
     /// The canonical form the first build after it gave each computed field added or redefined
     /// while the declarations did not build, by its id.
     gave_computed: BTreeMap<u64, Option<String>>,
@@ -79,7 +94,7 @@ pub(super) struct Model {
     denials: BTreeMap<u64, Body>,
     /// Stored views, by the id of the relation variable each holds.
     stores: BTreeMap<u64, StoreM>,
-    states: BTreeMap<(u64, u64), State>,
+    states: BTreeMap<CtorOf, State>,
     value_states: BTreeMap<u64, State>,
     grants: Vec<LogGrant>,
     next: BTreeMap<Space, u64>,
@@ -161,7 +176,12 @@ struct AheadM {
 impl AheadM {
     /// Returns `e`, its adding operator not applied yet.
     fn of(e: &super::Expected) -> AheadM {
-        let (module, name, typed, by) = e.parts();
+        let ExpectedParts {
+            module,
+            relation: name,
+            typed,
+            by,
+        } = e.parts();
         AheadM {
             module: module.to_string(),
             name: name.to_string(),

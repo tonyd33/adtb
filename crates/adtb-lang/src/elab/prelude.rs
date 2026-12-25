@@ -1,4 +1,5 @@
 use super::call::Callee;
+use super::expr::Operands;
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit};
 use crate::kernel::{FileFormat, Prim, StatedVersion, Transition};
@@ -145,7 +146,7 @@ impl Checker<'_> {
                 let [a, b] = self.arity(name, es, 2, span)? else {
                     unreachable!()
                 };
-                let (x, y) = self.operands(a, b, None)?;
+                let Operands { left: x, right: y } = self.operands(a, b, None)?;
                 let t = self
                     .join(&x.ty, &y.ty, span)?
                     .ok_or_else(|| self.wrong(name, &[&x.ty, &y.ty], span))?;
@@ -242,7 +243,7 @@ impl Checker<'_> {
                     CheckedFn::Sub => BinOp::Sub,
                     _ => BinOp::Mul,
                 };
-                let (x, y) = self.operator_operands(op, a, b, None)?;
+                let Operands { left: x, right: y } = self.operator_operands(op, a, b, None)?;
                 if let (Ty::Base(Base::Decimal(s)), Ty::Base(Base::Decimal(t))) = (&x.ty, &y.ty)
                     && f == CheckedFn::Mul
                     && u32::from(*s) + u32::from(*t) > 38
@@ -261,7 +262,7 @@ impl Checker<'_> {
                 let [a, b] = self.arity(name, es, 2, span)? else {
                     unreachable!()
                 };
-                let (x, y) = self.operands(a, b, None)?;
+                let Operands { left: x, right: y } = self.operands(a, b, None)?;
                 let p = if f == CheckedFn::Div {
                     Prim::CheckedDiv
                 } else {

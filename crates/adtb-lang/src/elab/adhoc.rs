@@ -8,13 +8,36 @@ use crate::kernel::alpha_equal;
 use crate::privilege::Statement;
 use crate::schema::{Committed, FN_QUERY_RESULT, Temp, TempRow};
 
+/// A bundle, by its family and version.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BundleKey {
+    family: String,
+    version: String,
+}
+
+impl BundleKey {
+    fn of(family: &str, version: &str) -> BundleKey {
+        BundleKey {
+            family: family.to_string(),
+            version: version.to_string(),
+        }
+    }
+}
+
+/// A registered query, by its bundle and its name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct QueryKey {
+    bundle: BundleKey,
+    name: String,
+}
+
 /// The registered queries of the live bundles, by bundle and query name, with their parameter
 /// types; none for a bundle pinned at an earlier version, whose types are of its pin.
 #[derive(Clone, Debug, Default)]
 pub struct Bundles {
-    queries: BTreeMap<(String, String), Queries>,
+    queries: BTreeMap<BundleKey, Queries>,
     /// The registered queries that write, each by its bundle's family and version and its name.
-    writing: BTreeSet<(String, String, String)>,
+    writing: BTreeSet<QueryKey>,
 }
 
 /// The registered queries of one bundle, by name, with their parameters.
@@ -39,21 +62,24 @@ impl Bundles {
     /// Record that bundle `family-version` registers query `name` over parameters of types `params`.
     pub fn insert(&mut self, family: &str, version: &str, name: &str, params: Vec<Ty>) {
         self.queries
-            .entry((family.to_string(), version.to_string()))
+            .entry(BundleKey::of(family, version))
             .or_default()
             .insert(name.to_string(), Params::Typed(params));
     }
 
     /// Record that query `name` of bundle `family-version` writes.
     pub fn writes(&mut self, family: &str, version: &str, name: &str) {
-        (self.writing).insert((family.to_string(), version.to_string(), name.to_string()));
+        (self.writing).insert(QueryKey {
+            bundle: BundleKey::of(family, version),
+            name: name.to_string(),
+        });
     }
 
     /// Record that bundle `family-version`, pinned at an earlier version, registers query `name`
     /// over `arity` parameters.
     pub fn insert_pinned(&mut self, family: &str, version: &str, name: &str, arity: usize) {
         self.queries
-            .entry((family.to_string(), version.to_string()))
+            .entry(BundleKey::of(family, version))
             .or_default()
             .insert(name.to_string(), Params::Pinned(arity));
     }
@@ -63,7 +89,10 @@ impl Bundles {
         let name = format!("{}-{}", bundle.family, bundle.version);
         let queries = self
             .queries
-            .get(&(bundle.family.clone(), bundle.version.clone()))
+            .get(&BundleKey {
+                family: bundle.family.clone(),
+                version: bundle.version.clone(),
+            })
             .ok_or_else(|| format!("bundle `{name}` is not registered"))?;
         queries
             .get(query)
@@ -608,11 +637,10 @@ impl Checker<'_> {
             .zip(params)
             .map(|(e, ty)| self.check(e, ty).map(|o| o.tm))
             .collect::<R<Vec<Tm>>>()?;
-        let writes = (self.bundles.writing).contains(&(
-            bundle.family.clone(),
-            bundle.version.clone(),
-            query.text.clone(),
-        ));
+        let writes = (self.bundles.writing).contains(&QueryKey {
+            bundle: BundleKey::of(&bundle.family, &bundle.version),
+            name: query.text.clone(),
+        });
         Ok(Explained::Registered {
             bundle: bundle.clone(),
             query: query.text.clone(),
@@ -730,9 +758,16 @@ impl Checker<'_> {
             .program
             .expect("ad hoc text is checked against the program of its schema");
         fields.iter().enumerate().all(|(k, f)| {
-            program.index_fields.get(&(rel, i, k)).is_some_and(|d| {
-                d.path == f.path && alpha_equal(&self.terms, f.value, &program.terms, d.value)
-            })
+            program
+                .index_fields
+                .get(&IndexFieldAt {
+                    of: rel,
+                    index: i,
+                    field: k,
+                })
+                .is_some_and(|d| {
+                    d.path == f.path && alpha_equal(&self.terms, f.value, &program.terms, d.value)
+                })
         })
     }
 

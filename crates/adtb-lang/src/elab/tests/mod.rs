@@ -265,7 +265,12 @@ impl Printer<'_> {
             Kind::Case { scrutinee, arms } => {
                 self.out.push_str("(case");
                 self.list(&[*scrutinee]);
-                for (c, x, e) in arms {
+                for CaseArm {
+                    ctor: c,
+                    var: x,
+                    body: e,
+                } in arms
+                {
                     self.out.push_str(&format!(" ({c} "));
                     self.var(*x);
                     self.list(&[*e]);
@@ -391,7 +396,12 @@ relation notes : Note
     )
     .expect("the schema checks");
     let (s, p) = (compiled.committed(), compiled.program());
-    let value = p.index_fields[&(rel_id(s, "notes"), 0, 0)].value;
+    let value = p.index_fields[&IndexFieldAt {
+        of: rel_id(s, "notes"),
+        index: 0,
+        field: 0,
+    }]
+        .value;
     let Kind::Lam(row, _) = p.terms.kind(value) else {
         panic!(
             "an index field is a `Lam` over the row: {:?}",

@@ -72,6 +72,7 @@ use crate::mvcc::{self, Hold, Scope, Transactions, Xid};
 use crate::plan::{self, HeapId, IndexDesc, IndexId, RelationDesc};
 use crate::runtime::{IoError, Runtime};
 use crate::verify::{self, Depth, Problem, Report};
+use adtb_lang::kernel::IndexFieldAt;
 use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 
 pub(crate) use crate::exec::OrderKeys;
@@ -1253,7 +1254,7 @@ impl Checked {
             .filter(|(_, f)| {
                 matches!(program.terms().ty(f.value), Ty::Fn(_, t) if t.key_form() == Some(KeyForm::Entries))
             })
-            .map(|(&(r, i, j), _)| {
+            .map(|(&IndexFieldAt { of: r, index: i, field: j }, _)| {
                 format!(
                     "index element `{}` of `{}` is a set: an index with an entry for each element of a set does not run in this engine yet",
                     texts.get(r, i, j),

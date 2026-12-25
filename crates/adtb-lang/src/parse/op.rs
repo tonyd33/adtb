@@ -4,6 +4,21 @@ use crate::lex::{Kw, Tok};
 use crate::privilege::Capability;
 use crate::span::Span;
 
+/// The path of a default: its relation, the constructor it is of and its field.
+struct DefaultPath {
+    relation: QName,
+    ctor: Option<Ident>,
+    field: Ident,
+}
+
+/// A computed field as an operator writes it.
+struct ComputedDef {
+    relation: QName,
+    field: Ident,
+    ty: Type,
+    expr: Expr,
+}
+
 impl Parser<'_> {
     /// The current token starts a schema operator, judged by its verb and the word after it.
     pub(crate) fn at_operator(&self) -> bool {
@@ -156,7 +171,12 @@ impl Parser<'_> {
             }
             "redefine" => {
                 if self.eat_word("computed") {
-                    let (relation, field, ty, expr) = self.computed_def()?;
+                    let ComputedDef {
+                        relation,
+                        field,
+                        ty,
+                        expr,
+                    } = self.computed_def()?;
                     Ok(OperatorKind::RedefineComputed {
                         relation,
                         field,
@@ -417,7 +437,11 @@ impl Parser<'_> {
                 })
             }
             _ if self.eat_word("default") => {
-                let (relation, ctor, field) = self.default_path()?;
+                let DefaultPath {
+                    relation,
+                    ctor,
+                    field,
+                } = self.default_path()?;
                 self.expect(Tok::Eq, "`=`")?;
                 let value = self.default_value()?;
                 Ok(OperatorKind::AddDefault {
@@ -428,7 +452,12 @@ impl Parser<'_> {
                 })
             }
             _ if self.eat_word("computed") => {
-                let (relation, field, ty, expr) = self.computed_def()?;
+                let ComputedDef {
+                    relation,
+                    field,
+                    ty,
+                    expr,
+                } = self.computed_def()?;
                 Ok(OperatorKind::AddComputed {
                     relation,
                     field,
@@ -493,7 +522,11 @@ impl Parser<'_> {
                 })
             }
             _ if self.eat_word("default") => {
-                let (relation, ctor, field) = self.default_path()?;
+                let DefaultPath {
+                    relation,
+                    ctor,
+                    field,
+                } = self.default_path()?;
                 Ok(OperatorKind::DropDefault {
                     relation,
                     ctor,
@@ -582,7 +615,7 @@ impl Parser<'_> {
         Ok(FieldPath { ty, ctor, field })
     }
 
-    fn default_path(&mut self) -> PResult<(QName, Option<Ident>, Ident)> {
+    fn default_path(&mut self) -> PResult<DefaultPath> {
         let relation = self.qlower("a relation name")?;
         self.expect(Tok::Dot, "`.`")?;
         let ctor = if self.at(Tok::Upper) {
@@ -593,10 +626,14 @@ impl Parser<'_> {
             None
         };
         let field = self.field_word()?;
-        Ok((relation, ctor, field))
+        Ok(DefaultPath {
+            relation,
+            ctor,
+            field,
+        })
     }
 
-    fn computed_def(&mut self) -> PResult<(QName, Ident, Type, Expr)> {
+    fn computed_def(&mut self) -> PResult<ComputedDef> {
         let relation = self.qlower("a relation name")?;
         self.expect(Tok::Dot, "`.`")?;
         let field = self.lower("a field name")?;
@@ -604,7 +641,12 @@ impl Parser<'_> {
         let ty = self.ty()?;
         self.expect(Tok::Eq, "`=`")?;
         let expr = self.expr()?;
-        Ok((relation, field, ty, expr))
+        Ok(ComputedDef {
+            relation,
+            field,
+            ty,
+            expr,
+        })
     }
 
     fn arm_clause(&mut self) -> PResult<Option<ArmClause>> {
@@ -743,7 +785,10 @@ impl Parser<'_> {
         loop {
             let from = self.upper("a constructor name")?;
             self.expect(Tok::Arrow, "`->`")?;
-            pairs.push((from, self.upper("a constructor name")?));
+            pairs.push(ExceptedPair {
+                from,
+                to: self.upper("a constructor name")?,
+            });
             if !self.eat(Tok::Comma) {
                 break;
             }

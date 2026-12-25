@@ -6,12 +6,14 @@ use super::run::{Built, Run};
 use super::*;
 use crate::ast::{self, Decl as AstDecl, QName};
 use crate::check::{self, Ref};
+use crate::elab::FileRef;
 use crate::evolve::ctor::key_types;
+use crate::evolve::cx::NamedRelation;
 use crate::evolve::text::{arm_range, holds, match_arms};
 use crate::evolve::{Cx, Resolved, each_type};
 use crate::schema::{Schema, Stage};
 use crate::span::{FileId, Span};
-use crate::types::{CheckScope, RelId, RelRef, TypeId};
+use crate::types::{CheckScope, RelRef, TypeId};
 
 /// Which selections a reselection rewrites, and how its refusals name the operator.
 #[derive(Clone, Copy)]
@@ -100,6 +102,13 @@ pub(super) fn sel_range(text: &str, idents: &[ast::Ident]) -> Range<usize> {
     }
 }
 
+/// A relation variable, by id, with its module and name.
+pub(super) struct RelationName {
+    pub(super) id: u64,
+    pub(super) module: String,
+    pub(super) name: String,
+}
+
 impl Model {
     /// Returns a selection of the constructors `ctors`: `C`, or `(C | D)`.
     pub(super) fn selection(&self, ctors: &[u64]) -> Term {
@@ -175,14 +184,26 @@ impl Model {
     }
 
     /// Returns the relation variables of `t` in `built`'s order, with their modules and names.
-    pub(super) fn rels_of(&self, built: &Built, t: u64) -> Vec<(u64, String, String)> {
+    pub(super) fn rels_of(&self, built: &Built, t: u64) -> Vec<RelationName> {
         let schema = built.schema();
         let Some(def) = schema.ids().type_of(cat_type(t)) else {
             return Vec::new();
         };
         Cx::relations_of(schema, def)
             .into_iter()
-            .filter_map(|(rel, m, name)| Some((schema.ids().relation_id(rel)?.raw(), m, name)))
+            .filter_map(
+                |NamedRelation {
+                     rel,
+                     module: m,
+                     name,
+                 }| {
+                    Some(RelationName {
+                        id: schema.ids().relation_id(rel)?.raw(),
+                        module: m,
+                        name,
+                    })
+                },
+            )
             .collect()
     }
 
@@ -203,7 +224,12 @@ impl Model {
     ) -> Res<Vec<Edit>> {
         let mut errs = Vec::new();
         let mut edits = Vec::new();
-        for (r, m, rname) in self.rels_of(built, t) {
+        for RelationName {
+            id: r,
+            module: m,
+            name: rname,
+        } in self.rels_of(built, t)
+        {
             for s in self.sets_of(r) {
                 let names: Vec<u64> = self.sets[&s]
                     .members
@@ -337,7 +363,7 @@ impl Model {
     pub(super) fn arm_removals(
         &self,
         built: &Built,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
         j: usize,
         at: Span,
         def: TypeId,
@@ -354,17 +380,18 @@ impl Model {
         let h = format!("module {}\n", self.decls[j].module).len();
         let mut out = Vec::new();
         for a in &arms {
-            let names = a.patterns.iter().any(|p| {
-                let ast::PatternKind::Ctor { path, ctor, .. } = &p.kind else {
-                    return false;
-                };
-                let name = ctor.as_ref().unwrap_or(&path.name).span;
-                refs.iter().any(|(f, s, r)| {
+            let names =
+                a.patterns.iter().any(|p| {
+                    let ast::PatternKind::Ctor { path, ctor, .. } = &p.kind else {
+                        return false;
+                    };
+                    let name = ctor.as_ref().unwrap_or(&path.name).span;
+                    refs.iter().any(|FileRef { file: f, span: s, to: r }| {
                     *f == file
                         && *s == name
                         && matches!(r, Ref::Ctor(d2, c) if *d2 == def && replaced.contains(c))
                 })
-            });
+                });
             if names {
                 let r = arm_range(&text[h..], h, a);
                 out.push(Edit {
@@ -393,11 +420,11 @@ impl Model {
     pub(super) fn remove_constructor(&mut self, run: &mut Run, t: u64, c: u64) -> Res<Applied> {
         self.schema_now(run)?;
         self.remove_ctor(run, t, c, false)?;
-        Ok((
-            Resolved::RemoveConstructor { ctor: c },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+        Ok(Applied {
+            resolved: Resolved::RemoveConstructor { ctor: c },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Remove constructor `c` of type `t` with its arms, as the inverse of adding it when
@@ -424,15 +451,18 @@ impl Model {
                 .then(|| format!("`{name}` is not deprecated in its type by an earlier migration"))
         } else {
             rels.iter()
-                .find(|(rel, ..)| {
+                .find(|NamedRelation { rel, .. }| {
                     let r = schema
                         .ids()
                         .relation_id(*rel)
                         .expect("a held relation")
                         .raw();
-                    !earlier(self.states.get(&(r, c)))
+                    !earlier(self.states.get(&CtorOf {
+                        relation: r,
+                        ctor: c,
+                    }))
                 })
-                .map(|(_, _, r)| {
+                .map(|NamedRelation { name: r, .. }| {
                     format!("`{name}` is not deprecated in `{r}` by an earlier migration")
                 })
         };
@@ -458,14 +488,16 @@ impl Model {
                 continue;
             }
             let file = FileId::at(j);
-            for (_, at, _) in refs.iter().filter(|(f, _, r)| {
-                *f == file && matches!(r, Ref::Match(ty) if holds(schema, ty, def, ci))
-            }) {
+            for FileRef { span: at, .. } in
+                refs.iter().filter(|FileRef { file: f, to: r, .. }| {
+                    *f == file && matches!(r, Ref::Match(ty) if holds(schema, ty, def, ci))
+                })
+            {
                 edits.extend(self.arm_removals(&built, &refs, j, *at, def, &[ci]));
             }
         }
         self.edit_decls(edits)?;
-        for (rel, ..) in &rels {
+        for NamedRelation { rel, .. } in &rels {
             let r = schema
                 .ids()
                 .relation_id(*rel)
@@ -490,7 +522,7 @@ impl Model {
 }
 
 /// The relations over a type, each as its id, module and name.
-type Rels = [(RelId, String, String)];
+type Rels = [NamedRelation];
 
 /// Returns why removing constructor `c` of type `def` would break the schema.
 fn removal_blocked(
@@ -525,7 +557,7 @@ fn removal_blocked(
             }
         }
     }
-    for (rel, _, r) in rels {
+    for NamedRelation { rel, name: r, .. } in rels {
         for s in &schema.relation(*rel).sets {
             if s.ctors == [c] {
                 return Some(format!(
@@ -545,8 +577,7 @@ fn removal_blocked(
         .checks
         .iter()
         .find(|chk| {
-            rels.iter().any(|(r, _, _)| *r == chk.relation)
-                && chk.scope == CheckScope::Named(vec![c])
+            rels.iter().any(|r| r.rel == chk.relation) && chk.scope == CheckScope::Named(vec![c])
         })
         .map(|chk| {
             format!(

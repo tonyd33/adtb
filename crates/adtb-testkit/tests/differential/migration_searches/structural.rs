@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use adtb_lang::evolve::{Failed as Judged, Source};
+use adtb_lang::evolve::{Failed as Judged, Migrated, Source};
 use adtb_testkit::schemas::{self, Kind, Migration, Op, Reach};
 use adtb_testkit::{corpus, profile};
 
@@ -75,7 +75,11 @@ fn replayed(source: &Source, text: &str) -> Result<(), String> {
 pub(super) fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
     match source.record(&file, text, true) {
-        Ok((next, _, r)) => {
+        Ok(Migrated {
+            source: next,
+            recorded: r,
+            ..
+        }) => {
             r.resolved()
                 .map_err(|ds| format!("applies but is not named: {ds:?}"))?;
             named(&next).map_err(|e| format!("applies but {e}"))?;

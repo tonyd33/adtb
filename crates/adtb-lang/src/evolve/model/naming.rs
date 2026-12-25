@@ -3,8 +3,19 @@ use std::ops::Range;
 use super::print::Printed;
 use super::run::{Built, Run};
 use super::*;
-use crate::canon::Names;
+use crate::canon::{Names, TiedName};
 use crate::span::{Diag, FileId, Span};
+
+/// A copy of the migration's text not named yet.
+#[derive(Clone, Debug)]
+pub(super) struct PendingCopy {
+    /// The range it copies.
+    pub(super) from: Range<usize>,
+    /// The names the last build that held it resolved in it, `None` when no build did.
+    pub(super) names: Option<Names>,
+    /// Whether the declarations its operator left printed it.
+    pub(super) printed: bool,
+}
 
 /// The names of the migration's text that the operators applied so far copy into the
 /// declarations.
@@ -14,7 +25,7 @@ pub(super) struct Naming {
     /// The copies not named yet: each range of the migration's text, the names the last build
     /// that held it resolved in it, `None` when no build did, and whether the declarations its
     /// operator left printed it.
-    pending: Vec<(Range<usize>, Option<Names>, bool)>,
+    pending: Vec<PendingCopy>,
     /// The ranges of the migration's text each declaration, constructor and field copies.
     holders: BTreeMap<Holder, Vec<Range<usize>>>,
     /// The range of the migration's text each arm an operator wrote copies, by the arm's key.
@@ -100,7 +111,12 @@ impl Naming {
 /// Copy into `out` the names `names`, of a build of a declaration whose pieces copying the
 /// migration's text `fine` lists, holds at each piece copying a range of `from`, onto that range.
 fn harvest(out: &mut Names, names: &Names, fine: &[Fine], from: &Range<usize>) {
-    for (p, o, kind) in fine {
+    for Fine {
+        printed: p,
+        copied: o,
+        pun: kind,
+    } in fine
+    {
         if o.start < from.start || from.end < o.end {
             continue;
         }
@@ -118,30 +134,43 @@ fn harvest(out: &mut Names, names: &Names, fine: &[Fine], from: &Range<usize>) {
 /// A name of an arm an operator wrote is that arm's.
 fn unnamed(names: &Names, p: &Printed, h: usize, from: &Range<usize>) -> bool {
     let within = |r: &Range<usize>, n: &Range<usize>| r.start <= n.start && n.end <= r.end;
-    names.ids_within(h..usize::MAX).any(|(n, ..)| {
-        let n = n.start - h..n.end - h;
-        let fine = p.fine().iter().map(|(r, o, _)| (r, o));
-        let Some(t) = p
-            .terms()
-            .iter()
-            .filter(|t| within(t, &n))
-            .min_by_key(|t| t.len())
-        else {
-            return false;
-        };
-        if fine.clone().any(|(r, _)| within(r, &n)) || p.arms().iter().any(|(_, r)| within(r, &n)) {
-            return false;
-        }
-        let mut copied = fine.filter(|(r, _)| within(t, r)).peekable();
-        let holders = p.origins().iter().filter(|(r, _)| within(r, &n));
-        let inner = holders.clone().map(|(r, _)| r.len()).min();
-        match copied.peek() {
-            Some(_) => copied.any(|(_, o)| within(from, o)),
-            None => holders
-                .filter(|(r, _)| Some(r.len()) == inner)
-                .any(|(_, o)| o == from),
-        }
-    })
+    names
+        .ids_within(h..usize::MAX)
+        .any(|TiedName { range: n, .. }| {
+            let n = n.start - h..n.end - h;
+            let fine = p.fine().iter().map(
+                |Fine {
+                     printed: r,
+                     copied: o,
+                     ..
+                 }| (r, o),
+            );
+            let Some(t) = p
+                .terms()
+                .iter()
+                .filter(|t| within(t, &n))
+                .min_by_key(|t| t.len())
+            else {
+                return false;
+            };
+            if fine.clone().any(|(r, _)| within(r, &n))
+                || p.arms().iter().any(|(_, r)| within(r, &n))
+            {
+                return false;
+            }
+            let mut copied = fine.filter(|(r, _)| within(t, r)).peekable();
+            let holders = p
+                .origins()
+                .iter()
+                .filter(|Origin { printed: r, .. }| within(r, &n));
+            let inner = holders.clone().map(|o| o.printed.len()).min();
+            match copied.peek() {
+                Some(_) => copied.any(|(_, o)| within(from, o)),
+                None => holders
+                    .filter(|o| Some(o.printed.len()) == inner)
+                    .any(|Origin { copied: o, .. }| o == from),
+            }
+        })
 }
 
 /// Returns whether file `file` of `built`, whose names are `names`, writes a name `built` does not
@@ -155,7 +184,15 @@ impl Model {
     /// term copying the migration's text takes there, with the range it copies.
     pub(super) fn origins_at(&self, i: usize) -> Vec<Fine> {
         let h = format!("module {}\n", self.decls[i].module).len();
-        let fine = |(p, from, kind): &Fine| (h + p.start..h + p.end, from.clone(), *kind);
+        let fine = |Fine {
+                        printed: p,
+                        copied: from,
+                        pun: kind,
+                    }: &Fine| Fine {
+            printed: h + p.start..h + p.end,
+            copied: from.clone(),
+            pun: *kind,
+        };
         self.print_mapped(i).fine().iter().map(fine).collect()
     }
 
@@ -170,8 +207,9 @@ impl Model {
             .map(|i| self.print_mapped(i))
             .collect();
         let holds = |p: &Printed, from: &Range<usize>| {
-            p.origins().iter().any(|(_, f)| f == from)
-                || (p.fine().iter()).any(|(_, o, _)| from.start <= o.start && o.end <= from.end)
+            p.origins().iter().any(|Origin { copied: f, .. }| f == from)
+                || (p.fine().iter())
+                    .any(|f| from.start <= f.copied.start && f.copied.end <= from.end)
         };
         let at = |from: &Range<usize>| printed.iter().position(|p| holds(p, from));
         let placed = |from: &Range<usize>| Some((from.clone(), FileId::at(at(from)?)));
@@ -185,11 +223,19 @@ impl Model {
     pub(super) fn name_copies(&mut self, run: &mut Run) {
         let mut made = run.copies().to_vec();
         made.dedup();
-        let pending = self.naming.pending.iter().map(|(f, ..)| f);
+        let pending = self
+            .naming
+            .pending
+            .iter()
+            .map(|PendingCopy { from: f, .. }| f);
         let (placed, printed) = self.copies(made.iter().chain(pending));
         let mut naming = std::mem::take(&mut self.naming);
         let at = |from: &Range<usize>| placed.iter().any(|(f, _)| f == from);
-        (naming.pending).extend(made.iter().map(|from| (from.clone(), None, at(from))));
+        (naming.pending).extend(made.iter().map(|from| PendingCopy {
+            from: from.clone(),
+            names: None,
+            printed: at(from),
+        }));
         naming.made.extend(made.iter().cloned());
         if let Ok((built, _)) = self.built(&[], &run.ahead(self)) {
             let new_text = run.is_new_text();
@@ -211,7 +257,12 @@ impl Model {
         if self.naming.pending.is_empty() {
             return;
         }
-        let (placed, printed) = self.copies(self.naming.pending.iter().map(|(f, ..)| f));
+        let (placed, printed) = self.copies(
+            self.naming
+                .pending
+                .iter()
+                .map(|PendingCopy { from: f, .. }| f),
+        );
         let mut naming = std::mem::take(&mut self.naming);
         match self.built(&[], &[]) {
             Ok((built, _)) => {
@@ -219,7 +270,7 @@ impl Model {
             }
             Err(_) => naming
                 .missing
-                .extend(naming.pending.drain(..).map(|(from, ..)| {
+                .extend(naming.pending.drain(..).map(|PendingCopy { from, .. }| {
                 Diag::new(
                     Span::new(from.start, from.end),
                     "the migration's result does not build, so this operand's names do not resolve",
@@ -246,7 +297,12 @@ impl Model {
         new_text: bool,
     ) {
         let mut kept = Vec::new();
-        for (from, named, was_placed) in std::mem::take(&mut naming.pending) {
+        for PendingCopy {
+            from,
+            names: named,
+            printed: was_placed,
+        } in std::mem::take(&mut naming.pending)
+        {
             let Some(&(_, file)) = placed.iter().find(|(f, _)| *f == from) else {
                 let why = match named {
                     Some(names) => {
@@ -285,7 +341,11 @@ impl Model {
                 if made.contains(&from) {
                     naming.names.extend(held.clone());
                 }
-                kept.push((from, Some(held), was_placed));
+                kept.push(PendingCopy {
+                    from,
+                    names: Some(held),
+                    printed: was_placed,
+                });
                 continue;
             }
             naming.names.extend(held);

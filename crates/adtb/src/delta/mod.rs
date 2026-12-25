@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use adtb_lang::analysis::Totality;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Agg, Build, Form, Kind, Prim, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{Agg, Build, CaseArm, Form, Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::limit::{Pass, Spent};
 use adtb_lang::norm::{NormalProgram, Written};
 use adtb_lang::schema::{Committed, IndexDef, Schema};
@@ -1000,13 +1000,19 @@ impl Compiler<'_> {
             else {
                 continue;
             };
-            let (_, v, _) = cases[*at];
+            let CaseArm { var: v, .. } = cases[*at];
             if !self.facts.mentions(self.terms, out, &[v]) {
                 continue;
             }
             let no = self.falsity();
             let mut wrapped = Vec::new();
-            for (i, (k, w, _)) in cases.iter().enumerate() {
+            for (
+                i,
+                CaseArm {
+                    ctor: k, var: w, ..
+                },
+            ) in cases.iter().enumerate()
+            {
                 let ty = self.terms.var_info(*w).ty.clone();
                 let fresh = self.terms.var(&self.terms.var_info(*w).name.clone(), ty);
                 let body = if i == *at {
@@ -1014,7 +1020,11 @@ impl Compiler<'_> {
                 } else {
                     no
                 };
-                wrapped.push((*k, fresh, body));
+                wrapped.push(CaseArm {
+                    ctor: *k,
+                    var: fresh,
+                    body,
+                });
             }
             let bool_ty = self.bool_ty();
             out = self.b().case(scrutinee, wrapped, bool_ty);

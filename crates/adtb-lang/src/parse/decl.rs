@@ -2,6 +2,12 @@ use super::{PResult, Parser};
 use crate::ast::*;
 use crate::lex::{Kw, Tok};
 
+/// The binders of a function of two arguments.
+struct BinderPair {
+    first: Ident,
+    second: Ident,
+}
+
 impl Parser<'_> {
     pub(crate) fn decl(&mut self) -> PResult<Decl> {
         match self.tok().tok {
@@ -364,14 +370,17 @@ impl Parser<'_> {
         Ok(StoreDecl::new(view, clauses, self.span_from(start)))
     }
 
-    fn two_binders(&mut self) -> PResult<(Ident, Ident)> {
+    fn two_binders(&mut self) -> PResult<BinderPair> {
         self.expect(Tok::LParen, "`(`")?;
         let a = self.lower("a name")?;
         self.expect(Tok::Comma, "`,`")?;
         let b = self.lower("a name")?;
         self.expect(Tok::RParen, "`)`")?;
         self.expect(Tok::Arrow, "`->`")?;
-        Ok((a, b))
+        Ok(BinderPair {
+            first: a,
+            second: b,
+        })
     }
 
     pub(crate) fn aggregate_decl(&mut self) -> PResult<AggregateDecl> {
@@ -387,11 +396,25 @@ impl Parser<'_> {
         self.expect_word("init")?;
         let init = self.expr()?;
         self.expect_word("step")?;
-        let (s, x) = self.two_binders()?;
-        let step = (s, x, self.expr()?);
+        let BinderPair {
+            first: s,
+            second: x,
+        } = self.two_binders()?;
+        let step = TwoBinders {
+            first: s,
+            second: x,
+            body: self.expr()?,
+        };
         self.expect_word("merge")?;
-        let (a, b) = self.two_binders()?;
-        let merge = (a, b, self.expr()?);
+        let BinderPair {
+            first: a,
+            second: b,
+        } = self.two_binders()?;
+        let merge = TwoBinders {
+            first: a,
+            second: b,
+            body: self.expr()?,
+        };
         self.expect_word("finish")?;
         let f = self.lower("a name")?;
         self.expect(Tok::Arrow, "`->`")?;

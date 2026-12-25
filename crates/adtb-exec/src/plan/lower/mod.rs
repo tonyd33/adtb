@@ -643,9 +643,11 @@ impl Planner<'_> {
                     && let Some(c) = known.get(&v) =>
             {
                 let ty = self.ty(t);
-                let (_, x, arm) = arms
+                let CaseArm {
+                    var: x, body: arm, ..
+                } = arms
                     .iter()
-                    .find(|(d, _, _)| d == c)
+                    .find(|CaseArm { ctor: d, .. }| d == c)
                     .copied()
                     .ok_or(Broken::KnownArmMissing)?;
                 let mut inner = known.clone();
@@ -654,7 +656,15 @@ impl Planner<'_> {
                 let dead = self.b().unreachable(ty.clone());
                 let arms = arms
                     .iter()
-                    .map(|&(d, v, _)| (d, v, if d == *c { live } else { dead }))
+                    .map(
+                        |&CaseArm {
+                             ctor: d, var: v, ..
+                         }| CaseArm {
+                            ctor: d,
+                            var: v,
+                            body: if d == *c { live } else { dead },
+                        },
+                    )
                     .collect();
                 self.b().case(scrutinee, arms, ty)
             }
@@ -734,8 +744,17 @@ impl Planner<'_> {
             Kind::Case { scrutinee, arms } => {
                 let (lets, s) = self.lift_eval(scrutinee)?;
                 let mut out = Vec::new();
-                for (c, v, a) in arms {
-                    out.push((c, v, self.eval(a)?));
+                for CaseArm {
+                    ctor: c,
+                    var: v,
+                    body: a,
+                } in arms
+                {
+                    out.push(CaseArm {
+                        ctor: c,
+                        var: v,
+                        body: self.eval(a)?,
+                    });
                 }
                 Ok(wrap_eval(lets, Eval::Case(s, out)))
             }
@@ -1223,9 +1242,18 @@ impl Planner<'_> {
             Form::Case(scrutinee, arms) => {
                 let (lets, s) = self.lift_eval(scrutinee)?;
                 let mut out = Vec::new();
-                for &(c, v, a) in arms {
+                for &CaseArm {
+                    ctor: c,
+                    var: v,
+                    body: a,
+                } in arms
+                {
                     let inner = sc.bind_known(v, Some(c));
-                    out.push((c, v, self.spine(a, q, &inner)?));
+                    out.push(CaseArm {
+                        ctor: c,
+                        var: v,
+                        body: self.spine(a, q, &inner)?,
+                    });
                 }
                 Ok(wrap_spine(lets, Spine::Case(s, out)))
             }
@@ -1279,9 +1307,11 @@ impl Planner<'_> {
                 && let Kind::Var(v) = self.kind(scrutinee)
                 && let Some(&k) = sc.known.get(&v)
             {
-                let (_, x, arm) = arms
+                let CaseArm {
+                    var: x, body: arm, ..
+                } = arms
                     .into_iter()
-                    .find(|(d, _, _)| *d == k)
+                    .find(|a| a.ctor == k)
                     .ok_or(Broken::KnownArmMissing)?;
                 steps.push(Step::Bind(x, Eval::Expr(scrutinee)));
                 sc = sc.bind_known(x, Some(k));
@@ -1354,9 +1384,9 @@ impl Planner<'_> {
                     && let Kind::Var(v) = self.kind(scrutinee)
                     && let Some(&c) = sc.known.get(&v)
                 {
-                    let (_, x, body) = arms
+                    let CaseArm { var: x, body, .. } = arms
                         .iter()
-                        .find(|(d, _, _)| *d == c)
+                        .find(|a| a.ctor == c)
                         .cloned()
                         .ok_or(Broken::KnownArmMissing)?;
                     let rest = self.chain(body, q, &sc.bind_known(x, Some(c)))?;
@@ -1364,8 +1394,17 @@ impl Planner<'_> {
                 }
                 let (lets, s) = self.lift_here(scrutinee, q, sc)?;
                 let mut out = Vec::new();
-                for &(c, x, body) in arms {
-                    out.push((c, x, self.chain(body, q, &sc.bind_known(x, Some(c)))?));
+                for &CaseArm {
+                    ctor: c,
+                    var: x,
+                    body,
+                } in arms
+                {
+                    out.push(CaseArm {
+                        ctor: c,
+                        var: x,
+                        body: self.chain(body, q, &sc.bind_known(x, Some(c)))?,
+                    });
                 }
                 Ok(chain(binds(lets), End::Case(s, out)))
             }
@@ -1456,10 +1495,19 @@ impl Planner<'_> {
                 && !self.reads(&scrutinee, &[x])
             {
                 let mut out = Vec::new();
-                for (k, v, arm) in arms {
+                for CaseArm {
+                    ctor: k,
+                    var: v,
+                    body: arm,
+                } in arms
+                {
                     let cs = prefix.with(slot, arm)?;
                     let inner = self.guarded(&cs, rest, &ty);
-                    out.push((k, v, self.b().for_(x, src, inner, ty.clone())));
+                    out.push(CaseArm {
+                        ctor: k,
+                        var: v,
+                        body: self.b().for_(x, src, inner, ty.clone()),
+                    });
                 }
                 return Ok(Some(self.b().case(scrutinee.place(), out, ty)));
             }
@@ -1486,9 +1534,18 @@ impl Planner<'_> {
         Ok(match self.kind(rest).form() {
             Form::Case(_, arms) => {
                 let mut out = Vec::new();
-                for &(k, v, arm) in arms {
+                for &CaseArm {
+                    ctor: k,
+                    var: v,
+                    body: arm,
+                } in arms
+                {
                     let inner = self.guarded(&conds, arm, &ty);
-                    out.push((k, v, self.b().for_(x, src, inner, ty.clone())));
+                    out.push(CaseArm {
+                        ctor: k,
+                        var: v,
+                        body: self.b().for_(x, src, inner, ty.clone()),
+                    });
                 }
                 Some(self.b().case(head, out, ty))
             }

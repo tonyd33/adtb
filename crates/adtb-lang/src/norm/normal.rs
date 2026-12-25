@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{Error, FNS, MAIN, Normaliser, Root};
+use super::{Error, FNS, MAIN, Normaliser, Root, RootBody};
 use crate::elab::{AdhocCommand, AsSchema, Compiled, ProgramBody};
-use crate::kernel::{self, Body, IndexField, Invalid, Terms, Tm, Valid, Var};
+use crate::kernel::{self, Body, IndexField, IndexFieldAt, Invalid, Terms, Tm, Valid, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -20,11 +20,11 @@ pub struct NormalProgram {
     retags: BTreeMap<RelId, (Var, Tm)>,
     defaults: BTreeMap<(RelId, usize), Tm>,
     computed: BTreeMap<(RelId, usize), (Var, Tm)>,
-    index_fields: BTreeMap<(RelId, usize, usize), (Var, IndexField)>,
+    index_fields: BTreeMap<IndexFieldAt<RelId>, (Var, IndexField)>,
     aggregates: Vec<Option<NormalAggregate>>,
     /// Every body, by the object it belongs to, with the variables free in it; the parts of an
     /// aggregate under one root.
-    bodies: Vec<(Root, Tm, Vec<Var>)>,
+    bodies: Vec<RootBody>,
 }
 
 impl NormalProgram {
@@ -55,51 +55,94 @@ impl NormalProgram {
                     let arity = schema.function(f).params.len().max(1);
                     let normal = n.function(root, FNS, t, arity)?;
                     if let Some((ps, t)) = &normal {
-                        bodies.push((root, *t, ps.clone()));
+                        bodies.push(RootBody {
+                            root,
+                            body: *t,
+                            free: ps.clone(),
+                        });
                     }
                     functions[f.0 as usize] = normal;
                 }
                 ProgramBody::Constraint(c, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push((root, t, vec![]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![],
+                    });
                     constraints.insert(c, t);
                 }
                 ProgramBody::Check(c, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push((root, t, vec![]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![],
+                    });
                     checks.insert(c, t);
                 }
                 ProgramBody::Domain(d, v, t) => {
                     let x = n.free_var(MAIN, v);
                     let t = n.root(root, t)?;
-                    bodies.push((root, t, vec![x]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![x],
+                    });
                     domains.insert(d, (x, t));
                 }
                 ProgramBody::Retag(r, t) => {
                     let (x, t) = n.row_function(root, t)?;
-                    bodies.push((root, t, vec![x]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![x],
+                    });
                     retags.insert(r, (x, t));
                 }
                 ProgramBody::Default(r, i, t) => {
                     let t = n.root(root, t)?;
-                    bodies.push((root, t, vec![]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![],
+                    });
                     defaults.insert((r, i), t);
                 }
                 ProgramBody::Computed(r, i, v, t) => {
                     let x = n.free_var(MAIN, v);
                     let t = n.root(root, t)?;
-                    bodies.push((root, t, vec![x]));
+                    bodies.push(RootBody {
+                        root,
+                        body: t,
+                        free: vec![x],
+                    });
                     computed.insert((r, i), (x, t));
                 }
                 ProgramBody::IndexField(r, i, j, f) => {
                     let (x, value) = n.row_function(root, f.value)?;
-                    bodies.push((root, value, vec![x]));
+                    bodies.push(RootBody {
+                        root,
+                        body: value,
+                        free: vec![x],
+                    });
                     let path = f.path.clone();
-                    index_fields.insert((r, i, j), (x, IndexField { value, path }));
+                    index_fields.insert(
+                        IndexFieldAt {
+                            of: r,
+                            index: i,
+                            field: j,
+                        },
+                        (x, IndexField { value, path }),
+                    );
                 }
                 ProgramBody::ViewIndexField(_, _, _, f) => {
                     let (x, value) = n.row_function(root, f.value)?;
-                    bodies.push((root, value, vec![x]));
+                    bodies.push(RootBody {
+                        root,
+                        body: value,
+                        free: vec![x],
+                    });
                 }
                 ProgramBody::Aggregate(i, a) => {
                     let init = n.root(root, a.init)?;
@@ -107,9 +150,17 @@ impl NormalProgram {
                     let merge = n.function(root, MAIN, a.merge, 2)?;
                     let finish = n.function(root, MAIN, a.finish, 1)?;
                     if let (Some(step), Some(merge), Some(finish)) = (step, merge, finish) {
-                        bodies.push((root, init, vec![]));
+                        bodies.push(RootBody {
+                            root,
+                            body: init,
+                            free: vec![],
+                        });
                         for (vs, t) in [&step, &merge, &finish] {
-                            bodies.push((root, *t, vs.clone()));
+                            bodies.push(RootBody {
+                                root,
+                                body: *t,
+                                free: vs.clone(),
+                            });
                         }
                         aggregates[i] = Some(NormalAggregate {
                             init,
@@ -134,10 +185,15 @@ impl NormalProgram {
             aggregates,
             bodies,
         };
-        for (root, t, free) in &program.bodies {
+        for RootBody {
+            root,
+            body: t,
+            free,
+        } in &program.bodies
+        {
             normal(schema, &program.terms, *root, &[(*t, free.clone())])?;
         }
-        if let Some((root, ..)) = program.bodies.first() {
+        if let Some(RootBody { root, .. }) = program.bodies.first() {
             unbroken(schema, *root, &[p.terms(), &program.terms])?;
         }
         Ok(program)
@@ -175,7 +231,7 @@ impl NormalProgram {
     }
 
     /// Returns each index field, its value a body over the row's variable.
-    pub fn index_fields(&self) -> &BTreeMap<(RelId, usize, usize), (Var, IndexField)> {
+    pub fn index_fields(&self) -> &BTreeMap<IndexFieldAt<RelId>, (Var, IndexField)> {
         &self.index_fields
     }
 
@@ -216,12 +272,12 @@ impl NormalProgram {
     pub fn roots(&self) -> Vec<(Tm, Vec<Var>)> {
         self.bodies()
             .into_iter()
-            .map(|(_, t, free)| (t, free))
+            .map(|RootBody { body: t, free, .. }| (t, free))
             .collect()
     }
 
     /// Returns every body of the program with the object it belongs to and the variables free in it.
-    pub fn bodies(&self) -> Vec<(Root, Tm, Vec<Var>)> {
+    pub fn bodies(&self) -> Vec<RootBody> {
         self.bodies.clone()
     }
 }
@@ -262,8 +318,14 @@ pub struct NormalAdhoc {
     params: BTreeMap<String, Var>,
 }
 
-/// The parts of a [`NormalAdhoc`]: its arena, items, commands and parameters.
-pub type AdhocParts = (Terms, Vec<Tm>, Vec<AdhocCommand>, BTreeMap<String, Var>);
+/// The parts of a [`NormalAdhoc`].
+#[derive(Debug)]
+pub struct AdhocParts {
+    pub terms: Terms,
+    pub items: Vec<Tm>,
+    pub commands: Vec<AdhocCommand>,
+    pub params: BTreeMap<String, Var>,
+}
 
 impl NormalAdhoc {
     /// Returns the text of `parts`, refused with the first term that breaks a typing invariant,
@@ -275,7 +337,12 @@ impl NormalAdhoc {
         inputs: &[&Terms],
         parts: AdhocParts,
     ) -> Result<NormalAdhoc, Error> {
-        let (terms, items, commands, params) = parts;
+        let AdhocParts {
+            terms,
+            items,
+            commands,
+            params,
+        } = parts;
         let adhoc = NormalAdhoc {
             terms: Arc::new(terms),
             items,
@@ -330,12 +397,12 @@ impl NormalAdhoc {
     }
 
     pub fn into_parts(self) -> AdhocParts {
-        (
-            Arc::unwrap_or_clone(self.terms),
-            self.items,
-            self.commands,
-            self.params,
-        )
+        AdhocParts {
+            terms: Arc::unwrap_or_clone(self.terms),
+            items: self.items,
+            commands: self.commands,
+            params: self.params,
+        }
     }
 
     /// Returns each item and each term of a command, its parameters free in it.
@@ -356,6 +423,14 @@ pub struct NormalQuery {
     terms: Arc<Terms>,
     params: Vec<Var>,
     body: Tm,
+}
+
+/// The parts of a normal query.
+#[derive(Debug)]
+pub struct QueryParts {
+    pub terms: Terms,
+    pub params: Vec<Var>,
+    pub body: Tm,
 }
 
 impl NormalQuery {
@@ -395,8 +470,12 @@ impl NormalQuery {
         self.body
     }
 
-    pub fn into_parts(self) -> (Terms, Vec<Var>, Tm) {
-        (Arc::unwrap_or_clone(self.terms), self.params, self.body)
+    pub fn into_parts(self) -> QueryParts {
+        QueryParts {
+            terms: Arc::unwrap_or_clone(self.terms),
+            params: self.params,
+            body: self.body,
+        }
     }
 }
 

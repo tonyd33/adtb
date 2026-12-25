@@ -29,7 +29,13 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
         states: src
             .states
             .iter()
-            .map(|(&(r, c), &s)| ((r.raw(), c.raw()), s))
+            .map(|(&(r, c), &s)| {
+                let at = CtorOf {
+                    relation: r.raw(),
+                    ctor: c.raw(),
+                };
+                (at, s)
+            })
             .collect(),
         value_states: src
             .value_states

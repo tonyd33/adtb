@@ -1,4 +1,4 @@
-use super::field::Maps;
+use super::field::{Applied, Maps};
 use super::lift::Lifting;
 use super::op::{Fail, Op, Refused, Res, Resolving, broken, refuse};
 use super::run::{Built, Gave, Late, Run, checked_in_migration};
@@ -255,6 +255,21 @@ impl Migrated {
     }
 }
 
+/// An operator resolved and applied.
+struct OperatorRun {
+    input: Input,
+    op: ResolvedOp,
+    maps: Maps,
+}
+
+/// What applying an operator gives.
+pub(super) struct OperatorGave {
+    pub(super) op: ResolvedOp,
+    pub(super) maps: Maps,
+    /// The image it leaves, when it is structural.
+    pub(super) image: Option<structural::Image>,
+}
+
 impl Model {
     /// Apply migration `m`, whose text is `text`, numbered one past the model's version, putting
     /// back after each operator every constraint and check of `kept` it drops, with its catalog
@@ -309,7 +324,11 @@ impl Model {
                     next.ids_fit().map(|()| x)
                 });
                 match applied {
-                    Ok((input, r, m)) => {
+                    Ok(OperatorRun {
+                        input,
+                        op: r,
+                        maps: m,
+                    }) => {
                         inputs.push(Some(input));
                         if let OperatorKind::Rekey { relation, .. } = &op.kind {
                             rekeyed.push((k, relation.clone(), op.span));
@@ -668,11 +687,12 @@ impl Model {
     ///
     /// Apply a refusal for new text only where `run.is_new_text()` holds.
     pub(super) fn operator(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(ResolvedOp, Maps)> {
-        self.operator_as(run, op).map(|(_, r, m)| (r, m))
+        self.operator_as(run, op)
+            .map(|OperatorRun { op: r, maps: m, .. }| (r, m))
     }
 
     /// Resolve operator `op` and apply it. Returns it as resolved before and after applying it.
-    fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(Input, ResolvedOp, Maps)> {
+    fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<OperatorRun> {
         if matches!(
             op,
             OperatorKind::RenameConstructor(..)
@@ -689,7 +709,11 @@ impl Model {
             run.copied(from);
         }
         let ties = resolving.into_ties();
-        let (r, m, image) = self.apply(run, resolved.clone())?;
+        let OperatorGave {
+            op: r,
+            maps: m,
+            image,
+        } = self.apply(run, resolved.clone())?;
         if run.is_copying() {
             let after = Resolving::of(self, run.module(), run.text());
             after.tie_declared(op);
@@ -697,30 +721,34 @@ impl Model {
             ties.extend(after.into_ties());
             run.note_names(ties);
         }
-        Ok((
-            Input {
+        Ok(OperatorRun {
+            input: Input {
                 op: resolved,
                 image: image.map(Arc::new),
             },
-            r,
-            m,
-        ))
+            op: r,
+            maps: m,
+        })
     }
 
     /// Apply operator `op`. Returns it resolved, and the image it leaves when it is structural.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    pub(super) fn apply(
-        &mut self,
-        run: &mut Run,
-        op: Op,
-    ) -> Res<(ResolvedOp, Maps, Option<structural::Image>)> {
-        let plain = |(op, clauses): (Resolved, Vec<Clause>)| (op, clauses, Ok(Vec::new()));
+    pub(super) fn apply(&mut self, run: &mut Run, op: Op) -> Res<OperatorGave> {
+        let plain = |(resolved, clauses): (Resolved, Vec<Clause>)| Applied {
+            resolved,
+            clauses,
+            maps: Ok(Vec::new()),
+        };
         let mut image = None;
         let mut left = |(applied, i): Restructured| {
             image = Some(i);
             applied
         };
-        let (out, clauses, maps) = match op {
+        let Applied {
+            resolved: out,
+            clauses,
+            maps,
+        } = match op {
             Op::AddModule(m) => plain(self.add_module(&m)?),
             Op::DropModule(m) => plain(self.drop_module(&m)?),
             Op::Add {
@@ -866,7 +894,11 @@ impl Model {
             Op::Revert { migration, fills } => self.revert(run, &migration, &fills)?,
         };
         self.settle();
-        Ok((ResolvedOp { op: out, clauses }, maps, image))
+        Ok(OperatorGave {
+            op: ResolvedOp { op: out, clauses },
+            maps,
+            image,
+        })
     }
 
     /// Forget the write states and grants of objects that are gone.
@@ -874,10 +906,16 @@ impl Model {
         let ctors = &self.ctors;
         let rels = &self.relations;
         let stores = &self.stores;
-        self.states.retain(|(r, c), _| {
-            (rels.contains_key(r) || stores.contains_key(r))
-                && (ctors.contains_key(c) || *c < FIRST_LOG_ID)
-        });
+        self.states.retain(
+            |CtorOf {
+                 relation: r,
+                 ctor: c,
+             },
+             _| {
+                (rels.contains_key(r) || stores.contains_key(r))
+                    && (ctors.contains_key(c) || *c < FIRST_LOG_ID)
+            },
+        );
         self.value_states.retain(|c, _| ctors.contains_key(c));
         let live = |k: IdKind, x: u64| match k {
             IdKind::Relation => self.relations.contains_key(&x) || self.stores.contains_key(&x),

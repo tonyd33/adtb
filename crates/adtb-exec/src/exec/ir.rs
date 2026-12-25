@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use adtb_lang::kernel::{Agg, Tm, Var};
+use adtb_lang::kernel::{Agg, CaseArm, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{Base, RelId, Ty};
 
@@ -456,13 +456,18 @@ impl Lower<'_> {
     fn arms<P, Q>(
         &mut self,
         scrut: Tm,
-        arms: &[(u32, Var, P)],
+        arms: &[CaseArm<P>],
         mut each: impl FnMut(&mut Self, &P) -> Result<Q, Error>,
     ) -> Result<Arms<Q>, Error> {
         let ty = self.c.terms().ty(scrut).clone();
         let n = ctors(self.schema(), &ty).map_or(0, |c| c.len());
         let mut by: Vec<Option<(u32, Q)>> = (0..n).map(|_| None).collect();
-        for (c, v, a) in arms {
+        for CaseArm {
+            ctor: c,
+            var: v,
+            body: a,
+        } in arms
+        {
             by[*c as usize] = Some((v.0, each(self, a)?));
         }
         Ok(Arms { ty, by })

@@ -276,6 +276,22 @@ pub fn held_id<T>(id: Option<T>) -> T {
     id.expect("every such object of a committed schema outside the temp module has a catalog id")
 }
 
+/// A named set of a relation variable, with its catalog id.
+#[derive(Clone, Copy, Debug)]
+pub struct SetId<'a> {
+    pub rel: RelId,
+    pub name: &'a str,
+    pub id: CatSetId,
+}
+
+/// An index a relation variable's reference field implies, with its catalog id.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpliedId {
+    pub rel: RelId,
+    pub field: FieldRef,
+    pub id: CatIndexId,
+}
+
 impl CatalogIds {
     pub fn type_id(&self, def: TypeId) -> Option<CatTypeId> {
         self.types.get(&def).copied()
@@ -514,8 +530,12 @@ impl CatalogIds {
         self.fields.iter().map(|(&f, &id)| (f, id))
     }
 
-    pub fn set_ids(&self) -> impl Iterator<Item = (RelId, &str, CatSetId)> + '_ {
-        self.sets.iter().map(|((r, n), &id)| (*r, n.as_str(), id))
+    pub fn set_ids(&self) -> impl Iterator<Item = SetId<'_>> {
+        self.sets.iter().map(|((r, n), &id)| SetId {
+            rel: *r,
+            name: n,
+            id,
+        })
     }
 
     pub fn key_ids(&self) -> impl Iterator<Item = (RelId, CatIndexId)> + '_ {
@@ -534,8 +554,10 @@ impl CatalogIds {
             .map(|(&(_, at), &id)| (at, id))
     }
 
-    pub fn implied_ids(&self) -> impl Iterator<Item = (RelId, FieldRef, CatIndexId)> + '_ {
-        self.implied.iter().map(|(&(r, f), &id)| (r, f, id))
+    pub fn implied_ids(&self) -> impl Iterator<Item = ImpliedId> + '_ {
+        self.implied
+            .iter()
+            .map(|(&(rel, field), &id)| ImpliedId { rel, field, id })
     }
 
     pub fn generated_ids(&self) -> impl Iterator<Item = (RelId, CatDefaultId)> + '_ {

@@ -7,6 +7,7 @@ use super::slots::Found;
 use super::*;
 use crate::ast;
 use crate::check;
+use crate::elab::FileRef;
 use crate::evolve::{Clause, Resolved, SourceDecl, Target, mentions_def, mentions_rel};
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::schema::{self, PRELUDE, Stage, named_ids};
@@ -223,7 +224,13 @@ impl Model {
                         .value_states
                         .get(&ctor.raw())
                         .map_or(Stage::Enabled, |s| s.stage);
-                    self.states.insert((r, ctor.raw()), State { stage, since });
+                    self.states.insert(
+                        CtorOf {
+                            relation: r,
+                            ctor: ctor.raw(),
+                        },
+                        State { stage, since },
+                    );
                 }
             }
             _ => {}
@@ -444,7 +451,7 @@ impl Model {
             }
         }
         let own = FileId::at(self.decl_at(Item::Type(t)).expect("a declared type"));
-        for (file, _, r) in check::schema_refs(schema) {
+        for FileRef { file, to: r, .. } in check::schema_refs(schema) {
             if file != own
                 && matches!(r, check::Ref::Ctor(d, _) | check::Ref::Field { def: d, .. } if d == def)
             {
@@ -486,7 +493,7 @@ impl Model {
             self.decl_at(Item::Relation(r))
                 .expect("a declared relation"),
         );
-        for (f, _, x) in check::schema_refs(schema) {
+        for FileRef { file: f, to: x, .. } in check::schema_refs(schema) {
             if f != file && matches!(x, check::Ref::Relation(y) if y == rel) {
                 return refuse(format!(
                     "`drop relation {name}` is refused while {} names it",
@@ -728,7 +735,10 @@ impl Model {
         shown: &str,
     ) -> Res<(Resolved, Vec<Clause>)> {
         let held = match key {
-            StateKey::Relation(r, c) => self.states.get(&(r, c)),
+            StateKey::Relation(r, c) => self.states.get(&CtorOf {
+                relation: r,
+                ctor: c,
+            }),
             StateKey::Value(c) => self.value_states.get(&c),
         };
         let current = held.map_or(Stage::Enabled, |s| s.stage);
@@ -775,7 +785,13 @@ impl Model {
         };
         let target = match key {
             StateKey::Relation(r, c) => {
-                self.states.insert((r, c), state);
+                self.states.insert(
+                    CtorOf {
+                        relation: r,
+                        ctor: c,
+                    },
+                    state,
+                );
                 Target::InRelation {
                     relation: r,
                     ctor: c,

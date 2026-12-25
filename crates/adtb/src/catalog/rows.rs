@@ -4,11 +4,12 @@ use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, CatRelId, Rule, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{CatIndexId, CatRelId, ImpliedId, Rule, SetId, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
-    DefaultValue, IndexDef, Schema, ScopePart, Stage, TypeDefKind, anonymous_row, field_path,
+    DefaultValue, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
+    field_path,
 };
 use adtb_lang::span::Span;
 use adtb_lang::textual::key_names;
@@ -454,7 +455,12 @@ pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatInde
         };
         out.insert(id, spec);
     }
-    for (r, f, id) in schema.ids().implied_ids() {
+    for ImpliedId {
+        rel: r,
+        field: f,
+        id,
+    } in schema.ids().implied_ids()
+    {
         let (ctor, field) = (f.ctor(), &schema.ty(f.def()).field_def(f).name);
         let ctors = ctor.map_or_else(|| all_ctors(schema, r), |c| vec![c]);
         let clause = match ctor {
@@ -490,10 +496,16 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u3
         let ctors = def.scope.clone().unwrap_or_else(|| all_ctors(schema, r));
         (id.raw(), (r, def.unique, ctors))
     });
-    let implied = schema.ids().implied_ids().map(|(r, f, id)| {
-        let ctors = f.ctor().map_or_else(|| all_ctors(schema, r), |c| vec![c]);
-        (id.raw(), (r, false, ctors))
-    });
+    let implied = schema.ids().implied_ids().map(
+        |ImpliedId {
+             rel: r,
+             field: f,
+             id,
+         }| {
+            let ctors = f.ctor().map_or_else(|| all_ctors(schema, r), |c| vec![c]);
+            (id.raw(), (r, false, ctors))
+        },
+    );
     keys.chain(declared).chain(implied).collect()
 }
 
@@ -920,7 +932,7 @@ impl Builder<'_> {
     fn sets(&mut self) {
         let sets = Codec::<NamedSetRow>::new(self.schema);
         let members = Codec::<SetMemberRow>::new(self.schema);
-        for (r, name, id) in self.schema.ids().set_ids() {
+        for SetId { rel: r, name, id } in self.schema.ids().set_ids() {
             let id = id.raw();
             let rel = key(held_id(self.schema.ids().relation_id(r)).raw());
             let fields = vec![
@@ -1052,7 +1064,7 @@ impl Builder<'_> {
                 .clone()
         };
         for (rule, id) in schema.ids().rule_ids() {
-            let (m, name) = schema.rule_name(rule);
+            let RuleName { module: m, name } = schema.rule_name(rule);
             let stated = match rule {
                 Rule::Key(r) => clause(schema.ids().key_id(r)),
                 Rule::Unique(r, at) => clause(schema.ids().index_id(r, at)),

@@ -1,11 +1,15 @@
 use std::fmt::{self, Write};
 
 use super::{Form, KeyForm, Named, Scalar, Textual};
-use crate::calendar::{MICROS_PER_DAY, civil_from_days};
+use crate::calendar::{CivilDate, MICROS_PER_DAY, civil_from_days};
 use crate::types::Base;
 
 fn show_date(days: i64) -> String {
-    let (y, m, d) = civil_from_days(days);
+    let CivilDate {
+        year: y,
+        month: m,
+        day: d,
+    } = civil_from_days(days);
     if (0..=9999).contains(&y) {
         format!("{y:04}-{m:02}-{d:02}")
     } else {

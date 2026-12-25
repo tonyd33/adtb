@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::ast;
-use crate::norm::NormalAdhoc;
+use crate::norm::{NormalAdhoc, RootBody};
 use crate::resolve::Visible;
 use crate::schema::Schema;
 use crate::span::*;
@@ -47,7 +47,12 @@ pub(crate) fn checked_as<S: AsSchema>(
         return Err(diags);
     }
     let (schema, program) = (c.schema(), c.program());
-    for (root, t, free) in program.bodies() {
+    for RootBody {
+        root,
+        body: t,
+        free,
+    } in program.bodies()
+    {
         crate::kernel::assert_valid_bounded(
             schema,
             program.terms(),

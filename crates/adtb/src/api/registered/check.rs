@@ -5,7 +5,7 @@ use adtb_lang::ast::{self, BundleItem, FnDecl, QName};
 use adtb_lang::check::{Bundles, Compiled, InScope, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Terms, Tm, Var};
-use adtb_lang::norm::{self, NormalProgram, NormalQuery};
+use adtb_lang::norm::{self, AdhocParts, NormalProgram, NormalQuery, QueryParts};
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::Schema;
@@ -206,7 +206,7 @@ fn declared(
         result: declared.result.clone(),
         unit,
     };
-    let (terms, _, body) = n.into_parts();
+    let QueryParts { terms, body, .. } = n.into_parts();
     entry(name, kind, terms, EntryText::File, body, binding)
 }
 
@@ -271,7 +271,7 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
             .collect(),
         unit: None,
     };
-    let (terms, ..) = normal.into_parts();
+    let AdhocParts { terms, .. } = normal.into_parts();
     let source = EntryText::Import(f.span());
     let mut e = entry(&f.name.text, Callable::Fn, terms, source, body, binding)?;
     e.row.signature = format!("({}) -> {}", shown.join(", "), schema.show_ty(&def.result));

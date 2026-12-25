@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
-use crate::kernel::{Agg, Kind, Prim, Search, Terms, Tm, Var};
+use crate::kernel::{Agg, CaseArm, Kind, Prim, Search, Terms, Tm, Var};
 use crate::limit::{self, Pass, Spent};
 use crate::schema::{FieldRef, Schema, ctor};
 use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
@@ -18,7 +18,12 @@ mod origin;
 use origin::{Context, Flow, Flows};
 
 /// A field of the rows of a constructor of a relation.
-pub type Charge = (RelId, u32, FieldRef);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Charge {
+    pub rel: RelId,
+    pub ctor: u32,
+    pub field: FieldRef,
+}
 
 /// What some checked terms read by inspection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -273,7 +278,15 @@ fn read(compiled: &Compiled<impl AsSchema>, src: Source<'_>, past: bool) -> Resu
             }
             for c in ctors(schema, r) {
                 if f.ctor().is_none_or(|k| k == c) {
-                    reads.charged.entry((r, c, f)).or_default().union(u);
+                    reads
+                        .charged
+                        .entry(Charge {
+                            rel: r,
+                            ctor: c,
+                            field: f,
+                        })
+                        .or_default()
+                        .union(u);
                 }
             }
         }
@@ -285,13 +298,21 @@ fn read(compiled: &Compiled<impl AsSchema>, src: Source<'_>, past: bool) -> Resu
 /// parts, as one.
 type Params = Vec<BTreeSet<How>>;
 
+/// A body with its root used one way in one context.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Judging {
+    callee: Callee,
+    how: How,
+    ctx: Context,
+}
+
 /// The bodies a read set follows, with how each one judged with its root used one way in one
 /// context uses each of its parameters, `None` while it is being judged, and what each function
 /// called in one context returns, `None` while it is being judged.
 struct Bodies<'p> {
     schema: &'p Schema,
     program: &'p crate::check::Program,
-    judged: BTreeMap<(Callee, How, Context), Option<Params>>,
+    judged: BTreeMap<Judging, Option<Params>>,
     flows: BTreeMap<(FnId, Context), Option<Flow>>,
     /// Whether the body of a read of the past is read.
     past: bool,
@@ -317,7 +338,7 @@ impl ReadSet {
         how: How,
         ctx: Context,
     ) -> Option<Params> {
-        let key = (callee, how, ctx);
+        let key = Judging { callee, how, ctx };
         if let Some(d) = bodies.judged.get(&key) {
             return d.clone();
         }
@@ -326,7 +347,7 @@ impl ReadSet {
         let out = match callee {
             Callee::Function(f) => {
                 let body = program.function_source(f)?;
-                let uses = self.occurrences(bodies, body.terms(), [(body.root(), how)], &key.2);
+                let uses = self.occurrences(bodies, body.terms(), [(body.root(), how)], &key.ctx);
                 parameters(body.terms(), body.root())
                     .iter()
                     .map(|p| uses.get(p).cloned().unwrap_or_default())
@@ -347,7 +368,7 @@ impl ReadSet {
                         panic!("a checked program holds the parts of aggregate {a}")
                     });
                 let roots = [init, step, merge, finish].map(|r| (r, how));
-                let uses = self.occurrences(bodies, program.terms(), roots, &key.2);
+                let uses = self.occurrences(bodies, program.terms(), roots, &key.ctx);
                 let every: BTreeSet<How> = [step, merge, finish]
                     .into_iter()
                     .flat_map(|p| parameters(program.terms(), p))
@@ -568,7 +589,15 @@ impl ReadSet {
     fn charge(&mut self, f: FieldRef, seat: Seat, used: Use) {
         self.fields.entry(f).or_default().add(used);
         match seat {
-            Seat::Row(r, c) => self.charged.entry((r, c, f)).or_default().add(used),
+            Seat::Row(r, c) => self
+                .charged
+                .entry(Charge {
+                    rel: r,
+                    ctor: c,
+                    field: f,
+                })
+                .or_default()
+                .add(used),
             Seat::Unknown => self.unknown.entry(f).or_default().add(used),
             Seat::Unstored => {}
         }
@@ -630,7 +659,7 @@ impl ReadSet {
             Kind::Case { scrutinee, arms } => {
                 let held = held_fields(bodies, arena, *scrutinee);
                 if !held.is_empty() {
-                    for &(_, v, _) in arms {
+                    for &CaseArm { var: v, .. } in arms {
                         arena.aliases.insert(v, held.clone());
                     }
                 }
@@ -1079,17 +1108,18 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
                 .collect(),
         ),
         Kind::Case { scrutinee, arms } => {
-            let matched = decides(arms.iter().any(|&(_, _, b)| b != arms[0].2));
+            let matched = decides(arms.iter().any(|a| a.body != arms[0].body));
             let w = if arms_bind_rows(terms, *scrutinee, arms) {
                 Whole::No
             } else {
                 Whole::Yes
             };
             let mut out = vec![(*scrutinee, w, matched)];
-            out.extend(
-                arms.iter()
-                    .map(|&(c, _, b)| (b, whole, taken(terms, *scrutinee, c, used))),
-            );
+            out.extend(arms.iter().map(
+                |&CaseArm {
+                     ctor: c, body: b, ..
+                 }| (b, whole, taken(terms, *scrutinee, c, used)),
+            ));
             out
         }
         Kind::Fix(binds, body) => {
@@ -1224,7 +1254,7 @@ fn renamed(terms: &Terms, t: Tm, renames: &mut BTreeMap<Var, Var>) {
     if let Kind::Case { scrutinee, arms } = terms.kind(t)
         && let Some(w) = var(*scrutinee)
     {
-        for &(_, v, _) in arms {
+        for &CaseArm { var: v, .. } in arms {
             renames.insert(v, w);
         }
     }
@@ -1248,7 +1278,7 @@ fn yields_only(terms: &Terms, t: Tm, xs: &[Var]) -> bool {
         Kind::Union(a, b) | Kind::If(_, a, b) => {
             yields_only(terms, *a, xs) && yields_only(terms, *b, xs)
         }
-        Kind::Case { arms, .. } => arms.iter().all(|&(_, _, b)| yields_only(terms, b, xs)),
+        Kind::Case { arms, .. } => arms.iter().all(|a| yields_only(terms, a.body, xs)),
         Kind::Let(_, _, b) | Kind::Restrict(b, _) => yields_only(terms, *b, xs),
         Kind::Var(..)
         | Kind::Const(..)
@@ -1298,12 +1328,12 @@ fn yields_only(terms: &Terms, t: Tm, xs: &[Var]) -> bool {
 
 /// Returns whether every arm of a `match` on `scrutinee` binds a row of the scrutinee's type, so
 /// the arms' uses of their variables are what reads it.
-fn arms_bind_rows(terms: &Terms, scrutinee: Tm, arms: &[(u32, Var, Tm)]) -> bool {
+fn arms_bind_rows(terms: &Terms, scrutinee: Tm, arms: &[CaseArm<Tm>]) -> bool {
     let Ty::Data { def, .. } = terms.ty(scrutinee) else {
         return true;
     };
     arms.iter()
-        .all(|&(_, v, _)| matches!(&terms.var_info(v).ty, Ty::Data { def: d, .. } if d == def))
+        .all(|a| matches!(&terms.var_info(a.var).ty, Ty::Data { def: d, .. } if d == def))
 }
 
 /// Add every declared type a value of `ty` holds at any depth, through no reference.

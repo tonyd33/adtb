@@ -243,14 +243,17 @@ impl ParsedMemo {
     }
 }
 
-/// What a relabel of a build reads besides the build: the ids held by object key, the ids placed
-/// by slot, the next id of each space and the write states.
-pub(super) type Read<'a> = (
-    &'a BTreeMap<ObjectKey, u64>,
-    &'a [(Slot, u64)],
-    &'a BTreeMap<Space, u64>,
-    &'a schema::States,
-);
+/// What a relabel of a build reads besides the build.
+#[derive(Clone, Copy)]
+pub(super) struct Read<'a> {
+    /// The ids held, by object key.
+    pub(super) held: &'a BTreeMap<ObjectKey, u64>,
+    /// The ids placed, by slot.
+    pub(super) placed: &'a [(Slot, u64)],
+    /// The next id of each space.
+    pub(super) next: &'a BTreeMap<Space, u64>,
+    pub(super) states: &'a schema::States,
+}
 
 /// A relabelled schema and the next id of each space after it.
 pub(super) type Relabelled = (Schema, BTreeMap<Space, u64>);
@@ -294,7 +297,12 @@ impl RelabelMemo {
         read: Read<'_>,
         relabel: impl FnOnce() -> Relabelled,
     ) -> Relabelled {
-        let (held, placed, next, states) = read;
+        let Read {
+            held,
+            placed,
+            next,
+            states,
+        } = read;
         let same = |r: &Relabel| {
             Arc::ptr_eq(&r.build, build)
                 && r.held == *held

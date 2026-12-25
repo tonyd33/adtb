@@ -191,7 +191,7 @@ fn back(prior: &Schema, step: &Step, ctors: &BTreeSet<CatCtorId>) -> BTreeSet<Ca
             RowMap::Unnest { from, products, .. }
                 if products
                     .iter()
-                    .any(|(a, b)| ctors.contains(a) || ctors.contains(b)) =>
+                    .any(|u| ctors.contains(&u.inner) || ctors.contains(&u.product)) =>
             {
                 vec![*from]
             }
@@ -263,7 +263,7 @@ pub(super) fn stepped<'a>(
 
 #[cfg(test)]
 mod tests {
-    use adtb_lang::evolve::{RowMap, Source, SourceDecl, Step};
+    use adtb_lang::evolve::{CopiedField, RowMap, Source, SourceDecl, Step};
     use adtb_lang::parse::{Options, parse_migration};
     use adtb_lang::types::TypeId;
 
@@ -294,7 +294,11 @@ mod tests {
         let (_, a) = schema.ids().field_ids().next().expect("`a` has an id");
         let step = unbuilt(vec![RowMap::Copy {
             def: TypeId(0),
-            copied: vec![(0, a, a)],
+            copied: vec![CopiedField {
+                ctor: 0,
+                from: a,
+                to: a,
+            }],
         }]);
         match built(&step, &file.operators[0], TEXT) {
             Err(Error::Refused(why)) => assert_eq!(

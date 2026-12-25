@@ -2,7 +2,7 @@ use super::placed::Placed;
 use super::write::Site;
 use super::*;
 use crate::ast::{Expr, RecordExpr};
-use crate::schema::TypeDef;
+use crate::schema::{CtorField, TypeDef};
 
 impl Checker<'_> {
     pub(super) fn record(
@@ -281,7 +281,7 @@ impl Checker<'_> {
             Target::Known(ty) => {
                 let fields: Vec<(String, Ty)> = fields_of_ctor(self.schema, &ty, c)
                     .into_iter()
-                    .map(|(n, t, _)| (n, t))
+                    .map(|CtorField { name: n, ty: t, .. }| (n, t))
                     .collect();
                 let given = self.record_fields(&fields, record, span, &ty, c)?;
                 let tm = self.b().ctor(c, given, ty);
@@ -305,7 +305,7 @@ impl Checker<'_> {
 
     fn shape<'s>(&self, def: TypeId, c: u32, span: Span, site: Option<&'s Site>) -> CtorShape<'s> {
         let t = self.schema.ty(def).clone();
-        let raw: Vec<(String, Ty, bool)> = ctor_fields(
+        let raw: Vec<CtorField> = ctor_fields(
             self.schema,
             def,
             &(0..t.params.len() as u32)
@@ -349,7 +349,7 @@ impl Checker<'_> {
         let mut base: Option<Out> = None;
         match record {
             None => {
-                if let Some((f, _, _)) = shape.raw.first() {
+                if let Some(CtorField { name: f, .. }) = shape.raw.first() {
                     return Err(diag(
                         shape.span,
                         format!(
@@ -369,7 +369,8 @@ impl Checker<'_> {
                             format!("field `{}` is given twice", name.text),
                         ));
                     }
-                    let Some((_, fty, _)) = shape.raw.iter().find(|(n, _, _)| *n == name.text)
+                    let Some(CtorField { ty: fty, .. }) =
+                        shape.raw.iter().find(|f| f.name == name.text)
                     else {
                         return Err(diag(
                             name.span,
@@ -440,12 +441,16 @@ impl Checker<'_> {
         let (names, (params, es)): (Vec<String>, (Vec<Ty>, Vec<&Expr>)) = shape
             .raw
             .iter()
-            .filter_map(|(f, fty, _)| {
-                named
-                    .iter()
-                    .find(|(n, _)| n == f)
-                    .map(|(_, e)| (f.clone(), (fty.clone(), *e)))
-            })
+            .filter_map(
+                |CtorField {
+                     name: f, ty: fty, ..
+                 }| {
+                    named
+                        .iter()
+                        .find(|(n, _)| n == f)
+                        .map(|(_, e)| (f.clone(), (fty.clone(), *e)))
+                },
+            )
             .unzip();
         let (tms, sol) = match &args {
             Some(a) => {
@@ -488,7 +493,12 @@ impl Checker<'_> {
             Ty::Data { ctors: None, .. } => shape.t.ctors().len() == 1,
             _ => false,
         });
-        for (f, fty, header) in &shape.raw {
+        for CtorField {
+            name: f,
+            ty: fty,
+            header,
+        } in &shape.raw
+        {
             if given.iter().any(|(g, _)| g == f) {
                 continue;
             }
@@ -593,7 +603,7 @@ struct CtorShape<'s> {
     c: u32,
     t: TypeDef,
     ctor_name: String,
-    raw: Vec<(String, Ty, bool)>,
+    raw: Vec<CtorField>,
     span: Span,
     site: Option<&'s Site>,
 }

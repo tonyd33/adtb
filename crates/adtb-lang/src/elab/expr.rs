@@ -140,6 +140,12 @@ fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
 /// The most levels the type of an expression may have, within any thread's default stack.
 const MAX_TYPE_HEIGHT: u32 = 64;
 
+/// The two operands of an operator.
+pub(super) struct Operands {
+    pub(super) left: Out,
+    pub(super) right: Out,
+}
+
 impl Checker<'_> {
     fn sized(&self, out: Out, span: Span) -> R<Out> {
         limit::charge(Pass::Check, out.ty.nodes()).map_err(|s| s.at(span))?;
@@ -457,7 +463,12 @@ impl Checker<'_> {
                 if let Some(g) = &local.group {
                     return Ok(self.group_as_set(local.var, g));
                 }
-                if let Some((def, ctors, field)) = self.row_fields.get(&local.var).cloned() {
+                if let Some(RowField {
+                    def,
+                    ctors,
+                    name: field,
+                }) = self.row_fields.get(&local.var).cloned()
+                {
                     self.field_named(q.name.span, def, ctors.as_deref(), &field, false);
                 }
                 let tm = self.var_tm(local.var);
@@ -652,27 +663,33 @@ impl Checker<'_> {
     }
 
     /// Check two operands that must meet at one type, a literal or constructor taking the other's type with every constructor of its sum.
-    pub(super) fn operands(&mut self, a: &Expr, b: &Expr, expected: Option<&Ty>) -> R<(Out, Out)> {
+    pub(super) fn operands(&mut self, a: &Expr, b: &Expr, expected: Option<&Ty>) -> R<Operands> {
         match (wants_expected(a), wants_expected(b)) {
             (true, false) => {
                 let y = self.synth(b)?;
                 let x = self.against(a, &y.ty)?;
-                Ok((x, y))
+                Ok(Operands { left: x, right: y })
             }
             (false, true) => {
                 let x = self.synth(a)?;
                 let y = self.against(b, &x.ty)?;
-                Ok((x, y))
+                Ok(Operands { left: x, right: y })
             }
             (true, true) => match expected {
-                Some(t) => Ok((self.check(a, t)?, self.check(b, t)?)),
+                Some(t) => Ok(Operands {
+                    left: self.check(a, t)?,
+                    right: self.check(b, t)?,
+                }),
                 None => {
                     let x = self.synth(a)?;
                     let y = self.against(b, &x.ty)?;
-                    Ok((x, y))
+                    Ok(Operands { left: x, right: y })
                 }
             },
-            (false, false) => Ok((self.synth(a)?, self.synth(b)?)),
+            (false, false) => Ok(Operands {
+                left: self.synth(a)?,
+                right: self.synth(b)?,
+            }),
         }
     }
 
@@ -684,11 +701,14 @@ impl Checker<'_> {
         }
     }
 
-    fn union_pair(&mut self, a: &Expr, b: &Expr) -> R<(Out, Out)> {
+    fn union_pair(&mut self, a: &Expr, b: &Expr) -> R<Operands> {
         if empty_union(a) {
             let y = self.synth(b)?;
             let want = self.elem_ty(&y.ty).map(|t| Ty::Set(Box::new(t)));
-            Ok((self.arm_against(a, want.as_ref())?, y))
+            Ok(Operands {
+                left: self.arm_against(a, want.as_ref())?,
+                right: y,
+            })
         } else {
             let x = self.synth(a)?;
             let y = if empty_union(b) {
@@ -697,7 +717,7 @@ impl Checker<'_> {
             } else {
                 self.synth(b)?
             };
-            Ok((x, y))
+            Ok(Operands { left: x, right: y })
         }
     }
 
@@ -724,7 +744,7 @@ impl Checker<'_> {
                 Ok(self.out(tm))
             }
             BinOp::Union => {
-                let (x, y) = self.union_pair(a, b)?;
+                let Operands { left: x, right: y } = self.union_pair(a, b)?;
                 let j = match (&x.ty, &y.ty) {
                     (Ty::Set(_) | Ty::NonEmpty(_), Ty::Set(_) | Ty::NonEmpty(_)) => {
                         self.join(&x.ty, &y.ty, span)?
@@ -751,7 +771,7 @@ impl Checker<'_> {
                 Ok(self.with_row_origin(o, rows))
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let (x, y) = self.operator_operands(op, a, b, None)?;
+                let Operands { left: x, right: y } = self.operator_operands(op, a, b, None)?;
                 let decimals = matches!(
                     (&x.ty, &y.ty),
                     (Ty::Base(Base::Decimal(_)), Ty::Base(Base::Decimal(_)))
@@ -789,7 +809,7 @@ impl Checker<'_> {
                 self.prim(prim, vec![x.tm, y.tm], None, span)
             }
             BinOp::Concat => {
-                let (x, y) = self.operands(a, b, expected)?;
+                let Operands { left: x, right: y } = self.operands(a, b, expected)?;
                 match (&x.ty, &y.ty) {
                     (Ty::Base(Base::Text), Ty::Base(Base::Text))
                     | (Ty::Base(Base::Bytes), Ty::Base(Base::Bytes)) => {
@@ -806,7 +826,7 @@ impl Checker<'_> {
                 }
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                let (x, y) = self.operator_operands(op, a, b, expected)?;
+                let Operands { left: x, right: y } = self.operator_operands(op, a, b, expected)?;
                 let prim = match op {
                     BinOp::Add => Prim::Add,
                     BinOp::Sub => Prim::Sub,
@@ -828,30 +848,33 @@ impl Checker<'_> {
         a: &Expr,
         b: &Expr,
         expected: Option<&Ty>,
-    ) -> R<(Out, Out)> {
+    ) -> R<Operands> {
         match (is_literal(a), is_literal(b)) {
             (true, false) => {
                 let y = self.synth(b)?;
                 let x = self.literal_operand(op, a, &y.ty)?;
-                Ok((x, y))
+                Ok(Operands { left: x, right: y })
             }
             (false, true) => {
                 let x = self.synth(a)?;
                 let y = self.literal_operand(op, b, &x.ty)?;
-                Ok((x, y))
+                Ok(Operands { left: x, right: y })
             }
             (true, true) => {
                 if let Some(t) = expected.filter(|t| self.is_num(t)) {
-                    return Ok((self.literal(a, Some(t))?, self.literal(b, Some(t))?));
+                    return Ok(Operands {
+                        left: self.literal(a, Some(t))?,
+                        right: self.literal(b, Some(t))?,
+                    });
                 }
                 if literal_rank(b) > literal_rank(a) {
                     let y = self.literal(b, None)?;
                     let x = self.literal_operand(op, a, &y.ty)?;
-                    Ok((x, y))
+                    Ok(Operands { left: x, right: y })
                 } else {
                     let x = self.literal(a, None)?;
                     let y = self.literal_operand(op, b, &x.ty)?;
-                    Ok((x, y))
+                    Ok(Operands { left: x, right: y })
                 }
             }
             (false, false) => self.operands(a, b, expected),

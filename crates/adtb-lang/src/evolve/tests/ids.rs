@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::ids::Space;
+use crate::ids::{ImpliedId, SetId, Space};
 use crate::parse::parse_migration;
 use crate::schema::KeyKind;
 
@@ -87,10 +87,13 @@ fn described(s: &Schema) -> Vec<(Desc, u64)> {
             .map(|(r, id)| (Desc::Relation(rel_name(s, r)), id.raw())),
     );
     out.extend(ids.field_ids().map(|(f, id)| (field_desc(s, f), id.raw())));
-    out.extend(
-        ids.set_ids()
-            .map(|(r, n, id)| (Desc::Set(rel_name(s, r), n.to_string()), id.raw())),
-    );
+    out.extend(ids.set_ids().map(
+        |SetId {
+             rel: r,
+             name: n,
+             id,
+         }| (Desc::Set(rel_name(s, r), n.to_string()), id.raw()),
+    ));
     out.extend(
         ids.key_ids()
             .map(|(r, id)| (Desc::Key(rel_name(s, r)), id.raw())),
@@ -99,12 +102,18 @@ fn described(s: &Schema) -> Vec<(Desc, u64)> {
         ids.index_ids()
             .map(|((r, at), id)| (Desc::Index(rel_name(s, r), at), id.raw())),
     );
-    out.extend(ids.implied_ids().map(|(r, f, id)| {
-        (
-            Desc::Implied(rel_name(s, r), Box::new(field_desc(s, f))),
-            id.raw(),
-        )
-    }));
+    out.extend(ids.implied_ids().map(
+        |ImpliedId {
+             rel: r,
+             field: f,
+             id,
+         }| {
+            (
+                Desc::Implied(rel_name(s, r), Box::new(field_desc(s, f))),
+                id.raw(),
+            )
+        },
+    ));
     out.extend(
         ids.generated_ids()
             .map(|(r, id)| (Desc::Generated(rel_name(s, r)), id.raw())),

@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_file::Record;
-use adtb_lang::kernel::{Conflict, Form, Kind, PathStep, Prim, Terms, Tm, Var, Write};
+use adtb_lang::kernel::{
+    Conflict, Form, IndexFieldAt, Kind, PathStep, Prim, Terms, Tm, Var, Write,
+};
 use adtb_lang::schema::Generator;
 use adtb_lang::types::{RelId, Ty};
 
@@ -786,7 +788,11 @@ impl Run<'_, '_> {
         let h = self.here(Arena::Program);
         let mut out = Vec::with_capacity(n);
         for k in 0..n {
-            let field = &it.program.index_fields()[&(rel, i, k)];
+            let field = &it.program.index_fields()[&IndexFieldAt {
+                of: rel,
+                index: i,
+                field: k,
+            }];
             if !holds_path(row, &field.path) {
                 return Ok(None);
             }

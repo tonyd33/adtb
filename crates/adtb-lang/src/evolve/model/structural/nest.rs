@@ -1,6 +1,6 @@
 use super::Restructured;
 use super::restructure::Restructure;
-use super::{ctor_in, def_in};
+use super::{SelectedCtors, ctor_in, def_in};
 use crate::ast::{self, CtorSel};
 use crate::evolve::model::op::{Res, broken, refuse, refuse_at};
 use crate::evolve::model::run::{Built, Run};
@@ -94,7 +94,10 @@ impl Model {
     ) -> Res<Restructured> {
         let built = self.schema_now(run)?;
         let schema = built.schema();
-        let (sources, named) = self.sources(t, sel)?;
+        let SelectedCtors {
+            declared: sources,
+            named,
+        } = self.sources(t, sel)?;
         self.fresh_ctor(t, into)?;
         let n = into.name.text.clone();
         let fields = into.record.as_deref().unwrap_or_default();

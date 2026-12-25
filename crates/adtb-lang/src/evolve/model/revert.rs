@@ -5,10 +5,11 @@ use super::undo::{Readded, Restructuring};
 use super::*;
 use crate::ast::{self, Fill, OperatorKind};
 use crate::canon::Names;
+use crate::evolve::ids::QualifiedName;
 use crate::evolve::logged::Resolution;
 use crate::evolve::model::inverse::Replayed;
 use crate::evolve::model::inverse::{
-    DeclOf, Inverse, Late as Gone, Recreated, Term, UNHELD, holding, recreate,
+    DeclOf, Inverse, Inverted, Late as Gone, PutBack, Recreated, Term, UNHELD, holding, recreate,
 };
 use crate::evolve::resolved::Reached;
 use crate::evolve::{Clause, Cx, Failed, Logged, Replaying, Resolved, ResolvedOp, Written};
@@ -109,10 +110,14 @@ impl Undone {
     }
 }
 
-/// A migration of the log applied again by the model: the source before its first operator and
-/// after each; the names of its text, or the copies a later operator rewrote before they were
-/// named; and what the model gave.
-pub(in crate::evolve) type Replay = (Vec<Source>, Result<Names, Vec<Diag>>, Migrated);
+/// A migration of the log applied again by the model.
+pub(in crate::evolve) struct Replay {
+    /// The source before its first operator and after each.
+    pub(in crate::evolve) states: Vec<Source>,
+    /// The names of its text, or the copies a later operator rewrote before they were named.
+    pub(in crate::evolve) names: Result<Names, Vec<Diag>>,
+    pub(in crate::evolve) got: Migrated,
+}
 
 /// Returns the migration file of `logged`.
 pub(in crate::evolve) fn logged_file(logged: &Logged) -> MigrationFile {
@@ -131,7 +136,7 @@ impl Logged {
     /// and every clone of it.
     pub(in crate::evolve) fn resolution(&self) -> Replaying<Resolution> {
         self.resolved_once(|| {
-            let (_, names, got) = replay(self)?;
+            let Replay { names, got, .. } = replay(self)?;
             Ok((got.resolved(), names?))
         })
     }
@@ -250,14 +255,14 @@ pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
             "the logged migration does not check",
         )]),
     };
-    Ok((states, names, got))
+    Ok(Replay { states, names, got })
 }
 
 /// Returns the sources migration `logged` passes through as the model applies its operators
 /// again, and the names of its text, each operand naming an object tied to its id; a refusal of
 /// one of them is at `span`.
 fn replayed(logged: &Logged, span: Span) -> Res<Replayed> {
-    let (states, names, got) = match replay(logged) {
+    let Replay { states, names, got } = match replay(logged) {
         Ok(r) => r,
         Err(Failed::Broken(d)) => return Err(Fail::Broken(d.message)),
         Err(Failed::Refused(ds)) => {
@@ -320,8 +325,13 @@ impl Model {
             }
             inverted
         };
-        let (steps, gone, linked, filled) = match inverted {
-            Ok(i) => i.into_parts(),
+        let Inverted {
+            steps,
+            late: gone,
+            linked,
+            filled,
+        } = match inverted {
+            Ok(i) => i,
             Err(Failed::Broken(d)) => return Err(Fail::Broken(d.message)),
             Err(Failed::Refused(ds)) => return refused(&ds),
         };
@@ -351,11 +361,11 @@ impl Model {
             });
         }
         run.reverted(undone.steps);
-        Ok((
-            Resolved::Revert { migration: number },
+        Ok(Applied {
+            resolved: Resolved::Revert { migration: number },
             clauses,
-            Ok(Vec::new()),
-        ))
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Apply the steps of the inverse of each run of operators of a migration, last run first,
@@ -468,14 +478,15 @@ impl Model {
             Inverse::Rename {
                 object, word, to, ..
             } => {
-                let Some((module, name)) = self.spelled_obj(object) else {
+                let Some(QualifiedName { module, name }) = self.spelled_obj(object) else {
                     return broken(UNHELD);
                 };
                 let text = format!("rename {word} {name} to {to}");
                 self.undo_ops(run, &module, text.into(), How::Written, &[], undone)
             }
             Inverse::DropSet { set, .. } => {
-                let Some((module, set)) = self.spelled_obj((Space::Set, set)) else {
+                let Some(QualifiedName { module, name: set }) = self.spelled_obj((Space::Set, set))
+                else {
                     return broken(UNHELD);
                 };
                 self.undo_ops(
@@ -560,7 +571,12 @@ impl Model {
                 of,
             } => {
                 let mut spelled = Vec::new();
-                for (kind, named, d) in decls {
+                for PutBack {
+                    kind,
+                    name: named,
+                    text: d,
+                } in decls
+                {
                     spelled.push((kind, named, self.spell(&d, &of, gone)?));
                 }
                 self.restore_module(run, &name, present, installed, spelled)
@@ -666,10 +682,25 @@ impl Model {
                     .and_then(|t| {
                         self.merge(&mut sub, t, sel, into, arms.as_deref(), clauses, true)
                     })
-                    .map(|((op, clauses, maps), _)| (ResolvedOp { op, clauses }, maps)),
-                (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => self
-                    .move_up_from(&mut sub, path, from, fill.as_ref())
-                    .map(|(op, clauses, maps)| (ResolvedOp { op, clauses }, maps)),
+                    .map(
+                        |(
+                            Applied {
+                                resolved: op,
+                                clauses,
+                                maps,
+                            },
+                            _,
+                        )| (ResolvedOp { op, clauses }, maps),
+                    ),
+                (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => {
+                    self.move_up_from(&mut sub, path, from, fill.as_ref()).map(
+                        |Applied {
+                             resolved: op,
+                             clauses,
+                             maps,
+                         }| (ResolvedOp { op, clauses }, maps),
+                    )
+                }
                 (kind, _) => self.operator(&mut sub, kind),
             };
             let (resolved, maps) = match applied {
@@ -732,38 +763,54 @@ impl Model {
 
     /// Returns the module of object `obj` and its name as an operator naming it by its
     /// qualified name writes it, `None` when the model does not hold it.
-    pub(super) fn spelled_obj(&self, obj: Obj) -> Option<(String, String)> {
-        let ty = |t: u64| -> Option<(String, String)> {
+    pub(super) fn spelled_obj(&self, obj: Obj) -> Option<QualifiedName> {
+        let ty = |t: u64| -> Option<QualifiedName> {
             let m = self.module_of((Space::Shared, t))?.to_string();
             let q = format!("{m}::{}", self.types.get(&t)?.name);
-            Some((m, q))
+            Some(QualifiedName { module: m, name: q })
         };
         match obj {
             (Space::Shared, x) if self.types.contains_key(&x) => ty(x),
             (Space::Shared, x) if self.ctors.contains_key(&x) => {
                 let c = &self.ctors[&x];
-                let (m, t) = ty(c.ty)?;
-                Some((m, format!("{t}.{}", c.name)))
+                let QualifiedName { module: m, name: t } = ty(c.ty)?;
+                Some(QualifiedName {
+                    module: m,
+                    name: format!("{t}.{}", c.name),
+                })
             }
             (Space::Shared, x) => {
                 let r = self.relations.get(&x)?;
                 let m = self.module_of(obj)?.to_string();
-                Some((m.clone(), format!("{m}::{}", r.name)))
+                Some(QualifiedName {
+                    module: m.clone(),
+                    name: format!("{m}::{}", r.name),
+                })
             }
             (Space::Set, x) => {
                 let set = self.sets.get(&x)?;
-                let (m, r) = self.spelled_obj((Space::Shared, set.relation))?;
-                Some((m, format!("{} of {r}", set.name)))
+                let QualifiedName { module: m, name: r } =
+                    self.spelled_obj((Space::Shared, set.relation))?;
+                Some(QualifiedName {
+                    module: m,
+                    name: format!("{} of {r}", set.name),
+                })
             }
             (Space::Field, x) => {
                 let f = self.fields.get(&x)?;
                 let t = self.field_type(x)?;
-                let (m, q) = ty(t)?;
+                let QualifiedName { module: m, name: q } = ty(t)?;
                 Some(match self.ctors.get(&f.owner) {
                     Some(c) if !matches!(self.types[&t].body, TypeBody::Record { .. }) => {
-                        (m, format!("{q}.{}.{}", c.name, f.name))
+                        QualifiedName {
+                            module: m,
+                            name: format!("{q}.{}.{}", c.name, f.name),
+                        }
                     }
-                    _ => (m, format!("{q}.{}", f.name)),
+                    _ => QualifiedName {
+                        module: m,
+                        name: format!("{q}.{}", f.name),
+                    },
                 })
             }
             _ => None,
@@ -785,10 +832,19 @@ impl Model {
         for (s, state) in states {
             match (s, state) {
                 (StateKey::Relation(r, c), Some(v)) => {
-                    self.states.insert((r, c), v);
+                    self.states.insert(
+                        CtorOf {
+                            relation: r,
+                            ctor: c,
+                        },
+                        v,
+                    );
                 }
                 (StateKey::Relation(r, c), None) => {
-                    self.states.remove(&(r, c));
+                    self.states.remove(&CtorOf {
+                        relation: r,
+                        ctor: c,
+                    });
                 }
                 (StateKey::Value(c), Some(v)) => {
                     self.value_states.insert(c, v);

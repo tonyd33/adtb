@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Bodies, dead, declared, parameters};
+use super::{Bodies, CaseArm, dead, declared, parameters};
 use crate::kernel::{Agg, Kind, Terms, Tm, Transition, Var};
 use crate::schema::{Schema, has_param};
 use crate::types::{FnId, RelId, Ty, TypeId};
@@ -230,7 +230,10 @@ impl<'t> Flows<'t> {
                 Kind::For(x, e, _) => bound(*x, Binder::Elements(*e)),
                 Kind::Let(v, e, _) => bound(*v, Binder::Value(*e)),
                 Kind::Case { scrutinee, arms } => {
-                    for &(c, v, _) in arms {
+                    for &CaseArm {
+                        ctor: c, var: v, ..
+                    } in arms
+                    {
                         bound(v, Binder::Arm(*scrutinee, c));
                     }
                 }
@@ -441,8 +444,8 @@ impl<'t> Flows<'t> {
             Kind::Case { scrutinee, arms } => {
                 let live: Vec<Tm> = arms
                     .iter()
-                    .filter(|&&(c, _, _)| !dead(terms, *scrutinee, c))
-                    .map(|&(_, _, b)| b)
+                    .filter(|&&CaseArm { ctor: c, .. }| !dead(terms, *scrutinee, c))
+                    .map(|a| a.body)
                     .collect();
                 self.join(bodies, live)
             }

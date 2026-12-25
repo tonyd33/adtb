@@ -1,4 +1,5 @@
 use super::{Agg, Const, Kind, Prim, StatedVersion, Tm, Transition, TxnOptions, Var};
+use crate::kernel::CaseArm;
 use crate::types::{CtorSet, FnId, RelId};
 
 /// Define, for each variant given, a method returning its parts, `None` for any other term, or
@@ -101,7 +102,7 @@ pub enum Form<'k> {
     /// The union, over each element of the source bound to the variable, of the body.
     For(Var, Tm, Tm),
     If(Tm, Tm, Tm),
-    Case(Tm, &'k [(u32, Var, Tm)]),
+    Case(Tm, &'k [CaseArm<Tm>]),
     Let(Var, Tm, Tm),
     /// The rows of the write bound to the variable around the body.
     LetBang(Var, Tm, Tm),

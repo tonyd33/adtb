@@ -232,6 +232,16 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
     ]
 }
 
+/// Returns an arm of each of `ctors`, its variable of the type `ty` gives, making `body`.
+fn arms(terms: &mut Terms, ctors: [u32; 3], body: Tm, ty: impl Fn(u32) -> Ty) -> Vec<CaseArm<Tm>> {
+    let arm = |ctor| CaseArm {
+        ctor,
+        var: terms.var("a", ty(ctor)),
+        body,
+    };
+    ctors.into_iter().map(arm).collect()
+}
+
 /// Returns the refusals of records, fields, constructors and cases.
 fn data_refusals() -> Vec<(&'static str, Build)> {
     vec![
@@ -294,10 +304,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
                 let r = terms.var("r", fx.row(None));
                 let read = terms.add(Kind::Var(r), fx.row(None));
                 let c = one(terms);
-                let arms = [1, 0, 2]
-                    .into_iter()
-                    .map(|k| (k, terms.var("a", fx.row(Some(vec![k]))), c))
-                    .collect();
+                let arms = arms(terms, [1, 0, 2], c, |k| fx.row(Some(vec![k])));
                 let t = terms.add(
                     Kind::Case {
                         scrutinee: read,
@@ -312,10 +319,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
             let r = terms.var("r", fx.row(None));
             let read = terms.add(Kind::Var(r), fx.row(None));
             let c = one(terms);
-            let arms = [0, 1, 2]
-                .into_iter()
-                .map(|k| (k, terms.var("a", fx.row(None)), c))
-                .collect();
+            let arms = arms(terms, [0, 1, 2], c, |_| fx.row(None));
             let t = terms.add(
                 Kind::Case {
                     scrutinee: read,
@@ -1564,18 +1568,22 @@ fn a_case_rebuilt_over_a_narrower_scrutinee_keeps_only_the_arms_of_its_construct
     let mut terms = Terms::default();
     let (_, wide) = row_var(&fx, &mut terms, None);
     let narrow = terms.var("n", fx.row(Some(vec![0, 2])));
-    let arms: Vec<(u32, Var, Tm)> = (0..3)
+    let arms: Vec<CaseArm<Tm>> = (0..3)
         .map(|c| {
             let x = terms.var("x", fx.row(Some(vec![c])));
             let body = terms.add(Kind::Const(Const::Int(i128::from(c))), int());
-            (c, x, body)
+            CaseArm {
+                ctor: c,
+                var: x,
+                body,
+            }
         })
         .collect();
     let mut b = super::Build::new(&fx.schema, &mut terms);
     let case = b.case(wide, arms.clone(), int());
     let read = b.var(narrow);
     let mut children = vec![read];
-    children.extend(arms.iter().map(|(_, _, body)| *body));
+    children.extend(arms.iter().map(|a| a.body));
     let rebuilt = b.rebuild_kept(case, &children);
     assert_eq!(
         &Kind::Case {

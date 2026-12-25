@@ -187,7 +187,11 @@ impl Model {
                 fields,
             },
         };
-        Ok((resolved, clauses, Ok(Vec::new())))
+        Ok(Applied {
+            resolved,
+            clauses,
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Returns the canonical form of the fields of clause `k` of relation variable `r`, a unique
@@ -315,7 +319,11 @@ impl Model {
             IndexKind::Unique => Resolved::DropUnique { index },
             _ => Resolved::DropIndex { index },
         };
-        Ok((resolved, Vec::new(), Ok(Vec::new())))
+        Ok(Applied {
+            resolved,
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Returns the constructors a drop's scope `parts` reaches, `None` when a part of it names
@@ -463,34 +471,37 @@ impl Model {
         let Some((built, file)) = self.rebuilt_relation(run, r)? else {
             let k = self.relations[&r].clauses.len() - 1;
             self.clause_typed(run, r, k, None)?;
-            self.computed_unbuilt.insert((r, computed));
+            self.computed_unbuilt.insert(ComputedOf {
+                relation: r,
+                field: computed,
+            });
             let decl = run.late(Late::Computed {
                 relation: r,
                 computed,
             });
-            return Ok((
-                Resolved::AddComputed {
+            return Ok(Applied {
+                resolved: Resolved::AddComputed {
                     computed,
                     relation: r,
                     name: field.text.clone(),
                     decl,
                 },
-                Vec::new(),
-                Ok(Vec::new()),
-            ));
+                clauses: Vec::new(),
+                maps: Ok(Vec::new()),
+            });
         };
         let k = self.relations[&r].clauses.len() - 1;
         let (computed, decl) = self.computed_written(&built, run, file, r, k)?;
-        Ok((
-            Resolved::AddComputed {
+        Ok(Applied {
+            resolved: Resolved::AddComputed {
                 computed,
                 relation: r,
                 name: field.text.clone(),
                 decl,
             },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn redefine_computed(
@@ -518,23 +529,26 @@ impl Model {
             else {
                 return broken("a redefined computed field held no id");
             };
-            self.computed_unbuilt.insert((r, computed));
+            self.computed_unbuilt.insert(ComputedOf {
+                relation: r,
+                field: computed,
+            });
             let decl = run.late(Late::Computed {
                 relation: r,
                 computed,
             });
-            return Ok((
-                Resolved::RedefineComputed { computed, decl },
-                Vec::new(),
-                Ok(Vec::new()),
-            ));
+            return Ok(Applied {
+                resolved: Resolved::RedefineComputed { computed, decl },
+                clauses: Vec::new(),
+                maps: Ok(Vec::new()),
+            });
         };
         let (computed, decl) = self.computed_written(&built, run, file, r, k)?;
-        Ok((
-            Resolved::RedefineComputed { computed, decl },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+        Ok(Applied {
+            resolved: Resolved::RedefineComputed { computed, decl },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn drop_computed(
@@ -553,11 +567,11 @@ impl Model {
             return broken("a dropped computed field held no id");
         };
         self.settle_ids(run);
-        Ok((
-            Resolved::DropComputed { computed },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+        Ok(Applied {
+            resolved: Resolved::DropComputed { computed },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 }
 
@@ -654,8 +668,8 @@ fn noted(schema: &schema::Schema, refs: &[(Span, check::Ref)]) -> Names {
 fn ids_at(names: &Names, span: Span) -> BTreeSet<Obj> {
     names
         .ids_within(span.range())
-        .filter(|(r, ..)| *r == span.range())
-        .flat_map(|(_, ids, _)| ids.iter().copied())
+        .filter(|t| t.range == span.range())
+        .flat_map(|t| t.ids.iter().copied())
         .collect()
 }
 

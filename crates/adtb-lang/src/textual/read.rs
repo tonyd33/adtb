@@ -3,7 +3,7 @@ use std::fmt;
 use super::{Ctor, Form, KeyForm, Scalar, Textual};
 use crate::calendar::{MICROS_PER_DAY, at_day, date_in_range, days_from_civil, days_in_month};
 use crate::lex;
-use crate::types::{Base, decimal_in_range};
+use crate::types::{Base, IntRange, decimal_in_range};
 
 /// Why text does not read as a value: the byte offset where reading stopped, and what it
 /// expected there.
@@ -87,6 +87,12 @@ fn is_ident_start(c: u8) -> bool {
 
 fn is_ident_char(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// A period's months and days.
+struct PeriodParts {
+    months: i32,
+    days: i32,
 }
 
 impl<'s> Reader<'s> {
@@ -213,8 +219,8 @@ impl<'s> Reader<'s> {
         let d = self.some_digits()?.trim_start_matches('0');
         let v = d.parse::<i128>().unwrap_or(0);
         let v = if neg { -v } else { v };
-        let in_range = |(lo, hi): (i64, i64)| i128::from(lo) <= v && v <= i128::from(hi);
-        match b.int_range().filter(|r| d.len() <= 20 && in_range(*r)) {
+        let in_range = |r: &IntRange| i128::from(r.lo) <= v && v <= i128::from(r.hi);
+        match b.int_range().filter(|r| d.len() <= 20 && in_range(r)) {
             Some(_) => Ok(v as i64),
             None => self.fail("an integer out of range of its type"),
         }
@@ -462,7 +468,7 @@ impl<'s> Reader<'s> {
         }
     }
 
-    fn period(&mut self) -> P<(i32, i32)> {
+    fn period(&mut self) -> P<PeriodParts> {
         self.ws();
         if !self.glued("P") {
             return self.fail("expected `P`");
@@ -475,7 +481,7 @@ impl<'s> Reader<'s> {
         if !self.glued("D") {
             return self.fail("expected `D`");
         }
-        Ok((months, days))
+        Ok(PeriodParts { months, days })
     }
 
     fn zone<V: Textual>(&mut self) -> P<&'s str> {
@@ -529,7 +535,7 @@ impl<'s> Reader<'s> {
             }
             Base::Duration => Scalar::Duration(self.duration()?),
             Base::Period => {
-                let (months, days) = self.period()?;
+                let PeriodParts { months, days } = self.period()?;
                 Scalar::Period { months, days }
             }
         };

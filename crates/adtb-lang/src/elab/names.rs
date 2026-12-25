@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::Unbound;
+use crate::schema::{OrderedArg, Unbound};
 
 /// The text a recorded name's span indexes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,25 +11,46 @@ pub(super) enum Origin {
     File(FileId),
 }
 
+/// A name resolved, `span` indexing the text of `origin`.
+struct Resolved {
+    origin: Origin,
+    span: Span,
+    to: Ref,
+}
+
 /// The names a checker resolves, each recorded by the resolver that resolved it with the text
 /// its span indexes.
 #[derive(Default)]
 pub(super) struct Refs {
     at: Cell<Origin>,
-    names: RefCell<Vec<(Origin, Span, Ref)>>,
+    names: RefCell<Vec<Resolved>>,
 }
 
 impl Refs {
     /// Returns every name recorded, each with the file its span indexes, `checked` being the
     /// text checked; leaves none.
-    pub(super) fn take_in(&self, checked: FileId) -> Vec<(FileId, Span, Ref)> {
+    pub(super) fn take_in(&self, checked: FileId) -> Vec<FileRef> {
         self.names
             .take()
             .into_iter()
-            .map(|(o, s, r)| match o {
-                Origin::Checked => (checked, s, r),
-                Origin::File(f) => (f, s, r),
-            })
+            .map(
+                |Resolved {
+                     origin: o,
+                     span: s,
+                     to: r,
+                 }| match o {
+                    Origin::Checked => FileRef {
+                        file: checked,
+                        span: s,
+                        to: r,
+                    },
+                    Origin::File(f) => FileRef {
+                        file: f,
+                        span: s,
+                        to: r,
+                    },
+                },
+            )
             .collect()
     }
 
@@ -38,8 +59,8 @@ impl Refs {
         self.names
             .take()
             .into_iter()
-            .filter(|(o, ..)| *o == Origin::Checked)
-            .map(|(_, s, r)| (s, r))
+            .filter(|r| r.origin == Origin::Checked)
+            .map(|Resolved { span: s, to: r, .. }| (s, r))
             .collect()
     }
 
@@ -48,13 +69,17 @@ impl Refs {
         self.names
             .borrow()
             .iter()
-            .filter(|(o, ..)| *o == Origin::Checked)
-            .map(|(_, s, r)| (*s, r.clone()))
+            .filter(|r| r.origin == Origin::Checked)
+            .map(|Resolved { span: s, to: r, .. }| (*s, r.clone()))
             .collect()
     }
 
     fn push(&self, span: Span, r: Ref) {
-        self.names.borrow_mut().push((self.at.get(), span, r));
+        self.names.borrow_mut().push(Resolved {
+            origin: self.at.get(),
+            span,
+            to: r,
+        });
     }
 }
 
@@ -99,7 +124,7 @@ impl Checker<'_> {
         for (span, r) in named {
             self.refs.push(span, r);
         }
-        for (arg, _, span) in ordered {
+        for OrderedArg { ty: arg, span, .. } in ordered {
             if !self.ordered(&arg, span)? {
                 return Err(diag(span, "`Span a` needs an ordered `a`"));
             }

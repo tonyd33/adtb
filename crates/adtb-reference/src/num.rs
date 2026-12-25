@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use adtb_lang::schema::ctor;
-use adtb_lang::types::Base;
+use adtb_lang::types::{Base, IntRange};
 
 use crate::big::Big;
 use crate::eval::{Fault, R, internal};
@@ -134,7 +134,7 @@ pub(crate) fn float_scaled(f: f64, s: u8, r: Rounding) -> Result<Big, Fault> {
 
 /// Returns `v` when it lies in the range of integer type `b`.
 pub(crate) fn in_range(v: i128, b: Base) -> Option<i64> {
-    let (lo, hi) = b.int_range()?;
+    let IntRange { lo, hi } = b.int_range()?;
     (i128::from(lo) <= v && v <= i128::from(hi)).then_some(v as i64)
 }
 

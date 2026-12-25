@@ -6,6 +6,7 @@ use super::{ctor_in, def_in};
 use crate::ast;
 use crate::canon::catalog_id;
 use crate::check::{self, Ref};
+use crate::elab::FileRef;
 use crate::evolve::Cx;
 use crate::evolve::carry::Structural;
 use crate::evolve::model::op::{Res, broken, refuse};
@@ -37,16 +38,28 @@ impl Written {
 /// and what the carried predicate writes in its place.
 type Rename = (Range<usize>, Term);
 
-/// A read of a field in a check's predicate: its range in the text without the header, whether
-/// the name is also the bound value, and the field read.
-type Read = (Range<usize>, bool, u64);
+/// A read of a field in a check's predicate.
+#[derive(Clone, Debug)]
+struct Read {
+    /// Its range in the text without the header.
+    range: Range<usize>,
+    /// Whether the name is also the bound value.
+    pun: bool,
+    field: u64,
+}
 
 /// The reads a carried predicate renames, and the match it is carried under.
 type Carried = (Vec<Rename>, Option<Matched>);
 
-/// A read of a field, the product fields the reads of source fields at its place are carried to
-/// by a split, and the fields of other constructors read there.
-type Routed = (Read, Vec<u64>, Vec<u64>);
+/// A read of a field under a split.
+#[derive(Clone, Debug)]
+struct Routed {
+    read: Read,
+    /// The product fields the reads of source fields at its place are carried to.
+    carried: Vec<u64>,
+    /// The fields of other constructors read there.
+    others: Vec<u64>,
+}
 
 /// A predicate under a match on field `on`: each arm's pattern and whether the check ranges over
 /// its rows, the predicate parenthesised when `paren`.
@@ -54,6 +67,14 @@ struct Matched {
     on: u64,
     arms: Vec<(Term, bool)>,
     paren: bool,
+}
+
+/// A check as its declaration writes it.
+struct CheckText<'a> {
+    decl: &'a ast::CheckDecl,
+    /// The names of its selection.
+    names: &'a [ast::Ident],
+    written: Written,
 }
 
 impl Model {
@@ -80,10 +101,8 @@ impl Model {
         let (op, t, sources) = (image.op(), image.ty(), image.sources());
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
-        let rels: Vec<RelId> = Cx::relations_of(schema, def)
-            .into_iter()
-            .map(|(r, _, _)| r)
-            .collect();
+        let over = Cx::relations_of(schema, def);
+        let rels: Vec<RelId> = over.iter().map(|r| r.rel).collect();
         let every = (0..).take(schema.ty(def).ctors().len()).collect();
         let (mut pruned, mut refs) = (None, None);
         let mut edits = Vec::new();
@@ -113,7 +132,7 @@ impl Model {
                 ));
             }
             let refs = &*refs.get_or_insert_with(|| check::schema_refs(schema));
-            for (file, _, r) in refs.iter().filter(|_| op == Structural::Unnest) {
+            for FileRef { file, to: r, .. } in refs.iter().filter(|_| op == Structural::Unnest) {
                 if *file == chk.file
                     && let Some((Space::Field, f)) = catalog_id(schema, r)
                     && sources.contains(&self.fields[&f].owner)
@@ -124,9 +143,10 @@ impl Model {
                     ));
                 }
             }
-            let Some((cd, idents, w)) = self.written(built, chk) else {
+            let Some(text) = self.written(built, chk) else {
                 continue;
             };
+            let (cd, idents, w) = (text.decl, text.names, text.written);
             let sets = |rs: &[RelId]| {
                 let mut sets = rs.iter().flat_map(|&r| &schema.relation(r).sets);
                 sets.any(|s| idents.iter().any(|x| s.name == x.text))
@@ -217,7 +237,7 @@ impl Model {
         c: u64,
         chk: &CheckDef,
         w: &Written,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
         inside: Vec<bool>,
     ) -> Res<Carried> {
         let Some(&[on]) = self.ctors[&c].fields.as_deref() else {
@@ -234,8 +254,14 @@ impl Model {
         };
         let reads = self.field_reads(schema, image.ty(), chk, w, refs)?;
         let bound = (reads.into_iter())
-            .filter(|r| sources.contains(&self.fields[&r.2].owner))
-            .map(|(at, _, f)| (at, Term::text(&self.fields[&f].name)))
+            .filter(|r| sources.contains(&self.fields[&r.field].owner))
+            .map(
+                |Read {
+                     range: at,
+                     field: f,
+                     ..
+                 }| (at, Term::text(&self.fields[&f].name)),
+            )
             .collect();
         Ok((bound, Some(matched)))
     }
@@ -258,7 +284,7 @@ impl Model {
         image: &Image,
         chk: &CheckDef,
         w: &Written,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
     ) -> Res<Option<Carried>> {
         if image.op() == Structural::Unnest {
             return Ok(None);
@@ -285,13 +311,19 @@ impl Model {
         };
         let sources = image.sources();
         let mut spans: BTreeMap<(usize, usize), Routed> = BTreeMap::new();
-        for (at, pun, f) in self.field_reads(schema, image.ty(), chk, w, refs)? {
+        for read in self.field_reads(schema, image.ty(), chk, w, refs)? {
+            let f = read.field;
             let source = sources.contains(&self.fields[&f].owner);
-            let seen = (spans.entry((at.start, at.end))).or_insert(((at, pun, f), vec![], vec![]));
+            let at = (read.range.start, read.range.end);
+            let seen = spans.entry(at).or_insert(Routed {
+                read,
+                carried: vec![],
+                others: vec![],
+            });
             match (source, whole(f)) {
-                (true, Some(to)) => seen.1.extend(to),
+                (true, Some(to)) => seen.carried.extend(to),
                 (true, None) => return no_image(uncarried(f)),
-                (false, _) => seen.2.push(f),
+                (false, _) => seen.others.push(f),
             }
         }
         let def = def_in(schema, image.ty());
@@ -312,11 +344,12 @@ impl Model {
             }
         }
         let mut out = Vec::new();
-        for ((at, pun, f), held, beside) in spans.into_values() {
+        for routed in spans.into_values() {
+            let (read, held, beside) = (routed.read, routed.carried, routed.others);
             let Some(&first) = held.first() else {
                 continue;
             };
-            let (read_as, name) = (&self.fields[&f].name, &self.fields[&first].name);
+            let (read_as, name) = (&self.fields[&read.field].name, &self.fields[&first].name);
             if held.iter().any(|g| self.fields[g].name != *name) {
                 return no_image(format!(
                     "its products hold its field `{read_as}` under different names"
@@ -333,12 +366,12 @@ impl Model {
             to.extend(beside);
             to.sort_unstable();
             to.dedup();
-            let held = match pun {
+            let held = match read.pun {
                 true => Term::pun((Space::Field, to[0]), read_as),
                 false => Term::name((Space::Field, to[0]), name),
             };
             out.push((
-                at,
+                read.range,
                 (to[1..].iter()).fold(held, |t, &g| t.aliased(Space::Field, to[0], g)),
             ));
         }
@@ -357,11 +390,7 @@ impl Model {
 
     /// Returns the declaration of check `chk` as `built` resolves it, the names of its selection
     /// and its text; `None` when it is not a check with a selection.
-    fn written<'a>(
-        &self,
-        built: &'a Built,
-        chk: &CheckDef,
-    ) -> Option<(&'a ast::CheckDecl, &'a [ast::Ident], Written)> {
+    fn written<'a>(&self, built: &'a Built, chk: &CheckDef) -> Option<CheckText<'a>> {
         let Some(ast::Decl::Check(cd)) = built.decl(chk.file) else {
             return None;
         };
@@ -373,7 +402,11 @@ impl Model {
             sel: r.start - h..r.end - h,
             pred: p.start as usize - h..p.end as usize - h,
         };
-        Some((cd, idents, w))
+        Some(CheckText {
+            decl: cd,
+            names: idents,
+            written: w,
+        })
     }
 
     /// Returns each read in the predicate of check `chk`, written `w`, of a field of a
@@ -384,11 +417,11 @@ impl Model {
         t: u64,
         chk: &CheckDef,
         w: &Written,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
     ) -> Res<Vec<Read>> {
         let def = def_in(schema, t);
         let mut out = Vec::new();
-        for (file, span, r) in refs {
+        for FileRef { file, span, to: r } in refs {
             let Ref::Field {
                 def: d,
                 ctor: Some(_),
@@ -404,7 +437,11 @@ impl Model {
             let Some((Space::Field, f)) = catalog_id(schema, r) else {
                 return broken("a field the checker resolved without an id");
             };
-            out.push((at, *pun, f));
+            out.push(Read {
+                range: at,
+                pun: *pun,
+                field: f,
+            });
         }
         Ok(out)
     }
@@ -424,7 +461,7 @@ impl Model {
         product: u64,
         chk: &CheckDef,
         w: &Written,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
         read: Result<&BTreeSet<FieldRef>, &str>,
     ) -> Res<Vec<Rename>> {
         let refused =
@@ -448,9 +485,21 @@ impl Model {
             )
         };
         let mut spans: BTreeMap<(usize, usize), (Read, u64)> = BTreeMap::new();
-        for (at, pun, f) in self.field_reads(schema, image.ty(), chk, w, refs)? {
+        for Read {
+            range: at,
+            pun,
+            field: f,
+        } in self.field_reads(schema, image.ty(), chk, w, refs)?
+        {
             let g = carried(f)?;
-            let seen = spans.entry((at.start, at.end)).or_insert(((at, pun, f), g));
+            let seen = spans.entry((at.start, at.end)).or_insert((
+                Read {
+                    range: at,
+                    pun,
+                    field: f,
+                },
+                g,
+            ));
             if self.fields[&seen.1].name != self.fields[&g].name {
                 return refuse(refused(format!(
                     "its constructors' field `{}` goes to different fields",
@@ -474,7 +523,7 @@ impl Model {
                 _ => {}
             }
         }
-        for (file, span, r) in refs {
+        for FileRef { file, span, to: r } in refs {
             if let (Ref::Ctor(..), Some(_)) = (r, w.in_pred(*file == chk.file, span))
                 && let Some((Space::Shared, c)) = catalog_id(schema, r)
                 && sources.contains(&c)
@@ -485,15 +534,26 @@ impl Model {
                 )));
             }
         }
-        let renamed = spans.into_values().filter(|((_, _, f), g)| f != g);
+        let renamed = spans
+            .into_values()
+            .filter(|(Read { field: f, .. }, g)| f != g);
         Ok(renamed
-            .map(|((at, pun, f), g)| {
-                let to = match pun {
-                    true => Term::pun((Space::Field, g), &self.fields[&f].name),
-                    false => Term::name((Space::Field, g), &self.fields[&g].name),
-                };
-                (at, to)
-            })
+            .map(
+                |(
+                    Read {
+                        range: at,
+                        pun,
+                        field: f,
+                    },
+                    g,
+                )| {
+                    let to = match pun {
+                        true => Term::pun((Space::Field, g), &self.fields[&f].name),
+                        false => Term::name((Space::Field, g), &self.fields[&g].name),
+                    };
+                    (at, to)
+                },
+            )
             .collect())
     }
 
@@ -569,12 +629,15 @@ impl Model {
         run: &mut Run,
         pruned: &mut Option<Pruned>,
         schema: &Schema,
-        refs: &[(FileId, Span, Ref)],
+        refs: &[FileRef],
         file: FileId,
         t: u64,
     ) -> Result<BTreeSet<FieldRef>, String> {
-        let (model, removed, compiled) =
-            &*pruned.get_or_insert_with(|| self.clone().without_dependents(run));
+        let Pruned {
+            model,
+            removed,
+            compiled,
+        } = &*pruned.get_or_insert_with(|| self.clone().without_dependents(run));
         let unchecked = |shown: String| format!("{shown} does not check here");
         let compiled = match compiled {
             Ok(c) => c,
@@ -622,11 +685,11 @@ impl Model {
 
 /// Returns the declaration file `from` and the files of the functions and aggregates it calls,
 /// through their bodies, as `refs` resolves the names of `schema`.
-fn used_files(schema: &Schema, refs: &[(FileId, Span, Ref)], from: FileId) -> BTreeSet<FileId> {
+fn used_files(schema: &Schema, refs: &[FileRef], from: FileId) -> BTreeSet<FileId> {
     let mut seen = BTreeSet::from([from]);
     let mut todo = vec![from];
     while let Some(f) = todo.pop() {
-        for (_, _, r) in refs.iter().filter(|(x, _, _)| *x == f) {
+        for FileRef { to: r, .. } in refs.iter().filter(|a| a.file == f) {
             let next = match r {
                 Ref::Function(id) => schema.function(*id).file,
                 Ref::Aggregate(a) => schema.aggregates[*a as usize].file,

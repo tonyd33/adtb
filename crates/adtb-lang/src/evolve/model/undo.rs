@@ -5,7 +5,9 @@ use super::run::Run;
 use super::*;
 use crate::ast::{self, Fill};
 use crate::check::{self, Ref};
+use crate::elab::FileRef;
 use crate::evolve::Resolved;
+use crate::evolve::ids::QualifiedName;
 use crate::evolve::model::inverse::{DeclOf, Late as Gone, PlacedArms, Term, UNHELD, Undo};
 use crate::parse::{Options, parse_schema};
 use crate::schema::KeyKind;
@@ -51,17 +53,11 @@ impl Model {
         gone: &Gone,
         undone: &mut Undone,
     ) -> Res<()> {
-        let Restructuring {
-            drops,
-            op,
-            adds,
-            how,
-            checks,
-        } = parts;
-        let text = self.spell_copies(&op, of, gone)?;
-        let adds = self.spell_copies(&adds, of, gone)?;
+        let Restructuring { drops, how, .. } = parts;
+        let text = self.spell_copies(&parts.op, of, gone)?;
+        let adds = self.spell_copies(&parts.adds, of, gone)?;
         let mut set = Vec::new();
-        for (c, t) in checks {
+        for (c, t) in parts.checks {
             let Some(item) = self.decl_of(DeclOf::Object(KeyKind::Constraint, c)) else {
                 return broken(UNHELD);
             };
@@ -79,7 +75,9 @@ impl Model {
                 }
             }
             Undo::Unnest(ty, products) => {
-                let Some((module, t)) = self.spelled_obj((Space::Shared, *ty)) else {
+                let Some(QualifiedName { module, name: t }) =
+                    self.spelled_obj((Space::Shared, *ty))
+                else {
                     return broken(UNHELD);
                 };
                 let mut moved = Vec::new();
@@ -257,11 +255,11 @@ impl Model {
             let file = FileId::at(k);
             let at = refs
                 .iter()
-                .filter(|(f, _, r)| {
+                .filter(|FileRef { file: f, to: r, .. }| {
                     *f == file && matches!(r, Ref::Match(x) if over(schema, x, def))
                 })
                 .nth(n);
-            let (Some((_, at, _)), Some(d)) = (at, built.decl(file)) else {
+            let (Some(FileRef { span: at, .. }), Some(d)) = (at, built.decl(file)) else {
                 continue;
             };
             let arms = crate::evolve::text::match_arms(d, *at).unwrap_or_default();
@@ -287,7 +285,12 @@ impl Model {
         let mut held = None;
         if let Some(fs) = fields {
             let mut ids = Vec::new();
-            for (fname, fty, action) in fs {
+            for FieldText {
+                name: fname,
+                ty: fty,
+                action,
+            } in fs
+            {
                 let id = self.fresh(Space::Field);
                 self.fields.insert(
                     id,
@@ -497,19 +500,19 @@ impl Model {
                 ty: &fty,
                 fill,
             };
-            Some(self.fill(run, &filling)?.1)
+            Some(self.fill(run, &filling)?.text)
         };
         self.built_for(run)?;
         let maps = before.up_maps(run, t, &moved, holder, &others, fill);
-        Ok((
-            Resolved::MoveField {
+        Ok(Applied {
+            resolved: Resolved::MoveField {
                 field: holder,
                 header: true,
                 fill: fill_text,
             },
-            Vec::new(),
+            clauses: Vec::new(),
             maps,
-        ))
+        })
     }
 }
 
@@ -520,7 +523,7 @@ fn over(schema: &crate::schema::Schema, ty: &crate::types::Ty, def: crate::types
 
 /// Returns the constructor of type `def` the first pattern of arm `a` of file `file` names.
 fn arm_ctor(
-    refs: &[(FileId, crate::span::Span, Ref)],
+    refs: &[FileRef],
     file: FileId,
     def: crate::types::TypeId,
     a: &ast::Arm,
@@ -529,14 +532,25 @@ fn arm_ctor(
         return None;
     };
     let name = ctor.as_ref().unwrap_or(&path.name).span;
-    refs.iter().find_map(|(f, s, r)| match r {
-        Ref::Ctor(d, c) if *f == file && *s == name && *d == def => Some(*c),
-        _ => None,
-    })
+    refs.iter().find_map(
+        |FileRef {
+             file: f,
+             span: s,
+             to: r,
+         }| match r {
+            Ref::Ctor(d, c) if *f == file && *s == name && *d == def => Some(*c),
+            _ => None,
+        },
+    )
 }
 
-/// A field of a constructor's text: its name, type and delete action as written.
-type FieldText = (String, String, Option<String>);
+/// A field of a constructor's text, as written.
+struct FieldText {
+    name: String,
+    ty: String,
+    /// Its delete action.
+    action: Option<String>,
+}
 
 /// Returns the name of constructor text `text`, `C` or `C { f: T, ... }`, and its fields.
 fn ctor_parts(text: &str) -> Option<(String, Option<Vec<FieldText>>)> {
@@ -551,14 +565,13 @@ fn ctor_parts(text: &str) -> Option<(String, Option<Vec<FieldText>>)> {
     let c = cs.first()?;
     let fields = c.record.as_ref().map(|fs| {
         fs.iter()
-            .map(|f| {
-                (
-                    f.name.text.clone(),
-                    src[f.ty.span.range()].to_string(),
-                    f.on_delete
-                        .as_ref()
-                        .map(|a| src[a.span.range()].to_string()),
-                )
+            .map(|f| FieldText {
+                name: f.name.text.clone(),
+                ty: src[f.ty.span.range()].to_string(),
+                action: f
+                    .on_delete
+                    .as_ref()
+                    .map(|a| src[a.span.range()].to_string()),
             })
             .collect()
     });

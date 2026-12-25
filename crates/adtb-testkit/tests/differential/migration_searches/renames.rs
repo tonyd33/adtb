@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 
 use super::*;
+use adtb_lang::ids::SetId;
 
 /// The kinds the search schedules first in a migration.
 const RENAMES: [Kind; 5] = [
@@ -197,7 +198,7 @@ fn resolved_at(
 ) -> BTreeMap<(usize, usize), BTreeSet<(Space, u64)>> {
     names
         .ids_within(0..len)
-        .map(|(r, ids, _)| ((r.start, r.end), ids.clone()))
+        .map(|n| ((n.range.start, n.range.end), n.ids.clone()))
         .collect()
 }
 
@@ -261,7 +262,7 @@ fn declared(s: &Source) -> Result<Declared, String> {
             (Space::Shared, u64::from(id)),
         ));
     }
-    for (r, name, id) in ids.set_ids() {
+    for SetId { rel: r, name, id } in ids.set_ids() {
         if let Some(set) = schema.relation(r).sets.iter().find(|x| x.name == name) {
             let (file, span) = set.declared_at();
             sites.push((file, span, name.to_owned(), (Space::Set, u64::from(id))));

@@ -9,7 +9,7 @@ use std::thread;
 
 use adtb_conformance::runner::{self, Corpus, Format, Options};
 use adtb_lang::canon::canonical_term;
-use adtb_lang::evolve::Source;
+use adtb_lang::evolve::{Migrated, Source};
 use adtb_lang::parse::{parse_migration, parse_schema};
 use adtb_lang::span::{FileId, Span};
 use adtb_testkit::Rng;
@@ -83,7 +83,12 @@ fn spelled(body: &str) -> Result<bool, String> {
         let Ok(m) = parse_migration(&text, adtb_lang::parse::Options::default()).ok() else {
             return Ok(false);
         };
-        let Ok((next, _, recorded)) = source.record(&m, &text, true) else {
+        let Ok(Migrated {
+            source: next,
+            recorded,
+            ..
+        }) = source.record(&m, &text, true)
+        else {
             return Ok(false);
         };
         if let Err(ds) = recorded.resolved() {

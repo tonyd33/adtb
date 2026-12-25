@@ -234,6 +234,31 @@ pub enum Transition {
     Prior,
 }
 
+/// An arm of a `case`: the constructor it takes, the variable it binds to the value and what it
+/// makes.
+#[derive(Clone, Copy, PartialEq, Hash)]
+pub struct CaseArm<T> {
+    pub ctor: u32,
+    pub var: Var,
+    pub body: T,
+}
+
+/// `(CTOR, VAR, BODY)`, as the kernel probes print an arm.
+impl<T: std::fmt::Debug> std::fmt::Debug for CaseArm<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.ctor, self.var, &self.body).fmt(f)
+    }
+}
+
+/// Where an index field stands: the relation or stored view the index is of, the index's position
+/// there and the field's in the index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IndexFieldAt<O> {
+    pub of: O,
+    pub index: usize,
+    pub field: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Kind {
     Var(Var),
@@ -250,7 +275,7 @@ pub enum Kind {
     /// One arm per constructor of the scrutinee's constructor set, in constructor order.
     Case {
         scrutinee: Tm,
-        arms: Vec<(u32, Var, Tm)>,
+        arms: Vec<CaseArm<Tm>>,
     },
     If(Tm, Tm, Tm),
     Let(Var, Tm, Tm),
@@ -527,6 +552,13 @@ impl Frees {
     }
 }
 
+/// How many terms and variables an arena holds.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Extent {
+    pub(crate) terms: usize,
+    pub(crate) vars: usize,
+}
+
 /// An arena of typed kernel terms. A term may be shared by several parents.
 #[derive(Clone, Debug, Default)]
 pub struct Terms {
@@ -534,7 +566,7 @@ pub struct Terms {
     /// there, and `nodes` and `vars` hold only those added after them.
     base: Option<Arc<Terms>>,
     /// The terms and variables of `base`.
-    offset: (usize, usize),
+    offset: Extent,
     nodes: Vec<Node>,
     vars: Vec<VarInfo>,
     pub(crate) transport_fields: BTreeSet<Tm>,
@@ -565,7 +597,10 @@ impl Terms {
     /// adds its own after them and shares `base`'s.
     pub fn extending(base: Arc<Terms>) -> Terms {
         Terms {
-            offset: (base.len(), base.var_count()),
+            offset: Extent {
+                terms: base.len(),
+                vars: base.var_count(),
+            },
             broken: base.broken.clone(),
             base: Some(base),
             ..Terms::default()
@@ -590,16 +625,17 @@ impl Terms {
 
     /// Returns the position in `nodes` of term `tm` and in `vars` of variable `var`, both added
     /// here.
-    fn own(&self, tm: usize, var: usize) -> (usize, usize) {
-        (
-            tm.checked_sub(self.offset.0)
+    fn own(&self, tm: usize, var: usize) -> Extent {
+        Extent {
+            terms: tm
+                .checked_sub(self.offset.terms)
                 .expect("only the terms an arena adds itself change"),
-            self.own_var(var),
-        )
+            vars: self.own_var(var),
+        }
     }
 
     fn own_var(&self, var: usize) -> usize {
-        var.checked_sub(self.offset.1)
+        var.checked_sub(self.offset.vars)
             .expect("only the variables an arena adds itself change")
     }
 
@@ -633,7 +669,10 @@ impl Terms {
     /// Replace the type of each term from `tm` on, each type argument it applies, and the type
     /// of each variable from `var` on by `f` of it.
     pub(crate) fn map_types(&mut self, tm: usize, var: usize, mut f: impl FnMut(&Ty) -> Ty) {
-        let (tm, var) = self.own(tm, var);
+        let Extent {
+            terms: tm,
+            vars: var,
+        } = self.own(tm, var);
         for node in &mut self.nodes[tm..] {
             node.ty = f(&node.ty);
             if let Kind::Call { type_args, .. } = &mut node.kind {
@@ -655,7 +694,10 @@ impl Terms {
     /// Replace the kind and type of each term from `tm` on, in order, and the type of each
     /// variable from `var` on.
     pub(crate) fn retype(&mut self, tm: usize, var: usize, nodes: Vec<(Kind, Ty)>, vars: Vec<Ty>) {
-        let (tm, var) = self.own(tm, var);
+        let Extent {
+            terms: tm,
+            vars: var,
+        } = self.own(tm, var);
         for (node, (kind, ty)) in self.nodes[tm..].iter_mut().zip(nodes) {
             node.kind = kind;
             node.ty = ty;
@@ -666,7 +708,7 @@ impl Terms {
     }
 
     pub fn len(&self) -> usize {
-        self.offset.0 + self.nodes.len()
+        self.offset.terms + self.nodes.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -748,8 +790,8 @@ impl Terms {
     pub fn node(&self, t: Tm) -> &Node {
         let at = t.0 as usize;
         match &self.base {
-            Some(b) if at < self.offset.0 => b.node(t),
-            _ => &self.nodes[at - self.offset.0],
+            Some(b) if at < self.offset.terms => b.node(t),
+            _ => &self.nodes[at - self.offset.terms],
         }
     }
 
@@ -773,8 +815,8 @@ impl Terms {
     pub fn var_info(&self, v: Var) -> &VarInfo {
         let at = v.0 as usize;
         match &self.base {
-            Some(b) if at < self.offset.1 => b.var_info(v),
-            _ => &self.vars[at - self.offset.1],
+            Some(b) if at < self.offset.vars => b.var_info(v),
+            _ => &self.vars[at - self.offset.vars],
         }
     }
 
@@ -784,7 +826,7 @@ impl Terms {
     }
 
     pub fn var_count(&self) -> usize {
-        self.offset.1 + self.vars.len()
+        self.offset.vars + self.vars.len()
     }
 
     /// Returns the direct subterms of `t`, in evaluation order.
@@ -1016,7 +1058,7 @@ impl Kind {
                 rows, otherwise, ..
             } => vec![*rows, *otherwise],
             Kind::Case { scrutinee, arms } => std::iter::once(*scrutinee)
-                .chain(arms.iter().map(|(_, _, t)| *t))
+                .chain(arms.iter().map(|a| a.body))
                 .collect(),
             Kind::If(a, b, c) => vec![*a, *b, *c],
             Kind::Let(_, a, b)
@@ -1070,7 +1112,7 @@ impl Kind {
             Kind::Lam(x, _) => out[0].push(*x),
             Kind::Upsert { old, new, .. } => out[1].extend([*old, *new]),
             Kind::Case { arms, .. } => {
-                for (i, (_, v, _)) in arms.iter().enumerate() {
+                for (i, CaseArm { var: v, .. }) in arms.iter().enumerate() {
                     out[i + 1].push(*v);
                 }
             }
@@ -1212,7 +1254,18 @@ impl Kind {
             },
             Kind::Case { arms, .. } => Kind::Case {
                 scrutinee: next(),
-                arms: arms.iter().map(|(c, v, _)| (*c, *v, next())).collect(),
+                arms: arms
+                    .iter()
+                    .map(
+                        |CaseArm {
+                             ctor: c, var: v, ..
+                         }| CaseArm {
+                            ctor: *c,
+                            var: *v,
+                            body: next(),
+                        },
+                    )
+                    .collect(),
             },
             Kind::If(..) => Kind::If(next(), next(), next()),
             Kind::Let(x, ..) => Kind::Let(*x, next(), next()),
@@ -1306,7 +1359,7 @@ impl Kind {
             | Kind::Group { var: x, .. }
             | Kind::Top { var: x, .. }
             | Kind::Present { var: x, .. } => *x = f(*x),
-            Kind::Case { arms, .. } => arms.iter_mut().for_each(|(_, x, _)| *x = f(*x)),
+            Kind::Case { arms, .. } => arms.iter_mut().for_each(|a| a.var = f(a.var)),
             Kind::Fix(binds, _) => binds.iter_mut().for_each(|(x, _)| *x = f(*x)),
             Kind::Upsert { old, new, .. } => {
                 *old = f(*old);

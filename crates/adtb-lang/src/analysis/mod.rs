@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::capability::{self, RootKind};
 use crate::elab::{Adhoc, AsSchema, Compiled, Judge};
 use crate::kernel::{Terms, Tm};
-use crate::norm::{self, Root};
+use crate::norm::{self, Root, RootBody};
 use crate::schema::{DefaultValue, Schema};
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 
@@ -108,7 +108,7 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
     let refused: Vec<FileDiag> = p
         .bodies()
         .into_iter()
-        .filter_map(|(root, t, _)| {
+        .filter_map(|RootBody { root, body: t, .. }| {
             let r = judge.judge(capability::kind_of(schema, root), p.terms(), t);
             r.err().map(|r| site(root, r.to_string()))
         })
@@ -128,7 +128,9 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
     };
     n.bodies()
         .into_iter()
-        .filter_map(|(root, t, _)| accept(n.terms(), &[t]).err().map(|m| site(root, m)))
+        .filter_map(|RootBody { root, body: t, .. }| {
+            accept(n.terms(), &[t]).err().map(|m| site(root, m))
+        })
         .collect()
 }
 

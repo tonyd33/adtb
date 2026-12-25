@@ -122,7 +122,7 @@ impl<'s> Owner<'s> {
 /// `record`, appends the schema objects each body names.
 pub(crate) fn bodies(
     schema: &Schema,
-    record: Option<&mut Vec<(FileId, Span, Ref)>>,
+    record: Option<&mut Vec<FileRef>>,
     judged: Judged,
 ) -> (Program, Vec<FileDiag>) {
     let mut b = Bodies {
@@ -171,7 +171,7 @@ pub(crate) fn bodies(
 
 pub(super) struct Bodies<'s, 'r> {
     schema: &'s Schema,
-    record: Option<&'r mut Vec<(FileId, Span, Ref)>>,
+    record: Option<&'r mut Vec<FileRef>>,
     judged: Judged,
     program: Program,
     diags: Vec<FileDiag>,
@@ -440,10 +440,22 @@ impl<'s> Bodies<'s, '_> {
                 }) {
                     let field = IndexField { value, path };
                     match o.of {
-                        Indexed::Relation(rel) => {
-                            self.program.index_fields.insert((rel, j, k), field)
-                        }
-                        Indexed::View(f) => self.program.view_index_fields.insert((f, j, k), field),
+                        Indexed::Relation(rel) => self.program.index_fields.insert(
+                            IndexFieldAt {
+                                of: rel,
+                                index: j,
+                                field: k,
+                            },
+                            field,
+                        ),
+                        Indexed::View(f) => self.program.view_index_fields.insert(
+                            IndexFieldAt {
+                                of: f,
+                                index: j,
+                                field: k,
+                            },
+                            field,
+                        ),
                     };
                 }
                 let tree = schema::tree(e, &mut |q| object_at(&seen, q));

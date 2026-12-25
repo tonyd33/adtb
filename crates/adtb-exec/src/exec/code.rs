@@ -3,9 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::ast::FnBody;
-use adtb_lang::kernel::{self, Const, Kind, Terms, Tm};
+use adtb_lang::kernel::{self, CaseArm, Const, Kind, Terms, Tm};
 use adtb_lang::schema::{Schema, ctor};
-use adtb_lang::types::{Base, FnId, RelRef, Ty, decimal_in_range};
+use adtb_lang::types::{Base, FnId, IntRange, RelRef, Ty, decimal_in_range};
 
 use super::layout::batch_type;
 
@@ -765,7 +765,10 @@ impl<'a> Compiler<'a> {
             (Const::Int(i), Some(Base::F32)) => Val::F32(F32::new(*i as f32)),
             (Const::Int(i), Some(Base::F64)) => Val::F64(F64::new(*i as f64)),
             (Const::Int(i), b) => {
-                let (lo, hi) = b.and_then(Base::int_range).unwrap_or((i64::MIN, i64::MAX));
+                let IntRange { lo, hi } = b.and_then(Base::int_range).unwrap_or(IntRange {
+                    lo: i64::MIN,
+                    hi: i64::MAX,
+                });
                 let v = i64::try_from(*i).map_err(|_| Fault::ArithmeticOverflow)?;
                 if !(lo..=hi).contains(&v) {
                     return Err(Fault::ArithmeticOverflow);
@@ -956,9 +959,9 @@ impl<'a> Compiler<'a> {
                 Opd::Reg(dst)
             }
             Kind::Case { scrutinee, arms }
-                if let [(ctor, v, body)] = arms
+                if let [CaseArm { ctor, var: v, body }] = arms
                     .iter()
-                    .filter(|(_, _, a)| !self.terms.kind(*a).is_unreachable())
+                    .filter(|a| !self.terms.kind(a.body).is_unreachable())
                     .collect::<Vec<_>>()[..] =>
             {
                 let src = self.expr(e, ins, *scrutinee)?;
@@ -974,7 +977,12 @@ impl<'a> Compiler<'a> {
                 let n = ctors(self.schema, sty).map_or(0, |c| c.len());
                 let scrut = self.expr(e, ins, *scrutinee)?;
                 let mut compiled = vec![None; n];
-                for (c, v, body) in arms {
+                for CaseArm {
+                    ctor: c,
+                    var: v,
+                    body,
+                } in arms
+                {
                     compiled[*c as usize] = Some((v.0, self.block(e, *body)?));
                 }
                 let dst = e.reg();

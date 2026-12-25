@@ -444,25 +444,33 @@ pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     }
 }
 
+/// A field of a constructor at its type's arguments.
+#[derive(Clone, Debug)]
+pub(crate) struct CtorField {
+    pub(crate) name: String,
+    pub(crate) ty: Ty,
+    /// Whether it is of the header.
+    pub(crate) header: bool,
+}
+
 /// The fields of constructor `c` of `def` at `args`, header fields first.
-pub(crate) fn ctor_fields(
-    schema: &Schema,
-    def: TypeId,
-    args: &[Ty],
-    c: u32,
-) -> Vec<(String, Ty, bool)> {
+pub(crate) fn ctor_fields(schema: &Schema, def: TypeId, args: &[Ty], c: u32) -> Vec<CtorField> {
     let t = schema.ty(def);
-    let mut out: Vec<(String, Ty, bool)> = t
+    let mut out: Vec<CtorField> = t
         .header()
         .iter()
-        .map(|f| (f.name.clone(), f.ty.subst(args), true))
+        .map(|f| CtorField {
+            name: f.name.clone(),
+            ty: f.ty.subst(args),
+            header: true,
+        })
         .collect();
     if let Some(ctor) = t.ctors().get(c as usize) {
-        out.extend(
-            ctor.fields
-                .iter()
-                .map(|f| (f.name.clone(), f.ty.subst(args), false)),
-        );
+        out.extend(ctor.fields.iter().map(|f| CtorField {
+            name: f.name.clone(),
+            ty: f.ty.subst(args),
+            header: false,
+        }));
     }
     out
 }

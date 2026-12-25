@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use adtb::testing::chained_hash;
 use adtb::{Database, Log, OpenOptions, Registration};
 use adtb_lang::ast::MigrationFile;
-use adtb_lang::evolve::{Refusal, ResolvedOp, Source};
+use adtb_lang::evolve::{Migrated, Refusal, ResolvedOp, Source};
 use adtb_lang::ids::Space;
 use adtb_lang::lex::{Kw, Tok, lex};
 use adtb_lang::parse::{Options, parse_migration};
@@ -125,7 +125,12 @@ impl Walk {
     /// or `None` when the checker refuses it.
     fn apply(&mut self, text: &str) -> Result<Option<Schema>, String> {
         let file = parsed(text)?;
-        let Ok((next, compiled, recorded)) = self.source.record(&file, text, true) else {
+        let Ok(Migrated {
+            source: next,
+            compiled,
+            recorded,
+        }) = self.source.record(&file, text, true)
+        else {
             return Ok(None);
         };
         let schema = compiled.schema().clone();

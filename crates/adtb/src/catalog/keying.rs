@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::kernel::{PathStep, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{IndexFieldAt, PathStep, Terms, Tm, Valid, Var};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
@@ -192,7 +192,11 @@ fn derived<'n>(
             let normal = normal.ok_or_else(missing)?;
             let (x, f) = normal
                 .index_fields()
-                .get(&(rel, *index, *element))
+                .get(&IndexFieldAt {
+                    of: rel,
+                    index: *index,
+                    field: *element,
+                })
                 .ok_or_else(missing)?;
             Ok(if f.path.is_empty() {
                 Derived::Expr(normal.valid(), *x, f.value)

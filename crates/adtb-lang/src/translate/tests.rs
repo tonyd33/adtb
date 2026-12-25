@@ -1,5 +1,6 @@
 use super::*;
 use crate::capability::RootKind;
+use crate::kernel::CaseArm;
 use crate::parse::{Options, parse_bundle_body};
 use crate::schema::Committed;
 use crate::signature::{self, Item};
@@ -516,7 +517,11 @@ fn a_field_of_a_sum_that_gained_a_constructor_keeps_its_declared_type_and_matche
     let arms = nodes(&q, |k| match k {
         Kind::Case { arms, .. } => Some(
             arms.iter()
-                .map(|(c, _, b)| (*c, q.terms().kind(*b).is_unreachable()))
+                .map(
+                    |CaseArm {
+                         ctor: c, body: b, ..
+                     }| (*c, q.terms().kind(*b).is_unreachable()),
+                )
                 .collect::<Vec<_>>(),
         ),
         _ => None,
@@ -572,8 +577,8 @@ fn an_arm_over_a_conflicting_row_binds_its_constructor_only() {
             _ => None,
         })
         .flatten()
-        .filter(|(_, _, b)| !q.terms().kind(*b).is_unreachable())
-        .map(|(_, y, _)| q.terms().var_info(y).ty.clone())
+        .filter(|a| !q.terms().kind(a.body).is_unreachable())
+        .map(|CaseArm { var: y, .. }| q.terms().var_info(y).ty.clone())
         .collect();
     let plain = Ty::Data {
         def: note,
@@ -786,10 +791,10 @@ fn a_wasm_function_taken_to_another_module_conflicts_with_a_pin_of_the_old_one()
     let (at_pin, _) = checked(&[V1, &define]);
     let (next, _) = checked(&[V1, &define, &redefine]);
     assert_eq!(
-        Some((
-            "redefine fn f (t: Text) -> Text = wasm \"n\" export \"e\"".to_string(),
-            "f".to_string()
-        )),
+        Some(HostConflict {
+            operator: "redefine fn f (t: Text) -> Text = wasm \"n\" export \"e\"".to_string(),
+            function: "f".to_string(),
+        }),
         host_conflict(&at_pin, &at_pin, &next).expect("the functions resolve")
     );
 }

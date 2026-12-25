@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::depends;
-use adtb_lang::evolve::{self, Code, Privilege, Recorded, Resolved, RowMap, Source};
+use adtb_lang::evolve::{self, Code, Migrated, Privilege, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::parse::{Options, parse_migration};
@@ -193,7 +193,11 @@ impl Catalog {
             Ok(f) => f,
             Err(ds) => return refused(ds.into_iter().map(|d| d.message).collect()),
         };
-        let (next, compiled, recorded) = match self.source.record(&file, text, new) {
+        let Migrated {
+            source: next,
+            compiled,
+            recorded,
+        } = match self.source.record(&file, text, new) {
             Ok(migrated) => migrated,
             Err(f) => {
                 let evolve::Failed::Refused(r) = &f else {

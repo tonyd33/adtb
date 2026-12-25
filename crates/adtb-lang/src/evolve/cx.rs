@@ -1,5 +1,13 @@
 use super::*;
 
+/// A relation variable by its module and name.
+#[derive(Clone, Debug)]
+pub(super) struct NamedRelation {
+    pub(super) rel: RelId,
+    pub(super) module: String,
+    pub(super) name: String,
+}
+
 impl Cx<'_> {
     pub(super) fn err<T, E: From<Vec<Diag>>>(&self, msg: impl Into<String>) -> Result<T, E> {
         Err(vec![Diag::new(self.span, msg)].into())
@@ -56,18 +64,16 @@ impl Cx<'_> {
     }
 
     /// The relation variables of type `def`, by module and name.
-    pub(super) fn relations_of(schema: &Schema, def: TypeId) -> Vec<(RelId, String, String)> {
+    pub(super) fn relations_of(schema: &Schema, def: TypeId) -> Vec<NamedRelation> {
         schema
             .relations
             .iter()
             .enumerate()
             .filter(|(_, r)| r.elem_def == def)
-            .map(|(i, r)| {
-                (
-                    RelId(i as u32),
-                    schema.module(r.module).name.clone(),
-                    r.name.clone(),
-                )
+            .map(|(i, r)| NamedRelation {
+                rel: RelId(i as u32),
+                module: schema.module(r.module).name.clone(),
+                name: r.name.clone(),
             })
             .collect()
     }

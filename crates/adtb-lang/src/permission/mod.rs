@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, held_id};
 use crate::kernel::{Terms, Tm, Var};
-use crate::reads::ReadSet;
+use crate::reads::{Charge, ReadSet};
 use crate::schema::{Committed, FieldRef, Schema};
 use crate::types::*;
 
@@ -185,7 +185,12 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
             out.range(schema, *r, c);
         }
     }
-    for &(r, c, f) in reads.charged().keys() {
+    for &Charge {
+        rel: r,
+        ctor: c,
+        field: f,
+    } in reads.charged().keys()
+    {
         out.read_field(schema, r, c, f);
     }
     out

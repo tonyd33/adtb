@@ -1,8 +1,11 @@
 use super::of_op::Inverting;
 use super::*;
+use crate::elab::FileRef;
 use crate::evolve::carry::Structural;
+use crate::evolve::cx::NamedRelation;
 use crate::evolve::model::structural::{Fixed, Image};
 use crate::evolve::model::{CtorM, cat_ctor, cat_type, fault};
+use crate::evolve::text::CtorExtent;
 use crate::ids::Space;
 use crate::schema::{CtorRef, KeyKind, Owner};
 
@@ -84,7 +87,7 @@ impl Inverting<'_> {
             .ok_or_else(|| vec![Diag::new(self.op().span, "the log does not hold the type")])?;
         let mut drops = Vec::new();
         let mut adds = Vec::new();
-        for (rel, ..) in Cx::relations_of(&bs, def) {
+        for NamedRelation { rel, .. } in Cx::relations_of(&bs, def) {
             let Some(r) = bs.ids().relation_id(rel).map(CatRelId::raw) else {
                 continue;
             };
@@ -208,7 +211,7 @@ impl Inverting<'_> {
             &t,
         );
         let k = m.ctors_of(ctor.ty).iter().position(|&x| x == c);
-        let (_, name, end) = k.and_then(|k| ctors.get(k)).ok_or_else(unparsed)?;
+        let CtorExtent { at: name, end, .. } = k.and_then(|k| ctors.get(k)).ok_or_else(unparsed)?;
         let text = self.decl_range(i, name.start..*end)?;
         Ok((text, ctor.fields.clone().unwrap_or_default()))
     }
@@ -426,7 +429,7 @@ impl Cx<'_> {
             .collect();
         let rels: Vec<RelId> = Self::relations_of(&schema, def)
             .into_iter()
-            .map(|(r, _, _)| r)
+            .map(|NamedRelation { rel: r, .. }| r)
             .collect();
         let mut out = Vec::new();
         for (k, chk) in schema.check_defs() {
@@ -628,8 +631,11 @@ impl Cx<'_> {
             return Err(missing().into());
         };
         let ctors = text::ctor_extents(&before.decls[i].text, header(&m).len(), &td);
-        let k = ctors.iter().position(|c| c.0 == name).ok_or_else(missing)?;
-        let text = at.decl_range(i, ctors[k].1.start..ctors[k].2)?;
+        let k = ctors
+            .iter()
+            .position(|c| c.name == name)
+            .ok_or_else(missing)?;
+        let text = at.decl_range(i, ctors[k].at.start..ctors[k].end)?;
         let schema = before
             .schema()
             .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
@@ -637,14 +643,14 @@ impl Cx<'_> {
         let after: Vec<u64> = ctors[..k]
             .iter()
             .rev()
-            .filter_map(|(n, ..)| {
+            .filter_map(|CtorExtent { name: n, .. }| {
                 let c = schema.ty(def).ctor_named(n)?;
                 schema.ids().ctor_id(c).map(CatCtorId::raw)
             })
             .collect();
         let c = schema.ty(def).ctor_index(&name).ok_or_else(missing)?;
         let mut joins = Vec::new();
-        for (rel, ..) in Self::relations_of(&schema, def) {
+        for NamedRelation { rel, .. } in Self::relations_of(&schema, def) {
             for s in &schema.relation(rel).sets {
                 if s.ctors.contains(&c) {
                     joins.extend(schema.ids().set_id(rel, &s.name).map(CatSetId::raw));
@@ -711,10 +717,10 @@ impl Cx<'_> {
                 continue;
             };
             let jh = header(&before.decls[j].module).len();
-            let matches = refs.iter().filter(|(f, _, r)| {
+            let matches = refs.iter().filter(|FileRef { file: f, to: r, .. }| {
                 f.get() as usize == j && matches!(r, Ref::Match(x) if over(schema, x, def))
             });
-            for (n, (_, span, _)) in matches.enumerate() {
+            for (n, FileRef { span, .. }) in matches.enumerate() {
                 let mut texts = Vec::new();
                 let mut prev = None;
                 let mut beside = None;
@@ -751,15 +757,21 @@ impl Cx<'_> {
 
 /// Returns the position among the constructors of type `def` of the constructor the pattern of
 /// arm `a` of declaration `j` names, as `refs` resolve it.
-fn arm_ctor(refs: &[(FileId, Span, Ref)], j: usize, def: TypeId, a: &ast::Arm) -> Option<u32> {
+fn arm_ctor(refs: &[FileRef], j: usize, def: TypeId, a: &ast::Arm) -> Option<u32> {
     let ast::PatternKind::Ctor { path, ctor, .. } = &a.patterns.first()?.kind else {
         return None;
     };
     let name = ctor.as_ref().unwrap_or(&path.name).span;
-    refs.iter().find_map(|(g, s, x)| match x {
-        Ref::Ctor(d, c) if g.get() as usize == j && *s == name && *d == def => Some(*c),
-        _ => None,
-    })
+    refs.iter().find_map(
+        |FileRef {
+             file: g,
+             span: s,
+             to: x,
+         }| match x {
+            Ref::Ctor(d, c) if g.get() as usize == j && *s == name && *d == def => Some(*c),
+            _ => None,
+        },
+    )
 }
 
 /// Returns whether a match over a value of type `ty` is over type `def`.
@@ -822,12 +834,12 @@ fn fixed_text(at: &Inverting, v: &Fixed) -> R<Term> {
     let mut out = at.op_text(v.at().range())?;
     if let Some(fs) = v.fields() {
         out.push(" {");
-        for (k, (_, name, x)) in fs.iter().enumerate() {
+        for (k, f) in fs.iter().enumerate() {
             let sep = if k > 0 { "," } else { "" };
             out.push(format!("{sep} "));
-            out.append(at.op_text(name.range())?);
+            out.append(at.op_text(f.span.range())?);
             out.push(": ");
-            out.append(fixed_text(at, x)?);
+            out.append(fixed_text(at, &f.value)?);
         }
         out.push(" }");
     }

@@ -13,7 +13,7 @@ mod roots;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::evolve::Source;
+use adtb_lang::evolve::{CopiedField, Source};
 use adtb_lang::schema::Schema;
 
 use crate::key::Value;
@@ -219,7 +219,11 @@ fn a_copy_from_a_row_without_the_field_is_internal() {
     let n = super::ids::field_id(&sb, sb.relation(r).elem_def, 0, "n").expect("`n` has an id");
     let maps = [adtb_lang::evolve::RowMap::Copy {
         def,
-        copied: vec![(0, n, n)],
+        copied: vec![CopiedField {
+            ctor: 0,
+            from: n,
+            to: n,
+        }],
     }];
     let moved =
         super::moved::moved(&sa, &sb, &maps, &data, &Default::default()).expect("the copy maps");

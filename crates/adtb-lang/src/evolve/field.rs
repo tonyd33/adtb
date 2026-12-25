@@ -12,12 +12,21 @@ impl Cx<'_> {
     }
 }
 
+/// A field of a user type.
+#[derive(PartialEq)]
+pub(super) struct CarriedField {
+    pub(super) def: TypeId,
+    /// Its constructor, when its type has more than the one of its name.
+    pub(super) ctor: Option<String>,
+    pub(super) name: String,
+}
+
 /// Returns the fields a rekey of `rel` carries: each field of a user type whose value holds a
 /// value of `Key rel`, but a field of `rel`'s own type typed by its key, as its type, its
 /// constructor when its type has more than the one of its name, and its name.
-pub(super) fn carried_fields(schema: &Schema, rel: RelId) -> Vec<(TypeId, Option<String>, String)> {
+pub(super) fn carried_fields(schema: &Schema, rel: RelId) -> Vec<CarriedField> {
     let own = schema.relation(rel).elem_def;
-    let mut needed: Vec<(TypeId, Option<String>, String)> = Vec::new();
+    let mut needed: Vec<CarriedField> = Vec::new();
     for (j, t) in schema.types.iter().enumerate() {
         let def = TypeId(j as u32);
         if schema.module(t.module).engine {
@@ -26,14 +35,22 @@ pub(super) fn carried_fields(schema: &Schema, rel: RelId) -> Vec<(TypeId, Option
         let carried = |ty: &Ty| refers(schema, ty, rel) && !(def == own && keys(ty, rel));
         for f in t.header() {
             if carried(&f.ty) {
-                needed.push((def, None, f.name.clone()));
+                needed.push(CarriedField {
+                    def,
+                    ctor: None,
+                    name: f.name.clone(),
+                });
             }
         }
         for c in t.ctors() {
             for f in &c.fields {
                 if carried(&f.ty) {
                     let ctor = (t.ctors().len() > 1 || c.name != t.name).then(|| c.name.clone());
-                    needed.push((def, ctor, f.name.clone()));
+                    needed.push(CarriedField {
+                        def,
+                        ctor,
+                        name: f.name.clone(),
+                    });
                 }
             }
         }

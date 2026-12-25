@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Model, Obj};
 use crate::ast::Expr;
-use crate::canon::Names;
+use crate::canon::{Names, TiedName};
 use crate::evolve::Written;
 use crate::evolve::model::inverse::{Late, Recreated, dropped, word};
 use crate::ids::{FIRST_LOG_ID, Space};
@@ -19,22 +19,37 @@ pub(super) enum Bound {
 }
 
 /// A range of a printed declaration and the range of the migration's text it copies.
-pub(super) type Origin = (Range<usize>, Range<usize>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Origin {
+    pub(super) printed: Range<usize>,
+    pub(super) copied: Range<usize>,
+}
 
 /// A range of a printed declaration a piece of a term prints and the range of the migration's
-/// text the piece copies: `None` for text copied byte for byte, else whether the name it copies
-/// is a pun.
-pub(super) type Fine = (Range<usize>, Range<usize>, Option<bool>);
+/// text the piece copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Fine {
+    pub(super) printed: Range<usize>,
+    pub(super) copied: Range<usize>,
+    /// `None` for text copied byte for byte, else whether the name it copies is a pun.
+    pub(super) pun: Option<bool>,
+}
 
 /// Returns the range of the migration's text that range `r` of a printed declaration copies by
 /// `fine`: the whole name a name piece starting at `r` copies, unless `text`, or the bytes text
 /// copied byte for byte holding `r` copies.
 pub(super) fn fine_at(fine: &[Fine], r: &Range<usize>, text: bool) -> Option<Range<usize>> {
-    fine.iter().find_map(|(p, o, kind)| match kind {
-        Some(_) => (!text && p.start == r.start && r.end <= p.end).then(|| o.clone()),
-        None => (p.start <= r.start && r.end <= p.end)
-            .then(|| o.start + r.start - p.start..o.start + r.end - p.start),
-    })
+    fine.iter().find_map(
+        |Fine {
+             printed: p,
+             copied: o,
+             pun: kind,
+         }| match kind {
+            Some(_) => (!text && p.start == r.start && r.end <= p.end).then(|| o.clone()),
+            None => (p.start <= r.start && r.end <= p.end)
+                .then(|| o.start + r.start - p.start..o.start + r.end - p.start),
+        },
+    )
 }
 
 /// Give each name of `new` copying no range of the migration's text the range the name of `old`
@@ -155,7 +170,7 @@ impl Term {
     ) -> Term {
         let mut found: Vec<(Range<usize>, Piece)> = names
             .ids_within(range.clone())
-            .map(|(r, ids, pun)| {
+            .map(|TiedName { range: r, ids, pun }| {
                 let piece = Piece::Name {
                     ids: ids.iter().copied().collect(),
                     written: text[r.clone()].to_string(),
@@ -234,7 +249,11 @@ impl Term {
                 Piece::Added { from: Some(f), .. } => Some((f.clone(), Some(false))),
                 _ => None,
             };
-            out.extend(copied.map(|(o, kind)| (at..at + n, o, kind)));
+            out.extend(copied.map(|(o, kind)| Fine {
+                printed: at..at + n,
+                copied: o,
+                pun: kind,
+            }));
             at += n;
         }
         out
@@ -667,7 +686,7 @@ impl Term {
         at: usize,
     ) {
         let mut from = range.start;
-        for (r, ids, pun) in names.ids_within(range.start + at..range.end + at) {
+        for TiedName { range: r, ids, pun } in names.ids_within(range.start + at..range.end + at) {
             let r = r.start - at..r.end - at;
             if r.start < from {
                 continue;

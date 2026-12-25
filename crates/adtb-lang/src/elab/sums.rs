@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::{CaseArm, Extent};
 use crate::schema::{sum_sel, sum_selected};
 use crate::types::{Ctors, Fields, SumClass};
 
@@ -10,7 +11,7 @@ pub(super) struct Sums {
     parents: Vec<SumClass>,
     classes: Vec<Class>,
     /// The first term and variable of the statement.
-    start: (usize, usize),
+    start: Extent,
 }
 
 #[derive(Clone)]
@@ -23,7 +24,10 @@ struct Class {
 impl Sums {
     /// Begin a statement whose first term and variable are `tm` and `var`.
     pub(super) fn begin(&mut self, tm: usize, var: usize) {
-        self.start = (tm, var);
+        self.start = Extent {
+            terms: tm,
+            vars: var,
+        };
     }
 
     pub(super) fn parents(&self) -> &[SumClass] {
@@ -104,7 +108,10 @@ impl Checker<'_> {
         let before = self.sums.clone();
         let joined = self.joined(a, b, span);
         if matches!(joined, Ok(Some(_))) && self.sums.parents != before.parents {
-            let (tm, var) = self.sums.start;
+            let Extent {
+                terms: tm,
+                vars: var,
+            } = self.sums.start;
             let parents = &self.sums.parents;
             self.terms.map_types(tm, var, |t| canonical(t, parents));
         } else {
@@ -342,7 +349,10 @@ impl Checker<'_> {
         if self.sums.parents.is_empty() {
             return;
         }
-        let (tm, var) = self.sums.start;
+        let Extent {
+            terms: tm,
+            vars: var,
+        } = self.sums.start;
         let closed = |terms: &Terms, t: Tm| -> (Kind, Ty) {
             let old = terms.ty(t);
             let ty = self.closed(old);
@@ -362,11 +372,21 @@ impl Checker<'_> {
                 Kind::Case { scrutinee, arms } => {
                     let of = terms.ty(*scrutinee);
                     let into = self.closed(of);
-                    let mut arms: Vec<(u32, Var, Tm)> = arms
+                    let mut arms: Vec<CaseArm<Tm>> = arms
                         .iter()
-                        .map(|&(c, x, b)| (index(of, &into, c), x, b))
+                        .map(
+                            |&CaseArm {
+                                 ctor: c,
+                                 var: x,
+                                 body: b,
+                             }| CaseArm {
+                                ctor: index(of, &into, c),
+                                var: x,
+                                body: b,
+                            },
+                        )
                         .collect();
-                    arms.sort_by_key(|a| a.0);
+                    arms.sort_by_key(|a| a.ctor);
                     Kind::Case {
                         scrutinee: *scrutinee,
                         arms,

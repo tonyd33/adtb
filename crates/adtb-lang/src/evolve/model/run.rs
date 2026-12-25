@@ -9,14 +9,16 @@ use super::*;
 use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
-use crate::evolve::memo::{BuildInputs, Owner};
+use crate::elab::FileRef;
+use crate::evolve::memo::{BuildInputs, Owner, Read};
 use crate::evolve::{ELEMENT_REFS, Placed, SourceDecl, each_type, walk_type};
 use crate::ids::CatalogIds;
 use crate::ids::Slot;
 use crate::lex::{Tok, lex};
 use crate::resolve::{Visible, lookup_type, lookup_value};
 use crate::schema::{
-    Adder, Ahead, AheadKind, AheadState, Object, PRELUDE, Schema, keyed, objects, placing,
+    Adder, Ahead, AheadKind, AheadRelation, AheadState, Object, PRELUDE, Schema, keyed, objects,
+    placing,
 };
 use crate::span::Diag;
 use crate::span::{FileDiag, FileId, Span};
@@ -387,6 +389,14 @@ pub(super) struct Built {
     texts: Vec<String>,
 }
 
+/// A `Key` type naming a relation variable a later operator adds: the span of the name, the
+/// relation variable's module and what adds it.
+struct AheadName {
+    span: Span,
+    module: ModuleId,
+    by: Adder,
+}
+
 impl Built {
     pub(super) fn schema(&self) -> &Schema {
         &self.schema
@@ -418,7 +428,7 @@ impl Built {
     /// Returns the span of the relation variable name of each `Key` type of file `file` that
     /// names one a later operator adds, with the module of that relation variable and what adds
     /// it.
-    fn ahead(&self, file: FileId) -> Vec<(Span, ModuleId, Adder)> {
+    fn ahead(&self, file: FileId) -> Vec<AheadName> {
         let (Some(d), Some(module)) = (
             self.decl(file),
             self.files
@@ -439,19 +449,25 @@ impl Built {
             };
             let Some(m) = m else { return };
             let name = &r.relation.name;
-            let found = self
-                .schema
-                .ahead
-                .iter()
-                .find(|(am, n, _)| *am == m && *n == name.text);
-            if let Some((_, _, by)) = found
+            let found = self.schema.ahead.iter().find(
+                |AheadRelation {
+                     module: am,
+                     name: n,
+                     ..
+                 }| *am == m && *n == name.text,
+            );
+            if let Some(AheadRelation { by, .. }) = found
                 && !self
                     .schema
                     .relations
                     .iter()
                     .any(|x| x.module == m && x.name == name.text)
             {
-                out.push((name.span, m, *by));
+                out.push(AheadName {
+                    span: name.span,
+                    module: m,
+                    by: *by,
+                });
             }
         });
         out
@@ -469,12 +485,20 @@ impl Built {
                 canon::decl_names(&self.schema, module, d, &mut names);
             }
         }
-        for (f, span, r) in check::schema_refs(&self.schema) {
+        for FileRef {
+            file: f,
+            span,
+            to: r,
+        } in check::schema_refs(&self.schema)
+        {
             if f == file {
                 names.note(&self.schema, span, &r);
             }
         }
-        for (span, m, _) in self.ahead(file) {
+        for AheadName {
+            span, module: m, ..
+        } in self.ahead(file)
+        {
             names.qualify(&self.schema, span, m);
         }
         names
@@ -483,7 +507,7 @@ impl Built {
     pub(super) fn ahead_ranges(&self, file: FileId) -> Vec<(Range<usize>, Adder)> {
         self.ahead(file)
             .into_iter()
-            .map(|(span, _, k)| (span.range(), k))
+            .map(|AheadName { span, by: k, .. }| (span.range(), k))
             .collect()
     }
 
@@ -691,7 +715,12 @@ impl Model {
         let placed = self.placed(built.schema());
         let mut known = self.held_ids.clone();
         known.extend(self.rules.iter().map(|(k, &id)| (k.clone(), id)));
-        let read = (&known, &placed[..], &self.next, &states);
+        let read = Read {
+            held: &known,
+            placed: &placed,
+            next: &self.next,
+            states: &states,
+        };
         let (schema, next) = self.relabels.relabelled(built.schema(), read, || {
             let next = RefCell::new(self.next.clone());
             let placed = placed.iter().cloned().collect();
@@ -739,7 +768,11 @@ impl Model {
     /// Record what `built`, a build the model adopted, gives each key and clause an operator
     /// wrote while the declarations did not build, when no build gave it one before.
     fn record_given(&mut self, built: &Built) {
-        for &(r, c) in &self.computed_unbuilt {
+        for &ComputedOf {
+            relation: r,
+            field: c,
+        } in &self.computed_unbuilt
+        {
             if !self.gave_computed.contains_key(&c) && self.relations.contains_key(&r) {
                 let canonical = self.computed_canonical(built, r, c);
                 self.gave_computed.insert(c, canonical);

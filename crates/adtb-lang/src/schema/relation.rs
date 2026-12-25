@@ -393,7 +393,7 @@ impl Builder<'_> {
 struct Clauses<'b> {
     schema: &'b Schema,
     diags: &'b mut Vec<FileDiag>,
-    ordered_args: &'b mut Vec<(Ty, FileId, Span)>,
+    ordered_args: &'b mut Vec<OrderedArg>,
     file: FileId,
 }
 

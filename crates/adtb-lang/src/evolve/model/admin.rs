@@ -29,14 +29,23 @@ pub(super) fn canonical(
     canonical_term(run.text(), span, &names).unwrap_or_else(|_| run.late(Late::Unresolved))
 }
 
-/// Returns the name and canonical target of the first of `privileges`, and a `Privilege` clause
-/// for each later one.
+/// The privileges a grant or revoke states.
+struct Privileges {
+    /// The name of the first.
+    privilege: String,
+    /// Its canonical target.
+    target: String,
+    /// A `Privilege` clause for each later one.
+    clauses: Vec<Clause>,
+}
+
+/// Returns `privileges` as a resolved grant or revoke states them.
 fn privileges(
     run: &mut Run,
     schema: &Schema,
     refs: &[(Span, Ref)],
     privileges: &[ast::Privilege],
-) -> Res<(String, String, Vec<Clause>)> {
+) -> Res<Privileges> {
     let mut terms = Vec::new();
     for p in privileges {
         let Some((name, span)) = privilege_term(p) else {
@@ -51,7 +60,11 @@ fn privileges(
     let clauses = terms
         .map(|(privilege, target)| Clause::Privilege { privilege, target })
         .collect();
-    Ok((privilege, target, clauses))
+    Ok(Privileges {
+        privilege,
+        target,
+        clauses,
+    })
 }
 
 impl Model {
@@ -93,17 +106,21 @@ impl Model {
                 }),
             }
         }
-        let (privilege, target, clauses) = privileges(run, &schema, &refs, &g.privileges)?;
-        Ok((
-            Resolved::Grant {
+        let Privileges {
+            privilege,
+            target,
+            clauses,
+        } = privileges(run, &schema, &refs, &g.privileges)?;
+        Ok(Applied {
+            resolved: Resolved::Grant {
                 privilege,
                 target,
                 grantee: g.to.text.clone(),
                 grant_option: g.grant_option,
             },
             clauses,
-            Ok(Vec::new()),
-        ))
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn revoke(&mut self, run: &mut Run, r: &ast::Revoke) -> Res<Applied> {
@@ -123,16 +140,20 @@ impl Model {
         }
         self.grants
             .retain(|x| x.role != *role || !gone.iter().any(|p| p.revokes(&x.privilege)));
-        let (privilege, target, clauses) = privileges(run, &schema, &refs, &r.privileges)?;
-        Ok((
-            Resolved::Revoke {
+        let Privileges {
+            privilege,
+            target,
+            clauses,
+        } = privileges(run, &schema, &refs, &r.privileges)?;
+        Ok(Applied {
+            resolved: Resolved::Revoke {
                 privilege,
                 target,
                 grantee: role.clone(),
             },
             clauses,
-            Ok(Vec::new()),
-        ))
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn script(&mut self, run: &mut Run, w: &ast::Write) -> Res<Applied> {
@@ -141,7 +162,11 @@ impl Model {
         let mut refs = Vec::new();
         check::check_script(&compiled, w, Some(&mut refs)).or_else(|ds| refuse_diags(&ds))?;
         let write = canonical(run, schema, &refs, w.span);
-        Ok((Resolved::Script { write }, Vec::new(), Ok(Vec::new())))
+        Ok(Applied {
+            resolved: Resolved::Script { write },
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn install(
@@ -207,15 +232,15 @@ impl Model {
                 .decl(self, d)
                 .map_err(Fail::Broken)?;
         }
-        Ok((
-            Resolved::Install {
+        Ok(Applied {
+            resolved: Resolved::Install {
                 module: m,
                 version: version.to_string(),
                 package,
             },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     pub(super) fn uninstall(&mut self, ident: &ast::Ident) -> Res<Applied> {
@@ -252,27 +277,27 @@ impl Model {
         }
         self.modules.remove(m);
         self.installed.remove(m);
-        Ok((
-            Resolved::Uninstall {
+        Ok(Applied {
+            resolved: Resolved::Uninstall {
                 module: m.to_string(),
             },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Adopt release `release` of the tzdb from file `from`. Its resolved form holds no data when
     /// the source lacks the file; [`Model::unavailable`] names it.
     pub(super) fn adopt_tzdb(&mut self, release: &str, from: &str) -> Res<Applied> {
         let data = self.packages.get(from).cloned().unwrap_or_default();
-        Ok((
-            Resolved::AdoptTzdb {
+        Ok(Applied {
+            resolved: Resolved::AdoptTzdb {
                 release: release.to_string(),
                 data,
             },
-            Vec::new(),
-            Ok(Vec::new()),
-        ))
+            clauses: Vec::new(),
+            maps: Ok(Vec::new()),
+        })
     }
 
     /// Returns the module of the declaration that declares the object of `obj`, a field's that

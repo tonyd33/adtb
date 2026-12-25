@@ -162,7 +162,7 @@ impl Reads {
             });
         }
         let fields: BTreeSet<CatFieldId> = (self.source.charged().keys())
-            .map(|&(_, _, f)| held_id(ids.field_id(f)))
+            .map(|c| held_id(ids.field_id(c.field)))
             .collect();
         reads.extend(fields.into_iter().map(Read::Field));
         let writes = self

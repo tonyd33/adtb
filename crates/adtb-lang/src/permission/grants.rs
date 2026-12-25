@@ -1,5 +1,5 @@
 use crate::evolve::{
-    Capability, DeployedGrant, GrantTarget, Granted, LogGrant, Privilege, RowTarget,
+    Capability, CtorPair, DeployedGrant, GrantTarget, Granted, LogGrant, Privilege, RowTarget,
 };
 
 use super::*;
@@ -64,7 +64,10 @@ fn rights(schema: &Schema, privilege: &Granted, grant_option: bool, out: &mut Ve
             let to = targets(schema, to);
             for f in targets(schema, from) {
                 for t in &to {
-                    let pair = (f.constructor.raw(), t.constructor.raw());
+                    let pair = CtorPair {
+                        from: f.constructor.raw(),
+                        to: t.constructor.raw(),
+                    };
                     if f.constructor != t.constructor && !except.contains(&pair) {
                         push(Right::Retag {
                             relation: f.relation,

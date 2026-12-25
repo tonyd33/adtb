@@ -1,6 +1,6 @@
 use super::*;
 use crate::ids::{
-    CatConstraintId, CatFunctionId, CatIndexId, CatRelId, CatSetId, CatTypeId, Rule, Slot,
+    CatConstraintId, CatFunctionId, CatIndexId, CatRelId, CatSetId, CatTypeId, Rule, SetId, Slot,
 };
 use crate::parse::{Options, parse_schema};
 
@@ -531,7 +531,8 @@ constraint nameless = from u in users where u.name == \"\" select u
         + finds_each("field", ids.field_ids(), |id| ids.field_of(id))
         + finds_each(
             "set",
-            ids.set_ids().map(|(r, name, id)| ((r, name), id)),
+            ids.set_ids()
+                .map(|SetId { rel: r, name, id }| ((r, name), id)),
             |id| ids.set_of(id),
         )
         + finds_each("index", ids.index_ids(), |id| ids.index_of(id))

@@ -1,4 +1,6 @@
-use crate::evolve::grant::HeldGrant;
+use crate::canon::TiedName;
+use crate::evolve::expected::ExpectedParts;
+use crate::evolve::grant::{HeldAs, HeldGrant};
 use crate::evolve::model::inverse::of_op::Modelled;
 use crate::evolve::resolved::Reached;
 use crate::evolve::*;
@@ -42,6 +44,14 @@ impl<'a> Fills<'a> {
 /// The parts of the inverse of an operator, with each object the operator removed, by its key
 /// before it, and its id.
 pub(in crate::evolve::model) type Undoing = (Vec<Inverse>, Vec<(ObjectKey, u64)>);
+
+/// A declaration an inverse puts back.
+#[derive(Clone, Debug)]
+pub(in crate::evolve) struct PutBack {
+    pub(in crate::evolve) kind: OpKind,
+    pub(in crate::evolve) name: String,
+    pub(in crate::evolve) text: Term,
+}
 
 /// One part of the inverse of an operator.
 #[derive(Clone, Debug)]
@@ -160,7 +170,7 @@ pub(in crate::evolve::model) enum Inverse {
         name: String,
         present: bool,
         installed: bool,
-        decls: Vec<(OpKind, String, Term)>,
+        decls: Vec<PutBack>,
         of: String,
     },
     /// Apply a logged migration's operators again, each as its text of `texts` spelled with the
@@ -198,23 +208,36 @@ pub(in crate::evolve::model) enum Inverse {
     },
 }
 
+/// The steps that set back the privileges an operator changed.
+struct GrantSteps {
+    /// The one that runs before the operator's inverse.
+    before: Option<Inverse>,
+    /// The one that runs after it.
+    after: Option<Inverse>,
+}
+
 /// Returns the steps that set back each privilege an operator changed for a role, as `before`
 /// held it, from `after`: the first removes what `after` holds and `before` does not, named by
 /// the ids of `after`, and runs before the operator's inverse; the second restores what `before`
 /// held, named by the ids of `before`, and runs after it. Either is `None` when it changes
 /// nothing. `of` is the text of the operator.
-fn grants_back(before: &Source, after: &Source, of: &str) -> (Option<Inverse>, Option<Inverse>) {
+fn grants_back(before: &Source, after: &Source, of: &str) -> GrantSteps {
     let held = |grants: &[LogGrant], g: &LogGrant| {
         grants
             .iter()
             .position(|x| x.role == g.role && x.privilege == g.privilege)
-            .map(|i| (i, grants[i].grant_option, grants[i].dormant))
+            .map(|i| HeldAs {
+                place: i,
+                grant_option: grants[i].grant_option,
+                dormant: grants[i].dormant,
+            })
     };
     let mut back = Vec::new();
     for g in before.grants.iter().chain(&after.grants) {
         let was = held(&before.grants, g);
         let is = held(&after.grants, g);
-        let changed = was.map(|(_, o, d)| (o, d)) != is.map(|(_, o, d)| (o, d));
+        let flags = |h: HeldAs| (h.grant_option, h.dormant);
+        let changed = was.map(flags) != is.map(flags);
         if changed
             && !back
                 .iter()
@@ -229,16 +252,16 @@ fn grants_back(before: &Source, after: &Source, of: &str) -> (Option<Inverse>, O
     }
     let (gone, kept): (Vec<HeldGrant>, Vec<HeldGrant>) =
         back.into_iter().partition(|h| h.held.is_none());
-    (
-        (!gone.is_empty()).then(|| Inverse::Grants {
+    GrantSteps {
+        before: (!gone.is_empty()).then(|| Inverse::Grants {
             back: gone,
             of: of.to_string(),
         }),
-        (!kept.is_empty()).then(|| Inverse::Grants {
+        after: (!kept.is_empty()).then(|| Inverse::Grants {
             back: kept,
             of: of.to_string(),
         }),
-    )
+    }
 }
 
 impl Source {
@@ -385,10 +408,14 @@ fn linked(steps: &[Undoing], logged: &Logged) -> Vec<Expected> {
     // No inverse holds the position one past its step's last.
     let past = |k: usize| Adder::Inverse(k, steps[k].0.len());
     for e in expected::adds(logged.module(), logged.operators(), past) {
-        let (module, name, ..) = e.parts();
+        let ExpectedParts {
+            module,
+            relation: name,
+            ..
+        } = e.parts();
         if !out
             .iter()
-            .any(|o| o.parts().0 == module && o.parts().1 == name)
+            .any(|o| o.parts().module == module && o.parts().relation == name)
         {
             out.push(e);
         }
@@ -585,21 +612,10 @@ impl Transient {
 /// operators, the objects of the source after it, the relation variables the steps add back,
 /// and for each fill of the revert the key of the field an inverse took it for.
 pub(in crate::evolve::model) struct Inverted {
-    steps: Vec<Undoing>,
-    late: Late,
-    linked: Vec<Expected>,
-    filled: Vec<Option<ObjectKey>>,
-}
-
-impl Inverted {
-    /// Returns the steps of each run, the objects of the source after the reverted migration,
-    /// the relation variables the steps restore, and the key of the field each fill was taken
-    /// for.
-    pub(in crate::evolve::model) fn into_parts(
-        self,
-    ) -> (Vec<Undoing>, Late, Vec<Expected>, Vec<Option<ObjectKey>>) {
-        (self.steps, self.late, self.linked, self.filled)
-    }
+    pub(in crate::evolve::model) steps: Vec<Undoing>,
+    pub(in crate::evolve::model) late: Late,
+    pub(in crate::evolve::model) linked: Vec<Expected>,
+    pub(in crate::evolve::model) filled: Vec<Option<ObjectKey>>,
 }
 
 impl Cx<'_> {
@@ -660,7 +676,7 @@ impl Cx<'_> {
             Ok(names) => (logged.operators().iter())
                 .map(|op| {
                     let ids = names.ids_within(op.span.range());
-                    ids.flat_map(|(_, ids, _)| ids).copied().collect()
+                    ids.flat_map(|TiedName { ids, .. }| ids).copied().collect()
                 })
                 .collect(),
             Err(f) => return Err(f.clone().map_refused(unresolved)),
@@ -689,7 +705,10 @@ impl Cx<'_> {
             let mut step = self.inverse(&run.at(was, is, start, op, &ops[i]))?;
             // A replay applies the grants and revokes of the migration it applies again.
             if !step.iter().any(|s| matches!(s, Inverse::Replay { .. })) {
-                let (gone, kept) = grants_back(before, state, &logged.text()[op.span.range()]);
+                let GrantSteps {
+                    before: gone,
+                    after: kept,
+                } = grants_back(before, state, &logged.text()[op.span.range()]);
                 if let Some(gone) = gone {
                     step.insert(0, gone);
                 }

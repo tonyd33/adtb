@@ -289,8 +289,8 @@ fn constraints(schema: &Schema, names: &[Names], all: &BTreeMap<u64, Held>) -> V
             continue;
         }
         let (mut rel, mut scope, mut needs) = (None, BTreeSet::new(), Vec::new());
-        for (_, at, _) in n.ids_within(k.query.span.range()) {
-            for &(space, x) in at {
+        for tied in n.ids_within(k.query.span.range()) {
+            for &(space, x) in tied.ids {
                 match space {
                     Space::Shared if rels.contains_key(&x) => rel = Some(x),
                     Space::Shared => scope.extend(ctors.get(&x).cloned()),

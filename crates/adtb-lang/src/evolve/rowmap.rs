@@ -36,6 +36,23 @@ impl RowFn {
     }
 }
 
+/// A field a constructor's rows copy to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopiedField {
+    pub ctor: u32,
+    pub from: CatFieldId,
+    pub to: CatFieldId,
+}
+
+/// What an unnest makes of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unnested {
+    /// The constructor the last field of a row holds.
+    pub inner: CatCtorId,
+    /// The constructor such a row becomes one of.
+    pub product: CatCtorId,
+}
+
 /// How an operator moves the rows of the relations over type `def` beyond what each field and
 /// constructor it keeps carries by id.
 ///
@@ -50,11 +67,10 @@ pub enum RowMap {
         field: CatFieldId,
         fill: RowFn,
     },
-    /// Each row of constructor `c` takes into field `to` the value of its field `from`, for each
-    /// `(c, from, to)` of `copied`.
+    /// Each row of a constructor takes into field `to` the value of its field `from`, for each of `copied`.
     Copy {
         def: TypeId,
-        copied: Vec<(u32, CatFieldId, CatFieldId)>,
+        copied: Vec<CopiedField>,
     },
     /// Each row of constructors `from` becomes the value of `routing` at the row, whose
     /// constructors and fields have the ids of the schema after the operator.
@@ -85,7 +101,7 @@ pub enum RowMap {
     Unnest {
         def: TypeId,
         from: u32,
-        products: Vec<(CatCtorId, CatCtorId)>,
+        products: Vec<Unnested>,
     },
     /// Each field typed `Key` of relation `relation`, in any type, takes the new key of the row
     /// its old key names.
@@ -107,17 +123,24 @@ impl RowMap {
     }
 }
 
+/// A field with the field it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldTaken {
+    pub field: CatFieldId,
+    pub from: CatFieldId,
+}
+
 /// The rows of constructor `from` in a merge: the discriminator's constructor `tag` they take,
 /// and each field of the merged constructor `fields` pairs with a field of `from`.
 #[derive(Clone, Debug)]
 pub struct Merged {
     from: u32,
     tag: CatCtorId,
-    fields: Vec<(CatFieldId, CatFieldId)>,
+    fields: Vec<FieldTaken>,
 }
 
 impl Merged {
-    pub(crate) fn new(from: u32, tag: CatCtorId, fields: Vec<(CatFieldId, CatFieldId)>) -> Merged {
+    pub(crate) fn new(from: u32, tag: CatCtorId, fields: Vec<FieldTaken>) -> Merged {
         Merged { from, tag, fields }
     }
 
@@ -130,7 +153,7 @@ impl Merged {
     }
 
     /// Returns each field of the merged constructor with the field of `from` it takes.
-    pub fn fields(&self) -> &[(CatFieldId, CatFieldId)] {
+    pub fn fields(&self) -> &[FieldTaken] {
         &self.fields
     }
 }

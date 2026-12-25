@@ -1,6 +1,6 @@
 //! Planning fixpoints, by their deltas where each step is a generator or a branch.
 
-use adtb_lang::kernel::{Form, Kind, Tm, Var};
+use adtb_lang::kernel::{CaseArm, Form, Kind, Tm, Var};
 use adtb_lang::types::Ty;
 
 use super::super::{Error, Eval, Fix, FixBind};
@@ -88,8 +88,17 @@ impl Planner<'_> {
             }
             Form::Case(scrutinee, arms) if !self.mentions(scrutinee, xs) => {
                 let mut out = Vec::new();
-                for &(c, v, a) in arms {
-                    out.push((c, v, self.delta(a, xs, deltas)?));
+                for &CaseArm {
+                    ctor: c,
+                    var: v,
+                    body: a,
+                } in arms
+                {
+                    out.push(CaseArm {
+                        ctor: c,
+                        var: v,
+                        body: self.delta(a, xs, deltas)?,
+                    });
                 }
                 Some(self.b().case(scrutinee, out, ty))
             }

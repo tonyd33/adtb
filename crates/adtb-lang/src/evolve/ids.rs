@@ -2,14 +2,24 @@ use super::*;
 use crate::ids::Space;
 use crate::schema::{KeyKind, ObjectKey, Owner};
 
+/// A name with the module it is declared in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct QualifiedName {
+    pub(super) module: String,
+    pub(super) name: String,
+}
+
 impl Source {
     /// Returns the module and name of the relation variable of id `id`.
-    pub(super) fn relation_named(&self, id: CatRelId) -> Option<(String, String)> {
+    pub(super) fn relation_named(&self, id: CatRelId) -> Option<QualifiedName> {
         self.ids
             .iter()
             .find_map(|(k, &v)| match (k.kind(), k.owner(), k.name()) {
                 (KeyKind::Relation, Owner::Module(m), Some(n)) if v == id.raw() => {
-                    Some((m.clone(), n.to_string()))
+                    Some(QualifiedName {
+                        module: m.clone(),
+                        name: n.to_string(),
+                    })
                 }
                 _ => None,
             })
