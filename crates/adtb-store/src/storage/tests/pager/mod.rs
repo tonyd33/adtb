@@ -21,8 +21,13 @@ use std::cell::RefCell;
 mod lost_write;
 use lost_write::{log_range, logged_below, lost_batches, traced};
 
+mod next_open;
+
 mod os_round;
 use os_round::os_rounds;
+
+mod sim_round;
+use sim_round::crash_rounds;
 
 use adtb_testkit::Rng;
 use adtb_testkit::crash;
@@ -430,6 +435,11 @@ struct Report {
     problems: Vec<String>,
     /// Every transaction a page shows.
     visible: BTreeSet<u64>,
+    /// Whether the open left its read-in gate unarmed.
+    unarmed: bool,
+    /// How many slots miss an acknowledged write on an unarmed open the next open answers for,
+    /// `None` when such a slot is a problem.
+    withheld: Option<usize>,
 }
 
 impl Recovered for Report {
@@ -507,6 +517,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout, lost: &[Range<Lsn>]
         unread,
         commits: v.commits.into_iter().collect(),
         lost_writes,
+        unarmed: pager.unarmed().is_some(),
         ..Report::default()
     };
     for &pid in pages {
@@ -640,7 +651,9 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
                     && ledger.fate(**w) == Some(Fate::Acknowledged)
                     && ws.iter().any(|(p, ss)| p == pid && ss.contains(&s))
             });
-            if let Some((w, _)) = newer_acked {
+            if let (Some(_), Some(n)) = (newer_acked, &mut report.withheld) {
+                *n += 1;
+            } else if let Some((w, _)) = newer_acked {
                 problems.push(format!(
                     "{pid:?} slot {s} shows {x}, losing acknowledged {w}"
                 ));
@@ -973,74 +986,6 @@ fn crash_row(
         reach("log findings", t.logs, kind_floor(t.seeds, &f.logs));
     }
     t
-}
-
-/// Crash a random workload four times under `fault`, reopening and checking after each: an
-/// acknowledged commit the reopen lacks fails the round unless the round accounts for its loss as
-/// [`Report::accounts_for`] states.
-fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
-    let quiet = lost_write::quiet(layout);
-    let faults = Faults {
-        geometry: quiet.geometry,
-        ..fault.faults()
-    };
-    let mut sim = Sim::new(
-        seed,
-        Config {
-            faults: quiet,
-            ..Config::default()
-        },
-    );
-    let client = Client::new();
-    setup(&mut sim, &client, layout);
-    let world = client.world.clone();
-    let lost_writes = RefCell::new(Vec::new());
-    let earlier = RefCell::new(BTreeSet::new());
-    let out = crash_loop(
-        &mut sim,
-        seed,
-        faults,
-        Rounds::new(4, 500, 60_000),
-        &mut |r| {
-            let c = Client {
-                ledger: r.ledger().clone(),
-                world: world.clone(),
-            };
-            let before = r.sim().trace().len();
-            r.crash(Box::new(|rt| {
-                drive(rt.clone(), &Host::sim(&rt), &c, layout, 400);
-            }));
-            *lost_writes.borrow_mut() = traced(&r.sim().trace()[before..], "fault lost write")
-                .filter_map(|(path, offset, len)| log_range(path, offset, len, layout))
-                .collect();
-        },
-        &mut |rt, ledger| {
-            let pages = world.lock().unwrap().pages.clone();
-            let mut report = inspect(rt, &pages, layout, &lost_writes.borrow());
-            report.damage_allowed = fault.damages();
-            report.earlier.clone_from(&earlier.borrow());
-            judge(&mut report, ledger, &world.lock().unwrap());
-            earlier.borrow_mut().extend(report.lost.iter().copied());
-            report
-        },
-    );
-    for line in sim.trace().lines() {
-        tally.torn += usize::from(line.starts_with("crash torn"));
-        tally.failed += usize::from(line.starts_with("fault fail"));
-        tally.failed_page_writes += usize::from(
-            line.starts_with("fault fail write") && line.contains(&format!(" {NAME:?} ")),
-        );
-    }
-    for (round, v) in out.allowed() {
-        if let Violation::Lost(x) = v {
-            tally.lost.push((seed, round, *x));
-        }
-    }
-    for round in out.rounds() {
-        tally.crashes += usize::from(round.crashed());
-        tally.count(round.reopened());
-    }
-    tally.count_acked(&client, out.ledger());
 }
 
 /// Run one seed of every fault under every shape `device` runs, each crashing and reopening in
