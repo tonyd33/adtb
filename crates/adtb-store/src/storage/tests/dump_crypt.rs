@@ -1,3 +1,5 @@
+use adtb_testkit::Rng;
+
 use super::*;
 
 struct Counter(std::sync::atomic::AtomicU64);
@@ -56,4 +58,44 @@ fn an_entry_cut_at_a_chunk_reordered_or_flipped_does_not_open() {
         assert_eq!(None, key("k").open(b"data/a", bad), "{name}");
     }
     assert_eq!(None, key("k").open(b"data/a", &sealed[..PREFIX]));
+}
+
+/// The spellings of a piece of a passphrase, all of one NFC. No two pieces share an NFC, and some
+/// share an NFKC.
+const PIECES: [&[&str]; 9] = [
+    &["\u{e9}", "e\u{301}"],
+    &["\u{c5}", "A\u{30a}", "\u{212b}"],
+    &["\u{d55c}", "\u{1112}\u{1161}\u{11ab}"],
+    &["q\u{323}\u{301}", "q\u{301}\u{323}"],
+    &["\u{1d158}\u{1d165}\u{1d16e}", "\u{1d160}"],
+    &["e"],
+    &["A"],
+    &["fi"],
+    &["\u{fb01}"],
+];
+
+#[test]
+fn an_entry_opens_under_each_spelling_of_its_passphrase_and_under_no_other_passphrase() {
+    let mut rng = Rng::new(1);
+    let mut respelled = 0;
+    for _ in 0..200 {
+        let pieces: Vec<usize> = (0..=rng.below(6))
+            .map(|_| rng.below(PIECES.len() as u64) as usize)
+            .collect();
+        let mut spelled =
+            |pieces: &[usize]| -> String { pieces.iter().map(|&p| *rng.pick(PIECES[p])).collect() };
+        let (first, second) = (spelled(&pieces), spelled(&pieces));
+        let sealed = key(&first).seal(&Counter(0.into()), b"entry", b"rows");
+        let opened = key(&second).open(b"entry", &sealed);
+        assert_eq!(Some(b"rows".to_vec()), opened, "{first:?} {second:?}");
+        respelled += usize::from(first != second);
+
+        let mut others = pieces.clone();
+        let at = rng.below(pieces.len() as u64) as usize;
+        others[at] = (pieces[at] + 1 + rng.below(PIECES.len() as u64 - 1) as usize) % PIECES.len();
+        let other: String = others.iter().map(|&p| *rng.pick(PIECES[p])).collect();
+        let opened = key(&other).open(b"entry", &sealed);
+        assert_eq!(None, opened, "{first:?} {other:?}");
+    }
+    assert!(respelled >= 60, "{respelled} passphrases spelled two ways");
 }

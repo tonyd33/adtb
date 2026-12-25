@@ -861,7 +861,7 @@ fn a_dump_encrypted_from_a_passphrase_file_restores_from_standard_input() {
     create(&schema, &file);
     seed(&file);
     let dir = file.parent().unwrap();
-    std::fs::write(dir.join("key"), "s3\ncret\n").unwrap();
+    std::fs::write(dir.join("key"), "s3\ncafe\u{301}\n").unwrap();
     let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
     let (db, schema) = (at("db.adt"), at("schema.adt"));
     let dump = ["dump", &db, &at("dump"), "--encrypt-with", &at("key")];
@@ -879,12 +879,12 @@ fn a_dump_encrypted_from_a_passphrase_file_restores_from_standard_input() {
         "--decrypt-with",
         "-",
     ];
-    let wrong = adtb(&restore, "s3cret\n");
+    let wrong = adtb(&restore, "s3\ncafe\n");
     assert_eq!(Some(2), wrong.status.code(), "{wrong:?}");
     let damaged = "the dump's part `manifest` is damaged";
     assert_eq!(format!("{}: {damaged}\n", at("dump")), stderr(&wrong));
     assert!(!dir.join("copy.adt").exists());
-    let restored = adtb(&restore, "s3\ncret\n");
+    let restored = adtb(&restore, "s3\ncafe\u{301}\n");
     assert_eq!(Some(0), restored.status.code(), "{restored:?}");
     let rows = stdout(&run(&dir.join("copy.adt"), SIGN_INS));
     assert_eq!(stdout(&run(&file, SIGN_INS)), rows);

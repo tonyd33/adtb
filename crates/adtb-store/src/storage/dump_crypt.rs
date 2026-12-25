@@ -7,6 +7,7 @@ use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::stream::{DecryptorBE32, EncryptorBE32};
 use chacha20poly1305::aead::{KeyInit, Payload};
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 use zeroize::Zeroizing;
 
 use crate::runtime::Entropy;
@@ -18,7 +19,7 @@ const TAG: usize = 16;
 const PREFIX: usize = 19;
 pub(super) const SALT: usize = 16;
 
-/// A passphrase, zeroed on drop. Its `Debug` prints none of its text, and it has no `Display`.
+/// A passphrase in NFC, zeroed on drop. Its `Debug` prints none of its text, and it has no `Display`.
 pub struct Passphrase(Zeroizing<String>);
 
 impl fmt::Debug for Passphrase {
@@ -28,8 +29,18 @@ impl fmt::Debug for Passphrase {
 }
 
 impl Passphrase {
+    /// Returns the passphrase `text` spells: each spelling of the same NFC gives the same one.
+    ///
+    /// Postcondition: `text`, when it is not the passphrase itself, is zeroed.
     pub fn new(text: String) -> Passphrase {
-        Passphrase(Zeroizing::new(text))
+        let text = Zeroizing::new(text);
+        if is_nfc(&text) {
+            return Passphrase(text);
+        }
+        // NFC at most triples the UTF-8 bytes, so the buffer never moves and leaves no copy.
+        let mut normal = Zeroizing::new(String::with_capacity(3 * text.len()));
+        normal.extend(text.nfc());
+        Passphrase(normal)
     }
 }
 

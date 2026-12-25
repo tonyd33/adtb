@@ -1128,7 +1128,9 @@ A logical dump ([interop.md](interop.md#6-dump-and-restore)) is
 plaintext, whether or not the database is encrypted, unless it is
 written with `--encrypt-with PATH` (`dump to "path" encrypt key`), which
 seals it under a key derived from the passphrase `key`, a `Text`, by
-Argon2id with a salt and parameters the dump's manifest records. A
+Argon2id with a salt and parameters the dump's manifest records. The
+passphrase is normalized to NFC, as any `Text` is, wherever a dump or a
+restore is given it, so each spelling of one passphrase is the same key. A
 restore of it needs the same passphrase, given as `restore from
 "path" to "file" decrypt key`; without it, or with a passphrase for a
 plaintext dump or a backup, the restore is refused with `Invalid`
