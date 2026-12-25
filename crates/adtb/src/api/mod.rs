@@ -128,7 +128,7 @@ use settings::Settings;
 use sized::Sized;
 use statements::Halted;
 use stop::Stops;
-use text::Prepared;
+use text::{Parsed, Prepared};
 
 use crate::catalog::OWNER_ROLE;
 
@@ -647,7 +647,17 @@ impl<R: Runtime> Database<R> {
         params: &[(&str, Ty, Val)],
         opts: &CallOptions,
     ) -> Result<TextResults, Error> {
-        let parsed = Prepared::parsed(text);
+        self.query_parsed(text, Prepared::parsed(text), params, opts)
+    }
+
+    /// Run `parsed`, the items of `text`, as [`Database::query_text`] runs text.
+    fn query_parsed(
+        &self,
+        text: &str,
+        parsed: Result<Parsed<'_>, Error>,
+        params: &[(&str, Ty, Val)],
+        opts: &CallOptions,
+    ) -> Result<TextResults, Error> {
         if let Ok(parsed) = &parsed
             && let [item] = parsed.items()
             && let Some((at, attempts)) = self.role_authority().manage(item, params)?
@@ -659,7 +669,7 @@ impl<R: Runtime> Database<R> {
                 snapshot: None,
             });
         }
-        let claim = apply::presented(text)
+        let claim = apply::presented(&parsed)
             .then(|| self.claim_applying())
             .transpose()?;
         let paths = {
@@ -705,7 +715,8 @@ impl<R: Runtime> Database<R> {
     /// serves calls. Returns the rows of `sys::verify_findings` it wrote.
     pub fn verify(&self, relation: Option<&str>) -> Result<DynRows, Error> {
         let text = relation.map_or_else(|| "verify".to_owned(), |r| format!("verify {r}"));
-        self.query_text(&text, &[], &CallOptions::default())?
+        let parsed = Parsed::verifying(&text, relation);
+        self.query_parsed(&text, Ok(parsed), &[], &CallOptions::default())?
             .items
             .pop()
             .ok_or_else(|| Error::internal(Broken::NoRows))

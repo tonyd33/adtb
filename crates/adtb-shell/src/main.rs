@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adtb::{ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, Proof, RestorePoint};
-use adtb_lang::textual::print;
+use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty};
 use clap::{Parser, Subcommand};
 use zeroize::Zeroizing;
@@ -490,14 +490,21 @@ fn ran(file: &Path, text: &str) -> Result<bool, String> {
     Ok(ok)
 }
 
+/// Returns `path` absolute, as a quoted string of the language.
+///
+/// Returns an error when the path is not UTF-8: the language has no text for it.
+fn quoted_path(path: &Path) -> Result<String, String> {
+    let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = absolute
+        .to_str()
+        .ok_or_else(|| format!("{}: the path is not UTF-8", path.display()))?;
+    print(&adtb::Value::text(text), &Form::Base(Base::Text)).map_err(|e| e.to_string())
+}
+
 /// Returns each of `paths` absolute, as a quoted string of the language, separated by spaces.
 fn quoted(paths: &[PathBuf]) -> Result<String, String> {
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.push(format!("{:?}", absolute.display().to_string()));
-    }
-    Ok(out.join(" "))
+    let out: Result<Vec<_>, _> = paths.iter().map(|p| quoted_path(p)).collect();
+    Ok(out?.join(" "))
 }
 
 /// Check the database `file` while holding it and print each finding. Returns whether it has
@@ -545,8 +552,8 @@ fn written(
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let log = log(paths)?;
     let db = adtb::open(file, &log, &OpenOptions::default()).map_err(|e| failed(&e))?;
-    let absolute = std::path::absolute(target).map_err(|e| failed(&e))?;
-    let mut text = format!("{command} to {:?}{tail}", absolute.display().to_string());
+    let path = quoted_path(target).map_err(|e| failed(&e))?;
+    let mut text = format!("{command} to {path}{tail}");
     let params: Vec<_> = key
         .map(|k| ("k", Ty::Base(Base::Text), adtb::Value::text(k)))
         .into_iter()
@@ -776,6 +783,43 @@ mod tests {
 
     fn parse(line: &str) -> Args {
         Args::try_parse_from(line.split(' ')).unwrap_or_else(|e| panic!("{line}: {e}"))
+    }
+
+    #[test]
+    fn a_path_prints_as_the_text_the_language_reads_back() {
+        use adtb_lang::ast::{AdhocItem, Command};
+        use adtb_lang::parse::{Options, parse_adhoc};
+
+        let dir = std::env::current_dir().expect("the test has a directory");
+        for name in [
+            "plain.adtbm",
+            "quo\"te.adtbm",
+            "back\\slash.adtbm",
+            "new\nline.adtbm",
+            "all\"\\\n\t\r.adtbm",
+            "caf\u{e9} \u{1f600}.adtbm",
+        ] {
+            let path = PathBuf::from(name);
+            let text = format!("backup to {}", quoted_path(&path).expect("a path prints"));
+            let items = parse_adhoc(&text, Options::default())
+                .ok()
+                .unwrap_or_else(|d| panic!("{name:?} printed as {text:?}: {d:?}"));
+            let [AdhocItem::Command(Command::Backup { path: read, .. }, _)] = items.as_slice()
+            else {
+                panic!("{name:?} printed as {text:?} parsed as other than one backup");
+            };
+            assert_eq!(dir.join(name).to_str(), Some(read.as_str()), "{name:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_is_refused() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = PathBuf::from(std::ffi::OsString::from_vec(b"bad\xff.adtbm".to_vec()));
+        let refused = quoted_path(&path).expect_err("a path of no text is refused");
+        assert_eq!("bad\u{fffd}.adtbm: the path is not UTF-8", refused);
     }
 
     #[test]

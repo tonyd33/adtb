@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::ast::AdhocItem;
+use adtb_lang::ast::{AdhocItem, Command as AstCommand, Ident, QName};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
@@ -12,7 +12,7 @@ use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
-use adtb_lang::span::Diag;
+use adtb_lang::span::{Diag, Span};
 use adtb_lang::textual::Form;
 use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 
@@ -221,7 +221,40 @@ pub(super) fn parse_new<'w, T>(
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
-    _spend: Spend,
+    _spend: Option<Spend>,
+}
+
+impl<'a> Parsed<'a> {
+    /// Returns the command `verify` over the relation `relation` names, or over the whole
+    /// database when it is `None`, with `text` its text. `relation` is one name, qualified by
+    /// a module before its first `::`, and never read as text of the language.
+    ///
+    /// Precondition: `text` is `verify` alone, or `verify ` followed by `relation`.
+    pub(super) fn verifying(text: &'a str, relation: Option<&str>) -> Parsed<'a> {
+        const AT: usize = "verify ".len();
+        let name = |text: &str, at: usize| Ident {
+            text: text.to_owned(),
+            span: Span::new(at, at + text.len()),
+        };
+        let target = relation.map(|r| match r.split_once("::") {
+            Some((module, rest)) => QName {
+                module: Some(name(module, AT)),
+                name: name(rest, AT + module.len() + 2),
+            },
+            None => QName {
+                module: None,
+                name: name(r, AT),
+            },
+        });
+        Parsed {
+            text,
+            items: vec![AdhocItem::Command(
+                AstCommand::Verify(target),
+                Span::new(0, text.len()),
+            )],
+            _spend: None,
+        }
+    }
 }
 
 impl Parsed<'_> {
@@ -269,7 +302,7 @@ impl Prepared {
         Ok(Parsed {
             text,
             items,
-            _spend: spend,
+            _spend: Some(spend),
         })
     }
 

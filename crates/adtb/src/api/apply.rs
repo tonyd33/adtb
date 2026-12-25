@@ -8,12 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use adtb_file::{Files, Refused};
 use adtb_lang::ast::{self, AdhocItem};
 use adtb_lang::check::Command;
-use adtb_lang::parse::parse_adhoc;
 
 use crate::runtime::Runtime;
 
 use super::error::RejectReason;
-use super::text::{DynRows, Prepared, parse_new};
+use super::text::{DynRows, Parsed, Prepared};
 use super::{CallOptions, Database, Engine, Error};
 
 /// The claim of the one `apply migrations` running on a database, released when dropped.
@@ -25,13 +24,11 @@ impl Drop for Applying {
     }
 }
 
-/// Returns whether ad hoc `text` holds the command `apply migrations`.
-pub(super) fn presented(text: &str) -> bool {
-    let Ok(new) = parse_new(text, std::iter::empty(), parse_adhoc) else {
-        return false;
-    };
-    new.parsed().as_ref().is_ok_and(|items| {
-        items
+/// Returns whether the items of `parsed` hold the command `apply migrations`.
+pub(super) fn presented(parsed: &Result<Parsed<'_>, Error>) -> bool {
+    parsed.as_ref().is_ok_and(|parsed| {
+        parsed
+            .items()
             .iter()
             .any(|i| matches!(i, AdhocItem::Command(ast::Command::ApplyMigrations(_), _)))
     })

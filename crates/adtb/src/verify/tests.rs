@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::CallOptions;
 use crate::runtime::Threads;
+use crate::{CallOptions, Error, RejectReason};
 use adtb_sim::SimRuntime;
 
 use crate::test_world::api;
@@ -64,4 +64,47 @@ fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
             assert_eq!(Vec::<String>::new(), got, "seed {seed}");
         });
     }
+}
+
+/// A relation given to `verify` is one name: whatever else it holds is part of the name, which
+/// then names no relation.
+#[test]
+fn a_relation_given_to_verify_is_read_as_a_name_and_nothing_else() {
+    let refused = [
+        ("users; vacuum users", "no `users; vacuum users` in scope"),
+        ("users\nvacuum users", "no `users\nvacuum users` in scope"),
+        (
+            "users\napply migrations",
+            "no `users\napply migrations` in scope",
+        ),
+        (
+            "users\nfinalize upgrade",
+            "no `users\nfinalize upgrade` in scope",
+        ),
+        ("users vacuum users", "no `users vacuum users` in scope"),
+        ("users // note", "no `users // note` in scope"),
+        ("\"users\"", "no `\"users\"` in scope"),
+        ("users.Ctor", "no `users.Ctor` in scope"),
+        ("Users", "no `Users` in scope"),
+        ("", "no `` in scope"),
+        ("app::users::x", "module `app` declares no `users::x`"),
+        ("app::", "module `app` declares no ``"),
+        ("::users", "no module ``"),
+    ];
+    stressed(0, |rt| {
+        let db = stressed_db(rt);
+        seed_app(&db);
+        let before = verified(&db, Some("users"));
+        for (name, detail) in refused {
+            let expected = Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: detail.to_owned(),
+                },
+            };
+            adtb_testkit::refused_as(db.verify(Some(name)), &expected, detail);
+        }
+        assert_eq!(before, verified(&db, Some("users")));
+        assert_eq!(before, verified(&db, Some("app::users")));
+        run_text(&db, "verify users");
+    });
 }
