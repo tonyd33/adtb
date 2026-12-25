@@ -5,6 +5,10 @@ inputs:
   cachix-auth-token:
     description: Cachix auth token
     required: false
+  nixpkgs-rev:
+    description: Revision of NixOS/nixpkgs that devenv and direnv come from; cache.nixos.org must hold both
+    required: false
+    default: e94cb152ed51bd6e24eb4a41f1460252beb52cd2
 
 runs:
   using: composite
@@ -20,11 +24,15 @@ runs:
 
     - name: Install devenv.sh
       shell: bash
-      run: nix profile add nixpkgs#devenv
+      env:
+        NIXPKGS_REV: ${{ inputs.nixpkgs-rev }}
+      run: nix profile add "github:NixOS/nixpkgs/$NIXPKGS_REV#devenv"
 
     - name: Install direnv
       shell: bash
-      run: nix profile add nixpkgs#direnv
+      env:
+        NIXPKGS_REV: ${{ inputs.nixpkgs-rev }}
+      run: nix profile add "github:NixOS/nixpkgs/$NIXPKGS_REV#direnv"
 
     - name: Load shell into env
       shell: bash
