@@ -18,3 +18,9 @@ mod tests {
 use std::sync::{Arc, OnceLock, Weak};
 use adtb_sys::lock::{Lock, RwLock};
 fn c(g: std::sync::MutexGuard<'_, u8>) {}
+#[cfg(not(test))]
+static SHIPPED: std::sync::Mutex<u8> = std::sync::Mutex::new(0);
+#[cfg(not(any(test, feature = "testing")))]
+use std::sync::Mutex;
+#[cfg(any(feature = "testing", debug_assertions))]
+use std::sync::RwLock;

@@ -58,10 +58,12 @@ For a fresh clone, host prerequisites and optional editor setup, read
   the dependency policy stage runs offline on that index, so it fails on a crate yanked since. Clippy lints the workspace with every target, then, with `-p`, every
   member but `adtb-simkit`, `adtb-testkit` and `adtb-codegen-tests`, without test targets and with no feature of any
   member on, so a crate that compiles or lints clean only with test features fails it; a feature one
-  of those three uses and does not declare is found by building it alone. One build stage builds the
+  of those three uses and does not declare is found by building it alone. No test-support crate is
+  linted alone, so nothing finds a feature of an outside crate that one uses and does not declare. One build stage builds the
   test binaries and, in the same graph, the conformance runner and the `adtb` binary they start,
   with `adtb-shell`'s `testing` feature: no stage runs the binary as shipped, which the `nix` job of
-  CI builds and starts, failing unless it refuses `serve --only-asked`. The build and clippy stages count the builds of each member from cargo's
+  CI builds and starts, failing unless it refuses `serve --only-asked`. Nothing runs the end-to-end
+  tests of the SDKs against that binary, which need the certificates of a parity run. The build and clippy stages count the builds of each member from cargo's
   messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
   clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
   no build runs in the target while a test runs. The check replays the corpus through the TypeScript and the Python client only when a file the

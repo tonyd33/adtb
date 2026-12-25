@@ -2,7 +2,7 @@
 -- of `Rank`, outside the engine's table, ranks.rs of adtb-store, the simulator's, sim.rs of
 -- adtb-sim, and lock.rs of adtb-sys, which defines it.
 --
--- Not seen: a path written in a macro's arguments, and one through a type alias.
+-- Not seen: a path written in a macro's arguments, `<Rank>::new`, and one through a type alias.
 
 paths = do {
   p <- descendants_of_kind :scoped_identifier;

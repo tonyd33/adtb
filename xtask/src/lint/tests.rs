@@ -786,7 +786,7 @@ fn a_rank_made_by_path_or_value_or_under_a_rename_is_a_site() {
 fn a_host_lock_by_path_import_glob_or_rename_outside_test_code_is_a_site() {
     assert_eq!(
         sites_of("host-locks.tql", "host_locks", "host_locks.rs.txt"),
-        lines_of("host_locks.rs.txt", &[1, 2, 3, 4, 5, 6, 12])
+        lines_of("host_locks.rs.txt", &[1, 2, 3, 4, 5, 6, 12, 22, 22, 24, 26])
     );
 }
 

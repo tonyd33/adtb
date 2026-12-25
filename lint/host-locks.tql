@@ -1,5 +1,6 @@
 -- host_locks: each naming of the host's `Mutex` or `RwLock` outside code an outer `cfg` marks as a
--- test's or as the feature `testing`'s: a path ending `sync::Mutex` or `sync::RwLock`, or a `use`
+-- test's or as the feature `testing`'s, `cfg(test)`, `cfg(feature = "testing")` or `cfg(any(..))`
+-- naming only those two: a path ending `sync::Mutex` or `sync::RwLock`, or a `use`
 -- of `std::sync` binding one or a glob of it, renamed or not. A host lock has no rank, so nothing
 -- checks the order it is taken in.
 --
@@ -7,10 +8,10 @@
 -- the runtime: catalog/memo.rs, exec/draws.rs, exec/memory.rs, api/file.rs, api/stop.rs and
 -- vacuum/run.rs, whose holders only look up and move entries and have no runtime at hand.
 --
--- Not seen: a path written in a macro's arguments, and a lock reached through a type alias or a
--- re-export of another crate.
+-- Not seen: a path written in a macro's arguments, and a lock reached through a type alias, a
+-- re-export of another crate or a rename of `sync`, as `use std::{sync as s}` makes.
 
-test_gate = r"^#\[\s*cfg\s*\(.*\b(test|testing)\b";
+test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
 
 -- Returns the items among the siblings `ns` that a test gate marks.
 marked gated ns = case ns of {
