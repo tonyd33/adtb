@@ -8,14 +8,17 @@ use adtb_testkit::process::{once, run};
 use adtb_testkit::profile::every_case;
 
 use std::sync::{Arc, Mutex};
+use std::task::Waker;
 use std::time::Duration;
 
 use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
 use adtb::runtime::{Clock, HostSize, HostUnread, Instant, ThreadId, Threads};
+use adtb::testing::dump;
 use adtb::{
-    CallOptions, Called, CancelToken, Database, Error, Field, InTxn, LoadOptions, Log, OpenError,
-    OpenOptions, Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
+    CallOptions, Called, CancelToken, Completion, Database, Error, Field, InTxn, LoadOptions, Log,
+    Observation, OpenError, OpenOptions, Position, Registration, RejectReason, Task, TaskOptions,
+    TxnCallOptions, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 
@@ -136,6 +139,194 @@ fn text_and_calls_return_the_attempts_and_positions_their_end_carries() {
         assert_eq!(signed.position, inside.snapshot);
         t.rollback().expect("the transaction rolls back");
     });
+}
+
+/// The position a read stated and the names it read.
+type Stated = (Position, Vec<String>);
+
+/// Returns what `task`, which reads the names, states and reads.
+fn task_stated(rt: &SimRuntime, task: &Task<SimRuntime>) -> Stated {
+    task.supply(usize::MAX);
+    let mut names = Vec::new();
+    loop {
+        match task.observe(Waker::noop()) {
+            Observation::Pending => sleep(rt, Duration::from_micros(10)),
+            Observation::Layout(_) => {}
+            Observation::Batch(b) => {
+                let rows = b.rows().expect("a task of values");
+                names.extend(rows.iter().map(|v| format!("{v:?}")));
+            }
+            Observation::End => task.drained(),
+            Observation::Done(
+                Completion::Read { snapshot } | Completion::Provisional { snapshot, .. },
+            ) => return (snapshot, names),
+            other => panic!("a read ends with its snapshot, not {other:?}"),
+        }
+    }
+}
+
+/// Read the names of the just opened database, calling the function given between the snapshot
+/// and the read when the reader can place it there.
+type Reads = fn(&SimRuntime, &Database<SimRuntime>, &mut dyn FnMut()) -> Stated;
+
+const EVERY_NAME: &str = "from c in customers select c.name";
+
+/// The reads that state the position of their snapshot, each with whether it calls the function
+/// it is given.
+const READS: [(&str, bool, Reads); 6] = [
+    ("a transaction's call", true, |_, db, between| {
+        let app = db.registered("app").expect("app binds");
+        let mut t = db.begin(&TxnOptions::default()).expect("a transaction");
+        between();
+        let read = t.call(&app, NAMES, &[], &TxnCallOptions::default());
+        let InTxn::Rows(read) = read.expect("the names") else {
+            panic!("a query returns what it read")
+        };
+        t.rollback().expect("it rolls back");
+        (read.snapshot, printed(read.value))
+    }),
+    (
+        "the commit of a read-only transaction",
+        true,
+        |_, db, between| {
+            let mut t = db
+                .begin(&TxnOptions {
+                    read_only: true,
+                    ..TxnOptions::default()
+                })
+                .expect("a transaction");
+            between();
+            let names = in_txn(&mut t, EVERY_NAME);
+            (t.commit(None).expect("it commits"), names)
+        },
+    ),
+    (
+        "a transaction's call through a session",
+        true,
+        |rt, db, between| {
+            let owner = db.role_authority().session("owner").expect("a session");
+            let begin = owner.begin(&TxnOptions::default()).expect("it is admitted");
+            let id = loop {
+                match begin.observe(Waker::noop()) {
+                    Observation::Pending => sleep(rt, Duration::from_micros(10)),
+                    Observation::End => begin.drained(),
+                    Observation::Done(Completion::Begun { txn }) => break txn,
+                    other => panic!("a Begin names its transaction, not {other:?}"),
+                }
+            };
+            between();
+            let read = owner.submit_text_in(id, EVERY_NAME, &[], TaskOptions::default());
+            task_stated(rt, &read.expect("it is admitted"))
+        },
+    ),
+    ("text of its own", false, |_, db, _| {
+        let read = db.query_text(EVERY_NAME, &[], &CallOptions::default());
+        let mut read = read.expect("the names");
+        let names = printed(read.items.remove(0));
+        (read.snapshot.expect("it only read"), names)
+    }),
+    ("a call of its own through a session", false, |rt, db, _| {
+        let owner = db.role_authority().session("owner").expect("a session");
+        let read = owner.submit_text(EVERY_NAME, &[], TaskOptions::default());
+        task_stated(rt, &read.expect("it is admitted"))
+    }),
+    ("a dump", false, |rt, db, _| {
+        db.query_text("dump to \"d\"", &[], &CallOptions::default())
+            .expect("it dumps");
+        let (manifest, entries) = dump::read_dump(rt, "d", None).expect("the dump reads");
+        let at = Position {
+            epoch: manifest.snapshot.epoch,
+            lsn: manifest.snapshot.lsn.get(),
+        };
+        let rows = entries["data/shop::customers.Customer.txt"].clone();
+        let rows = String::from_utf8(rows).expect("a text entry");
+        (at, rows.lines().map(str::to_owned).collect())
+    }),
+];
+
+/// Run `read` on a thread of its own and `commit` `after` it started, or inside it when `inside`.
+/// Returns what the read stated, the position committed and whether the commit returned while the
+/// read ran.
+fn read_across(
+    rt: &SimRuntime,
+    db: &Database<SimRuntime>,
+    (inside, read): (bool, Reads),
+    after: Duration,
+    commit: fn(&Database<SimRuntime>) -> Position,
+) -> (Stated, Position, bool) {
+    if inside {
+        let mut at = None;
+        let stated = read(rt, db, &mut || at = Some(commit(db)));
+        return (stated, at.expect("the read runs the commit"), true);
+    }
+    let ended = Arc::new(Mutex::new(None));
+    let (rt2, db2, to) = (rt.clone(), db.clone(), ended.clone());
+    let reader = rt.spawn("reader", move || {
+        let stated = read(&rt2, &db2, &mut || {});
+        *to.lock().unwrap() = Some(stated);
+    });
+    sleep(rt, after);
+    let committed = commit(db);
+    let during = ended.lock().unwrap().is_none();
+    rt.join(reader);
+    let stated = ended.lock().unwrap().take().expect("the read ended");
+    (stated, committed, during)
+}
+
+/// The times after its start at which a commit runs beside a read, as steps of [`STEP`].
+const STEPS: u32 = 4;
+const STEP: Duration = Duration::from_micros(50);
+
+/// A read whose snapshot was taken after an open and before any commit states a position at or
+/// after every commit the snapshot holds and before the one it does not.
+#[test]
+fn a_read_beside_the_first_commit_since_the_open_states_a_position_it_reads_up_to() {
+    let commit = |db: &Database<SimRuntime>| {
+        let wrote = db.query_text(
+            r#"insert customers { name: "bob" }"#,
+            &[],
+            &CallOptions::default(),
+        );
+        wrote.expect("bob is inserted").commit.expect("it wrote")
+    };
+    let mut sim = Sim::new(0, Config::default());
+    let before = run(&mut sim, |rt| {
+        let db = open::opened(&rt, open::FILE, &log(), &with_app());
+        let many = format!(
+            "insert customers from (from a in {d}, b in {d}, c in {d} \
+             select {{ name: \"{wide}\" ++ print(a * 100 + b * 10 + c) }})",
+            wide = "n".repeat(1000),
+            d = "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]"
+        );
+        let wrote = db.query_text(&many, &[], &CallOptions::default());
+        let at = wrote.expect("the rows").commit.expect("it wrote");
+        db.close().expect("it closes");
+        at
+    });
+    let mut wrong = Vec::new();
+    for (what, inside, read) in READS {
+        let mut unread = 0;
+        for i in 0..if inside { 1 } else { STEPS } {
+            let mut sim = Sim::with_files(1, Config::default(), sim.files());
+            run(&mut sim, |rt| {
+                let db = open::opened(&rt, open::FILE, &log(), &with_app());
+                let ((stated, names), committed, during) =
+                    read_across(&rt, &db, (inside, read), STEP * i, commit);
+                let holds = names.iter().any(|n| n.contains("bob"));
+                unread += usize::from(during && !holds);
+                if stated < before || holds != (committed <= stated) {
+                    wrong.push((what, i, stated, committed, holds));
+                }
+                db.close().expect("it closes");
+            });
+        }
+        adtb_testkit::profile::assert_reached(
+            &format!("{what}: a commit while it ran that it did not read"),
+            unread,
+            1,
+        );
+    }
+    assert!(wrong.is_empty(), "after {before:?}: {wrong:?}");
 }
 
 #[test]

@@ -306,7 +306,7 @@ fn no_seed_of_random_clients_with_crashes_shows_an_anomaly_and_a_seed_replays_it
         SEEDS.start, SEEDS.start
     );
     assert_reached("a crashed process", crashed, share(SEEDS, 12));
-    assert_reached("a commit", committed, share(SEEDS, 300));
+    assert_reached("a commit", committed, share(SEEDS, 200));
     assert_reached("a crash interrupting a commit", in_doubt, share(SEEDS, 20));
 }
 

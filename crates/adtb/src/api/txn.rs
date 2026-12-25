@@ -406,7 +406,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         })?;
         Ok(Evaluated {
             value,
-            snapshot: Position::from(e.db.read_position(tx)),
+            snapshot: Position::from(e.db.reached(tx)),
         })
     }
 

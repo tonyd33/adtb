@@ -291,8 +291,9 @@ commit record; an abort does the same with aborted and the abort
 record. A commit is durable once the log is durable past its commit
 record. A transaction, read-only included, is acknowledged only once
 the log is durable past its own commit record and past the commit
-record of every commit its snapshot reads; `Taken::upto` gives the
-last of those for a snapshot. Every commit, a catalog transaction's
+record of every commit its snapshot reads; `Taken::reached` gives a
+position at or past the last of those and before every other commit, and
+is the only position a snapshot states. Every commit, a catalog transaction's
 included, goes through `Transactions::commit_with`, or
 `Transactions::commit_changing`, which logs a change of one more page
 in the batch of the commit record, on the same path: under the
@@ -1117,8 +1118,9 @@ tid)`.
 
 The record of the window lives beside the commit log: the commit time
 of every transaction committed within the window, and the safe
-snapshot markers taken within it, each with the position of the latest
-commit it reads and that commit's time. Commit times never decrease
+snapshot markers taken within it, each with the position its snapshot
+stands at and the time of the latest commit it reads, or of the open
+when it reads no commit since. Commit times never decrease
 along positions, across restarts too: a commit records the later of
 the clock and the latest commit time the record holds. At most one
 marker is kept per position, and none whose snapshot is too long for
@@ -1129,8 +1131,10 @@ is enabled, transactions publish a marker for the resulting snapshot.
 The write layer publishes each commit through transactions before
 releasing commit serialization.
 Retained commit positions and these markers are durable before the
-commit is acknowledged. Opening restores the latest retained commit
-position for new snapshots. Commit times have microsecond precision.
+commit is acknowledged. A snapshot taken after an open and before the
+first commit since stands at the log's durable end at the open, past
+every commit of an earlier open, retained or not. Commit times have
+microsecond precision.
 
 A version is kept by the window when its inserter committed, another
 transaction deleted it, and the deleter committed at or after the

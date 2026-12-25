@@ -1047,7 +1047,7 @@ impl<R: Runtime> Call<R> {
         match ran {
             Ok(results) => {
                 self.leave(Ok(()));
-                let snapshot = Position::from(e.db.read_position(lent.txn()));
+                let snapshot = Position::from(e.db.reached(lent.txn()));
                 drop(lent);
                 self.settle(Completion::Provisional {
                     snapshot,

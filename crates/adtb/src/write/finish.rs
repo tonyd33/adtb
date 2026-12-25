@@ -73,7 +73,7 @@ impl<R: Runtime> Database<R> {
         placed: Option<Placed>,
         described: Option<Stamp>,
     ) -> Result<Position, Result<Error, Error>> {
-        let (sid, upto, tag) = (tx.serial().map_err(Ok)?, tx.taken.upto(), tx.named());
+        let (sid, taken, tag) = (tx.serial().map_err(Ok)?, tx.taken, tx.named());
         let written = tx.written.take();
         let mut copied = tx.copied.take();
         let also = tx.also.take();
@@ -99,9 +99,12 @@ impl<R: Runtime> Database<R> {
                     stamps: &stamped,
                     change: |_: &mut [&mut [u8]]| {},
                 };
-                txns.commit_stamped(&self.pager, begun, upto, also, check, then)
+                txns.commit_stamped(&self.pager, begun, also, check, then)
             }
-            begun => txns.commit_with(&self.pager, begun, upto, check, then),
+            begun => {
+                let of = begun.map_or(mvcc::Ending::Reader(taken), mvcc::Ending::Writer);
+                txns.commit_with(&self.pager, of, check, then)
+            }
         };
         match committed {
             Ok(c) => {

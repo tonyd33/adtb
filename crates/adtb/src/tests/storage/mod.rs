@@ -12,6 +12,7 @@ mod ledger_edits;
 mod ledger_inserts;
 mod ledger_races;
 mod ledger_verify;
+mod ledger_windows;
 mod lost_bitmap;
 mod open_damage;
 mod page_past_log_end;

@@ -1640,7 +1640,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
                 self.db.admit_heaps(r).map_err(failed)?;
             }
         }
-        Ok((envelope, self.db.read_position(tx)))
+        Ok((envelope, self.db.reached(tx)))
     }
 
     /// Write to `sink` the rows of constructor `c` of `r` as `tx` reads them, in ascending order

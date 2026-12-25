@@ -34,7 +34,8 @@ pub use ssi::{Access, Limits, Safety, ScanId, SerialId, Serializer, StopsEarly};
 #[cfg(test)]
 pub(crate) use txn::RESERVATION;
 pub use txn::{
-    Begun, CommitChanges, Committed, Hold, PastError, Pinned, Taken, Transactions, Truncation,
+    Begun, CommitChanges, Committed, Ending, Hold, PastError, Pinned, Taken, Transactions,
+    Truncation,
 };
 pub use vacuuming::{Busy, Holder, Vacuuming};
 pub use wait::{Gate, Gated, Waits, Watch};

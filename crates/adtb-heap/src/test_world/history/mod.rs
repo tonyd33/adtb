@@ -12,7 +12,6 @@ use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Past, Scope, Transactions};
 use crate::runtime::Runtime;
 use adtb_store::storage::{Options, Pager, Pid, Position};
-use adtb_store::testing::Probe;
 
 use adtb_store::test_world::options;
 
@@ -263,11 +262,7 @@ impl<R: Runtime> Db<R> {
     /// position the marker covers.
     pub fn mark(&self) -> Position {
         let hold = self.txns.take(Scope::Every).expect("snapshot");
-        let at = hold
-            .taken()
-            .upto()
-            .map(|l| self.pager.position(l))
-            .expect("a commit to cover");
+        let at = self.pager.position(hold.taken().reached());
         self.txns
             .log_safe_snapshot(&self.pager, hold.taken(), hold.snapshot());
         drop(hold);
@@ -285,10 +280,7 @@ impl<R: Runtime> Db<R> {
     /// Returns the latest position the database has committed.
     pub fn upto(&self) -> Position {
         let hold = self.txns.take(Scope::Every).expect("snapshot");
-        let at = hold.taken().upto();
-        drop(hold);
-        self.pager
-            .position(at.unwrap_or_else(|| Probe::of(&self.pager).durable()))
+        self.pager.position(hold.taken().reached())
     }
 }
 

@@ -102,13 +102,12 @@ struct State {
     next: Xid,
     running: BTreeSet<Xid>,
     holds: Holds,
-    /// The LSN of the latest commit record, including retained commits recovered at open.
-    last_commit: Option<Lsn>,
-    /// The recorded time of the latest commit, in nanoseconds since the Unix epoch.
+    /// The LSN every commit yet lies at or below and every later one above: the log's durable end
+    /// when the commit log was opened, then the commit record of the latest commit since.
+    reached: Lsn,
+    /// The time of the latest commit, in nanoseconds since the Unix epoch: that of the open until
+    /// a commit since, for the times of commits the record of the window lacks.
     last_time: u64,
-    /// The log was durable below this LSN when the commit log was opened, every commit before
-    /// the open among it.
-    opened: Lsn,
     /// The time of each marker a read of the past reads at, with the number of reads at it.
     pins: BTreeMap<u64, usize>,
     /// The length of the retention window.
@@ -156,6 +155,11 @@ pub enum PastError {
     Unavailable { oldest: Option<Position> },
     /// A page of the record of the window is damaged.
     Damaged(btree::Error),
+}
+
+/// Returns `t` in nanoseconds since the Unix epoch, cut to a whole microsecond.
+fn micros(t: SystemTime) -> u64 {
+    nanos(t) / 1000 * 1000
 }
 
 /// Returns `t` in nanoseconds since the Unix epoch.
@@ -328,9 +332,8 @@ impl<R: Runtime> Transactions<R> {
             next: clog.reserved(),
             running: BTreeSet::new(),
             holds: Holds::default(),
-            last_commit: None,
-            last_time: 0,
-            opened: pager.durable(),
+            reached: pager.durable(),
+            last_time: micros(rt.wall()),
             pins: BTreeMap::new(),
             window: Duration::ZERO,
             migrating: BTreeMap::new(),
@@ -450,7 +453,7 @@ impl<R: Runtime> Transactions<R> {
     /// Commit the transaction of `begun` as [`Transactions::commit_with`] does, with nothing of
     /// its own to check or end in the serializer.
     pub fn commit(&self, pager: &Pager<R>, begun: Begun) -> Result<Committed<'_>, Error> {
-        self.commit_with(pager, Some(begun), None, |_| Ok(()), |_| {})
+        self.commit_with(pager, Ending::Writer(begun), |_| Ok(()), |_| {})
             .map_err(either)
     }
 
@@ -469,8 +472,7 @@ impl<R: Runtime> Transactions<R> {
     ) -> Result<Committed<'_>, Error> {
         self.commit_also(
             pager,
-            Some(begun),
-            None,
+            Ending::Writer(begun),
             |_| Ok(()),
             |_| {},
             CommitChanges {
@@ -482,30 +484,27 @@ impl<R: Runtime> Transactions<R> {
         .map_err(either)
     }
 
-    /// Commit a transaction: a writer by `begun`, a reader by `begun` of `None`, whose snapshot
-    /// reads the commits up to `read`. Under the serializer's lock, run `check`, then record the
+    /// Commit the transaction `of`. Under the serializer's lock, run `check`, then record a
     /// writer's commit with its time when history is kept, publish its position, and run `then`.
-    /// Out of the lock, return once the log is durable past the commit record and `read`, or,
-    /// for a reader that read no commit, past the log's durable end.
+    /// Out of the lock, return once the log is durable past a writer's commit record, or past
+    /// every commit a reader's snapshot reads.
     ///
     /// Fail with the failure of `check`, or with the commit's when the database is quarantined
     /// or the record of the window is damaged. The writer is then aborted: the failure is `Ok`
     /// with either once its abort is recorded, else `Err` with the abort record's failure, as
     /// [`Transactions::abort`] fails.
     ///
-    /// Panic if `begun` did not begin in these transactions.
+    /// Panic if the writer did not begin in these transactions.
     pub fn commit_with<E: From<Error>>(
         &self,
         pager: &Pager<R>,
-        begun: Option<Begun>,
-        read: Option<Lsn>,
+        of: Ending,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
         self.commit_also(
             pager,
-            begun,
-            read,
+            of,
             check,
             then,
             CommitChanges {
@@ -533,12 +532,11 @@ impl<R: Runtime> Transactions<R> {
         &self,
         pager: &Pager<R>,
         begun: Begun,
-        read: Option<Lsn>,
         also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
     ) -> Result<Committed<'_>, Result<E, E>> {
-        self.commit_also(pager, Some(begun), read, check, then, also)
+        self.commit_also(pager, Ending::Writer(begun), check, then, also)
     }
 
     /// Commit as [`Transactions::commit_with`] does, a writer's commit record logged in one batch
@@ -546,27 +544,28 @@ impl<R: Runtime> Transactions<R> {
     fn commit_also<E: From<Error>>(
         &self,
         pager: &Pager<R>,
-        begun: Option<Begun>,
-        read: Option<Lsn>,
+        of: Ending,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
         also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Committed<'_>, Result<E, E>> {
         let mut ser = self.ser.lock(&self.rt);
         let checked = check(&mut ser);
-        let own = match begun {
-            None => checked.map(|()| None).map_err(Ok)?,
-            Some(b) => Some(self.commit_running(pager, self.end(b), checked, also)?),
+        let (lsn, wrote) = match of {
+            Ending::Reader(read) => (checked.map(|()| read.reached()).map_err(Ok)?, false),
+            Ending::Writer(b) => {
+                let own = self.commit_running(pager, self.end(b), checked, also)?;
+                (own, true)
+            }
         };
         then(&mut ser);
         drop(ser);
-        if own.is_some() {
+        if wrote {
             pager.steps().at(crate::steps::Step::Logged);
+            if self.history.get().is_some() {
+                pager.flush_below(pager.appended());
+            }
         }
-        if own.is_some() && self.history.get().is_some() {
-            pager.flush_below(pager.appended());
-        }
-        let lsn = own.max(read).unwrap_or_else(|| pager.durable());
         pager.wait_durable(lsn);
         Ok(Committed {
             lsn,
@@ -634,13 +633,13 @@ impl<R: Runtime> Transactions<R> {
         also: CommitChanges<'_, impl FnOnce(&mut [&mut [u8]])>,
     ) -> Result<Lsn, Error> {
         let migrated = st.migrating.get(&x).copied();
-        let time = (nanos(self.rt.wall()) / 1000 * 1000).max(st.last_time);
+        let time = micros(self.rt.wall()).max(st.last_time);
         if let Some(past) = self.history.get() {
             past.record_commit(pager, x, time).map_err(Error::History)?;
         }
         let committed = (self.clog.read(&self.rt)).commit_at(pager, x, time, migrated, also);
         let lsn = self.checked(committed)?;
-        st.last_commit = Some(lsn);
+        st.reached = lsn;
         st.last_time = time;
         Ok(lsn)
     }
@@ -776,8 +775,7 @@ impl<R: Runtime> Transactions<R> {
             .holds
             .hold(xmin, scope.clone(), self.pager.wall(), label.clone());
         let taken = Taken {
-            upto: st.last_commit,
-            opened: st.opened,
+            reached: st.reached,
             time: st.last_time,
         };
         drop(st);
@@ -1013,11 +1011,7 @@ impl<R: Runtime> Transactions<R> {
         window: Duration,
     ) -> Result<(), Error> {
         let latest = past.latest_commit(pager).map_err(Error::History)?;
-        let commits = past.commits(pager).map_err(Error::History)?;
         let mut st = self.state.lock(&self.rt);
-        if st.last_commit.is_none() {
-            st.last_commit = commits.last().map(|c| c.at.lsn);
-        }
         st.last_time = st.last_time.max(latest);
         st.window = window;
         if self.history.set(past).is_err() {
@@ -1154,28 +1148,29 @@ impl<R: Runtime> Transactions<R> {
     }
 }
 
-/// The latest commit a snapshot reads, as it stood when the snapshot was taken.
+/// The position a snapshot stands at and the time of the latest commit known when it was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
-    upto: Option<Lsn>,
-    opened: Lsn,
+    reached: Lsn,
     time: u64,
 }
 
 impl Taken {
-    /// Returns the LSN of the commit record of the latest commit the snapshot may read, or `None`
-    /// when no commit position is known. A transaction reading at the snapshot is acknowledged
-    /// only once the log is durable past this LSN.
-    pub fn upto(self) -> Option<Lsn> {
-        self.upto
-    }
-
     /// Returns the LSN every commit the snapshot reads lies at or below, and every other commit
-    /// above: that of the latest commit it reads, or of the log's durable end at the open when it
-    /// knows of none.
+    /// above: that of the latest commit it reads, or the log's durable end at the open when no
+    /// commit since is among them. A transaction reading at the snapshot is acknowledged only once the log is
+    /// durable past this LSN.
     pub fn reached(self) -> Lsn {
-        self.upto.unwrap_or(self.opened)
+        self.reached
     }
+}
+
+/// The transaction a commit ends.
+#[derive(Debug)]
+pub enum Ending {
+    Writer(Begun),
+    /// One that wrote nothing, by the snapshot it read.
+    Reader(Taken),
 }
 
 impl<R: Runtime> Shared<R> {
@@ -1477,8 +1472,8 @@ pub struct Committed<'t> {
 }
 
 impl Committed<'_> {
-    /// Returns the LSN the log is durable past: a writer's commit record, else the latest commit
-    /// the reader read or the log's durable end.
+    /// Returns the LSN the log is durable past: a writer's commit record, else what the reader's
+    /// snapshot [reached](Taken::reached).
     pub fn lsn(&self) -> Lsn {
         self.lsn
     }

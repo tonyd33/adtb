@@ -1264,13 +1264,6 @@ impl<R: Runtime> Database<R> {
         tx.noted(d.at(&self.pager, &self.session.txns, tx.hold()))
     }
 
-    /// Returns the position of the latest commit `tx` reads, else of the log's durable end.
-    pub(crate) fn read_position(&self, tx: &Txn) -> Position {
-        let upto = tx.taken.upto();
-        self.pager
-            .position(upto.unwrap_or_else(|| self.pager.durable()))
-    }
-
     /// Returns the position every commit `tx` reads lies at or before, and every other commit
     /// after.
     pub(crate) fn reached(&self, tx: &Txn) -> Position {
@@ -1383,7 +1376,6 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the store the statements of `tx` read.
     pub(crate) fn store(&self, tx: &Txn) -> Arc<exec::Store<R>> {
-        let upto = tx.taken.upto().unwrap_or_else(|| self.pager.durable());
         let reader = self.session.txns.reader(&self.pager, tx.hold(), tx.xid);
         let Some(sid) = tx.sid else {
             return Arc::new(exec::Store::untracked(reader, self.bindings.clone()));
@@ -1394,7 +1386,7 @@ impl<R: Runtime> Database<R> {
             sid,
             self.session.steps.clone(),
             self.bindings.clone(),
-            self.pasts(self.pager.position(upto)),
+            self.pasts(self.reached(tx)),
         ))
     }
 

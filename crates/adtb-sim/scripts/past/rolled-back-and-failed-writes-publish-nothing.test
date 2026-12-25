@@ -74,4 +74,4 @@ True
 query
   count(s for s in sys::safe_snapshots)
 ----
-2
+3

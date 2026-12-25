@@ -21,7 +21,7 @@ use crate::test_world::{api, open};
 use crate::{CallOptions, Database, Error, Log, RejectReason};
 use adtb_store::steps::Step;
 
-const USERS: &str = r"module app
+pub(super) const USERS: &str = r"module app
 add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
@@ -53,7 +53,7 @@ fn unhex(hex: &str) -> Vec<u8> {
 
 /// Run the command `text` on `db`, again for as long as it fails to serialize. Returns its rows,
 /// printed.
-fn run(db: &Database<SimRuntime>, text: &str) -> Result<Vec<String>, Error> {
+pub(super) fn run(db: &Database<SimRuntime>, text: &str) -> Result<Vec<String>, Error> {
     loop {
         match db.query_text(text, &[], &CallOptions::default()) {
             Err(Error::Retry { .. }) => {}
@@ -108,7 +108,7 @@ impl Archive {
 
 /// What the clients of a run saw.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     /// The position each insert was acknowledged at.
     acked: Vec<(u64, u64)>,
     digests: Vec<Vec<u8>>,
@@ -162,7 +162,7 @@ fn writer(
 }
 
 /// Export the digest of `db` into `seen`.
-fn export(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
+pub(super) fn export(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
     let rows = run(db, "ledger digest").unwrap_or_else(|e| panic!("{what}: it exports: {e:?}"));
     let hex = (rows[0].strip_prefix("{ digest: 0x"))
         .and_then(|r| r.strip_suffix(" }"))
@@ -173,7 +173,12 @@ fn export(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
 /// Archive `db` through a number `rng` draws, one an earlier archive passed over when there is
 /// one and the draw says so, into `dir`. Returns whether the command took it and did not refuse
 /// it.
-fn archive(db: &Database<SimRuntime>, dir: &Scratch, rng: &mut Rng, seen: &Mutex<Seen>) -> bool {
+pub(super) fn archive(
+    db: &Database<SimRuntime>,
+    dir: &Scratch,
+    rng: &mut Rng,
+    seen: &Mutex<Seen>,
+) -> bool {
     let rows: Vec<i64> = db.ledger_gathered().rows.iter().map(seq_of).collect();
     let (count, reached) = {
         let s = seen.lock().unwrap();
@@ -201,7 +206,7 @@ fn archive(db: &Database<SimRuntime>, dir: &Scratch, rng: &mut Rng, seen: &Mutex
 }
 
 /// Check that `db` verifies with no finding against its last digest alone.
-fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
+pub(super) fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
     let s = seen.lock().unwrap();
     let last = s.digests.last().expect("a digest is exported");
     let found = db
@@ -324,6 +329,9 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
         Arc::new(AtomicBool::new(false)),
     );
     let mut rng = Rng::new(seed);
+    if seed.is_multiple_of(2) {
+        run(&db, "set setting RetentionWindow = { length: 1h }").expect("the window is set");
+    }
     if !compacts {
         hold_numbers(rt, &db, seed);
     }
