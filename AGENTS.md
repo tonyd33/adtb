@@ -102,7 +102,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   `house.tql`, child modules a module's root declares visible, lends of write access to a
   type's fields (`&mut` getters, setters, `DerefMut` and its kin, constructors taking every
   field), decode panics, engine names, catalog reads of a user heap outside `catalog::read`,
-  calls of `CatRelId::from_raw` and, outside test code, of an identifier newtype's `from_raw`, schema refusals built outside `Error::schema_refused`, sim test
+  parameters of shipped functions that are tuples or taken apart as one, calls of `CatRelId::from_raw` and, outside test code, of an identifier newtype's `from_raw`, schema refusals built outside `Error::schema_refused`, sim test
   open helpers and weak refusal assertions (`is_err()`, `is_ok()`, `matches!(.., Err(_))`, a
   substring of error text, a bare `unwrap_err()`, a call of `refused_with`), with their other
   rewrites counted as loose refusals: assert a refusal with `adtb_testkit::refused_as`, its value
