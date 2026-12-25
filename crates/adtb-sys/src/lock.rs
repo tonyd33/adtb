@@ -10,7 +10,7 @@ use crate::runtime::{LockWait, ThreadId, Threads};
 use crate::sync::{AtomicUsize, Condvar, Mutex, MutexGuard, Ordering, fence};
 use crate::worker;
 
-pub(crate) use rank::{check_latch, latched};
+pub(crate) use rank::{Aside, check_latch, latched};
 pub use rank::{HeldRank, Here, Rank, held_beside};
 #[cfg(any(debug_assertions, feature = "latch-checks"))]
 pub(crate) use rank::{latch_released, latch_taken};
@@ -40,6 +40,7 @@ pub enum Place {
 mod rank {
     use std::cell::Cell;
     use std::fmt;
+    use std::marker::PhantomData;
     use std::ops::Deref;
     use std::panic::Location;
 
@@ -276,6 +277,46 @@ mod rank {
         panic!("a thread holds at most {MOST} locks at once");
     }
 
+    /// The locks the calling thread held, set aside until this drops.
+    #[derive(Debug)]
+    pub(crate) struct Aside {
+        base: usize,
+        _thread: PhantomData<*const ()>,
+    }
+
+    impl Aside {
+        /// Panic, unless the thread already does, if it holds a page latch or a lock not ranked
+        /// above the page latches.
+        #[track_caller]
+        pub(crate) fn new() -> Aside {
+            HELD.with(|h| {
+                let top = h.top.get();
+                if (h.latched.get() > 0 || top >= AMONG_LATCHES) && !std::thread::panicking() {
+                    assert!(
+                        h.latched.get() == 0,
+                        "the embedder's code runs under a page latch"
+                    );
+                    let held = h.highest().expect("a lock is held");
+                    panic!("the embedder's code runs while this thread holds {held}");
+                }
+                h.top.set(RELEASED);
+                Aside {
+                    base: h.base.replace(h.len.get()),
+                    _thread: PhantomData,
+                }
+            })
+        }
+    }
+
+    impl Drop for Aside {
+        fn drop(&mut self) {
+            HELD.with(|h| {
+                h.base.set(self.base);
+                h.settle();
+            });
+        }
+    }
+
     /// Returns whether the calling thread holds the lock at address `lock` shared.
     pub(super) fn shares(lock: usize) -> bool {
         HELD.with(|h| h.top.get() != RELEASED && h.live().any(|h| h.shared && h.lock == lock))
@@ -383,6 +424,16 @@ mod rank {
 
         pub fn hold_in(&self, _here: Here, _lock: usize, _shared: bool) -> HeldRank {
             HeldRank(PhantomData)
+        }
+    }
+
+    /// The locks the calling thread held, of which none is kept.
+    #[derive(Debug)]
+    pub(crate) struct Aside;
+
+    impl Aside {
+        pub(crate) fn new() -> Aside {
+            Aside
         }
     }
 
@@ -903,16 +954,81 @@ mod tests {
     }
 
     #[test]
-    fn ranks_released_out_of_order_free_their_own_place() {
+    fn an_order_set_aside_starts_anew_and_comes_back() {
         let low = LOW.hold();
-        HIGH.check();
         let high = HIGH.hold();
-        drop(low);
-        assert!(!LOW.held_here());
-        assert!(HIGH.held_here());
-        drop(high);
+        let aside = Aside::new();
         LOW.check();
-        assert!(!HIGH.held_here());
+        drop(LOW.hold());
+        drop(aside);
+        assert_eq!((true, true), (LOW.held_here(), HIGH.held_here()));
+        drop(low);
+        assert_eq!((false, true), (LOW.held_here(), HIGH.held_here()));
+        drop(high);
+        let (held, holding) = leaf();
+        let _held = held.try_lock().expect("no one holds it");
+        assert_eq!(
+            Some(format!(
+                "the embedder's code runs while this thread holds {holding}"
+            )),
+            panic_of(|| drop(Aside::new()))
+        );
+    }
+
+    /// Over drawn sequences of holds, releases in any order and embedder's calls, a wait is
+    /// refused exactly when a lock at or above its rank is held and not set aside.
+    #[test]
+    fn a_wait_is_refused_as_a_plain_list_of_the_held_ranks_says() {
+        let ranks = [1, 2, 3, 4].map(|n| Rank::new(Place::AboveLatches, n, "a drawn lock"));
+        let mut state = 7_u64;
+        let mut draw = |n: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as usize % n
+        };
+        let mut frames: Vec<Vec<(usize, HeldRank)>> = vec![Vec::new()];
+        let mut asides = Vec::new();
+        let (mut refused, mut crossed, mut called) = (0, 0, 0);
+        for _ in 0..if cfg!(miri) { 60 } else { 600 } {
+            let frame = frames.last_mut().expect("the first frame stays");
+            match draw(8) {
+                0..=2 if frame.len() < 6 => {
+                    let n = draw(ranks.len());
+                    frame.push((n, ranks[n].hold()));
+                }
+                3..=5 if !frame.is_empty() => {
+                    let at = draw(frame.len());
+                    crossed += usize::from(at + 1 < frame.len());
+                    drop(frame.remove(at));
+                }
+                6 if asides.len() < 3 => {
+                    asides.push(Aside::new());
+                    frames.push(Vec::new());
+                    called += 1;
+                }
+                7 if frame.is_empty() && !asides.is_empty() => {
+                    frames.pop();
+                    drop(asides.pop());
+                }
+                _ => {}
+            }
+            let frame = frames.last().expect("the first frame stays");
+            for (n, rank) in ranks.iter().enumerate() {
+                let want = frame.iter().any(|(held, _)| *held >= n);
+                refused += usize::from(want);
+                assert_eq!(want, panic_of(|| rank.check()).is_some());
+            }
+        }
+        for count in [refused, crossed, called] {
+            assert!(
+                count >= 1,
+                "{refused} refused, {crossed} crossed, {called} called"
+            );
+        }
+        while asides.pop().is_some() {
+            frames.pop();
+        }
     }
 
     #[test]

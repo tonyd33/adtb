@@ -873,3 +873,17 @@ within = "shipped"
 kind = "zero"
 why = "A host lock has no rank, so no check sees a thread wait for it in an order that can deadlock, and a waiter blocks where a simulated scheduler cannot run the holder."
 fix = "Use `adtb_sys::lock::Lock`, `RwLock` or `ParkLock`, ranked in `adtb_store::ranks` when it is held while another lock or a page latch is taken; a type alias, or a lock of another crate that wraps the host's, does not count."
+
+[[rule]]
+query = "rank-mints.tql"
+include = ["crates/**/*.rs"]
+exclude = [
+  "crates/adtb-sim/src/sim.rs",
+  "crates/adtb-store/src/ranks.rs",
+  "crates/adtb-sys/src/lock.rs",
+]
+
+[rule.rows.rank_mints]
+kind = "zero"
+why = "A rank made outside the table of `adtb_store::ranks` has a place no reader of the table sees, and may equal or cross another's."
+fix = "Add the lock to the table and name its rank; a rename of `Rank`, a type alias or a function that wraps `Rank::new` in its place does not count."

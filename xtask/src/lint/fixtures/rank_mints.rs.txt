@@ -1,0 +1,6 @@
+const A: Rank = Rank::new(Place::Leaf, 0, "a");
+fn a() { let r = adtb_sys::lock::Rank::new(place, 1, "b"); }
+fn b() { let f = lock::Rank::new; }
+use adtb_sys::lock::Rank as Order;
+use adtb_sys::lock::{Lock, Rank};
+fn c() { let r = Rank::leaf(); let n = Ranked::new(0); }

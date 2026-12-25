@@ -81,6 +81,9 @@ pub(super) enum Out {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) out: VecDeque<Out>,
+    /// What a request or a failure discarded, dropped once the lock is released: a batch may hold
+    /// the last of its call's grant, whose release wakes a call that waits for one.
+    discarded: VecDeque<Out>,
     /// The bytes of batches the call may still form.
     pub(super) room: usize,
     /// Set once the call has formed its last batch.
@@ -143,7 +146,7 @@ impl State {
         }
         let c = match c {
             Completion::Failed(e) => {
-                self.out.clear();
+                self.discard();
                 self.produced = true;
                 Completion::Failed(served(e))
             }
@@ -161,9 +164,13 @@ impl State {
             return;
         }
         self.abandoned |= !self.out.is_empty() || !self.produced;
-        self.out.clear();
+        self.discard();
         self.produced = true;
         self.mark_abandoned();
+    }
+
+    fn discard(&mut self) {
+        self.discarded.append(&mut self.out);
     }
 
     fn mark_abandoned(&mut self) {
@@ -183,6 +190,38 @@ impl State {
             )
             | None => {}
         }
+    }
+
+    /// Returns the next observation of the task, taking the output it hands out, or `None` while
+    /// there is none.
+    fn observed(&mut self) -> Option<Observation> {
+        if let Some(o) = self.out.pop_front() {
+            return Some(match o {
+                Out::Layout(l) => Observation::Layout(l),
+                Out::Batch(b) => Observation::Batch(b),
+            });
+        }
+        let cut_short = matches!(
+            self.settled,
+            Some(
+                Completion::Failed(_)
+                    | Completion::Committed {
+                        incomplete: true,
+                        ..
+                    }
+            )
+        );
+        match &self.settled {
+            Some(c) if cut_short && !self.granted => return Some(Observation::Done(c.clone())),
+            Some(c) if self.drained && !self.granted => return Some(Observation::Done(c.clone())),
+            _ => {}
+        }
+        // A task cut short settles once its call lets go of its grant, never through the end of
+        // its batches.
+        if self.produced && !self.drained && !cut_short {
+            return Some(Observation::End);
+        }
+        None
     }
 
     pub(super) fn wakers(&mut self) -> [Option<Waker>; 2] {
@@ -206,11 +245,14 @@ pub(super) struct Observed {
 
 impl<R: Runtime> Shared<R> {
     pub(super) fn observed(&self) -> Observed {
-        let s = self.state.lock(&self.rt);
-        let grant = s.grant.upgrade().filter(|_| s.granted);
+        let (started, waiting, grant) = {
+            let s = self.state.lock(&self.rt);
+            let grant = if s.granted { s.grant.upgrade() } else { None };
+            (s.started, s.waiting.clone(), grant)
+        };
         Observed {
-            started: s.started,
-            waiting: s.waiting.clone(),
+            started,
+            waiting,
             grant: grant.map_or(0, |g| g.limit()),
         }
     }
@@ -242,7 +284,7 @@ impl<R: Runtime> Shared<R> {
 
     /// Run `f` on the state, then wake the wakers it returns once the lock is released.
     pub(super) fn with<T>(&self, f: impl FnOnce(&mut State) -> (T, [Option<Waker>; 2])) -> T {
-        let (t, wakers) = f(&mut self.state.lock(&self.rt));
+        let (t, wakers) = self.change(f);
         for w in wakers.into_iter().flatten() {
             w.wake();
         }
@@ -251,9 +293,21 @@ impl<R: Runtime> Shared<R> {
 
     /// Run `f` on the state, keeping the wakers it returns for [`notify`](Shared::notify).
     pub(super) fn defer<T>(&self, f: impl FnOnce(&mut State) -> (T, [Option<Waker>; 2])) -> T {
-        let mut s = self.state.lock(&self.rt);
-        let (t, wakers) = f(&mut s);
-        s.deferred.extend(wakers.into_iter().flatten());
+        self.change(|s| {
+            let (t, wakers) = f(s);
+            s.deferred.extend(wakers.into_iter().flatten());
+            t
+        })
+    }
+
+    /// Run `f` on the state, then drop what it discarded once the lock is released.
+    fn change<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let (t, discarded) = {
+            let mut s = self.state.lock(&self.rt);
+            let t = f(&mut s);
+            (t, std::mem::take(&mut s.discarded))
+        };
+        drop(discarded);
         t
     }
 
@@ -305,13 +359,21 @@ impl<R: Runtime> Shared<R> {
 /// it unwinds.
 struct Unmarked(Option<Waker>);
 
+impl Unmarked {
+    /// Returns a waker that wakes `waker`, cloned with the calling thread unmarked.
+    fn of(waker: &Waker) -> Waker {
+        let _outside = adtb_sys::outside::outside();
+        Waker::from(Arc::new(Unmarked(Some(waker.clone()))))
+    }
+}
+
 impl Wake for Unmarked {
     fn wake(self: Arc<Self>) {
         self.wake_by_ref();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        let _outside = adtb_sys::panics::outside();
+        let _outside = adtb_sys::outside::outside();
         if let Some(w) = &self.0 {
             w.wake_by_ref();
         }
@@ -320,7 +382,7 @@ impl Wake for Unmarked {
 
 impl Drop for Unmarked {
     fn drop(&mut self) {
-        let _outside = adtb_sys::panics::outside();
+        let _outside = adtb_sys::outside::outside();
         drop(self.0.take());
     }
 }
@@ -488,34 +550,19 @@ impl<R: Runtime> Task<R> {
     /// with `waker` registered. Never runs a statement.
     pub fn observe(&self, waker: &Waker) -> Observation {
         let parts = self.parts.enter();
+        let seen = parts.shared.state.lock(&parts.shared.rt).observed();
+        if let Some(seen) = seen {
+            return seen;
+        }
+        let observer = Unmarked::of(waker);
         let mut s = parts.shared.state.lock(&parts.shared.rt);
-        if let Some(o) = s.out.pop_front() {
-            return match o {
-                Out::Layout(l) => Observation::Layout(l),
-                Out::Batch(b) => Observation::Batch(b),
-            };
+        if let Some(seen) = s.observed() {
+            drop(s);
+            return seen;
         }
-        let cut_short = matches!(
-            s.settled,
-            Some(
-                Completion::Failed(_)
-                    | Completion::Committed {
-                        incomplete: true,
-                        ..
-                    }
-            )
-        );
-        match &s.settled {
-            Some(c) if cut_short && !s.granted => return Observation::Done(c.clone()),
-            Some(c) if s.drained && !s.granted => return Observation::Done(c.clone()),
-            _ => {}
-        }
-        // A task cut short settles once its call lets go of its grant, never through the end of
-        // its batches.
-        if s.produced && !s.drained && !cut_short {
-            return Observation::End;
-        }
-        s.observer = Some(Waker::from(Arc::new(Unmarked(Some(waker.clone())))));
+        let replaced = s.observer.replace(observer);
+        drop(s);
+        drop(replaced);
         Observation::Pending
     }
 

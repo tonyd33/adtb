@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::batch::{self, Batch, BatchBuilder};
 use crate::key::Value;
+use crate::ranks;
 
 use super::store::{Conv, from_stored};
 use super::{Error, Fault, Val, datum};
@@ -99,8 +100,12 @@ impl HostCall {
             b.push_datums(&ds)?;
         }
         let args = b.finish();
+        assert!(
+            !ranks::INDEX_LATCH.held_here(),
+            "a host function is called under an index latch, which a write it makes may wait for"
+        );
         let ran = catch_unwind(AssertUnwindSafe(|| {
-            let _outside = adtb_sys::panics::outside();
+            let _outside = adtb_sys::outside::outside();
             body(&args)
         }));
         let out = match ran {

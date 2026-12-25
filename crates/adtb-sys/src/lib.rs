@@ -12,6 +12,7 @@ pub mod gated;
 pub mod lock;
 #[cfg(target_os = "linux")]
 pub mod os;
+pub mod outside;
 pub mod pages;
 pub mod panics;
 pub mod runtime;

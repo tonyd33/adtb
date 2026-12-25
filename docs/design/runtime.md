@@ -631,8 +631,9 @@ Suppressing the panic hook does not suppress this direct diagnostic.
 
 A thread runs engine code while it holds an `adtb_sys::panics::Inside`
 mark and no `Outside` mark taken after it. Each thread either runtime spawns
-holds an `Inside` mark for its life, and a host function's call holds an
-`Outside` mark. The first `inside`, `end_with`, `quiet_fatal_io` or `install`
+holds an `Inside` mark for its life, and a host function's call, a wake of
+a task's observer and a metrics callback hold an `Outside` mark, taken by
+`adtb_sys::outside::outside`. The first `inside`, `end_with`, `quiet_fatal_io` or `install`
 in the process installs one panic hook over the hook in place. Either
 runtime calls `install` before it spawns a thread, and an engine's open
 calls it.

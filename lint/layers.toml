@@ -159,6 +159,7 @@
   "gated",
   "runtime",
   "lock",
+  "outside",
   "os",
   "confined",
   "pages",

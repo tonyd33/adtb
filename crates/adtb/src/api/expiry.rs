@@ -206,7 +206,8 @@ impl<R: Runtime> Slot<R> {
 
     /// End the transaction taken for a call with `cause`.
     pub(super) fn ended(&self, cause: Error) {
-        self.held.lock(&self.rt).state = State::Ended(cause);
+        let was = std::mem::replace(&mut self.held.lock(&self.rt).state, State::Ended(cause));
+        drop(was);
     }
 
     /// Close the transaction. Returns it when it was open, for the caller to end, and the failure
@@ -250,7 +251,7 @@ impl<R: Runtime> Slot<R> {
             }
         };
         let found = f(&tx);
-        self.held.lock(&self.rt).state = State::Open(tx);
+        self.put(tx);
         Some(found)
     }
 

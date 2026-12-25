@@ -500,7 +500,10 @@ impl<R: Runtime> Engine<R> {
         if let Err(e) = self.close_for_switch() {
             let detail = format!("{e}; the database stays the old file");
             #[cfg(target_os = "linux")]
-            self.reopen(self.held.lock(&self.rt).take(), &detail);
+            {
+                let held = self.held.lock(&self.rt).take();
+                self.reopen(held, &detail);
+            }
             #[cfg(not(target_os = "linux"))]
             self.reopen(&detail);
             *open = false;

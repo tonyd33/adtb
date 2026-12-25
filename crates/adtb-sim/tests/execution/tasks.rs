@@ -827,6 +827,48 @@ fn a_call_whose_grant_does_not_fit_waits_until_a_grant_is_released() {
     });
 }
 
+/// Under the default budget of four grants, a call that waits for a grant completes once a
+/// committed call is let go of with its batches unread, by a drop of its task or by the expiry of
+/// its idle stream.
+#[test]
+fn a_call_waiting_for_a_grant_runs_once_a_committed_calls_unread_output_goes() {
+    for idle in [false, true] {
+        sim_seeds("unread output", |rt| {
+            let f = fixture(rt, 10, 5);
+            let committed = f.submit(3, read_opts());
+            committed.supply(usize::MAX);
+            wait_for(rt, || f.items() == 11);
+            let held: Vec<Task<SimRuntime>> = (0..3).map(|_| f.submit(4, read_opts())).collect();
+            wait_for(rt, || f.db.testing().granted_and_waiting() == (4 << 26, 0));
+            let waiting = f.submit(2, read_opts());
+            wait_for(rt, || f.db.testing().granted_and_waiting() == (4 << 26, 1));
+            if idle {
+                committed.expire_idle(Duration::from_secs(1));
+            }
+            let (_, waker) = wakes(rt);
+            let ended = idle.then(|| next(rt, &committed, &waker));
+            drop(committed);
+            assert!(
+                matches!(
+                    ended,
+                    None | Some(Observation::Done(Completion::Committed {
+                        incomplete: true,
+                        ..
+                    }))
+                ),
+                "{ended:?}"
+            );
+            let (rows, done) = drive(rt, &waiting);
+            assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+            assert_eq!(vec![Value::Int(11)], rows);
+            f.gate.release(rt);
+            for t in &held {
+                drive(rt, t);
+            }
+        });
+    }
+}
+
 /// Under the default budget of four grants, four writes waiting on an embedded transaction's
 /// row hold no grant, so the transaction's next statement runs and it commits, and each write
 /// then commits.

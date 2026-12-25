@@ -1,5 +1,8 @@
 //! The order the engine's locks are taken in, first to last. A thread waits for one of these
 //! locks only while every one it holds is listed before it. A lock built without a rank is a leaf.
+//!
+//! The order is that of one engine's code. While the thread runs the embedder's code, what it
+//! holds is set aside, and a call that code makes orders its locks anew.
 
 use adtb_sys::lock::{Place, Rank};
 
@@ -95,8 +98,6 @@ ranks! {
         STATE, State, "the transaction state lock";
         /// Held as a marker of the past is kept, a change of its tree.
         MARKED, Marked, "the marker lock";
-        /// The server's open connections, held as each one's deadlines are read.
-        REGISTRY, Registry, "the connection registry lock";
         /// The calls of each query, held as their durations are read.
         TALLIES, Tallies, "the query tallies lock";
         /// The slot of the scheduler, the closer of query windows or the sampler of waits, held as

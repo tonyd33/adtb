@@ -7,6 +7,7 @@ use std::task::Waker;
 use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
 use super::sched::{Entry, Priority};
 use super::{Error, Exceeded};
+use crate::ranks;
 use crate::runtime::Instant;
 
 /// The query memory of a process: what the grants of running queries may hold together, and
@@ -267,7 +268,11 @@ impl Budget {
 
     /// Return `bytes` of a released grant and what it held of its bundle's quota, then admit
     /// the queue's heads as [`Budget::admit_heads`] does, waking each call admitted.
+    ///
+    /// Panic, in debug builds and under `latch-checks`, whether or not a call waits, if the
+    /// calling thread holds a lock not ranked below the calls lock, which a wake takes.
     fn release(self: &Arc<Budget>, bytes: usize, share: Option<(u32, usize)>) {
+        ranks::CALLS.check();
         let mut woken = Vec::new();
         {
             let mut q = self.lock();
@@ -521,7 +526,9 @@ impl Arena {
 }
 
 impl Drop for Arena {
+    /// Panic as [`Budget::release`] does, whether or not another holder of the grant is left.
     fn drop(&mut self) {
+        ranks::CALLS.check();
         self.grant.used.fetch_sub(self.bytes, Ordering::AcqRel);
     }
 }

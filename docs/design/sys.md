@@ -162,6 +162,19 @@ waits free of a cycle, not its rank. In debug builds and under the feature
 latch, panics before it begins, naming both. In a release build without
 the feature a rank has no size and nothing is checked.
 
+The ranks order the locks of one engine's code. Where engine code calls the
+embedder's, a host function, a task's observer or a metrics callback, it
+does so under the mark `outside::outside()` returns, which sets aside what
+the thread holds until it drops: a call the embedder's code makes, of this
+database or another, orders its locks anew. The locks are held still, so
+engine code calls the embedder's only while it holds no page latch and no
+lock but those ranked `AboveLatches`; `outside()` panics otherwise, under
+the same conditions as a wait. A host function that calls the database that
+runs it reads as any call does, since it shares the open gate its caller
+holds shared. A call there that waits for its own caller does not get it: a
+close never ends, and a write of a row its caller's transaction wrote ends
+only at a limit of its own.
+
 Invariants:
 
 - A waiter of a `Lock` or an `RwLock`, or in `Changes::wait`, blocks in

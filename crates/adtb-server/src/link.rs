@@ -3,12 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Wake, Waker};
 use std::time::Duration;
 
 use adtb::daemon::Poke;
-use adtb::ranks;
 use adtb::runtime::{
     AlignedBuf, Completion, Done, FatalIo, Instant, IoError, Op, Peer, Runtime, Shut, SocketId,
     ThreadId,
@@ -119,9 +118,42 @@ pub(crate) struct Watch {
     pub(crate) handshake_by: Instant,
     pub(crate) settled: AtomicBool,
     /// Set once the server shuts down: the connection ends, sending its replies until then.
-    pub(crate) drain_by: Lock<Option<Instant>>,
+    pub(crate) drain_by: Due,
     /// When its service next needs a turn.
-    pub(crate) wake_at: Lock<Option<Instant>>,
+    pub(crate) wake_at: Due,
+}
+
+/// An instant one thread sets and another reads, or none.
+#[derive(Debug)]
+pub(crate) struct Due(AtomicU64);
+
+/// What a [`Due`] of no instant holds.
+const NEVER: u64 = u64::MAX;
+
+impl Due {
+    fn unset() -> Due {
+        Due(AtomicU64::new(NEVER))
+    }
+
+    fn of(nanos: u64) -> Option<Instant> {
+        (nanos != NEVER).then(|| Instant::from_nanos(nanos))
+    }
+
+    pub(crate) fn get(&self) -> Option<Instant> {
+        Due::of(self.0.load(Ordering::SeqCst))
+    }
+
+    /// Set the instant to `at`. Returns the one before.
+    pub(crate) fn set(&self, at: Option<Instant>) -> Option<Instant> {
+        let nanos = at.map_or(NEVER, Instant::as_nanos);
+        Due::of(self.0.swap(nanos, Ordering::SeqCst))
+    }
+
+    /// Set the instant to `at` unless one is set. Returns whether none was.
+    fn set_first(&self, at: Instant) -> bool {
+        let (seq, at) = (Ordering::SeqCst, at.as_nanos());
+        self.0.compare_exchange(NEVER, at, seq, seq).is_ok()
+    }
 }
 
 /// The wake of a connection, before and after the scheduler has taken it.
@@ -194,14 +226,11 @@ impl<R: Runtime> Hub<R> {
             rt,
             sched: Lock::new(sched),
             make,
-            registry: Lock::ranked(
-                ranks::REGISTRY,
-                Registry {
-                    open: BTreeMap::new(),
-                    next: 0,
-                    waiter: None,
-                },
-            ),
+            registry: Lock::new(Registry {
+                open: BTreeMap::new(),
+                next: 0,
+                waiter: None,
+            }),
             reaper: Lock::new(None),
             held: AtomicUsize::new(0),
         }
@@ -230,8 +259,8 @@ impl<R: Runtime> Hub<R> {
         let watch = Arc::new(Watch {
             handshake_by,
             settled: AtomicBool::new(false),
-            drain_by: Lock::new(None),
-            wake_at: Lock::new(None),
+            drain_by: Due::unset(),
+            wake_at: Due::unset(),
         });
         let wakes = Arc::new(Wakes {
             rt: self.rt.clone(),
@@ -321,7 +350,9 @@ impl<R: Runtime> Hub<R> {
         let linked: Vec<Linked<R>> = {
             let r = self.registry.lock(&self.rt);
             (r.open.values())
-                .inspect(|e| *e.watch.drain_by.lock(&self.rt) = Some(by))
+                .inspect(|e| {
+                    e.watch.drain_by.set(Some(by));
+                })
                 .filter_map(|e| e.linked.clone())
                 .collect()
         };
@@ -333,13 +364,7 @@ impl<R: Runtime> Hub<R> {
 
     /// Set `watch`'s drain deadline to `by` unless one is set.
     fn drain_one(&self, watch: &Watch, by: Instant) {
-        let set = {
-            let mut at = watch.drain_by.lock(&self.rt);
-            let set = at.is_none();
-            at.get_or_insert(by);
-            set
-        };
-        if set {
+        if watch.drain_by.set_first(by) {
             self.poke_reaper();
         }
     }
@@ -369,8 +394,8 @@ impl<R: Runtime> Hub<R> {
             for e in r.open.values_mut() {
                 let handshake =
                     (!e.watch.settled.load(Ordering::Acquire)).then_some(e.watch.handshake_by);
-                let drain = *e.watch.drain_by.lock(&self.rt);
-                let wake = *e.watch.wake_at.lock(&self.rt);
+                let drain = e.watch.drain_by.get();
+                let wake = e.watch.wake_at.get();
                 // A wake for a deadline came at or past it, so the connection's step saw every
                 // deadline at or before it as passed; each deadline set later lies past the time
                 // it was set, or, for a drain, wakes the connection itself.
@@ -528,7 +553,7 @@ impl<R: Runtime> Link<R> {
             self.phase = Phase::Draining;
             return;
         }
-        let drain_by = *self.watch.drain_by.lock(&self.hub.rt);
+        let drain_by = self.watch.drain_by.get();
         if drain_by.is_some_and(|d| now >= d) {
             self.phase = Phase::Draining;
             return;
@@ -545,12 +570,8 @@ impl<R: Runtime> Link<R> {
             draining,
         };
         let served = self.service.serve(&mut turn);
-        let earlier = {
-            let mut at = self.watch.wake_at.lock(&self.hub.rt);
-            let earlier = served.wake_at.is_some_and(|w| at.is_none_or(|a| w < a));
-            *at = served.wake_at;
-            earlier
-        };
+        let was = self.watch.wake_at.set(served.wake_at);
+        let earlier = served.wake_at.is_some_and(|w| was.is_none_or(|a| w < a));
         if earlier {
             self.hub.poke_reaper();
         }
@@ -625,11 +646,7 @@ impl<R: Runtime> Link<R> {
         };
         match self.phase {
             Phase::Draining => {
-                let passed = self
-                    .watch
-                    .drain_by
-                    .lock(&self.hub.rt)
-                    .is_some_and(|d| now >= d);
+                let passed = self.watch.drain_by.get().is_some_and(|d| now >= d);
                 if self.failed.is_some() || passed {
                     self.ctl = Some(cx.submit(shut(Shut::Both)));
                     self.phase = Phase::ShutBoth;
@@ -644,7 +661,7 @@ impl<R: Runtime> Link<R> {
                     self.ctl = Some(cx.submit(shut(Shut::Both)));
                     self.phase = Phase::ShutBoth;
                 } else {
-                    let was = self.watch.wake_at.lock(&self.hub.rt).replace(by);
+                    let was = self.watch.wake_at.set(Some(by));
                     if was != Some(by) {
                         self.hub.poke_reaper();
                     }

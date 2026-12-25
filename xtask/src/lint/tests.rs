@@ -775,6 +775,14 @@ fn a_file_whose_changes_are_another_type_counts_only_those_of_lock() {
 }
 
 #[test]
+fn a_rank_made_by_path_or_value_or_under_a_rename_is_a_site() {
+    assert_eq!(
+        sites_of("rank-mints.tql", "rank_mints", "rank_mints.rs.txt"),
+        lines_of("rank_mints.rs.txt", &[1, 2, 3, 4])
+    );
+}
+
+#[test]
 fn a_host_lock_by_path_import_glob_or_rename_outside_test_code_is_a_site() {
     assert_eq!(
         sites_of("host-locks.tql", "host_locks", "host_locks.rs.txt"),

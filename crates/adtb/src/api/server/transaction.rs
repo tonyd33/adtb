@@ -86,7 +86,8 @@ impl<R: Runtime> Registry<R> {
     }
 
     fn forget(&self, id: TxnId) {
-        self.open.lock(&self.rt).remove(&id);
+        let gone = self.open.lock(&self.rt).remove(&id);
+        drop(gone);
     }
 }
 

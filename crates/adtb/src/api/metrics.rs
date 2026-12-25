@@ -59,7 +59,7 @@ pub(super) fn report<R: Runtime>(
         move || Some(interval),
         move |_| {
             let m = db.metrics(&schema);
-            let _outside = adtb_sys::panics::outside();
+            let _outside = adtb_sys::outside::outside();
             (callback.f)(&m);
         },
     )

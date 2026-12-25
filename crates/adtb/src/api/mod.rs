@@ -582,7 +582,10 @@ impl<R: Runtime> Engine<R> {
         if was_open {
             windows = self.close_file();
             #[cfg(target_os = "linux")]
-            drop(self.held.lock(&self.rt).take());
+            {
+                let held = self.held.lock(&self.rt).take();
+                drop(held);
+            }
         }
         let kept = self.close.lock(&self.rt).take().map(|c| c.kept);
         drop(closing);

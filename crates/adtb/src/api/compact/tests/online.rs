@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb_sim::{Config, Match, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::profile::{assert_reached, count};
 use adtb_testkit::{process, search};
 
@@ -884,6 +884,59 @@ fn a_compaction_whose_kept_rows_pass_the_budget_stops_and_keeps_the_old_file() {
         db.close().unwrap();
         assert_eq!(Vec::<String>::new(), leftovers(&rt.files()));
     });
+}
+
+/// Contract: a compaction whose switch closes the old file without sealing its ledger leaves the
+/// database open on the old file, serving reads and writes, with a finding that says why.
+#[test]
+fn a_switch_that_cannot_seal_the_ledger_leaves_the_source_open_and_serving() {
+    let mut sim = Sim::with_files(12, Config::default(), seeded(3));
+    process::run(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &Log::default(), &no_create());
+        let old = file_id_at(&rt, FILE).unwrap();
+        // The switch closes the new file, caught up with the old one's ledger, before the old one.
+        let source = db.clone();
+        let forge = Action::Run(Box::new(move || forge_descriptor(&source)));
+        rt.plan(Plan::new().first(Match::kind(OpKind::Close).path(COPY), forge));
+        printed(&db, &format!(r#"compact into "{COPY}""#));
+        wait_jobs(&rt, &db);
+        assert_eq!(old, file_id_at(&rt, FILE).unwrap(), "the old file stays");
+        let why = format!(
+            "compact into {COPY}: fatal: storage failure: the ledger's open block was not \
+             sealed: a row of the ledger describing the commit at 1/{FORGED} names row 999999 of \
+             catalog::audit, which is gone; the database stays the old file"
+        );
+        let text = "from f in sys::verify_findings.Structure select f.where";
+        let found = printed(&db, text);
+        assert!(found.contains(&format!("{why:?}")), "{found:?}");
+        let insert = format!("insert entries {{ id: {}, by: 0 }}", 2 * SEEDED);
+        run(&db, &insert).expect("the source serves writes");
+        assert_eq!(4, entry_ids(&db).len(), "and reads");
+        drop(db.close());
+    });
+}
+
+/// The position of a commit no file holds.
+const FORGED: u64 = 1 << 40;
+
+/// Insert into the ledger of `db` a descriptor of a commit it does not hold.
+fn forge_descriptor(db: &Database<SimRuntime>) {
+    let w = db.tested_db();
+    let tx = w.begin().expect("a transaction begins");
+    let forged = crate::catalog::LedgerRead {
+        descriptors: vec![crate::catalog::Descriptor {
+            position: crate::catalog::At {
+                epoch: 1,
+                lsn: FORGED,
+            },
+            seqs: vec![999_999],
+        }],
+        seals: Vec::new(),
+    };
+    w.write_ledger(&tx, &forged)
+        .expect("the descriptor is written");
+    w.commit(tx, crate::write::Recorded::EngineOnly)
+        .expect("the descriptor commits");
 }
 
 /// Contract: a switch ends while the program's metrics callback calls the database, and the

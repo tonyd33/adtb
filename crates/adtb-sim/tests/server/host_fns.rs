@@ -30,6 +30,12 @@ define fn slugify (t: Text) -> Text = host "slugify" version "1.0" deterministic
 define fn stamp (t: Text) -> Text = host "stamp" version "1.0"
 "#;
 
+const OTHER: &str = r"module other
+add module other
+add type Call = { id: Key calls }
+add relation calls : Call key id generate sequence
+";
+
 const SLUGGED: &str = r"module shop
 add constraint slugged =
   from n in notes
@@ -115,6 +121,38 @@ fn a_query_calls_a_host_function_once_per_batch_of_rows() {
             calls.load(Ordering::Relaxed),
             "three rows are one batch, one call"
         );
+    });
+}
+
+/// A host function may query and write another open database, and query the one that runs it.
+#[test]
+fn a_host_function_calls_another_database_and_reads_its_own() {
+    once(3, |rt| {
+        let other = open::open(&rt, "other.adt", &Log::new([OTHER]), &options(4))
+            .expect("the other database opens");
+        let own: Arc<std::sync::OnceLock<Database<SimRuntime>>> = Arc::default();
+        let mut fns = HostFns::new();
+        let (called, reached) = (other.clone(), own.clone());
+        fns.register(
+            "slugify",
+            "1.0",
+            Determinism::Deterministic,
+            move |b: &Batch| {
+                write(&called, "insert calls { }").expect("the other database is written");
+                let calls = query(&called, "count(c for c in calls)").remove(0);
+                let notes = reached.get().map(|db| query(db, "count(n for n in notes)"));
+                let notes = notes.map_or_else(String::new, |mut n| n.remove(0));
+                Ok(texts(b, |t| format!("{t} {calls} {notes}")))
+            },
+        );
+        let db = app_db(&rt, &[NOTES], fns);
+        write(&db, r#"insert notes { body: "a" }"#).expect("the note");
+        own.get_or_init(|| db.clone());
+        assert_eq!(
+            vec![r#""a 1 1""#],
+            query(&db, "from n in notes select slugify(n.body)")
+        );
+        assert_eq!(vec!["1"], query(&other, "count(c for c in calls)"));
     });
 }
 

@@ -1,0 +1,22 @@
+-- rank_mints: each path ending `Rank::new`, called or named as a value, and each `use .. as` rename
+-- of `Rank`, outside the engine's table, ranks.rs of adtb-store, the simulator's, sim.rs of
+-- adtb-sim, and lock.rs of adtb-sys, which defines it.
+--
+-- Not seen: a path written in a macro's arguments, and one through a type alias.
+
+paths = do {
+  p <- descendants_of_kind :scoped_identifier;
+  guard $ text p ~ r"(^|::)Rank::new$";
+  return p;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)Rank\s+as\s";
+  return u;
+};
+
+main = do {
+  n <- paths `alt` renames;
+  return ("rank_mints", range n);
+};
