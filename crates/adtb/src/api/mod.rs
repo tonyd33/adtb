@@ -861,7 +861,8 @@ pub fn verify_ledger_file(
         let options = &Sized::of(options, adtb_sys::os::host).map_err(VerifyFileError::Open)?;
         chain::verify_closed(
             os_runtime(&dir, options.workers()),
-            (&name, options),
+            &name,
+            options,
             digest,
             archives,
         )
@@ -1066,7 +1067,8 @@ impl<R: Runtime> Engine<R> {
         let db = write::Database::new(
             rt.clone(),
             setup,
-            (&catalog.declared_indexes(), catalog.source().clone()),
+            &catalog.declared_indexes(),
+            catalog.source().clone(),
         )
         .map_err(corrupt)?
         .with_volatile(volatile);
@@ -1106,6 +1108,7 @@ impl<R: Runtime> Engine<R> {
             catalog,
         } = opened;
         let schema = parts.compiled.committed();
+        let shared = parts.compiled.shared_schema();
         let format = settings::format_row(schema, &pager, file).map_err(corrupt)?;
         db.set_volatile(
             catalog::engine_relation(schema, engine_rel::FORMAT),
@@ -1126,38 +1129,30 @@ impl<R: Runtime> Engine<R> {
         parts.settings.keep_rows(&db);
         let catalog = Arc::new(catalog);
         let verifier = verify::Verifier::opened(
-            (rt.clone(), pager.clone(), db.clone(), catalog.clone()),
+            rt.clone(),
+            pager.clone(),
+            db.clone(),
+            catalog.clone(),
             parts.findings,
-            parts.compiled.shared_schema(),
+            shared,
         );
         let windows = windows::Windows::opened(&verifier, parts.windows, options, &parts.settings)?;
-        let background = maintenance::Background::new(
-            verifier.clone(),
-            parts.compiled.shared_schema().clone(),
-            &parts.settings,
-        )?
-        .working(options)
-        .owing(owed, !pager.opens_unwritten())?;
+        let background =
+            maintenance::Background::new(verifier.clone(), shared.clone(), &parts.settings)?
+                .working(options)
+                .owing(owed, !pager.opens_unwritten())?;
         let archiver = storage::Archiver::bounding(&pager, options.archive_dir());
         if let Some(a) = &archiver {
             db.set_archive(a.clone());
         }
-        let reporter = options.on_metrics.clone().map(|cb| {
-            metrics::report(
-                rt.clone(),
-                db.clone(),
-                parts.compiled.shared_schema().clone(),
-                cb,
-            )
-        });
-        let hash = entered::call_hashes(
-            catalog.version_hash(),
-            db.clone(),
-            parts.compiled.shared_schema().clone(),
-        );
+        let reporter = options
+            .on_metrics
+            .clone()
+            .map(|cb| metrics::report(rt.clone(), db.clone(), shared.clone(), cb));
+        let hash = entered::call_hashes(catalog.version_hash(), db.clone(), shared.clone());
         Ok(Engine {
             reaper: expiry::Reaper::new(rt.clone(), db.txns().standstill()),
-            sealer: ledger::Sealer::started(&verifier, parts.compiled.shared_schema(), options),
+            sealer: ledger::Sealer::started(&verifier, shared, options),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
             audit: catalog::Codec::new(parts.compiled.committed()),
@@ -1268,7 +1263,7 @@ impl<R: Runtime> Engine<R> {
             #[cfg(any(test, feature = "testing"))]
             options.testing.damage_migration(&pager);
             let migrated =
-                migrate::migrate(&mut catalog, (&pager, &txns, opening), log, &live, replay);
+                migrate::migrate(&mut catalog, &pager, &txns, opening, log, &live, replay);
             *unapplied = migrate::unapplied(&catalog, log);
             let migrated = migrated?;
             drop(mark_open_damage(&pager, opening, &catalog, &txns));
@@ -1288,7 +1283,7 @@ impl<R: Runtime> Engine<R> {
         let now = micros(pager.wall());
         let hashes = opened_hashes(&catalog, regs)?;
         let held = catalog.held_keys();
-        let over = registered::Over::new((catalog.source(), &compiled), &hashes, &held);
+        let over = registered::Over::new(catalog.source(), &compiled, &hashes, &held);
         let registered = match unapplied {
             None => migrated.then(|| registered::register(&over, regs, &stored, now, &settings))?,
             Some(_) => Vec::new(),
@@ -1333,7 +1328,8 @@ impl<R: Runtime> Engine<R> {
                 write::Database::new(
                     rt.clone(),
                     setup,
-                    (&catalog.declared_indexes(), catalog.source().clone()),
+                    &catalog.declared_indexes(),
+                    catalog.source().clone(),
                 )
                 .map_err(corrupt)
             })?
@@ -1369,7 +1365,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns the schema the database is at, with `compiled` its checked form.
     fn over<'a>(&'a self, compiled: &'a Compiled) -> registered::Over<'a> {
-        registered::Over::new((&self.source, compiled), &self.hash, &self.held_keys)
+        registered::Over::new(&self.source, compiled, &self.hash, &self.held_keys)
     }
 
     /// Returns the registered queries `explain B::q(args)` names.

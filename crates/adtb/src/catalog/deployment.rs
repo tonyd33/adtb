@@ -149,7 +149,7 @@ impl Deployment {
     ) -> Result<Deployed, Error> {
         let mut out = Deployed::default();
         let mut keys = Vec::new();
-        for (_, _, row) in self.roots.rows(pager, txns, (hold, None))? {
+        for (_, _, row) in self.roots.rows(pager, txns, hold, None)? {
             let key = row.key();
             match row {
                 RootsRow::Deployment(f) => {

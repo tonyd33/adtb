@@ -102,10 +102,11 @@ impl Catalog {
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        seen: (&Hold, Option<Xid>),
+        hold: &Hold,
+        own: Option<Xid>,
     ) -> Result<Vec<Stored>, Error> {
         let codec = Codec::<RoleGrant>::new(self.schema());
-        self.rows(&Snapshot::new(pager, txns, seen), codec.relation())?
+        self.rows(&Snapshot::new(pager, txns, hold, own), codec.relation())?
             .into_iter()
             .map(|(c, row)| {
                 Ok(Stored {
@@ -124,7 +125,7 @@ impl Catalog {
         into: &Catalog,
         grants: &[LogGrant],
     ) -> Result<(), Error> {
-        let stored = self.stored_grants(m.pager, m.txns, (&m.hold, Some(m.x)))?;
+        let stored = self.stored_grants(m.pager, m.txns, &m.hold, Some(m.x))?;
         let why = grants
             .iter()
             .filter(|g| g.grant_option && !g.dormant && g.role == OWNER_ROLE)
@@ -155,10 +156,11 @@ impl Catalog {
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        seen: (&Hold, Option<Xid>),
+        hold: &Hold,
+        own: Option<Xid>,
     ) -> Result<BTreeMap<i64, String>, Error> {
         let codec = Codec::<RoleRow>::new(self.schema());
-        self.rows(&Snapshot::new(pager, txns, seen), codec.relation())?
+        self.rows(&Snapshot::new(pager, txns, hold, own), codec.relation())?
             .into_iter()
             .map(|(c, row)| {
                 let (id, name, _) = codec.decode(c, &row)?.into_parts();
@@ -174,7 +176,7 @@ impl Catalog {
         txns: &Transactions<R>,
     ) -> Result<BTreeMap<i64, String>, Error> {
         let hold = txns.take(Scope::Every)?;
-        let roles = self.roles(pager, txns, (&hold, None));
+        let roles = self.roles(pager, txns, &hold, None);
         drop(hold);
         roles
     }
@@ -186,7 +188,7 @@ impl Catalog {
         txns: &Transactions<R>,
     ) -> Result<Vec<DeployedGrant>, Error> {
         let hold = txns.take(Scope::Every)?;
-        let stored = self.stored_grants(pager, txns, (&hold, None));
+        let stored = self.stored_grants(pager, txns, &hold, None);
         drop(hold);
         stored?
             .into_iter()
@@ -207,7 +209,7 @@ impl Catalog {
         txns: &Transactions<R>,
     ) -> Result<(), Error> {
         let hold = txns.take(Scope::Every)?;
-        let stored = self.stored_grants(pager, txns, (&hold, None));
+        let stored = self.stored_grants(pager, txns, &hold, None);
         drop(hold);
         let shape = Shape::of(self.schema());
         for s in stored?.into_iter().filter(Stored::log) {
@@ -298,7 +300,7 @@ impl Catalog {
     ) -> Result<Vec<Dormant>, Error> {
         let schema = &into.schema();
         let shape = Shape::of(schema);
-        let stored = self.stored_grants(m.pager, m.txns, (&m.hold, Some(m.x)))?;
+        let stored = self.stored_grants(m.pager, m.txns, &m.hold, Some(m.x))?;
         let old: BTreeMap<i64, &Stored> = stored
             .iter()
             .filter(|s| s.log())
@@ -313,7 +315,7 @@ impl Catalog {
             })
             .collect();
         let roles: BTreeSet<String> = self
-            .roles(m.pager, m.txns, (&m.hold, Some(m.x)))?
+            .roles(m.pager, m.txns, &m.hold, Some(m.x))?
             .into_values()
             .collect();
         let mut dormant = Vec::new();

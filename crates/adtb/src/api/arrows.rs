@@ -169,8 +169,10 @@ pub(crate) fn row_budget(file: &FileSchema, len: usize) -> usize {
 /// batch at a time.
 pub(crate) fn each_batch<E: From<IpcError>>(
     schema: &Schema,
-    (rel, ctor): (RelId, u32),
-    (src, len): (impl std::io::Read, usize),
+    rel: RelId,
+    ctor: u32,
+    src: impl std::io::Read,
+    len: usize,
     mut each: impl FnMut(Vec<Val>) -> Result<(), E>,
 ) -> Result<(), E> {
     let file = file_schema(schema, rel, ctor);

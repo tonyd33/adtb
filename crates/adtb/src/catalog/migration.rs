@@ -75,11 +75,12 @@ impl Catalog {
     /// which its commit stamps with its position.
     pub(crate) fn migrate_by<R: Runtime>(
         &mut self,
-        (pager, txns): (&Pager<R>, &Transactions<R>),
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
         text: &str,
         author: Author<'_>,
     ) -> Result<(), Error> {
-        self.migrate_with(pager, txns, text, Grantees::Refuse, (true, Some(author)))
+        self.migrate_with(pager, txns, text, Grantees::Refuse, true, Some(author))
             .map(|_| ())
     }
 
@@ -91,7 +92,7 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<(), Error> {
-        self.migrate_with(pager, txns, text, Grantees::Refuse, (true, None))
+        self.migrate_with(pager, txns, text, Grantees::Refuse, true, None)
             .map(|_| ())
     }
 
@@ -106,14 +107,15 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<Vec<Dormant>, Error> {
-        self.migrate_with(pager, txns, text, Grantees::Dormant, (false, None))
+        self.migrate_with(pager, txns, text, Grantees::Dormant, false, None)
     }
 
     /// Replay `text` as [`Catalog::replay`] does, a grant of `held`, by grantee, privilege and
     /// target, applied with a dormant row whether or not its role exists.
     pub(crate) fn replay_holding<R: Runtime>(
         &mut self,
-        (pager, txns): (&Pager<R>, &Transactions<R>),
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
         text: &str,
         held: &BTreeSet<(String, Privilege, String)>,
     ) -> Result<Vec<Dormant>, Error> {
@@ -129,11 +131,12 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
         grantees: Grantees,
-        (new, author): (bool, Option<Author<'_>>),
+        new: bool,
+        author: Option<Author<'_>>,
     ) -> Result<Vec<Dormant>, Error> {
         let change = Change::begin(pager, txns, Scope::Every)?.mark(self.root)?;
         let before = (self.source.grants.clone(), self.sequences);
-        let applied = self.apply(&change, text, grantees, (new, author));
+        let applied = self.apply(&change, text, grantees, new, author);
         let (c, dormant, stamp) = match applied {
             Ok(applied) => applied,
             Err(e) => {
@@ -152,14 +155,14 @@ impl Catalog {
                 return Err(change.fail(self, self.structures().refusal(mark)));
             }
         };
-        let named = (self.root, release, stamp.as_slice());
-        let landed = match change.commit_naming(named, |r| r.sequences = sequences) {
-            Ok(landed) => landed,
-            Err(e) => {
-                (self.source.grants, self.sequences) = before;
-                return Err(e);
-            }
-        };
+        let landed =
+            match change.commit_naming(self.root, release, &stamp, |r| r.sequences = sequences) {
+                Ok(landed) => landed,
+                Err(e) => {
+                    (self.source.grants, self.sequences) = before;
+                    return Err(e);
+                }
+            };
         *self = c;
         self.end_landed(pager, txns, landed);
         Ok(dormant)
@@ -176,7 +179,8 @@ impl Catalog {
         change: &Change<'_, R>,
         text: &str,
         grantees: Grantees,
-        (new, author): (bool, Option<Author<'_>>),
+        new: bool,
+        author: Option<Author<'_>>,
     ) -> Result<(Catalog, Vec<Dormant>, Vec<Stamp>), Error> {
         let m = change.writes();
         let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
@@ -203,7 +207,7 @@ impl Catalog {
         if next.grants.iter().any(|g| g.row.is_none()) && self.sequences().is_none() {
             self.sequences = self.counter_page(m.pager)?;
         }
-        let operators = match recordable((&next, &compiled), &recorded, &file) {
+        let operators = match recordable(&next, &compiled, &recorded, &file) {
             Ok(ops) => oplog::Log::new(compiled.schema()).rows(ops),
             Err(why) => return Err(refused_at(&file, text, why)),
         };
@@ -223,14 +227,14 @@ impl Catalog {
             normal,
         };
         let (mut c, written) =
-            self.mapped(m, (&file, text, &stepped), prepared, &rewritten, readers)?;
+            self.mapped(m, &file, text, &stepped, prepared, &rewritten, readers)?;
         let mut stamp = Vec::new();
         if let Some(author) = author {
             let at = micros(m.pager.wall());
             let mut counters = c.audit_counters(m)?;
-            let numbering = (m, &mut counters);
-            let mut seqs = c.record_schema_ops(numbering, (author, at), file.operators.len())?;
-            let commit = c.record_commit((m, &mut counters), (self, &rewritten), (author, at))?;
+            let mut seqs =
+                c.record_schema_ops(m, &mut counters, author, at, file.operators.len())?;
+            let commit = c.record_commit(m, &mut counters, self, &rewritten, author, at)?;
             if let Some((seq, s)) = commit {
                 seqs.push(seq);
                 stamp.push(s);
@@ -301,7 +305,9 @@ impl Catalog {
     fn mapped<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
-        (file, text, stepped): (&MigrationFile, &str, &Stepped),
+        file: &MigrationFile,
+        text: &str,
+        stepped: &Stepped,
         prepared: Prepared,
         rewritten: &BTreeSet<CatRelId>,
         readers: Readers,
@@ -396,7 +402,7 @@ impl Catalog {
             for (id, keys, w) in shared {
                 let mut at = None;
                 for rows in &keys {
-                    let k = match stepped.widened(self.schema(), id, (rows, &placed))? {
+                    let k = match stepped.widened(self.schema(), id, rows, &placed)? {
                         Some(k) => k,
                         None => added.uniques.get(&id).copied().unwrap_or(carrying),
                     };
@@ -424,7 +430,7 @@ impl Catalog {
         pending::rewrite(m, &self.roots, &self.readers.pending, &readers.pending)?;
         built.readers = readers;
         let old = self.checking().committed();
-        let why = built.violations(m, old, rewritten, (&changed, &normal))?;
+        let why = built.violations(m, old, rewritten, &changed, &normal)?;
         if !why.is_empty() {
             let at = |id: Option<_>| id.and_then(|id| added.constraints.get(&id).copied());
             let why = why
@@ -917,7 +923,7 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
                 if !rows.is_empty() {
                     shared.push(shown_key(schema, &types, &key)?);
                 }
-                let placed = steps::row_key(schema, (rid, cat), row).unwrap_or_default();
+                let placed = steps::row_key(schema, rid, cat, row).unwrap_or_default();
                 rows.push((cat, (rid, placed)));
             }
         }
@@ -1005,7 +1011,8 @@ fn carried(maps: &[RowMap], def: TypeId, c: u32) -> bool {
 /// position of the operator it is blamed on: a script's first `script` operator, else the first
 /// operator.
 fn recordable<'a>(
-    (source, compiled): (&Source, &Compiled<Schema>),
+    source: &Source,
+    compiled: &Compiled<Schema>,
     recorded: &'a Recorded,
     file: &MigrationFile,
 ) -> Result<&'a [evolve::ResolvedOp], Vec<(usize, String)>> {

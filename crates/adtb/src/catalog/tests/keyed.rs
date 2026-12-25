@@ -146,7 +146,8 @@ fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
                             &pager,
                             &txns,
                             w,
-                            (339, group),
+                            339,
+                            group,
                             &[kept_row(group, *n)],
                         ),
                     };

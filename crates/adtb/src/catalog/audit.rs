@@ -308,9 +308,12 @@ impl Catalog {
     /// with its writes, and `before` holds the rows before it.
     pub(super) fn record_commit<R: Runtime>(
         &mut self,
-        (m, counters): (&Migrating<'_, R>, &mut Sequences),
-        (before, rewritten): (&Catalog, &BTreeSet<CatRelId>),
-        (author, at): (Author<'_>, i64),
+        m: &Migrating<'_, R>,
+        counters: &mut Sequences,
+        before: &Catalog,
+        rewritten: &BTreeSet<CatRelId>,
+        author: Author<'_>,
+        at: i64,
     ) -> Result<Option<(i64, Stamp)>, Error> {
         let deleted = before.user_rows(&Snapshot::of(m), rewritten)?;
         let inserted = self.user_rows(&Snapshot::writing(m), rewritten)?;
@@ -388,8 +391,10 @@ impl Catalog {
     /// `counters`. Returns the number of each.
     pub(super) fn record_schema_ops<R: Runtime>(
         &mut self,
-        (m, counters): (&Migrating<'_, R>, &mut Sequences),
-        (author, at): (Author<'_>, i64),
+        m: &Migrating<'_, R>,
+        counters: &mut Sequences,
+        author: Author<'_>,
+        at: i64,
         count: usize,
     ) -> Result<Vec<i64>, Error> {
         let codec = Codec::<AuditRow>::new(self.schema());

@@ -23,7 +23,7 @@ use crate::write::{self, Bounds, Items, Local, Text, Txn};
 use adtb_store::storage::{self, BackupError, DumpManifest, Envelope, Passphrase, Quarantine};
 
 use super::arrows;
-use super::backup::{CATALOG_VERSION, RestorePoint, refused};
+use super::backup::{CATALOG_VERSION, Destination, RestorePoint, refused};
 use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;
 use super::entered::Enters;
@@ -545,7 +545,8 @@ fn data_name(schema: &Schema, r: RelId, ctor: u32, form: &str) -> String {
 /// dormant grant of the restored file.
 pub(super) fn restore_dump<R: Runtime>(
     rt: &R,
-    (source, phrase): (&str, Option<&Passphrase>),
+    source: &str,
+    phrase: Option<&Passphrase>,
     path: &str,
     to: RestorePoint,
     options: &OpenOptions,
@@ -620,7 +621,7 @@ pub(super) fn restore_copy<S: Runtime, R: Runtime>(
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
     let (manifest, whole, mut rows, kept, carried) = copy.parts();
-    let input = Input::of(&manifest, (&whole, &mut rows), kept, &carried);
+    let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
     restore_entries(rt, input, path, options)
 }
 
@@ -636,7 +637,7 @@ pub(super) fn build_copy<S: Runtime, R: Runtime>(
 ) -> Result<(), Error> {
     let (manifest, whole, mut rows, kept, carried) = copy.parts();
     let mut named = || Ok(aside.to_owned());
-    let input = Input::of(&manifest, (&whole, &mut rows), kept, &carried);
+    let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
     build_entries(rt, input, &mut named, options).map(drop)
 }
 
@@ -680,7 +681,8 @@ impl<'a> Input<'a> {
     /// `rows`, the reader of its rows.
     fn of<R: Runtime>(
         manifest: &'a DumpManifest,
-        (whole, rows): (&'a Entries, &'a mut Snapshot<'_, '_, R>),
+        whole: &'a Entries,
+        rows: &'a mut Snapshot<'_, '_, R>,
         kept: Rows,
         carried: &'a [KeptRow],
     ) -> Input<'a> {
@@ -711,7 +713,8 @@ trait Data {
         &mut self,
         schema: &Schema,
         name: &str,
-        rc: (RelId, u32),
+        r: RelId,
+        c: u32,
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error>;
 }
@@ -733,7 +736,8 @@ impl<R: Runtime> Data for Snapshot<'_, '_, R> {
         &mut self,
         _: &Schema,
         name: &str,
-        _: (RelId, u32),
+        _: RelId,
+        _: u32,
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let &(r, c) = self.names.get(name).ok_or_else(|| damaged(name))?;
@@ -741,7 +745,7 @@ impl<R: Runtime> Data for Snapshot<'_, '_, R> {
         let mut rows = Vec::new();
         let mut held = 0;
         let mut put = |rows: &mut Vec<Val>| each(std::mem::take(rows)).map_err(Refusal::own);
-        let read = db.each_sorted_row(self.tx, (r, c), &self.grant, |row| {
+        let read = db.each_sorted_row(self.tx, r, c, &self.grant, |row| {
             held += row.size();
             rows.push(row);
             if held >= DUMP_BATCH {
@@ -763,12 +767,13 @@ impl<R: Runtime> Data for storage::DumpReader<R> {
         &mut self,
         schema: &Schema,
         name: &str,
-        rc: (RelId, u32),
+        r: RelId,
+        c: u32,
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut entry = self.entry(name).map_err(dump_refused)?;
         let len = usize::try_from(entry.plain_len()).map_err(|_| damaged(name))?;
-        let read = arrows::each_batch(schema, rc, (&mut entry, len), |rows| {
+        let read = arrows::each_batch(schema, r, c, &mut entry, len, |rows| {
             each(rows).map_err(Unread::Stopped)
         });
         let failed = match read {
@@ -944,7 +949,7 @@ fn build_entries<R: Runtime>(
         })
         .and_then(|()| open(Log::new(log), &opening))
         .and_then(|db| {
-            let filled = fill(&db, (manifest, &names, data), parsed, &generators);
+            let filled = fill(&db, manifest, &names, data, parsed, &generators);
             let filled = filled.and_then(|dormant| {
                 if carried.is_empty() {
                     return Ok(dormant);
@@ -980,7 +985,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
     let (stored, s) = super::settings::deployed_state(&e.catalog, &e.pager, e.db.txns())?;
     let now = e.clock();
     let regs = super::commanded(&[], &stored, now, &s)?;
-    let over = registered::Over::new((&e.source, &e.compiled), &e.hash, &e.held_keys);
+    let over = registered::Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
     registered::register(&over, &regs, &stored, now, &s).map(drop)
 }
 
@@ -1052,7 +1057,9 @@ fn security_rows(schema: &Schema, text: &str, e: &Envelope) -> Result<(Rows, Vec
 /// grant it wrote.
 fn fill<R: Runtime>(
     db: &Database<R>,
-    (manifest, entries, source): (&DumpManifest, &BTreeSet<String>, &mut dyn Data),
+    manifest: &DumpManifest,
+    entries: &BTreeSet<String>,
+    source: &mut dyn Data,
     parsed: Parsed,
     generators: &[(CatRelId, i64)],
 ) -> Result<Vec<Dormant>, Error> {
@@ -1129,8 +1136,8 @@ fn fill<R: Runtime>(
     let failed = |w| engine.write_error(super::TxnId::NONE, w);
     let restoring = engine.db.admit_restored_rows();
     for (r, c, name) in &data {
-        restoring.write_distinct((*r, *c), failed, |each| {
-            source.batches(schema, name, (*r, *c), each)
+        restoring.write_distinct(*r, *c, failed, |each| {
+            source.batches(schema, name, *r, *c, each)
         })?;
     }
     restoring
@@ -1415,22 +1422,24 @@ impl<'e, R: Runtime> Entered<'e, R> {
         }
     }
 
-    /// Write the database as `tx` reads it to the dump directory `path`, at `target` from `root`
-    /// when given, with `security` and `requests` entries when `secured`, encrypted under `phrase` when given,
-    /// sorting its rows under `grant`. Returns its manifest.
+    /// Write the database as `tx` reads it to the dump directory `to`, with `security` and
+    /// `requests` entries when `secured`, encrypted under `phrase` when given, sorting its rows
+    /// under `grant`. Returns its manifest.
     pub(super) fn dump_to(
         &self,
-        (id, tx): (super::TxnId, &Txn),
-        (path, (root, target)): (&str, (Option<String>, String)),
-        (secured, phrase): (bool, Option<&Passphrase>),
+        id: super::TxnId,
+        tx: &Txn,
+        to: &Destination<'_>,
+        secured: bool,
+        phrase: Option<&Passphrase>,
         grant: &Arc<exec::Grant>,
     ) -> Result<DumpManifest, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
-        let at = (root.as_deref(), target.as_str());
-        let refused = |e| Refusal::own(self.refused_at((path, at.0, at.1), e));
-        let w = storage::DumpWriter::begin(&self.rt, at.0, at.1, phrase).map_err(refused)?;
+        let refused = |e| Refusal::own(self.refused_at(to, e));
+        let w = storage::DumpWriter::begin(&self.rt, to.root.as_deref(), &to.target, phrase)
+            .map_err(refused)?;
         let mut sink = Writing { w, refused };
-        let (envelope, snapshot) = self.copy_into(id, tx, (secured, Some(grant)), &mut sink)?;
+        let (envelope, snapshot) = self.copy_into(id, tx, secured, Some(grant), &mut sink)?;
         let Writing { w, refused } = sink;
         w.finish(envelope, snapshot).map_err(refused)
     }
@@ -1449,7 +1458,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
             .grant_of(tx, &Bounds::parking(OwnThread::current()))
             .map_err(failed)?;
         let mut entries = Vec::new();
-        let (envelope, snapshot) = self.copy_into(id, tx, (true, None), &mut entries)?;
+        let (envelope, snapshot) = self.copy_into(id, tx, true, None, &mut entries)?;
         let schema = self.schema();
         let rows = |r| self.db.relation_rows(tx, r, None).map_err(failed);
         let kept = on(
@@ -1494,7 +1503,8 @@ impl<'e, R: Runtime> Entered<'e, R> {
         &self,
         id: super::TxnId,
         tx: &Txn,
-        (secured, rows_under): (bool, Option<&Arc<exec::Grant>>),
+        secured: bool,
+        rows_under: Option<&Arc<exec::Grant>>,
         sink: &mut S,
     ) -> Result<(Envelope, storage::Position), Refusal> {
         let envelope = self.envelope().map_err(Refusal::own)?;
@@ -1548,7 +1558,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
             for r in dumped(schema) {
                 let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
                 for c in 0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors") {
-                    self.dump_rows(id, tx, (r, c, header_line(&envelope)), grant, sink)?;
+                    self.dump_rows(id, tx, r, c, header_line(&envelope), grant, sink)?;
                 }
             }
             for r in dumped(schema) {
@@ -1564,7 +1574,9 @@ impl<'e, R: Runtime> Entered<'e, R> {
         &self,
         id: super::TxnId,
         tx: &Txn,
-        (r, c, head): (RelId, u32, String),
+        r: RelId,
+        c: u32,
+        head: String,
         grant: &Arc<exec::Grant>,
         sink: &mut S,
     ) -> Result<(), Refusal> {
@@ -1580,7 +1592,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         let arrows = sink.open(&data_name(schema, r, c, ARROWS))?;
         let mut out = Vec::new();
         let mut stream = arrows::RowsWriter::new(schema, r, c, DUMP_BATCH, &mut out);
-        let written = self.db.each_sorted_row(tx, (r, c), grant, |row| {
+        let written = self.db.each_sorted_row(tx, r, c, grant, |row| {
             let mut line = print(&row, &form)
                 .unwrap_or_else(|e| panic!("every stored value has a textual form: {e:?}"));
             line.push('\n');

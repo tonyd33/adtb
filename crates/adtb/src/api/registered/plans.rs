@@ -94,7 +94,7 @@ impl Planned {
         replan: write::Replan,
     ) {
         for (c, at, runs) in &self.held {
-            served[*c].held.hold(h, *at, (replan, runs.clone()));
+            served[*c].held.hold(h, *at, replan, runs.clone());
         }
     }
 }
@@ -132,7 +132,8 @@ impl Stored {
     fn replaced(
         &self,
         layout: &EngineRow<8>,
-        (node, grant): (&Node, &Val),
+        node: &Node,
+        grant: &Val,
         owed: Owed,
     ) -> Option<Replanned> {
         if layout.get(&self.row, 5) != Some(grant) {
@@ -225,7 +226,8 @@ impl<R: Runtime> Engine<R> {
     pub(in super::super) fn replan_in(
         &self,
         tx: &write::Txn,
-        (served, owed): (&[&Checked], Owed),
+        served: &[&Checked],
+        owed: Owed,
         call_id: &dyn Fn(&Checked, &str) -> Option<i64>,
         write: &mut dyn FnMut(RelId, bool, Val),
     ) -> Result<Planned, write::Error> {
@@ -260,7 +262,7 @@ impl<R: Runtime> Engine<R> {
                     }
                 };
                 let held = |plan, terms| {
-                    let held = self.db.held_plan((plan, name), terms, quarantined.clone());
+                    let held = self.db.held_plan(plan, name, terms, quarantined.clone());
                     (ci, at, Runs::Held(Arc::new(held)))
                 };
                 let Some(call) = row else {
@@ -269,7 +271,7 @@ impl<R: Runtime> Engine<R> {
                 };
                 let why = match stored.get(&call) {
                     None => Replanned::First,
-                    Some(s) => match s.replaced(&layout, (&node, &grant), owed) {
+                    Some(s) => match s.replaced(&layout, &node, &grant, owed) {
                         None => {
                             out.held.push(held(Some(s.id), terms));
                             continue;
@@ -329,7 +331,8 @@ impl<R: Runtime> Engine<R> {
                 .map(|s| layout.with(&s.row, 2, Val::text(release)))
                 .collect();
             self.swap_rows_in(
-                (&tx, &self.db.engine_grant()),
+                &tx,
+                &self.db.engine_grant(),
                 schema,
                 rel,
                 Old::Rows(old),
@@ -407,7 +410,7 @@ impl<R: Runtime> Engine<R> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
         let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
-        let looked = self.replan_in(&look, (served, owed), &call_id, &mut |_, _, _| {});
+        let looked = self.replan_in(&look, served, owed, &call_id, &mut |_, _, _| {});
         self.db.end_untracked(look);
         let looked = looked?;
         if !looked.wrote {
@@ -419,7 +422,7 @@ impl<R: Runtime> Engine<R> {
         let _writer = self.bundle_writer(OnWait::here(), &grant)?;
         let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
-        let planned = self.replan_in(&tx, (served, owed), &call_id, &mut |_, insert, row| {
+        let planned = self.replan_in(&tx, served, owed, &call_id, &mut |_, insert, row| {
             if insert {
                 new_rows.insert(row)
             } else {
@@ -430,14 +433,14 @@ impl<R: Runtime> Engine<R> {
         let rel = engine_relation(self.schema(), engine_rel::PLANS);
         let done = planned.and_then(|planned| {
             if !new_rows.is_empty() {
-                self.swap_rows_in((&tx, &grant), self.schema(), rel, Old::Rows(old), new_rows)?;
+                self.swap_rows_in(&tx, &grant, self.schema(), rel, Old::Rows(old), new_rows)?;
             }
             Ok(planned)
         });
         match done {
             Ok(planned) => {
                 let recorded = write::Recorded::EngineOnly;
-                (self.db).commit_holding((tx, since), recorded, |h, at| {
+                (self.db).commit_holding(tx, since, recorded, |h, at| {
                     planned.install(served, h, at);
                 })
             }

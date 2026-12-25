@@ -96,6 +96,17 @@ impl Refusal {
     }
 }
 
+/// The transaction a call runs its items in, and what its commands that suspend go by.
+#[derive(Clone, Copy)]
+pub(super) struct CallTxn<'a> {
+    pub(super) id: TxnId,
+    pub(super) tx: &'a Txn,
+    /// The transaction whose snapshot a `verify` that suspends reads at.
+    pub(super) safe: Option<&'a Txn>,
+    /// Holds the vacuum a `vacuum` waits for.
+    pub(super) asking: &'a Asking,
+}
+
 impl<R: Runtime> Entered<'_, R> {
     /// Abandon `tx`, the transaction `id`, after its call failed, as
     /// [`crate::write::Database::abandon`] does: `Ok` with `cause()` once the abort is recorded,
@@ -122,16 +133,22 @@ impl<R: Runtime> Entered<'_, R> {
     /// statement or command suspending on a wait halts with `Blocked`. A rerun with the same
     /// `progress` runs no command again that had run, and draws the values and the clock its items
     /// had drawn. Once every item and command has run, returns what `finish` makes of their rows;
-    /// on its failure take their effects back and leave the transaction open. A `verify` that
-    /// suspends reads at the snapshot of `safe`, and a `vacuum` waits for the one `asking` holds.
+    /// on its failure take their effects back and leave the transaction open.
     pub(super) fn resumable<T>(
         &self,
-        id: TxnId,
-        (tx, safe, asking): (&Txn, Option<&Txn>, &Asking),
-        (admitted, progress): (&Admitted, &mut Progress),
+        txn: CallTxn<'_>,
+        admitted: &Admitted,
+        progress: &mut Progress,
         local: &mut Local,
-        (bounds, finish): (Bounds, &mut dyn FnMut(Vec<DynRows>) -> Result<T, Error>),
+        bounds: Bounds,
+        finish: &mut dyn FnMut(Vec<DynRows>) -> Result<T, Error>,
     ) -> Result<T, Halted> {
+        let CallTxn {
+            id,
+            tx,
+            safe,
+            asking,
+        } = txn;
         let p = admitted.prepared();
         let grant = (bounds.grant.as_ref()).expect("a call runs its items under its grant");
         let run = Running {
@@ -165,7 +182,7 @@ impl<R: Runtime> Entered<'_, R> {
                     command: Some(Place::item(at).command(nth)),
                     ..bounds.clone()
                 };
-                let done = (self.deployment_command(&c.command, p, (grant, &own))?)
+                let done = (self.deployment_command(&c.command, p, grant, &own)?)
                     .map(Ok)
                     .or_else(|| self.file_command(id, run, &c.command, local, &bounds))
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));
@@ -201,7 +218,8 @@ impl<R: Runtime> Entered<'_, R> {
             text,
             local,
             items,
-            (&mut between, &mut finish),
+            &mut between,
+            &mut finish,
         );
         if let Some(t) = p.tally() {
             let ended = finished.get().unwrap_or_else(|| self.rt.now());
@@ -254,7 +272,8 @@ impl<R: Runtime> Entered<'_, R> {
         tx: &Txn,
         admitted: &Admitted,
         local: &mut Local,
-        (bounds, own): (Bounds, OwnThread),
+        bounds: Bounds,
+        own: OwnThread,
     ) -> Result<Vec<DynRows>, Failure> {
         let progress = &mut Progress::default();
         let mut bounds = Bounds {
@@ -262,10 +281,14 @@ impl<R: Runtime> Entered<'_, R> {
             ..bounds
         };
         loop {
-            let txns = (tx, None, &Asking::default());
-            let text = (admitted, &mut *progress);
+            let txn = CallTxn {
+                id,
+                tx,
+                safe: None,
+                asking: &Asking::default(),
+            };
             let finish = &mut Ok;
-            match self.resumable(id, txns, text, local, (bounds.clone(), finish)) {
+            match self.resumable(txn, admitted, progress, local, bounds.clone(), finish) {
                 Err(Halted::Blocked { rerun, .. }) => {
                     bounds.rerun = Some(rerun);
                     self.db.pause_a_poll(own);

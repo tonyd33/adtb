@@ -146,6 +146,7 @@ impl<'s> Tables<'s> {
             grant_option,
         );
         let codec = Codec::<RoleGrant>::new(self.schema);
+        let (c, row) = codec.grant(&row);
         Ok(Grant {
             id,
             grantee: given.grantee.to_owned(),
@@ -156,7 +157,7 @@ impl<'s> Tables<'s> {
             target: given.target.cloned(),
             dormant: false,
             value: codec
-                .val(self.schema, codec.grant(&row))
+                .val(self.schema, c, row)
                 .map_err(|e| Error::of_exec(self.call, e, |_| None))?,
         })
     }
@@ -329,8 +330,9 @@ impl<'s> Tables<'s> {
 
     pub(super) fn role_value(&self, role: &Role) -> Result<Val, Error> {
         let codec = Codec::<RoleRow>::new(self.schema);
+        let (c, row) = codec.role(role.id.0, &role.name, role.created);
         codec
-            .val(self.schema, codec.role(role.id.0, &role.name, role.created))
+            .val(self.schema, c, row)
             .map_err(|e| Error::of_exec(self.call, e, |_| None))
     }
 
@@ -564,8 +566,12 @@ impl<'s> Tables<'s> {
         self.audit_row(
             e,
             changes,
-            (k::AUDIT_GRANT, GRANT_HEAD),
-            (role, &principal),
+            k::AUDIT_GRANT,
+            GRANT_HEAD,
+            Actor {
+                role,
+                caller: &principal,
+            },
             event,
         )
     }
@@ -596,8 +602,10 @@ impl<'s> Tables<'s> {
         let row = self.event_row(
             e,
             seq,
-            (k::AUDIT_LOGIN, LOGIN_HEAD),
-            (login.role, &principal),
+            k::AUDIT_LOGIN,
+            LOGIN_HEAD,
+            login.role,
+            &principal,
             fields,
         );
         changes.insert(self.audit, row);
@@ -617,62 +625,52 @@ impl<'s> Tables<'s> {
         self.audit_row(
             e,
             changes,
-            (k::AUDIT_DENIED, DENIED_HEAD),
-            (role, caller),
+            k::AUDIT_DENIED,
+            DENIED_HEAD,
+            Actor { role, caller },
             event,
         )
     }
 
-    /// Record that `role`, running for `caller`, retired `bundle`.
+    /// Record that `by` retired `bundle`.
     pub(super) fn audit_retire<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        (role, caller): (&str, &Val),
+        by: Actor<'_>,
         bundle: &str,
     ) -> Result<(), Error> {
         let event = vec![(RETIRE_BUNDLE, Val::text(bundle))];
-        self.audit_row(
-            e,
-            changes,
-            (k::AUDIT_RETIRE, RETIRE_HEAD),
-            (role, caller),
-            event,
-        )
+        self.audit_row(e, changes, k::AUDIT_RETIRE, RETIRE_HEAD, by, event)
     }
 
-    /// Record that `role`, running for `caller`, archived and removed the rows of
+    /// Record that `by` archived and removed the rows of
     /// `catalog::audit` through `through`, the head digest `digest` covering them.
     pub(super) fn audit_truncate<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        (role, caller): (&str, &Val),
-        (through, digest): (i64, &[u8]),
+        by: Actor<'_>,
+        through: i64,
+        digest: &[u8],
     ) -> Result<(), Error> {
         let event = vec![
             (TRUNCATE_THROUGH, Val::Int(through)),
             (TRUNCATE_DIGEST, Val::Bytes(Arc::from(digest))),
         ];
-        self.audit_row(
-            e,
-            changes,
-            (k::AUDIT_TRUNCATE, TRUNCATE_HEAD),
-            (role, caller),
-            event,
-        )
+        self.audit_row(e, changes, k::AUDIT_TRUNCATE, TRUNCATE_HEAD, by, event)
     }
 
-    /// Record that `role`, running for `caller`, exported the head digest `digest`.
+    /// Record that `by` exported the head digest `digest`.
     pub(super) fn audit_export<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        by: (&str, &Val),
+        by: Actor<'_>,
         digest: &[u8],
     ) -> Result<(), Error> {
         let event = vec![(EXPORT_DIGEST, Val::Bytes(Arc::from(digest)))];
-        self.audit_row(e, changes, (k::AUDIT_EXPORT, EXPORT_HEAD), by, event)
+        self.audit_row(e, changes, k::AUDIT_EXPORT, EXPORT_HEAD, by, event)
     }
 
     /// Record that `role`, running as its own service, registered `bundle`, which pins `version`.
@@ -681,7 +679,8 @@ impl<'s> Tables<'s> {
         e: &Entered<'_, R>,
         changes: &mut Changes,
         role: &str,
-        (bundle, version): (&str, u64),
+        bundle: &str,
+        version: u64,
     ) -> Result<(), Error> {
         let version = i64::try_from(version)
             .map_err(|_| Error::invalid(format!("bundle {bundle} pins no version an I64 holds")))?;
@@ -693,8 +692,12 @@ impl<'s> Tables<'s> {
         self.audit_row(
             e,
             changes,
-            (k::AUDIT_REGISTER, REGISTER_HEAD),
-            (role, &principal),
+            k::AUDIT_REGISTER,
+            REGISTER_HEAD,
+            Actor {
+                role,
+                caller: &principal,
+            },
             event,
         )
     }
@@ -715,8 +718,10 @@ impl<'s> Tables<'s> {
         Ok(self.event_row(
             e,
             seq,
-            (k::AUDIT_CALL, CALL_HEAD),
-            (call.role, &principal),
+            k::AUDIT_CALL,
+            CALL_HEAD,
+            call.role,
+            &principal,
             fields,
         ))
     }
@@ -739,21 +744,29 @@ impl<'s> Tables<'s> {
             (COMMIT_ORIGIN, e.sums.origin(by.origin)),
             (COMMIT_CHANGES, Val::Bytes(Arc::from(&digest[..]))),
         ];
-        let ctor = (k::AUDIT_COMMIT, COMMIT_HEAD);
-        self.event_row(e, seq, ctor, (by.role, principal), fields)
+        self.event_row(
+            e,
+            seq,
+            k::AUDIT_COMMIT,
+            COMMIT_HEAD,
+            by.role,
+            principal,
+            fields,
+        )
     }
 
     fn audit_row<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        ctor: (CatCtorId, Head),
-        who: (&str, &Val),
+        ctor: CatCtorId,
+        head: Head,
+        by: Actor<'_>,
         event: Vec<(Field, Val)>,
     ) -> Result<(), Error> {
-        let principal = self.printed(who.1, self.schema.principal)?;
+        let principal = self.printed(by.caller, self.schema.principal)?;
         let seq = e.audit_seq()?;
-        let row = self.event_row(e, seq, ctor, (who.0, &principal), event);
+        let row = self.event_row(e, seq, ctor, head, by.role, &principal, event);
         changes.insert(self.audit, row);
         Ok(())
     }
@@ -762,8 +775,10 @@ impl<'s> Tables<'s> {
         &self,
         e: &Entered<'_, R>,
         seq: i64,
-        (ctor, head): (CatCtorId, Head),
-        (role, principal): (&str, &str),
+        ctor: CatCtorId,
+        head: Head,
+        role: &str,
+        principal: &str,
         event: Vec<(Field, Val)>,
     ) -> Val {
         let mut fields = vec![
@@ -791,6 +806,13 @@ impl<'s> Tables<'s> {
     pub(super) fn audit_relation(&self) -> RelId {
         self.audit
     }
+}
+
+/// The role an audit row states, and the caller it ran for.
+#[derive(Clone, Copy)]
+pub(in super::super) struct Actor<'a> {
+    pub(in super::super) role: &'a str,
+    pub(in super::super) caller: &'a Val,
 }
 
 /// What a call runs, as the `origin` of its audit rows states it.

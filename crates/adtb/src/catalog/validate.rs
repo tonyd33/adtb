@@ -35,7 +35,8 @@ impl Catalog {
         m: &Migrating<'_, R>,
         old: &Schema,
         rewritten: &BTreeSet<CatRelId>,
-        (roots, normal): (&BTreeSet<Root>, &NormalProgram),
+        roots: &BTreeSet<Root>,
+        normal: &NormalProgram,
     ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
         let schema = self.checking().committed();
         let ids = schema.ids();
@@ -72,7 +73,7 @@ impl Catalog {
         let store = self.store(&Snapshot::writing(m));
         let mut why: Vec<(Option<CatConstraintId>, String)> = Vec::new();
         let mut listing = None;
-        self.deny((&store, normal), &Within::QueryMemory, keep, |d| {
+        self.deny(&store, normal, &Within::QueryMemory, keep, |d| {
             let (of, found, rows) = match d.verdict(schema)? {
                 Verdict::Violated { of, why, rows } => (of, why.join(", "), rows),
                 Verdict::Unrun { of, why } => (of, why, false),
@@ -122,18 +123,20 @@ impl Catalog {
     /// Fail with the first failure of `found`, running nothing after it.
     pub(crate) fn denied<R: Runtime, E: From<Error>>(
         &self,
-        (store, normal): (&Arc<Store<R>>, &NormalProgram),
+        store: &Arc<Store<R>>,
+        normal: &NormalProgram,
         within: &Within,
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
         let store = Judged::verifying(store.clone());
-        self.deny((&store, normal), within, keep, found)
+        self.deny(&store, normal, within, keep, found)
     }
 
     fn deny<R: Runtime, E: From<Error>>(
         &self,
-        (store, normal): (&Judged<R>, &NormalProgram),
+        store: &Judged<R>,
+        normal: &NormalProgram,
         within: &Within,
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         mut found: impl FnMut(Denial) -> Result<(), E>,
@@ -186,7 +189,7 @@ fn denied_domains<R: Runtime, E: From<Error>>(
         let Rule::Domain(t) = rule else {
             continue;
         };
-        let Some((v, body)) = q.normal.domains().get(&t) else {
+        let Some(&(v, body)) = q.normal.domains().get(&t) else {
             continue;
         };
         let def = schema.ty(t);
@@ -196,8 +199,8 @@ fn denied_domains<R: Runtime, E: From<Error>>(
             continue;
         }
         let object = format!("constraint {}", of.name());
-        let terms = (schema, q.normal.valid());
-        let scalar = hosts::scalar(&object, terms, (*v, *body), q.hosts, Broken::Validation)?;
+        let valid = q.normal.valid();
+        let scalar = hosts::scalar(&object, schema, valid, v, body, q.hosts, Broken::Validation)?;
         checks.insert(t, (of, scalar));
     }
     if checks.is_empty() {
@@ -496,13 +499,7 @@ impl<R: Runtime> Query<'_, R> {
             Ok(b) => Error::from(Broken::Plan(b)),
             Err(e) => Error::Refused(vec![format!("{object} is not admitted: {e}")]),
         })?;
-        let program = hosts::program(
-            object,
-            (schema, catalog),
-            &p,
-            self.hosts,
-            Broken::Validation,
-        )?;
+        let program = hosts::program(object, schema, catalog, &p, self.hosts, Broken::Validation)?;
         self.store.admit(program.reads())?;
         let store = self.store.store();
         let program = Arc::new(program);

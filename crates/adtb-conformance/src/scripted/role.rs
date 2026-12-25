@@ -118,7 +118,7 @@ pub(super) fn called(
                 parity::note("Call", || parity::failed(&e));
                 Err(e)
             }
-            Ok(task) => match drain(rt, &task, ("Call", false)) {
+            Ok(task) => match drain(rt, &task, "Call", false) {
                 Err(e) => return Ok(Answer::Failed(refused(&e))),
                 Ok((results, c)) => Ok((matches!(c, Completion::Committed { .. }), results)),
             },
@@ -270,7 +270,8 @@ pub(super) fn taken(
 fn drain(
     rt: &SimRuntime,
     task: &Task<SimRuntime>,
-    (op, text): (&'static str, bool),
+    op: &'static str,
+    text: bool,
 ) -> Result<(Results, Completion), Error> {
     task.supply(usize::MAX);
     let noting = parity::noting();
@@ -341,7 +342,7 @@ pub(super) fn sent(
     }
     Ok(match submitted {
         Err(e) => Sent::Refused(e),
-        Ok(task) => match drain(rt, &task, ("CallText", true)) {
+        Ok(task) => match drain(rt, &task, "CallText", true) {
             Err(e) => Sent::Failed(e),
             Ok((results, _)) => Sent::Done(results),
         },

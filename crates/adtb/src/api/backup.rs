@@ -135,7 +135,8 @@ pub struct Restored {
 
 fn restored<R: Runtime>(
     rt: &R,
-    (source, phrase): (&str, Option<&Passphrase>),
+    source: &str,
+    phrase: Option<&Passphrase>,
     path: &str,
     to: RestorePoint,
     options: &OpenOptions,
@@ -145,8 +146,7 @@ fn restored<R: Runtime>(
     refuse_scheme(path)?;
     let log_dir = log_dir_of(options, path)?;
     if storage::is_dump(rt, source).map_err(refused)? {
-        let (manifest, dormant) =
-            super::dump::restore_dump(rt, (source, phrase), path, to, options)?;
+        let (manifest, dormant) = super::dump::restore_dump(rt, source, phrase, path, to, options)?;
         return Ok(Restored {
             manifest: manifest.text(),
             damaged: Vec::new(),
@@ -194,7 +194,7 @@ pub fn restore_in<R: Runtime>(
     to: RestorePoint,
     options: &OpenOptions,
 ) -> Result<Vec<u64>, Error> {
-    entry(move |marked| Ok(restored(&rt, (&archive.0, None), path, to, options, marked)?.damaged))
+    entry(move |marked| Ok(restored(&rt, &archive.0, None, path, to, options, marked)?.damaged))
 }
 
 /// Restore `archive` as [`restore_in`] does, an encrypted dump under `phrase`. Returns what the
@@ -202,12 +202,13 @@ pub fn restore_in<R: Runtime>(
 #[doc(hidden)]
 pub fn restore_report_in<R: Runtime>(
     rt: R,
-    (archive, phrase): (&ArchiveTarget, Option<&Passphrase>),
+    archive: &ArchiveTarget,
+    phrase: Option<&Passphrase>,
     path: &str,
     to: RestorePoint,
     options: &OpenOptions,
 ) -> Result<Restored, Error> {
-    entry(move |marked| restored(&rt, (&archive.0, phrase), path, to, options, marked))
+    entry(move |marked| restored(&rt, &archive.0, phrase, path, to, options, marked))
 }
 
 /// Restore the backup at `archive` as the new database file at `path`. A relative `archive` and
@@ -237,7 +238,7 @@ pub fn restore_decrypted(
         let (rt, path) = host_runtime(path.as_ref(), &options)?;
         let source = std::path::absolute(&archive.0).map_err(Error::invalid)?;
         let source = source.to_string_lossy();
-        Ok(restored(&rt, (&source, phrase), &path, to, &options, marked)?.damaged)
+        Ok(restored(&rt, &source, phrase, &path, to, &options, marked)?.damaged)
     })
 }
 
@@ -429,6 +430,14 @@ pub(super) fn resolved_root(options: &OpenOptions) -> Option<std::path::PathBuf>
     std::path::absolute(root).ok()
 }
 
+/// Where a backup or a dump goes: `path`, as the call names it, at `target` from `root`, the
+/// directory held open it resolves from, when given.
+pub(super) struct Destination<'p> {
+    pub(super) path: &'p str,
+    pub(super) root: Option<String>,
+    pub(super) target: String,
+}
+
 impl<R: Runtime> Engine<R> {
     pub(super) fn target(&self, path: &str) -> Result<String, Error> {
         refuse_scheme(path)?;
@@ -445,7 +454,8 @@ impl<R: Runtime> Engine<R> {
         to: &str,
         at: RestorePoint,
         phrase: Option<&Passphrase>,
-        (p, bounds): (&Prepared, &Bounds),
+        p: &Prepared,
+        bounds: &Bounds,
     ) -> Result<DynRows, Error> {
         if bounds.confined {
             return Err(Error::invalid(
@@ -457,7 +467,7 @@ impl<R: Runtime> Engine<R> {
             log_archive: self.archiver.as_ref().map(|a| a.dest().into()),
             ..OpenOptions::default()
         };
-        let restored = restored(&self.rt, (&source, phrase), &path, at, &options, &inside())?;
+        let restored = restored(&self.rt, &source, phrase, &path, at, &options, &inside())?;
         Ok(manifest_row(p.schema(), &restored.manifest))
     }
 }
@@ -483,14 +493,15 @@ impl<R: Runtime> Entered<'_, R> {
 
     fn backup_to(
         &self,
-        (path, incremental): (&str, bool),
+        path: &str,
+        incremental: bool,
         p: &Prepared,
         bounds: &Bounds,
     ) -> Result<DynRows, Error> {
         if let Some(refusal) = self.refusal() {
             return Err(refusal);
         }
-        let (root, target) = self.rooted(path, bounds)?;
+        let to = self.rooted(path, bounds)?;
         let stop = Stop::of(bounds, Some(self.rt.now()), write::OnWait::UNMET);
         let mut stopped = None;
         let mut visit = |_: storage::Pid, _: &mut [u8]| match stop.check(self.rt.now()) {
@@ -502,7 +513,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let name = |q| self.db.quarantined_name(q);
         let mut run = BackupRun {
-            target: &target,
+            target: &to.target,
             envelope: self.envelope()?,
             visit: &mut visit,
             name: &name,
@@ -510,9 +521,9 @@ impl<R: Runtime> Entered<'_, R> {
         let holders = |pid| self.db.holders(pid);
         let backed = if incremental {
             self.pager
-                .backup_incremental_in(root.as_deref(), &mut run, &holders)
+                .backup_incremental_in(to.root.as_deref(), &mut run, &holders)
         } else {
-            self.pager.backup_in(root.as_deref(), &mut run, &holders)
+            self.pager.backup_in(to.root.as_deref(), &mut run, &holders)
         };
         match backed {
             Ok(manifest) => Ok(manifest_row(p.schema(), &manifest.text())),
@@ -523,23 +534,20 @@ impl<R: Runtime> Entered<'_, R> {
             Err(BackupError::Quarantined) => Err(self
                 .refusal()
                 .unwrap_or_else(|| refused(BackupError::Quarantined))),
-            Err(e) => Err(self.refused_at((path, root.as_deref(), &target), e)),
+            Err(e) => Err(self.refused_at(&to, e)),
         }
     }
 
-    /// Returns the refusal of `e`, met writing to `path`, resolved as `target` from `root`. Name
-    /// the target as `path`, and each other file by its path joined to the root: one leaving the
+    /// Returns the refusal of `e`, met writing to `to`. Name its target as its path, and each other
+    /// file by its path joined to the root: one leaving the
     /// export roots, as the path passes a symbolic link below them, is refused as outside them.
-    pub(super) fn refused_at(
-        &self,
-        (path, root, target): (&str, Option<&str>, &str),
-        e: BackupError,
-    ) -> Error {
+    pub(super) fn refused_at(&self, to: &Destination<'_>, e: BackupError) -> Error {
+        let path = to.path;
         let named = |at: String| {
-            if std::path::Path::new(&at) == std::path::Path::new(target) {
+            if std::path::Path::new(&at) == std::path::Path::new(&to.target) {
                 return path.to_owned();
             }
-            root.map_or_else(|| at.clone(), |r| format!("{r}/{at}"))
+            (to.root.as_ref()).map_or_else(|| at.clone(), |r| format!("{r}/{at}"))
         };
         match e {
             BackupError::Io {
@@ -560,14 +568,17 @@ impl<R: Runtime> Entered<'_, R> {
         self.write_error(TxnId::NONE, write::Error::Denied(outside))
     }
 
-    /// Returns the root `path` of a call resolves from and the path from it: the export root it
-    /// lies beneath when the call is confined, else none and the path as [`Engine::target`]
-    /// resolves it.
-    fn rooted(&self, path: &str, bounds: &Bounds) -> Result<(Option<String>, String), Error> {
+    /// Returns where `path` of a call resolves: from the export root it lies beneath when the call
+    /// is confined, else from none, as [`Engine::target`] resolves it.
+    fn rooted<'p>(&self, path: &'p str, bounds: &Bounds) -> Result<Destination<'p>, Error> {
         self.confine(path, bounds)?;
         let target = self.target(path)?;
         if !bounds.confined {
-            return Ok((None, target));
+            return Ok(Destination {
+                path,
+                root: None,
+                target,
+            });
         }
         let files = self.db.files();
         let (root, below) = files
@@ -575,7 +586,11 @@ impl<R: Runtime> Entered<'_, R> {
             .map_err(|e| Error::storage(Failure::Unresolved(e)))?
             .ok_or_else(|| self.outside(path))?;
         let root = self.target(&root.to_string_lossy())?;
-        Ok((Some(root), below))
+        Ok(Destination {
+            path,
+            root: Some(root),
+            target: below,
+        })
     }
 
     /// Refuse `path` of a call confined to the export roots unless its directory resolves inside
@@ -604,7 +619,7 @@ impl<R: Runtime> Entered<'_, R> {
         let Running { tx, p, .. } = run;
         match c {
             Command::Backup { path, incremental } => Some(
-                self.backup_to((path, *incremental), p, bounds)
+                self.backup_to(path, *incremental, p, bounds)
                     .map_err(Refusal::own),
             ),
             Command::Dump { .. } if tx.wrote() => Some(Err(Refusal::own(Error::invalid(
@@ -618,13 +633,12 @@ impl<R: Runtime> Entered<'_, R> {
                 Some(
                     self.rooted(path, bounds)
                         .map_err(Refusal::own)
-                        .and_then(|at| {
+                        .and_then(|to| {
                             let phrase =
                                 self.passphrase(id, run, encrypt.as_ref(), local, bounds)?;
                             let grant =
                                 self.db.grant_of(tx, bounds).map_err(|e| self.met(id, e))?;
-                            let to = (path.as_str(), at);
-                            self.dump_to((id, tx), to, (secured, phrase.as_ref()), &grant)
+                            self.dump_to(id, tx, &to, secured, phrase.as_ref(), &grant)
                         })
                         .map(|manifest| manifest_row(p.schema(), &manifest.text())),
                 )
@@ -640,7 +654,7 @@ impl<R: Runtime> Entered<'_, R> {
                 });
                 let phrase = self.passphrase(id, run, decrypt.as_ref(), local, bounds);
                 Some(at.and_then(|at| {
-                    self.restore_from(from, to, at, phrase?.as_ref(), (p, bounds))
+                    self.restore_from(from, to, at, phrase?.as_ref(), p, bounds)
                         .map_err(Refusal::own)
                 }))
             }

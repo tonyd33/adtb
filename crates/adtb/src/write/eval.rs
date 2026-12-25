@@ -145,21 +145,24 @@ type Drawn = BTreeMap<(Arena, Val), Val>;
 pub(crate) struct Kept(Lock<BTreeMap<usize, Drawn>>);
 
 impl Kept {
-    /// Returns the value of placeholder `p` kept for item `item`, else what `draw` draws, kept for
+    /// Returns the value of placeholder `p` of `arena` kept for item `item`, else what `draw` draws, kept for
     /// it from now on.
     fn drawn<R: Runtime>(
         &self,
         rt: &R,
-        (item, p): (usize, &(Arena, Val)),
+        item: usize,
+        arena: Arena,
+        p: Val,
         draw: impl FnOnce() -> Result<Val, Error>,
     ) -> Result<Val, Error> {
         let mut items = self.0.lock(rt);
         let kept = items.entry(item).or_default();
-        if let Some(v) = kept.get(p) {
+        let key = (arena, p);
+        if let Some(v) = kept.get(&key) {
             return Ok(v.clone());
         }
         let v = draw()?;
-        kept.insert(p.clone(), v.clone());
+        kept.insert(key, v.clone());
         Ok(v)
     }
 }
@@ -171,7 +174,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         text: super::Text<'a>,
         root: Tm,
         options: exec::Options,
-        (stop, grant, rows): (super::Stop, Arc<exec::Grant>, Arc<exec::Grant>),
+        stop: super::Stop,
+        grant: Arc<exec::Grant>,
+        rows: Arc<exec::Grant>,
     ) -> Result<Self, Error> {
         let schema = text.schema;
         let mut terms = Terms::extending(Arc::clone(text.terms));
@@ -447,14 +452,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                         return Err(Broken::ScanPathNotText.into());
                     };
                     let named = match pins {
-                        Some(v) => Some(input::named_at(self.schema, &self.db.source, (*v, &at))?),
+                        Some(v) => Some(input::named_at(self.schema, &self.db.source, *v, &at)?),
                         None => None,
                     };
                     let records = self.local.borrow_mut().scan(
                         named.as_ref().unwrap_or(self.schema),
                         &self.db.files,
                         self.stop.confined,
-                        (*format, &at, row),
+                        *format,
+                        &at,
+                        row,
                     )?;
                     let mut rows = BTreeSet::new();
                     let mut failed = None;
@@ -509,7 +516,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     Arena::Statement => self.statement_program(t)?,
                     Arena::Program(kind) => {
                         let x =
-                            (self.db).program(self.schema, self.arena(a), (t, kind, self.pasts))?;
+                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)?;
                         Arc::new(if self.metered() { x.metered() } else { x })
                     }
                 };
@@ -568,7 +575,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let terms_of = self.arena(Arena::Statement);
         let held = (self
             .db
-            .plan(self.schema, terms_of, (t, self.kind, self.pasts)))
+            .plan(self.schema, terms_of, t, self.kind, self.pasts))
         .and_then(|plan| self.db.held_term(self.schema, plan));
         terms.borrow_mut().insert(t, held);
     }
@@ -599,7 +606,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     fn statement_program(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
         let plan = || {
             let terms = self.arena(Arena::Statement);
-            self.db.plan(self.schema, terms, (t, self.kind, self.pasts))
+            self.db.plan(self.schema, terms, t, self.kind, self.pasts)
         };
         let metered = |x: exec::Program| Arc::new(if self.metered() { x.metered() } else { x });
         match &self.planning {
@@ -677,7 +684,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
             let (g, r) = occurrences[&occ];
             let v = match &self.kept {
-                Some((kept, item)) => kept.drawn(&self.db.rt, (*item, &key), || self.draw(g, r))?,
+                Some((kept, item)) => {
+                    kept.drawn(&self.db.rt, *item, a, p.clone(), || self.draw(g, r))?
+                }
                 None => self.draw(g, r)?,
             };
             self.drawn.borrow_mut().insert(key, v.clone())?;
@@ -1222,7 +1231,8 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn each_sorted_row<E: From<Error>>(
         &self,
         tx: &Txn,
-        (rel, ctor): (RelId, u32),
+        rel: RelId,
+        ctor: u32,
         grant: &Arc<exec::Grant>,
         mut each: impl FnMut(Val) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -1248,7 +1258,9 @@ impl<R: Runtime> Database<R> {
         &self,
         schema: &Schema,
         terms: Valid<'_>,
-        (t, kind, pasts): (Tm, RootKind, crate::plan::Pasts<'_>),
+        t: Tm,
+        kind: RootKind,
+        pasts: crate::plan::Pasts<'_>,
     ) -> Result<crate::plan::Plan, Error> {
         let usable = self.usable_catalog();
         crate::plan::plan(
@@ -1272,9 +1284,11 @@ impl<R: Runtime> Database<R> {
         &self,
         schema: &Schema,
         terms: Valid<'_>,
-        (t, kind, pasts): (Tm, RootKind, crate::plan::Pasts<'_>),
+        t: Tm,
+        kind: RootKind,
+        pasts: crate::plan::Pasts<'_>,
     ) -> Result<exec::Program, Error> {
-        let plan = self.plan(schema, terms, (t, kind, pasts))?;
+        let plan = self.plan(schema, terms, t, kind, pasts)?;
         self.compiled(schema, &plan)
     }
 

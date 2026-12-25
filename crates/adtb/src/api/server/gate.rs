@@ -52,7 +52,9 @@ impl<R: Runtime> RoleSession<R> {
     pub(super) fn admit_text<'e>(
         &self,
         e: &'e Handle<R>,
-        (text, temps, own): (&str, Option<&Compiled>, bool),
+        text: &str,
+        temps: Option<&Compiled>,
+        own: bool,
         params: &[(&str, Ty, Val)],
         opts: &TaskOptions,
     ) -> Result<(Admitted, Work, RoleCall<R>, Entered<'e, R>), Error> {
@@ -234,8 +236,7 @@ impl<R: Runtime> RoleBinding<R> {
         let entered = e.call()?;
         let e = &entered;
         let hash = self.registered().arguments(ordinal, args)?;
-        let (bound, p) = match (self.registered()).bound(e, ordinal, args, (caller.clone(), in_txn))
-        {
+        let (bound, p) = match (self.registered()).bound(e, ordinal, args, caller.clone(), in_txn) {
             Ok(bound) => bound,
             Err(err) => {
                 e.audit_call(

@@ -22,7 +22,7 @@ use super::error_value::unwired;
 /// rules do not define, and `Wire` when the codec refuses the value.
 fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Result<(), Unencoded> {
     let wty = result_type(schema, ty).ok_or(Unencoded::NoType)?;
-    let v = value(schema, (ty, &[]), &wty, v).ok_or(Unencoded::NotOfType)?;
+    let v = value(schema, ty, &[], &wty, v).ok_or(Unencoded::NotOfType)?;
     let mut w = Writer::new();
     wire::encode(&wty, &v, &mut w).map_err(Unencoded::Wire)?;
     out.extend(w.into_bytes());
@@ -36,7 +36,8 @@ fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Result<(), Un
 /// among them, and with an internal error naming why when `ty` has no wire type.
 pub(in crate::api) fn argument(
     schema: &Schema,
-    (ty, v): (&Ty, &Val),
+    ty: &Ty,
+    v: &Val,
     out: &mut Vec<u8>,
     what: impl Fn() -> String,
 ) -> Result<(), Error> {
@@ -95,7 +96,7 @@ mod tested {
             }
             let mut out = Vec::new();
             for (i, (ty, v)) in callee.types.iter().zip(args).enumerate() {
-                argument(self.schema(), (ty, v), &mut out, || {
+                argument(self.schema(), ty, v, &mut out, || {
                     format!("argument {} of `{}`", i + 1, callee.name)
                 })?;
             }
@@ -209,7 +210,7 @@ pub(in crate::api) fn result_type_body(
 /// Returns `v`, a value of `ty` at `schema`, as a value of `w`, the wire type of `ty`. Returns
 /// `None` for a value not of `ty` or a zoned date-time whose zone the rules do not define.
 pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Option<Value> {
-    value(schema, (ty, &[]), w, v)
+    value(schema, ty, &[], w, v)
 }
 
 /// The encodings of a change set's rows, by relation variable id and constructor tag, each
@@ -239,8 +240,10 @@ pub(in crate::api) fn change_set(schema: &Schema, rows: &ChangeRows) -> Result<V
 ///
 /// Fail as [`change_set`] fails.
 pub(in crate::api) fn migration_change_set(
-    (before, deleted): (&Schema, &[(RelId, Val)]),
-    (after, inserted): (&Schema, &[(RelId, Val)]),
+    before: &Schema,
+    deleted: &[(RelId, Val)],
+    after: &Schema,
+    inserted: &[(RelId, Val)],
 ) -> Result<Vec<u8>, Error> {
     let mut out = Entries::new();
     for &(r, ref v) in deleted {
@@ -375,13 +378,13 @@ pub(in crate::api) fn report(
 /// Returns `v`, a value of `ty` with type arguments `env`, as a value of `w`, the wire type of
 /// `ty`. Each field and constructor of `w` is matched to `v`'s by name, or by catalog id for a
 /// declared sum's constructor.
-fn value(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Val) -> Option<Value> {
+fn value(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Val) -> Option<Value> {
     Some(match (ty, w, v) {
         (Ty::Base(_), _, v) => scalar(v)?,
-        (Ty::Param(i), w, v) => value(schema, (env.get(*i as usize)?, &[]), w, v)?,
+        (Ty::Param(i), w, v) => value(schema, env.get(*i as usize)?, &[], w, v)?,
         (Ty::Data { def, args, .. }, w, v) => {
             let inner: Vec<Ty> = args.iter().map(|a| a.subst(env)).collect();
-            data(schema, (*def, &inner), w, v)?
+            data(schema, *def, &inner, w, v)?
         }
         (Ty::Key { rel, .. }, Type::Key { value: kw, .. }, v) => key(schema, *rel, kw, v)?,
         (Ty::Tag(t), Type::Sum { ctors: wcs, .. }, Val::Ctor(at, xs)) if xs.is_empty() => {
@@ -400,23 +403,23 @@ fn value(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Val) -> Option<
         }
         (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Val::Set(xs)) => Value::Set(
             (xs.iter())
-                .map(|x| value(schema, (t, env), we, x))
+                .map(|x| value(schema, t, env, we, x))
                 .collect::<Option<_>>()?,
         ),
         (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Val::List(xs)) => Value::Set(
             (xs.iter())
-                .map(|x| value(schema, (t, env), we, x))
+                .map(|x| value(schema, t, env, we, x))
                 .collect::<Option<_>>()?,
         ),
         (Ty::Record(fs), Type::Record { fields: wfs, .. }, Val::Record(xs)) => {
-            Value::Record(by_name(schema, (fs, env), wfs, xs)?)
+            Value::Record(by_name(schema, fs, env, wfs, xs)?)
         }
         (Ty::Sum { ctors, .. }, Type::Sum { ctors: wcs, .. }, Val::Ctor(at, xs)) => {
             let (name, fs) = ctors.get(*at as usize)?;
             let c = wcs.iter().find(|c| c.name == *name)?;
             Value::Ctor {
                 tag: c.tag,
-                fields: by_name(schema, (fs, env), &c.fields, xs)?,
+                fields: by_name(schema, fs, env, &c.fields, xs)?,
             }
         }
         (Ty::Unit, _, Val::Record(xs)) if xs.is_empty() => Value::Record(Vec::new()),
@@ -425,10 +428,10 @@ fn value(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Val) -> Option<
 }
 
 /// Returns `v`, a value of declared type `def` with type arguments `env`, as a value of `w`.
-fn data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Val) -> Option<Value> {
+fn data(schema: &Schema, def: TypeId, env: &[Ty], w: &Type, v: &Val) -> Option<Value> {
     Some(match (&schema.ty(def).kind, w) {
         (TypeDefKind::Newtype { base, .. }, Type::Newtype { inner: w, .. }) => {
-            value(schema, (base, env), w, v)?
+            value(schema, base, env, w, v)?
         }
         (TypeDefKind::Sum { header, ctors, .. }, _) => {
             let (at, xs) = match v {
@@ -442,14 +445,14 @@ fn data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Val) -> Opti
                 .collect();
             match w {
                 Type::Record { fields: wfs, .. } => {
-                    Value::Record(by_name(schema, (&declared, env), wfs, xs)?)
+                    Value::Record(by_name(schema, &declared, env, wfs, xs)?)
                 }
                 Type::Sum { ctors: wcs, .. } => {
                     let tag = wire_tag(schema, def, at)?;
                     let c = wcs.iter().find(|c| c.tag == tag)?;
                     Value::Ctor {
                         tag,
-                        fields: by_name(schema, (&declared, env), &c.fields, xs)?,
+                        fields: by_name(schema, &declared, env, &c.fields, xs)?,
                     }
                 }
                 _ => return None,
@@ -463,7 +466,8 @@ fn data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Val) -> Opti
 /// them, each taken by its name.
 fn by_name(
     schema: &Schema,
-    (fs, env): (&[(String, Ty)], &[Ty]),
+    fs: &[(String, Ty)],
+    env: &[Ty],
     wfs: &[Field],
     xs: &[Val],
 ) -> Option<Vec<Value>> {
@@ -471,7 +475,7 @@ fn by_name(
     (wfs.iter())
         .map(|f| {
             let at = fs.iter().position(|(n, _)| *n == f.name)?;
-            value(schema, (&fs.get(at)?.1, env), &f.ty, xs.get(at)?)
+            value(schema, &fs.get(at)?.1, env, &f.ty, xs.get(at)?)
         })
         .collect()
 }
@@ -496,7 +500,7 @@ fn key(schema: &Schema, rel: RelRef, w: &Type, v: &Val) -> Option<Value> {
                     .map(|f| {
                         let at = names.iter().position(|n| *n == f.name)?;
                         let t = key_field_ty(schema, rel, &f.name);
-                        value(schema, (&t, &[]), &f.ty, xs.get(at)?)
+                        value(schema, &t, &[], &f.ty, xs.get(at)?)
                     })
                     .collect::<Option<_>>()?,
             )
@@ -505,7 +509,7 @@ fn key(schema: &Schema, rel: RelRef, w: &Type, v: &Val) -> Option<Value> {
             let [f] = r.key.as_slice() else {
                 return None;
             };
-            value(schema, (&key_field_ty(schema, rel, f), &[]), w, v)?
+            value(schema, &key_field_ty(schema, rel, f), &[], w, v)?
         }
     })
 }
@@ -545,16 +549,16 @@ fn scalar(v: &Val) -> Option<Value> {
 /// of [`to_wire`]. Returns `None` for a value no value of `ty` encodes as, among them a zoned
 /// date-time whose offset is not its zone's at its local time.
 pub(in crate::api) fn from_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Value) -> Option<Val> {
-    back(schema, (ty, &[]), w, v)
+    back(schema, ty, &[], w, v)
 }
 
-fn back(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Value) -> Option<Val> {
+fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
     Some(match (ty, w, v) {
         (Ty::Base(b), _, v) => unscalar(*b, v)?,
-        (Ty::Param(i), w, v) => back(schema, (env.get(*i as usize)?, &[]), w, v)?,
+        (Ty::Param(i), w, v) => back(schema, env.get(*i as usize)?, &[], w, v)?,
         (Ty::Data { def, args, .. }, w, v) => {
             let inner: Vec<Ty> = args.iter().map(|a| a.subst(env)).collect();
-            back_data(schema, (*def, &inner), w, v)?
+            back_data(schema, *def, &inner, w, v)?
         }
         (Ty::Key { rel, .. }, Type::Key { value: kw, .. }, v) => back_key(schema, *rel, kw, v)?,
         (Ty::Tag(t), Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
@@ -571,11 +575,11 @@ fn back(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Value) -> Option
         }
         (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Value::Set(xs)) => Val::set(
             (xs.iter())
-                .map(|x| back(schema, (t, env), we, x))
+                .map(|x| back(schema, t, env, we, x))
                 .collect::<Option<_>>()?,
         ),
         (Ty::Record(fs), Type::Record { fields: wfs, .. }, Value::Record(xs)) => {
-            Val::record(unname(schema, (fs, env), wfs, xs)?)
+            Val::record(unname(schema, fs, env, wfs, xs)?)
         }
         (Ty::Sum { ctors, .. }, Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
             let c = wcs.iter().find(|c| c.tag == *tag)?;
@@ -583,7 +587,7 @@ fn back(schema: &Schema, (ty, env): (&Ty, &[Ty]), w: &Type, v: &Value) -> Option
             let fs = &ctors.get(at)?.1;
             Val::ctor(
                 u32::try_from(at).ok()?,
-                unname(schema, (fs, env), &c.fields, fields)?,
+                unname(schema, fs, env, &c.fields, fields)?,
             )
         }
         (Ty::Unit, _, Value::Record(xs)) if xs.is_empty() => Val::record(Vec::new()),
@@ -600,10 +604,10 @@ fn ctor_at(schema: &Schema, def: TypeId, tag: u64) -> Option<u32> {
     (0..count).find(|&at| wire_tag(schema, def, at) == Some(tag))
 }
 
-fn back_data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Value) -> Option<Val> {
+fn back_data(schema: &Schema, def: TypeId, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
     Some(match (&schema.ty(def).kind, w, v) {
         (TypeDefKind::Newtype { base, .. }, Type::Newtype { inner: w, .. }, v) => {
-            back(schema, (base, env), w, v)?
+            back(schema, base, env, w, v)?
         }
         (TypeDefKind::Sum { header, ctors, .. }, _, _) => {
             let (at, wfs, xs) = match (w, v) {
@@ -620,7 +624,7 @@ fn back_data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Value) 
                 .chain(&ctors.get(at as usize)?.fields)
                 .map(|f| (f.name.clone(), f.ty.clone()))
                 .collect();
-            Val::ctor(at, unname(schema, (&declared, env), wfs, xs)?)
+            Val::ctor(at, unname(schema, &declared, env, wfs, xs)?)
         }
         _ => return None,
     })
@@ -630,7 +634,8 @@ fn back_data(schema: &Schema, (def, env): (TypeId, &[Ty]), w: &Type, v: &Value) 
 /// name.
 fn unname(
     schema: &Schema,
-    (fs, env): (&[(String, Ty)], &[Ty]),
+    fs: &[(String, Ty)],
+    env: &[Ty],
     wfs: &[Field],
     xs: &[Value],
 ) -> Option<Vec<Val>> {
@@ -638,7 +643,7 @@ fn unname(
     (fs.iter())
         .map(|(name, ty)| {
             let at = wfs.iter().position(|f| f.name == *name)?;
-            back(schema, (ty, env), &wfs.get(at)?.ty, xs.get(at)?)
+            back(schema, ty, env, &wfs.get(at)?.ty, xs.get(at)?)
         })
         .collect()
 }
@@ -662,7 +667,7 @@ fn back_key(schema: &Schema, rel: RelRef, w: &Type, v: &Value) -> Option<Val> {
                     .map(|n| {
                         let at = wfs.iter().position(|f| f.name == *n)?;
                         let t = key_field_ty(schema, rel, n);
-                        back(schema, (&t, &[]), &wfs.get(at)?.ty, xs.get(at)?)
+                        back(schema, &t, &[], &wfs.get(at)?.ty, xs.get(at)?)
                     })
                     .collect::<Option<_>>()?,
             )
@@ -671,7 +676,7 @@ fn back_key(schema: &Schema, rel: RelRef, w: &Type, v: &Value) -> Option<Val> {
             let [f] = r.key.as_slice() else {
                 return None;
             };
-            back(schema, (&key_field_ty(schema, rel, f), &[]), w, v)?
+            back(schema, &key_field_ty(schema, rel, f), &[], w, v)?
         }
     })
 }

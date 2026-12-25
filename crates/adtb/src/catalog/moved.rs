@@ -153,8 +153,10 @@ fn compiled(f: &RowFn, object: &str, hosts: &Arc<exec::Hosts>) -> Result<Scalar,
     };
     hosts::scalar(
         object,
-        (&f.schema, f.query.valid()),
-        (*var, f.query.body()),
+        &f.schema,
+        f.query.valid(),
+        *var,
+        f.query.body(),
         hosts,
         Broken::Map,
     )

@@ -43,7 +43,7 @@ impl<R: Runtime> RoleAuthority<R> {
             name: &session.name,
         };
         let writer = e.own_writer()?;
-        e.register(&writer, by, (bundle, None), &|t, e, tx| {
+        e.register(&writer, by, bundle, None, &|t, e, tx| {
             self.checked(session, t, e, tx)
         })
     }
@@ -60,7 +60,8 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         writer: &BundleWriter<'_, R>,
         by: Registrant<'_>,
-        (bundle, grant): (&Registration, Option<&Arc<Grant>>),
+        bundle: &Registration,
+        grant: Option<&Arc<Grant>>,
         confirm: &Confirm<'_, R>,
     ) -> Result<DynRows, Error> {
         let e = self;
@@ -115,10 +116,10 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            let planned = e.replan_in(tx, (&[&*checked], Owed::Both), &call_id, &mut write);
+            let planned = e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write);
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
-            t.audit_register(e, changes, by_name, (&header.name, header.pins))?;
+            t.audit_register(e, changes, by_name, &header.name, header.pins)?;
             let w = tx
                 .catalog_writer()
                 .expect("a write transaction of the write path has an id");
@@ -149,7 +150,8 @@ impl<R: Runtime> Entered<'_, R> {
         writer: &BundleWriter<'_, R>,
         path: &str,
         p: &Prepared,
-        (grant, confined): (&Arc<Grant>, bool),
+        grant: &Arc<Grant>,
+        confined: bool,
     ) -> Result<DynRows, Error> {
         let text = self.read_text(path, confined)?;
         let bundle = Registration::bundle(text.as_str()).map_err(|e| match e {
@@ -163,14 +165,14 @@ impl<R: Runtime> Entered<'_, R> {
                 id: OWNER_ID,
                 name: OWNER_ROLE,
             };
-            return self.register(writer, owner, (&bundle, Some(grant)), &|_, _, _| Ok(()));
+            return self.register(writer, owner, &bundle, Some(grant), &|_, _, _| Ok(()));
         };
         let name = issuer.role.as_str();
         let id = store::run(self, false, &mut |e, tx, txn, _| {
             Ok(Tables::new(e.schema(), txn, None).role(e, tx, name)?.id)
         })?;
         let by = Registrant { id: id.0, name };
-        self.register(writer, by, (&bundle, Some(grant)), &|t, e, tx| {
+        self.register(writer, by, &bundle, Some(grant), &|t, e, tx| {
             if t.role(e, tx, name)?.id == id {
                 Ok(())
             } else {
@@ -197,7 +199,7 @@ fn decide<R: Runtime>(
     }
     let now = e.clock();
     let s = *e.settings.lock(&e.rt);
-    let over = Over::new((&e.source, &e.compiled), &e.hash, &e.held_keys);
+    let over = Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
     let checked =
         registered::registration(&over, bundle, stored, now, &s, &mut Default::default())?;
     let passed = checked

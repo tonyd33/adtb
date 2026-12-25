@@ -173,16 +173,23 @@ fn pid(v: &Value) -> Result<Pid, Rot> {
     Ok(Pid::from_raw(id(v)?))
 }
 
-/// Returns the fields of a row naming heap `heap` of constructor `ctor` of relation `rel` and its
-/// large-value store `large`, each by id and root.
-fn heap_fields(rel: CatRelId, ctor: CatCtorId, heap: (u32, Pid), large: (u32, Pid)) -> Vec<Value> {
+/// Returns the fields of a row naming heap `heap`, at root `at`, of constructor `ctor` of relation
+/// `rel` and its large-value store `large`, at root `large_at`.
+fn heap_fields(
+    rel: CatRelId,
+    ctor: CatCtorId,
+    heap: u32,
+    at: Pid,
+    large: u32,
+    large_at: Pid,
+) -> Vec<Value> {
     vec![
         int(rel.raw()),
         int(ctor.raw()),
-        int(u64::from(heap.0)),
-        int(heap.1.get()),
-        int(u64::from(large.0)),
-        int(large.1.get()),
+        int(u64::from(heap)),
+        int(at.get()),
+        int(u64::from(large)),
+        int(large_at.get()),
     ]
 }
 
@@ -224,7 +231,10 @@ impl RootsRow {
                 heap,
                 at,
                 large,
-            } => (HEAP_ROOT, heap_fields(*rel, *ctor, (*heap, *at), *large)),
+            } => (
+                HEAP_ROOT,
+                heap_fields(*rel, *ctor, *heap, *at, large.0, large.1),
+            ),
             RootsRow::IndexRoot { index, at } => {
                 (INDEX_ROOT, vec![int(index.raw()), int(at.get())])
             }
@@ -241,7 +251,10 @@ impl RootsRow {
                 heap,
                 at,
                 large,
-            } => (HISTORY_HEAP, heap_fields(*rel, *ctor, (*heap, *at), *large)),
+            } => (
+                HISTORY_HEAP,
+                heap_fields(*rel, *ctor, *heap, *at, large.0, large.1),
+            ),
             RootsRow::HistoryIndex { rel, owner, at } => (
                 HISTORY_INDEX,
                 vec![int(rel.raw()), int(u64::from(*owner)), int(at.get())],

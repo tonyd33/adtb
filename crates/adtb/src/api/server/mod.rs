@@ -52,7 +52,7 @@ use grant::Calls;
 use manage::Manage;
 pub(super) use session::migration_commit_row;
 use store::Changes;
-pub(super) use tables::{CallOrigin, CommitBy};
+pub(super) use tables::{Actor, CallOrigin, CommitBy};
 use tables::{Given, Grant, Tables};
 
 #[cfg(any(test, feature = "testing"))]
@@ -177,7 +177,8 @@ impl<R: Runtime> RoleAuthority<R> {
                 tx,
                 &t,
                 &mut rows,
-                (grantor, &name),
+                grantor,
+                &name,
                 capability,
                 grant_option,
             )?;
@@ -269,7 +270,7 @@ impl<R: Runtime> RoleAuthority<R> {
             let from = statement.from.text.as_str();
             let role = t.roles(e, tx)?.into_iter().find(|r| r.name == from);
             if let Some(role) = role.filter(|r| r.id.0 != OWNER_ID) {
-                calls.refuse_lacking(text, &grants, &deleted, (from, role.id.0))?;
+                calls.refuse_lacking(text, &grants, &deleted, from, role.id.0)?;
             }
             for g in gone() {
                 changes.delete(t.grants, g.value.clone());
@@ -413,7 +414,8 @@ fn give_capability<R: Runtime>(
     tx: &crate::write::Txn,
     t: &Tables<'_>,
     rows: &mut Vec<Grant>,
-    (grantor, grantee): (&str, &str),
+    grantor: &str,
+    grantee: &str,
     capability: Capability,
     grant_option: bool,
 ) -> Result<(), Error> {

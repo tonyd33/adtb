@@ -517,7 +517,9 @@ impl<R: Runtime> Engine<R> {
     fn call_of(
         &self,
         run: Running<'_>,
-        (bundle, query, args): (&BundleName, &str, &[Tm]),
+        bundle: &BundleName,
+        query: &str,
+        args: &[Tm],
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<(Prepared, Tm), write::Error> {
@@ -577,7 +579,9 @@ impl<R: Runtime> Engine<R> {
     fn export(
         &self,
         run: Running<'_>,
-        (source, path, sums_text): (Tm, &str, bool),
+        source: Tm,
+        path: &str,
+        sums_text: bool,
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<DynRows, write::Error> {
@@ -644,7 +648,8 @@ impl<R: Runtime> Engine<R> {
     fn analyzed(
         &self,
         tx: &Txn,
-        (text, t): (Text<'_>, Tm),
+        text: Text<'_>,
+        t: Tm,
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<(Node, Option<Val>), write::Error> {
@@ -744,9 +749,9 @@ impl<R: Runtime> Engine<R> {
         let rows = |done: &Vacuumed| self.vacuumed_rows(p.schema(), done);
         let waiting = HoldWait::of(bounds);
         match waiting.stop(self.rt.now()).wait {
-            OnWait::Suspend(rerun) => self.vacuum_asked(rel, (asking, rerun), rows),
+            OnWait::Suspend(rerun) => self.vacuum_asked(rel, asking, rerun, rows),
             OnWait::Park(_) => {
-                let done = self.vacuum(rel, (waiting, Charge::Call(grant)))?;
+                let done = self.vacuum(rel, waiting, Charge::Call(grant))?;
                 Ok(rows(&done))
             }
         }
@@ -791,7 +796,8 @@ impl<R: Runtime> Engine<R> {
     fn set_setting(
         &self,
         Running { tx, p, grant, .. }: Running<'_>,
-        (setting, value): (u32, Tm),
+        setting: u32,
+        value: Tm,
         local: &mut Local,
         bounds: Bounds,
         held: &VacuumHold<'_, R>,
@@ -855,8 +861,8 @@ impl<R: Runtime> Engine<R> {
             writer.latch_expired()?;
         }
         let new = [row.clone()].into();
-        self.swap_rows(schema, settings, (Old::Ctor(setting), new), grant)?;
-        let (window, stats) = {
+        self.swap_rows(schema, settings, Old::Ctor(setting), new, grant)?;
+        let (window, (every, keep)) = {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
             self.background.configure(&settings);
@@ -865,7 +871,7 @@ impl<R: Runtime> Engine<R> {
             self.activity.waits().configure(every, keep);
             (settings.window, settings.stats())
         };
-        self.windows.configure(stats);
+        self.windows.configure(every, keep);
         held.set_retention(window)?;
         let elem = Ty::Data {
             def,
@@ -881,11 +887,12 @@ impl<R: Runtime> Engine<R> {
         &self,
         schema: &Committed,
         rel: RelId,
-        (old, rows): (Old, BTreeSet<Val>),
+        old: Old,
+        rows: BTreeSet<Val>,
         grant: &Arc<exec::Grant>,
     ) -> Result<(), write::Error> {
         let tx = self.db.begin()?;
-        match self.swap_rows_in((&tx, grant), schema, rel, old, rows) {
+        match self.swap_rows_in(&tx, grant, schema, rel, old, rows) {
             Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
@@ -894,7 +901,8 @@ impl<R: Runtime> Engine<R> {
     /// Replace the rows `old` names of `rel` by `rows` in `tx`, its memory taken from `grant`.
     pub(super) fn swap_rows_in(
         &self,
-        (tx, grant): (&Txn, &Arc<exec::Grant>),
+        tx: &Txn,
+        grant: &Arc<exec::Grant>,
         schema: &Committed,
         rel: RelId,
         old: Old,
@@ -971,7 +979,7 @@ impl<R: Runtime> Entered<'_, R> {
             Command::Explain { analyze, target } => {
                 let explain = |one: Text<'_>, t: Tm, local: &mut Local| {
                     if *analyze {
-                        self.analyzed(tx, (one, t), local, bounds.clone())
+                        self.analyzed(tx, one, t, local, bounds.clone())
                     } else {
                         Ok((self.db.explain(tx, one, t)?, None))
                     }
@@ -997,7 +1005,7 @@ impl<R: Runtime> Entered<'_, R> {
                             return Ok(explained(schema, document, text, None));
                         }
                         let (call, t) =
-                            self.call_of(run, (bundle, query, args), local, bounds.clone())?;
+                            self.call_of(run, bundle, query, args, local, bounds.clone())?;
                         explain(self.text_of(&call, &[t]), t, local)?
                     }
                     Explained::Pinned { bundle, query } => {
@@ -1013,7 +1021,7 @@ impl<R: Runtime> Entered<'_, R> {
             }
             Command::Vacuum(rel) => self.vacuumed(run, *rel, &bounds),
             Command::Verify(rel) => {
-                let found = self.verified(schema, *rel, (HoldWait::of(&bounds), safe))?;
+                let found = self.verified(schema, *rel, HoldWait::of(&bounds), safe)?;
                 if let Some(issuer) = &p.issuer {
                     self.refuse_witnesses(schema, issuer, &found)?;
                 }
@@ -1029,7 +1037,7 @@ impl<R: Runtime> Entered<'_, R> {
             }
             Command::SetSetting { setting, value } => {
                 let held = self.db.hold_vacuum(HoldWait::of(&bounds))?;
-                self.set_setting(run, (*setting, *value), local, bounds, &held)
+                self.set_setting(run, *setting, *value, local, bounds, &held)
             }
             Command::CancelCall(key) => self.cancel_call(run, *key, local, bounds),
             Command::TerminateSession(key) => {
@@ -1046,7 +1054,7 @@ impl<R: Runtime> Entered<'_, R> {
                 source,
                 path,
                 sums_text,
-            } => self.export(run, (*source, path, *sums_text), local, bounds),
+            } => self.export(run, *source, path, *sums_text, local, bounds),
             Command::FinalizeUpgrade => self.finalize_upgrade(schema),
             Command::PrintSchema => Err(write::Broken::Undispatched(word(c)).into()),
             other => Err(write::Error::Exec(exec::Error::Unsupported(format!(

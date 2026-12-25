@@ -31,8 +31,8 @@ pub(in crate::api) fn readers(
             reason,
         };
         let held = catalog.held_keys();
-        let now = Over::new((catalog.source(), &compiled), hash, &held);
-        let (c, source) = match pinned(&now, (h, *at), &r.text, &mut pins).map_err(refused)? {
+        let now = Over::new(catalog.source(), &compiled, hash, &held);
+        let (c, source) = match pinned(&now, h, *at, &r.text, &mut pins).map_err(refused)? {
             Some(pin) => (checked(&pin.over(), r), pin.source.clone()),
             None => (checked(&now, r), catalog.source().clone()),
         };

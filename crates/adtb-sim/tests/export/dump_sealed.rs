@@ -59,7 +59,8 @@ fn restored(files: &Files, source: &str, phrase: Option<&str>) -> Result<Vec<Str
         let latest = RestorePoint::Latest;
         adtb::restore_report_in(
             rt.clone(),
-            (&archive, phrase.as_ref()),
+            &archive,
+            phrase.as_ref(),
             "c.adt",
             latest,
             &opts,

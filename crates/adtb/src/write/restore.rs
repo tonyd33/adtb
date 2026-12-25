@@ -52,7 +52,8 @@ impl<R: Runtime> Restoring<'_, R> {
     /// file, and commit them in transactions of about `WRITTEN` bytes each.
     pub(crate) fn write_distinct<E>(
         &self,
-        (rel, ctor): (RelId, u32),
+        rel: RelId,
+        ctor: u32,
         failed: impl Fn(Error) -> E,
         read: impl FnOnce(&mut dyn FnMut(Vec<Val>) -> Result<(), E>) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -64,7 +65,8 @@ impl<R: Runtime> Restoring<'_, R> {
         let grant = db
             .admit_grant(
                 crate::exec::Priority::AdHoc,
-                (db.rt.now(), None),
+                db.rt.now(),
+                None,
                 &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
             )
             .map_err(&failed)?;
@@ -162,7 +164,8 @@ impl<R: Runtime> Restoring<'_, R> {
         let checked = db
             .admit_grant(
                 crate::exec::Priority::AdHoc,
-                (tx.began(), None),
+                tx.began(),
+                None,
                 &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
             )
             .map(|grant| Stmt::reader(db, &tx, grant))
@@ -175,7 +178,7 @@ impl<R: Runtime> Restoring<'_, R> {
                 duplicated
                     .iter()
                     .try_for_each(|&(r, id, ix, name)| {
-                        duplicates(&stmt, r, (id, ix, name), &mut viol)
+                        duplicates(&stmt, r, id, ix, name, &mut viol)
                     })
                     .and_then(|()| check_rows(&stmt, rels, &mut viol))
                     .and_then(|()| self.check_denials(catalog, &stmt, &mut viol))
@@ -198,10 +201,11 @@ impl<R: Runtime> Restoring<'_, R> {
         let db = self.db;
         let grant = db.admit_grant(
             crate::exec::Priority::Background,
-            (db.rt.now(), None),
+            db.rt.now(),
+            None,
             &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
         )?;
-        let scan = Scan::new(db, &db.rels[&rel], (id, ix), grant)?;
+        let scan = Scan::new(db, &db.rels[&rel], id, ix, grant)?;
         let stop = || false;
         let owner = db.bindings.indexes()[&id].index.tree().owner();
         let build = |unique, made: &mut Vec<Pid>| {
@@ -241,13 +245,13 @@ impl<R: Runtime> Restoring<'_, R> {
         let db = self.db;
         let within = Within::Grant(stmt.grant().clone(), db.options);
         let denials = |of: &Denier, _: &BTreeSet<RelId>| matches!(of, Denier::Denial { .. });
-        catalog.denied((&stmt.store, &db.normal), &within, denials, |d| match d {
+        catalog.denied(&stmt.store, &db.normal, &within, denials, |d| match d {
             Denial::Violated { of, rows, ty } => {
                 let violator = match &of {
                     Denier::Denial { of, .. } => Violator::Denial(*of),
                     Denier::Domain { of, .. } => Violator::Domain(*of),
                 };
-                violate(viol, violator, (of.name(), &ty), rows)
+                violate(viol, violator, of.name(), &ty, rows)
             }
             Denial::Failed { error, .. } => Err(Error::Exec(error)),
             Denial::Damaged(e) => Err(e.into()),
@@ -285,7 +289,9 @@ fn check_rows<R: Runtime>(
 fn duplicates<R: Runtime>(
     stmt: &Stmt<'_, R>,
     rel: RelId,
-    (id, ix, name): (IndexId, &Indexed, &str),
+    id: IndexId,
+    ix: &Indexed,
+    name: &str,
     viol: &mut Violations,
 ) -> Result<(), Error> {
     let r = stmt.rel(rel);
@@ -302,7 +308,7 @@ fn duplicates<R: Runtime>(
             } else {
                 stmt.key_of(rel, &row)?
             };
-            keyed.insert(encoded, (ord, row))?;
+            keyed.insert(encoded, ord, row)?;
         }
         Ok(())
     })?;
@@ -311,7 +317,7 @@ fn duplicates<R: Runtime>(
             violate_key(viol, name, rel, stmt.key_of(rel, &rows[0].1)?)
         } else {
             let rows = rows.into_iter().map(|(_, row)| row);
-            violate(viol, Violator::Unique(id), (name, &r.elem), rows)
+            violate(viol, Violator::Unique(id), name, &r.elem, rows)
         }
     })
 }
@@ -337,7 +343,7 @@ impl<R: Runtime> Keyed<R> {
     }
 
     /// Hold `row`, of order `ord`, under the encoded key `key`.
-    pub(super) fn insert(&mut self, key: Vec<u8>, (ord, row): (Val, Val)) -> Result<(), Error> {
+    pub(super) fn insert(&mut self, key: Vec<u8>, ord: Val, row: Val) -> Result<(), Error> {
         let entry = Val::record(vec![Val::Bytes(key.into()), ord, row]);
         Ok(self.sorted.insert(entry, &self.spill)?)
     }

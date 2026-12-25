@@ -63,7 +63,8 @@ fn head_digest(bytes: &[u8]) -> Result<Digest, Error> {
 /// through a pager that only reads and with no engine over it, so no thread runs that could write.
 pub(crate) fn verify_closed<R: Runtime>(
     rt: R,
-    (name, options): (&str, &Sized<'_>),
+    name: &str,
+    options: &Sized<'_>,
     digest: &[u8],
     archives: &[&str],
 ) -> Result<Vec<String>, VerifyFileError> {
@@ -95,7 +96,7 @@ fn read_closed<R: Runtime>(
     let normal = migrate::normal(compiled)?;
     let setup = setup_of(&catalog, schema.clone(), normal, pager, txns, options);
     let declared = catalog.declared_indexes();
-    let db = write::Database::new(rt, setup, (&declared, catalog.source().clone()));
+    let db = write::Database::new(rt, setup, &declared, catalog.source().clone());
     let file = db.and_then(|db| {
         db.admit_database()?;
         let tx = db.begin_untracked()?;
@@ -129,7 +130,7 @@ pub(crate) fn verified_closed<R: Runtime>(
 ) -> Result<Vec<String>, VerifyFileError> {
     let options = &crate::test_world::open::options(2);
     let options = &Sized::of(options, || rt.host()).expect("the options fit the host");
-    verify_closed(rt.clone(), (name, options), digest, &[])
+    verify_closed(rt.clone(), name, options, digest, &[])
 }
 
 #[cfg(test)]
@@ -283,7 +284,7 @@ fn findings(
     };
     let j = joined(schema, file, &read, &mut out);
     named(&j, &mut out);
-    let start = match anchor {
+    let (next, previous) = match anchor {
         Some(a) if archives.is_empty() => (a.number + 1, a.hash),
         _ => (0, [0; 32]),
     };
@@ -307,7 +308,7 @@ fn findings(
             ));
         }
     }
-    walk(schema, &j, start, &excused, &mut out);
+    walk(schema, &j, next, previous, &excused, &mut out);
     if let Some(a) = anchor.filter(|_| !archives.is_empty()) {
         let reached = j.seals.iter().find(|s| s.number == a.number);
         if reached.is_none_or(|s| Digest::of(s) != a) {
@@ -401,7 +402,8 @@ impl Excused {
 fn walk(
     schema: &CommittedSchema,
     j: &Joined<'_>,
-    (mut next, mut previous): (u64, [u8; 32]),
+    mut next: u64,
+    mut previous: [u8; 32],
     excused: &Excused,
     out: &mut Vec<String>,
 ) {
@@ -436,7 +438,7 @@ fn walk(
         } else {
             let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                uncovered.extend(entry(schema, j, (b, d, stored), excused, out));
+                uncovered.extend(entry(schema, j, b, d, stored, excused, out));
             }
             if let Some(first) = uncovered.iter().min() {
                 out.push(format!(
@@ -463,7 +465,7 @@ fn walk(
                 "block {b}: its root differs from the root of its entries' hashes"
             ));
         }
-        if block_hash(&previous, b, (s.first, s.last), &s.root) != s.hash {
+        if block_hash(&previous, b, s.first, s.last, &s.root) != s.hash {
             out.push(format!(
                 "block {b}: its hash differs from the hash of its contents and the block before"
             ));
@@ -494,7 +496,9 @@ fn listed(seqs: impl IntoIterator<Item = i64>) -> String {
 fn entry(
     schema: &CommittedSchema,
     j: &Joined<'_>,
-    (b, d, stored): (u64, &Descriptor, &[u8; 32]),
+    b: u64,
+    d: &Descriptor,
+    stored: &[u8; 32],
     excused: &Excused,
     out: &mut Vec<String>,
 ) -> Option<i64> {

@@ -199,7 +199,7 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
                 let inner = walk(b, schema, &base.subst(args))?;
                 b.newtype(head, inner)
             }
-            TypeDefKind::Sum { .. } => sum_type(b, schema, (*def, ctors.as_deref()), args, false)?,
+            TypeDefKind::Sum { .. } => sum_type(b, schema, *def, ctors.as_deref(), args, false)?,
         },
         Ty::Key {
             rel: RelRef::Declared(rel),
@@ -207,9 +207,9 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
         } => key_type(b, schema, *rel, ctors)?,
         Ty::Tag(t) => match &**t {
             Ty::Data { def, args, ctors } => {
-                sum_type(b, schema, (*def, ctors.as_deref()), args, true)?
+                sum_type(b, schema, *def, ctors.as_deref(), args, true)?
             }
-            Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), true)?,
+            Ty::Sum { ctors, sel } => anon_sum(b, schema, ctors, sel.as_ref(), true)?,
             _ => return None,
         },
         Ty::Set(t) | Ty::NonEmpty(t) => {
@@ -220,7 +220,7 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
             let fields = anon_fields(b, schema, fs)?;
             b.record_type(anonymous(), fields)
         }
-        Ty::Sum { ctors, sel } => anon_sum(b, schema, (ctors, sel.as_ref()), false)?,
+        Ty::Sum { ctors, sel } => anon_sum(b, schema, ctors, sel.as_ref(), false)?,
         Ty::Unit => b.record_type(anonymous(), Vec::new()),
         Ty::Param(_)
         | Ty::Key {
@@ -265,7 +265,8 @@ fn anon_fields<B: Build>(b: &mut B, schema: &Schema, fs: &Fields) -> Option<Vec<
 fn anon_sum<B: Build>(
     b: &mut B,
     schema: &Schema,
-    (ctors, sel): (&Ctors, Option<&CtorSet>),
+    ctors: &Ctors,
+    sel: Option<&CtorSet>,
     tags: bool,
 ) -> Option<B::Out> {
     let mut built = Vec::new();
@@ -293,7 +294,8 @@ fn anon_sum<B: Build>(
 fn sum_type<B: Build>(
     b: &mut B,
     schema: &Schema,
-    (def, set): (TypeId, Option<&[u32]>),
+    def: TypeId,
+    set: Option<&[u32]>,
     args: &[Ty],
     tags: bool,
 ) -> Option<B::Out> {

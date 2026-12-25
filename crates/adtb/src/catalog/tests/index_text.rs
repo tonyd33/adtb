@@ -163,7 +163,7 @@ fn declared_rows(
     let hold = txns.take(Scope::Every).expect("a snapshot");
     let rows = catalog
         .rows(
-            &Snapshot::new(pager, txns, (&hold, None)),
+            &Snapshot::new(pager, txns, &hold, None),
             rel(catalog, "catalog", "indexes"),
         )
         .expect("the rows read");
@@ -237,7 +237,7 @@ fn index_rows_over(
     let hold = txns.take(Scope::Every).expect("a snapshot");
     let rows = catalog
         .rows(
-            &Snapshot::new(pager, txns, (&hold, None)),
+            &Snapshot::new(pager, txns, &hold, None),
             rel(catalog, "catalog", "indexes"),
         )
         .expect("the rows read");

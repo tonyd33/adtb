@@ -104,7 +104,8 @@ pub(super) fn violate_key(
 pub(super) fn violate(
     v: &mut Violations,
     of: Violator,
-    (name, row): (&str, &Ty),
+    name: &str,
+    row: &Ty,
     rows: impl IntoIterator<Item = Val>,
 ) -> Result<(), Error> {
     let mut rows = rows.into_iter().peekable();

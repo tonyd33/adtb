@@ -14,7 +14,11 @@ use super::root::Root;
 use super::{Abandoning, Broken, Error, Rot};
 
 /// A heap of the ledger and its large-value store, by heap id and root page each.
-pub(super) type Named = ((u32, Pid), (u32, Pid));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LedgerHeap {
+    pub(super) heap: (u32, Pid),
+    pub(super) large: (u32, Pid),
+}
 
 /// The position field of a descriptor, the first.
 const POSITION: usize = 0;
@@ -212,7 +216,12 @@ impl Ledger {
         written: Arc<AtomicU64>,
     ) -> Result<Ledger, Error> {
         let [descriptors, seals] = root.ledger;
-        let open = |((id, at), (large, large_at)): Named, row| -> Result<Arc<Heap>, Error> {
+        let open = |LedgerHeap {
+                        heap: (id, at),
+                        large: (large, large_at),
+                    }: LedgerHeap,
+                    row|
+         -> Result<Arc<Heap>, Error> {
             if at == Pid::NONE {
                 return Err(Error::Missing("the heaps of the ledger".to_owned()));
             }
@@ -229,7 +238,10 @@ impl Ledger {
 
     /// Name its heaps in `root`.
     pub(super) fn name(&self, root: &mut Root) {
-        let named = |h: &Heap| ((h.id().get(), h.root()), (h.large().id(), h.large().root()));
+        let named = |h: &Heap| LedgerHeap {
+            heap: (h.id().get(), h.root()),
+            large: (h.large().id(), h.large().root()),
+        };
         root.ledger = [named(&self.descriptors), named(&self.seals)];
     }
 

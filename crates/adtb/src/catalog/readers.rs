@@ -144,7 +144,8 @@ impl Pending {
     /// `applying` makes and `blocking` holds back.
     fn of(
         applying: &Checked,
-        (module, name): (String, String),
+        module: String,
+        name: String,
         kind: Kind,
         blocking: BTreeSet<String>,
     ) -> Pending {
@@ -807,7 +808,7 @@ impl Catalog {
         } else {
             Kind::Constraint(d.id)
         };
-        (!blocking.is_empty()).then(|| Pending::of(next, (d.module, d.name), kind, blocking))
+        (!blocking.is_empty()).then(|| Pending::of(next, d.module, d.name, kind, blocking))
     }
 
     /// Returns the pending drop of `u` by the migration whose result is `next` when a live
@@ -821,7 +822,7 @@ impl Catalog {
             .map(|(b, _)| b.clone())
             .collect();
         (!blocking.is_empty())
-            .then(|| Pending::of(next, (u.module, u.name), Kind::Unique(u.id), blocking))
+            .then(|| Pending::of(next, u.module, u.name, Kind::Unique(u.id), blocking))
     }
 
     /// Returns why the live readers refuse a migration whose result is `next` for each unique
@@ -884,16 +885,14 @@ impl Catalog {
             }
             let index = held_key_index(&[pending, &out].concat());
             let spec = super::IndexSpec::key(self.schema(), r, index, rel.key.clone());
-            let named = (
-                self.schema().module(rel.module).name.clone(),
-                format!("{} {}", rel.name, spec.clause),
-            );
+            let module = self.schema().module(rel.module).name.clone();
+            let name = format!("{} {}", rel.name, spec.clause);
             let kind = Kind::Key {
                 index,
                 relation: id,
                 fields: old,
             };
-            out.push(Pending::of(applying, named, kind, blocking));
+            out.push(Pending::of(applying, module, name, kind, blocking));
         }
         out
     }

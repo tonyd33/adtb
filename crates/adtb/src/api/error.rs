@@ -95,7 +95,7 @@ struct Wire {
 
 impl Report {
     /// Returns the report of `rows`, of type `row`, whose bytes are `descriptor` and then `body`.
-    pub(super) fn new(row: Ty, rows: Vec<Val>, (descriptor, body): (Vec<u8>, Vec<u8>)) -> Report {
+    pub(super) fn new(row: Ty, rows: Vec<Val>, descriptor: Vec<u8>, body: Vec<u8>) -> Report {
         Report {
             rows,
             wire: Arc::new(Wire {
@@ -123,13 +123,13 @@ impl Report {
     pub(super) fn withheld(&self) -> Report {
         let w = &self.wire;
         let descriptor = w.bytes[..w.descriptor].to_vec();
-        Report::new(w.row.clone(), Vec::new(), (descriptor, vec![0]))
+        Report::new(w.row.clone(), Vec::new(), descriptor, vec![0])
     }
 
     /// Returns a report of `rows` with no bytes, equal to every report of those rows.
     #[cfg(any(test, feature = "testing"))]
     pub fn of_rows(rows: Vec<Val>) -> Report {
-        Report::new(Ty::Unit, rows, (Vec::new(), Vec::new()))
+        Report::new(Ty::Unit, rows, Vec::new(), Vec::new())
     }
 }
 
@@ -453,7 +453,7 @@ impl Error {
         e: write::Mapped,
     ) -> Error {
         let names = |objects: &BTreeMap<_, _>| db.quarantined_names(objects);
-        Error::of_mapped(schema, txn, e, (names, |heap| db.relation_of(heap)))
+        Error::of_mapped(schema, txn, e, names, |heap| db.relation_of(heap))
     }
 
     /// Returns the client error of write-path failure `e`, met by transaction `txn` of a
@@ -463,12 +463,10 @@ impl Error {
         schema: &Schema,
         txn: TxnId,
         e: write::Mapped,
-        (names, relation): (
-            impl FnOnce(&BTreeMap<Quarantine, Option<MarkFailure>>) -> String,
-            impl FnOnce(u32) -> Option<(RelId, u32)>,
-        ),
+        names: impl FnOnce(&BTreeMap<Quarantine, Option<MarkFailure>>) -> String,
+        relation: impl FnOnce(u32) -> Option<(RelId, u32)>,
     ) -> Error {
-        Error::of_unmapped(schema, txn, e.into_error(), (names, relation))
+        Error::of_unmapped(schema, txn, e.into_error(), names, relation)
     }
 
     /// Returns the client error of write-path failure `e` as [`Error::of_mapped`] does, for a
@@ -477,10 +475,8 @@ impl Error {
         schema: &Schema,
         txn: TxnId,
         e: write::Error,
-        (names, relation): (
-            impl FnOnce(&BTreeMap<Quarantine, Option<MarkFailure>>) -> String,
-            impl FnOnce(u32) -> Option<(RelId, u32)>,
-        ),
+        names: impl FnOnce(&BTreeMap<Quarantine, Option<MarkFailure>>) -> String,
+        relation: impl FnOnce(u32) -> Option<(RelId, u32)>,
     ) -> Error {
         match e {
             write::Error::Rejected(r) => Error::rejected(rejection(schema, r)),
@@ -1029,7 +1025,8 @@ mod tests {
                 &schema,
                 TxnId::from_raw(7),
                 mapped,
-                (|_: &BTreeMap<_, _>| String::new(), |_| None),
+                |_: &BTreeMap<_, _>| String::new(),
+                |_| None,
             )
         };
         for e in [
@@ -1061,7 +1058,8 @@ mod tests {
                 &schema,
                 TxnId::from_raw(7),
                 mapped,
-                (|_: &BTreeMap<_, _>| String::new(), |_| None),
+                |_: &BTreeMap<_, _>| String::new(),
+                |_| None,
             )
         };
         let malformed =

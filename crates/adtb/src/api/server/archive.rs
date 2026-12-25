@@ -20,7 +20,7 @@ use super::super::statements::Refusal;
 use super::super::text::{DynRows, rows};
 use super::super::{Entered, Error, OWNER_ROLE, TxnId};
 use super::store::Changes;
-use super::tables::Tables;
+use super::tables::{Actor, Tables};
 
 /// What `archive audit through n` removes: the `seq` of each row, the descriptor of each entry
 /// those rows make up, the seals of the blocks numbered below the first that keeps a row with the
@@ -48,8 +48,8 @@ fn at(p: At) -> String {
 type Exported = Option<(i64, Digest)>;
 
 /// Returns what `archive audit through n` removes from `ledger` and the rows numbered `present`,
-/// the latest `Truncate` row stating `truncated`, its `through` and the head digest it names, and
-/// the latest `Export` row `exported`.
+/// the latest `Truncate` row stating `truncated` as its `through` and naming the head digest
+/// `anchor`, and the latest `Export` row `exported`.
 ///
 /// Fail with the reason it is refused: when no row through `n` is left, when an entry holds rows
 /// on both sides of `n`, naming the greatest number below `n` that splits none, when a row
@@ -60,12 +60,13 @@ fn cut(
     n: i64,
     ledger: &LedgerRead,
     present: &BTreeSet<i64>,
-    (truncated, exported): ((Option<i64>, Option<Digest>), Exported),
+    truncated: Option<i64>,
+    anchor: Option<Digest>,
+    exported: Exported,
 ) -> Result<Cut, String> {
-    let (through, anchor) = truncated;
     let rows: BTreeSet<i64> = present.range(..=n).copied().collect();
     if rows.is_empty() {
-        let done = through.map_or(String::new(), |t| {
+        let done = truncated.map_or(String::new(), |t| {
             format!("; rows through {t} are archived")
         });
         return Err(format!(
@@ -174,7 +175,10 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
         let role = (run.p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
-        let by = (role, run.p.caller());
+        let by = Actor {
+            role,
+            caller: run.p.caller(),
+        };
         let (through, path) = match c {
             Command::ArchiveAudit { through, path } => (through, path),
             Command::LedgerDigest => {
@@ -192,7 +196,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let archived = self
             .sealer
-            .excluding(|| self.archive((through, path), by, (run.grant, bounds.confined)));
+            .excluding(|| self.archive(through, path, by, run.grant, bounds.confined));
         Some(archived.map_err(Refusal::own))
     }
 
@@ -205,9 +209,11 @@ impl<R: Runtime> Entered<'_, R> {
     /// - When the transaction does not commit, the file written beside `path` is removed.
     fn archive(
         &self,
-        (n, path): (i64, &str),
-        by: (&str, &Val),
-        (grant, confined): (&Arc<exec::Grant>, bool),
+        n: i64,
+        path: &str,
+        by: Actor<'_>,
+        grant: &Arc<exec::Grant>,
+        confined: bool,
     ) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
@@ -234,8 +240,9 @@ impl<R: Runtime> Entered<'_, R> {
                 Some((seq, bytes)) => Some((seq, head_digest(bytes, "Export")?)),
             };
             let present = by_seq.keys().copied().collect();
-            let truncated = (last.map(|(t, _)| t), anchor);
-            let cut = cut(n, &ledger, &present, (truncated, exported)).map_err(Error::invalid)?;
+            let truncated = last.map(|(t, _)| t);
+            let cut =
+                cut(n, &ledger, &present, truncated, anchor, exported).map_err(Error::invalid)?;
             let archived: BTreeSet<Val> = (cut.rows.iter())
                 .filter_map(|s| by_seq.get(s).map(|&v| v.clone()))
                 .collect();
@@ -251,7 +258,7 @@ impl<R: Runtime> Entered<'_, R> {
             for row in archived {
                 changes.delete(t.audit_relation(), row);
             }
-            t.audit_truncate(self, &mut changes, by, (n, &digest))?;
+            t.audit_truncate(self, &mut changes, by, n, &digest)?;
             changes.apply(self, &tx, Some(grant)).map_err(failed)?;
             let gone = LedgerRead {
                 descriptors: cut.counted,
@@ -293,7 +300,7 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// Fail, before anything is written, with `Storage` naming the entry and the row when an
     /// entry past the head cannot be sealed, and with `Invalid` when there is no head.
-    fn export_digest(&self, by: (&str, &Val), grant: &Arc<exec::Grant>) -> Result<DynRows, Error> {
+    fn export_digest(&self, by: Actor<'_>, grant: &Arc<exec::Grant>) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
         }

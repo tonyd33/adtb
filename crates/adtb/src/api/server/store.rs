@@ -130,8 +130,10 @@ pub(super) fn run_holding<R: Runtime, T>(
     install: &mut impl FnMut(&T, &Holding<'_, R>, Replan),
 ) -> Result<T, Error> {
     let begin = &mut |e: &Entered<'_, R>, id| e.db.begin_ordered(|| e.begin(id));
-    run_committing(e, grant, body, begin, &mut |e, begun, value| {
-        (e.db).commit_holding(begun, Recorded::EngineOnly, |h, at| install(value, h, at))
+    run_committing(e, grant, body, begin, &mut |e, (tx, since), value| {
+        (e.db).commit_holding(tx, since, Recorded::EngineOnly, |h, at| {
+            install(value, h, at);
+        })
     })
 }
 

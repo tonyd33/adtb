@@ -63,7 +63,7 @@ fn committed(
         .relation_ids()
         .map(|(r, _)| {
             let rows = catalog
-                .rows(&Snapshot::new(pager, txns, (&hold, None)), r)
+                .rows(&Snapshot::new(pager, txns, &hold, None), r)
                 .expect("the rows read");
             (r, sorted(&rows::live(catalog.schema(), r, rows)))
         })
@@ -81,7 +81,7 @@ fn migration_rows(
     let hold = txns.take(Scope::Every).expect("a snapshot");
     let rows = catalog
         .rows(
-            &Snapshot::new(pager, txns, (&hold, None)),
+            &Snapshot::new(pager, txns, &hold, None),
             rel(catalog, "catalog", "migrations"),
         )
         .expect("the rows read");
@@ -533,7 +533,8 @@ fn a_kept_row_written_into_a_full_roots_page_of_dead_versions_reuses_it() {
                     &pager,
                     &txns,
                     super::super::Writer::new(&hold, begun.xid()),
-                    (339, "database"),
+                    339,
+                    "database",
                     std::slice::from_ref(&row),
                 )
                 .expect("the kept row is written");

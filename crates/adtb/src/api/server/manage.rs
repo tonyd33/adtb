@@ -126,13 +126,14 @@ impl Manage {
     pub(super) fn apply<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
-        (tx, id): (&Txn, TxnId),
+        tx: &Txn,
+        id: TxnId,
         changes: &mut Changes,
         by: &str,
     ) -> Result<(), Error> {
         let t = Tables::new(e.schema(), id, None);
         if let Some(target) = self.target(e, tx, &t)? {
-            admit_target(e, (tx, &t), by, &target)?;
+            admit_target(e, tx, &t, by, &target)?;
         }
         let statement = match self {
             Manage::CreateRole(name) => {
@@ -148,7 +149,7 @@ impl Manage {
                 format!("create role {name}")
             }
             Manage::DropRole(name) => {
-                drop_role(e, (tx, &t), changes, name)?;
+                drop_role(e, tx, &t, changes, name)?;
                 format!("drop role {name}")
             }
             Manage::Password { role, password } => {
@@ -220,7 +221,8 @@ impl Manage {
 /// bundle that is not retired that `by` does not own. A dormant grant holds nothing.
 fn admit_target<R: Runtime>(
     e: &Entered<'_, R>,
-    (tx, t): (&Txn, &Tables<'_>),
+    tx: &Txn,
+    t: &Tables<'_>,
     by: &str,
     target: &str,
 ) -> Result<(), Error> {
@@ -280,7 +282,8 @@ fn admit_target<R: Runtime>(
 /// retired, or that is the grantor of a deployment grant, naming those rows.
 fn drop_role<R: Runtime>(
     e: &Entered<'_, R>,
-    (tx, t): (&Txn, &Tables<'_>),
+    tx: &Txn,
+    t: &Tables<'_>,
     changes: &mut Changes,
     name: &str,
 ) -> Result<(), Error> {
@@ -331,7 +334,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let e = &engine.call()?;
         let _writer = e.own_writer()?;
         let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
-            m.apply(e, (tx, id), changes, OWNER_ROLE)
+            m.apply(e, tx, id, changes, OWNER_ROLE)
         })?;
         Ok((at, attempts))
     }

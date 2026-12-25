@@ -59,23 +59,30 @@ pub(super) struct Kept {
     indexes: BTreeMap<RelId, (Index, u32)>,
 }
 
+/// A heap the roots heap names, by heap id and root, and its large-value store.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HeapName {
+    pub(super) id: u32,
+    pub(super) root: Pid,
+    pub(super) large: LargeStore,
+}
+
 /// What the rows of the roots heap name of the history structures.
 #[derive(Debug, Default)]
 pub(super) struct Names {
-    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid, LargeStore)>,
+    heaps: BTreeMap<(CatRelId, CatCtorId), HeapName>,
     indexes: BTreeMap<CatRelId, (u32, Pid)>,
 }
 
 impl Names {
-    /// Name history heap `at` of constructor relation `rc`, by heap id, root and large-value
-    /// store.
-    pub(super) fn heap(&mut self, rc: (CatRelId, CatCtorId), at: (u32, Pid, LargeStore)) {
-        self.heaps.insert(rc, at);
+    /// Name history heap `heap` of constructor `ctor` of relation `rel`.
+    pub(super) fn heap(&mut self, rel: CatRelId, ctor: CatCtorId, heap: HeapName) {
+        self.heaps.insert((rel, ctor), heap);
     }
 
-    /// Name history key index `at` of relation `rel`.
-    pub(super) fn index(&mut self, rel: CatRelId, at: (u32, Pid)) {
-        self.indexes.insert(rel, at);
+    /// Name the history key index of relation `rel` by its owner id `id` and its root.
+    pub(super) fn index(&mut self, rel: CatRelId, id: u32, root: Pid) {
+        self.indexes.insert(rel, (id, root));
     }
 }
 
@@ -126,8 +133,11 @@ impl Kept {
             indexes: BTreeMap::new(),
         };
         for &(r, c) in heaps.keys() {
-            let Some(&(id, at, large)) =
-                names.heaps.get(&(rel_id(schema, r), ctor_id(schema, r, c)))
+            let Some(&HeapName {
+                id,
+                root: at,
+                large,
+            }) = names.heaps.get(&(rel_id(schema, r), ctor_id(schema, r, c)))
             else {
                 let name = &schema.relation(r).name;
                 return Err(Error::Missing(format!(
@@ -361,7 +371,7 @@ impl Catalog {
         txns: &Transactions<R>,
     ) -> Result<Migrations, Error> {
         let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = self.roots.rows(pager, txns, (&hold, None));
+        let rows = self.roots.rows(pager, txns, &hold, None);
         drop(hold);
         let rows = rows?;
         let mut migrations = BTreeMap::new();

@@ -4,6 +4,7 @@ use std::task::Waker;
 use adtb_sys::lock::Lock;
 use adtb_sys::os::{Backend, OsRuntime};
 
+use crate::api::server::call::Submission;
 use crate::exec::{Caller, Priority, Resumable, Step};
 
 use adtb_sim::SimRuntime;
@@ -48,14 +49,19 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
         rt: e.rt.clone(),
         state: Lock::new(State::default()),
     });
-    let work = (admitted(e, p), Work::Text);
+    let submission = Submission {
+        admitted: admitted(e, p),
+        work: Work::Text,
+        role_call: None,
+    };
     let mut call = Call::new(
         &db.engine,
         shared,
-        work,
-        (None, None),
+        submission,
+        None,
         TaskOptions::default(),
-        (None, None),
+        None,
+        None,
     );
     assert_eq!(
         Step::Wait,
@@ -122,14 +128,19 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             rt: e.rt.clone(),
             state: Lock::new(State::default()),
         });
-        let work = (admitted(e, p), Work::Text);
+        let submission = Submission {
+            admitted: admitted(e, p),
+            work: Work::Text,
+            role_call: None,
+        };
         let call = Call::new(
             &db.engine,
             shared.clone(),
-            work,
-            (None, None),
+            submission,
+            None,
             TaskOptions::default(),
-            (None, None),
+            None,
+            None,
         );
         let mut call = Box::new(call);
         let waits = call.run(Waker::noop());
@@ -228,14 +239,19 @@ fn stopped_while_committing() -> (Left, Error) {
             rt: e.rt.clone(),
             state: Lock::new(State::default()),
         });
-        let work = (admitted(e, p), Work::Text);
+        let submission = Submission {
+            admitted: admitted(e, p),
+            work: Work::Text,
+            role_call: None,
+        };
         let mut call = Call::new(
             &db.engine,
             shared.clone(),
-            work,
-            (None, None),
+            submission,
+            None,
             TaskOptions::default(),
-            (None, None),
+            None,
+            None,
         );
         let pages = db.testing().commit_log().status().clone();
         let page = *pages.values().next_back().expect("a status page");

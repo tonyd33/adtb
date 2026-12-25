@@ -21,7 +21,7 @@ use super::super::wire::{change_set, from_wire, migration_change_set};
 use super::super::{Entered, Error, RejectReason, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
-use super::tables::{CallOrigin, CallRow, CommitBy, RoleId, Tables, service};
+use super::tables::{Actor, CallOrigin, CallRow, CommitBy, RoleId, Tables, service};
 use super::{Capability, RoleAuthority, require};
 
 #[derive(Clone, Debug)]
@@ -140,8 +140,10 @@ impl<R: Runtime> BundleWriter<'_, R> {
         &self,
         e: &Entered<'_, R>,
         bundles: RelId,
-        (old, new): (Val, Val),
-        (who, bundle): ((&str, &Val), &str),
+        old: Val,
+        new: Val,
+        who: Actor<'_>,
+        bundle: &str,
         grant: &Arc<Grant>,
     ) -> Result<(), Error> {
         let grant = Some(grant);
@@ -184,7 +186,8 @@ impl<R: Runtime> Entered<'_, R> {
     /// `Err` with the abort record's failure.
     pub(in super::super) fn commit_by(
         &self,
-        (id, tx): (TxnId, Txn),
+        id: TxnId,
+        tx: Txn,
         by: &CommitBy<'_>,
         grant: Option<&Arc<Grant>>,
     ) -> Result<Position, Result<Error, Error>> {
@@ -336,11 +339,14 @@ fn param_ty(w: &Type) -> Option<Ty> {
 pub(in crate::api) fn migration_commit_row(
     rewrite: &Rewritten<'_>,
     n: Numbered,
-    (role, principal): (&str, &str),
+    role: &str,
+    principal: &str,
 ) -> Result<Val, String> {
     let set = migration_change_set(
-        (rewrite.before, &rewrite.deleted),
-        (rewrite.after, &rewrite.inserted),
+        rewrite.before,
+        &rewrite.deleted,
+        rewrite.after,
+        &rewrite.inserted,
     )
     .map_err(|e| e.to_string())?;
     let digest = blake3::hash(&set);

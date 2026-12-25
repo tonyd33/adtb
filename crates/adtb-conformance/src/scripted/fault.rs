@@ -960,7 +960,7 @@ impl State {
             ..options.clone()
         };
         let got = ArchiveTarget::path(&restore.source).and_then(|source| {
-            restore_report_in(rt.clone(), (&source, None), &restore.to, point, &options)
+            restore_report_in(rt.clone(), &source, None, &restore.to, point, &options)
         });
         let got = match got {
             Ok(r) => {
@@ -988,7 +988,8 @@ pub(super) fn test_restore(
     rt: &SimRuntime,
     options: &OpenOptions,
     step: &Step,
-    (source, want): (&str, &Option<String>),
+    source: &str,
+    want: &Option<String>,
 ) -> Result<(), Differs> {
     let got = ArchiveTarget::path(source).and_then(|source| {
         let proved = prove_in(rt.clone(), &source, &Log::default(), options)?;

@@ -114,7 +114,8 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the tag `named` gives, `None` for a transaction its caller has not named.
-    pub(super) fn tag_of(&self, (tag, label): Named) -> Option<Tag> {
+    pub(super) fn tag_of(&self, named: Named) -> Option<Tag> {
+        let (tag, label) = named;
         tag.or_else(|| self.holder(&label))
     }
 

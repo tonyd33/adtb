@@ -238,9 +238,9 @@ pub(super) fn violated(
     rows: Vec<Val>,
 ) -> RejectReason {
     match super::wire::report(schema, row, &rows) {
-        Ok(wire) => RejectReason::Violated {
+        Ok((descriptor, body)) => RejectReason::Violated {
             constraint,
-            report: Report::new(row.clone(), rows, wire),
+            report: Report::new(row.clone(), rows, descriptor, body),
             redacted: 0,
         },
         Err(why) => unwired(Unwired::Report(constraint), why),

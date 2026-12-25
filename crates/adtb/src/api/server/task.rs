@@ -17,13 +17,12 @@ use crate::catalog::saturated;
 use crate::exec::{self, Entry, Grant, Refusal, Refused, Resumable, Stopped, Val};
 use crate::runtime::Runtime;
 
-use super::super::admitted::Admitted;
 use super::super::{
     CallOptions, CancelToken, Closes, Entered, Error, Limit, RejectReason, RetryReason,
 };
 use super::RoleSession;
 use super::activity::{Facts, Wait};
-use super::call::{Call, RoleCall, Work};
+use super::call::{Call, Submission};
 use super::requests::RequestId;
 use super::result::{Completion, Format, Layout, ResultBatch};
 use super::transaction::{Claim, Place};
@@ -566,8 +565,17 @@ impl<R: Runtime> RoleSession<R> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
             let (admitted, work, call, _open) =
-                self.admit_text(&e, (text, None, true), params, &opts)?;
-            submit(&e, (admitted, work), Some(call), opts, None)
+                self.admit_text(&e, text, None, true, params, &opts)?;
+            submit(
+                &e,
+                Submission {
+                    admitted,
+                    work,
+                    role_call: Some(call),
+                },
+                opts,
+                None,
+            )
         };
         submitted().map_err(served)
     }
@@ -605,13 +613,17 @@ pub(super) fn args_hash(schema: &Schema, params: &[(&str, &Ty, &Val)]) -> Result
 
 pub(super) fn submit<R: Runtime>(
     handle: &Handle<R>,
-    (admitted, work): (Admitted, Work),
-    role_call: Option<RoleCall<R>>,
+    submission: Submission<R>,
     opts: TaskOptions,
     txn: Option<Claim<R>>,
 ) -> Result<Task<R>, Error> {
+    let Submission {
+        admitted,
+        work,
+        role_call,
+    } = &submission;
     let request =
-        (handle.call()?).admit_call(admitted.prepared(), &work, role_call.as_ref(), &opts, &txn)?;
+        (handle.call()?).admit_call(admitted.prepared(), work, role_call.as_ref(), &opts, &txn)?;
     let entry = admitted.entry();
     let facts = role_call.as_ref().map(|c| {
         let (query, fingerprint) = admitted.prepared().fingerprint();
@@ -621,22 +633,11 @@ pub(super) fn submit<R: Runtime>(
         facts.checked(fingerprint);
         Arc::new(facts)
     });
-    launch(
-        handle,
-        (entry, None),
-        facts.clone(),
-        opts,
-        |shared, opts| {
-            Box::new(Call::new(
-                handle,
-                shared,
-                (admitted, work),
-                (role_call, facts),
-                opts,
-                (txn, request),
-            ))
-        },
-    )
+    launch(handle, entry, None, facts.clone(), opts, |shared, opts| {
+        Box::new(Call::new(
+            handle, shared, submission, facts, opts, txn, request,
+        ))
+    })
 }
 
 /// Admit the call `make` makes of its shared state and its options to the scheduler as a task
@@ -644,7 +645,8 @@ pub(super) fn submit<R: Runtime>(
 /// role's call.
 pub(super) fn launch<R: Runtime>(
     handle: &Handle<R>,
-    (entry, place): (Entry, Option<Place<R>>),
+    entry: Entry,
+    place: Option<Place<R>>,
     facts: Option<Arc<Facts>>,
     mut opts: TaskOptions,
     make: impl FnOnce(Arc<Shared<R>>, TaskOptions) -> Box<dyn Resumable>,
@@ -812,6 +814,7 @@ mod tests {
     use super::super::super::admitted::{Authority, Queued};
     use super::super::super::text::Prepared;
     use super::super::super::{CreateOptions, Database, Log, OWNER_ROLE, OpenOptions};
+    use super::super::call::{RoleCall, Work};
     use super::super::gate::Readmission;
     use super::super::tables::{CallOrigin, RoleId};
     use super::*;
@@ -968,8 +971,11 @@ mod tests {
             .expect("it is admitted");
         let task = submit(
             &db.engine,
-            (admitted, Work::Text),
-            Some(call),
+            Submission {
+                admitted,
+                work: Work::Text,
+                role_call: Some(call),
+            },
             TaskOptions::default(),
             None,
         )

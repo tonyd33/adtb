@@ -42,7 +42,7 @@ impl Ops<'_> {
                 self.run.messages.insert(Message::CallText);
                 let conn = Conn::ad_hoc(OWNER);
                 let op = text_op(body, None, None, false);
-                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                match client(&mut w.leg, self.rt, &conn, None, false, Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => replied(
                         c.call_text(body, Vec::new(), wire::CallOptions::default()),
@@ -63,7 +63,7 @@ impl Ops<'_> {
                 if cancelled {
                     self.run.messages.insert(Message::Cancel);
                 }
-                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                match client(&mut w.leg, self.rt, &conn, None, false, Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => {
                         let opts = wire::CallOptions {
@@ -118,7 +118,7 @@ impl Ops<'_> {
             "read_only": begin.read_only,
             "deferrable": begin.deferrable,
         });
-        let (out, id) = match client(&mut w.leg, self.rt, &conn, (bind, false), Sent::Op(op)) {
+        let (out, id) = match client(&mut w.leg, self.rt, &conn, bind, false, Sent::Op(op)) {
             Err(o) => (o, None),
             Ok(c) => match c.begin(&begin) {
                 Ok(id) => {
@@ -142,7 +142,7 @@ impl Ops<'_> {
                 Outcome::Unrun(format!("no transaction `{name}` is open"))
             }
             Some((txn, conn)) => {
-                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                match client(&mut w.leg, self.rt, &conn, None, false, Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => {
                         let commit = Commit {
@@ -179,7 +179,7 @@ impl Ops<'_> {
                 Outcome::Unrun(format!("no transaction `{name}` is open"))
             }
             Some((txn, conn)) => {
-                match client(&mut w.leg, self.rt, &conn, (None, false), Sent::Op(op)) {
+                match client(&mut w.leg, self.rt, &conn, None, false, Sent::Op(op)) {
                     Err(o) => o,
                     Ok(c) => match c.rollback(txn) {
                         Ok(end) => ended(Vec::new(), &end),

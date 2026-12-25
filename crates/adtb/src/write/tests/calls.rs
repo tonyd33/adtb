@@ -250,7 +250,7 @@ impl<R: Runtime> Resumable for Write<R> {
                     self.rerun = Some(rerun);
                     let (watched, on) = match on {
                         Awaited::Writer { xid, heap } => {
-                            (items.db.watch(tx.xid(), (xid, heap), waker), xid)
+                            (items.db.watch(tx.xid(), xid, heap, waker), xid)
                         }
                         Awaited::Gate(gate) => {
                             (Ok(items.db.watch_gate(tx.xid(), gate, waker)), gate.xid())
@@ -838,9 +838,11 @@ fn readied(rt: &SimRuntime, n: usize) -> Vec<(usize, usize)> {
     let got = (p.items.iter())
         .map(|&t| {
             let (bytes, allocations) = (adtb_heap_cap::charged(), adtb_heap_cap::allocations());
-            let stop = (write::Stop::unwaiting(), unbounded(), unbounded());
-            let stmt = super::super::eval::Stmt::new(&db, &tx, text, t, db.options, stop)
-                .unwrap_or_else(|e| panic!("statement {t:?} is ready: {e:?}"));
+            let stop = write::Stop::unwaiting();
+            let (grant, rows) = (unbounded(), unbounded());
+            let stmt =
+                super::super::eval::Stmt::new(&db, &tx, text, t, db.options, stop, grant, rows)
+                    .unwrap_or_else(|e| panic!("statement {t:?} is ready: {e:?}"));
             let got = (
                 adtb_heap_cap::charged() - bytes,
                 adtb_heap_cap::allocations() - allocations,

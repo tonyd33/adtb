@@ -1,3 +1,4 @@
+use super::ledger::LedgerHeap;
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
 use adtb_store::storage::{FILE_FORMAT, HEADER_LEN, Lsn, PageError, Pager, Pid};
@@ -69,7 +70,7 @@ pub(super) struct Root {
     /// The record of the retention window, by the owner of its pages and its root.
     pub record: (u32, Pid),
     /// The heaps of the ledger, the descriptors' and the seals', `Pid::NONE` until created.
-    pub ledger: [super::ledger::Named; 2],
+    pub ledger: [LedgerHeap; 2],
 }
 
 const COMMIT_LOG: usize = HEADER_LEN;
@@ -86,18 +87,15 @@ const LEDGER: usize = RECORD_ROOT + 8;
 /// The bytes naming one heap of the ledger: its id and root, its store's id and root.
 const LEDGER_HEAP: usize = 24;
 
-fn named_at(page: &[u8], at: usize) -> super::ledger::Named {
-    (
-        (u32_at(page, at), pid_at(page, at + 4)),
-        (u32_at(page, at + 12), pid_at(page, at + 16)),
-    )
+fn named_at(page: &[u8], at: usize) -> LedgerHeap {
+    LedgerHeap {
+        heap: (u32_at(page, at), pid_at(page, at + 4)),
+        large: (u32_at(page, at + 12), pid_at(page, at + 16)),
+    }
 }
 
-fn write_named(
-    page: &mut [u8],
-    at: usize,
-    ((id, root), (large, large_root)): super::ledger::Named,
-) {
+fn write_named(page: &mut [u8], at: usize, named: LedgerHeap) {
+    let ((id, root), (large, large_root)) = (named.heap, named.large);
     page[at..at + 4].copy_from_slice(&id.to_le_bytes());
     page[at + 4..at + 12].copy_from_slice(&root.get().to_le_bytes());
     page[at + 12..at + 16].copy_from_slice(&large.to_le_bytes());
@@ -127,7 +125,10 @@ impl Root {
             changing: Changing::None,
             sequences: Pid::NONE,
             record: (0, Pid::NONE),
-            ledger: [((0, Pid::NONE), (0, Pid::NONE)); 2],
+            ledger: [LedgerHeap {
+                heap: (0, Pid::NONE),
+                large: (0, Pid::NONE),
+            }; 2],
         }
     }
 
@@ -298,7 +299,7 @@ mod tests {
     use crate::test_world::options;
     use adtb_store::storage::{PageKind, Pager, Pid};
 
-    use super::{Changing, FORMAT, Root, Unbegun, Unended, begin, end, end_found};
+    use super::{Changing, FORMAT, LedgerHeap, Root, Unbegun, Unended, begin, end, end_found};
 
     #[test]
     fn the_root_page_round_trips() {
@@ -317,8 +318,14 @@ mod tests {
                 sequences: Pid::from_raw(77),
                 record: (72, Pid::from_raw(79)),
                 ledger: [
-                    ((80, Pid::from_raw(81)), (82, Pid::from_raw(83))),
-                    ((84, Pid::from_raw(85)), (86, Pid::from_raw(87))),
+                    LedgerHeap {
+                        heap: (80, Pid::from_raw(81)),
+                        large: (82, Pid::from_raw(83)),
+                    },
+                    LedgerHeap {
+                        heap: (84, Pid::from_raw(85)),
+                        large: (86, Pid::from_raw(87)),
+                    },
                 ],
             };
             let mut page = vec![0; 4096];

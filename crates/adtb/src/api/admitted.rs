@@ -192,7 +192,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let grant: Arc<exec::Grant> = self
             .db
-            .admit_entry((&entry, &admitted.ask), tx.and_then(Txn::xid), &stop)
+            .admit_entry(&entry, &admitted.ask, tx.and_then(Txn::xid), &stop)
             .map_err(|e| self.write_error(TxnId::NONE, e))?;
         Ok(Bounds {
             grant: Some(grant),

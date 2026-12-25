@@ -24,6 +24,7 @@ use super::super::text::Prepared;
 use super::super::txn::{TxnOptions, expired};
 use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
+use super::call::Submission;
 use super::deferring::Deferring;
 use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
 use super::result::Completion;
@@ -555,13 +556,13 @@ fn commit_open<R: Runtime>(
         origin: &CallOrigin::Interactive,
     };
     let recorded = match &mut request {
-        Some(r) => r.record(e, (open.id, &tx), (requests::no_rows(), 1), None),
+        Some(r) => r.record(e, open.id, &tx, requests::no_rows(), 1, None),
         None => Ok(()),
     };
     if let Err(err) = recorded {
         return Err(either(e.abandon(open.id, *tx, || err)));
     }
-    let at = e.commit_by((open.id, *tx), &by, None).map_err(either)?;
+    let at = e.commit_by(open.id, *tx, &by, None).map_err(either)?;
     if let Some(r) = request {
         r.committed(Position::from(at));
     }
@@ -656,7 +657,7 @@ impl<R: Runtime> Through<'_, R> {
             class: entry.priority,
             deferring: None,
         };
-        control(&handle, (entry, false), Act::Begin(Box::new(begin)))
+        control(&handle, entry, false, Act::Begin(Box::new(begin)))
     }
 
     fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
@@ -678,7 +679,7 @@ impl<R: Runtime> Through<'_, R> {
                         let from = self.session.live.caller();
                         let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
                         let entry = queued.entry(&handle.enter().rt);
-                        return control(&handle, (entry, false), Act::Resent(resent));
+                        return control(&handle, entry, false, Act::Resent(resent));
                     }
                 }
             }
@@ -700,13 +701,14 @@ impl<R: Runtime> Through<'_, R> {
             commit,
             request,
         };
-        control(&handle, (entry, past), act)
+        control(&handle, entry, past, act)
     }
 
     fn submit_text(
         &self,
         txn: TxnId,
-        (text, params): (&str, &[(&str, Ty, Val)]),
+        text: &str,
+        params: &[(&str, Ty, Val)],
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
         let e = self.engine()?;
@@ -715,14 +717,15 @@ impl<R: Runtime> Through<'_, R> {
         if opts.request.is_some() {
             return Err(requests::numbered_in_txn());
         }
-        unchecked::submit(&e, self.session, claim, (text, params), opts)
+        unchecked::submit(&e, self.session, claim, text, params, opts)
     }
 }
 
 /// Admit `act` to the scheduler as a task queued at `entry`, past the admission bounds when `past`.
 fn control<R: Runtime>(
     handle: &Handle<R>,
-    (entry, past): (Entry, bool),
+    entry: Entry,
+    past: bool,
     act: Act<R>,
 ) -> Result<Task<R>, Error> {
     let e = handle.call()?;
@@ -789,7 +792,7 @@ impl<R: Runtime> RoleSession<R> {
         params: &[(&str, Ty, Val)],
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
-        (self.through().submit_text(txn, (text, params), opts)).map_err(served)
+        (self.through().submit_text(txn, text, params, opts)).map_err(served)
     }
 
     /// Commit transaction `txn` as a task, refused as
@@ -844,7 +847,16 @@ impl<R: Runtime> RoleBinding<R> {
             let read_only = Some(claim.open().read_only);
             let (admitted, work, call, _open) =
                 self.admit_registered(&e, ordinal, &args, &opts, read_only)?;
-            submit(&e, (admitted, work), Some(call), opts, Some(claim))
+            submit(
+                &e,
+                Submission {
+                    admitted,
+                    work,
+                    role_call: Some(call),
+                },
+                opts,
+                Some(claim),
+            )
         };
         submitted().map_err(served)
     }
@@ -858,7 +870,7 @@ impl<R: Runtime> RoleBinding<R> {
         params: &[(&str, Ty, Val)],
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
-        (self.through().submit_text(txn, (text, params), opts)).map_err(served)
+        (self.through().submit_text(txn, text, params, opts)).map_err(served)
     }
 
     /// Commit transaction `txn` as [`RoleSession::commit`] does.

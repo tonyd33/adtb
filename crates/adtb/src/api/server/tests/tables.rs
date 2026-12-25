@@ -921,7 +921,8 @@ fn a_bundle_with_no_text_cannot_be_read_until_it_is_presented_or_retired() {
                 "revoke",
                 &grants,
                 &deleted,
-                ("owner", crate::api::OWNER_ID),
+                "owner",
+                crate::api::OWNER_ID,
             )
         });
         refused_invalid(

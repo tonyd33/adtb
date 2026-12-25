@@ -190,7 +190,7 @@ pub fn read_rows(
     bytes: &[u8],
 ) -> Result<Vec<Val>, IpcError> {
     let mut out = Vec::new();
-    arrows::each_batch(schema, (rel, ctor), (bytes, bytes.len()), |rows| {
+    arrows::each_batch(schema, rel, ctor, bytes, bytes.len(), |rows| {
         out.extend(rows);
         Ok(())
     })?;

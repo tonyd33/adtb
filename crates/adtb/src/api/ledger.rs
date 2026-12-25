@@ -61,7 +61,8 @@ fn hash_position(h: &mut blake3::Hasher, p: At) {
 pub(super) fn block_hash(
     previous: &[u8; 32],
     number: u64,
-    (first, last): (At, At),
+    first: At,
+    last: At,
     root: &[u8; 32],
 ) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
@@ -645,13 +646,14 @@ impl<R: Runtime> Sealer<R> {
         let root = merkle_root(&entries);
         let number = anchor.map_or(0, |a| a.number + 1);
         let previous = anchor.map_or([0; 32], |a| a.hash);
-        let bounds = (first.position, end.position);
+        let (first, last) = (first.position, end.position);
+
         let seal = Seal {
             number,
-            first: bounds.0,
-            last: bounds.1,
+            first,
+            last,
             version: CATALOG_VERSION,
-            hash: block_hash(&previous, number, bounds, &root),
+            hash: block_hash(&previous, number, first, last, &root),
             entries,
             root,
         };

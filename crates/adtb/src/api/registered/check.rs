@@ -144,7 +144,8 @@ struct Binding {
 fn entry(
     name: &str,
     kind: Callable,
-    (terms, source): (Terms, EntryText),
+    terms: Terms,
+    source: EntryText,
     body: Tm,
     binding: Binding,
 ) -> Result<Entry, Error> {
@@ -206,7 +207,7 @@ fn declared(
         unit,
     };
     let (terms, _, body) = n.into_parts();
-    entry(name, kind, (terms, EntryText::File), body, binding)
+    entry(name, kind, terms, EntryText::File, body, binding)
 }
 
 /// Returns whether `t` writes and the `retry n` of the `transact` block it is.
@@ -272,7 +273,7 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
     };
     let (terms, ..) = normal.into_parts();
     let source = EntryText::Import(f.span());
-    let mut e = entry(&f.name.text, Callable::Fn, (terms, source), body, binding)?;
+    let mut e = entry(&f.name.text, Callable::Fn, terms, source, body, binding)?;
     e.row.signature = format!("({}) -> {}", shown.join(", "), schema.show_ty(&def.result));
     e.row.text = format!("import fn {written}");
     e.function = schema.ids().function_id(id).map(CatFunctionId::raw);
@@ -344,7 +345,8 @@ pub(in crate::api) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error
             schema,
             TxnId::NONE,
             e.into(),
-            (|_: &BTreeMap<_, _>| String::new(), |_| None),
+            |_: &BTreeMap<_, _>| String::new(),
+            |_| None,
         ),
     }
 }

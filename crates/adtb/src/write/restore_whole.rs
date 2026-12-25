@@ -47,7 +47,8 @@ pub(super) fn write<R: Runtime, E>(
     let grant = db
         .admit_grant(
             Priority::AdHoc,
-            (db.rt.now(), None),
+            db.rt.now(),
+            None,
             &Stop::parking(OwnThread::held_by(HeldWait::PrivateDatabase)),
         )
         .map_err(&failed)?;
@@ -65,7 +66,7 @@ pub(super) fn check<R: Runtime>(
     viol: &mut Violations,
 ) -> Result<(), Error> {
     for &(r, id, ix, name) in duplicated {
-        duplicates(stmt, r, (id, ix, name), viol)?;
+        duplicates(stmt, r, id, ix, name, viol)?;
     }
     for r in rels {
         let mut set = ChangeSet::new(&unbounded());
@@ -82,7 +83,9 @@ pub(super) fn check<R: Runtime>(
 fn duplicates<R: Runtime>(
     stmt: &Stmt<'_, R>,
     rel: RelId,
-    (id, ix, name): (IndexId, &Indexed, &str),
+    id: IndexId,
+    ix: &Indexed,
+    name: &str,
     viol: &mut Violations,
 ) -> Result<(), Error> {
     let r = stmt.rel(rel);
@@ -112,7 +115,8 @@ fn duplicates<R: Runtime>(
         violate(
             viol,
             Violator::Unique(id),
-            (name, &r.elem),
+            name,
+            &r.elem,
             shared(groups.values()),
         )?;
     }

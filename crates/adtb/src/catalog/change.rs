@@ -284,7 +284,7 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
             let rows = match ctor_index(a, ra, cid) {
                 Some(ca) => {
                     let fill = |fid| moved.fills.get(&(rid, cid, fid));
-                    match carried(&types, (ra, ca), (rb, cb), &ctors[&cid], fill) {
+                    match carried(&types, ra, ca, rb, cb, &ctors[&cid], fill) {
                         Ok(rows) => rows,
                         Err(Failed::Refused(e)) => {
                             why.push(format!("{name}: {e}"));
@@ -368,13 +368,15 @@ enum Part<'m> {
     Missing(String),
 }
 
-/// Returns `rows`, rows of constructor `from.1` of relation `from.0` of `types.a`, as rows of
-/// constructor `to.1` of relation `to.0` of `types.b`: each field the fill `fill` gives for its id
+/// Returns `rows`, rows of constructor `from_ctor` of relation `from` of `types.a`, as rows of
+/// constructor `to_ctor` of relation `to` of `types.b`: each field the fill `fill` gives for its id
 /// from the row, each other field the row has by id converted.
 fn carried<'m>(
     types: &Types<'m>,
-    from: (RelId, u32),
-    to: (RelId, u32),
+    from: RelId,
+    from_ctor: u32,
+    to: RelId,
+    to_ctor: u32,
     rows: &[Vec<Value>],
     fill: impl Fn(CatFieldId) -> Option<&'m Box<Fill<'static>>>,
 ) -> Result<Vec<Vec<Value>>, Failed> {
@@ -382,11 +384,11 @@ fn carried<'m>(
         return Ok(Vec::new());
     }
     let (a, b) = (types.a, types.b);
-    let fields_a = fields(a, from.0, from.1);
-    let tys_a = exec::row(a, from.0, from.1);
-    let parts = fields(b, to.0, to.1)
+    let fields_a = fields(a, from, from_ctor);
+    let tys_a = exec::row(a, from, from_ctor);
+    let parts = fields(b, to, to_ctor)
         .into_iter()
-        .zip(exec::row(b, to.0, to.1))
+        .zip(exec::row(b, to, to_ctor))
         .map(|(t, (_, tb))| {
             let id = t.id.ok_or_else(|| Broken::NoFieldId(t.name.clone()))?;
             if let Some(f) = fill(id) {

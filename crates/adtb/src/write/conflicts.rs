@@ -43,7 +43,7 @@ impl<R: Runtime> Database<R> {
 
     /// Log the failure `c` of the transaction `tag` names, on the constructor relation whose
     /// keys are `relation` and `ctor`.
-    pub(super) fn log_conflict(&self, tag: Tag, c: &Conflict, (relation, ctor): (Val, Val)) {
+    pub(super) fn log_conflict(&self, tag: Tag, c: &Conflict, relation: Val, ctor: Val) {
         let keep = self.conflicts.keep.load(Ordering::Relaxed);
         if keep == 0 {
             return;

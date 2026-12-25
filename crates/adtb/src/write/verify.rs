@@ -202,6 +202,15 @@ impl<R: Runtime> Drop for VerifySnapshot<'_, R> {
     }
 }
 
+/// An index whose entries have been read, under check against the rows of its heaps.
+struct UnderCheck<'a> {
+    index: u64,
+    stored: &'a Index,
+    ix: &'a Indexed,
+    /// What its entries hold.
+    held: &'a Held,
+}
+
 /// What one index holds, keyed as the rows of its constructors key it.
 type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
 
@@ -473,18 +482,14 @@ impl<R: Runtime> Database<R> {
             .admit(self.grant)
             .expect("a budget admits its whole limit");
         let mut keyed = rule.map(|_| Keyed::new(self, &grant));
+        let under = UnderCheck {
+            index,
+            stored: &stored.index,
+            ix,
+            held: &held,
+        };
         for (&ctor, &c) in &stored.ctors {
-            let heap = &self.bindings.heaps()[&r.ctors[c as usize].heap].heap;
-            self.check_rows(
-                tx,
-                r,
-                (index, &stored.index),
-                ix,
-                (ctor, c),
-                heap,
-                (&held, keyed.as_mut()),
-                out,
-            )?;
+            self.check_rows(tx, r, &under, ctor, c, keyed.as_mut(), out)?;
         }
         if let (Some(rule), Some(keyed)) = (rule, keyed) {
             out.extend(self.duplicated(r, rule, keyed)?);
@@ -528,21 +533,23 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site; removing it needs a struct of the index under check"
-    )]
     fn check_rows(
         &self,
         tx: &Txn,
         r: &Rel,
-        (index, stored): (u64, &Index),
-        ix: &Indexed,
-        (ctor, c): (CtorId, u32),
-        heap: &Heap,
-        (held, mut keyed): (&Held, Option<&mut Keyed<R>>),
+        under: &UnderCheck<'_>,
+        ctor: CtorId,
+        c: u32,
+        mut keyed: Option<&mut Keyed<R>>,
         out: &mut Vec<Found>,
     ) -> Result<(), Error> {
+        let UnderCheck {
+            index,
+            stored,
+            ix,
+            held,
+        } = *under;
+        let heap = &self.bindings.heaps()[&r.ctors[c as usize].heap].heap;
         let schema = stored.schema();
         let types: Vec<_> = schema.components().iter().map(|(t, _)| t.clone()).collect();
         let mut missing = Vec::new();
@@ -554,7 +561,7 @@ impl<R: Runtime> Database<R> {
             if let Some(keyed) = keyed.as_deref_mut() {
                 let row = Val::ctor(c, from_stored_row(&r.ctors[c as usize].convs, &v.row)?);
                 let tid = [&v.tid.page().to_be_bytes()[..], &v.tid.slot().to_be_bytes()].concat();
-                keyed.insert(encoded.clone(), (Val::Bytes(tid.into()), row))?;
+                keyed.insert(encoded.clone(), Val::Bytes(tid.into()), row)?;
             }
             if !roots
                 .into_iter()

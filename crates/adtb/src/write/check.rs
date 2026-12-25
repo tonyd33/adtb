@@ -125,7 +125,7 @@ impl<R: Runtime> Stmt<'_, R> {
                     {
                         let row = &self.rel(r).elem;
                         let name = self.field_name(r, c, f);
-                        violate(viol, reference(r, c, f), (&name, row), [u.clone()])?;
+                        violate(viol, reference(r, c, f), &name, row, [u.clone()])?;
                     }
                 }
             }
@@ -170,7 +170,7 @@ impl<R: Runtime> Stmt<'_, R> {
                     }
                     Val::Set(report) => {
                         let of = Violator::Denial(d.of());
-                        violate(viol, of, (&d.name, &d.row), report.iter().cloned())?;
+                        violate(viol, of, &d.name, &d.row, report.iter().cloned())?;
                     }
                     other => {
                         return Err(Broken::DenialNotSet(other).into());
@@ -200,7 +200,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 {
                     let name = self.field_name(*r, *c, f);
                     let row = &self.rel(*r).elem;
-                    violate(viol, reference(*r, *c, f), (&name, row), [n.clone()])?;
+                    violate(viol, reference(*r, *c, f), &name, row, [n.clone()])?;
                 }
             }
         }
@@ -225,7 +225,7 @@ impl<R: Runtime> Stmt<'_, R> {
                             .truth()?
                         {
                             let name = domain_name(schema, *def);
-                            violate(viol, Violator::Domain(*def), (&name, ty), [v.clone()])?;
+                            violate(viol, Violator::Domain(*def), &name, ty, [v.clone()])?;
                         }
                     }
                     self.check_domains(v, &base.subst(args), viol)

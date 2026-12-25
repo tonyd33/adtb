@@ -393,7 +393,6 @@
 "crates/adtb/src/write/apply.rs" = 1
 "crates/adtb/src/write/schema.rs" = 1
 "crates/adtb/src/write/tests/commits.rs" = 3
-"crates/adtb/src/write/verify.rs" = 1
 "xtask/src/check.rs" = 1
 
 [stops_early_judgements]

@@ -193,7 +193,7 @@ impl<R: Runtime> Windows<R> {
     /// deletion on. A changed length closes the open window now and writes it as
     /// [`Windows::close_early`] does, opens the next of the new length, none at 0, and drops the
     /// counts made while no window was open. A failed write stays owed to the next tick.
-    pub(super) fn configure(&self, (length, keep): (Duration, Duration)) {
+    pub(super) fn configure(&self, length: Duration, keep: Duration) {
         let now = micros(self.verifier.pager.wall());
         let mut st = self.state.lock(&self.verifier.rt);
         let length = saturated(length.as_micros());
@@ -203,8 +203,8 @@ impl<R: Runtime> Windows<R> {
         }
         st.length = length;
         match st.open {
-            Some((start, _)) => self.close(&mut st, (start, now.saturating_sub(start).max(0))),
-            None => drop(self.verifier.db.close_window((now, 0))),
+            Some((start, _)) => self.close(&mut st, start, now.saturating_sub(start).max(0)),
+            None => drop(self.verifier.db.close_window(now, 0)),
         }
         st.open = st.opening(now);
         // A failed write stays owed and the next tick writes it.
@@ -231,7 +231,7 @@ impl<R: Runtime> Windows<R> {
         let mut st = self.state.lock(&self.verifier.rt);
         match st.open {
             Some((start, length)) if start.saturating_add(length) <= now => {
-                self.close(&mut st, (start, length));
+                self.close(&mut st, start, length);
                 let end = start.saturating_add(length);
                 st.open = (st.length > 0).then(|| {
                     let skipped = now.saturating_sub(end) / st.length;
@@ -240,7 +240,7 @@ impl<R: Runtime> Windows<R> {
             }
             Some(_) => {}
             None => {
-                self.verifier.db.close_window((now, 0));
+                self.verifier.db.close_window(now, 0);
                 st.open = st.opening(now);
             }
         }
@@ -256,7 +256,7 @@ impl<R: Runtime> Windows<R> {
         let now = micros(self.verifier.pager.wall());
         let mut st = self.state.lock(&self.verifier.rt);
         if let Some((start, _)) = st.open {
-            self.close(&mut st, (start, now.saturating_sub(start).max(0)));
+            self.close(&mut st, start, now.saturating_sub(start).max(0));
         }
         st.open = st.opening(now);
         self.keep(&mut st, now, false)
@@ -264,8 +264,8 @@ impl<R: Runtime> Windows<R> {
     }
 
     /// Owe the file the rows of the window from `start` of length `length`.
-    fn close(&self, st: &mut State, (start, length): (i64, i64)) {
-        let rows = self.verifier.db.close_window((start, length));
+    fn close(&self, st: &mut State, start: i64, length: i64) {
+        let rows = self.verifier.db.close_window(start, length);
         st.last = Some((start, start.saturating_add(length)));
         if !rows.is_empty() {
             st.owed.insert(start, rows);
@@ -354,10 +354,10 @@ impl<R: Runtime> Windows<R> {
         v.write_kept(|w| {
             let txns = v.db.txns();
             for &s in gone {
-                (v.catalog).replace_kept(&v.pager, txns, w, (self.relation, &group(s)), &[])?;
+                (v.catalog).replace_kept(&v.pager, txns, w, self.relation, &group(s), &[])?;
             }
             for (s, rows) in owed {
-                (v.catalog).replace_kept(&v.pager, txns, w, (self.relation, &group(*s)), rows)?;
+                (v.catalog).replace_kept(&v.pager, txns, w, self.relation, &group(*s), rows)?;
             }
             Ok(())
         })

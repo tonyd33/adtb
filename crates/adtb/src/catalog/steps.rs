@@ -64,7 +64,7 @@ pub(super) fn placed(schema: &Schema, data: &Data) -> Placed {
     for (&rid, ctors) in data {
         for (&cid, rows) in ctors {
             for row in rows {
-                if let Some(key) = row_key(schema, (rid, cid), row) {
+                if let Some(key) = row_key(schema, rid, cid, row) {
                     out.entry((rid, key)).or_default().insert(cid);
                 }
             }
@@ -77,7 +77,8 @@ pub(super) fn placed(schema: &Schema, data: &Data) -> Placed {
 /// of `schema`, or `None` when `schema` holds no such constructor.
 pub(super) fn row_key(
     schema: &Schema,
-    (rid, cid): (CatRelId, CatCtorId),
+    rid: CatRelId,
+    cid: CatCtorId,
     row: &[Value],
 ) -> Option<Vec<Value>> {
     let r = relation(schema, rid)?;
@@ -98,7 +99,8 @@ impl Stepped<'_> {
         &self,
         before: &Schema,
         id: CatIndexId,
-        (rows, placed): (&[PlacedRow], &[Placed]),
+        rows: &[PlacedRow],
+        placed: &[Placed],
     ) -> Result<Option<usize>, Error> {
         let mut ids = BTreeSet::from([id]);
         let mut was: Vec<BTreeSet<CatCtorId>> =

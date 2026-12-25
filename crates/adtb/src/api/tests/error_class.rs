@@ -862,7 +862,8 @@ fn each_failure_is_of_its_class_and_ends_and_replies_as_its_row_states() {
                 &schema,
                 TxnId::from_raw(7),
                 write::Mapped::unmapped_for_test(error),
-                (|_: &BTreeMap<_, _>| NAMES.into(), |_| None),
+                |_: &BTreeMap<_, _>| NAMES.into(),
+                |_| None,
             )
         });
         if got_class != class || got_ends != ends || got != reply {

@@ -58,7 +58,8 @@ impl<'e, R: Runtime> Calls<'e, R> {
         let mut reread = self.reread.borrow_mut();
         let got = reread.entry(name.clone()).or_insert_with(|| {
             let over = Over::new(
-                (&self.e.source, &self.e.compiled),
+                &self.e.source,
+                &self.e.compiled,
                 &self.e.hash,
                 &self.e.held_keys,
             );
@@ -125,8 +126,8 @@ impl<'e, R: Runtime> Calls<'e, R> {
 }
 
 impl<R: Runtime> Calls<'_, R> {
-    /// Refuse deleting the rows `deleted` of `grants` from `grantee`, naming each live bundle
-    /// `grantee` owns that lacks after it what it uses. A deleted call grant or capability other
+    /// Refuse deleting the rows `deleted` of `grants` from role `name`, of id `id`, naming each
+    /// live bundle it owns that lacks after it what it uses. A deleted call grant or capability other
     /// than `read_files` looks at no bundle.
     ///
     /// Fail with `Invalid`, also for such a bundle with callables whose text cannot be read.
@@ -135,9 +136,9 @@ impl<R: Runtime> Calls<'_, R> {
         text: &str,
         grants: &[Grant],
         deleted: &BTreeSet<i64>,
-        grantee: (&str, i64),
+        name: &str,
+        id: i64,
     ) -> Result<(), Error> {
-        let (name, id) = grantee;
         let counts = |g: &Grant| {
             g.privilege == Privilege::Capability(Capability::ReadFiles)
                 || (g.privilege != Privilege::Call && g.target.is_some())
@@ -305,7 +306,8 @@ impl<R: Runtime> Giving<'_, R> {
             self.tx,
             self.t,
             rows,
-            (&self.session.name, self.grantee),
+            &self.session.name,
+            self.grantee,
             capability,
             self.grant_option,
         )
@@ -517,6 +519,14 @@ impl<R: Runtime> Giving<'_, R> {
     }
 }
 
+/// A grant statement: its text, what the text parses as and the role it names after `to`.
+#[derive(Clone, Copy)]
+struct Written<'a> {
+    text: &'a str,
+    statement: &'a Statement,
+    grantee: &'a str,
+}
+
 impl<R: Runtime> RoleAuthority<R> {
     /// Run the deployment grant statement `text` as `session`'s role, with one `Grant` audit row.
     ///
@@ -538,8 +548,13 @@ impl<R: Runtime> RoleAuthority<R> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &e.call()?;
         let _writer = e.own_writer()?;
+        let written = Written {
+            text,
+            statement: &statement,
+            grantee: &grantee,
+        };
         store::run(e, true, &mut |e, tx, id, changes| {
-            self.grant_in(e, tx, id, changes, (session, &statement, &grantee, text))
+            self.grant_in(e, tx, id, changes, session, &written)
         })
     }
 
@@ -549,8 +564,14 @@ impl<R: Runtime> RoleAuthority<R> {
         tx: &Txn,
         id: super::TxnId,
         changes: &mut Changes,
-        (session, statement, grantee, text): (&RoleSession<R>, &Statement, &str, &str),
+        session: &RoleSession<R>,
+        written: &Written<'_>,
     ) -> Result<(), Error> {
+        let Written {
+            text,
+            statement,
+            grantee,
+        } = *written;
         let t = Tables::new(e.schema(), id, None);
         self.checked(session, &t, e, tx)?;
         let calls = Calls::new(e);

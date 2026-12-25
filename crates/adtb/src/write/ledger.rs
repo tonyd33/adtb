@@ -21,7 +21,7 @@ impl<R: Runtime> Database<R> {
             .ok_or(Broken::CommitRow("a running transaction holds a snapshot"))?;
         let seen = self
             .structures
-            .ledger_seen(&self.pager, &self.session.txns, (hold, tx.xid));
+            .ledger_seen(&self.pager, &self.session.txns, hold, tx.xid);
         Ok(seen?)
     }
 
@@ -45,7 +45,7 @@ impl<R: Runtime> Database<R> {
             .xid
             .ok_or(Broken::CommitRow("a transaction that writes has an id"))?;
         let removed =
-            (self.structures).ledger_remove(&self.pager, &self.session.txns, (hold, x), gone);
+            (self.structures).ledger_remove(&self.pager, &self.session.txns, hold, x, gone);
         Ok(removed?)
     }
 }

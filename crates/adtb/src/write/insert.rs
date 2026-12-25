@@ -80,7 +80,7 @@ impl<R: Runtime> Stmt<'_, R> {
                             Some((x, *rel, src, body))
                         }
                         Some(Input::File { .. }) => {
-                            return self.file_records(v, (x, body), env, rejected);
+                            return self.file_records(v, x, body, env, rejected);
                         }
                         None => None,
                     },
@@ -145,7 +145,8 @@ impl<R: Runtime> Stmt<'_, R> {
     fn file_records(
         &self,
         scan: Var,
-        (x, body): (Var, Tm),
+        x: Var,
+        body: Tm,
         env: &Env,
         mut rejected: Option<&mut Held<Vec<Rejected>>>,
     ) -> Result<Held<BTreeSet<Val>>, Error> {

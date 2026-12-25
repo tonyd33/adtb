@@ -480,7 +480,7 @@ impl Script {
                 let done = self.resolved(first).and_then(|step| match &step.head {
                     Head::Restore(r) => self.faults.restore(rt, &self.options, &step, r),
                     Head::Prove { source, want } => {
-                        fault::test_restore(rt, &self.options, &step, (source, want))
+                        fault::test_restore(rt, &self.options, &step, source, want)
                     }
                     _ => unreachable!("a resolved step keeps its head"),
                 });
@@ -934,12 +934,12 @@ impl Script {
                 first.map_or(Ok(()), Err)
             }
             Head::Prove { source, want } => {
-                fault::test_restore(rt, &self.options, step, (source, want))
+                fault::test_restore(rt, &self.options, step, source, want)
             }
             Head::ProbeChecks(name) => plan::checks(db, step, name),
             Head::ProbeWire => wire::result_type(db, step),
             Head::ProbeArrow => wire::arrow(db, step),
-            Head::Task { name, act } => task::acted(rt, db, &mut self.tasks, step, (name, act)),
+            Head::Task { name, act } => task::acted(rt, db, &mut self.tasks, step, name, act),
             Head::ProbeChecked(probe) => checked::held(db)
                 .map_err(|e| Differs::at(step, e))
                 .and_then(|c| checked::compare(&c, step, probe)),
@@ -1045,7 +1045,7 @@ pub fn checked_file(
     } else {
         (ran(), Run::default())
     };
-    let tally = parity.then(|| wire_parity((root, path), &steps, noted, ran.stopped, export));
+    let tally = parity.then(|| wire_parity(root, path, &steps, noted, ran.stopped, export));
     let Some(instants) = instants else {
         return (ran.found, tally);
     };
@@ -1072,7 +1072,8 @@ pub fn checked_file(
 /// Returns what comparing `process`, the operations the in-process run of `steps` noted, ending
 /// early as `stopped` says, with a run of them through the client finds.
 fn wire_parity(
-    (root, path): (&Path, &Path),
+    root: &Path,
+    path: &Path,
     steps: &[Step],
     mut process: Run,
     stopped: Option<String>,
@@ -1137,7 +1138,7 @@ fn wire_parity(
         t.cut = cut_at;
     }
     if let Some(dir) = export {
-        let (export, typed) = exported((root, path), steps, (&process, &over), dir);
+        let (export, typed) = exported(root, path, steps, &process, &over, dir);
         t.export = Some(export);
         t.typed = typed;
     }
@@ -1147,9 +1148,11 @@ fn wire_parity(
 /// Returns what the export of the trace of the script `steps` at `path` under `root` writes
 /// under `dir`, from `process` and `wire`, its runs in process and over the wire.
 fn exported(
-    (root, path): (&Path, &Path),
+    root: &Path,
+    path: &Path,
     steps: &[Step],
-    (process, wire): (&Run, &Run),
+    process: &Run,
+    wire: &Run,
     dir: &Path,
 ) -> (parity::Export, usize) {
     let kinds: Vec<Option<String>> = steps.iter().map(|s| unformed(s, steps)).collect();

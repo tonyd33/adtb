@@ -273,9 +273,9 @@ impl<R: Runtime> Database<R> {
                 .serialization_failures += 1;
             let of = (self.constructor_relations().into_iter()).find(|o| o.heap == h);
             if let Some(of) = of
-                && let Ok(keys) = self.keys(of)
+                && let Ok((relation, ctor)) = self.keys(of)
             {
-                self.log_conflict(tag, &c, keys);
+                self.log_conflict(tag, &c, relation, ctor);
             }
         }
         Error::Serialization {
@@ -317,7 +317,8 @@ impl<R: Runtime> Database<R> {
     /// Returns the statistics of the rows of `of` the snapshot `hold` reads, taken at `at`.
     fn scan_stats(
         &self,
-        (hold, at): (&Hold, i64),
+        hold: &Hold,
+        at: i64,
         of: Of,
         pace: &mut dyn FnMut() -> bool,
     ) -> Result<Gathered, Error> {
@@ -596,7 +597,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
             heaps.entry(of.heap).or_default().pending = Some((0, 0));
             hold
         };
-        let scanned = db.scan_stats((&hold, db.wall_micros()), of, pace);
+        let scanned = db.scan_stats(&hold, db.wall_micros(), of, pace);
         drop(hold);
         let mut heaps = db.stats.heaps.lock(&db.rt);
         let kept = heaps.entry(of.heap).or_default();

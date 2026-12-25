@@ -58,7 +58,7 @@ impl Catalog {
         r: RelId,
     ) -> Result<Vec<(u32, Vec<Value>)>, Error> {
         let hold = txns.take(Scope::Every)?;
-        let rows = self.rows(&Snapshot::new(pager, txns, (&hold, None)), r);
+        let rows = self.rows(&Snapshot::new(pager, txns, &hold, None), r);
         drop(hold);
         rows
     }

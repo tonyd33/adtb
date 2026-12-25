@@ -95,7 +95,9 @@ impl<R: Runtime> Database<R> {
             super::Origin::AdHoc => Arc::new(self.program(
                 text.schema,
                 terms.valid(),
-                (root, text.items.kind(), text.items.pasts()),
+                root,
+                text.items.kind(),
+                text.items.pasts(),
             )?),
         };
         let options = exec::Options {

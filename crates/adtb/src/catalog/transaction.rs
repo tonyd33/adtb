@@ -123,7 +123,9 @@ impl<'a, R: Runtime> Change<'a, R> {
     /// and every mark of `release` kept.
     pub(super) fn commit_naming(
         self,
-        (root, release, stamps): (Pid, Option<Release>, &[Stamp]),
+        root: Pid,
+        release: Option<Release>,
+        stamps: &[Stamp],
         also: impl FnOnce(&mut Root),
     ) -> Result<Landed<'a>, Error> {
         let Change { begun, m, mark } = self;

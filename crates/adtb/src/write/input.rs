@@ -117,7 +117,8 @@ pub(super) fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTre
 pub(super) fn named_at(
     schema: &Committed,
     source: &Source,
-    (v, path): (u64, &str),
+    v: u64,
+    path: &str,
 ) -> Result<Committed, Error> {
     let at = catalog::source_at(source, v)
         .and_then(|s| s.schema().ok())
@@ -257,7 +258,9 @@ impl Local {
         schema: &Committed,
         files: &Disk,
         confined: bool,
-        (format, path, row): (FileFormat, &str, &Ty),
+        format: FileFormat,
+        path: &str,
+        row: &Ty,
     ) -> Result<Vec<Record<Val>>, Error> {
         let unreadable = |source: String, detail: String| {
             Error::Exec(exec::Error::Rejected {

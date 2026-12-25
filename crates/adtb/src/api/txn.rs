@@ -346,7 +346,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         on_ready: impl FnOnce(),
     ) -> Result<Evaluated<Vec<DynRows>>, Error> {
         let lent = self.take(e)?;
-        match self.run_taken(e, lent.txn(), (admitted, at), opts, on_ready) {
+        match self.run_taken(e, lent.txn(), admitted, at, opts, on_ready) {
             Ok(rows) => Ok(rows),
             Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
             Err(Failed { error, ends: false }) => Err(error),
@@ -359,7 +359,8 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         &mut self,
         e: &Entered<'_, R>,
         tx: &Txn,
-        (admitted, at): (&Admitted, RunsAt),
+        admitted: &Admitted,
+        at: RunsAt,
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
     ) -> Result<Evaluated<Vec<DynRows>>, Failed> {
@@ -396,7 +397,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         let carried = self.carried.admit(at, admitted.prepared());
         let mut call = carried.map_err(Failed::kept)?;
         on_ready();
-        let ran = e.statements(self.id, tx, admitted, &mut call.local, (bounds, own));
+        let ran = e.statements(self.id, tx, admitted, &mut call.local, bounds, own);
         let reply = ran.as_ref().map(|_| ()).map_err(|failed| &failed.error);
         self.carried.leave(call, reply);
         let value = ran.map_err(|failed| Failed {
@@ -421,7 +422,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             caller: &self.caller,
             origin: &CallOrigin::Interactive,
         };
-        (e.commit_by((self.id, *tx), &by, None))
+        (e.commit_by(self.id, *tx, &by, None))
             .map(Position::from)
             .map_err(write::either)
     }

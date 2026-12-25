@@ -738,7 +738,7 @@ fn each_error_has_its_value_under_the_shipped_and_the_reversed_prelude() {
         }
         let violated = reject(RejectReason::Violated {
             constraint: text("shop::paid"),
-            report: Report::new(Ty::Base(Base::I64), Vec::new(), (vec![0x04], vec![0])),
+            report: Report::new(Ty::Base(Base::I64), Vec::new(), vec![0x04], vec![0]),
             redacted: 2,
         });
         let want = r#"Rejected { reason: Violated { constraint: "shop::paid", report: Report(0x0400), redacted: 2 } }"#;

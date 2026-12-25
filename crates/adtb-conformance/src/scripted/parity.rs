@@ -271,13 +271,7 @@ fn role_text(ops: &mut Ops<'_>, step: &Step) {
     ops.run.messages.insert(Message::CallText);
     let conn = Conn::ad_hoc(role);
     let op = text_op(&step.body, None, step.request, false);
-    let out = match client(
-        &mut ops.wire.leg,
-        ops.rt,
-        &conn,
-        (None, false),
-        Sent::Op(op),
-    ) {
+    let out = match client(&mut ops.wire.leg, ops.rt, &conn, None, false, Sent::Op(op)) {
         Err(o) => o,
         Ok(c) => {
             let opts = wire::CallOptions {
@@ -399,7 +393,8 @@ fn bind(ops: &mut Ops<'_>, step: &Step, log: &[String]) {
         &mut ops.wire.leg,
         ops.rt,
         &conn,
-        (Some(bind), true),
+        Some(bind),
+        true,
         Sent::Hello,
     ) {
         Ok(_) => Outcome::Bound,
@@ -419,7 +414,7 @@ fn call(ops: &mut Ops<'_>, step: &Step, log: &[String]) -> Result<(), Differs> {
         unreachable!("a call step with an ordinal")
     };
     let args = arguments(ops.db, step)?;
-    let out = wire_call(ops, step, (name, *ordinal), &args, log);
+    let out = wire_call(ops, step, name, *ordinal, &args, log);
     ops.observed("Call", out);
     Ok(())
 }
@@ -428,7 +423,8 @@ fn call(ops: &mut Ops<'_>, step: &Step, log: &[String]) -> Result<(), Differs> {
 fn wire_call(
     ops: &mut Ops<'_>,
     step: &Step,
-    (name, ordinal): (&str, u32),
+    name: &str,
+    ordinal: u32,
     args: &[Value],
     log: &[String],
 ) -> Outcome {
@@ -472,7 +468,7 @@ fn wire_call(
         ops.run.messages.insert(Message::HelloBinding);
     }
     let bind = bind_of(ops.db, name, log);
-    let c = match client(&mut w.leg, ops.rt, &conn, (Some(bind), false), Sent::Op(op)) {
+    let c = match client(&mut w.leg, ops.rt, &conn, Some(bind), false, Sent::Op(op)) {
         Ok(c) => c,
         Err(o) => return o,
     };

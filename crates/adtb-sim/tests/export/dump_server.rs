@@ -175,7 +175,8 @@ fn restored(rt: &SimRuntime) -> (adtb::Restored, Database<SimRuntime>) {
     };
     let report = restore_report_in(
         rt.clone(),
-        (&archive, None),
+        &archive,
+        None,
         "copy.adt",
         RestorePoint::Latest,
         &no_create,
@@ -393,7 +394,8 @@ fn an_encrypted_dump_through_a_server_restores_and_audits_no_passphrase() {
         let latest = RestorePoint::Latest;
         restore_report_in(
             rt.clone(),
-            (&archive, Some(&phrase)),
+            &archive,
+            Some(&phrase),
             "copy.adt",
             latest,
             &opts,

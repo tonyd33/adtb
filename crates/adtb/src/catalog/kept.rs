@@ -101,7 +101,7 @@ impl Catalog {
         txns: &Transactions<R>,
     ) -> Result<Vec<KeptRow>, Error> {
         let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = self.roots.rows(pager, txns, (&hold, None));
+        let rows = self.roots.rows(pager, txns, &hold, None);
         drop(hold);
         let mut out = Vec::new();
         for (_, _, row) in rows? {
@@ -136,12 +136,13 @@ impl Catalog {
         pager: &Pager<R>,
         txns: &Transactions<R>,
         w: Writer<'_>,
-        (relation, group): (u64, &str),
+        relation: u64,
+        group: &str,
         rows: &[KeptRow],
     ) -> Result<(), Error> {
         let id = i64::try_from(relation).expect("a catalog id fits 63 bits");
         let part = |r: &RootsRow| matches!(r, RootsRow::Kept { group: g, .. } if g == group);
         let rows = rows.iter().map(roots::kept).collect();
-        keyed::put_part(pager, txns, &self.roots, w, (&Key::Kept(id), part), rows)
+        keyed::put_part(pager, txns, &self.roots, w, &Key::Kept(id), part, rows)
     }
 }

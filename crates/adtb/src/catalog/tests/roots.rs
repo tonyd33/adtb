@@ -127,7 +127,7 @@ fn readers_of(seed: u64, row: &Value) -> Vec<(&'static str, Option<Error>)> {
         let begun = txns.begin(&pager).expect("a transaction");
         let hold = txns.take(Scope::Every).expect("the hold");
         let w = super::super::Writer::new(&hold, begun.xid());
-        let replaced = catalog.replace_kept(&pager, &txns, w, (339, "g"), &[]);
+        let replaced = catalog.replace_kept(&pager, &txns, w, 339, "g", &[]);
         drop(hold);
         txns.abort(&pager, begun).expect("the abort");
         out.push(("replace_kept", replaced.err()));
@@ -288,7 +288,7 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
             .expect("a snapshot");
         read = (catalog
             .roots
-            .rows(&pager, &txns, (&hold, None))
+            .rows(&pager, &txns, &hold, None)
             .expect("the roots rows"))
         .into_iter()
         .map(|(_, _, row)| row)

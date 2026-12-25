@@ -491,7 +491,8 @@ fn assert_dormant(rt: &SimRuntime, (from, to): (&str, &str), owner: bool) {
     let archive = ArchiveTarget::path(from).unwrap();
     let got = restore_report_in(
         rt.clone(),
-        (&archive, None),
+        &archive,
+        None,
         to,
         RestorePoint::Latest,
         &no_create(),

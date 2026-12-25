@@ -135,7 +135,7 @@ pub(crate) use wire_type::{
 use admit::{Admitted, Indexing};
 use change::Data;
 pub(crate) use history::Retained;
-use history::{Kept, key_indexes};
+use history::{HeapName, Kept, key_indexes};
 use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
 use readers::{Judged, Pending, Readers};
 use root::Root;
@@ -429,9 +429,8 @@ fn update_root<R: Runtime>(
 /// What the rows of the roots heap visible at a snapshot name.
 #[derive(Default)]
 struct Named {
-    /// The heap id and root of each constructor relation and its large-value store, by relation
-    /// id and constructor id.
-    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid, LargeStore)>,
+    /// The heap of each constructor relation, by relation id and constructor id.
+    heaps: BTreeMap<(CatRelId, CatCtorId), HeapName>,
     indexes: BTreeMap<CatIndexId, Pid>,
     keys: OrderKeys,
     /// The text of each migration, by version.
@@ -455,7 +454,14 @@ impl Named {
                 large,
             } => {
                 let large = LargeStore::open(large.0, large.1);
-                self.heaps.insert((rel, ctor), (heap, at, large));
+                self.heaps.insert(
+                    (rel, ctor),
+                    HeapName {
+                        id: heap,
+                        root: at,
+                        large,
+                    },
+                );
             }
             RootsRow::IndexRoot { index, at } => {
                 self.indexes.insert(index, at);
@@ -475,8 +481,15 @@ impl Named {
                 heap,
                 at,
                 large,
-            } => (self.history).heap((rel, ctor), (heap, at, LargeStore::open(large.0, large.1))),
-            RootsRow::HistoryIndex { rel, owner, at } => self.history.index(rel, (owner, at)),
+            } => {
+                let heap = HeapName {
+                    id: heap,
+                    root: at,
+                    large: LargeStore::open(large.0, large.1),
+                };
+                self.history.heap(rel, ctor, heap);
+            }
+            RootsRow::HistoryIndex { rel, owner, at } => self.history.index(rel, owner, at),
             RootsRow::Held {
                 dropped,
                 module,
@@ -500,7 +513,7 @@ fn named<R: Runtime>(
         roots.latest(pager, txns, damage)?
     } else {
         let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = roots.rows(pager, txns, (&hold, None));
+        let rows = roots.rows(pager, txns, &hold, None);
         drop(hold);
         rows?.into_iter().map(|(_, _, row)| row).collect()
     };
@@ -544,10 +557,11 @@ fn fold(
 /// `dormant`: its texts are those first texts and its dormant roles at their versions are
 /// `dormant`'s.
 fn folded_prefix(
-    (held, roles): &Log,
+    log: &Log,
     texts: &BTreeMap<u64, String>,
     dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Option<usize> {
+    let (held, roles) = log;
     let last = held.keys().next_back().map_or(0, |&v| v);
     let prefix = held.iter().eq(texts.iter().take(held.len()));
     (prefix && roles.range(..=last).eq(dormant.range(..=last))).then_some(held.len())
@@ -819,7 +833,8 @@ impl Catalog {
             return Ok((catalog, txns));
         }
         let large = LargeStore::open(root.large.0, root.large.1);
-        let roots = Roots::open(pager, root.roots, large)?;
+        let (id, at) = root.roots;
+        let roots = Roots::open(pager, id, at, large)?;
         let named = named(pager, &txns, &roots)?;
         let (source, compiled) = fold(&named.migrations, &named.dormant)?;
         let schema = compiled.committed();
@@ -829,7 +844,12 @@ impl Catalog {
         for (r, c) in ctor_relations(schema) {
             let rid = rel_id(schema, r);
             let cid = ctor_id(schema, r, c);
-            let Some(&(id, at, large)) = named.heaps.get(&(rid, cid)) else {
+            let Some(&HeapName {
+                id,
+                root: at,
+                large,
+            }) = named.heaps.get(&(rid, cid))
+            else {
                 let name = &schema.relation(r).name;
                 return Err(Error::Missing(format!("heap of {name} constructor {cid}")));
             };
@@ -915,7 +935,7 @@ impl Catalog {
             hash: VersionHash::empty(),
             compiled: committed(compiled)?,
             root: pager.catalog_root(),
-            roots: Roots::open(pager, (ROOTS, Pid::NONE), large)?,
+            roots: Roots::open(pager, ROOTS, Pid::NONE, large)?,
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
             keys: OrderKeys::default(),

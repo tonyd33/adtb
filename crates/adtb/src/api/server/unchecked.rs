@@ -14,7 +14,7 @@ use crate::runtime::{FatalIo, Runtime};
 use super::super::admitted::{CALL_BYTES, Queued};
 use super::super::{Closes, Entered, Error, micros};
 use super::activity::Facts;
-use super::call::Call;
+use super::call::{Call, Submission};
 use super::gate::unchecked_args;
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
@@ -52,7 +52,8 @@ pub(super) fn submit<R: Runtime>(
     handle: &Handle<R>,
     session: &RoleSession<R>,
     claim: Claim<R>,
-    (text, params): (&str, &[(&str, Ty, Val)]),
+    text: &str,
+    params: &[(&str, Ty, Val)],
     opts: TaskOptions,
 ) -> Result<Task<R>, Error> {
     let assertion = opts.call.assert.as_ref();
@@ -75,7 +76,8 @@ pub(super) fn submit<R: Runtime>(
     let place = claim.place().clone();
     launch(
         handle,
-        (entry, Some(place)),
+        entry,
+        Some(place),
         Some(facts.clone()),
         opts,
         |shared, opts| {
@@ -120,8 +122,14 @@ impl<R: Runtime> Unchecked<R> {
         let params: Vec<(&str, Ty, Val)> = (self.params.iter())
             .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
             .collect();
-        let text = (self.text.as_str(), temps.as_ref(), false);
-        let judged = self.session.admit_text(handle, text, &params, &self.opts);
+        let judged = self.session.admit_text(
+            handle,
+            &self.text,
+            temps.as_ref(),
+            false,
+            &params,
+            &self.opts,
+        );
         self.recorded = judged.is_err();
         let (admitted, work, mut role_call, _open) = judged?;
         claim.open().admits(admitted.prepared())?;
@@ -131,10 +139,15 @@ impl<R: Runtime> Unchecked<R> {
         Ok(Some(Box::new(Call::new(
             handle,
             self.shared.clone(),
-            (admitted, work),
-            (Some(role_call), Some(self.facts.clone())),
+            Submission {
+                admitted,
+                work,
+                role_call: Some(role_call),
+            },
+            Some(self.facts.clone()),
             self.opts.clone(),
-            (self.claim.take(), None),
+            self.claim.take(),
+            None,
         ))))
     }
 }

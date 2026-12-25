@@ -45,7 +45,7 @@ impl Catalog {
         let admitted = self.admitted(m.pager, r, c, [row.to_vec()])?;
         let mut at = None;
         for rows in admitted.rows().values().flat_map(|ctors| ctors.values()) {
-            self.insert_ctor(m, (r, c), rows, &mut |tid| at = Some(tid))?;
+            self.insert_ctor(m, r, c, rows, &mut |tid| at = Some(tid))?;
         }
         Ok(at.expect("an admitted row is inserted"))
     }
@@ -65,7 +65,7 @@ impl Catalog {
                 relation(self.schema(), rid).expect("admitted rows are of the catalog's relations");
             for (&cid, rows) in ctors {
                 let c = ctor_index(self.schema(), r, cid).expect("a constructor of the relation");
-                self.insert_ctor(m, (r, c), rows, &mut |_| {})?;
+                self.insert_ctor(m, r, c, rows, &mut |_| {})?;
             }
         }
         Ok(())
@@ -125,7 +125,8 @@ impl Catalog {
     fn insert_ctor<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
-        (r, c): (RelId, u32),
+        r: RelId,
+        c: u32,
         rows: &[Vec<Value>],
         placed: &mut dyn FnMut(Tid),
     ) -> Result<(), Error> {

@@ -13,6 +13,7 @@ use super::super::bundle::{Callable, EDITION, Row, Stored};
 use super::super::registered::{Callee, Registered};
 use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
+use super::call::Submission;
 use super::grant::Calls;
 use super::tables::{CallOrigin, Grant, Tables, service};
 use super::task::{Task, TaskOptions, served, submit};
@@ -301,7 +302,16 @@ impl<R: Runtime> RoleBinding<R> {
             let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
             let (admitted, work, call, _open) =
                 self.admit_registered(&e, ordinal, &args, &opts, None)?;
-            submit(&e, (admitted, work), Some(call), opts, None)
+            submit(
+                &e,
+                Submission {
+                    admitted,
+                    work,
+                    role_call: Some(call),
+                },
+                opts,
+                None,
+            )
         };
         submitted().map_err(served)
     }

@@ -294,7 +294,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the rows of the window from `start` that lasted `length`, each key's that counted
     /// anything since the last window closed, its evicted tallies' among them, and count each key
     /// from nothing again.
-    pub(crate) fn close_window(&self, (start, length): (i64, i64)) -> Vec<WindowRow> {
+    pub(crate) fn close_window(&self, start: i64, length: i64) -> Vec<WindowRow> {
         let (mut counted, tallies) = self.stats.queries().closing(&self.rt);
         for (key, t) in tallies {
             if let Some(c) = t.window().take(&self.rt) {

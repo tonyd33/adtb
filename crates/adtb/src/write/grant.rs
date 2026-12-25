@@ -117,8 +117,8 @@ impl<R: Runtime> Database<R> {
         match charge {
             Charge::Call(grant) => Ok(grant.clone()),
             Charge::Own(own) => {
-                let began = (self.rt.now(), None);
-                self.admit_grant(Priority::AdHoc, began, &Stop::parking(own))
+                let began = self.rt.now();
+                self.admit_grant(Priority::AdHoc, began, None, &Stop::parking(own))
             }
         }
     }
@@ -173,7 +173,7 @@ impl<R: Runtime> Database<R> {
             None => {
                 let own = bounds.wait.parks()?;
                 let stop = Stop::of(bounds, None, OnWait::Park(own));
-                self.admit_grant(Priority::AdHoc, (tx.began(), tx.xid()), &stop)
+                self.admit_grant(Priority::AdHoc, tx.began(), tx.xid(), &stop)
             }
         }
     }
@@ -187,7 +187,8 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn admit_grant(
         &self,
         priority: Priority,
-        (began, me): (Instant, Option<Xid>),
+        began: Instant,
+        me: Option<Xid>,
         stop: &Stop,
     ) -> Result<Arc<exec::Grant>, Error> {
         let entry = Entry {
@@ -198,14 +199,15 @@ impl<R: Runtime> Database<R> {
             bytes: 0,
             deadline: None,
         };
-        self.admit_entry((&entry, &Ask::default()), me, stop)
+        self.admit_entry(&entry, &Ask::default(), me, stop)
     }
 
     /// Returns a grant of the database's per-call memory for the call `entry` describes, of
     /// transaction `me`, waiting in the budget's queue as [`Database::admit_grant`] does.
     pub(crate) fn admit_entry(
         &self,
-        (entry, ask): (&Entry, &Ask),
+        entry: &Entry,
+        ask: &Ask,
         me: Option<Xid>,
         stop: &Stop,
     ) -> Result<Arc<exec::Grant>, Error> {
@@ -238,7 +240,8 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn watch(
         &self,
         me: Option<Xid>,
-        (on, heap): (Xid, u32),
+        on: Xid,
+        heap: u32,
         waker: &Waker,
     ) -> Result<Watch, Conflict> {
         self.session.waits().watch(me, on, heap, waker)

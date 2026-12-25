@@ -167,7 +167,8 @@ impl HeldSlots {
         &self,
         h: &Holding<'_, R>,
         at: usize,
-        (replan, runs): (Replan, Runs),
+        replan: Replan,
+        runs: Runs,
     ) {
         let mut slots = self.0.lock(h.rt);
         if !slots.get(&at).is_some_and(|(held, _)| *held > replan) {
@@ -210,7 +211,8 @@ impl<R: Runtime> Database<R> {
             text,
             t,
             0,
-            (&Bounds::suspending(super::grant::unbounded()), None),
+            &Bounds::suspending(super::grant::unbounded()),
+            None,
             self.rt.now(),
         )?;
         s.hold_plans();
@@ -267,7 +269,8 @@ impl<R: Runtime> Database<R> {
     /// `quarantined` was taken.
     pub(crate) fn held_plan(
         &self,
-        (plan, call): (Option<i64>, String),
+        plan: Option<i64>,
+        call: String,
         terms: HeldTerms,
         quarantined: Quarantined,
     ) -> HeldPlan {
@@ -300,7 +303,8 @@ impl<R: Runtime> Database<R> {
     /// commit through this method came after `since`.
     pub(crate) fn commit_holding(
         &self,
-        (tx, since): (Txn, Replan),
+        tx: Txn,
+        since: Replan,
         recorded: Recorded<'_>,
         install: impl FnOnce(&Holding<'_, R>, Replan),
     ) -> Result<(), Error> {

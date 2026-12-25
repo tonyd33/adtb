@@ -25,7 +25,7 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::carried::{Carrying, RunsAt};
 use super::super::command::changes_data;
 use super::super::registered::Bound;
-use super::super::statements::Progress;
+use super::super::statements::{CallTxn, Progress};
 use super::super::text::DynRows;
 use super::super::vacuuming::Asking;
 use super::super::{
@@ -50,6 +50,13 @@ pub(super) enum Work {
     Text,
     /// A statement of roles or peer mappings, whose text runs nothing else.
     Manage(Box<Issued>),
+}
+
+/// A program admitted to run as a call: what it does, and what a role's call keeps.
+pub(super) struct Submission<R: Runtime> {
+    pub(super) admitted: Admitted,
+    pub(super) work: Work,
+    pub(super) role_call: Option<RoleCall<R>>,
 }
 
 /// What a role's call keeps for its audit row and its recheck.
@@ -234,11 +241,17 @@ impl<R: Runtime> Call<R> {
     pub(super) fn new(
         engine: &Handle<R>,
         shared: Arc<Shared<R>>,
-        (admitted, work): (Admitted, Work),
-        (role_call, facts): (Option<RoleCall<R>>, Option<Arc<Facts>>),
+        submission: Submission<R>,
+        facts: Option<Arc<Facts>>,
         opts: TaskOptions,
-        (txn, request): (Option<Claim<R>>, Option<Admission<R>>),
+        txn: Option<Claim<R>>,
+        request: Option<Admission<R>>,
     ) -> Call<R> {
+        let Submission {
+            admitted,
+            work,
+            role_call,
+        } = submission;
         let e = engine.enter();
         let limit = (opts.call.limit).or_else(|| e.settings.lock(&e.rt).statement());
         let reruns = e.reruns(admitted.prepared(), opts.call.retry);
@@ -288,6 +301,17 @@ impl<R: Runtime> Call<R> {
             issuer.holds = Some(holds);
         }
         Ok(())
+    }
+
+    /// Returns `tx`, the transaction `id`, as the call runs its items in it, reading at no safe
+    /// snapshot.
+    fn in_txn<'c>(&'c self, id: TxnId, tx: &'c Txn) -> CallTxn<'c> {
+        CallTxn {
+            id,
+            tx,
+            safe: None,
+            asking: &self.asking,
+        }
     }
 
     fn call_row<'c>(&'c self, call: &'c RoleCall<R>, failed: Option<&'c Error>) -> CallRow<'c> {
@@ -502,7 +526,7 @@ impl<R: Runtime> Call<R> {
                 Ok(rows) => rows,
                 Err(write::Error::Blocked { on, .. }) => {
                     self.phase = Phase::Start;
-                    let (watch, _) = self.watch(e, (TxnId::NONE, None, on), waker)?;
+                    let (watch, _) = self.watch(e, TxnId::NONE, None, on, waker)?;
                     self.shared.waits(awaited(e, on));
                     return Ok(match watch {
                         Watch::Ended => Then::Next,
@@ -600,12 +624,14 @@ impl<R: Runtime> Call<R> {
     fn watch(
         &mut self,
         e: &Entered<'_, R>,
-        (id, me, on): (TxnId, Option<Xid>, Awaited),
+        id: TxnId,
+        me: Option<Xid>,
+        on: Awaited,
         waker: &Waker,
     ) -> Result<(Watch, Option<(Xid, Waker)>), Error> {
         let (watch, xid) = match on {
             Awaited::Writer { xid, heap } => {
-                let watch = e.db.watch(me, (xid, heap), waker);
+                let watch = e.db.watch(me, xid, heap, waker);
                 (watch.map_err(|f| e.write_error(id, f.into()))?, xid)
             }
             Awaited::Gate(gate) => (e.db.watch_gate(me, gate, waker), gate.xid()),
@@ -780,11 +806,12 @@ impl<R: Runtime> Call<R> {
             let limit = bounds.limit;
             let local = &mut Local::default();
             match e.resumable(
-                id,
-                (&tx, None, &self.asking),
-                (&self.admitted, &mut w.progress),
+                self.in_txn(id, &tx),
+                &self.admitted,
+                &mut w.progress,
                 local,
-                (bounds, &mut Ok),
+                bounds,
+                &mut Ok,
             ) {
                 Ok(rows) => {
                     let Work::Manage(issued) = &self.work else {
@@ -793,7 +820,7 @@ impl<R: Runtime> Call<R> {
                     let m = &issued.statement;
                     let mut changes = Changes::default();
                     let applied = m
-                        .apply(e, (&tx, id), &mut changes, &issued.by)
+                        .apply(e, &tx, id, &mut changes, &issued.by)
                         .and_then(|()| {
                             (changes.apply(e, &tx, self.grant.as_ref()))
                                 .map_err(|err| e.write_error(id, err))
@@ -818,7 +845,7 @@ impl<R: Runtime> Call<R> {
                             }));
                         return Err(either(self.abandon(e, id, tx, || e.write_error(id, limit))));
                     }
-                    match self.watch(e, (id, tx.xid(), on), waker) {
+                    match self.watch(e, id, tx.xid(), on, waker) {
                         Ok((Watch::Ended, _)) => w.tx = Some((id, tx)),
                         Ok((Watch::Pending, watched)) => {
                             self.shared.waits(awaited(e, on));
@@ -888,11 +915,15 @@ impl<R: Runtime> Call<R> {
                 }
             };
             let (on, rerun) = match e.resumable(
-                id,
-                (&tx, self.safe(), &self.asking),
-                (&self.admitted, &mut c.progress),
+                CallTxn {
+                    safe: self.safe(),
+                    ..self.in_txn(id, &tx)
+                },
+                &self.admitted,
+                &mut c.progress,
                 &mut Local::default(),
-                (bounds, &mut Ok),
+                bounds,
+                &mut Ok,
             ) {
                 Ok(rows) => {
                     return match self.whole(e, rows) {
@@ -933,7 +964,7 @@ impl<R: Runtime> Call<R> {
                     write::Error::from(exec::Error::StatementLimit(Exceeded::Time { after }));
                 return Err(e.write_error(id, limit));
             }
-            if let (Watch::Pending, watched) = self.watch(e, (id, None, on), waker)? {
+            if let (Watch::Pending, watched) = self.watch(e, id, None, on, waker)? {
                 self.shared.waits(awaited(e, on));
                 c.watched = watched;
                 return Ok(Then::Step(waiting(e, on, until.map(|(_, at)| at))));
@@ -1004,11 +1035,12 @@ impl<R: Runtime> Call<R> {
             Ok(results)
         };
         let ran = e.resumable(
-            id,
-            (lent.txn(), None, &self.asking),
-            (&self.admitted, &mut i.progress),
+            self.in_txn(id, lent.txn()),
+            &self.admitted,
+            &mut i.progress,
             &mut carrying.local,
-            (bounds, &mut finish),
+            bounds,
+            &mut finish,
         );
         self.role_call = role_call;
         self.carrying = Some(carrying);
@@ -1038,7 +1070,7 @@ impl<R: Runtime> Call<R> {
                     return Err(e.write_error(id, write::Error::from(limit)));
                 }
                 let tx = lent.txn();
-                match self.watch(e, (id, tx.xid(), on), waker) {
+                match self.watch(e, id, tx.xid(), on, waker) {
                     Ok((Watch::Ended, _)) => {
                         i.lent = Some(lent);
                         self.phase = Phase::InTxn(i);
@@ -1118,7 +1150,7 @@ impl<R: Runtime> Call<R> {
         }
         .and_then(|()| match (&mut self.request, reply) {
             (Some(Admission::Runs(r)), Some(reply)) => {
-                r.record(e, (id, &tx), (reply?, w.attempts), self.grant.as_ref())
+                r.record(e, id, &tx, reply?, w.attempts, self.grant.as_ref())
             }
             _ => Ok(()),
         });
@@ -1197,7 +1229,7 @@ impl<R: Runtime> Call<R> {
             caller: p.caller(),
             origin,
         };
-        e.commit_by((id, tx), &by, self.grant.as_ref())
+        e.commit_by(id, tx, &by, self.grant.as_ref())
             .inspect_err(|ended| {
                 if ended.is_err() {
                     self.unrecorded.set(true);

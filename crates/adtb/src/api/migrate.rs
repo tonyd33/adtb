@@ -56,7 +56,9 @@ impl<'p, R: Runtime> Migrated<'p, R> {
 /// quarantine of what it marked.
 pub(super) fn migrate<'p, R: Runtime>(
     catalog: &mut Catalog,
-    (pager, txns, opening): (&'p Pager<R>, &Transactions<R>, &Opening),
+    pager: &'p Pager<R>,
+    txns: &Transactions<R>,
+    opening: &Opening,
     log: &Log,
     live: &[registered::Live],
     replay: Option<&BTreeSet<(String, Privilege, String)>>,
@@ -75,18 +77,18 @@ pub(super) fn migrate<'p, R: Runtime>(
         registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
         let marked = pager.quarantined();
         let applied = if let Some(held) = replay {
-            catalog.replay_holding((pager, txns), text, held).map(drop)
+            catalog.replay_holding(pager, txns, text, held).map(drop)
         } else {
             let principal = super::server::owner_principal(catalog.schema()).map_err(refused)?;
             let commit = |rewrite: &catalog::Rewritten<'_>, n| {
-                migration_commit_row(rewrite, n, (super::OWNER_ROLE, &principal))
+                migration_commit_row(rewrite, n, super::OWNER_ROLE, &principal)
             };
             let author = catalog::Author {
                 role: super::OWNER_ROLE,
                 principal: &principal,
                 commit: &commit,
             };
-            catalog.migrate_by((pager, txns), text, author)
+            catalog.migrate_by(pager, txns, text, author)
         };
         applied.map_err(|e| match e {
             catalog::Error::Refused(why) => refused(Error::schema_refused(
@@ -110,12 +112,11 @@ pub(super) fn migrate<'p, R: Runtime>(
             | catalog::Error::Heap(_)
             | catalog::Error::Index(_)
             | catalog::Error::Txn(_)) => {
-                quarantined(catalog, (pager, txns, opening), &marked, BTreeMap::new())
+                quarantined(catalog, pager, txns, opening, &marked, BTreeMap::new())
                     .map_or(corrupt(e), refused)
             }
             e @ catalog::Error::Corrupt(catalog::Rot::Orphaned(owner)) => {
-                orphaned(catalog, (pager, txns, opening), &marked, owner)
-                    .map_or(corrupt(e), refused)
+                orphaned(catalog, pager, txns, opening, &marked, owner).map_or(corrupt(e), refused)
             }
             e @ (catalog::Error::Missing(_)
             | catalog::Error::Corrupt(_)
@@ -133,7 +134,9 @@ pub(super) fn migrate<'p, R: Runtime>(
 /// [`quarantined`] does. Returns `None` when no index of `catalog` has that tree.
 fn orphaned<R: Runtime>(
     catalog: &Catalog,
-    (pager, txns, opening): (&Pager<R>, &Transactions<R>, &Opening),
+    pager: &Pager<R>,
+    txns: &Transactions<R>,
+    opening: &Opening,
     marked: &BTreeSet<Quarantine>,
     owner: u32,
 ) -> Option<Error> {
@@ -145,7 +148,7 @@ fn orphaned<R: Runtime>(
         .into_iter()
         .filter_map(|(object, set)| set.err().map(|e| (object, e)))
         .collect();
-    quarantined(catalog, (pager, txns, opening), marked, failed)
+    quarantined(catalog, pager, txns, opening, marked, failed)
 }
 
 /// Map the damage the open recorded. Returns the refusal naming what it or `failed`, the marks set
@@ -154,7 +157,9 @@ fn orphaned<R: Runtime>(
 /// nothing new.
 fn quarantined<R: Runtime>(
     catalog: &Catalog,
-    (pager, txns, opening): (&Pager<R>, &Transactions<R>, &Opening),
+    pager: &Pager<R>,
+    txns: &Transactions<R>,
+    opening: &Opening,
     marked: &BTreeSet<Quarantine>,
     mut failed: BTreeMap<Quarantine, MarkFailure>,
 ) -> Option<Error> {

@@ -619,7 +619,8 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn new(
         rt: R,
         setup: Setup<R>,
-        (declared, source): (&BTreeMap<CatIndexId, IndexSpec>, Source),
+        declared: &BTreeMap<CatIndexId, IndexSpec>,
+        source: Source,
     ) -> Result<Database<R>, Error> {
         let mut program = setup.normal.terms().clone();
         let mut program_fresh = fresh::Occurrences::new();
@@ -946,7 +947,7 @@ impl<R: Runtime> Database<R> {
         bounds: Bounds,
     ) -> Result<Vec<Outcome>, Failed> {
         let none = &mut |_: usize, _: &mut Local| -> Result<(), Halt<Infallible>> { Ok(()) };
-        self.statements_with(leave, tx, text, local, bounds, (none, &mut Ok))
+        self.statements_with(leave, tx, text, local, bounds, none, &mut Ok)
             .map_err(|s| match s {
                 Stopped::Failed(f) => f,
                 Stopped::Refused(never) => match never {},
@@ -966,9 +967,10 @@ impl<R: Runtime> Database<R> {
         text: Text<'_>,
         local: &mut Local,
         bounds: Bounds,
-        around: (&mut Between<'_, E>, &mut Finish<'_, T, E>),
+        between: &mut Between<'_, E>,
+        finish: &mut Finish<'_, T, E>,
     ) -> Result<T, Stopped<E>> {
-        match self.run_items(leave, tx, text, local, (bounds, around)) {
+        match self.run_items(leave, tx, text, local, bounds, between, finish) {
             Err(
                 f @ Stopped::Failed(Failed {
                     error: Error::Blocked { .. },
@@ -985,7 +987,9 @@ impl<R: Runtime> Database<R> {
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
-        (bounds, (between, finish)): (Bounds, (&mut Between<'_, E>, &mut Finish<'_, T, E>)),
+        bounds: Bounds,
+        between: &mut Between<'_, E>,
+        finish: &mut Finish<'_, T, E>,
     ) -> Result<T, Stopped<E>> {
         let failed = |item, error| Stopped::Failed(Failed::new(item, error));
         let _writing = tx.xid.map(|_| Writing::enter());
@@ -1002,7 +1006,7 @@ impl<R: Runtime> Database<R> {
         loop {
             let done = between(item, local).and_then(|()| match text.items.get(item) {
                 Some(t) => {
-                    let s = self.stmt(tx, text, *t, item, (&bounds, Some(&rows)), started)?;
+                    let s = self.stmt(tx, text, *t, item, &bounds, Some(&rows), started)?;
                     let o = s
                         .run(text.params, local)
                         .and_then(|o| shaped(text.terms.ty(*t), o));
@@ -1091,7 +1095,7 @@ impl<R: Runtime> Database<R> {
         let started = self.rt.now();
         for (item, t) in text.items.iter().enumerate() {
             let o = self
-                .stmt(tx, text, *t, item, (&bounds, Some(&rows)), started)
+                .stmt(tx, text, *t, item, &bounds, Some(&rows), started)
                 .and_then(|s| {
                     let s = s.metering();
                     let o = s.run(text.params, local);
@@ -1126,7 +1130,8 @@ impl<R: Runtime> Database<R> {
                 text,
                 t,
                 0,
-                (&Bounds::suspending(grant::unbounded()), None),
+                &Bounds::suspending(grant::unbounded()),
+                None,
                 self.rt.now(),
             )?
             .explain();
@@ -1167,7 +1172,8 @@ impl<R: Runtime> Database<R> {
         text: Text<'a>,
         t: Tm,
         item: usize,
-        (bounds, rows): (&Bounds, Option<&Arc<exec::Grant>>),
+        bounds: &Bounds,
+        rows: Option<&Arc<exec::Grant>>,
         started: Instant,
     ) -> Result<eval::Stmt<'a, R>, Error> {
         let options = exec::Options {
@@ -1179,7 +1185,7 @@ impl<R: Runtime> Database<R> {
         let stop = bounds.stop_at(place, now, now.saturating_since(started));
         let grant = self.grant_of(tx, bounds)?;
         let rows = rows.cloned().unwrap_or_else(|| grant.clone());
-        let s = eval::Stmt::new(self, tx, text, t, options, (stop, grant, rows))?;
+        let s = eval::Stmt::new(self, tx, text, t, options, stop, grant, rows)?;
         Ok(match (&bounds.kept, bounds.command) {
             (Some(kept), None) => s.keeping(kept.clone(), item),
             _ => s,
@@ -1217,7 +1223,8 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn rows(&self, tx: &Txn) -> Result<Rows, Error> {
         let grant = self.admit_grant(
             exec::Priority::AdHoc,
-            (tx.began(), None),
+            tx.began(),
+            None,
             &Stop::parking(OwnThread::current()),
         )?;
         let s = eval::Stmt::reader(self, tx, grant);

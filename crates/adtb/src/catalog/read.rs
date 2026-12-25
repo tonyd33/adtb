@@ -33,7 +33,8 @@ impl<'s, R: Runtime> Snapshot<'s, R> {
     pub(super) fn new(
         pager: &'s Pager<R>,
         txns: &'s Transactions<R>,
-        (hold, own): (&'s Hold, Option<Xid>),
+        hold: &'s Hold,
+        own: Option<Xid>,
     ) -> Snapshot<'s, R> {
         Snapshot {
             pager,
@@ -45,12 +46,12 @@ impl<'s, R: Runtime> Snapshot<'s, R> {
 
     /// Returns the snapshot of `m.hold`, without the writes of `m.x`.
     pub(super) fn of(m: &'s Migrating<'_, R>) -> Snapshot<'s, R> {
-        Snapshot::new(m.pager, m.txns, (&m.hold, None))
+        Snapshot::new(m.pager, m.txns, &m.hold, None)
     }
 
     /// Returns the snapshot of `m.hold`, with the writes of `m.x`.
     pub(super) fn writing(m: &'s Migrating<'_, R>) -> Snapshot<'s, R> {
-        Snapshot::new(m.pager, m.txns, (&m.hold, Some(m.x)))
+        Snapshot::new(m.pager, m.txns, &m.hold, Some(m.x))
     }
 
     fn marked(&self, heap: u32) -> bool {
@@ -91,12 +92,13 @@ impl Structures {
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        (hold, own): (&Hold, Option<Xid>),
+        hold: &Hold,
+        own: Option<Xid>,
     ) -> Result<super::LedgerRead, Error> {
         let ledger = self
             .book()
             .ok_or(super::Broken::Ledger("the catalog holds a ledger"))?;
-        let at = Snapshot::new(pager, txns, (hold, own));
+        let at = Snapshot::new(pager, txns, hold, own);
         let [descriptors, seals] = ledger.heaps().map(|heap| {
             let id = heap.id().get();
             if at.marked(id) {
@@ -116,7 +118,8 @@ impl Structures {
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        (hold, x): (&Hold, Xid),
+        hold: &Hold,
+        x: Xid,
         gone: &super::LedgerRead,
     ) -> Result<(), Error> {
         let ledger = self
@@ -286,7 +289,7 @@ impl<R: Runtime> StoredHashes for Migrations<R> {
         } else {
             let id = self.heap.id().get();
             let hold = txns.take(Scope::Heaps(BTreeSet::from([id])))?;
-            let at = Snapshot::new(pager, txns, (&hold, None));
+            let at = Snapshot::new(pager, txns, &hold, None);
             if at.marked(id) {
                 return Err(Error::Quarantined(Quarantine::Heap(id), self.name.clone()));
             }

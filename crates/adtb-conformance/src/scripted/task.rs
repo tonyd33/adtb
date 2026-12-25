@@ -19,7 +19,8 @@ pub(super) fn acted(
     db: &Database<SimRuntime>,
     tasks: &mut Tasks,
     step: &Step,
-    (name, act): (&String, &Act),
+    name: &String,
+    act: &Act,
 ) -> Result<(), Differs> {
     let (task, results) = match (act, tasks.get_mut(name)) {
         (Act::Submit { call, error }, None) => {

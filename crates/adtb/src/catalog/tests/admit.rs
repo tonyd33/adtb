@@ -242,10 +242,7 @@ fn state(
 ) -> (u64, Vec<(u32, Vec<Value>)>) {
     let hold = txns.take(Scope::Every).expect("a snapshot");
     let rows = catalog
-        .rows(
-            &Snapshot::new(pager, txns, (&hold, None)),
-            rel(catalog, "ts"),
-        )
+        .rows(&Snapshot::new(pager, txns, &hold, None), rel(catalog, "ts"))
         .expect("the rows read");
     (catalog.source().version(), rows)
 }

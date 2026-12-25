@@ -352,7 +352,7 @@ fn one(p: Payload, f: Field, object: u64) -> Nested {
     Nested::of(p, [(f, id(object))])
 }
 
-fn two(p: Payload, (f, object): (Field, u64), (g, t): (Field, &str)) -> Nested {
+fn two(p: Payload, f: Field, object: u64, g: Field, t: &str) -> Nested {
     Nested::of(p, [(f, id(object)), (g, text(t))])
 }
 
@@ -369,29 +369,33 @@ fn operator(op: &Resolved) -> Nested {
         Resolved::DropModule { module } => {
             Nested::of(o::DROP_MODULE, [(o::DROP_MODULE_MODULE, text(module))])
         }
-        Resolved::AddType { sum, decl } => two(
-            o::ADD_TYPE,
-            (o::ADD_TYPE_SUM, *sum),
-            (o::ADD_TYPE_DECL, decl),
-        ),
+        Resolved::AddType { sum, decl } => {
+            two(o::ADD_TYPE, o::ADD_TYPE_SUM, *sum, o::ADD_TYPE_DECL, decl)
+        }
         Resolved::DropType { sum } => one(o::DROP_TYPE, o::DROP_TYPE_SUM, *sum),
         Resolved::RenameType { sum, name } => two(
             o::RENAME_TYPE,
-            (o::RENAME_TYPE_SUM, *sum),
-            (o::RENAME_TYPE_NAME, name),
+            o::RENAME_TYPE_SUM,
+            *sum,
+            o::RENAME_TYPE_NAME,
+            name,
         ),
         Resolved::AddRelation { relation: r, decl } => two(
             o::ADD_RELATION,
-            (o::ADD_RELATION_RELATION, *r),
-            (o::ADD_RELATION_DECL, decl),
+            o::ADD_RELATION_RELATION,
+            *r,
+            o::ADD_RELATION_DECL,
+            decl,
         ),
         Resolved::DropRelation { relation: r } => {
             one(o::DROP_RELATION, o::DROP_RELATION_RELATION, *r)
         }
         Resolved::RenameRelation { relation: r, name } => two(
             o::RENAME_RELATION,
-            (o::RENAME_RELATION_RELATION, *r),
-            (o::RENAME_RELATION_NAME, name),
+            o::RENAME_RELATION_RELATION,
+            *r,
+            o::RENAME_RELATION_NAME,
+            name,
         ),
         Resolved::AddSet {
             set,
@@ -408,8 +412,10 @@ fn operator(op: &Resolved) -> Nested {
         Resolved::DropSet { set } => one(o::DROP_SET, o::DROP_SET_SET, *set),
         Resolved::RenameSet { set, name } => two(
             o::RENAME_SET,
-            (o::RENAME_SET_SET, *set),
-            (o::RENAME_SET_NAME, name),
+            o::RENAME_SET_SET,
+            *set,
+            o::RENAME_SET_NAME,
+            name,
         ),
         Resolved::AddUnique {
             index,
@@ -453,19 +459,25 @@ fn operator(op: &Resolved) -> Nested {
         ),
         Resolved::DefineFn { function: f, decl } => two(
             o::DEFINE_FN,
-            (o::DEFINE_FN_FUNCTION, *f),
-            (o::DEFINE_FN_DECL, decl),
+            o::DEFINE_FN_FUNCTION,
+            *f,
+            o::DEFINE_FN_DECL,
+            decl,
         ),
         Resolved::RedefineFn { function: f, decl } => two(
             o::REDEFINE_FN,
-            (o::REDEFINE_FN_FUNCTION, *f),
-            (o::REDEFINE_FN_DECL, decl),
+            o::REDEFINE_FN_FUNCTION,
+            *f,
+            o::REDEFINE_FN_DECL,
+            decl,
         ),
         Resolved::DropFn { function: f } => one(o::DROP_FN, o::DROP_FN_FUNCTION, *f),
         Resolved::DefineAggregate { function: f, decl } => two(
             o::DEFINE_AGGREGATE,
-            (o::DEFINE_AGGREGATE_FUNCTION, *f),
-            (o::DEFINE_AGGREGATE_DECL, decl),
+            o::DEFINE_AGGREGATE_FUNCTION,
+            *f,
+            o::DEFINE_AGGREGATE_DECL,
+            decl,
         ),
         Resolved::DropAggregate { function: f } => {
             one(o::DROP_AGGREGATE, o::DROP_AGGREGATE_FUNCTION, *f)
@@ -475,8 +487,10 @@ fn operator(op: &Resolved) -> Nested {
             body,
         } => two(
             o::ADD_CONSTRAINT,
-            (o::ADD_CONSTRAINT_CONSTRAINT, *c),
-            (o::ADD_CONSTRAINT_BODY, body),
+            o::ADD_CONSTRAINT_CONSTRAINT,
+            *c,
+            o::ADD_CONSTRAINT_BODY,
+            body,
         ),
         Resolved::DropConstraint { constraint: c } => {
             one(o::DROP_CONSTRAINT, o::DROP_CONSTRAINT_CONSTRAINT, *c)
@@ -486,8 +500,10 @@ fn operator(op: &Resolved) -> Nested {
             body,
         } => two(
             o::ADD_CHECK,
-            (o::ADD_CHECK_CONSTRAINT, *c),
-            (o::ADD_CHECK_BODY, body),
+            o::ADD_CHECK_CONSTRAINT,
+            *c,
+            o::ADD_CHECK_BODY,
+            body,
         ),
         Resolved::DropCheck { constraint: c } => one(o::DROP_CHECK, o::DROP_CHECK_CONSTRAINT, *c),
         Resolved::AddConstructor {
@@ -509,8 +525,10 @@ fn operator(op: &Resolved) -> Nested {
         }
         Resolved::RenameConstructor { ctor, name } => two(
             o::RENAME_CONSTRUCTOR,
-            (o::RENAME_CONSTRUCTOR_CTOR, *ctor),
-            (o::RENAME_CONSTRUCTOR_NAME, name),
+            o::RENAME_CONSTRUCTOR_CTOR,
+            *ctor,
+            o::RENAME_CONSTRUCTOR_NAME,
+            name,
         ),
         Resolved::Enable { target: t } => Nested::of(o::ENABLE, [(o::ENABLE_TARGET, target(t))]),
         Resolved::Disable { target: t } => Nested::of(o::DISABLE, [(o::DISABLE_TARGET, target(t))]),
@@ -541,7 +559,7 @@ fn operator(op: &Resolved) -> Nested {
                 (o::MERGE_ROUTING, optional(routing.as_deref())),
             ],
         ),
-        Resolved::Nest { ctor, decl } => two(o::NEST, (o::NEST_CTOR, *ctor), (o::NEST_DECL, decl)),
+        Resolved::Nest { ctor, decl } => two(o::NEST, o::NEST_CTOR, *ctor, o::NEST_DECL, decl),
         Resolved::Unnest { ctor } => one(o::UNNEST, o::UNNEST_CTOR, *ctor),
         Resolved::AddField {
             field,
@@ -560,13 +578,17 @@ fn operator(op: &Resolved) -> Nested {
         Resolved::DropField { field } => one(o::DROP_FIELD, o::DROP_FIELD_FIELD, *field),
         Resolved::AlterField { field, action } => two(
             o::ALTER_FIELD,
-            (o::ALTER_FIELD_FIELD, *field),
-            (o::ALTER_FIELD_ACTION, action),
+            o::ALTER_FIELD_FIELD,
+            *field,
+            o::ALTER_FIELD_ACTION,
+            action,
         ),
         Resolved::RenameField { field, name } => two(
             o::RENAME_FIELD,
-            (o::RENAME_FIELD_FIELD, *field),
-            (o::RENAME_FIELD_NAME, name),
+            o::RENAME_FIELD_FIELD,
+            *field,
+            o::RENAME_FIELD_NAME,
+            name,
         ),
         Resolved::MoveField {
             field,
@@ -627,8 +649,10 @@ fn operator(op: &Resolved) -> Nested {
         ),
         Resolved::RedefineComputed { computed, decl } => two(
             o::REDEFINE_COMPUTED,
-            (o::REDEFINE_COMPUTED_COMPUTED, *computed),
-            (o::REDEFINE_COMPUTED_DECL, decl),
+            o::REDEFINE_COMPUTED_COMPUTED,
+            *computed,
+            o::REDEFINE_COMPUTED_DECL,
+            decl,
         ),
         Resolved::DropComputed { computed } => {
             one(o::DROP_COMPUTED, o::DROP_COMPUTED_COMPUTED, *computed)
@@ -750,7 +774,7 @@ fn clause(c: &Clause) -> Nested {
             )
         }
         Clause::Carry { field } => one(o::CARRY, o::CARRY_FIELD, *field),
-        Clause::Fill { field, fill } => two(o::FILL, (o::FILL_FIELD, *field), (o::FILL_FILL, fill)),
+        Clause::Fill { field, fill } => two(o::FILL, o::FILL_FIELD, *field, o::FILL_FILL, fill),
         Clause::Privilege { privilege, target } => Nested::of(
             o::PRIVILEGE,
             [

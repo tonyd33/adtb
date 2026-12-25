@@ -24,7 +24,7 @@ use adtb_store::storage::{Pid, RetainedLog, Unread};
 
 use super::Engine;
 use super::settings::Settings;
-use super::verify::{Cursor, Job, Verifier};
+use super::verify::{Cursor, Job, RunStamp, Verifier};
 use super::{Error, OpenError, OpenOptions, TxnId, corrupt, micros};
 
 /// The longest a pass runs between saves of its cursor.
@@ -90,7 +90,7 @@ struct Pass<'b, R: Runtime> {
     log: RetainedLog,
     end: u64,
     job: Job<'b, R>,
-    stamp: (i64, i64),
+    stamp: RunStamp,
     found: BTreeSet<Found>,
     /// Whether an earlier process read the start of this pass, so that what it found stays.
     resumed: bool,
@@ -333,7 +333,7 @@ impl<R: Runtime> Background<R> {
                 if failures == TRUNCATION_FAILURES {
                     let names = |objects: &BTreeMap<_, _>| v.db.quarantined_names(objects);
                     let relation = |heap| v.db.relation_of(heap);
-                    let e = Error::of_unmapped(&self.schema, TxnId::NONE, e, (names, relation));
+                    let e = Error::of_unmapped(&self.schema, TxnId::NONE, e, names, relation);
                     let at =
                         format!("the commit log's truncation failed {failures} looks running: {e}");
                     v.keep_task_findings(&self.schema, self.findings, "truncate", Some(at));
@@ -468,7 +468,7 @@ impl<R: Runtime> Background<R> {
             log,
             end,
             job,
-            stamp: (run, at),
+            stamp: RunStamp { run, at },
             found: BTreeSet::new(),
             resumed: first > Pid::FIRST_DATA.get(),
         }

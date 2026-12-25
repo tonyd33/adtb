@@ -108,7 +108,8 @@ impl<R: Runtime> Engine<R> {
     pub(super) fn vacuum_asked<T>(
         &self,
         rel: RelId,
-        (asking, rerun): (&Asking, Rerun),
+        asking: &Asking,
+        rerun: Rerun,
         take: impl FnOnce(&Vacuumed) -> T,
     ) -> Result<T, write::Error> {
         self.pager.stop().check();
@@ -167,7 +168,7 @@ impl<R: Runtime> Engine<R> {
                     cancel: Some(stop),
                     ..Bounds::parking(own)
                 };
-                let done = self.vacuum(rel, (HoldWait::of(&bounds), Charge::Own(own)));
+                let done = self.vacuum(rel, HoldWait::of(&bounds), Charge::Own(own));
                 if self.db.rebuild_stopped().is_err() {
                     return;
                 }
@@ -181,7 +182,8 @@ impl<R: Runtime> Engine<R> {
     pub(super) fn vacuum(
         &self,
         rel: RelId,
-        (waiting, charge): (HoldWait<'_>, Charge<'_>),
+        waiting: HoldWait<'_>,
+        charge: Charge<'_>,
     ) -> Result<Vacuumed, write::Error> {
         let done = self.db.vacuum(rel, waiting)?;
         if done.gathered() {

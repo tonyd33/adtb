@@ -20,7 +20,8 @@ fn an_error_encodes_as_its_prelude_value() {
     let report = Report::new(
         Ty::Base(Base::I64),
         vec![Val::Int(1)],
-        (vec![0x04], vec![1, 1, 0, 0, 0, 0, 0, 0, 0]),
+        vec![0x04],
+        vec![1, 1, 0, 0, 0, 0, 0, 0, 0],
     );
     let cases: Vec<(Error, Vec<u8>)> = vec![
         (

@@ -177,7 +177,7 @@ fn an_archive_through_every_number_removes_what_the_rules_state() {
             }
             assert_eq!(
                 want,
-                cut(n, &l, &present, ((None, None), exported)),
+                cut(n, &l, &present, None, None, exported),
                 "seed {seed}, n {n}"
             );
         }

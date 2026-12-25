@@ -229,7 +229,8 @@ impl<'d, R: Runtime> Scan<'d, R> {
     pub(super) fn new(
         db: &'d Database<R>,
         rel: &'d Rel,
-        (id, ix): (IndexId, &'d Indexed),
+        id: IndexId,
+        ix: &'d Indexed,
         grant: Arc<exec::Grant>,
     ) -> Result<Scan<'d, R>, Error> {
         Ok(Scan {
@@ -254,8 +255,10 @@ impl<'d, R: Runtime> Scan<'d, R> {
     fn run(
         &self,
         heap: &Heap,
-        (ctor, c): (CtorId, u32),
-        (since, tx): (Option<Lsn>, Option<&Txn>),
+        ctor: CtorId,
+        c: u32,
+        since: Option<Lsn>,
+        tx: Option<&Txn>,
         out: &mut exec::Distinct,
     ) -> Result<(), Error> {
         let db = self.db;
@@ -315,7 +318,7 @@ impl<'d, R: Runtime> Scan<'d, R> {
         let mut out = exec::Distinct::new(&self.grant);
         for (&ctor, &c) in &self.db.bindings.indexes()[&self.id].ctors {
             let heap = &self.db.bindings.heaps()[&self.rel.ctors[c as usize].heap].heap;
-            self.run(heap, (ctor, c), (since, tx), &mut out)?;
+            self.run(heap, ctor, c, since, tx, &mut out)?;
         }
         Ok(out)
     }
@@ -325,7 +328,7 @@ impl<'d, R: Runtime> Scan<'d, R> {
         let mut out = exec::Distinct::new(&self.grant);
         for (&ctor, &c) in &self.db.bindings.indexes()[&self.id].ctors {
             let heap = &retained.heaps[&self.rel.ctors[c as usize].heap].heap;
-            self.run(heap, (ctor, c), (None, None), &mut out)?;
+            self.run(heap, ctor, c, None, None, &mut out)?;
         }
         Ok(out)
     }
@@ -520,7 +523,8 @@ impl<R: Runtime> Database<R> {
     ) -> Result<Arc<exec::Grant>, Option<String>> {
         self.admit_grant(
             exec::Priority::Background,
-            (self.rt.now(), None),
+            self.rt.now(),
+            None,
             &Stop::parking(OwnThread::current()),
         )
         .map_err(|e| match e {
@@ -728,7 +732,7 @@ impl<R: Runtime> Database<R> {
             .find(|(i, _)| *i == job.index)
             .unwrap_or_else(|| panic!("{:?} is an index of {}", job.index, r.name));
         let tree = self.bindings.indexes()[&job.index].index.tree();
-        let scan = Scan::new(self, r, (job.index, ix), grant.clone())?;
+        let scan = Scan::new(self, r, job.index, ix, grant.clone())?;
         let _offline = (!job.online).then(|| {
             let gated = self.session.waits().gate(Gate::Offline);
             let me = self.rt.current();
@@ -767,12 +771,24 @@ impl<R: Runtime> Database<R> {
         self.rebuild_stopped()?;
         self.admit_reindex(job.rel)?;
         if let (Some(past), Some(latched)) = (past, held.history()) {
-            let swap = (latched, past);
-            self.swap_in(swap, None, job, &mut pages.built_past, &mut pages.old)?;
+            self.swap_in(
+                latched,
+                past,
+                None,
+                job,
+                &mut pages.built_past,
+                &mut pages.old,
+            )?;
         }
         let release = Some(Quarantine::Index(tree.owner()));
-        let swap = (held.index(), built);
-        self.swap_in(swap, release, job, &mut pages.built, &mut pages.old)
+        self.swap_in(
+            held.index(),
+            built,
+            release,
+            job,
+            &mut pages.built,
+            &mut pages.old,
+        )
     }
 
     /// Returns whether a build should stop.
@@ -822,7 +838,8 @@ impl<R: Runtime> Database<R> {
     /// Empties `made`, the pages of `built`, which from the swap on belong to `tree`.
     fn swap_in(
         &self,
-        (latched, built): (LatchedTree<'_>, BTree),
+        latched: LatchedTree<'_>,
+        built: BTree,
         release: Option<Quarantine>,
         job: &Rebuild<'_>,
         made: &mut Vec<Pid>,

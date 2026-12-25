@@ -185,6 +185,13 @@ impl Decode for FindingRow {
     };
 }
 
+/// The run of a check whose findings are kept, and the instant it began.
+#[derive(Clone, Copy)]
+pub(super) struct RunStamp {
+    pub(super) run: i64,
+    pub(super) at: i64,
+}
+
 /// Returns the refusal of a kept row of `group` that is not two integers.
 fn not_two_ints(group: &str) -> Rot {
     Rot::CatalogRow {
@@ -209,13 +216,13 @@ struct Kept {
 }
 
 impl Kept {
-    /// Returns the fields of a kept row of this with header `id`, `run` and `at`, in the order
+    /// Returns the fields of a kept row of this with header `id` and `stamp`, in the order
     /// its constructor lists them.
-    fn fields(&self, (id, run, at): (i64, i64, i64)) -> Vec<KeptField> {
+    fn fields(&self, id: i64, stamp: RunStamp) -> Vec<KeptField> {
         let header = [
             (self.head.id, KeptField::Int(id)),
-            (self.head.run, KeptField::Int(run)),
-            (self.head.at, KeptField::Instant(at)),
+            (self.head.run, KeptField::Int(stamp.run)),
+            (self.head.at, KeptField::Instant(stamp.at)),
         ];
         listed(
             self.head.id.fields(),
@@ -508,7 +515,10 @@ impl<R: Runtime> Verifier<R> {
     /// [`keep_marks`](Self::keep_marks) keeps, which each read of `sys::verify_findings` keeps
     /// again.
     pub(super) fn opened(
-        (rt, pager, db, catalog): (R, Pager<R>, Arc<write::Database<R>>, Arc<Catalog>),
+        rt: R,
+        pager: Pager<R>,
+        db: Arc<write::Database<R>>,
+        catalog: Arc<Catalog>,
         findings: Findings,
         schema: &Arc<CommittedSchema>,
     ) -> Arc<Verifier<R>> {
@@ -577,7 +587,10 @@ impl<R: Runtime> Verifier<R> {
         at: Option<String>,
     ) {
         let found: BTreeSet<Found> = at.map(Found::structure).into_iter().collect();
-        let stamp = (self.next_run(), self.clock());
+        let stamp = RunStamp {
+            run: self.next_run(),
+            at: self.clock(),
+        };
         self.replace_findings(schema, table, task, stamp, found.into(), true);
     }
 
@@ -640,8 +653,15 @@ impl<R: Runtime> Verifier<R> {
         }
         let held = self.findings.lock(&self.rt);
         self.in_kept_transaction(&held, |w| {
-            for (&group, rows) in &groups {
-                (self.catalog).replace_kept(&self.pager, self.db.txns(), w, group, rows)?;
+            for (&(relation, group), rows) in &groups {
+                (self.catalog).replace_kept(
+                    &self.pager,
+                    self.db.txns(),
+                    w,
+                    relation,
+                    group,
+                    rows,
+                )?;
             }
             Ok(())
         })
@@ -670,9 +690,8 @@ impl<R: Runtime> Verifier<R> {
         let mut held = self.findings.lock(&self.rt);
         let kept = self.in_kept_transaction(&held, |w| {
             let txns = self.db.txns();
-            let group = (row.relation, CURSOR);
-            self.catalog
-                .replace_kept(&self.pager, txns, w, group, std::slice::from_ref(&row))
+            let rows = std::slice::from_ref(&row);
+            (self.catalog).replace_kept(&self.pager, txns, w, row.relation, CURSOR, rows)
         });
         if kept.is_ok() {
             held.cursor = Some(cursor);
@@ -686,15 +705,17 @@ impl<R: Runtime> Verifier<R> {
     fn keep_marks(&self, schema: &Schema) {
         let _making = self.marking.lock(&self.rt);
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
-        let stamp = || (self.next_run(), self.clock());
+        let stamp = || RunStamp {
+            run: self.next_run(),
+            at: self.clock(),
+        };
         let marked: BTreeSet<Found> = (self.pager.quarantined().into_iter())
             .map(|object| {
                 let at = format!("{} is quarantined", self.db.quarantined_name(object));
                 Found::structure(at)
             })
             .collect();
-        let group = (MARKS, false);
-        self.keep_group(schema, (table, group), stamp, &marked, false);
+        self.keep_group(schema, table, MARKS, false, stamp, &marked, false);
     }
 
     /// Make the findings of the scrub the rows `old_stays` keeps and those of `found` no row
@@ -703,12 +724,19 @@ impl<R: Runtime> Verifier<R> {
         &self,
         schema: &Schema,
         table: RelId,
-        stamp: (i64, i64),
+        stamp: RunStamp,
         found: &BTreeSet<Found>,
         old_stays: bool,
     ) {
-        let group = (SCRUB, self.keeps());
-        self.keep_group(schema, (table, group), || stamp, found, old_stays);
+        self.keep_group(
+            schema,
+            table,
+            SCRUB,
+            self.keeps(),
+            || stamp,
+            found,
+            old_stays,
+        );
     }
 
     /// Make the findings of `group` the rows `old_stays` keeps and those of `found` no row states
@@ -717,8 +745,10 @@ impl<R: Runtime> Verifier<R> {
     fn keep_group(
         &self,
         schema: &Schema,
-        (table, (group, keep)): (RelId, (&str, bool)),
-        stamp: impl FnOnce() -> (i64, i64),
+        table: RelId,
+        group: &str,
+        keep: bool,
+        stamp: impl FnOnce() -> RunStamp,
         found: &BTreeSet<Found>,
         old_stays: bool,
     ) {
@@ -745,7 +775,7 @@ impl<R: Runtime> Verifier<R> {
         self.replace_findings(schema, table, group, stamp(), rows, keep);
     }
 
-    /// Make `found` the findings of `group`, of run `run` at instant `at`, and drop those of
+    /// Make `found` the findings of `group`, of run and instant `stamp`, and drop those of
     /// relations `schema` no longer has, in the file too when `keep`. Returns the rows, with one
     /// saying so when the file could not keep them.
     fn replace_findings(
@@ -753,7 +783,7 @@ impl<R: Runtime> Verifier<R> {
         schema: &Schema,
         table: RelId,
         group: &str,
-        (run, at): (i64, i64),
+        stamp: RunStamp,
         found: Replacement,
         keep: bool,
     ) -> Vec<Val> {
@@ -767,7 +797,7 @@ impl<R: Runtime> Verifier<R> {
                 relation: id,
                 group: group.to_owned(),
                 ctor: Some(kept.head.id.fields().ctor()),
-                fields: kept.fields((key, run, at)),
+                fields: kept.fields(key, stamp),
             }
         };
         let mut written = found.retained;
@@ -793,7 +823,7 @@ impl<R: Runtime> Verifier<R> {
             Ok(())
         };
         if let Err(why) = kept {
-            let at = format!("the findings of run {run} were not kept: {why}");
+            let at = format!("the findings of run {} were not kept: {why}", stamp.run);
             written.push(row(&mut held, Found::structure(at)));
         }
         held.rows
@@ -821,20 +851,21 @@ impl<R: Runtime> Verifier<R> {
         self.in_kept_transaction(held, |w| {
             let txns = self.db.txns();
             self.catalog
-                .replace_kept(&self.pager, txns, w, (id, group), written)?;
+                .replace_kept(&self.pager, txns, w, id, group, written)?;
             let fail = self.fail_kept.lock(&self.rt).take();
             if let Some(text) = fail {
                 panic!("{text}");
             }
             for g in gone {
                 self.catalog
-                    .replace_kept(&self.pager, txns, w, (id, g), &[])?;
+                    .replace_kept(&self.pager, txns, w, id, g, &[])?;
             }
             self.catalog.replace_kept(
                 &self.pager,
                 txns,
                 w,
-                (id, COUNTERS),
+                id,
+                COUNTERS,
                 std::slice::from_ref(counters),
             )
         })
@@ -934,9 +965,12 @@ impl<R: Runtime> Engine<R> {
     pub(super) fn keep_compaction_findings(&self, schema: &Schema, run: i64, at: Option<String>) {
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
         let found: BTreeSet<Found> = at.map(Found::structure).into_iter().collect();
-        let at = (run, self.clock());
+        let stamp = RunStamp {
+            run,
+            at: self.clock(),
+        };
         self.verifier
-            .replace_findings(schema, table, "compact", at, found.into(), true);
+            .replace_findings(schema, table, "compact", stamp, found.into(), true);
     }
 
     /// Make `found` the findings of the last rebuild of the index with catalog id `index`.
@@ -949,9 +983,12 @@ impl<R: Runtime> Engine<R> {
     ) {
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
         let group = format!("reindex {index}");
-        let at = (run, self.clock());
+        let stamp = RunStamp {
+            run,
+            at: self.clock(),
+        };
         self.verifier
-            .replace_findings(schema, table, &group, at, found.into(), true);
+            .replace_findings(schema, table, &group, stamp, found.into(), true);
     }
 
     fn verify_checks(
@@ -959,7 +996,8 @@ impl<R: Runtime> Engine<R> {
         scope: VerifyScope,
         holding: bool,
         waiting: HoldWait<'_>,
-        (job, safe): (&Job<'_, R>, Option<&write::Txn>),
+        job: &Job<'_, R>,
+        safe: Option<&write::Txn>,
         orphaned: &mut BTreeSet<u32>,
     ) -> Result<BTreeSet<Found>, write::Error> {
         let held = if holding {
@@ -970,8 +1008,10 @@ impl<R: Runtime> Engine<R> {
         let mut found = BTreeSet::new();
         let checked = self.snapshot_checks(
             scope,
-            (held.as_ref(), waiting),
-            (job, safe),
+            held.as_ref(),
+            waiting,
+            job,
+            safe,
             &mut found,
             orphaned,
         );
@@ -996,8 +1036,10 @@ impl<R: Runtime> Engine<R> {
     fn snapshot_checks(
         &self,
         scope: VerifyScope,
-        (held, waiting): (Option<&write::VacuumHold<'_, R>>, HoldWait<'_>),
-        (job, safe): (&Job<'_, R>, Option<&write::Txn>),
+        held: Option<&write::VacuumHold<'_, R>>,
+        waiting: HoldWait<'_>,
+        job: &Job<'_, R>,
+        safe: Option<&write::Txn>,
         found: &mut BTreeSet<Found>,
         orphaned: &mut BTreeSet<u32>,
     ) -> Result<(), write::Error> {
@@ -1028,7 +1070,8 @@ impl<R: Runtime> Engine<R> {
         let mut witnessed = BTreeSet::new();
         let within = &catalog::Within::QueryMemory;
         self.catalog.denied(
-            (&snapshot.store(), &normal),
+            &snapshot.store(),
+            &normal,
             within,
             reads,
             |d| -> Result<(), write::Error> {
@@ -1163,7 +1206,8 @@ impl<R: Runtime> Entered<'_, R> {
         schema: &Schema,
         scope: VerifyScope,
         holding: bool,
-        (waiting, safe): (HoldWait<'_>, Option<&write::Txn>),
+        waiting: HoldWait<'_>,
+        safe: Option<&write::Txn>,
     ) -> Result<DynRows, write::Error> {
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
         let run = self.verifier.next_run();
@@ -1180,7 +1224,7 @@ impl<R: Runtime> Entered<'_, R> {
             started,
         };
         let mut orphaned = BTreeSet::new();
-        let mut found = self.verify_checks(scope, holding, waiting, (&job, safe), &mut orphaned)?;
+        let mut found = self.verify_checks(scope, holding, waiting, &job, safe, &mut orphaned)?;
         if self.db.admit_database().is_ok() {
             found.extend(self.mapping().findings(&found));
             for owner in orphaned {
@@ -1205,7 +1249,7 @@ impl<R: Runtime> Entered<'_, R> {
             )));
         }
         let group = group(scope, schema);
-        let stamp = (run, started);
+        let stamp = RunStamp { run, at: started };
         let vals = self
             .verifier
             .replace_findings(schema, table, &group, stamp, found.into(), keep);
@@ -1223,7 +1267,7 @@ impl<R: Runtime> Entered<'_, R> {
     /// Precondition: no other call runs on this database while it runs.
     pub(super) fn verified_holding(&self, schema: &Schema) -> Result<DynRows, write::Error> {
         let alone = HoldWait::unbounded(OwnThread::held_by(HeldWait::PrivateDatabase));
-        self.verify_run(schema, VerifyScope::Database, true, (alone, None))
+        self.verify_run(schema, VerifyScope::Database, true, alone, None)
     }
 
     /// Run `verify` as [`Entered::verified_holding`] does, for the proof of a backup. Fail with
@@ -1248,7 +1292,8 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         schema: &Schema,
         rel: Option<RelId>,
-        (waiting, safe): (HoldWait<'_>, Option<&write::Txn>),
+        waiting: HoldWait<'_>,
+        safe: Option<&write::Txn>,
     ) -> Result<DynRows, write::Error> {
         write::outside_writer()?;
         if let (OnWait::Suspend(rerun), None) = (waiting.stop(self.rt.now()).wait, safe)
@@ -1260,7 +1305,7 @@ impl<R: Runtime> Entered<'_, R> {
             });
         }
         let scope = rel.map_or(VerifyScope::Database, VerifyScope::Relation);
-        self.verify_run(schema, scope, false, (waiting, safe))
+        self.verify_run(schema, scope, false, waiting, safe)
     }
 }
 

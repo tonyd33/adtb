@@ -28,6 +28,7 @@ use adtb_store::storage::Pager;
 
 use super::cause::Corruption;
 use super::error::{Error, RejectReason};
+use super::server::Actor;
 use super::settings::Settings;
 use super::statements::Refusal;
 use super::text::{DynRows, Prepared, rows};
@@ -1234,7 +1235,7 @@ impl<R: Runtime> Entered<'_, R> {
         next.renewed = now;
         // A renewal that fails leaves the lease as it was, for a later call to renew.
         if writer
-            .replace_bundle(self, (&row, &next), &self.db.engine_grant())
+            .replace_bundle(self, &row, &next, &self.db.engine_grant())
             .is_ok()
         {
             writer.put(next);
@@ -1274,7 +1275,7 @@ impl<R: Runtime> Entered<'_, R> {
         let mut next = row.clone();
         if row.state == State::Active {
             next.state = State::Superseded(now);
-            writer.replace_bundle(self, (&row, &next), grant)?;
+            writer.replace_bundle(self, &row, &next, grant)?;
         }
         let out = self.bundle_rows(&next);
         writer.put(next);
@@ -1300,13 +1301,14 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         c: &Command,
         p: &Prepared,
-        (grant, bounds): (&Arc<exec::Grant>, &Bounds),
+        grant: &Arc<exec::Grant>,
+        bounds: &Bounds,
     ) -> Result<Option<DynRows>, Halt<Refusal>> {
         let writer = || self.bundle_writer(HoldWait::of(bounds).stop(self.rt.now()).wait, grant);
         let done = match c {
             Command::RetireBundle(b) => self.retire(&writer()?, &bundle_name(b), p, grant),
             Command::RegisterBundle(path) => {
-                self.register_file(&writer()?, path, p, (grant, bounds.confined))
+                self.register_file(&writer()?, path, p, grant, bounds.confined)
             }
             Command::ApplyMigrations(_) => Err(Error::invalid(
                 "`apply migrations` runs only in process, as a text of its own",
@@ -1338,8 +1340,13 @@ impl<R: Runtime> Entered<'_, R> {
             writer.retire_row(
                 self,
                 t.bundles,
-                (t.bundle_value(&row), t.bundle_value(&next)),
-                ((role, p.caller()), name),
+                t.bundle_value(&row),
+                t.bundle_value(&next),
+                Actor {
+                    role,
+                    caller: p.caller(),
+                },
+                name,
                 grant,
             )?;
         }
@@ -1407,7 +1414,8 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
     fn replace_bundle(
         &self,
         e: &Entered<'_, R>,
-        (old, new): (&Row, &Row),
+        old: &Row,
+        new: &Row,
         grant: &Arc<exec::Grant>,
     ) -> Result<(), Error> {
         let old = super::command::Old::Rows([Tables::of(e.schema()).bundle_value(old)].into());
@@ -1415,7 +1423,8 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
         e.swap_rows(
             e.schema(),
             t.bundles,
-            (old, [t.bundle_value(new)].into()),
+            old,
+            [t.bundle_value(new)].into(),
             grant,
         )
         .map_err(|err| e.write_error(super::TxnId::NONE, err))

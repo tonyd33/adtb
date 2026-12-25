@@ -267,7 +267,7 @@ impl<R: Runtime> Stmt<'_, R> {
         }
         for ((rel, ix, _), (name, group)) in groups.iter() {
             let row = &self.rel(*rel).elem;
-            violate(viol, Violator::Unique(*ix), (name, row), shared([group]))?;
+            violate(viol, Violator::Unique(*ix), name, row, shared([group]))?;
         }
         Ok(())
     }

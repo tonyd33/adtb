@@ -95,7 +95,7 @@ pub(super) fn put<R: Runtime>(
     next: impl FnOnce(&[RootsRow]) -> Vec<RootsRow>,
 ) -> Result<(), Error> {
     let reader = txns.reader(pager, w.hold, Some(w.x));
-    let held = seen(pager, &reader, roots, (w.x, key))?;
+    let held = seen(pager, &reader, roots, w.x, key)?;
     let now: Vec<RootsRow> = held.iter().map(|(_, row)| row.clone()).collect();
     let after = next(&now);
     for (v, row) in &held {
@@ -106,7 +106,7 @@ pub(super) fn put<R: Runtime>(
     }
     let fresh = after.into_iter().filter(|r| !now.contains(r));
     roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
-    unrivalled(pager, &reader, roots, (w.x, key))
+    unrivalled(pager, &reader, roots, w.x, key)
 }
 
 /// Make the rows of `key` that `part` holds `rows`, leaving its other rows as they are, given
@@ -118,11 +118,12 @@ pub(super) fn put_part<R: Runtime>(
     txns: &Transactions<R>,
     roots: &Roots,
     w: Writer<'_>,
-    (key, part): (&Key, impl Fn(&RootsRow) -> bool),
+    key: &Key,
+    part: impl Fn(&RootsRow) -> bool,
     rows: Vec<RootsRow>,
 ) -> Result<(), Error> {
     let reader = txns.reader(pager, w.hold, Some(w.x));
-    let held = seen(pager, &reader, roots, (w.x, key))?;
+    let held = seen(pager, &reader, roots, w.x, key)?;
     let held: Vec<(Version, RootsRow)> = held.into_iter().filter(|(_, r)| part(r)).collect();
     for (v, row) in &held {
         if !rows.contains(row) {
@@ -133,7 +134,7 @@ pub(super) fn put_part<R: Runtime>(
         .into_iter()
         .filter(|r| !held.iter().any(|(_, h)| h == r));
     roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
-    unrivalled(pager, &reader, roots, (w.x, key))
+    unrivalled(pager, &reader, roots, w.x, key)
 }
 
 /// Returns each version of `key` in `roots` that `reader` sees, with its row. Fail with a
@@ -143,7 +144,8 @@ fn seen<R: Runtime>(
     pager: &Pager<R>,
     reader: &Reader<Logged<R>>,
     roots: &Roots,
-    (x, key): (Xid, &Key),
+    x: Xid,
+    key: &Key,
 ) -> Result<Vec<(Version, RootsRow)>, Error> {
     let heap = roots.id();
     'scan: loop {
@@ -180,7 +182,8 @@ fn unrivalled<R: Runtime>(
     pager: &Pager<R>,
     reader: &Reader<Logged<R>>,
     roots: &Roots,
-    (x, key): (Xid, &Key),
+    x: Xid,
+    key: &Key,
 ) -> Result<(), Error> {
     let heap = roots.id();
     'scan: loop {

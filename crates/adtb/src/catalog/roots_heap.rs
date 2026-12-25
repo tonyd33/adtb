@@ -29,7 +29,8 @@ impl Roots {
     /// Returns the roots heap of id `id` rooted at `at`.
     pub(super) fn open<R: Runtime>(
         pager: &Pager<R>,
-        (id, at): (u32, Pid),
+        id: u32,
+        at: Pid,
         large: LargeStore,
     ) -> Result<Roots, Error> {
         let heap = Heap::open(pager, id, at, roots::row_type(), large)?;
@@ -84,7 +85,8 @@ impl Roots {
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        (hold, own): (&Hold, Option<Xid>),
+        hold: &Hold,
+        own: Option<Xid>,
     ) -> Result<Vec<(Xid, Tid, RootsRow)>, Error> {
         let reader = txns.reader(pager, hold, own);
         'scan: loop {

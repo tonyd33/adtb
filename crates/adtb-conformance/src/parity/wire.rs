@@ -187,7 +187,8 @@ pub(crate) fn client<'l>(
     leg: &'l mut WireLeg,
     rt: &SimRuntime,
     conn: &Conn,
-    (bind, fresh): (Option<Bind>, bool),
+    bind: Option<Bind>,
+    fresh: bool,
     sent: Sent,
 ) -> Result<&'l mut Client<SimRuntime>, Outcome> {
     if fresh {

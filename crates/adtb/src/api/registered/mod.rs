@@ -561,7 +561,8 @@ impl<'a> Over<'a> {
     /// Returns the schema `source` builds, checked as `compiled`, with the hash of each version
     /// and the old keys `held` pending.
     pub(super) fn new(
-        (source, compiled): (&'a Source, &'a Compiled),
+        source: &'a Source,
+        compiled: &'a Compiled,
         hash: &'a Hashes,
         held: &'a catalog::HeldKeys,
     ) -> Over<'a> {
@@ -594,7 +595,7 @@ struct Pin {
 
 impl Pin {
     fn over(&self) -> Over<'_> {
-        Over::new((&self.source, &self.compiled), &self.hash, &NONE_HELD)
+        Over::new(&self.source, &self.compiled, &self.hash, &NONE_HELD)
     }
 }
 
@@ -649,7 +650,7 @@ pub(super) fn registration(
         pinned_within(&c, over)?;
         return Ok(c);
     };
-    let at_pin = pinned(over, (h, *at), &r.text, pins)?;
+    let at_pin = pinned(over, h, *at, &r.text, pins)?;
     let mut c = match &at_pin {
         Some(pin) => checked(&pin.over(), r),
         None => checked(over, r),
@@ -740,13 +741,13 @@ pub(super) fn downgrade(
     regs: &[Registration],
 ) -> Result<(), OpenError> {
     let held = catalog.held_keys();
-    let now = Over::new((catalog.source(), catalog.compiled()), hash, &held);
+    let now = Over::new(catalog.source(), catalog.compiled(), hash, &held);
     let version = catalog.source().version();
     for r in regs {
         let Some((h, at)) = r.header.as_ref().filter(|(h, _)| h.pins < version) else {
             continue;
         };
-        let Ok(Some(pin)) = pinned(&now, (h, *at), &r.text, &mut Pins::default()) else {
+        let Ok(Some(pin)) = pinned(&now, h, *at, &r.text, &mut Pins::default()) else {
             continue;
         };
         let Ok(c) = checked(&pin.over(), r) else {
@@ -776,7 +777,8 @@ pub(super) struct Pins(BTreeMap<u64, Arc<Pin>>);
 /// Preconditions: `h` and `sites` are of the header of `src`.
 fn pinned(
     now: &Over<'_>,
-    (h, sites): (&Header, PinSites),
+    h: &Header,
+    sites: PinSites,
     src: &str,
     pins: &mut Pins,
 ) -> Result<Option<Arc<Pin>>, Error> {
@@ -1045,7 +1047,7 @@ pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
         .header
         .as_ref()
         .expect("a bundle's registration has a header");
-    match pinned(over, (h, *at), &r.text, &mut Pins::default())? {
+    match pinned(over, h, *at, &r.text, &mut Pins::default())? {
         Some(pin) => checked(&pin.over(), &r),
         None => checked(over, &r),
     }
@@ -1317,11 +1319,14 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> (Pre
         query: i32::try_from(entry.row.ordinal).unwrap_or(i32::MAX),
     };
     let p = Prepared::called(
-        (compiled.clone(), terms.clone()),
+        compiled.clone(),
+        terms.clone(),
         Normal::call(body, checked.header.as_ref()),
         params,
         caller,
-        (entry.writes, entry.retry, origin),
+        entry.writes,
+        entry.retry,
+        origin,
     )
     .with_pasts(entry.served.as_ref().map_or(&checked.pasts, |s| &s.pasts));
     (p, body)
@@ -1381,7 +1386,8 @@ impl<R: Runtime> Registered<R> {
         e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
-        (caller, in_txn): (Val, Option<bool>),
+        caller: Val,
+        in_txn: Option<bool>,
     ) -> Result<(Bound, Prepared), Error> {
         let (_, prepared, due) = self.admitted(e, ordinal, args, in_txn, || Ok(caller))?;
         let bound = Bound {
@@ -1441,9 +1447,9 @@ impl<R: Runtime> Registered<R> {
             )));
         }
         let mut wire = Vec::new();
-        for (i, param) in entry.types.iter().zip(args).enumerate() {
+        for (i, (ty, v)) in entry.types.iter().zip(args).enumerate() {
             let what = || format!("argument {} of `{}`", i + 1, entry.name);
-            super::wire::argument(self.checked.schema(), param, &mut wire, what)?;
+            super::wire::argument(self.checked.schema(), ty, v, &mut wire, what)?;
         }
         Ok(*blake3::hash(&wire).as_bytes())
     }

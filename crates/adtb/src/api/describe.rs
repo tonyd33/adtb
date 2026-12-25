@@ -280,12 +280,13 @@ fn ctors_json(ctors: Vec<BuiltCtor<Node>>) -> (Json, Vec<usize>) {
     (Json::Arr(all), depths)
 }
 
-/// Returns the node of kind `kind` of the type `head`, its members after its name and arguments
-/// `rest`.
+/// Returns the node of kind `kind` of the type `head`, its member after its name and arguments
+/// `member`, holding `value`.
 fn applied(
     kind: &'static str,
     head: TypeHead<Args>,
-    rest: (&'static str, Json),
+    member: &'static str,
+    value: Json,
     mut depths: Vec<usize>,
 ) -> Node {
     let Args(args) = head.args;
@@ -294,7 +295,7 @@ fn applied(
     let members = vec![
         ("name", Json::Str(head.name)),
         ("args", Json::Arr(args)),
-        rest,
+        (member, value),
     ];
     node(kind, members, depths)
 }
@@ -314,12 +315,12 @@ impl Build for Forms {
 
     fn record_type(&mut self, head: TypeHead<Args>, fields: Vec<(String, Node)>) -> Node {
         let (fields, depths) = fields_json(fields);
-        applied("record", head, ("fields", fields), depths)
+        applied("record", head, "fields", fields, depths)
     }
 
     fn sum(&mut self, head: TypeHead<Args>, ctors: Vec<BuiltCtor<Node>>) -> Node {
         let (ctors, depths) = ctors_json(ctors);
-        applied("sum", head, ("ctors", ctors), depths)
+        applied("sum", head, "ctors", ctors, depths)
     }
 
     fn set(&mut self, elem: Node) -> Node {
@@ -337,7 +338,7 @@ impl Build for Forms {
     }
 
     fn newtype(&mut self, head: TypeHead<Args>, inner: Node) -> Node {
-        applied("newtype", head, ("inner", inner.json), vec![inner.depth])
+        applied("newtype", head, "inner", inner.json, vec![inner.depth])
     }
 }
 

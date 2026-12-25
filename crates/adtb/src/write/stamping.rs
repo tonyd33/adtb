@@ -80,7 +80,9 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn insert_stamped(
         &self,
         tx: &Txn,
-        (rel, ctor, field): (RelId, u32, usize),
+        rel: RelId,
+        ctor: u32,
+        field: usize,
         insert: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
         let heap = (self.rels.get(&rel))

@@ -690,7 +690,7 @@ fn restored_sealed(files: &Files, source: &str) -> Result<(), Error> {
         let archive = ArchiveTarget::path(source).unwrap();
         let phrase = Passphrase::new(PHRASE.to_owned());
         let to = RestorePoint::Latest;
-        restore_report_in(rt, (&archive, Some(&phrase)), COPY, to, &no_create()).map(drop)
+        restore_report_in(rt, &archive, Some(&phrase), COPY, to, &no_create()).map(drop)
     });
     if got.is_err() {
         assert_eq!(*files, sim.files(), "the refused restore wrote: {got:?}");

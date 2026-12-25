@@ -101,7 +101,7 @@ fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Va
     let ty = repr(from, ty);
     Some(match (&ty, v) {
         (Ty::Data { def, args, .. }, Val::Ctor(c, fs)) => {
-            data(versions, (*def, args), (*c, fs), forward)?
+            data(versions, *def, args, *c, fs, forward)?
         }
         (Ty::Tag(t), Val::Ctor(c, fs)) if fs.is_empty() => {
             let Ty::Data { def, .. } = repr(from, t) else {
@@ -153,8 +153,10 @@ fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Va
 /// other version holds the value.
 fn data(
     versions: &Versions<'_>,
-    (def, args): (TypeId, &[Ty]),
-    (c, fs): (u32, &[Val]),
+    def: TypeId,
+    args: &[Ty],
+    c: u32,
+    fs: &[Val],
     forward: bool,
 ) -> Option<Val> {
     let (map, from) = (&versions.map, versions.from);

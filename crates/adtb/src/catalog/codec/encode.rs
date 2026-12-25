@@ -196,19 +196,25 @@ impl Nested {
     }
 }
 
+/// A field holding a sum, by its relation, its name and its constructor.
+#[derive(Clone, Copy)]
+struct SumField<'a> {
+    relation: &'a str,
+    field: &'a str,
+    ctor: CatCtorId,
+}
+
 impl Table {
-    /// Returns the table of `ty`, whose constructors are `ctors` in any order, for field `field`
-    /// of constructor `row` of relation `name`, as `at` gives them.
+    /// Returns the table of `ty`, whose constructors are `ctors` in any order, for the field `at`.
     ///
     /// Preconditions: `ty` is a sum declaring exactly the constructors `ctors` lists, each with
     /// exactly the fields its payload lists, holding what it lists.
-    fn new(
-        schema: &Schema,
-        ty: &Ty,
-        ctors: &'static [Payload],
-        at: &(&str, &str, CatCtorId),
-    ) -> Table {
-        let (name, field, row) = *at;
+    fn new(schema: &Schema, ty: &Ty, ctors: &'static [Payload], at: SumField<'_>) -> Table {
+        let SumField {
+            relation: name,
+            field,
+            ctor: row,
+        } = at;
         let FieldType::Sum(cs) = exec::field_type(schema, ty) else {
             panic!("field `{field}` of constructor {row} of {name} is a sum");
         };
@@ -332,8 +338,12 @@ impl<T: Decode> Codec<T> {
                         "the codec of {name} lists a sum field of constructor {id} among its fields"
                     );
                     let field = s.field.name();
-                    let at = (name.as_str(), field, id);
-                    sums[s.field.at] = Some(Table::new(schema, listed.ty(s.field), s.ctors, &at));
+                    let at = SumField {
+                        relation: &name,
+                        field,
+                        ctor: id,
+                    };
+                    sums[s.field.at] = Some(Table::new(schema, listed.ty(s.field), s.ctors, at));
                 }
                 let types = listed
                     .types
@@ -475,11 +485,7 @@ impl<T: Decode> Codec<T> {
     /// Returns `row`, the position of a constructor and its stored fields in declared order, as
     /// the executor reads it, or the executor's refusal of a field that is no stored value of its
     /// declared type.
-    pub(crate) fn val(
-        &self,
-        schema: &Schema,
-        (c, row): (u32, Vec<Value>),
-    ) -> Result<Val, exec::Error> {
+    pub(crate) fn val(&self, schema: &Schema, c: u32, row: Vec<Value>) -> Result<Val, exec::Error> {
         let convs: Vec<_> = exec::row(schema, self.relation, c)
             .iter()
             .map(|(_, t)| conv(schema, t))

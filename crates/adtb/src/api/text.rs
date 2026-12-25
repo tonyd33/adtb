@@ -426,11 +426,14 @@ impl Prepared {
     /// `terms`, each variable of `params` bound, run for `caller`; `writes`, `retry` and `audit`
     /// as the fields of [`Prepared`] state them.
     pub(super) fn called(
-        (compiled, terms): (Compiled, Arc<Terms>),
+        compiled: Compiled,
+        terms: Arc<Terms>,
         items: Normal,
         params: Vec<(Var, Val)>,
         caller: Val,
-        (writes, retry, audit): (bool, Option<u64>, CallOrigin),
+        writes: bool,
+        retry: Option<u64>,
+        audit: CallOrigin,
     ) -> Prepared {
         Prepared {
             compiled,

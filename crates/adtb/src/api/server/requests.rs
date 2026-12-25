@@ -319,8 +319,10 @@ impl<R: Runtime> Runs<R> {
     pub(super) fn record(
         &mut self,
         e: &Entered<'_, R>,
-        (id, tx): (TxnId, &Txn),
-        (reply, attempts): (Vec<u8>, u32),
+        id: TxnId,
+        tx: &Txn,
+        reply: Vec<u8>,
+        attempts: u32,
         grant: Option<&Arc<Grant>>,
     ) -> Result<(), Error> {
         let row = RequestRow {
@@ -340,7 +342,7 @@ impl<R: Runtime> Runs<R> {
         changes.insert(codec.relation(), row.value(&codec));
         let (ctor, at) = codec.place(POSITION);
         (e.db)
-            .insert_stamped(tx, (codec.relation(), ctor, at), || {
+            .insert_stamped(tx, codec.relation(), ctor, at, || {
                 changes.apply(e, tx, grant)
             })
             .map_err(|error| e.write_error(id, error))?;

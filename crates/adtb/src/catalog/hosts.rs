@@ -21,8 +21,10 @@ impl Catalog {
 /// Fail as [`classify`] does, naming `object`, when the executor cannot compile it.
 pub(super) fn scalar(
     object: &str,
-    (schema, terms): (&Schema, Valid<'_>),
-    (var, body): (Var, Tm),
+    schema: &Schema,
+    terms: Valid<'_>,
+    var: Var,
+    body: Tm,
     hosts: &Arc<exec::Hosts>,
     internal: fn(exec::Broken) -> Broken,
 ) -> Result<exec::Scalar, Error> {
@@ -38,7 +40,8 @@ pub(super) fn scalar(
 /// Fail as [`classify`] does, naming `object`, when the executor cannot compile it.
 pub(super) fn program(
     object: &str,
-    (schema, catalog): (&Schema, &plan::Catalog),
+    schema: &Schema,
+    catalog: &plan::Catalog,
     p: &plan::Plan,
     hosts: &Arc<exec::Hosts>,
     internal: fn(exec::Broken) -> Broken,
