@@ -72,6 +72,16 @@ const SCALES: [i128; 39] = {
     t
 };
 
+/// Returns the value of the decimal digits `digits`, leading zeros included, or `None` past
+/// `i128`.
+fn digits_value(digits: &str) -> Option<i128> {
+    digits
+        .trim_start_matches('0')
+        .parse()
+        .ok()
+        .or_else(|| digits.chars().all(|c| c == '0').then_some(0))
+}
+
 fn is_int(ty: &Ty) -> bool {
     matches!(ty, Ty::Base(b) if b.int_range().is_some())
 }
@@ -298,7 +308,6 @@ impl Checker<'_> {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn literal(&mut self, e: &Expr, expected: Option<&Ty>) -> R<Out> {
         let (neg, lit) = match &e.kind {
             ExprKind::Lit(l) => (false, l),
@@ -317,17 +326,8 @@ impl Checker<'_> {
         match lit {
             Lit::Int(digits) => {
                 let ty = expected.cloned().unwrap_or(Ty::Base(Base::I64));
-                let value: i128 = digits
-                    .trim_start_matches('0')
-                    .parse::<i128>()
-                    .or_else(|_| {
-                        if digits.chars().all(|c| c == '0') {
-                            Ok(0)
-                        } else {
-                            Err(())
-                        }
-                    })
-                    .map_err(|()| diag(e.span, "integer literal out of range"))?;
+                let value = digits_value(digits)
+                    .ok_or_else(|| diag(e.span, "integer literal out of range"))?;
                 let value = if neg { -value } else { value };
                 self.number(value, 0, &ty, e.span)
             }
@@ -350,17 +350,8 @@ impl Checker<'_> {
                     ));
                 }
                 let digits = format!("{whole}{frac}");
-                let value: i128 = digits
-                    .trim_start_matches('0')
-                    .parse::<i128>()
-                    .or_else(|_| {
-                        if digits.chars().all(|c| c == '0') {
-                            Ok(0)
-                        } else {
-                            Err(())
-                        }
-                    })
-                    .map_err(|()| diag(e.span, "decimal literal out of range"))?;
+                let value = digits_value(&digits)
+                    .ok_or_else(|| diag(e.span, "decimal literal out of range"))?;
                 let value = if neg { -value } else { value };
                 self.number(value, scale as u8, &ty, e.span)
             }
