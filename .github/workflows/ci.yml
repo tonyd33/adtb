@@ -65,4 +65,4 @@ jobs:
 
       # An action before this step may export CARGO_INCREMENTAL, which `cargo xtask` refuses.
       - name: Check
-        run: env -u CARGO_INCREMENTAL cargo xtask check --rust-replay
+        run: env -u CARGO_INCREMENTAL cargo xtask check --replay-all

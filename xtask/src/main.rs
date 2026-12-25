@@ -13,6 +13,7 @@ mod layers;
 mod lint;
 mod listing;
 mod ratchet;
+mod replay;
 mod repo;
 mod scope;
 mod sdk;
@@ -30,6 +31,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+use crate::replay::Replay;
 use crate::workspace::Workspace;
 
 #[derive(Debug, Parser)]
@@ -92,10 +94,10 @@ enum Task {
         /// of the parent of the revset's root.
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
-        /// Also replay the traces of the corpus through the Rust client against `adtb serve`, as CI
-        /// does.
+        /// Replay the corpus through the Rust, the TypeScript and the Python client whatever
+        /// changed, as CI does.
         #[arg(long)]
-        rust_replay: bool,
+        replay_all: bool,
     },
     /// Run one stage of `check` in this process.
     #[command(hide = true)]
@@ -112,9 +114,9 @@ enum Task {
         /// Build clippy into `clippy` under the target directory.
         #[arg(long)]
         own_target: bool,
-        /// Also replay the traces through the Rust client.
-        #[arg(long)]
-        rust_replay: bool,
+        /// Write the traces or replay them: `all`, `sdks` or `none: WHY`.
+        #[arg(long, value_parser = Replay::parse, default_value = "none: this stage runs alone")]
+        replay: Replay,
     },
     /// Run the TQL rules `lint/rules.toml` declares, with `tql` from PATH.
     ///
@@ -175,24 +177,21 @@ fn main() -> ExitCode {
         Task::Test { args } => {
             scope::enter("test").and_then(|()| test::run(&Workspace::find()?, &args))
         }
-        Task::Check {
-            revset,
-            rust_replay,
-        } => scope::enter("check")
-            .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), rust_replay)),
+        Task::Check { revset, replay_all } => scope::enter("check")
+            .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), replay_all)),
         Task::Stage {
             stage,
             base,
             test_threads,
             own_target,
-            rust_replay,
+            replay,
         } => check::stage(
             &Workspace::find()?,
             stage,
             base.as_deref(),
             test_threads,
             own_target,
-            rust_replay,
+            &replay,
         ),
         Task::Lint { against, counts } => {
             lint::run(&Workspace::find()?.root, against.as_deref(), counts)

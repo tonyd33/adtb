@@ -179,6 +179,7 @@
   "ratchet",
   "sets",
   "counter",
+  "replay",
   "repo",
   "layers",
   "lint",

@@ -463,7 +463,7 @@ of a case that passed in the last export that selected it.
 
 The parity tests of the suite are such an export of every case when
 `ADTB_PARITY_TRACES` names a directory by an absolute path; unset, they
-write no trace. `cargo xtask check` alone sets it.
+write no trace. `cargo xtask check` alone sets it, when it replays the corpus (§5).
 
 The cases a selection exports are known without running them: each case
 of the corpora but those `export-unexported.txt` lists and those
@@ -793,10 +793,22 @@ sdk/python/                       no manifest
 stage builds the `adtb` binary with its `testing` feature and
 `adtb-conformance` with the `scripts` feature in one graph with the test
 binaries, and the stage starts once the build has passed, beside the suite. It exports nothing
-itself: the suite's parity tests write the traces into
+itself: when the check replays the corpus, the suite's parity tests write the traces into
 `target/sdk/traces` (§3.1), so one run of a case gives its verdict and
 its trace. The tests of the runner run the few cases they name once
-more, and write no trace the stage reads. The stage runs
+more, and write no trace the stage reads. The check replays the corpus when a file the replays are about changed
+since a whole replay last passed in the same target directory, and
+always with `--replay-all`, which CI passes. Without a record of one it
+can compare, it replays. The files the replays are not about are the
+engine's sources below the wire, the simulator's, those of the crates no
+replay links, the documentation and the lint rules; any other file
+counts. When it does not replay, the suite writes no trace, the stage
+runs each SDK's type check, unit and end-to-end tests and compares the
+edition descriptors, and both the check's output and the stage's log say
+that the replay was left out and why. An engine change that alters what
+a TypeScript or Python client sees is then found by CI alone.
+
+The stage runs
 the TypeScript SDK's type check, its unit and its end-to-end tests, then
 its corpus runner, which takes each trace as it is put in place and ends
 once the suite passed, never before, and `tsc`
@@ -806,8 +818,7 @@ and its end-to-end tests, its corpus runner, and `mypy` once over the code
 it generated of the whole corpus. The comparison for each language follows
 its replay, and fails on each case whose trace is not there: one the
 suite skipped, filtered out or never ran included. The Rust replayer and
-its comparison run beside both in CI, which passes `--rust-replay` to the
-check; without the flag the stage's log says it left them out, and the
+its comparison run beside both with `--replay-all`; without the flag the stage's log says it left them out, and the
 suite's parity sends each case through the Rust client over the simulated
 network.
 
@@ -821,8 +832,9 @@ slow the tests of the suite that write files. In a whole check of 543 s on
  
 The stage fails when any fails, and when an edition
 descriptor of `sdk/editions` differs from `adtb describe --edition`. The
-check removes `target/sdk` before any stage starts, so nothing an
-earlier check left satisfies this one, and when the suite does not pass
+check removes all of `target/sdk` but the record of the last whole replay
+that passed before any stage starts, so no trace an earlier check left
+satisfies this one, and when the suite does not pass
 it kills the stage, or does not start it, and reports so. On fewer than
 8 cores, and in CI, the stage runs after the damage profile.
 

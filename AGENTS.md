@@ -38,7 +38,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo fmt --all --check`: check Rust formatting.
 - `cargo xtask test [ARGS]`: run the tests under a memory limit; ARGS go to
   `cargo nextest run`.
-- `cargo xtask check [REVSET] [--rust-replay]`: run every check, including the Loom models,
+- `cargo xtask check [REVSET] [--replay-all]`: run every check, including the Loom models,
   Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
   warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
   it is linked), source-size limits, the module layering, the repository stage, the documentation build with
@@ -64,18 +64,27 @@ For a fresh clone, host prerequisites and optional editor setup, read
   CI builds and starts, failing unless it refuses `serve --only-asked`. The build and clippy stages count the builds of each member from cargo's
   messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
   clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
-  no build runs in the target while a test runs. In a check, and only there, the suite's parity tests
+  no build runs in the target while a test runs. The check replays the corpus through the TypeScript and the Python client only when a file the
+  replays are about changed since a whole replay last passed in this target directory, whose record of
+  hashes is `target/sdk/replayed`; with no record, or one it cannot read or compare, it replays.
+  `xtask/src/replay.rs` states the files it is not about: the `src` and `tests` of the engine
+  crates below the wire, of the simulator and of the crates no replay links, but for the tests that
+  write the traces, then `docs`, `lint` and the pages at the root. Any other file counts, a new
+  crate's included. The check prints whether it replays and why, and the `sdk` stage's log says what
+  it left out. So an engine change that alters what a TypeScript or Python client sees is found by CI
+  and not by the local check: CI passes `--replay-all`, which replays everything through all
+  three clients. When the check replays, and only then, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
-  appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--rust-replay`, which CI
-  passes, through the Rust one; without it the stage's log says that replay is left out, and the suite's parity alone sends each case through the Rust client, over the simulated network. Each replays against
+  appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--replay-all`
+  through the Rust one; without it the suite's parity alone sends each case through the Rust client, over the simulated network. Each replays against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and the stage compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
   not list, on an operation over 60 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
   start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
   from the trace's descriptors, and `tsc` then checks all of that code; the Python one by that of `sdk/python/adtb/gen`,
-  which `mypy --strict` checks. Before the replay of each it checks the types of `sdk/typescript`
+  which `mypy --strict` checks. In every check, before the replay of each, it checks the types of `sdk/typescript`
   with `tsc`, and its unit tests and its end-to-end tests against `adtb serve` with `node --test`, and
   `sdk/python` alike with `mypy --strict`, whose cache is `target/mypy`, and `unittest`. Before all of them it checks that each edition descriptor under `sdk/editions` is what
   `adtb describe --edition` writes. Each of its steps runs as a process group of its own,
