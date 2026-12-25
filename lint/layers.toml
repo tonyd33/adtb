@@ -177,6 +177,7 @@
   "grammar",
   "ratchet",
   "sets",
+  "counter",
   "repo",
   "layers",
   "lint",

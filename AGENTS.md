@@ -92,9 +92,11 @@ For a fresh clone, host prerequisites and optional editor setup, read
   SIGTERM the check kills every stage running with every process under it, reports them stopped,
   starts no other and fails. `target/test.txt` holds the suite's output, or the build's
   output marked as a build failure, or a line that the suite did not run. Each stage's output goes to
-  `target/check/STAGE.log`, and the fetch's and each stage's outcome, wall time and CPU time, with the whole check's, to
+  `target/check/STAGE.log`, and the fetch's and each stage's outcome, wall time, CPU time and user instructions in billions, with the whole check's, to
   `target/check/times.tsv`: the CPU time of a stage is that of each process under it that its parent
-  waited for, so a slower stage and a busier machine differ in it. The check prints both times of each stage as it ends and the whole
+  waited for, so a slower stage and a busier machine differ in it. The instructions are those the stage and every
+  process under it ran in user space from its start, which a busier machine adds little to; where the kernel refuses the count,
+  the check says so once and leaves the column empty. The check prints the three of each stage as it ends and the whole
   log of each that failed, and fails when any stage fails.
 - `cargo xtask lint [--against REV] [--counts]`: run the TQL rules under `lint/` with `tql`,
   which the dev shell puts on PATH. `lint/rules.toml` declares each query's file set and rows; a

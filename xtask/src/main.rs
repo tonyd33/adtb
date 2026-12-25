@@ -7,6 +7,7 @@ extern crate adtb_heap_cap as _;
 
 mod cfg;
 mod check;
+mod counter;
 mod grammar;
 mod layers;
 mod lint;
@@ -84,7 +85,7 @@ enum Task {
     /// and its link check, the editor grammar's generated sources and its corpus and highlight
     /// tests, the module layering, the Loom models and Miri.
     /// Each stage's output goes to `check/STAGE.log` under the target directory. Print each
-    /// stage's wall and CPU time as it ends, with the whole output of one that failed, and fail when any
+    /// stage's wall time, CPU time and user instructions as it ends, with the whole output of one that failed, and fail when any
     /// stage fails. Miri needs `ADTB_NIGHTLY_BIN`, which the dev shell sets.
     Check {
         /// Also check the lint allowlist, the size budget and the upward references against those

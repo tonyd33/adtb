@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::counter::Counter;
 use crate::sets::{self, Builds};
 use crate::step::{self, Cost, Meter, say};
 use crate::tree::{self, Pidfd};
@@ -133,11 +134,12 @@ pub(crate) fn run(
     std::fs::write(&suite, "xtask check: the suite did not run\n")
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
     sdk::clear(workspace)?;
-    let meter = Meter::start();
+    let (meter, mut counter) = (Meter::start(), Counter::start());
     let fetched = fetch(workspace);
-    let fetched_cost = meter.cost();
+    let (fetched_cost, count) = (meter.cost(), counter.read());
+    drop(counter);
     let word = if fetched.is_ok() { "passed" } else { "failed" };
-    times.ended("fetch", word, fetched_cost);
+    times.ended("fetch", word, fetched_cost, count);
     if let Err(e) = fetched {
         times.write()?;
         return Err(e);
@@ -191,11 +193,17 @@ pub(crate) fn run(
     }
 }
 
-/// The wall and CPU times of a check, as `check/times.tsv` holds them.
+/// The wall and CPU times and the instructions of a check, as `check/times.tsv` holds them.
 struct Times {
     path: PathBuf,
     started: Instant,
     rows: String,
+    counted: Option<u64>,
+}
+
+/// Returns `count` in billions, empty when it is none.
+fn billions(count: Option<u64>) -> String {
+    count.map_or(String::new(), |n| format!("{:.3}", n as f64 / 1e9))
 }
 
 impl Times {
@@ -208,25 +216,35 @@ impl Times {
             path,
             started: Instant::now(),
             rows: String::new(),
+            counted: Some(0),
         }
     }
 
-    fn ended(&mut self, name: &str, word: &str, took: Cost) {
+    /// Add the row of `name`, its last column the billions of user instructions it ran, empty when
+    /// `count` is none.
+    fn ended(&mut self, name: &str, word: &str, took: Cost, count: Option<u64>) {
         let (wall, cpu) = (took.wall.as_secs_f64(), took.cpu.as_secs_f64());
-        self.rows
-            .push_str(&format!("{name}\t{word}\t{wall:.1}\t{cpu:.1}\n"));
+        self.rows.push_str(&format!(
+            "{name}\t{word}\t{wall:.1}\t{cpu:.1}\t{}\n",
+            billions(count)
+        ));
+        self.counted = self.counted.zip(count).map(|(sum, count)| sum + count);
     }
 
     fn unrun(&mut self, name: &str) {
-        self.rows.push_str(&format!("{name}\tdid not run\t\t\n"));
+        self.rows.push_str(&format!("{name}\tdid not run\t\t\t\n"));
     }
 
-    /// Write the rows, then the whole check's wall time and the CPU time of every process it waited
-    /// for.
+    /// Write the rows, then the whole check's wall time, the CPU time of every process it waited
+    /// for and the sum of the counts, empty when one is.
     fn write(self) -> Result<(), String> {
         let total = self.started.elapsed().as_secs_f64();
         let cpu = step::children_cpu().as_secs_f64();
-        let rows = format!("{}total\t\t{total:.1}\t{cpu:.1}\n", self.rows);
+        let rows = format!(
+            "{}total\t\t{total:.1}\t{cpu:.1}\t{}\n",
+            self.rows,
+            billions(self.counted)
+        );
         std::fs::write(&self.path, rows)
             .map_err(|e| format!("xtask check: writing {}: {e}", self.path.display()))
     }
@@ -304,7 +322,7 @@ fn collect(
     let mut failed = Vec::new();
     for ran in ended {
         ran.report()?;
-        times.ended(ran.stage.name(), ran.word(), ran.took);
+        times.ended(ran.stage.name(), ran.word(), ran.took, ran.count);
         if ran.stage == Stage::Clippy && !ran.passed() {
             launch.stop(&BUILT, "clippy failed")?;
         }
@@ -421,6 +439,8 @@ struct Ran {
     stage: Stage,
     log: PathBuf,
     took: Cost,
+    /// The user instructions it ran, when they were counted.
+    count: Option<u64>,
     outcome: Outcome,
 }
 
@@ -450,6 +470,7 @@ impl Launch {
     fn run(&self, stage: Stage, args: &[String]) -> Option<Ran> {
         let log = self.logs.join(format!("{}.log", stage.name()));
         let started = Instant::now();
+        let mut counter = Counter::start();
         let (outcome, cpu) = match self.start(stage, args, &log) {
             Ok(Some((child, exit))) => self.wait(stage, child, &exit),
             Ok(None) => return None,
@@ -460,6 +481,7 @@ impl Launch {
             stage,
             log,
             took: Cost { wall, cpu },
+            count: counter.read(),
             outcome,
         })
     }
@@ -625,7 +647,10 @@ impl Ran {
 
     /// Print the stage's result and cost, after its whole output when it failed.
     fn report(&self) -> Result<(), String> {
-        let (name, took) = (self.stage.name(), self.took);
+        let count = (self.count).map_or(String::new(), |_| {
+            format!(", {} billion instructions", billions(self.count))
+        });
+        let (name, took) = (self.stage.name(), format!("{}{count}", self.took));
         let why = match &self.outcome {
             Outcome::Exited(status) if status.success() => {
                 return say(format_args!("xtask check: {name} passed in {took}"));
