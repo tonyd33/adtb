@@ -1165,12 +1165,10 @@ mod tests {
                 Some(&self.0)
             }
         }
-        let below = std::io::Error::other("below");
-        let io = OpenError::Io(std::io::Error::other(Outer(below)));
-        assert_eq!("outer", io.to_string());
-        let source = std::error::Error::source(&io).map(ToString::to_string);
-        assert_eq!(Some("below".to_string()), source);
-
+        let io = || {
+            let below = std::io::Error::other("below");
+            OpenError::Io(std::io::Error::other(Outer(below)))
+        };
         let refused = OpenError::MigrationRefused {
             version: 1,
             reason: storage("disk"),
@@ -1180,10 +1178,14 @@ mod tests {
             refused.to_string()
         );
         assert!(std::error::Error::source(&refused).is_none());
-        let verifying = crate::api::VerifyFileError::Open(io);
-        assert_eq!("outer", verifying.to_string());
-        let source = std::error::Error::source(&verifying).map(ToString::to_string);
-        assert_eq!(Some("below".to_string()), source);
+        let compacting = crate::api::CompactError::Open(io());
+        let verifying = crate::api::VerifyFileError::Open(io());
+        let wrapping: [&dyn std::error::Error; 3] = [&io(), &compacting, &verifying];
+        for e in wrapping {
+            assert_eq!("outer", e.to_string());
+            let source = e.source().map(ToString::to_string);
+            assert_eq!(Some("below".to_string()), source, "{e:?}");
+        }
         let boxed: Box<dyn std::error::Error> = Box::new(storage("disk"));
         assert_eq!("fatal: storage failure: disk", boxed.to_string());
     }

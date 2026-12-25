@@ -450,6 +450,13 @@ acknowledgement: a call that returns an error has not committed, and
 calls carry no request numbers. An embedded replica numbers the writes
 it forwards itself (§12.2), and the same holds there.
 
+`adtb::Error`, `OpenError`, the `VerifyFileError` of checking a file,
+the `CompactError` of compacting one and the `HostError` a host function
+returns (§10.1) implement `std::error::Error`. The text of an error that
+carries another includes the carried error's text, and `source` returns
+only what the text does not already say: the cause below the carried
+error, if it has one.
+
 A call, an interactive transaction's statement or commit, or a load on
 a database after `close` (§2.3), through any handle, fails with
 `Rejected` `Closed` and has no effect. Only the in-process API raises

@@ -32,6 +32,15 @@ impl std::fmt::Display for CompactError {
     }
 }
 
+impl std::error::Error for CompactError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CompactError::Open(e) => std::error::Error::source(e),
+            CompactError::Run(e) => std::error::Error::source(e),
+        }
+    }
+}
+
 /// Write every row of the database file `file` of runtime `rt`, with its catalog, constructor
 /// ids, key generators and schema version, into the new database file `into`, holding `file` open
 /// until `into` is published.

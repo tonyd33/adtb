@@ -15,6 +15,14 @@ use super::{Error, Fault, Val, datum};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostError(pub String);
 
+impl fmt::Display for HostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HostError {}
+
 impl From<batch::TooLarge> for HostError {
     fn from(_: batch::TooLarge) -> HostError {
         HostError("a batch column passes 2^31 elements or value bytes".into())

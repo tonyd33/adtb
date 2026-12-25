@@ -64,6 +64,10 @@ impl std::fmt::Display for EncodeError {
     }
 }
 
+impl std::error::Error for DecodeError {}
+
+impl std::error::Error for EncodeError {}
+
 impl KeySchema {
     pub fn new(components: Vec<(KeyType, Dir)>) -> KeySchema {
         KeySchema { components }
