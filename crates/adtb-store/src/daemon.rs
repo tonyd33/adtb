@@ -25,7 +25,7 @@ pub enum Work {
 }
 
 macro_rules! roles {
-    ($($(#[$doc:meta])* $role:ident = $name:literal, daemon: $daemon:literal, latches: $latches:literal, work: $work:ident;)*) => {
+    ($($(#[$doc:meta])* $role:ident = $name:literal, daemon: $daemon:literal, latches: $latches:literal, changes: $changes:literal, work: $work:ident;)*) => {
         /// A thread the engine spawns beside its workers. Each runs at most once per open
         /// database, a job once per job running.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,13 @@ macro_rules! roles {
                 }
             }
 
+            /// Returns whether its thread may change what a check of the whole file reads.
+            pub fn changes_the_file(self) -> bool {
+                match self {
+                    $(Role::$role => $changes,)*
+                }
+            }
+
             /// Returns when its thread works.
             pub fn work(self) -> Work {
                 match self {
@@ -68,44 +75,38 @@ macro_rules! roles {
 }
 
 roles! {
-    /// The checkpointer, writing changed pages and taking checkpoints.
-    Checkpoint = "checkpoint", daemon: true, latches: true, work: Unseen;
+    /// The checkpointer, writing changed pages and taking checkpoints. It allocates only pages of
+    /// the pager's own, which a check of the whole file leaves out.
+    Checkpoint = "checkpoint", daemon: true, latches: true, changes: false, work: Unseen;
     /// The archiver, copying the log's segments by reading the log's files only.
-    Archive = "archive", daemon: true, latches: false, work: Timed;
+    Archive = "archive", daemon: true, latches: false, changes: false, work: Timed;
     /// The scheduler's thread ending calls past their deadline, touching only its queue.
-    Deadlines = "call deadlines", daemon: false, latches: false, work: Asked;
+    Deadlines = "call deadlines", daemon: false, latches: false, changes: false, work: Asked;
     /// The worker of the mend pass and the background scrub.
-    Background = "background", daemon: true, latches: true, work: Timed;
+    Background = "background", daemon: true, latches: true, changes: true, work: Timed;
     /// The background vacuum.
-    Vacuum = "vacuum", daemon: true, latches: true, work: Due;
+    Vacuum = "vacuum", daemon: true, latches: true, changes: true, work: Due;
     /// The thread running the vacuums calls of a server wait for.
-    ServedVacuum = "served vacuum", daemon: false, latches: true, work: Asked;
+    ServedVacuum = "served vacuum", daemon: false, latches: true, changes: true, work: Asked;
     /// The reaper of transactions past their limits.
-    Reaper = "transaction reaper", daemon: true, latches: true, work: Asked;
+    Reaper = "transaction reaper", daemon: true, latches: true, changes: true, work: Asked;
     /// The closer of each window of query statistics, writing it to the file.
-    Windows = "query windows", daemon: true, latches: true, work: Timed;
+    Windows = "query windows", daemon: true, latches: true, changes: true, work: Timed;
     /// The ledger's sealer, sealing each block of descriptors.
-    Ledger = "ledger", daemon: true, latches: true, work: Timed;
+    Ledger = "ledger", daemon: true, latches: true, changes: true, work: Timed;
     /// The caller of the program's metrics callback, reading counters in memory. A call the
     /// callback makes runs on the workers.
-    Metrics = "metrics", daemon: true, latches: false, work: Unseen;
+    Metrics = "metrics", daemon: true, latches: false, changes: false, work: Unseen;
     /// The sampler of the running calls' waits, in memory only.
-    WaitSampler = "wait sampler", daemon: true, latches: false, work: Timed;
+    WaitSampler = "wait sampler", daemon: true, latches: false, changes: false, work: Timed;
     /// A reindex job.
-    Reindex = "reindex", daemon: false, latches: true, work: Asked;
+    Reindex = "reindex", daemon: false, latches: true, changes: true, work: Asked;
     /// A compaction job.
-    Compact = "compact", daemon: false, latches: true, work: Asked;
+    Compact = "compact", daemon: false, latches: true, changes: true, work: Asked;
     /// A listener of the server, accepting connections on one socket.
-    Listener = "listener", daemon: true, latches: false, work: Asked;
+    Listener = "listener", daemon: true, latches: false, changes: false, work: Asked;
     /// The waker of the server's connections at their deadlines, touching no socket.
-    ConnReaper = "connection reaper", daemon: true, latches: false, work: Asked;
-}
-
-impl Role {
-    /// Returns whether its thread may change what a check of the whole file reads.
-    pub fn changes_the_file(self) -> bool {
-        self.latches() && self.work() != Work::Unseen
-    }
+    ConnReaper = "connection reaper", daemon: true, latches: false, changes: false, work: Asked;
 }
 
 /// Returns the threads beside the workers that may latch pages at once.
