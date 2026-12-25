@@ -98,7 +98,6 @@
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/write/mod.rs" = 1
 "crates/adtb/src/write/restore.rs" = 3
-"crates/adtb/src/write/restore_whole.rs" = 1
 
 [id_from_raw]
 "crates/adtb-exec/src/exec/layout.rs" = 1

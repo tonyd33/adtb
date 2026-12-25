@@ -57,10 +57,6 @@ impl<R: Runtime> Restoring<'_, R> {
         failed: impl Fn(Error) -> E,
         read: impl FnOnce(&mut dyn FnMut(Vec<Val>) -> Result<(), E>) -> Result<(), E>,
     ) -> Result<(), E> {
-        #[cfg(test)]
-        if whole::chosen() {
-            return whole::write(self, (rel, ctor), failed, read);
-        }
         let db = self.db;
         let grant = db
             .admit_grant(
@@ -170,11 +166,6 @@ impl<R: Runtime> Restoring<'_, R> {
             )
             .map(|grant| Stmt::reader(db, &tx, grant))
             .and_then(|stmt| {
-                #[cfg(test)]
-                if whole::chosen() {
-                    return whole::check(&stmt, &duplicated, rels, &mut viol)
-                        .and_then(|()| self.check_denials(catalog, &stmt, &mut viol));
-                }
                 duplicated
                     .iter()
                     .try_for_each(|&(r, id, ix, name)| {
@@ -379,10 +370,6 @@ impl<R: Runtime> Keyed<R> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "restore_whole.rs"]
-pub(crate) mod whole;
 
 #[cfg(test)]
 mod tests {
