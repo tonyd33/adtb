@@ -255,7 +255,8 @@ class Connection:
 
     def _notice(self) -> None:
         """Wake the thread that polls, if one does, to look at what has changed."""
-        if self._gate.locked():
+        # A thread that slept until a poll ended holds the gate a moment, the socket closed or not.
+        if self._gate.locked() and self._wake.fileno() != -1:
             try:
                 self._wake.send(b"\0")
             except BlockingIOError:
