@@ -107,8 +107,6 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
     }
 
-    /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
-    /// stores as a row.
     /// Returns relation variable `rel` in the version translated to, and the rows `rows` written to
     /// it there.
     fn rows_into(&mut self, out: &mut Terms, rel: RelId, rows: Tm) -> R<(RelId, Tm)> {
@@ -122,6 +120,8 @@ impl<'p, 'a> Walk<'p, 'a> {
         Ok((to, self.tm(out, rows, Some(site))?))
     }
 
+    /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
+    /// stores as a row.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants

@@ -11,7 +11,8 @@
 -- `cfg_attr` holding one, on anything. Not seen: an attribute inside a macro's
 -- token tree, one a macro emits, and a group named other than as `clippy::GROUP`.
 --
--- split_reasons: an `expect` or `allow` attribute, or a `cfg_attr` holding one, whose reason only
+-- split_reasons: an `expect` or `allow` attribute naming a size lint or one of those groups, or a
+-- `cfg_attr` holding one, whose reason only
 -- promises the split the lint asks for: one naming a threshold, or one of at most six words that
 -- starts with a verb of making shorter, a `TODO:` before it or not. Not seen: a reason that takes
 -- longer to say as little, and one a macro emits.
@@ -79,9 +80,13 @@ names_threshold = r"(?i)reason\s*=\s*\x22[^\x22]*\bthresholds?\b";
 
 only_promises = r"(?i)reason\s*=\s*\x22\s*(todo\W*)?((to|must|should|needs?|will|please)\s+)?((to|be)\s+)?(split|shorten|shrink|break|divide|cut|trim|reduce|simplify|refactor|extract|factor)(s|d|ed|ting|ing)?(\s+[^\s\x22;]+){0,5}\s*\x22";
 
+-- Returns whether the identifier `l` names a size lint or a clippy group that holds one.
+sized l = (text l ~ size_lint) `or` ((text l ~ size_group) `and` clippy_path l);
+
 split_reasons = do {
   a <- descendants_of_kind :attribute;
   guard $ levels a;
+  guard $ has (#arguments | descendants_of_kind :identifier | keep sized) a;
   guard $ (text a ~ names_threshold) `or` (text a ~ only_promises);
   return ("split_reasons", range a);
 };

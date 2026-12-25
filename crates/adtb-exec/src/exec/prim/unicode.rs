@@ -42,8 +42,9 @@ pub(crate) fn graphemes(t: &str) -> usize {
 }
 
 /// A collator built from a collation name.
-#[derive(Debug)]
 pub(crate) struct Collator(CollatorBorrowed<'static>);
+
+adtb_sys::debug_name!(Collator);
 
 impl Collator {
     pub(crate) fn new(name: &str) -> Result<Collator, String> {

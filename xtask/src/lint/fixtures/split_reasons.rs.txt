@@ -15,6 +15,8 @@
 #[expect(clippy::too_many_lines, reason = "goes if the operators split into families")]
 #[expect(clippy::too_many_lines, reason = "splitting the arms by family would need a catch-all arm in each part")]
 #[expect(clippy::too_many_lines, reason = "split a kind from its children in `Kind`; each arm rebuilds both")]
+#[expect(clippy::cast_possible_truncation, reason = "reduced precision is what F32 holds")]
+#[allow(clippy::float_cmp, reason = "the threshold is exact")]
 #[doc = "split it below the threshold"]
 /// split it below the threshold
 fn f() {}
