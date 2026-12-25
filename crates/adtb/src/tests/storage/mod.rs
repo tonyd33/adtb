@@ -9,6 +9,7 @@ mod commit_rows;
 mod ledger;
 mod ledger_closed;
 mod ledger_edits;
+mod ledger_inserts;
 mod ledger_races;
 mod ledger_verify;
 mod lost_bitmap;

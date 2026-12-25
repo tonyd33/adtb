@@ -32,8 +32,8 @@ pub use api::{
     TxnOptions,
 };
 pub use api::{
-    ArchiveTarget, CompactError, Proof, RestorePoint, Restored, compact_in, proof_in, prove_in,
-    restore_in, restore_report_in,
+    ArchiveTarget, CompactError, LedgerVerified, Proof, RestorePoint, Restored, compact_in,
+    proof_in, prove_in, restore_in, restore_report_in,
 };
 pub use api::{
     Binding, CallDescriptor, CallKind, Completion, Credential, Format, Layout, Login, Observation,

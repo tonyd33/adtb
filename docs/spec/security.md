@@ -1011,6 +1011,7 @@ with a digest kept elsewhere:
 $ adtb ledger digest app.adt
 block 9912  position 3/1204411  3f9a...
 $ adtb ledger verify app.adt --digest digests/2026-10.txt
+3 rows lie in entries past block 9907, the digest's: the digest does not vouch for what they state
 ```
 
 `adtb ledger verify` only reads: it changes no byte of the file or its
@@ -1030,6 +1031,19 @@ A commit of which some rows are gone and some are left is a finding
 whatever `Truncate` row covers it, since an archive takes every row of a
 commit or none. So is an entry whose numbers, or whose hash of its rows
 kept with the block, were changed, whether its rows are there or gone.
+A block starts after the last position of the block before it, so one that
+does not is a finding, whatever its number: a commit added to history
+before the digest's position is found wherever it is put.
+
+A digest covers the audit rows of the entries at or before its block. Rows
+of later entries, sealed or not, are not vouched for, whatever `seq` and
+`at` they hold: either can be made to look old, and only the position of a
+row's entry says that it came after the digest. `adtb ledger verify` prints
+how many such rows there are when there are any, on a line of its own after
+the findings, and its exit status does not depend on them. The rows of user
+relations are not in the ledger, which holds the hash of each change set:
+an edit of a user's row in the file is no finding of it.
+
 Two changes stay hidden when the archives are not given. Every row of a
 commit is deleted that was numbered at most an archive's `through` and
 committed while that archive ran, so that the archive did not take it,

@@ -513,9 +513,13 @@ the digest was exported is a finding: give the archives, or a digest
 exported after the archive. With `--archive PATH`, repeated for
 every archive `adtb audit archive` wrote, it starts at block 0 and checks
 the archived rows and blocks too. It prints one line for each finding,
-naming the block or the row it is about, and nothing when the ledger
-verifies. An edit of a block sealed after the digest's block, or of an
-entry no block holds yet, can go unfound. So can two more when you give no
+naming the block or the row it is about, and exits with 1 when there is one.
+An edit of a block sealed after the digest's block, or of an entry no block
+holds yet, can go unfound: when such entries hold rows, a last line says how
+many, and the exit status does not depend on it. The digest does not vouch
+for those rows, however old the `seq` and `at` they hold look. `ledger
+digest` itself writes one after the block it exports. So can two more
+edits when you give no
 `--archive`: every row deleted of a commit that ran beside an archive, which
 passed it over, and archived rows written back unchanged
 ([the specification](../../spec/security.md#83-ledger)).
@@ -529,9 +533,11 @@ recovers the file and closes it, and verify again.
 ```sh
 $ adtb ledger digest app.adt > digest.txt
 $ adtb ledger verify app.adt --digest digest.txt --archive audit-2026-10.txt
+1 row lies in an entry past block 15, the digest's: the digest does not vouch for what it states
 $ adtb ledger verify app.adt --digest digest.txt
 block 14: the entry of the commit at 1/281022 differs from its hash in the seal
 row 4012: no entry names it
+1 row lies in an entry past block 15, the digest's: the digest does not vouch for what it states
 ```
 
 ## Other tools

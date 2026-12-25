@@ -239,7 +239,7 @@ pub(super) fn flipped(row: &Val) -> Val {
 }
 
 /// Returns `row` with its `seq` replaced by `seq`.
-fn renumbered(row: &Val, seq: i64) -> Val {
+pub(super) fn renumbered(row: &Val, seq: i64) -> Val {
     let Val::Ctor(c, fields) = row else {
         panic!("an audit row is a constructor: {row}")
     };
@@ -272,7 +272,7 @@ pub(super) fn stated_entry(d: &Descriptor, rows: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Returns the RFC 6962 Merkle tree hash of `leaves` with BLAKE3-256, as security.md states it.
-fn stated_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+pub(super) fn stated_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     let h = |parts: &[&[u8]]| *blake3::hash(&parts.concat()).as_bytes();
     match leaves {
         [] => h(&[]),
@@ -974,7 +974,7 @@ impl Copy<'_> {
 
 /// Returns the hash of the last block the archive `text` holds, the ninth word of its last seal
 /// line as interop.md lays out the ledger lines of a dump's `audit` entry.
-fn archived_head(text: &str) -> [u8; 32] {
+pub(super) fn archived_head(text: &str) -> [u8; 32] {
     let line = (text.lines().rfind(|l| l.starts_with("seal "))).expect("the archive holds a seal");
     let hash = line.split(' ').nth(8).expect("a seal line holds its hash");
     unhex(hash).try_into().expect("a hash is 32 bytes")

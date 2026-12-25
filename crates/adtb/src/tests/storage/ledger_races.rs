@@ -204,7 +204,10 @@ fn archive(db: &Database<SimRuntime>, dir: &Scratch, rng: &mut Rng, seen: &Mutex
 fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
     let s = seen.lock().unwrap();
     let last = s.digests.last().expect("a digest is exported");
-    let found = db.verify_ledger(last, &[]).expect("the ledger reads");
+    let found = db
+        .verify_ledger(last, &[])
+        .expect("the ledger reads")
+        .findings;
     assert_eq!(Vec::<String>::new(), found, "{what}: alone");
 }
 
@@ -213,7 +216,10 @@ fn verifies_alone(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
 fn uncovered(db: &Database<SimRuntime>, seen: &Mutex<Seen>, what: &str) {
     let s = seen.lock().unwrap();
     let last = s.digests.last().expect("a digest is exported");
-    let found = db.verify_ledger(last, &[]).expect("the ledger reads");
+    let found = db
+        .verify_ledger(last, &[])
+        .expect("the ledger reads")
+        .findings;
     let says = "only a `Truncate` row past the block of the digest given accounts for that, so \
                 the digest does not cover the archive: give the archives, or a digest exported \
                 after it";

@@ -1280,8 +1280,9 @@ fn hex_bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Contract: `adtb ledger verify` prints nothing and exits 0 against the digest `adtb ledger
-/// digest` printed, with the archive `adtb audit archive` wrote and, for a digest printed after the
+/// Contract: `adtb ledger verify` prints how many rows lie past the digest's block, here those the
+/// commands after it wrote, and no finding, and exits 0 against the digest `adtb ledger digest`
+/// printed, with the archive `adtb audit archive` wrote and, for a digest printed after the
 /// archive, without it; it prints the finding and exits 1 against an edited digest or, without the
 /// archive, one printed before it, and exits 2 naming a digest file it cannot read.
 #[test]
@@ -1303,10 +1304,21 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
         }
         adtb(&args, "")
     };
+    let unvouched = |line: &str, rows: &str| {
+        let block = line.split(' ').nth(1).unwrap();
+        let state = if rows.starts_with("1 ") {
+            "it states"
+        } else {
+            "they state"
+        };
+        format!(
+            "{rows} past block {block}, the digest's: the digest does not vouch for what {state}"
+        )
+    };
     let first = digest();
     let out = verify(&first, &[]);
     assert_eq!(
-        (Some(0), Vec::<String>::new()),
+        (Some(0), vec![unvouched(&first, "1 row lies in an entry")]),
         (out.status.code(), stdout(&out)),
         "{out:?}"
     );
@@ -1322,25 +1334,28 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
     assert_eq!(
         (
             Some(1),
-            vec![format!(
-                "blocks 0 to {removed}: they are gone, and only a `Truncate` row past the block of the \
+            vec![
+                format!(
+                    "blocks 0 to {removed}: they are gone, and only a `Truncate` row past the block of the \
                  digest given accounts for that, so the digest does not cover the archive: give \
                  the archives, or a digest exported after it"
-            )]
+                ),
+                unvouched(&second, "2 rows lie in entries")
+            ]
         ),
         (out.status.code(), stdout(&out)),
         "{out:?}"
     );
     let third = digest();
     let archives = [archive.as_path()];
-    for (line, archives) in [
-        (&second, &archives[..]),
-        (&third, &archives[..]),
-        (&third, &[]),
+    for (line, archives, rows) in [
+        (&second, &archives[..], "3 rows lie in entries"),
+        (&third, &archives[..], "1 row lies in an entry"),
+        (&third, &[], "1 row lies in an entry"),
     ] {
         let out = verify(line, archives);
         assert_eq!(
-            (Some(0), Vec::<String>::new()),
+            (Some(0), vec![unvouched(line, rows)]),
             (out.status.code(), stdout(&out)),
             "{out:?}"
         );
@@ -1351,9 +1366,10 @@ fn ledger_verify_exits_0_on_the_exported_digest_1_on_an_edited_one_and_2_on_none
     let out = verify(&edited, &[]);
     assert_eq!(Some(1), out.status.code(), "{out:?}");
     assert_eq!(
-        vec![format!(
-            "block {block}: its digest differs from the digest given"
-        )],
+        vec![
+            format!("block {block}: its digest differs from the digest given"),
+            unvouched(&edited, "1 row lies in an entry"),
+        ],
         stdout(&out)
     );
     let none = dir.join("none.txt");

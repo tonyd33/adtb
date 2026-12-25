@@ -304,6 +304,8 @@ findings of one edit do not run on down the chain.
 | A row deleted | a descriptor names a `seq` with no row and either a row that is left, or no `Truncate` row D covers that reaches it |
 | A row or a block deleted, and a `Truncate` row that reaches it added | that row's block, past D's |
 | A row inserted | a row no descriptor names |
+| A commit inserted before D's position, its entry open | a descriptor before the last sealed position that no block holds |
+| A commit inserted before D's position in a block past D's | that block starts at or before the last position of a block before it, or of the block the latest `Truncate` row's digest names |
 | A descriptor's `seq` list or position | entry hash or block hash differs |
 | A stored hash of an entry's rows | entry hash differs |
 | Every row of an entry deleted, and its descriptor's `seq` list changed to archived numbers | entry hash differs, before any `Truncate` row accounts for the numbers |
@@ -326,7 +328,13 @@ name, a commit two descriptors describe differently, a block two seals
 number differently, a block whose count or bounds differ from the
 descriptors it holds, a `Commit` row whose position differs from its
 descriptor's, a gap in the block numbers, and a descriptor before the
-last sealed position that no block holds are each a finding.
+last sealed position that no block holds are each a finding. So are a
+block that does not start after every block of a lower number ends, and
+one that ends before it starts. A `Commit` row of an open entry must
+hold its entry's position too.
+
+The rows of entries no block at or before D's holds are counted and not
+judged: `verify` returns the count beside its findings.
 
 `archive audit` never splits an entry, so an entry of which some rows are
 gone and some are left is a finding, with the archives or without and
@@ -456,6 +464,17 @@ deleted behind archived numbers, with the entry's hash restated and
 without, for both commits before the `Truncate` row; and 250 of the 306
 ordered pairs. A pair whose second edit changes nothing, or undoes the
 first, is not counted.
+
+A third search forges a commit: a `Commit` row, a descriptor and, but for an
+open entry, a seal computed as security.md states. It is put within the
+archived block, before the first block held, between two blocks, within one,
+at the position of another commit and after D's; its entry is open, alone in
+a block numbered past the last, in one that runs from it to D's position, in
+one that ends before it starts, or added to the block at its position with
+every hash restated. Each before D's position is a finding, with the archive
+and without. One after it is none and is counted, but in a block D covers,
+in a block that ends before it starts, and when its row states another
+position. Floor: each place in each form twice per seed.
 
 ### 5.3 Truncate
 

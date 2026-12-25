@@ -15,7 +15,8 @@ pub(crate) enum Tool {
         file: PathBuf,
     },
     /// Recompute the ledger of the database FILE, with its audit archives, and compare it with
-    /// the head digest DIGEST holds, a line `adtb ledger digest` printed. Print each finding.
+    /// the head digest DIGEST holds, a line `adtb ledger digest` printed. Print each finding, then
+    /// how many rows the digest does not vouch for, which leaves the exit status as it is.
     /// It only reads FILE, and refuses one that needs recovery.
     Verify {
         #[arg(value_name = "FILE", help = "the database file")]
@@ -143,8 +144,9 @@ fn digest(file: &Path) -> Result<bool, String> {
 }
 
 /// Run `ledger verify` on the database `file` against the digest the file `digest` holds, with
-/// the archives at `archives`, writing nothing to the database, and print each finding. Returns whether it found nothing, or why
-/// it could not run.
+/// the archives at `archives`, writing nothing to the database, and print each finding, then how
+/// many rows the digest does not vouch for when there are any. Returns whether it found nothing, or
+/// why it could not run.
 fn verify(file: &Path, digest: &Path, archives: &[PathBuf]) -> Result<bool, String> {
     let read =
         |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
@@ -172,8 +174,19 @@ fn verify(file: &Path, digest: &Path, archives: &[PathBuf]) -> Result<bool, Stri
         e => failed(&e),
     })?;
     let mut out = io::stdout();
-    for line in &found {
+    for line in &found.findings {
         writeln!(out, "{line}").map_err(|e| failed(&e))?;
     }
-    Ok(found.is_empty())
+    if found.unvouched > 0 {
+        let (what, state) = match found.unvouched {
+            1 => ("1 row lies in an entry".to_owned(), "it states"),
+            n => (format!("{n} rows lie in entries"), "they state"),
+        };
+        let line = format!(
+            "{what} past block {}, the digest's: the digest does not vouch for what {state}",
+            head.block
+        );
+        writeln!(out, "{line}").map_err(|e| failed(&e))?;
+    }
+    Ok(found.findings.is_empty())
 }

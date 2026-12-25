@@ -9,6 +9,7 @@ mod bundle;
 mod carried;
 mod cause;
 mod chain;
+pub use chain::LedgerVerified;
 #[cfg(test)]
 pub(crate) use chain::{Gathered, verified_closed};
 mod command;
@@ -847,7 +848,7 @@ pub fn verify_file(
 
 /// Recompute the chain of the ledger of the closed database file at `path` as
 /// [`Database::verify_ledger`] does, locking the file against every other open and needing
-/// permission only to read it. Returns a line for each finding.
+/// permission only to read it.
 ///
 /// Postcondition: the file and its log hold the bytes they held.
 ///
@@ -858,7 +859,7 @@ pub fn verify_ledger_file(
     path: impl AsRef<std::path::Path>,
     digest: &[u8],
     archives: &[&str],
-) -> Result<Vec<String>, VerifyFileError> {
+) -> Result<LedgerVerified, VerifyFileError> {
     entry(|_| {
         let file::Taken {
             lock: _held,
