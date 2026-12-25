@@ -101,7 +101,6 @@ impl Stage {
 /// Download what the stages read from the network, then run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
 /// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when the download or any stage fails.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
         Some(revset) => {
@@ -115,13 +114,8 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
         }
         None => None,
     };
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "goes if the check stops recording its wall time"
-    )]
-    let started = Instant::now();
     let logs = workspace.target.join("check");
-    let times = logs.join("times.tsv");
+    let mut times = Times::start(logs.join("times.tsv"));
     std::fs::create_dir_all(&logs)
         .map_err(|e| format!("xtask check: creating {}: {e}", logs.display()))?;
     let suite = workspace.target.join("test.txt");
@@ -129,18 +123,10 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
     sdk::clear(workspace)?;
     let fetched = fetch(workspace);
-    let mut rows = format!(
-        "fetch\t{}\t{:.1}\n",
-        if fetched.is_ok() { "passed" } else { "failed" },
-        started.elapsed().as_secs_f64()
-    );
+    let word = if fetched.is_ok() { "passed" } else { "failed" };
+    times.ended("fetch", word, times.started.elapsed());
     if let Err(e) = fetched {
-        rows.push_str(&format!(
-            "total\t\t{:.1}\n",
-            started.elapsed().as_secs_f64()
-        ));
-        std::fs::write(&times, rows)
-            .map_err(|e| format!("xtask check: writing {}: {e}", times.display()))?;
+        times.write()?;
         return Err(e);
     }
     let program =
@@ -166,92 +152,17 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
             }
             Ok(())
         });
-        for stage in FREE {
-            let sender = sender.clone();
-            s.spawn(move || launch.run(stage, &[]).map(|ran| sender.send(ran)));
-        }
-        match overlap() {
-            Some(damage) => {
-                let sender_clippy = sender.clone();
-                s.spawn(move || {
-                    launch
-                        .run(Stage::Clippy, &[OWN_TARGET.to_owned()])
-                        .map(|ran| sender_clippy.send(ran))
-                });
-                let sender = sender.clone();
-                s.spawn(move || {
-                    let build = launch.run(Stage::Build, &[])?;
-                    let passed = build.passed();
-                    sender.send(build).ok()?;
-                    if passed {
-                        let damage = vec!["--test-threads".to_owned(), damage.to_string()];
-                        let threads = [Vec::new(), damage, Vec::new()];
-                        for (stage, threads) in TESTS.into_iter().zip(threads) {
-                            let sender = sender.clone();
-                            s.spawn(move || {
-                                launch.run(stage, &threads).map(|ran| sender.send(ran))
-                            });
-                        }
-                    }
-                    Some(())
-                });
-            }
-            None => {
-                let sender = sender.clone();
-                s.spawn(move || {
-                    for stage in [Stage::Clippy, Stage::Build] {
-                        let ran = launch.run(stage, &[])?;
-                        let passed = ran.passed();
-                        sender.send(ran).ok()?;
-                        if !passed {
-                            return Some(());
-                        }
-                    }
-                    for stage in TESTS {
-                        sender.send(launch.run(stage, &[])?).ok()?;
-                    }
-                    Some(())
-                });
-            }
-        }
+        start_stages(s, launch, &sender);
         drop(sender);
-        let mut ended_stages = Vec::new();
-        let mut failed = Vec::new();
-        for ran in ended {
-            ran.report()?;
-            rows.push_str(&format!(
-                "{}\t{}\t{:.1}\n",
-                ran.stage.name(),
-                ran.word(),
-                ran.took.as_secs_f64()
-            ));
-            if ran.stage == Stage::Clippy && !ran.passed() {
-                launch.stop(&BUILT, "clippy failed")?;
-            }
-            if ran.stage == Stage::Tests && !ran.passed() {
-                launch.stop(&[Stage::Sdk], "the suite did not pass")?;
-            }
-            if let (Stage::Tests, Outcome::Stopped(why)) = (ran.stage, &ran.outcome) {
-                mark_stopped(&workspace.target.join("test.txt"), why)?;
-            }
-            if ran.failed() {
-                failed.push(ran.stage.name());
-            }
-            ended_stages.push(ran.stage);
-        }
+        let ended = collect(workspace, launch, ended, &mut times)?;
         ending.store(true, Ordering::Release);
         (watcher.join()).map_err(|_| "xtask check: the signal watcher panicked".to_owned())??;
-        for stage in BUILT.into_iter().filter(|s| !ended_stages.contains(s)) {
+        for stage in BUILT.into_iter().filter(|s| !ended.stages.contains(s)) {
             say(format_args!("xtask check: {} did not run", stage.name()))?;
-            rows.push_str(&format!("{}\tdid not run\t\n", stage.name()));
+            times.unrun(stage.name());
         }
-        rows.push_str(&format!(
-            "total\t\t{:.1}\n",
-            started.elapsed().as_secs_f64()
-        ));
-        std::fs::write(&times, rows)
-            .map_err(|e| format!("xtask check: writing {}: {e}", times.display()))?;
-        Ok::<_, String>(failed)
+        times.write()?;
+        Ok::<_, String>(ended.failed)
     })?;
     let interrupted = launch.children().interrupted;
     if let Some(signal) = interrupted {
@@ -264,6 +175,133 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     } else {
         Err(format!("check failed in {}", failed.join(", ")))
     }
+}
+
+/// The wall times of a check, as `check/times.tsv` holds them.
+struct Times {
+    path: PathBuf,
+    started: Instant,
+    rows: String,
+}
+
+impl Times {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "goes if the check stops recording its wall time"
+    )]
+    fn start(path: PathBuf) -> Times {
+        Times {
+            path,
+            started: Instant::now(),
+            rows: String::new(),
+        }
+    }
+
+    fn ended(&mut self, name: &str, word: &str, took: Duration) {
+        self.rows
+            .push_str(&format!("{name}\t{word}\t{:.1}\n", took.as_secs_f64()));
+    }
+
+    fn unrun(&mut self, name: &str) {
+        self.rows.push_str(&format!("{name}\tdid not run\t\n"));
+    }
+
+    /// Write the rows, then the whole check's time.
+    fn write(self) -> Result<(), String> {
+        let total = self.started.elapsed().as_secs_f64();
+        std::fs::write(&self.path, format!("{}total\t\t{total:.1}\n", self.rows))
+            .map_err(|e| format!("xtask check: writing {}: {e}", self.path.display()))
+    }
+}
+
+/// Start every stage on threads of `s`, each sending `sender` its result as it ends: clippy beside
+/// the build where [`overlap`] allows it, else before it.
+fn start_stages<'scope>(
+    s: &'scope thread::Scope<'scope, '_>,
+    launch: &'scope Launch,
+    sender: &mpsc::Sender<Ran>,
+) {
+    for stage in FREE {
+        let sender = sender.clone();
+        s.spawn(move || launch.run(stage, &[]).map(|ran| sender.send(ran)));
+    }
+    match overlap() {
+        Some(damage) => {
+            let sender_clippy = sender.clone();
+            s.spawn(move || {
+                launch
+                    .run(Stage::Clippy, &[OWN_TARGET.to_owned()])
+                    .map(|ran| sender_clippy.send(ran))
+            });
+            let sender = sender.clone();
+            s.spawn(move || {
+                let build = launch.run(Stage::Build, &[])?;
+                let passed = build.passed();
+                sender.send(build).ok()?;
+                if passed {
+                    let damage = vec!["--test-threads".to_owned(), damage.to_string()];
+                    let threads = [Vec::new(), damage, Vec::new()];
+                    for (stage, threads) in TESTS.into_iter().zip(threads) {
+                        let sender = sender.clone();
+                        s.spawn(move || launch.run(stage, &threads).map(|ran| sender.send(ran)));
+                    }
+                }
+                Some(())
+            });
+        }
+        None => {
+            let sender = sender.clone();
+            s.spawn(move || {
+                for stage in [Stage::Clippy, Stage::Build] {
+                    let ran = launch.run(stage, &[])?;
+                    let passed = ran.passed();
+                    sender.send(ran).ok()?;
+                    if !passed {
+                        return Some(());
+                    }
+                }
+                for stage in TESTS {
+                    sender.send(launch.run(stage, &[])?).ok()?;
+                }
+                Some(())
+            });
+        }
+    }
+}
+
+/// The stages that ended, and the names of those that failed.
+struct Ended {
+    stages: Vec<Stage>,
+    failed: Vec<&'static str>,
+}
+
+/// Report each stage of `ended` as it ends, and stop those that depend on one that failed.
+fn collect(
+    workspace: &Workspace,
+    launch: &Launch,
+    ended: mpsc::Receiver<Ran>,
+    times: &mut Times,
+) -> Result<Ended, String> {
+    let mut stages = Vec::new();
+    let mut failed = Vec::new();
+    for ran in ended {
+        ran.report()?;
+        times.ended(ran.stage.name(), ran.word(), ran.took);
+        if ran.stage == Stage::Clippy && !ran.passed() {
+            launch.stop(&BUILT, "clippy failed")?;
+        }
+        if ran.stage == Stage::Tests && !ran.passed() {
+            launch.stop(&[Stage::Sdk], "the suite did not pass")?;
+        }
+        if let (Stage::Tests, Outcome::Stopped(why)) = (ran.stage, &ran.outcome) {
+            mark_stopped(&workspace.target.join("test.txt"), why)?;
+        }
+        if ran.failed() {
+            failed.push(ran.stage.name());
+        }
+        stages.push(ran.stage);
+    }
+    Ok(Ended { stages, failed })
 }
 
 /// Download the locked dependencies, cargo-deny's advisory database and the crate index entry of

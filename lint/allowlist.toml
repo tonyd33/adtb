@@ -279,7 +279,6 @@
 
 [size_expects]
 "crates/adtb-lang/src/kernel.rs" = 1
-"xtask/src/check.rs" = 1
 
 [stops_early_judgements]
 "crates/adtb-exec/src/exec/run.rs" = 1
