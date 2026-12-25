@@ -141,6 +141,14 @@ def _replay(home: Home, at: Path, name: str, options: Options) -> Replayed:
     return out
 
 
+def _taken(running: set[Future[Replayed]]) -> list[Replayed]:
+    """Wait up to `LOOK` seconds for one of `running` to end. Take out and return those that did."""
+    # A signal that comes as the main thread starts to wait runs its handler once the wait ends.
+    done = wait(running, LOOK, FIRST_COMPLETED).done
+    running -= done
+    return [each.result() for each in done]
+
+
 def _all(home: Home, options: Options) -> list[Replayed]:
     """Replay every trace, `options.jobs` at once."""
     seen: set[Path] = set()
@@ -156,11 +164,12 @@ def _all(home: Home, options: Options) -> list[Replayed]:
                         continue
                     seen.add(at)
                     running.add(pool.submit(_replay, home, at, str(len(seen)), options))
-                    if len(running) >= options.jobs:
-                        done, running = wait(running, return_when=FIRST_COMPLETED)
-                        ended += [each.result() for each in done]
+                    while len(running) >= options.jobs:
+                        ended += _taken(running)
                 if last:
-                    return ended + [each.result() for each in running]
+                    while running:
+                        ended += _taken(running)
+                    return ended
                 time.sleep(LOOK)
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
