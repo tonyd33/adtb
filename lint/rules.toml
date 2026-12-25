@@ -707,6 +707,11 @@ kind = "zero"
 why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the crate or anything but one function covers every function inside it, and one of a clippy group covers the size lints in it under a name the `size_expects` count does not see, so a new function over the threshold passes unseen and folding several expects into one lowers the count."
 fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, naming the lint itself and not its group, or split the function so it needs none."
 
+[rule.rows.split_reasons]
+kind = "zero"
+why = "A reason that only repeats that the function should be split explains nothing: it hides whether the length is right for that function or a debt, so nobody decides and the `#[expect]` stays."
+fix = "Split the function along what it does, or keep the `#[expect]` with a reason saying what would have to change to remove it, as the shape of the type its match is over; a longer promise to split it does not count."
+
 [[rule]]
 query = "pub-expects.tql"
 include = ["crates/**/*.rs", "xtask/**/*.rs"]

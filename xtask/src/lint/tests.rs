@@ -941,7 +941,7 @@ fn every_house_row_reads_block_comments_doc_attributes_and_the_other_spellings()
     assert_eq!(sorted_lines(&tally.findings), expected);
 }
 
-const SIZE_ROWS: &[&str] = &["size_expects", "wide_size_expects"];
+const SIZE_ROWS: &[&str] = &["size_expects", "wide_size_expects", "split_reasons"];
 
 #[test]
 fn each_size_lint_named_in_an_expect_allow_or_cfg_attr_is_a_site_once_per_name() {
@@ -970,6 +970,20 @@ fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_or_a_clippy_grou
             "wide_size_expects.rs.txt",
             &[1, 6, 6, 10, 15, 26, 27, 30, 32, 33, 33, 35]
         )
+    );
+}
+
+#[test]
+fn a_reason_that_names_a_threshold_or_only_promises_a_split_is_a_site_and_one_naming_what_must_change_is_not()
+ {
+    assert_eq!(
+        sites_among(
+            "size-expects.tql",
+            SIZE_ROWS,
+            "split_reasons",
+            "split_reasons.rs.txt"
+        ),
+        lines_of("split_reasons.rs.txt", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     );
 }
 

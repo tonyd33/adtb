@@ -1,0 +1,20 @@
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
+#[expect(clippy::too_many_lines, reason = "Split this function into smaller ones")]
+#[expect(clippy::too_many_lines, reason = "TODO: shorten it")]
+#[expect(clippy::too_many_lines, reason = "should be split")]
+#[expect(clippy::too_many_lines, reason = "needs splitting")]
+#[expect(clippy::too_many_lines, reason = "past the threshold by a few lines, one arm per kind")]
+#[allow(clippy::too_many_lines, reason = "to be refactored")]
+#[cfg_attr(test, expect(clippy::too_many_lines, reason = "break it up"))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "extract its arms"
+)]
+#[expect(clippy::too_many_lines, reason = "one arm per kind; goes if `Kind` holds its children apart")]
+#[expect(clippy::too_many_lines, reason = "goes if the operators split into families")]
+#[expect(clippy::too_many_lines, reason = "splitting the arms by family would need a catch-all arm in each part")]
+#[expect(clippy::too_many_lines, reason = "split a kind from its children in `Kind`; each arm rebuilds both")]
+#[doc = "split it below the threshold"]
+/// split it below the threshold
+fn f() {}
