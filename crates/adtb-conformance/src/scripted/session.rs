@@ -392,10 +392,17 @@ struct Script {
     parity: Option<Parity>,
 }
 
+/// The open of one process: the log it states, the refusal it expects, and whether a stored log
+/// replays.
+struct Opening {
+    log: Vec<String>,
+    refused: Option<String>,
+    stored: bool,
+}
+
 impl Script {
     /// Run one process: the open the next step states, then each step up to the next open.
     /// A next step that sets an option or needs an open database runs alone.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn session(&mut self, rt: &SimRuntime) {
         let first = self.steps[self.next].clone();
         self.next += 1;
@@ -404,116 +411,13 @@ impl Script {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(rt.clone());
         self.handles = Handles::default();
         self.tasks = task::Tasks::default();
-        let (log, refused, stored) = match &first.head {
-            Head::Migrate {
-                at,
-                refused,
-                stored,
-            } => {
-                let mut log = self.log.clone();
-                if let Some(v) = at
-                    && v - 1 > log.len()
-                {
-                    self.out.push(Differs::at(
-                        &first,
-                        format!("`at {v}` is past the log's {} migrations", log.len()),
-                    ));
-                    self.next = self.steps.len();
-                    return;
-                }
-                log.truncate(at.map_or(log.len(), |v| v - 1));
-                log.extend(read::migrations(&first.body));
-                (log, refused.clone(), *stored)
-            }
-            Head::Reopen { refused } => (self.log.clone(), refused.clone(), false),
-            Head::Schema { fixture, refused } => {
-                let fixture = fixture.as_deref().unwrap_or_default();
-                match engine::declared(&format!("{fixture}{}", first.body)) {
-                    Ok((log, files)) => {
-                        let built = checked::built(files);
-                        let sound = built
-                            .as_ref()
-                            .map_err(Clone::clone)
-                            .and_then(checked::sound);
-                        self.out.extend(sound.err().map(|e| Differs::at(&first, e)));
-                        self.faults.schema_file(first.line);
-                        if let (None, true, Ok(c)) = (refused, self.checked_only(), &built) {
-                            self.log = log;
-                            return self.checked(c);
-                        }
-                        (log, refused.clone(), false)
-                    }
-                    Err((module, ms)) => {
-                        let before = |l: &&str| !l.starts_with("module ");
-                        let skip = if first.body.starts_with("module ") {
-                            0
-                        } else {
-                            fixture.lines().skip_while(before).count()
-                        };
-                        let ms: Vec<String> = ms
-                            .into_iter()
-                            .map(|m| {
-                                if module.is_none() {
-                                    shifted(&m, skip)
-                                } else {
-                                    m
-                                }
-                            })
-                            .collect();
-                        let got = format!("Invalid {{ detail: {} }}", text(&ms.join("\n")));
-                        self.refused_as(&first, refused.as_ref(), got);
-                        return;
-                    }
-                }
-            }
-            Head::QueryMemory(_)
-            | Head::ExportRoots(_)
-            | Head::FileRoots(_)
-            | Head::FileRoot(_)
-            | Head::Archive(_)
-            | Head::Knob(..)
-            | Head::Log
-            | Head::Bundle { .. }
-            | Head::Host(_)
-            | Head::Loose(_) => {
-                self.closed(&first);
-                return;
-            }
-            Head::Restore(_) | Head::Prove { .. } => {
-                let done = self.resolved(first).and_then(|step| match &step.head {
-                    Head::Restore(r) => self.faults.restore(rt, &self.options, &step, r),
-                    Head::Prove { source, want } => {
-                        fault::test_restore(rt, &self.options, &step, source, want)
-                    }
-                    _ => unreachable!("a resolved step keeps its head"),
-                });
-                self.out.extend(done.err());
-                return;
-            }
-            Head::Probe(fault::Probed::Files(prefix)) => {
-                self.out
-                    .extend(fault::probe_files(rt, &first, prefix).err());
-                return;
-            }
-            Head::Files(edit) => {
-                self.out.extend(fault::edit_files(rt, &first, edit).err());
-                return;
-            }
-            Head::Fail(fail) => {
-                self.out
-                    .extend(self.faults.fail(rt, None, &first, fail).err());
-                return;
-            }
-            Head::Heal => {
-                let unmet = self.faults.heal(rt, &first);
-                self.out.extend(unmet);
-                return;
-            }
-            _ => {
-                let message = "no database is open: `migrate` or `reopen` first";
-                self.out.push(Differs::at(&first, message));
-                return;
-            }
+        let Some(Opening {
+            log,
+            refused,
+            stored,
+        }) = self.opening(rt, &first)
+        else {
+            return;
         };
         let pages = self.faults.take_armed();
         if !pages.is_empty() && !matches!(first.head, Head::Migrate { .. }) {
@@ -574,6 +478,136 @@ impl Script {
         if let Err(e) = self.faults.flip(rt) {
             self.out
                 .push(Differs::at(&first, format!("the flip fails: {e}")));
+        }
+    }
+
+    /// Returns the open `first` states, or `None` once it ran alone, or did not state one that can
+    /// run.
+    fn opening(&mut self, rt: &SimRuntime, first: &Step) -> Option<Opening> {
+        match &first.head {
+            Head::Migrate {
+                at,
+                refused,
+                stored,
+            } => {
+                let mut log = self.log.clone();
+                if let Some(v) = at
+                    && v - 1 > log.len()
+                {
+                    self.out.push(Differs::at(
+                        first,
+                        format!("`at {v}` is past the log's {} migrations", log.len()),
+                    ));
+                    self.next = self.steps.len();
+                    return None;
+                }
+                log.truncate(at.map_or(log.len(), |v| v - 1));
+                log.extend(read::migrations(&first.body));
+                Some(Opening {
+                    log,
+                    refused: refused.clone(),
+                    stored: *stored,
+                })
+            }
+            Head::Reopen { refused } => Some(Opening {
+                log: self.log.clone(),
+                refused: refused.clone(),
+                stored: false,
+            }),
+            Head::Schema { fixture, refused } => {
+                let fixture = fixture.as_deref().unwrap_or_default();
+                match engine::declared(&format!("{fixture}{}", first.body)) {
+                    Ok((log, files)) => {
+                        let built = checked::built(files);
+                        let sound = built
+                            .as_ref()
+                            .map_err(Clone::clone)
+                            .and_then(checked::sound);
+                        self.out.extend(sound.err().map(|e| Differs::at(first, e)));
+                        self.faults.schema_file(first.line);
+                        if let (None, true, Ok(c)) = (refused, self.checked_only(), &built) {
+                            self.log = log;
+                            self.checked(c);
+                            return None;
+                        }
+                        Some(Opening {
+                            log,
+                            refused: refused.clone(),
+                            stored: false,
+                        })
+                    }
+                    Err((module, ms)) => {
+                        let before = |l: &&str| !l.starts_with("module ");
+                        let skip = if first.body.starts_with("module ") {
+                            0
+                        } else {
+                            fixture.lines().skip_while(before).count()
+                        };
+                        let ms: Vec<String> = ms
+                            .into_iter()
+                            .map(|m| {
+                                if module.is_none() {
+                                    shifted(&m, skip)
+                                } else {
+                                    m
+                                }
+                            })
+                            .collect();
+                        let got = format!("Invalid {{ detail: {} }}", text(&ms.join("\n")));
+                        self.refused_as(first, refused.as_ref(), got);
+                        None
+                    }
+                }
+            }
+            Head::QueryMemory(_)
+            | Head::ExportRoots(_)
+            | Head::FileRoots(_)
+            | Head::FileRoot(_)
+            | Head::Archive(_)
+            | Head::Knob(..)
+            | Head::Log
+            | Head::Bundle { .. }
+            | Head::Host(_)
+            | Head::Loose(_) => {
+                self.closed(first);
+                None
+            }
+            Head::Restore(_) | Head::Prove { .. } => {
+                let done = self
+                    .resolved(first.clone())
+                    .and_then(|step| match &step.head {
+                        Head::Restore(r) => self.faults.restore(rt, &self.options, &step, r),
+                        Head::Prove { source, want } => {
+                            fault::test_restore(rt, &self.options, &step, source, want)
+                        }
+                        _ => unreachable!("a resolved step keeps its head"),
+                    });
+                self.out.extend(done.err());
+                None
+            }
+            Head::Probe(fault::Probed::Files(prefix)) => {
+                self.out.extend(fault::probe_files(rt, first, prefix).err());
+                None
+            }
+            Head::Files(edit) => {
+                self.out.extend(fault::edit_files(rt, first, edit).err());
+                None
+            }
+            Head::Fail(fail) => {
+                self.out
+                    .extend(self.faults.fail(rt, None, first, fail).err());
+                None
+            }
+            Head::Heal => {
+                let unmet = self.faults.heal(rt, first);
+                self.out.extend(unmet);
+                None
+            }
+            _ => {
+                let message = "no database is open: `migrate` or `reopen` first";
+                self.out.push(Differs::at(first, message));
+                None
+            }
         }
     }
 
@@ -812,7 +846,6 @@ impl Script {
     }
 
     /// Make `step` in process, comparing its outcome with what it states.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn made<'a>(
         &mut self,
         rt: &SimRuntime,
@@ -854,51 +887,11 @@ impl Script {
                 Ok(())
             }
             Head::Call { rowsort, error, .. } => {
-                match called(rt, db, &mut self.handles, txns, step)? {
-                    Answer::Rows(form, ordered, rows) if error.is_none() => {
-                        call_rows(step, &form, ordered, rows, *rowsort)
-                    }
-                    Answer::Rows(form, _, rows) => {
-                        let shown = rows
-                            .iter()
-                            .map(|v| print(v, &form).unwrap_or_else(|e| e.message));
-                        settled(
-                            step,
-                            error.clone(),
-                            Ok(shown.collect()),
-                            "the outcome differs",
-                        )
-                    }
-                    Answer::Bound => {
-                        settled(step, error.clone(), Ok(Vec::new()), "the outcome differs")
-                    }
-                    Answer::Refused(got) => {
-                        settled(step, error.clone(), Err(got), "the outcome differs")
-                    }
-                    Answer::Failed(got) => {
-                        let want = error
-                            .clone()
-                            .unwrap_or_else(|| listed(Ok(step.rows.clone())));
-                        Err(Differs::at(step, "admitted, and fails at completion")
-                            .values(want, got))
-                    }
-                }
+                let answer = called(rt, db, &mut self.handles, txns, step)?;
+                answered(step, *rowsort, error.as_ref(), answer)
             }
             Head::Grant { revoke, error } => role::grant(db, step, *revoke, error.as_deref()),
-            Head::Register { header, error, .. } => {
-                let text =
-                    bundle_file(header, &step.body, &self.log).map_err(|e| Differs::at(step, e))?;
-                if let Some(p) = &mut self.parity {
-                    p.registered(&self.log, &text);
-                }
-                let authority = db.role_authority();
-                let got = Registration::bundle(text).and_then(|reg| {
-                    let session = authority.session(step.role.as_deref().unwrap_or(OWNER))?;
-                    authority.register(&session, &reg)
-                });
-                let got = got.map(|_| Vec::new()).map_err(|e| refused(&e));
-                settled(step, error.clone(), got, "the outcome differs")
-            }
+            Head::Register { header, error, .. } => self.register(db, step, header, error.as_ref()),
             Head::Run | Head::Query { .. } | Head::Error(_) | Head::Failed(_)
                 if step.role.is_some() =>
             {
@@ -997,6 +990,60 @@ impl Script {
                     )),
                 }
             }
+        }
+    }
+
+    /// Register the bundle `step` states under `header`, comparing the outcome with `error`.
+    fn register(
+        &mut self,
+        db: &Database<SimRuntime>,
+        step: &Step,
+        header: &str,
+        error: Option<&String>,
+    ) -> Result<(), Differs> {
+        let text = bundle_file(header, &step.body, &self.log).map_err(|e| Differs::at(step, e))?;
+        if let Some(p) = &mut self.parity {
+            p.registered(&self.log, &text);
+        }
+        let authority = db.role_authority();
+        let got = Registration::bundle(text).and_then(|reg| {
+            let session = authority.session(step.role.as_deref().unwrap_or(OWNER))?;
+            authority.register(&session, &reg)
+        });
+        let got = got.map(|_| Vec::new()).map_err(|e| refused(&e));
+        settled(step, error.cloned(), got, "the outcome differs")
+    }
+}
+
+/// Compare the answer of the call `step` makes with its rows, or with `error`.
+fn answered(
+    step: &Step,
+    rowsort: bool,
+    error: Option<&String>,
+    answer: Answer,
+) -> Result<(), Differs> {
+    match answer {
+        Answer::Rows(form, ordered, rows) if error.is_none() => {
+            call_rows(step, &form, ordered, rows, rowsort)
+        }
+        Answer::Rows(form, _, rows) => {
+            let shown = rows
+                .iter()
+                .map(|v| print(v, &form).unwrap_or_else(|e| e.message));
+            settled(
+                step,
+                error.cloned(),
+                Ok(shown.collect()),
+                "the outcome differs",
+            )
+        }
+        Answer::Bound => settled(step, error.cloned(), Ok(Vec::new()), "the outcome differs"),
+        Answer::Refused(got) => settled(step, error.cloned(), Err(got), "the outcome differs"),
+        Answer::Failed(got) => {
+            let want = error
+                .cloned()
+                .unwrap_or_else(|| listed(Ok(step.rows.clone())));
+            Err(Differs::at(step, "admitted, and fails at completion").values(want, got))
         }
     }
 }
