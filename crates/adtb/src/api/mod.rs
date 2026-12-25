@@ -878,6 +878,16 @@ impl std::fmt::Display for VerifyFileError {
     }
 }
 
+impl std::error::Error for VerifyFileError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            VerifyFileError::Open(e) => std::error::Error::source(e),
+            VerifyFileError::Run(e) => std::error::Error::source(e),
+            VerifyFileError::Unrecovered => None,
+        }
+    }
+}
+
 /// Open or create the database file at `path`, as [`Database::open`] does.
 #[cfg(target_os = "linux")]
 pub fn open(

@@ -644,6 +644,8 @@ impl fmt::Display for Error {
     }
 }
 
+impl std::error::Error for Error {}
+
 impl fmt::Display for RetryReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -830,6 +832,31 @@ fn headed(f: &mut fmt::Formatter<'_>, head: &str, body: &dyn fmt::Display) -> fm
     }
     write!(f, "{head}:")?;
     body.lines().try_for_each(|l| write!(f, "\n  {l}"))
+}
+
+/// Display of a variant that carries an error includes that error's text, so `source` returns
+/// what lies below the carried error and never the carried error itself.
+impl std::error::Error for OpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            OpenError::MigrationRefused { reason, .. }
+            | OpenError::RegistrationRefused { reason, .. } => std::error::Error::source(reason),
+            OpenError::Io(e) => e.source(),
+            OpenError::Locked { .. }
+            | OpenError::AlreadyOpen
+            | OpenError::NotFound
+            | OpenError::KeyRequired
+            | OpenError::WrongKey
+            | OpenError::FormatTooNew { .. }
+            | OpenError::FormatTooOld { .. }
+            | OpenError::Corrupt { .. }
+            | OpenError::Diverged { .. }
+            | OpenError::HostFnMissing { .. }
+            | OpenError::HostFnMismatch { .. }
+            | OpenError::DowngradeRefused { .. }
+            | OpenError::PastLimits { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for OpenError {
@@ -1122,5 +1149,42 @@ mod tests {
             "migration 1 is refused:\n  no type `Int`\n  no type `P`",
             open("no type `Int`\nno type `P`").to_string()
         );
+    }
+
+    #[test]
+    fn open_error_display_carries_the_error_it_wraps_and_source_what_lies_below() {
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl fmt::Display for Outer {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("outer")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let below = std::io::Error::other("below");
+        let io = OpenError::Io(std::io::Error::other(Outer(below)));
+        assert_eq!("outer", io.to_string());
+        let source = std::error::Error::source(&io).map(ToString::to_string);
+        assert_eq!(Some("below".to_string()), source);
+
+        let refused = OpenError::MigrationRefused {
+            version: 1,
+            reason: storage("disk"),
+        };
+        assert_eq!(
+            "migration 1 is refused: fatal: storage failure: disk",
+            refused.to_string()
+        );
+        assert!(std::error::Error::source(&refused).is_none());
+        let verifying = crate::api::VerifyFileError::Open(io);
+        assert_eq!("outer", verifying.to_string());
+        let source = std::error::Error::source(&verifying).map(ToString::to_string);
+        assert_eq!(Some("below".to_string()), source);
+        let boxed: Box<dyn std::error::Error> = Box::new(storage("disk"));
+        assert_eq!("fatal: storage failure: disk", boxed.to_string());
     }
 }
