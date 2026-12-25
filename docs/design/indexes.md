@@ -271,7 +271,11 @@ Postconditions of a rebuild, for subsystems reading or writing the index:
   holds across the swap.
 - A writer writes a version before its entry and holds the index's latch
   across the entry. The last catch-up holds that latch from before it
-  reads the heaps until the swap, so no window loses an entry.
+  reads the heaps until the swap, so no window loses an entry. It computes
+  no key by an expression under the latch, since a host function may run
+  there: it swaps once a look under the latch finds no page changed since
+  the entries it holds, and an online rebuild that keeps finding one holds
+  off writes to the relation until the swap.
 - The new tree may hold an entry a writer is about to insert, and an
   insert of a held entry changes nothing. A uniqueness probe passes over
   the writer's own entry.

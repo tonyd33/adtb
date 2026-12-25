@@ -14,3 +14,7 @@
   Never hold an `Arc<Engine>` or `Weak<Engine>`; the lint rows `engine_handles` and
   `gated_detach` refuse them. Run code the embedder supplied (a host function body, an observer
   `Waker`) under `adtb_sys::panics::outside()`, so its panic stays the embedder's.
+- A call the embedder's code makes on its own database never waits for its own thread. Before a wait
+  for what a statement, command or job may hold while it runs such code, ask
+  `write::Database::outside_own_work` or a kin of it in `write/underway.rs`, which refuses the call
+  naming that work. A command or a job names itself by `running`.

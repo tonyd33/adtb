@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::ControlFlow;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb_lang::schema::ctor;
 use adtb_sys::fatal::{contain, reraise};
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::{Changes, Lock};
 
 use crate::batch::Batch;
 use crate::key::{Tid, Value};
@@ -657,13 +657,6 @@ impl<R: Runtime> Ctx<R> {
             }));
         }
         self.fan_out(pool, run, jobs);
-        let next = || match run.pending.load(Ordering::Acquire) {
-            0 => Some(None),
-            _ => pool.take_task().map(Some),
-        };
-        while let Some(task) = pool.helpers().park(&self.rt, next) {
-            task();
-        }
         // A task the run skipped left its listings unread.
         let skipped = std::mem::take(&mut *small.lock(&self.rt));
         for (_, _, listing) in skipped {
@@ -685,56 +678,64 @@ impl<R: Runtime> Ctx<R> {
         error.map_or(Ok(()), Err)
     }
 
-    /// Submit `jobs` as work of `run`: each a task of its own, or, when the grant bounds the
-    /// workers the call may occupy, as many tasks as that bound, each running jobs in turn
-    /// until none is left.
+    /// Run `jobs` as work of `run`, skipping those left once it has failed: the calling thread
+    /// runs them in turn beside a task of each but one, or of as many as the workers the grant
+    /// lets the call occupy but one, each task running jobs in turn until none is left. Returns
+    /// once every job has ended.
+    ///
+    /// The calling thread runs no other call's work meanwhile, whose program's code would wait
+    /// for what this one holds.
     fn fan_out(self: &Arc<Self>, pool: &Arc<Scheduler<R>>, run: &Arc<Run>, jobs: Vec<Job<R>>) {
-        let Some(most) = self.grant.workers() else {
-            for job in jobs {
-                self.spawn(pool, run, job);
-            }
-            return;
-        };
-        let tasks = most.min(jobs.len());
-        let left = Arc::new(Lock::new(std::collections::VecDeque::from(jobs)));
+        let bound = self.grant.workers();
+        let tasks = bound
+            .unwrap_or(jobs.len())
+            .min(jobs.len())
+            .saturating_sub(1);
+        run.pending.store(jobs.len(), Ordering::Release);
+        let left = Arc::new(Lock::new(VecDeque::from(jobs)));
+        let next = |rt: &R, left: &Lock<VecDeque<Job<R>>>| left.lock(rt).pop_front();
         for _ in 0..tasks {
-            let left = left.clone();
-            self.spawn(pool, run, move |cx, run| {
-                loop {
-                    let job = left.lock(&cx.rt).pop_front();
-                    match job {
-                        Some(job) => job(cx, run)?,
-                        None => return Ok(()),
+            // A task that finds no job left outlives the call, whose grant it must not hold.
+            let (rt, left) = (self.rt.clone(), left.clone());
+            let (of, ending) = (
+                (Arc::downgrade(self), Arc::downgrade(run)),
+                pool.ending().clone(),
+            );
+            pool.submit(Box::new(move || {
+                while let Some(job) = next(&rt, &left) {
+                    let (Some(cx), Some(run)) = (of.0.upgrade(), of.1.upgrade()) else {
+                        unreachable!("a run waits for each of its jobs");
+                    };
+                    cx.job(&ending, &run, job);
+                    if bound.is_none() {
+                        return;
                     }
                 }
-            });
+            }));
         }
+        while let Some(job) = next(&self.rt, &left) {
+            self.job(pool.ending(), run, job);
+        }
+        let ended = || (run.pending.load(Ordering::Acquire) == 0).then_some(());
+        pool.ending().park(&self.rt, ended);
     }
 
-    /// Submit `task` as work of `run`, skipped once the run has failed.
-    fn spawn(
-        self: &Arc<Self>,
-        pool: &Arc<Scheduler<R>>,
-        run: &Arc<Run>,
-        task: impl FnOnce(&Arc<Self>, &Arc<Run>) -> Result<(), Error> + Send + 'static,
-    ) {
-        run.pending.fetch_add(1, Ordering::AcqRel);
-        let (cx, run, helpers) = (self.clone(), run.clone(), pool.helpers().clone());
-        pool.submit(Box::new(move || {
-            if !run.failed.load(Ordering::Acquire) && !run.stopped() {
-                let r = contain(AssertUnwindSafe(|| {
-                    cx.check_cancel().and_then(|()| task(&cx, &run))
-                }));
-                match r {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => run.fail(&cx.rt, e),
-                    Err(failure) => run.halt(&cx.rt, failure),
-                }
+    /// Run `job` of `run`, unless that has failed or stopped, and count it as ended, announcing the
+    /// last to `ending`.
+    fn job(self: &Arc<Self>, ending: &Changes, run: &Arc<Run>, job: Job<R>) {
+        if !run.failed.load(Ordering::Acquire) && !run.stopped() {
+            let r = contain(AssertUnwindSafe(|| {
+                self.check_cancel().and_then(|()| job(self, run))
+            }));
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => run.fail(&self.rt, e),
+                Err(failure) => run.halt(&self.rt, failure),
             }
-            if run.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-                helpers.announce(&cx.rt);
-            }
-        }));
+        }
+        if run.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+            ending.announce(&self.rt);
+        }
     }
 
     /// Run `p` over the rows on `pages`, a range of its heap's pages, adding the pages it read to

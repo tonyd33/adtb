@@ -596,9 +596,14 @@ the server become tasks on the same scheduler
 ([server.md §1](server.md#1-calls-as-tasks)).
 
 `exec::Scheduler` starts its workers through the runtime, so the
-simulator schedules them. They take tasks from one shared queue, and a
-call's own thread runs queued tasks while it waits for its query; no
-worker keeps a queue of its own to steal from yet. Workers also run
+simulator schedules them. They take tasks from one shared queue; no
+worker keeps a queue of its own to steal from yet. A call's own thread runs
+the parts of its query no worker has taken, and no other call's, whose host
+function might wait for what this one holds, then parks until the last part
+ends. A worker runs a task as a part of the work that queued it, whose
+record the task carries ([sys.md](sys.md)), and as nothing of its own. An
+open gives its queries no worker, as `exec::Options::workers` is 0 but in
+tests, so a statement's own thread runs every part. Workers also run
 admitted calls in steps, after any queued task: a step ends when the
 call finishes or registers its waker with a dependency, and a woken
 call queues again in the admission order. The pipelines of a

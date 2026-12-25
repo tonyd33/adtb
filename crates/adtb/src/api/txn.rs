@@ -6,7 +6,7 @@ use adtb_sys::worker::OwnThread;
 
 use crate::exec::{self, Caller, Priority, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, OnWait, Txn, Writing};
+use crate::write::{self, Bounds, OnWait, Txn, Underway};
 
 use super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::carried::{Carried, RunsAt};
@@ -112,7 +112,7 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     pub(super) caller: Val,
     slot: Arc<Slot<R>>,
     /// The count of a read-write transaction on the thread that began it, until it ends.
-    writing: Option<Writing>,
+    writing: Option<Underway>,
     carried: Carried,
     /// The deadline and statement limit of every call of the transaction.
     deadline: Option<SystemTime>,
@@ -191,6 +191,7 @@ impl<R: Runtime> Database<R> {
             (false, _) => e.begin(id)?,
         };
         e.db.tag(&tx, id.get(), e.process.id(), true);
+        let writing = tx.xid().map(|x| e.db.holding_transaction(x));
         let slot = Slot::new(e.rt.clone(), id, tx, expiry, &e.reaper);
         Ok(AdHocTransaction {
             engine: &self.engine,
@@ -198,7 +199,7 @@ impl<R: Runtime> Database<R> {
             read_only: opts.read_only,
             caller,
             slot,
-            writing: (!opts.read_only).then(Writing::enter),
+            writing,
             carried: Carried::default(),
             deadline: opts.deadline,
             limit: opts.limit,

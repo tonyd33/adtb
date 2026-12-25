@@ -177,8 +177,10 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Wait, as `xid` writing a version of `heap`, for transaction `on` to end, or fail with
     /// `Blocked` when the statement suspends instead. Fail with `Closed` once the engine closes,
-    /// else with what stops the statement.
+    /// with the refusal of a wait for the caller's own transaction, else with what stops the
+    /// statement.
     fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
+        self.db.outside_transaction(on)?;
         let own = match self.stop.wait {
             OnWait::Park(own) => own,
             OnWait::Suspend(rerun) => {
@@ -204,6 +206,8 @@ impl<R: Runtime> Stmt<'_, R> {
     fn wait_for_rebuilds(&self, rels: impl Iterator<Item = RelId> + Clone) -> Result<(), Error> {
         let _waiting = self.db.waiting();
         while let Some(holder) = self.db.writes_held_by(rels.clone()) {
+            rels.clone()
+                .try_for_each(|rel| self.db.outside_own_writes(rel))?;
             self.db.rebuild_stopped()?;
             let own = match self.stop.wait {
                 OnWait::Park(own) => own,

@@ -169,11 +169,27 @@ the thread holds until it drops: a call the embedder's code makes, of this
 database or another, orders its locks anew. The locks are held still, so
 engine code calls the embedder's only while it holds no page latch and no
 lock but those ranked `AboveLatches`; `outside()` panics otherwise, under
-the same conditions as a wait. A host function that calls the database that
-runs it reads as any call does, since it shares the open gate its caller
-holds shared. A call there that waits for its own caller does not get it: a
-close never ends, and a write of a row its caller's transaction wrote ends
-only at a limit of its own.
+the same conditions as a wait.
+
+`mvcc::Work` of `adtb-store` records what each thread runs on a
+database, by `outside::depth()` apart from what the embedder's code runs
+within it. Work handed to another thread that its caller waits for goes with
+an `mvcc::WorkRecord` of what the caller runs, which that thread runs it
+under in place of its own; the executor's scheduler queues no task without
+one. A call the embedder's code makes on the database whose work its thread
+runs either ends or is refused, in every build, with an `Invalid` naming the
+work that holds what it needs, before it waits for it: the open gate the
+work holds shared, for a close or `apply migrations`, or alone, for any
+call; the vacuum lock; the writes a rebuild holds off; the rows and keys its
+transaction wrote; and query memory, of which it is refused a wait whoever
+holds the rest. A wait through another transaction is found as a deadlock. A
+host function's body runs holding no ranked lock but an open gate and the
+vacuum lock, those `ranks::UNDER_A_BODY` lists, or its call panics under the
+same conditions as a wait. A wait for work the embedder's code gave another
+thread is not found.
+
+`outside::Embedded` holds a value of the embedder's: its drop runs under the
+mark, and a panic of it ends there, but for a `FatalIo`.
 
 Invariants:
 

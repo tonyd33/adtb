@@ -11,6 +11,7 @@ use adtb_lang::norm::{NormalProgram, Root, RootBody};
 use adtb_lang::parse::parse_migration;
 use adtb_lang::schema::{FunctionDef, Schema};
 use adtb_lang::types::FnId;
+use adtb_sys::outside::Embedded;
 
 use crate::batch::Batch;
 use crate::exec::batch_type;
@@ -74,12 +75,13 @@ impl HostFns {
         det: Determinism,
         f: impl Fn(&Batch) -> Result<Batch, HostError> + Send + Sync + 'static,
     ) {
+        let f = Embedded::new(f);
         self.0.insert(
             name.to_owned(),
             Supplied {
                 version: version.to_owned(),
                 det,
-                body: Arc::new(f),
+                body: Arc::new(move |rows| f(rows)),
             },
         );
     }

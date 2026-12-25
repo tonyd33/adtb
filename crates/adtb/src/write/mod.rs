@@ -38,10 +38,10 @@ mod session;
 mod stamping;
 mod stats;
 mod stream;
+mod underway;
 mod vacuums;
 mod verify;
 mod violation;
-mod writing;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -82,6 +82,7 @@ use adtb_store::storage::{self, Pager, Position};
 
 pub(crate) use adtb_lang::schema::Stage;
 
+pub(crate) use crate::mvcc::Underway;
 pub(crate) use activity::Activity;
 pub(crate) use bounds::{Bounds, OnWait, Stop};
 pub(crate) use broken::{Broken, TermKind, detail};
@@ -113,7 +114,6 @@ pub(crate) use stream::{Produced, Production};
 pub(crate) use vacuums::{Due, Target};
 pub(crate) use verify::{FindingSource, Found, VerifyScope};
 pub(crate) use violation::{Violated, Violator};
-pub(crate) use writing::{Writing, outside_writer};
 
 use schema::Rels;
 
@@ -829,7 +829,7 @@ impl<R: Runtime> Database<R> {
     /// Park the calling thread until then, or fail with what stops the call, and with `Cancelled`
     /// once the engine closes.
     pub(crate) fn begin_safe(&self, stop: &Stop) -> Result<Txn, Error> {
-        outside_writer()?;
+        self.outside_writer()?;
         let mut tx = self.begin_deferrable()?;
         let mut io = None;
         let own = stop.wait.parks()?;
@@ -992,7 +992,6 @@ impl<R: Runtime> Database<R> {
         finish: &mut Finish<'_, T, E>,
     ) -> Result<T, Stopped<E>> {
         let failed = |item, error| Stopped::Failed(Failed::new(item, error));
-        let _writing = tx.xid.map(|_| Writing::enter());
         self.admit(&text).map_err(|error| failed(0, error))?;
         let (bounds, _peak) = self.granted(tx, bounds).map_err(|error| failed(0, error))?;
         let rows = (self.grant_of(tx, &bounds)).map_err(|error| failed(0, error))?;
@@ -1153,6 +1152,7 @@ impl<R: Runtime> Database<R> {
     /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with
     /// `Cancelled` once another caller waits for the lock. Returns `None` if one holds it.
     pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<Vacuumed>, Error> {
+        let _running = self.running("background vacuum");
         let stop = Stop::parking(OwnThread::current());
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
             return Ok(None);

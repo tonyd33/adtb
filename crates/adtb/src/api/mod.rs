@@ -810,10 +810,15 @@ impl<R: Runtime> Database<R> {
     /// database, returns at once while another close runs, before the file is released.
     ///
     /// Errors:
+    /// - `Invalid`, the database left open, when a host function or a callback calls it on the
+    ///   thread of the work that runs it, which the close would wait for.
     /// - `Storage` naming the windows of `sys::query_windows` owed to the file when their write
     ///   fails; the close still runs to its end.
     pub fn close(self) -> Result<(), Error> {
-        self.engine.enter().shut()
+        let engine = self.engine.enter();
+        let refused = engine.db.outside_own_work("the database open");
+        refused.map_err(|e| engine.refused_call(e))?;
+        engine.shut()
     }
 }
 
@@ -1002,6 +1007,8 @@ fn setup_of<R: Runtime>(
         per_query: grant,
     } = options.query_memory();
     let bindings = catalog.bindings();
+    let exec = options.exec();
+    let pool = (exec.workers > 0).then(|| Scheduler::start(pager.rt().clone(), exec.workers));
     Setup {
         schema,
         normal: Arc::new(normal),
@@ -1011,8 +1018,8 @@ fn setup_of<R: Runtime>(
         bindings,
         budget: Budget::new(memory),
         grant,
-        pool: None,
-        options: options.exec(),
+        pool,
+        options: exec,
         limits: options.limits(),
         structures: catalog.structures(),
     }

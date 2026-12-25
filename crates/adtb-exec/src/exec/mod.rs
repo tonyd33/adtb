@@ -320,6 +320,8 @@ pub struct Options {
     pub pack_pages: usize,
     /// The pages of a heap one task of a parallel scan reads.
     pub range_pages: usize,
+    /// The threads that run tasks beside the statement's own, which runs them alone with none.
+    pub workers: usize,
     /// The bytes a statement may write to its spill file.
     pub spill_bytes: usize,
 }
@@ -342,6 +344,7 @@ impl Default for Options {
             morsel_rows: 1024,
             pack_pages: 1,
             range_pages: 8,
+            workers: 0,
             spill_bytes: usize::MAX,
         }
     }

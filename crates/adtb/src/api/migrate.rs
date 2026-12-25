@@ -263,7 +263,7 @@ impl<R: Runtime> Engine<R> {
                 e
             }
         })?;
-        let Some(mut open) = quiet else {
+        let Some(open) = quiet else {
             let running: Vec<String> = self.db.holding().iter().map(i64::to_string).collect();
             let held = if running.is_empty() {
                 "calls kept running".to_owned()
@@ -320,8 +320,7 @@ impl<R: Runtime> Engine<R> {
             *engine.targets.lock(&engine.rt) = targets;
         });
         self.succeed(next, &why);
-        *open = false;
-        drop(open);
+        open.shut();
         let sched = self.sched.lock(&self.rt).clone();
         if let Some(s) = sched {
             s.shutdown();

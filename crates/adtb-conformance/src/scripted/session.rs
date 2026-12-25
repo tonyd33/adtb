@@ -1315,7 +1315,7 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
             testing
         }
         Knob::MorselRows => testing.with_morsel_rows(size),
-        Knob::RangePages => testing.with_range_pages(size),
+        Knob::RangePages => testing.with_tasks(size, 0),
         Knob::SpillBytes => testing.with_spill_bytes(size),
         Knob::SegmentSize => match size {
             Some(bytes) => testing.with_segment_size(bytes as u64),

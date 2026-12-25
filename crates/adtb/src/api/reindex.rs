@@ -99,6 +99,7 @@ impl<R: Runtime> Engine<R> {
         let thread = daemon::spawn_job(&self.rt, role, move || {
             if let Some(me) = me.upgrade() {
                 let me = me.enter();
+                let _running = me.db.running(role.name());
                 let mapping = me.db.mapping();
                 body(&me, &mapping);
                 drop(mapping);

@@ -97,8 +97,11 @@ impl<R: Runtime> Engine<R> {
 
     /// Claim the one `apply migrations` of this database.
     ///
-    /// Fail with `MigrationInProgress` while another holds it.
+    /// Fail with `MigrationInProgress` while another holds it, and with the refusal of a call
+    /// within work of the calling thread, whose end it would wait for.
     fn claim_applying(&self) -> Result<Applying, Error> {
+        let refused = self.db.outside_own_work("the database open");
+        refused.map_err(|e| self.refused_call(e))?;
         self.applying
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .map(|_| Applying(self.applying.clone()))
@@ -109,7 +112,7 @@ impl<R: Runtime> Engine<R> {
 impl<R: Runtime> Database<R> {
     /// Claim the one `apply migrations` of the database, before the call that runs it waits.
     ///
-    /// Fail with `MigrationInProgress` while another runs.
+    /// Fail as [`Engine::claim_applying`] does.
     pub(super) fn claim_applying(&self) -> Result<Applying, Error> {
         self.engine.enter().claim_applying()
     }
@@ -123,6 +126,7 @@ impl<R: Runtime> Database<R> {
     ) -> Result<Vec<DynRows>, Error> {
         let produced = {
             let e = self.engine.enter();
+            let _running = e.db.running("apply migrations");
             let mut set = Vec::with_capacity(paths.len());
             for path in paths {
                 set.push((number(path)?, e.read_text(path, false)?));

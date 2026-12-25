@@ -1302,7 +1302,8 @@ impl<R: Runtime> Entered<'_, R> {
         waiting: HoldWait<'_>,
         safe: Option<&write::Txn>,
     ) -> Result<DynRows, write::Error> {
-        write::outside_writer()?;
+        self.db.outside_writer()?;
+        self.db.outside_own_vacuum()?;
         if let (OnWait::Suspend(rerun), None) = (waiting.stop(self.rt.now()).wait, safe)
             && self.pager.whole_cause().is_none()
         {

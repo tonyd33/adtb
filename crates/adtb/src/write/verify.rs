@@ -228,7 +228,7 @@ type Keys = BTreeMap<Val, BTreeSet<u32>>;
 impl<R: Runtime> Database<R> {
     /// Returns the transaction of a run of `verify`: `safe`, whose snapshot is safe, else one it
     /// begins, waiting as [`Database::begin_safe`] does until its snapshot is safe. Fail as
-    /// [`super::outside_writer`] does on a thread holding a read-write transaction.
+    /// [`Database::outside_writer`] does on a thread holding a read-write transaction.
     pub(crate) fn begin_verify<'d>(
         &'d self,
         safe: Option<&'d Txn>,

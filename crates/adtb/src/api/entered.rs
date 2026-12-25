@@ -31,6 +31,7 @@ pub(super) struct Entered<'e, R: Runtime> {
     /// Set for a step of a worker, whose rows of the engine's own then wait for no rebuild.
     _rows: Option<write::OwnRowsHold<'e, R>>,
     _open: ReadGuard<'e, bool>,
+    _running: write::Underway,
     _depth: Depth,
     /// Dropped last, so the mapping at the drop runs marked.
     inside: Option<Inside>,
@@ -312,10 +313,12 @@ impl<R: Runtime> Engine<R> {
         self.held()
     }
 
-    /// Returns the engine held open for one call, or refuses a call of a closed database. A call
-    /// from a thread inside no other waits while a compaction waits to switch; on a worker, which
-    /// enters by [`Enters::step`] first, it is refused instead.
+    /// Returns the engine held open for one call, or refuses a call of a closed database and one
+    /// on the thread that holds the open gate alone. A call from a thread inside no other waits
+    /// while a compaction waits to switch; on a worker, which enters by [`Enters::step`] first, it
+    /// is refused instead.
     fn held(&self) -> Result<Entered<'_, R>, Error> {
+        (self.db.outside_own_gate()).map_err(|e| self.refused_call(e))?;
         if Depth::outermost() {
             let Some(own) = OwnThread::here() else {
                 return self.try_held().ok_or_else(Error::closed);
@@ -355,6 +358,7 @@ impl<R: Runtime> Engine<R> {
             mapping: self.db.mapping(),
             _rows: rows,
             _open: open,
+            _running: self.db.running_call(),
             _depth: Depth::enter(),
             inside: None,
         }
@@ -408,6 +412,16 @@ impl<R: Runtime> Engine<R> {
             stop.check();
         }
         stop.stopped().is_some()
+    }
+
+    /// Returns the client error of `refused`, the refusal of a call before it starts.
+    pub(super) fn refused_call(&self, refused: write::Error) -> Error {
+        Error::of_write(
+            &self.db,
+            self.schema(),
+            TxnId::NONE,
+            self.db.mapping().fail(refused),
+        )
     }
 
     /// Returns the fatal I/O failure that stopped the database as a call's storage failure,
@@ -477,6 +491,7 @@ impl<R: Runtime> Entered<'_, R> {
         let adtb_lang::check::Command::Verify(rel) = c.command else {
             return None;
         };
+        let _running = self.db.running("verify");
         Some(self.verified(p.schema(), rel, waiting, None))
     }
 

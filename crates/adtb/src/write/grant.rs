@@ -9,7 +9,7 @@ use adtb_sys::worker::OwnThread;
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 use crate::ranks;
 
-use super::{Bounds, Database, Error, OnWait, Stop, Txn};
+use super::{Bounds, Database, Error, OnWait, Stop, Txn, Underway};
 
 /// What a call asks of the query memory budget besides its place in the queue: the budget a
 /// bundle states for its calls, when the call is a bundle's.
@@ -68,12 +68,19 @@ pub(super) struct PeakNoted<'d, R: Runtime> {
     charged: &'d Charged,
     grant: Arc<exec::Grant>,
     held: Option<(&'d Waits<R>, Xid)>,
+    /// The transaction whose statement waits for this run, of the other, to end, in the waits until
+    /// then.
+    caller: Option<(&'d Waits<R>, Xid, Xid)>,
+    _running: Underway,
 }
 
 impl<R: Runtime> Drop for PeakNoted<'_, R> {
     fn drop(&mut self) {
         if let Some((waits, x)) = self.held {
             waits.released_grant(x);
+        }
+        if let Some((waits, caller, called)) = self.caller {
+            waits.returned(caller, called);
         }
         self.charged
             .peak
@@ -124,14 +131,23 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns `bounds` with its grant, else one admitted from the budget for the statements of
-    /// `tx`, and what notes the grant's peak once the statements end.
+    /// `tx`, and what notes the grant's peak once the statements end, which counts them as run by
+    /// the calling thread until then.
     pub(super) fn granted(
         &self,
         tx: &Txn,
         bounds: Bounds,
     ) -> Result<(Bounds, PeakNoted<'_, R>), Error> {
+        let running = self.running_statement(tx.xid());
         let grant = self.grant_of(tx, &bounds)?;
         let waits = self.session.waits();
+        let caller = tx
+            .xid()
+            .zip(self.calling_transaction())
+            .map(|(me, caller)| {
+                waits.calls(caller, me);
+                (waits, caller, me)
+            });
         let held = tx.xid().map(|x| {
             waits.holds_grant(x);
             (waits, x)
@@ -140,6 +156,8 @@ impl<R: Runtime> Database<R> {
             charged: &self.charged,
             grant: grant.clone(),
             held,
+            caller,
+            _running: running,
         };
         let bounds = Bounds {
             grant: Some(grant),
@@ -203,7 +221,8 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns a grant of the database's per-call memory for the call `entry` describes, of
-    /// transaction `me`, waiting in the budget's queue as [`Database::admit_grant`] does.
+    /// transaction `me`, waiting in the budget's queue as [`Database::admit_grant`] does. A call
+    /// the program's code makes within work of this thread is refused where it would wait.
     pub(crate) fn admit_entry(
         &self,
         entry: &Entry,
@@ -215,6 +234,7 @@ impl<R: Runtime> Database<R> {
             Requested::Granted(g) => return Ok(g),
             Requested::Queued(t) => t,
         };
+        self.outside_own_work("query memory, of which none is free,")?;
         let waits = self.session.waits();
         let _queued = me.map(|x| {
             waits.queued(x);

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adtb_store::daemon::{Daemon, Role};
+use adtb_sys::outside::{Embedded, outside};
 
 use crate::runtime::Runtime;
 use crate::write::{self, Metrics};
@@ -22,9 +23,10 @@ pub struct MetricsCallback {
 impl MetricsCallback {
     /// Returns a callback calling `f` every `interval`.
     pub fn new(interval: Duration, f: impl Fn(&Metrics) + Send + Sync + 'static) -> Self {
+        let f = Embedded::new(f);
         MetricsCallback {
             interval,
-            f: Arc::new(f),
+            f: Arc::new(move |counters| f(counters)),
         }
     }
 }
@@ -59,7 +61,7 @@ pub(super) fn report<R: Runtime>(
         move || Some(interval),
         move |_| {
             let m = db.metrics(&schema);
-            let _outside = adtb_sys::outside::outside();
+            let _outside = outside();
             (callback.f)(&m);
         },
     )

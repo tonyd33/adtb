@@ -1,6 +1,6 @@
 -- catch_unwind: a call that catches a panic: `catch_unwind`, or `contain`, which catches the
 -- fatal I/O failure a panic carries, outside the three functions that settle their task as the
--- storage failure, `spawn` of exec/run.rs, `step` of exec/sched.rs and `conclude` of
+-- storage failure, `job` of exec/run.rs, `step` of exec/sched.rs and `conclude` of
 -- mvcc/txn.rs, and `step` of exec/links.rs, which ends the connection whose step failed; each
 -- may hold any number of `contain` calls. Not seen: a call under a `use .. as`
 -- rename, through a function of another name that wraps one, or outside a `fn` item, such as in
@@ -11,7 +11,7 @@ in_file n p = case filename n of {
   Nothing -> False;
 };
 
-settles c m = ((text m == "spawn") `and` (in_file c r"(^|/)exec/run\.rs$"))
+settles c m = ((text m == "job") `and` (in_file c r"(^|/)exec/run\.rs$"))
   `or` ((text m == "step") `and` (in_file c r"(^|/)exec/sched\.rs$"))
   `or` ((text m == "step") `and` (in_file c r"(^|/)exec/links\.rs$"))
   `or` ((text m == "conclude") `and` (in_file c r"(^|/)mvcc/txn\.rs$"));

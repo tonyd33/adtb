@@ -17,6 +17,7 @@ use crate::storage::{HEADER_LEN, Pid};
 use crate::testing::writers;
 
 mod clog;
+mod wait;
 
 struct Rng(u64);
 

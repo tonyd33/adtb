@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::task::{Wake, Waker};
@@ -14,6 +15,9 @@ struct State {
     /// The wakers registered on each running transaction, each with the transaction it waits as.
     watchers: BTreeMap<Xid, Vec<(Option<Xid>, Waker)>>,
     waits_for: BTreeMap<Xid, Xid>,
+    /// The transactions whose statement runs the program's code, each with the transactions of the
+    /// statements that code runs, on several threads at once.
+    calling: BTreeMap<Xid, BTreeSet<Xid>>,
     /// The transactions whose statements hold a memory grant, with how many they hold.
     granted: BTreeMap<Xid, usize>,
     /// The transactions waiting in the budget's queue for a grant. Each waits for every
@@ -27,6 +31,41 @@ struct State {
 }
 
 impl State {
+    /// Returns the transactions `x` waits for, those holding a grant it is queued for left out.
+    fn next(&self, x: Xid) -> impl Iterator<Item = Xid> + '_ {
+        let called = self.calling.get(&x).into_iter().flatten();
+        self.waits_for.get(&x).into_iter().chain(called).copied()
+    }
+
+    /// Returns the transactions from `from` on, each waiting for the next, to one `ends` holds of,
+    /// `None` when `from` waits for none such.
+    fn path(&self, from: Xid, ends: impl Fn(Xid) -> bool) -> Option<Vec<Xid>> {
+        let mut before = BTreeMap::from([(from, from)]);
+        let mut looked = vec![from];
+        while let Some(x) = looked.pop() {
+            if ends(x) {
+                let mut path = vec![x];
+                while path.last() != Some(&from) {
+                    path.extend(path.last().map(|x| before[x]));
+                }
+                path.reverse();
+                return Some(path);
+            }
+            for next in self.next(x) {
+                if let Entry::Vacant(e) = before.entry(next) {
+                    e.insert(x);
+                    looked.push(next);
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns the path from `from` to a transaction waiting for `me`.
+    fn cycle(&self, from: Xid, me: Xid) -> Option<Vec<Xid>> {
+        self.path(from, |x| self.next(x).any(|next| next == me))
+    }
+
     /// Register `waker` on `on` as `me`, unless `on` has ended.
     fn register(&mut self, me: Option<Xid>, on: Xid, waker: &Waker) -> Watch {
         if !self.running.contains(&on) {
@@ -210,16 +249,11 @@ impl<R: Runtime> Waits<R> {
         if let Some(me) = me
             && st.running.contains(&on)
         {
-            let mut cycle = vec![on];
-            while let Some(&next) = st.waits_for.get(cycle.last().expect("starts at `on`")) {
-                if next == me {
-                    return Err(deadlock(cycle, heap));
-                }
-                cycle.push(next);
-            }
-            if cycle.last().is_some_and(|last| st.queued.contains(last))
-                && st.granted.contains_key(&me)
-            {
+            let queued = || {
+                let holds = st.granted.contains_key(&me);
+                holds.then(|| st.path(on, |x| st.queued.contains(&x)))?
+            };
+            if let Some(cycle) = st.cycle(on, me).or_else(queued) {
                 return Err(deadlock(cycle, heap));
             }
         }
@@ -315,6 +349,23 @@ impl<R: Runtime> Waits<R> {
         }
     }
 
+    /// Count `caller` as waiting for `called`, whose statement the program's code runs within one
+    /// of `caller`, until [`Waits::returned`]. It is never refused to break a cycle.
+    pub fn calls(&self, caller: Xid, called: Xid) {
+        let mut st = self.state.lock(&self.rt);
+        st.calling.entry(caller).or_default().insert(called);
+    }
+
+    pub fn returned(&self, caller: Xid, called: Xid) {
+        let mut st = self.state.lock(&self.rt);
+        if let Entry::Occupied(mut e) = st.calling.entry(caller) {
+            e.get_mut().remove(&called);
+            if e.get().is_empty() {
+                e.remove();
+            }
+        }
+    }
+
     /// Count a memory grant the statements of `x` hold, until [`Waits::released_grant`].
     pub fn holds_grant(&self, x: Xid) {
         *self.state.lock(&self.rt).granted.entry(x).or_default() += 1;
@@ -350,20 +401,11 @@ impl<R: Runtime> Waits<R> {
         if pending {
             return;
         }
-        let closed = st.granted.keys().filter(|h| **h != me).find_map(|&h| {
-            let (mut cycle, mut at) = (vec![h], h);
-            while let Some(&next) = st.waits_for.get(&at) {
-                if next == me {
-                    cycle.push(me);
-                    return Some((h, cycle));
-                }
-                if cycle.contains(&next) {
-                    return None;
-                }
-                cycle.push(next);
-                at = next;
-            }
-            None
+        let waiting = |h: &&Xid| **h != me && st.waits_for.contains_key(h);
+        let closed = st.granted.keys().filter(waiting).find_map(|&h| {
+            let mut cycle = st.cycle(h, me)?;
+            cycle.push(me);
+            Some((h, cycle))
         });
         let Some((refused, mut cycle)) = closed else {
             return;

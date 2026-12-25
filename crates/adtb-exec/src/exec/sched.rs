@@ -12,6 +12,7 @@ use adtb_sys::{pages, worker};
 
 use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
 use super::links::{Connection, Linked, Links};
+use crate::mvcc::WorkRecord;
 use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
 
@@ -24,6 +25,35 @@ use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
     )
 )]
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
+
+/// A [`Task`] with what the call it is a part of runs, which the thread that runs it runs too,
+/// and nothing of its own.
+struct Queued {
+    of: WorkRecord,
+    task: Task,
+}
+
+impl Queued {
+    /// Returns `task` as a part of what the calling thread runs.
+    fn part(task: Task) -> Queued {
+        Queued {
+            of: WorkRecord::here(),
+            task,
+        }
+    }
+
+    /// Returns the stop of `call`, a part of no work, whoever stops it.
+    fn stopping(call: Box<dyn Resumable>, why: Stopped) -> Queued {
+        Queued {
+            of: WorkRecord::default(),
+            task: Box::new(move || call.stop(why)),
+        }
+    }
+
+    fn run(self) {
+        self.of.run(self.task);
+    }
+}
 
 /// The priority class of a call, lowest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -209,11 +239,11 @@ impl Calls {
 
     /// Returns the first ready call whose deadline has not passed at `now`, marked running.
     /// Queue on `tasks` the stop of each ready call before it whose deadline has passed.
-    fn take(&mut self, now: Instant, tasks: &mut VecDeque<Task>) -> Option<Taken> {
+    fn take(&mut self, now: Instant, tasks: &mut VecDeque<Queued>) -> Option<Taken> {
         let id = loop {
             let Order { id, .. } = self.ready.pop_first()?;
             if self.slots[&id].entry.deadline.is_some_and(|d| d <= now) {
-                tasks.push_back(stopping(self.remove(id), Stopped::DeadlineExceeded));
+                tasks.push_back(Queued::stopping(self.remove(id), Stopped::DeadlineExceeded));
             } else {
                 break id;
             }
@@ -265,17 +295,13 @@ impl Calls {
     }
 }
 
-fn stopping(call: Box<dyn Resumable>, why: Stopped) -> Task {
-    Box::new(move || call.stop(why))
-}
-
 pub(super) struct Inner {
-    queue: Lock<VecDeque<Task>>,
+    queue: Lock<VecDeque<Queued>>,
     calls: Lock<Calls>,
     /// Workers parked, or about to park, on an empty queue.
     idle: Lock<Vec<ThreadId>>,
-    /// The threads parked until a task is queued or the run they wait for ends.
-    helpers: Arc<Changes>,
+    /// The threads parked until each job of a run has ended.
+    ending: Arc<Changes>,
     stop: AtomicBool,
     ran: AtomicUsize,
     deadlines: Lock<Option<Poke>>,
@@ -375,7 +401,7 @@ impl<R: Runtime> Scheduler<R> {
             queue: Lock::ranked(ranks::TASK_QUEUE, VecDeque::new()),
             calls: Lock::ranked(ranks::CALLS, Calls::new(admission)),
             idle: Lock::ranked(ranks::IDLE, Vec::new()),
-            helpers: Arc::new(Changes::default()),
+            ending: Arc::default(),
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
             deadlines: Lock::new(None),
@@ -575,19 +601,15 @@ impl<R: Runtime> Scheduler<R> {
         self.inner.unpark_idle(&self.rt);
     }
 
-    /// Take the first queued task, if any, for the calling thread to run.
-    pub(super) fn take_task(&self) -> Option<Task> {
-        self.inner.queue.lock(&self.rt).pop_front()
-    }
-
     /// Run one queued task on the calling thread. Returns false when the queue was empty.
     pub fn help(&self) -> bool {
-        self.take_task().map(|task| task()).is_some()
+        let task = self.inner.queue.lock(&self.rt).pop_front();
+        task.map(Queued::run).is_some()
     }
 
-    /// Returns the threads parked until a task is queued or the run they wait for ends.
-    pub(super) fn helpers(&self) -> &Arc<Changes> {
-        &self.inner.helpers
+    /// Returns what the end of a run's jobs is announced to.
+    pub(super) fn ending(&self) -> &Arc<Changes> {
+        &self.inner.ending
     }
 
     /// Returns how many tasks the workers have run, not counting those run by `help`.
@@ -624,7 +646,7 @@ impl<R: Runtime> Scheduler<R> {
                 .map(|(id, _)| *id)
                 .collect();
             for id in idle {
-                q.push_back(stopping(c.remove(id), Stopped::ShutDown));
+                q.push_back(Queued::stopping(c.remove(id), Stopped::ShutDown));
             }
         }
         self.inner.stop.store(true, Ordering::Release);
@@ -651,8 +673,8 @@ impl<R: Runtime> Drop for Scheduler<R> {
 
 impl Inner {
     fn submit<R: Runtime>(&self, rt: &R, task: Task) {
-        self.queue.lock(rt).push_back(task);
-        self.task_queued(rt);
+        self.queue.lock(rt).push_back(Queued::part(task));
+        self.unpark_idle(rt);
     }
 
     /// Have each idle worker look for work.
@@ -661,12 +683,6 @@ impl Inner {
         for t in idle {
             rt.unpark(t);
         }
-    }
-
-    /// Have each idle worker and each parked helper look for the task just queued.
-    fn task_queued<R: Runtime>(&self, rt: &R) {
-        self.unpark_idle(rt);
-        self.helpers.announce(rt);
     }
 
     fn unpark_deadlines<R: Runtime>(&self, rt: &R) {
@@ -710,9 +726,9 @@ impl Inner {
                 stop.get_or_insert(why);
                 return;
             }
-            q.push_back(stopping(c.remove(id), why));
+            q.push_back(Queued::stopping(c.remove(id), why));
         }
-        self.task_queued(rt);
+        self.unpark_idle(rt);
     }
 
     /// Run one step of call `id`, then queue it again, leave it waiting, stop it or drop it.
@@ -773,7 +789,7 @@ impl Inner {
 }
 
 enum Next {
-    Task(Task),
+    Task(Queued),
     Call(CallId, Box<dyn Resumable>, Waker),
     Park,
 }
@@ -822,11 +838,11 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
             }
         };
         if stopped {
-            inner.task_queued(rt);
+            inner.unpark_idle(rt);
         }
         match next {
             Next::Task(t) => {
-                t();
+                t.run();
                 inner.ran.fetch_add(1, Ordering::AcqRel);
             }
             Next::Call(id, call, waker) => inner.step(rt, id, call, &waker),
@@ -854,7 +870,7 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
             while let Some(&(d, id)) = c.deadlines.first()
                 && d <= now
             {
-                q.push_back(stopping(c.remove(id), Stopped::DeadlineExceeded));
+                q.push_back(Queued::stopping(c.remove(id), Stopped::DeadlineExceeded));
                 stopped = true;
             }
             while let Some(&(a, id)) = c.alarms.first()
@@ -871,9 +887,7 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
             c.armed = timers.values().min().copied();
             (stopped, woken)
         };
-        if stopped {
-            inner.task_queued(rt);
-        } else if woken {
+        if stopped || woken {
             inner.unpark_idle(rt);
         }
         run.park();

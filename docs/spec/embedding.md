@@ -909,6 +909,33 @@ A server process serves only the host functions its own program
 supplies: a file whose indexes or constraints reach host functions is
 served by a server built from the library with those functions.
 
+### 10.3 Calls on the same database
+
+Once open has returned, a body may call the database that runs it. Its
+call is one of its own: it sees nothing its caller's transaction wrote
+and commits apart from it. A call that would wait for the statement,
+command or job that runs the body is refused at once with `Invalid`,
+naming that work and what it holds:
+
+- a close and `apply migrations`, always;
+- every call, while `apply migrations` or the switch of a `compact` runs
+  the body;
+- `vacuum`, `verify` and `set setting`, while a `verify`, a `reindex` or
+  a `set setting` runs the body and holds off vacuum;
+- `verify` and a deferrable transaction, within a statement of a
+  read-write transaction;
+- a write of a row or key that transaction wrote, and a write to a
+  relation while the `reindex` that runs the body holds off its writes;
+- any call for which no query memory is free (§8.1).
+
+Only calls on the thread that runs the body are refused so. A body must
+not hand a call on its database to another thread and wait for it, nor
+may bodies on two threads each make a call that waits for the other's
+caller: such a wait may end only at a limit of a call, or never. In a
+server a body's call holds its worker until it returns, so one that waits
+for a call only that worker could run, as every worker is held, may do the
+same.
+
 Rulings: interop/udf/host-fn
 
 ## 11. Parity with the server

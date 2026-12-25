@@ -58,7 +58,6 @@
 "crates/adtb-store/src/mvcc/snapshot.rs" = 1
 "crates/adtb-store/src/mvcc/ssi.rs" = 4
 "crates/adtb-store/src/mvcc/txn.rs" = 7
-"crates/adtb-store/src/mvcc/wait.rs" = 1
 "crates/adtb-store/src/mvcc/watermark.rs" = 1
 "crates/adtb-store/src/mvcc/writers.rs" = 1
 "crates/adtb-store/src/storage/block.rs" = 2

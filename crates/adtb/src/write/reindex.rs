@@ -20,7 +20,7 @@ use adtb_sys::lock::HeldRank;
 use adtb_sys::worker::OwnThread;
 
 use crate::btree::{self, BTree};
-use crate::btree::{BuildError, LatchedTree, Merged, RunEntry, retire};
+use crate::btree::{BuildError, IndexLatched, LatchedTree, Merged, RunEntry, retire};
 use crate::exec;
 use crate::heap::{Heap, Refused};
 use crate::key::{CtorId, Entry};
@@ -33,7 +33,7 @@ use crate::vacuum::{Busy, Holder, Vacuuming};
 use adtb_store::storage::{self, Damage, Lsn, Pid, Quarantine};
 
 use super::schema::{Indexed, Rel};
-use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Place, Stop, Txn};
+use super::{Bounds, Broken, Database, Error, Mapping, OnWait, Place, Stop, Txn, Underway};
 use crate::catalog::{Retained, engine_relation};
 
 /// One index to rebuild, how, and who follows it.
@@ -93,6 +93,7 @@ pub(crate) struct VacuumHold<'d, R: Runtime> {
     db: &'d Database<R>,
     vacuuming: Vacuuming<'d, R>,
     _rank: HeldRank,
+    _running: Underway,
 }
 
 adtb_sys::debug_name!([R: Runtime] VacuumHold<'_, R>);
@@ -190,6 +191,7 @@ struct Offline<'d, R: Runtime> {
     rel: RelId,
     /// Ended once the relation has left the offline set.
     _gated: Gated<'d, R>,
+    _running: Underway,
 }
 
 /// The wait of the calling thread on a hold of another, recorded until dropped.
@@ -344,6 +346,19 @@ impl<'d, R: Runtime> Scan<'d, R> {
         Ok(Merged::new(sorted, unique, stop))
     }
 
+    /// Returns whether a page of a heap of the index's constructors changed at or after `since`.
+    fn changed(&self, since: Lsn) -> Result<bool, Error> {
+        for &c in self.db.bindings.indexes()[&self.id].ctors.values() {
+            let heap = &self.db.bindings.heaps()[&self.rel.ctors[c as usize].heap].heap;
+            for pid in heap.pages(&self.db.pager)? {
+                if storage::lsn(&self.db.pager.read(pid)?) >= since {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Insert into `tree` the entries of versions on pages changed at or after `since`. Returns
     /// the log's end when it started.
     fn catch_up(&self, tree: BTree, since: Lsn) -> Result<Lsn, Error> {
@@ -465,6 +480,7 @@ impl<R: Runtime> Database<R> {
                     db: self,
                     vacuuming,
                     _rank: ranks::VACUUM.hold(),
+                    _running: self.holding_vacuum(),
                 })
             }
             Err(Busy::Kept(thread)) => Err(thread),
@@ -478,7 +494,8 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the vacuum lock for a call.
     ///
-    /// Fail while another holds it: with `Blocked` on a call that suspends, whose rerun waits with
+    /// Fail on the thread that holds it with a refusal naming the work it holds it for, and while
+    /// another holds it: with `Blocked` on a call that suspends, whose rerun waits with
     /// no worker; else with what stops the call, looking every few milliseconds; and with
     /// `Cancelled` once rebuilds are stopped.
     pub(crate) fn hold_vacuum(&self, waiting: HoldWait<'_>) -> Result<VacuumHold<'_, R>, Error> {
@@ -487,6 +504,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the vacuum lock as [`Database::hold_vacuum`] does, stopping as `stop` says.
     pub(super) fn hold_vacuum_until(&self, stop: &Stop) -> Result<VacuumHold<'_, R>, Error> {
+        self.outside_own_vacuum()?;
         ranks::VACUUM.check();
         let _waiting = self.waiting();
         loop {
@@ -729,20 +747,10 @@ impl<R: Runtime> Database<R> {
             .unwrap_or_else(|| panic!("{:?} is an index of {}", job.index, r.name));
         let tree = self.bindings.indexes()[&job.index].index.tree();
         let scan = Scan::new(self, r, job.index, ix, grant.clone())?;
-        let _offline = (!job.online).then(|| {
-            let gated = self.session.waits().gate(Gate::Offline);
-            let me = self.rt.current();
-            self.offline.lock(&self.rt).held.insert(job.rel, me);
-            Offline {
-                db: self,
-                rel: job.rel,
-                _gated: gated,
-            }
-        });
-        while !job.online && self.held_open(&self.offline.lock(&self.rt), job.rel) {
-            self.rebuild_stopped()?;
-            self.pause_a_poll(OnWait::here().parks()?);
-        }
+        let mut offline = match job.online {
+            true => None,
+            false => Some(self.hold_writes(job.rel)?),
+        };
         self.began(job, Reindex::Scan);
         let mut since = self.pager.appended();
         let snapshot = self.session.begin_reader(false)?;
@@ -762,8 +770,7 @@ impl<R: Runtime> Database<R> {
         }
         let past = self.mended_history(job, &scan, pages)?;
         self.began(job, Reindex::Swap);
-        let held = self.latches[&job.index].lock(&self.rt);
-        scan.catch_up(built, since)?;
+        let held = self.latched_caught_up(job, &scan, built, since, &mut offline)?;
         self.rebuild_stopped()?;
         self.admit_reindex(job.rel)?;
         if let (Some(past), Some(latched)) = (past, held.history()) {
@@ -785,6 +792,61 @@ impl<R: Runtime> Database<R> {
             &mut pages.built,
             &mut pages.old,
         )
+    }
+
+    /// Hold off writes to `rel` until the returned hold drops, once the engine's own that wait for
+    /// no rebuild have ended.
+    fn hold_writes(&self, rel: RelId) -> Result<Offline<'_, R>, Error> {
+        let gated = self.session.waits().gate(Gate::Offline);
+        let me = self.rt.current();
+        self.offline.lock(&self.rt).held.insert(rel, me);
+        let hold = Offline {
+            db: self,
+            rel,
+            _gated: gated,
+            _running: self.holding_writes(rel),
+        };
+        while self.held_open(&self.offline.lock(&self.rt), rel) {
+            self.rebuild_stopped()?;
+            self.pause_a_poll(OnWait::here().parks()?);
+        }
+        Ok(hold)
+    }
+
+    /// Returns the latch of the job's index taken with the entries of every version in `built`,
+    /// which holds those on pages changed before `since`.
+    ///
+    /// Computes no key by an expression under the latch, since one may run the program's code:
+    /// it releases the latch to compute them while pages changed, holding off writes in `offline`
+    /// once [`CATCH_UPS`] looks have each found some.
+    fn latched_caught_up<'d>(
+        &'d self,
+        job: &Rebuild<'_>,
+        scan: &Scan<'_, R>,
+        built: BTree,
+        mut since: Lsn,
+        offline: &mut Option<Offline<'d, R>>,
+    ) -> Result<IndexLatched<'d>, Error> {
+        let latch = &self.latches[&job.index];
+        if !scan.ix.keys.evaluates() {
+            let held = latch.lock(&self.rt);
+            scan.catch_up(built, since)?;
+            return Ok(held);
+        }
+        let mut looks = 0;
+        loop {
+            let held = latch.lock(&self.rt);
+            if !scan.changed(since)? {
+                return Ok(held);
+            }
+            drop(held);
+            self.rebuild_stopped()?;
+            looks += 1;
+            if looks >= CATCH_UPS && offline.is_none() {
+                *offline = Some(self.hold_writes(job.rel)?);
+            }
+            since = scan.catch_up(built, since)?;
+        }
     }
 
     /// Returns whether a build should stop.

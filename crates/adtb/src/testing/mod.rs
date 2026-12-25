@@ -80,6 +80,7 @@ pub struct Knobs {
     limits: Option<Limits>,
     morsel_rows: Option<usize>,
     range_pages: Option<usize>,
+    workers: usize,
     spill_bytes: Option<usize>,
     migration_damage: Vec<Pid>,
     peers_named: bool,
@@ -171,10 +172,11 @@ impl Knobs {
     }
 
     /// Returns these knobs scanning a heap in parallel tasks of `range_pages` pages each, or of the
-    /// engine's size with `None`.
-    pub fn with_range_pages(self, range_pages: Option<usize>) -> Knobs {
+    /// engine's size with `None`, which `workers` threads run beside the statement's own.
+    pub fn with_tasks(self, range_pages: Option<usize>, workers: usize) -> Knobs {
         Knobs {
             range_pages,
+            workers,
             ..self
         }
     }
@@ -207,6 +209,7 @@ impl Knobs {
         exec::Options {
             morsel_rows: self.morsel_rows.unwrap_or(defaults.morsel_rows),
             range_pages: self.range_pages.unwrap_or(defaults.range_pages),
+            workers: self.workers,
             spill_bytes: self.spill_bytes.unwrap_or(defaults.spill_bytes),
             ..defaults
         }

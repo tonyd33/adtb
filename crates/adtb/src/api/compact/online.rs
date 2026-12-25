@@ -447,6 +447,19 @@ impl<R: Runtime> Engine<R> {
     }
 }
 
+/// An engine held alone: no call runs on it, and one the holding thread makes is refused.
+pub(in crate::api) struct Alone<'e> {
+    open: WriteGuard<'e, bool>,
+    _running: write::Underway,
+}
+
+impl Alone<'_> {
+    /// Leave the engine closed to every later call.
+    pub(in crate::api) fn shut(mut self) {
+        *self.open = false;
+    }
+}
+
 impl<R: Runtime> Engine<R> {
     /// Wait for a moment when no call runs and no transaction is open and few changes are left
     /// to copy, or [`PASSES`] passes have run, counting `passes`; copy what is left into `q`,
@@ -461,7 +474,7 @@ impl<R: Runtime> Engine<R> {
         passes: u32,
     ) -> Result<Option<String>, Ended> {
         let _paused = self.pause_reporter();
-        let mut open = match self.quiet_for_switch(mapping, &q, job, passes) {
+        let open = match self.quiet_for_switch(mapping, &q, job, passes) {
             Ok(open) => open,
             Err(e) => {
                 let closed = q.close();
@@ -506,7 +519,7 @@ impl<R: Runtime> Engine<R> {
             }
             #[cfg(not(target_os = "linux"))]
             self.reopen(&detail);
-            *open = false;
+            open.shut();
             return Err(Ended {
                 detail,
                 closed: true,
@@ -521,7 +534,7 @@ impl<R: Runtime> Engine<R> {
                 let detail =
                     format!("the new file does not lock: {e}; the database stays the old file");
                 self.reopen(held, &detail);
-                *open = false;
+                open.shut();
                 return Err(Ended {
                     detail,
                     closed: true,
@@ -556,8 +569,7 @@ impl<R: Runtime> Engine<R> {
         self.reopen(held, reopening);
         #[cfg(not(target_os = "linux"))]
         self.reopen(reopening);
-        *open = false;
-        drop(open);
+        open.shut();
         self.hand_over_scheduler();
         outcome
     }
@@ -575,7 +587,7 @@ impl<R: Runtime> Engine<R> {
         s.shutdown();
     }
 
-    /// Returns this engine's open flag held exclusively at a moment when no transaction is open
+    /// Returns this engine held alone at a moment when no transaction is open
     /// and at most [`SETTLED`] kept rows are left; catches `q` up while calls run between looks,
     /// counting `passes`.
     ///
@@ -587,7 +599,7 @@ impl<R: Runtime> Engine<R> {
         q: &Database<R>,
         job: &Job<'_, R>,
         mut passes: u32,
-    ) -> Result<WriteGuard<'_, bool>, Error> {
+    ) -> Result<Alone<'_>, Error> {
         let mut tries = 0;
         loop {
             job.phase("waiting for calls", 0.9);
@@ -609,7 +621,7 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Returns this engine's open flag held exclusively at a moment when no call runs and no
+    /// Returns this engine held alone at a moment when no call runs and no
     /// transaction is open, `None` once [`TRIES`] looks of [`QUIET`] each found none. Calls that
     /// start meanwhile wait for it.
     ///
@@ -617,7 +629,7 @@ impl<R: Runtime> Engine<R> {
     pub(in crate::api) fn quiet(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<WriteGuard<'_, bool>>, Error> {
+    ) -> Result<Option<Alone<'_>>, Error> {
         for _ in 0..TRIES {
             let quiet = self.quiesce(mapping)?;
             if quiet.is_some() {
@@ -627,7 +639,7 @@ impl<R: Runtime> Engine<R> {
         Ok(None)
     }
 
-    /// Returns this engine's open flag held exclusively at a moment when no call runs and no
+    /// Returns this engine held alone at a moment when no call runs and no
     /// transaction is open, `None` when [`QUIET`] passes without one. Calls that start while it
     /// waits for the calls running to end wait for it.
     ///
@@ -635,7 +647,7 @@ impl<R: Runtime> Engine<R> {
     pub(in crate::api) fn quiesce(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<WriteGuard<'_, bool>>, Error> {
+    ) -> Result<Option<Alone<'_>>, Error> {
         use std::sync::atomic::Ordering::SeqCst;
         let deadline = self.rt.now() + QUIET;
         let mut io = None;
@@ -651,7 +663,10 @@ impl<R: Runtime> Engine<R> {
                     return Err(Error::closed());
                 }
                 if self.db.idle() {
-                    return Ok(Some(open));
+                    return Ok(Some(Alone {
+                        open,
+                        _running: self.db.holding_gate(),
+                    }));
                 }
             }
             if self.rt.now() >= deadline {

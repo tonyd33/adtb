@@ -4,6 +4,7 @@ mod constraints;
 mod create;
 mod derived_index;
 mod executor;
+mod host_calls;
 mod host_fns;
 mod isolation;
 mod key_renames;

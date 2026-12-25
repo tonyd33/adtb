@@ -8,6 +8,7 @@ mod reader;
 mod snapshot;
 mod ssi;
 mod txn;
+mod underway;
 mod vacuuming;
 mod wait;
 mod watermark;
@@ -37,6 +38,7 @@ pub use txn::{
     Begun, CommitChanges, Committed, Ending, Hold, PastError, Pinned, Taken, Transactions,
     Truncation,
 };
+pub use underway::{Underway, Work, WorkHold, WorkRecord};
 pub use vacuuming::{Busy, Holder, Vacuuming};
 pub use wait::{Gate, Gated, Waits, Watch};
 use watermark::SnapshotId;

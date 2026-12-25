@@ -811,15 +811,16 @@ impl<R: Runtime> Engine<R> {
         held: &VacuumHold<'_, R>,
     ) -> Result<DynRows, write::Error> {
         let schema = p.schema();
-        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait, grant)?;
         let codec = Codec::<SettingRow>::new(schema);
         let settings = codec.relation();
         let def = schema.relation(settings).elem_def;
         let given = self.text_of(p, std::slice::from_ref(&value));
         let mut got = self
             .db
-            .statements(write::Leave::system(), tx, given, local, bounds)
+            .statements(write::Leave::system(), tx, given, local, bounds.clone())
             .map_err(|f| f.error)?;
+        // The value may call a host function, which may write a bundle.
+        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait, grant)?;
         let record = got
             .pop()
             .map(|o| o.result)
@@ -992,6 +993,7 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<DynRows, write::Error> {
         let Running { tx, p, safe, .. } = run;
         let schema = p.schema();
+        let _running = self.db.running(word(c));
         match c {
             Command::Explain { analyze, target } => {
                 let explain = |one: Text<'_>, t: Tm, local: &mut Local| {

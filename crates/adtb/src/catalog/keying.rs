@@ -146,6 +146,12 @@ impl IndexKeys {
         Ok(Some(out))
     }
 
+    /// Returns whether an expression computes an element of it, which may run the program's code.
+    pub(crate) fn evaluates(&self) -> bool {
+        let mut parts = self.ctors.values().flat_map(|ctor| &ctor.parts);
+        parts.any(|part| matches!(part, Part::Expr(_)))
+    }
+
     /// Returns the positions of the fields of a row of constructor `c` its key reads.
     pub(crate) fn reads(&self, c: u32) -> impl Iterator<Item = usize> + '_ {
         self.ctors

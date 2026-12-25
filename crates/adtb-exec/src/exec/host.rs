@@ -100,10 +100,9 @@ impl HostCall {
             b.push_datums(&ds)?;
         }
         let args = b.finish();
-        assert!(
-            !ranks::INDEX_LATCH.held_here(),
-            "a host function is called under an index latch, which a write it makes may wait for"
-        );
+        if let Some(held) = adtb_sys::lock::held_beside(&[ranks::UNDER_A_BODY]) {
+            panic!("a host function is called under {held}, which a call it makes may wait for");
+        }
         let ran = catch_unwind(AssertUnwindSafe(|| {
             let _outside = adtb_sys::outside::outside();
             body(&args)

@@ -11,7 +11,9 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-pub use build::{BuildError, IndexLatch, IndexTrees, LatchedTree, Merged, RunEntry, retire};
+pub use build::{
+    BuildError, IndexLatch, IndexLatched, IndexTrees, LatchedTree, Merged, RunEntry, retire,
+};
 pub use index::{Index, check_key};
 #[cfg(test)]
 pub(crate) use node::FORMAT;
