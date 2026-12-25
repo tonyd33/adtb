@@ -2,7 +2,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use adtb_sys::pages::{self, PageMemory, PageState};
+use adtb_sys::pages::{self, PageMemory};
 
 use crate::runtime::{AlignedBuf, FileId, IoError, Runtime, ThreadId};
 
@@ -900,7 +900,7 @@ impl<R: Runtime> Pager<R> {
             pool_frames: o.pool_frames,
             stall_after: o.stall_after,
             data,
-            mem: PageMemory::reserve(header.page_size as usize, o.max_pages),
+            mem: PageMemory::reserve(header.page_size as usize, o.max_pages, rt.clone()),
             drivers: Drivers::new(reads_only),
             forcing: Lock::new(Forcing(())),
             header: Header::new(header, copy),
@@ -1240,12 +1240,8 @@ impl<R: Runtime> Pager<R> {
             if let Some(o) = self.mem.optimistic(pid.get()) {
                 return Ok(PageOptimistic { pager: self, o });
             }
-            match self.mem.state(pid.get()).0 {
-                PageState::Evicted => drop(self.resident(pid)?),
-                _ => {
-                    adtb_sys::worker::hand_on();
-                    self.rt.yield_now();
-                }
+            if self.mem.wait_while_exclusive(pid.get(), &self.rt) {
+                drop(self.resident(pid)?);
             }
         }
     }

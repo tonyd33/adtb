@@ -69,19 +69,28 @@ Page memory is `pages::PageMemory`, with three guards in place of
 `Frame` and `PageRef`:
 
 ```text
-PageMemory::reserve(page_size, pages) -> PageMemory    // every page evicted
+PageMemory::reserve(page_size, pages, threads) -> PageMemory    // every page evicted
 mem.lock_exclusive(pid, threads) -> Exclusive          // waits; latches an evicted page too
 mem.try_lock_exclusive(pid) -> Option<Exclusive>       // resident and unlatched only
 mem.lock_shared(pid, threads) -> Option<Shared>        // None if evicted
 mem.optimistic(pid) -> Option<Optimistic>              // None if exclusive or evicted
+mem.wait_while_exclusive(pid, threads) -> bool         // true if evicted then
 mem.mark(pid) -> bool                                  // the clock's mark; true if marked already
 exclusive.resident() / exclusive.write(offset, bytes) / exclusive.evict() / exclusive.share()
 optimistic.read(offset, out) / optimistic.copied(offset, len, f) / optimistic.validate() / optimistic.upgrade()
 ```
 
-`Exclusive` and `Shared` read as `&[u8]`. Waiting calls
-`threads.yield_now`. Only `adtb`'s pager uses these types; consumers
-see pages as [storage.md §2.3](storage.md#23-page-access) states.
+`Exclusive` and `Shared` read as `&[u8]`. Only `adtb`'s pager uses these
+types; consumers see pages as
+[storage.md §2.3](storage.md#23-page-access) states.
+
+A wait for a page calls `threads.yield_now` 8 times, about as long as
+waking a parked thread takes, then parks through `Threads::park`, so it
+uses no processor while the holder reads the device. A scheduler's worker
+hands on the completions on its queue before each yield and each park, and
+one that arrives while it is parked wakes it. The end of a latch that may
+let a waiter in unparks the threads parked for the page, and those parked
+for another page that shares its list, which look again and park.
 
 Page memory has switch points: before `lock_exclusive`,
 `try_lock_exclusive`, `lock_shared`, `optimistic`, `upgrade` and
@@ -94,7 +103,10 @@ Preconditions:
 
 - The caller leaves no in-memory structure half-updated across a page
   memory call, as for a call into the runtime
-  ([runtime.md §1](runtime.md#1-time-threads-and-randomness)).
+  ([runtime.md §1](runtime.md#1-time-threads-and-randomness)). The drop of
+  an `Exclusive` or a `Shared` is one: it may unpark waiters.
+- Every wait for a page of one memory goes through the runtime the memory
+  was reserved with.
 
 `lock::Lock<T>` is the mutex every in-memory structure of `adtb`
 shared between threads sits behind:
@@ -203,7 +215,8 @@ OwnThread::held_by(HeldWait) -> OwnThread   // the leave of a listed wait, on an
 
 A wait that parks its thread takes an `OwnThread`, which is not `Send`, so
 a call that moves between workers cannot keep one. Of the waits a step
-reaches, only those for the device and for a `ParkLock` park without it.
+reaches, only those for the device, a `ParkLock`, a page and the morsels of
+its query park without it.
 
 `crc32c::update(register, bytes) -> u32` advances a CRC-32C (Castagnoli,
 reflected polynomial `0x82F63B78`) register over `bytes`, starting from
@@ -240,8 +253,18 @@ Each page has a 64-bit state word:
 ```text
 state[p]
   bits 56..63  0 unlocked | 1..252 shared count | 253 exclusive | 254 marked | 255 evicted
-  bits  0..55  version, incremented on every exclusive unlock and on eviction
+  bit      55  set while a thread may be parked for the page
+  bits  0..54  version, incremented on every exclusive unlock and on eviction
 ```
+
+A thread parks only once it has set bit 55 or found it set. Three
+transitions may let a waiter in: the end of an exclusive latch, by
+eviction, by its exchange for a shared one or by a drop, an unwinding one
+included; the fall of the shared count from 252; and its fall to 0. Each
+clears the bit and, where it was set, wakes the waiters. The end of an
+exclusive latch is one atomic exchange, so no bit set beside it is lost.
+Any other transition of a shared page keeps the bit. An optimistic read
+ignores it: a thread that waits fails no validation.
 
 Optimistic readers read the version, read the page, and revalidate the
 version. A reader may rely on an unchanged version and an unlocked word

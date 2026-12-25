@@ -31,11 +31,11 @@ add relation users : User key id generate sequence
 )]
 fn a_panic_under_a_page_latch_crashes_the_run_before_another_thread_takes_the_latch() {
     let mut sim = Sim::new(7, Config::default());
-    let mem = Arc::new(PageMemory::reserve(PAGE, 1));
     let taken = Arc::new(AtomicBool::new(false));
     let t = taken.clone();
     let run = catch_unwind(AssertUnwindSafe(|| {
         sim.run(move |rt| {
+            let mem = Arc::new(PageMemory::reserve(PAGE, 1, rt.clone()));
             let (holder_rt, holder_mem) = (rt.clone(), mem.clone());
             let holder = rt.spawn("holder", move || {
                 let latch = holder_mem.lock_exclusive(0, &holder_rt);

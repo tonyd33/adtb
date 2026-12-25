@@ -124,15 +124,16 @@ fn evictor(s: &Shared, rt: &SimRuntime, steps: usize) {
 
 fn run(seed: u64) -> (BTreeMap<u64, u64>, u64) {
     let mut sim = Sim::new(seed, Config::default());
-    let shared = Arc::new(Shared {
-        seed,
-        mem: PageMemory::reserve(PAGE, PAGES),
-        disk: Mutex::default(),
-        made: Mutex::default(),
-        validated: Mutex::default(),
-    });
-    let s = shared.clone();
+    let ended = Arc::new(Mutex::default());
+    let end = ended.clone();
     let outcome = sim.run(move |rt| {
+        let s = Arc::new(Shared {
+            seed,
+            mem: PageMemory::reserve(PAGE, PAGES, rt.clone()),
+            disk: Mutex::default(),
+            made: Mutex::default(),
+            validated: Mutex::default(),
+        });
         let mut ts = Vec::new();
         for i in 0..6 {
             let (s, rt2) = (s.clone(), rt.clone());
@@ -155,11 +156,10 @@ fn run(seed: u64) -> (BTreeMap<u64, u64>, u64) {
                 "seed {seed}: page {pid} lost an increment"
             );
         }
+        *end.lock().unwrap() = (s.made.lock().unwrap().clone(), *s.validated.lock().unwrap());
     });
     assert_eq!(Outcome::Finished, outcome, "seed {seed}");
-    let made = shared.made.lock().unwrap().clone();
-    let validated = *shared.validated.lock().unwrap();
-    (made, validated)
+    std::mem::take(&mut *ended.lock().unwrap())
 }
 
 #[test]
@@ -189,10 +189,10 @@ fn failed_validations(seed: u64, switch_rate: f64) -> u64 {
         ..Config::default()
     };
     let mut sim = Sim::new(seed, config);
-    let mem = Arc::new(PageMemory::reserve(PAGE, 1));
     let failed = Arc::new(Mutex::new(0));
     let f = failed.clone();
     let outcome = sim.run(move |rt| {
+        let mem = Arc::new(PageMemory::reserve(PAGE, 1, rt.clone()));
         mem.lock_exclusive(0, &rt).write(0, &[0; PAGE]);
         let (m, rt2) = (mem.clone(), rt.clone());
         let writer = rt.spawn("writer", move || {
@@ -201,7 +201,7 @@ fn failed_validations(seed: u64, switch_rate: f64) -> u64 {
                 rt2.yield_now();
             }
         });
-        let (m, rt2) = (mem.clone(), rt.clone());
+        let (m, rt2) = (mem, rt.clone());
         let reader = rt.spawn("reader", move || {
             let mut copy = vec![0; PAGE];
             for _ in 0..100 {

@@ -476,8 +476,8 @@ Postconditions of the scheduler:
   workers. A connection made ready while no worker is idle runs once one
   ends its step.
 - A worker that waits for a page latch, or for the morsels other workers
-  run of its query, hands on in the same way before each spin: the
-  holder may be reading the device. One that waits for a lock
+  run of its query, hands on in the same way before each yield and each
+  park of the wait: the holder may be reading the device. One that waits for a lock
   (`adtb_sys::lock`) other than a `ParkLock` does not, and its completions
   wait until the holder lets go, a holder that waits for the device
   included.

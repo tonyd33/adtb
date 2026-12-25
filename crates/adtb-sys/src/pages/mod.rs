@@ -18,11 +18,14 @@ use region::Region;
 #[cfg(all(test, adtb_loom))]
 use region_loom::Region;
 
+use crate::lock::Changes;
 use crate::runtime::Threads;
 use crate::sync::{AtomicU64, Ordering, fence, thread_local};
 
-const VERSION_BITS: u32 = 56;
-const VERSION_MASK: u64 = (1 << VERSION_BITS) - 1;
+const TAG_SHIFT: u32 = 56;
+/// Set while a thread may be parked for the page.
+const WAITERS: u64 = 1 << 55;
+const VERSION_MASK: u64 = WAITERS - 1;
 const UNLOCKED: u64 = 0;
 const MAX_SHARED: u64 = 252;
 const EXCLUSIVE: u64 = 253;
@@ -30,9 +33,19 @@ const MARKED: u64 = 254;
 const EVICTED: u64 = 255;
 
 /// Stored words are the state XOR this, so zeroed memory reads as evicted at version 0.
-const STORED_FLIP: u64 = EVICTED << VERSION_BITS;
+const STORED_FLIP: u64 = EVICTED << TAG_SHIFT;
 
 const ALIGN: usize = 4096;
+
+/// The yields of a wait before it parks. They take about as long as waking a parked thread, some
+/// 4 us at 0.5 us a yield, so a wait costs at most about twice the cheaper of the two. A model
+/// parks at once.
+const SPINS: usize = if cfg!(all(test, adtb_loom)) { 0 } else { 8 };
+
+/// The lists of parked threads that the pages share by page id. A waiting thread is on one list,
+/// so beside 16 threads parked for other pages about one waking release in four also wakes one of
+/// them, which looks again and parks.
+const WAIT_LISTS: usize = if cfg!(all(test, adtb_loom)) { 1 } else { 64 };
 
 /// The latches the calling thread holds, by page memory and page, kept in debug builds and when
 /// the simulator's tests enable `latch-checks`.
@@ -151,15 +164,46 @@ fn switch_point() {
 }
 
 fn word(tag: u64, version: u64) -> u64 {
-    (tag << VERSION_BITS) | (version & VERSION_MASK)
+    (tag << TAG_SHIFT) | (version & VERSION_MASK)
 }
 
 fn tag(state: u64) -> u64 {
-    state >> VERSION_BITS
+    state >> TAG_SHIFT
 }
 
 fn version(state: u64) -> u64 {
     state & VERSION_MASK
+}
+
+/// What a waiting thread wants of a page.
+#[derive(Clone, Copy)]
+enum Want {
+    Exclusive,
+    /// A shared latch, or to learn that the page is evicted.
+    Shared,
+    /// To start an optimistic read, or to learn that the page is evicted.
+    Read,
+}
+
+impl Want {
+    /// Returns whether a page in `state` lets the thread go on.
+    fn admitted(self, state: u64) -> bool {
+        match (self, tag(state)) {
+            (_, UNLOCKED | MARKED | EVICTED) => true,
+            (_, EXCLUSIVE) | (Want::Exclusive, _) => false,
+            (Want::Shared, n) => n < MAX_SHARED,
+            (Want::Read, _) => true,
+        }
+    }
+}
+
+/// How a guard lets go of its page.
+#[derive(Clone, Copy)]
+enum Leave {
+    /// The exclusive latch, leaving the state given.
+    Exclusive(u64),
+    /// One shared latch.
+    Shared,
 }
 
 /// A page's state as one load of its state word saw it.
@@ -182,12 +226,19 @@ pub enum PageState {
 /// - Page bytes change only under an exclusive latch, and only through atomic stores, so an
 ///   optimistic reader's atomic loads never race a plain write.
 /// - A shared or exclusive latch keeps its page resident.
+/// - A thread parks for a page only after it set the waiters bit of its state word, or found it
+///   set. Only a release that may let a waiter in clears the bit, and it wakes the page's list.
 pub struct PageMemory {
     page_size: usize,
     pages: u64,
     data: Region,
     states: Region,
+    waiting: Box<[Changes]>,
+    announce: Box<Announce>,
 }
+
+/// Have each thread parked on a list look again.
+type Announce = dyn Fn(&Changes) + Send + Sync;
 
 impl fmt::Debug for PageMemory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -199,11 +250,18 @@ impl fmt::Debug for PageMemory {
 }
 
 impl PageMemory {
-    /// Reserve memory for `pages` pages of `page_size` bytes, every page evicted.
+    /// Reserve memory for `pages` pages of `page_size` bytes, every page evicted. A release wakes
+    /// the page's waiters through `threads`.
+    ///
+    /// Preconditions: every wait for a latch here goes through the same runtime.
     ///
     /// Panics:
     /// - `page_size` is not a power of two from 4096, or the range cannot be reserved.
-    pub fn reserve(page_size: usize, pages: u64) -> PageMemory {
+    pub fn reserve(
+        page_size: usize,
+        pages: u64,
+        threads: impl Threads + Send + Sync + 'static,
+    ) -> PageMemory {
         assert!(
             page_size.is_power_of_two() && page_size >= ALIGN,
             "page size {page_size} is not a power of two from {ALIGN}"
@@ -219,6 +277,8 @@ impl PageMemory {
             pages,
             data: Region::reserve(len),
             states: Region::reserve(state_len),
+            waiting: (0..WAIT_LISTS).map(|_| Changes::default()).collect(),
+            announce: Box::new(move |list| list.announce(&threads)),
         }
     }
 
@@ -250,8 +310,71 @@ impl PageMemory {
             .is_ok()
     }
 
-    fn store_state(&self, pid: u64, to: u64) {
-        self.slot(pid).store(to ^ STORED_FLIP, Ordering::Release);
+    /// Let go of `pid` as `leave` says, and wake its waiters if that may let one in.
+    ///
+    /// Every transition of a state word that may let a waiter in is made here. Postcondition: a
+    /// waiter it woke but did not let in has set the waiters bit again before it parks.
+    fn release(&self, pid: u64, leave: Leave) {
+        let (from, to) = match leave {
+            Leave::Exclusive(to) => {
+                let from = self.slot(pid).swap(to ^ STORED_FLIP, Ordering::AcqRel);
+                (from ^ STORED_FLIP, to)
+            }
+            Leave::Shared => loop {
+                let from = self.load(pid, Ordering::Relaxed);
+                let n = tag(from);
+                debug_assert!(
+                    (1..=MAX_SHARED).contains(&n),
+                    "shared release of state {from:#x}"
+                );
+                let to = match n {
+                    1 => word(UNLOCKED, version(from)),
+                    MAX_SHARED => word(n - 1, version(from)),
+                    _ => word(n - 1, version(from)) | (from & WAITERS),
+                };
+                if self.swap_state(pid, from, to) {
+                    break (from, to);
+                }
+            },
+        };
+        if from & !to & WAITERS != 0 {
+            (self.announce)(self.waiting_for(pid));
+        }
+    }
+
+    fn waiting_for(&self, pid: u64) -> &Changes {
+        &self.waiting[pid as usize % self.waiting.len()]
+    }
+
+    /// Return what `enter` returns for a state of `pid` that admits `want`, once it returns
+    /// something: after a few yields, the thread is parked while the page keeps it out.
+    fn wait_for<T>(
+        &self,
+        pid: u64,
+        threads: &impl Threads,
+        want: Want,
+        enter: impl Fn(u64) -> Option<T>,
+    ) -> T {
+        let look = |parks: bool| {
+            loop {
+                let s = self.load(pid, Ordering::Acquire);
+                if want.admitted(s) {
+                    if let Some(entered) = enter(s) {
+                        return Some(entered);
+                    }
+                } else if !parks || s & WAITERS != 0 || self.swap_state(pid, s, s | WAITERS) {
+                    return None;
+                }
+            }
+        };
+        for () in std::iter::repeat_n((), SPINS) {
+            if let Some(entered) = look(false) {
+                return entered;
+            }
+            crate::worker::hand_on();
+            threads.yield_now();
+        }
+        self.waiting_for(pid).park(threads, || look(true))
     }
 
     fn words(&self, pid: u64) -> &[AtomicU64] {
@@ -316,16 +439,9 @@ impl PageMemory {
     pub fn lock_exclusive(&self, pid: u64, threads: &impl Threads) -> Exclusive<'_> {
         held::refuse(self.id(), pid, false);
         switch_point();
-        loop {
-            let s = self.load(pid, Ordering::Acquire);
-            if matches!(tag(s), UNLOCKED | MARKED | EVICTED)
-                && let Some(g) = self.exclusive_from(pid, s)
-            {
-                return g;
-            }
-            crate::worker::hand_on();
-            threads.yield_now();
-        }
+        self.wait_for(pid, threads, Want::Exclusive, |s| {
+            self.exclusive_from(pid, s)
+        })
     }
 
     /// Take the exclusive latch on resident, unlatched `pid` if no one holds a latch on it.
@@ -346,23 +462,27 @@ impl PageMemory {
     pub fn lock_shared(&self, pid: u64, threads: &impl Threads) -> Option<Shared<'_>> {
         held::refuse(self.id(), pid, false);
         switch_point();
-        loop {
-            let s = self.load(pid, Ordering::Acquire);
+        self.wait_for(pid, threads, Want::Shared, |s| {
             let next = match tag(s) {
                 UNLOCKED | MARKED => 1,
-                EVICTED => return None,
-                n if n < MAX_SHARED => n + 1,
-                _ => {
-                    crate::worker::hand_on();
-                    threads.yield_now();
-                    continue;
-                }
+                EVICTED => return Some(None),
+                n => n + 1,
             };
-            if self.swap_state(pid, s, word(next, version(s))) {
+            let to = word(next, version(s)) | (s & WAITERS);
+            self.swap_state(pid, s, to).then(|| {
                 held::take(self.id(), pid, false);
-                return Some(Shared { mem: self, pid });
-            }
-        }
+                Some(Shared { mem: self, pid })
+            })
+        })
+    }
+
+    /// Wait through `threads` while `pid` is exclusive. Returns whether it is evicted then.
+    ///
+    /// Panics:
+    /// - In debug builds, the calling thread holds the exclusive latch on `pid`.
+    pub fn wait_while_exclusive(&self, pid: u64, threads: &impl Threads) -> bool {
+        held::refuse(self.id(), pid, true);
+        self.wait_for(pid, threads, Want::Read, |s| Some(tag(s) == EVICTED))
     }
 
     /// Start an optimistic read of `pid`. Returns `None` while it is exclusive or evicted.
@@ -468,10 +588,10 @@ impl Exclusive<'_> {
     pub fn evict(mut self) {
         let size = self.mem.page_size;
         self.mem.data.release(self.pid as usize * size, size);
-        self.mem
-            .store_state(self.pid, word(EVICTED, self.version + 1));
-        held::release(self.mem.id(), self.pid);
         self.done = true;
+        held::release(self.mem.id(), self.pid);
+        let to = word(EVICTED, self.version + 1);
+        self.mem.release(self.pid, Leave::Exclusive(to));
         switch_point();
     }
 }
@@ -483,14 +603,16 @@ impl<'a> Exclusive<'a> {
     /// - The page is not resident.
     pub fn share(mut self) -> Shared<'a> {
         assert!(self.resident, "a shared latch needs a resident page");
-        self.mem.store_state(self.pid, word(1, self.version + 1));
+        self.done = true;
         held::release(self.mem.id(), self.pid);
         held::take(self.mem.id(), self.pid, false);
-        self.done = true;
-        Shared {
+        let shared = Shared {
             mem: self.mem,
             pid: self.pid,
-        }
+        };
+        let to = word(1, self.version + 1);
+        self.mem.release(self.pid, Leave::Exclusive(to));
+        shared
     }
 }
 
@@ -509,8 +631,9 @@ impl Drop for Exclusive<'_> {
             return;
         }
         let tag = if self.resident { UNLOCKED } else { EVICTED };
-        self.mem.store_state(self.pid, word(tag, self.version + 1));
         held::release(self.mem.id(), self.pid);
+        let to = word(tag, self.version + 1);
+        self.mem.release(self.pid, Leave::Exclusive(to));
     }
 }
 
@@ -543,19 +666,8 @@ impl Deref for Shared<'_> {
 
 impl Drop for Shared<'_> {
     fn drop(&mut self) {
-        loop {
-            let s = self.mem.load(self.pid, Ordering::Relaxed);
-            let n = tag(s);
-            debug_assert!(
-                (1..=MAX_SHARED).contains(&n),
-                "shared release of state {s:#x}"
-            );
-            let next = if n == 1 { UNLOCKED } else { n - 1 };
-            if self.mem.swap_state(self.pid, s, word(next, version(s))) {
-                held::release(self.mem.id(), self.pid);
-                return;
-            }
-        }
+        held::release(self.mem.id(), self.pid);
+        self.mem.release(self.pid, Leave::Shared);
     }
 }
 
@@ -663,6 +775,9 @@ impl<'a> Optimistic<'a> {
     reason = "permanent: tests the latch primitive itself"
 )]
 mod tests {
+    use std::sync::Mutex;
+    use std::thread::{self, Thread};
+
     use super::{PageMemory, PageState};
     use crate::runtime::{LockWait, ThreadId, Threads};
 
@@ -687,27 +802,37 @@ mod tests {
         fn join(&self, _: ThreadId) {}
     }
 
-    /// A thread interface whose waits yield the host thread.
-    struct Spin;
+    /// The host threads that waited, each at its id.
+    static WAITED: Mutex<Vec<Thread>> = Mutex::new(Vec::new());
 
-    impl Threads for Spin {
+    /// A thread interface whose yields and parks are the host's.
+    struct Host;
+
+    impl Threads for Host {
         fn spawn<F: FnOnce() + Send + 'static>(&self, _: &str, _: F) -> ThreadId {
             unreachable!()
         }
         fn current(&self) -> ThreadId {
-            unreachable!()
+            let me = thread::current();
+            let mut waited = WAITED.lock().unwrap();
+            let known = waited.iter().position(|t| t.id() == me.id());
+            let n = known.unwrap_or(waited.len());
+            if known.is_none() {
+                waited.push(me);
+            }
+            ThreadId::from_raw(n as u64)
         }
         fn park(&self) {
-            unreachable!()
+            thread::park();
         }
-        fn unpark(&self, _: ThreadId) {
-            unreachable!()
+        fn unpark(&self, thread: ThreadId) {
+            WAITED.lock().unwrap()[thread.get() as usize].unpark();
         }
         fn yield_now(&self) {
-            std::thread::yield_now();
+            thread::yield_now();
         }
         fn lock_wait(&self) -> LockWait {
-            LockWait::Yield
+            LockWait::Block
         }
         fn join(&self, _: ThreadId) {
             unreachable!()
@@ -715,7 +840,7 @@ mod tests {
     }
 
     fn memory() -> PageMemory {
-        PageMemory::reserve(4096, 16)
+        PageMemory::reserve(4096, 16, Host)
     }
 
     #[test]
@@ -754,15 +879,15 @@ mod tests {
     fn writers_shared_latches_and_optimistic_reads_share_a_page_across_threads() {
         let m = memory();
         m.lock_exclusive(1, &Alone).write(0, &[0; 64]);
-        std::thread::scope(|s| {
+        thread::scope(|s| {
             s.spawn(|| {
                 for fill in 1..=3 {
-                    m.lock_exclusive(1, &Spin).write(0, &[fill; 64]);
+                    m.lock_exclusive(1, &Host).write(0, &[fill; 64]);
                 }
             });
             s.spawn(|| {
                 for _ in 0..3 {
-                    let g = m.lock_shared(1, &Spin).unwrap();
+                    let g = m.lock_shared(1, &Host).unwrap();
                     assert!(
                         g[..64].iter().all(|&b| b == g[0]),
                         "a shared latch saw a torn page"
@@ -790,7 +915,7 @@ mod tests {
         let m = memory();
         m.lock_exclusive(1, &Alone).write(0, &[7]);
         let a = m.lock_shared(1, &Alone).unwrap();
-        std::thread::scope(|s| {
+        thread::scope(|s| {
             s.spawn(|| {
                 let b = m.lock_shared(1, &Alone).unwrap();
                 assert_eq!(PageState::Shared(2), m.state(1).0);

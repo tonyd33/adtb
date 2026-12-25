@@ -262,7 +262,7 @@
 "crates/adtb-store/src/daemon.rs" = 6
 "crates/adtb-store/src/storage/checkpoint.rs" = 1
 "crates/adtb-store/src/storage/driver.rs" = 1
-"crates/adtb-store/src/storage/pager.rs" = 3
+"crates/adtb-store/src/storage/pager.rs" = 2
 "crates/adtb/src/api/compact/online.rs" = 2
 "crates/adtb/src/api/expiry.rs" = 2
 "crates/adtb/src/api/server/task.rs" = 2
