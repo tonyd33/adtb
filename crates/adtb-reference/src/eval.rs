@@ -473,6 +473,27 @@ pub(crate) fn case_arm(arms: &[CaseArm<Tm>], v: &Value) -> R<(Var, Tm)> {
     }
 }
 
+/// Returns the ordering values the cursor `after` holds, one for each of `keys` keys, or `None` for
+/// the cursor `None`.
+fn cursor(after: Value, keys: usize) -> R<Option<Vec<Value>>> {
+    match after {
+        Value::Ctor(ctor::NONE, _) => Ok(None),
+        Value::Ctor(ctor::SOME, mut fs) => {
+            let Some((_, v)) = fs.pop() else {
+                return internal("`Some` has a value");
+            };
+            Ok(Some(match (keys, v) {
+                (1, v) => vec![v],
+                (_, Value::Record(fs)) => fs.into_iter().map(|(_, v)| v).collect(),
+                (_, v) => {
+                    return internal(format!("a compound cursor is a record, found {v:?}"));
+                }
+            }))
+        }
+        v => internal(format!("a cursor is an `Option`, found {v:?}")),
+    }
+}
+
 /// Compare two lists of ordering values, each key ascending unless its flag says descending.
 fn cmp_keys(a: &[Value], b: &[Value], desc: &[bool]) -> Ordering {
     for ((x, y), d) in a.iter().zip(b).zip(desc) {
@@ -696,10 +717,6 @@ impl Run<'_, '_> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "goes if each term kind's arm becomes its own function"
-    )]
     fn step(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
         let terms = self.terms(h.arena);
         let it = self.it;
@@ -712,13 +729,7 @@ impl Run<'_, '_> {
                 let tys: Vec<Ty> = args.iter().map(|a| self.ty(h, *a)).collect();
                 prim::apply(it, p.clone(), vs, &self.ty(h, t), &tys)
             }
-            Kind::Record(fs) => {
-                let mut out = Vec::new();
-                for (n, x) in fs {
-                    out.push((n.clone(), self.eval(h, *x, env)?));
-                }
-                Ok(Value::Record(out))
-            }
+            Kind::Record(fs) => Ok(Value::Record(self.fields(h, fs, env)?)),
             Kind::Field(x, name) => {
                 let v = self.eval(h, *x, env)?;
                 self.note(|o| o.field(terms, t, &self.ty(h, *x), &v));
@@ -727,25 +738,7 @@ impl Run<'_, '_> {
                     None => internal(format!("{v:?} has no field `{name}`")),
                 }
             }
-            Kind::Ctor { ctor, fields } => {
-                let mut given = Vec::new();
-                for (n, x) in fields {
-                    given.push((n.clone(), self.eval(h, *x, env)?));
-                }
-                let given = match it.field_order(&self.ty(h, t), *ctor) {
-                    Some(order) => order
-                        .into_iter()
-                        .map(|n| {
-                            let Some(i) = given.iter().position(|(g, _)| *g == n) else {
-                                return internal(format!("constructor field `{n}` is given"));
-                            };
-                            Ok(given.swap_remove(i))
-                        })
-                        .collect::<R<_>>()?,
-                    None => given,
-                };
-                Ok(Value::Ctor(*ctor, given))
-            }
+            Kind::Ctor { ctor, fields } => self.ctor(h, *ctor, fields, &self.ty(h, t), env),
             Kind::Case { .. } | Kind::If(..) | Kind::Let(..) => self.eval(h, t, env),
             Kind::Lam(x, b) => Ok(Value::Fn(Rc::new(Closure {
                 here: h.clone(),
@@ -779,36 +772,9 @@ impl Run<'_, '_> {
                 Some(c) => Ok(c.clone()),
                 None => not_yet("`caller` with no caller given"),
             },
-            Kind::Key(x) => {
-                let row = self.eval(h, *x, env)?;
-                let Ty::Key {
-                    rel: RelRef::Declared(rel),
-                    ..
-                } = self.ty(h, t)
-                else {
-                    return internal("`key` has a key type");
-                };
-                Ok(it.key_of(rel, &row))
-            }
+            Kind::Key(x) => self.key(h, *x, &self.ty(h, t), env),
             Kind::KeyOf(_, x) => Ok(Value::key(self.eval(h, *x, env)?)),
-            Kind::Deref { key, .. } => {
-                let k = self.eval(h, *key, env)?;
-                let Ty::Key {
-                    rel: RelRef::Declared(rel),
-                    ctors,
-                } = self.ty(h, *key)
-                else {
-                    return internal("`deref` follows a key");
-                };
-                let ctors = match self.ty(h, t) {
-                    Ty::Data { ctors: Some(s), .. } => Some(s),
-                    _ => ctors.committed().cloned(),
-                };
-                it.rows(it.db, rel, &ctors)
-                    .into_iter()
-                    .find(|row| it.key_of(rel, row) == k)
-                    .ok_or(Abort::Fault(Fault::NoSuchRow))
-            }
+            Kind::Deref { key, .. } => self.deref(h, *key, &self.ty(h, t), env),
             Kind::Tag(x) => {
                 let v = self.eval(h, *x, env)?;
                 let Some(c) = v.tag() else {
@@ -825,46 +791,14 @@ impl Run<'_, '_> {
                 Err(other) => Err(other),
             },
             Kind::Rel(r, s) => Ok(Value::Set(it.rows(it.db, *r, s))),
-            Kind::Transition(tr, r, s) => {
-                let empty = Database::new();
-                let db = match (tr, it.change) {
-                    (Transition::Prior, None) => it.db,
-                    (Transition::Prior, Some(c)) => &c.prior,
-                    (Transition::Inserted, Some(c)) => &c.inserted,
-                    (Transition::Deleted, Some(c)) => &c.deleted,
-                    (_, None) => &empty,
-                };
-                Ok(Value::Set(it.rows(db, *r, s)))
-            }
-            Kind::Restrict(x, s) => {
-                let a = self.set(h, *x, env)?;
-                Ok(Value::Set(
-                    a.into_iter()
-                        .filter(|v| v.tag().is_some_and(|c| s.contains(&c)))
-                        .collect(),
-                ))
-            }
+            Kind::Transition(tr, r, s) => Ok(self.transition(*tr, *r, s)),
+            Kind::Restrict(x, s) => self.restrict(h, *x, s, env),
             Kind::EmptySet => Ok(Value::Set(BTreeSet::new())),
             Kind::Singleton(x) => Ok(Value::set([self.eval(h, *x, env)?])),
-            Kind::Union(a, b) => {
-                let mut x = self.set(h, *a, env)?;
-                let y = self.set(h, *b, env)?;
-                if !x.is_empty() && !y.is_empty() {
-                    let merged: Vec<Value> = x.iter().chain(&y).cloned().collect();
-                    self.note(|o| o.whole(&self.ty(h, t), Whole::Union, &merged));
-                }
-                x.extend(y);
-                Ok(Value::Set(x))
-            }
+            Kind::Union(a, b) => self.union(h, *a, *b, &self.ty(h, t), env),
             Kind::For(x, src, body) => match self.observer {
                 Some(o) => self.for_observed(h, t, env, o),
-                None => {
-                    let mut out = BTreeSet::new();
-                    for v in self.set(h, *src, env)? {
-                        out.extend(self.set(h, *body, &env.bind(*x, v))?);
-                    }
-                    Ok(Value::Set(out))
-                }
+                None => self.flat_map(h, *x, *src, *body, env),
             },
             Kind::IsEmpty(x) => Ok(Value::bool(self.set(h, *x, env)?.is_empty())),
             Kind::Exists(x) => Ok(Value::bool(!self.set(h, *x, env)?.is_empty())),
@@ -873,55 +807,14 @@ impl Run<'_, '_> {
                 var,
                 source,
                 body,
-            } => {
-                let a = self.set(h, *source, env)?;
-                self.note(|o| o.bound(terms, *var));
-                let mut ms = Vec::with_capacity(a.len());
-                for v in a {
-                    ms.push(self.eval(h, *body, &env.bind(*var, v))?);
-                    self.note(|o| o.argument());
-                }
-                if matches!(op, Agg::Min | Agg::Max) && ms.len() > 1 {
-                    self.note(|o| o.whole(&self.ty(h, *body), Whole::Compared, &ms));
-                }
-                match op {
-                    Agg::User(i) => self.user_aggregate(*i, ms, &self.ty(h, t)),
-                    _ => aggregate(*op, ms, &self.ty(h, t), &self.ty(h, *body)),
-                }
-            }
-            Kind::Group { var, source, by } => {
-                let mut groups: BTreeMap<Value, BTreeSet<Value>> = BTreeMap::new();
-                let a = self.set(h, *source, env)?;
-                self.note(|o| o.bound(terms, *var));
-                let compared = a.len() > 1;
-                for v in a {
-                    let k = self.eval(h, *by, &env.bind(*var, v.clone()))?;
-                    groups.entry(k).or_default().insert(v);
-                }
-                if compared {
-                    let keys: Vec<Value> = groups.keys().cloned().collect();
-                    self.note(|o| o.whole(&self.ty(h, *by), Whole::Compared, &keys));
-                }
-                Ok(Value::set(groups.into_iter().map(|(k, rows)| {
-                    Value::Record(vec![("key".into(), k), ("rows".into(), Value::Set(rows))])
-                })))
-            }
+            } => self.aggregate(h, *op, *var, *source, *body, &self.ty(h, t), env),
+            Kind::Group { var, source, by } => self.group(h, *var, *source, *by, env),
             Kind::Top {
                 count,
                 keys,
                 var,
                 source,
-            } => {
-                let c = int(&self.eval(h, *count, env)?)?;
-                let a = self.set(h, *source, env)?;
-                let sorted = self.ordered(h, a, keys, *var, env)?;
-                if c < 0 {
-                    return Err(Fault::NegativeCount.into());
-                }
-                Ok(Value::set(
-                    sorted.into_iter().take(c as usize).map(|(_, v)| v),
-                ))
-            }
+            } => self.top(h, *count, keys, *var, *source, env),
             Kind::Present {
                 var,
                 source,
@@ -931,76 +824,9 @@ impl Run<'_, '_> {
             } => {
                 let a = self.set(h, *source, env)?;
                 let sorted = self.ordered(h, a, keys, *var, env)?;
-                let take = match take {
-                    Some(n) => Some(int(&self.eval(h, *n, env)?)?),
-                    None => None,
-                };
-                let cursor = match after {
-                    Some(c) => match self.eval(h, *c, env)? {
-                        Value::Ctor(ctor::NONE, _) => None,
-                        Value::Ctor(ctor::SOME, mut fs) => {
-                            let Some((_, v)) = fs.pop() else {
-                                return internal("`Some` has a value");
-                            };
-                            Some(match (keys.len(), v) {
-                                (1, v) => vec![v],
-                                (_, Value::Record(fs)) => fs.into_iter().map(|(_, v)| v).collect(),
-                                (_, v) => {
-                                    return internal(format!(
-                                        "a compound cursor is a record, found {v:?}"
-                                    ));
-                                }
-                            })
-                        }
-                        v => return internal(format!("a cursor is an `Option`, found {v:?}")),
-                    },
-                    None => None,
-                };
-                if take.is_some_and(|n| n < 0) {
-                    return Err(Fault::NegativeCount.into());
-                }
-                let desc: Vec<bool> = keys.iter().map(|(_, d)| *d).collect();
-                let rest = sorted.into_iter().filter(|(k, _)| match &cursor {
-                    Some(c) => cmp_keys(c, k, &desc) == Ordering::Less,
-                    None => true,
-                });
-                let n = take.map_or(usize::MAX, |n| n as usize);
-                Ok(Value::List(rest.take(n).map(|(_, v)| v).collect()))
+                self.page(h, sorted, keys, *take, *after, env)
             }
-            Kind::Fix(binds, body) => {
-                let mut cur: Vec<Value> =
-                    binds.iter().map(|_| Value::Set(BTreeSet::new())).collect();
-                let mut steps = 0;
-                loop {
-                    let inner = binds
-                        .iter()
-                        .zip(&cur)
-                        .fold(env.clone(), |e, ((x, _), s)| e.bind(*x, s.clone()));
-                    let next: Vec<Value> = binds
-                        .iter()
-                        .map(|(x, q)| {
-                            let v = self.eval(h, *q, &inner);
-                            self.note(|o| o.bound(terms, *x));
-                            v
-                        })
-                        .collect::<R<_>>()?;
-                    for ((_, q), v) in binds.iter().zip(&next) {
-                        self.note(|o| {
-                            o.whole(&self.ty(h, *q), Whole::Compared, std::slice::from_ref(v));
-                        });
-                    }
-                    if next == cur {
-                        return self.eval(h, *body, &inner);
-                    }
-                    steps += 1;
-                    if steps > it.fix_limit {
-                        return Err(Abort::Limit(Limit::Rounds {
-                            rounds: it.fix_limit as i64,
-                        }));
-                    }
-                    cur = next;
-                }
-            }
+            Kind::Fix(binds, body) => self.fix(h, binds, *body, env),
             Kind::At { .. } | Kind::AtApart { .. } => {
                 not_yet("`at` reads history, and this database value has none")
             }
@@ -1023,16 +849,7 @@ impl Run<'_, '_> {
                     None => internal("`only` takes a set of one element"),
                 }
             }
-            Kind::Reject(m) => {
-                let Value::Text(detail) = self.eval(h, *m, env)? else {
-                    return internal("`reject` takes a Text");
-                };
-                Err(Abort::Reject(Rejection::BadInput {
-                    source: String::new(),
-                    line: 0,
-                    detail,
-                }))
-            }
+            Kind::Reject(m) => self.reject(h, *m, env),
             Kind::Skip
             | Kind::Insert(..)
             | Kind::Delete(..)
@@ -1046,6 +863,258 @@ impl Run<'_, '_> {
             | Kind::Transact(..) => {
                 internal("a write or block is evaluated by `Interpreter::run`, never as a query")
             }
+        }
+    }
+
+    /// Returns the value of each of `fs`, evaluated in the order given.
+    fn fields(&self, h: &Here, fs: &[(String, Tm)], env: &Env) -> R<Vec<(String, Value)>> {
+        let mut out = Vec::new();
+        for (n, x) in fs {
+            out.push((n.clone(), self.eval(h, *x, env)?));
+        }
+        Ok(out)
+    }
+
+    /// Returns the key, of type `ty`, of row `x`.
+    fn key(&self, h: &Here, x: Tm, ty: &Ty, env: &Env) -> R<Value> {
+        let row = self.eval(h, x, env)?;
+        let Ty::Key {
+            rel: RelRef::Declared(rel),
+            ..
+        } = ty
+        else {
+            return internal("`key` has a key type");
+        };
+        Ok(self.it.key_of(*rel, &row))
+    }
+
+    /// Returns the elements of `x` whose constructor `s` holds.
+    fn restrict(&self, h: &Here, x: Tm, s: &CtorSet, env: &Env) -> R<Value> {
+        let a = self.set(h, x, env)?;
+        Ok(Value::Set(
+            a.into_iter()
+                .filter(|v| v.tag().is_some_and(|c| s.contains(&c)))
+                .collect(),
+        ))
+    }
+
+    /// Returns the union of the sets `body` is at each `x` of `src`.
+    fn flat_map(&self, h: &Here, x: Var, src: Tm, body: Tm, env: &Env) -> R<Value> {
+        let mut out = BTreeSet::new();
+        for v in self.set(h, src, env)? {
+            out.extend(self.set(h, body, &env.bind(x, v))?);
+        }
+        Ok(Value::Set(out))
+    }
+
+    /// Fail with the rejection of the input that the text `m` details.
+    fn reject(&self, h: &Here, m: Tm, env: &Env) -> R<Value> {
+        let Value::Text(detail) = self.eval(h, m, env)? else {
+            return internal("`reject` takes a Text");
+        };
+        Err(Abort::Reject(Rejection::BadInput {
+            source: String::new(),
+            line: 0,
+            detail,
+        }))
+    }
+
+    /// Returns the union, of type `ty`, of `a` and `b`.
+    fn union(&self, h: &Here, a: Tm, b: Tm, ty: &Ty, env: &Env) -> R<Value> {
+        let mut x = self.set(h, a, env)?;
+        let y = self.set(h, b, env)?;
+        if !x.is_empty() && !y.is_empty() {
+            let merged: Vec<Value> = x.iter().chain(&y).cloned().collect();
+            self.note(|o| o.whole(ty, Whole::Union, &merged));
+        }
+        x.extend(y);
+        Ok(Value::Set(x))
+    }
+
+    /// Returns the first `count` elements of `source` in the order of `keys`.
+    fn top(
+        &self,
+        h: &Here,
+        count: Tm,
+        keys: &[(Tm, bool)],
+        var: Var,
+        source: Tm,
+        env: &Env,
+    ) -> R<Value> {
+        let c = int(&self.eval(h, count, env)?)?;
+        let a = self.set(h, source, env)?;
+        let sorted = self.ordered(h, a, keys, var, env)?;
+        if c < 0 {
+            return Err(Fault::NegativeCount.into());
+        }
+        Ok(Value::set(
+            sorted.into_iter().take(c as usize).map(|(_, v)| v),
+        ))
+    }
+
+    /// Returns, as a list, the first `take` elements of `sorted` past the cursor `after`.
+    fn page(
+        &self,
+        h: &Here,
+        sorted: Vec<(Vec<Value>, Value)>,
+        keys: &[(Tm, bool)],
+        take: Option<Tm>,
+        after: Option<Tm>,
+        env: &Env,
+    ) -> R<Value> {
+        let take = match take {
+            Some(n) => Some(int(&self.eval(h, n, env)?)?),
+            None => None,
+        };
+        let cursor = match after {
+            Some(c) => cursor(self.eval(h, c, env)?, keys.len())?,
+            None => None,
+        };
+        if take.is_some_and(|n| n < 0) {
+            return Err(Fault::NegativeCount.into());
+        }
+        let desc: Vec<bool> = keys.iter().map(|(_, d)| *d).collect();
+        let rest = sorted.into_iter().filter(|(k, _)| match &cursor {
+            Some(c) => cmp_keys(c, k, &desc) == Ordering::Less,
+            None => true,
+        });
+        let n = take.map_or(usize::MAX, |n| n as usize);
+        Ok(Value::List(rest.take(n).map(|(_, v)| v).collect()))
+    }
+
+    /// Returns constructor `ctor` of `ty` with `fields`, evaluated in the order given and held in
+    /// the order declared.
+    fn ctor(&self, h: &Here, ctor: u32, fields: &[(String, Tm)], ty: &Ty, env: &Env) -> R<Value> {
+        let mut given = self.fields(h, fields, env)?;
+        let given = match self.it.field_order(ty, ctor) {
+            Some(order) => order
+                .into_iter()
+                .map(|n| {
+                    let Some(i) = given.iter().position(|(g, _)| *g == n) else {
+                        return internal(format!("constructor field `{n}` is given"));
+                    };
+                    Ok(given.swap_remove(i))
+                })
+                .collect::<R<_>>()?,
+            None => given,
+        };
+        Ok(Value::Ctor(ctor, given))
+    }
+
+    /// Returns the row `key` is the key of, among the constructors `ty` admits.
+    fn deref(&self, h: &Here, key: Tm, ty: &Ty, env: &Env) -> R<Value> {
+        let k = self.eval(h, key, env)?;
+        let Ty::Key {
+            rel: RelRef::Declared(rel),
+            ctors,
+        } = self.ty(h, key)
+        else {
+            return internal("`deref` follows a key");
+        };
+        let ctors = match ty {
+            Ty::Data { ctors: Some(s), .. } => Some(s.clone()),
+            _ => ctors.committed().cloned(),
+        };
+        let it = self.it;
+        it.rows(it.db, rel, &ctors)
+            .into_iter()
+            .find(|row| it.key_of(rel, row) == k)
+            .ok_or(Abort::Fault(Fault::NoSuchRow))
+    }
+
+    /// Returns the rows of constructors `s` of `r` that the statement inserted or deleted, or that
+    /// stood before it.
+    fn transition(&self, tr: Transition, r: RelId, s: &Option<CtorSet>) -> Value {
+        let empty = Database::new();
+        let db = match (tr, self.it.change) {
+            (Transition::Prior, None) => self.it.db,
+            (Transition::Prior, Some(c)) => &c.prior,
+            (Transition::Inserted, Some(c)) => &c.inserted,
+            (Transition::Deleted, Some(c)) => &c.deleted,
+            (_, None) => &empty,
+        };
+        Value::Set(self.it.rows(db, r, s))
+    }
+
+    /// Returns `op` at type `ty` of `body` at each `var` of `source`.
+    fn aggregate(
+        &self,
+        h: &Here,
+        op: Agg,
+        var: Var,
+        source: Tm,
+        body: Tm,
+        ty: &Ty,
+        env: &Env,
+    ) -> R<Value> {
+        let a = self.set(h, source, env)?;
+        self.note(|o| o.bound(self.terms(h.arena), var));
+        let mut ms = Vec::with_capacity(a.len());
+        for v in a {
+            ms.push(self.eval(h, body, &env.bind(var, v))?);
+            self.note(|o| o.argument());
+        }
+        if matches!(op, Agg::Min | Agg::Max) && ms.len() > 1 {
+            self.note(|o| o.whole(&self.ty(h, body), Whole::Compared, &ms));
+        }
+        match op {
+            Agg::User(i) => self.user_aggregate(i, ms, ty),
+            _ => aggregate(op, ms, ty, &self.ty(h, body)),
+        }
+    }
+
+    /// Returns the elements of `source` in one record for each value `by` takes at them.
+    fn group(&self, h: &Here, var: Var, source: Tm, by: Tm, env: &Env) -> R<Value> {
+        let mut groups: BTreeMap<Value, BTreeSet<Value>> = BTreeMap::new();
+        let a = self.set(h, source, env)?;
+        self.note(|o| o.bound(self.terms(h.arena), var));
+        let compared = a.len() > 1;
+        for v in a {
+            let k = self.eval(h, by, &env.bind(var, v.clone()))?;
+            groups.entry(k).or_default().insert(v);
+        }
+        if compared {
+            let keys: Vec<Value> = groups.keys().cloned().collect();
+            self.note(|o| o.whole(&self.ty(h, by), Whole::Compared, &keys));
+        }
+        Ok(Value::set(groups.into_iter().map(|(k, rows)| {
+            Value::Record(vec![("key".into(), k), ("rows".into(), Value::Set(rows))])
+        })))
+    }
+
+    /// Returns `body` with the variables of `binds` at their least fixpoint, or the limit the
+    /// rounds passed.
+    fn fix(&self, h: &Here, binds: &[(Var, Tm)], body: Tm, env: &Env) -> R<Value> {
+        let mut cur: Vec<Value> = binds.iter().map(|_| Value::Set(BTreeSet::new())).collect();
+        let mut steps = 0;
+        loop {
+            let inner = binds
+                .iter()
+                .zip(&cur)
+                .fold(env.clone(), |e, ((x, _), s)| e.bind(*x, s.clone()));
+            let next: Vec<Value> = binds
+                .iter()
+                .map(|(x, q)| {
+                    let v = self.eval(h, *q, &inner);
+                    self.note(|o| o.bound(self.terms(h.arena), *x));
+                    v
+                })
+                .collect::<R<_>>()?;
+            for ((_, q), v) in binds.iter().zip(&next) {
+                self.note(|o| {
+                    o.whole(&self.ty(h, *q), Whole::Compared, std::slice::from_ref(v));
+                });
+            }
+            if next == cur {
+                return self.eval(h, body, &inner);
+            }
+            steps += 1;
+            if steps > self.it.fix_limit {
+                return Err(Abort::Limit(Limit::Rounds {
+                    rounds: self.it.fix_limit as i64,
+                }));
+            }
+            cur = next;
         }
     }
 

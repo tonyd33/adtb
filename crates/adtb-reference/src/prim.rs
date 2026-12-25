@@ -1,6 +1,6 @@
 //! Apply kernel primitives to values.
 
-use adtb_lang::kernel::Prim;
+use adtb_lang::kernel::{FileFormat, Prim};
 use adtb_lang::schema::ctor;
 use adtb_lang::textual::parse_uuid;
 use adtb_lang::types::{Base, Ty};
@@ -179,6 +179,17 @@ fn neg(v: &Value, ty: &Ty) -> R<Value> {
     }
 }
 
+fn abs(v: &Value, ty: &Ty) -> R<Value> {
+    use Value::*;
+    match v {
+        Int(x) => int_at(i128::from(*x).abs(), ty),
+        Decimal(x, s) => Ok(Decimal(x.abs(), *s)),
+        F64(x) => Ok(F64(x.abs())),
+        F32(x) => Ok(F32(x.abs())),
+        other => internal(format!("`abs` of {other:?}")),
+    }
+}
+
 fn to_float64(v: &Value) -> R<f64> {
     Ok(match v {
         Value::Int(x) => *x as f64,
@@ -253,11 +264,104 @@ fn span_of(v: &Value) -> R<Ends<'_>> {
     }
 }
 
+/// Returns the rows of the files `path` names, a set of type `ty`.
+fn read_file(it: &Interpreter, format: FileFormat, path: &Value, ty: &Ty) -> R<Value> {
+    let Ty::Set(row) = ty else {
+        return internal(format!("a file scan at {ty:?}"));
+    };
+    it.file_records(format, text(path)?, row)?
+        .into_iter()
+        .map(|r| {
+            r.row.map_err(|detail| {
+                Abort::Reject(Rejection::BadInput {
+                    source: r.source,
+                    line: r.line,
+                    detail,
+                })
+            })
+        })
+        .collect::<R<_>>()
+        .map(Value::Set)
+}
+
+/// Returns `n` units of `unit` microseconds.
+fn duration(n: &Value, unit: i64) -> R<Value> {
+    let Value::Int(n) = n else {
+        return internal("a length of time from an integer");
+    };
+    Ok(Value::Duration(i64_or(n.checked_mul(unit))?))
+}
+
+/// Returns `n` units of `per` days or months.
+fn count(n: &Value, per: i128) -> R<i32> {
+    let Value::Int(n) = n else {
+        return internal("a period from an integer");
+    };
+    i32::try_from(i128::from(*n) * per).map_err(|_| Abort::Fault(Fault::OutOfRange))
+}
+
+/// Returns `date` moved by the period `by`, `choice` deciding a date its month lacks.
+fn shift_by_period(date: &Value, by: &Value, choice: &Value) -> R<Value> {
+    use Value::*;
+    let Period { months, days } = *by else {
+        return internal("`add_period` adds a period");
+    };
+    let reject = choice.tag() == Some(ctor::REJECT);
+    let shifted = |date: i64| -> R<Option<i64>> {
+        match add_period(date, months, days, !reject) {
+            Some(d) if date_in_range(d) => Ok(Some(d)),
+            Some(_) => fault(Fault::ArithmeticOverflow),
+            None => Ok(None),
+        }
+    };
+    let out = match date {
+        Date(d) => shifted(*d)?.map(Date),
+        DateTime(t) => {
+            let (d, rest) = (t.div_euclid(MICROS_PER_DAY), t.rem_euclid(MICROS_PER_DAY));
+            match shifted(d)? {
+                Some(nd) => Some(DateTime(i64_or(at_day(nd, rest))?)),
+                None => None,
+            }
+        }
+        Zoned(c, z) => {
+            let (d, rest) = (c.div_euclid(MICROS_PER_DAY), c.rem_euclid(MICROS_PER_DAY));
+            match shifted(d)? {
+                Some(nd) => {
+                    let civil = i64_or(at_day(nd, rest))?;
+                    zone::resolve(civil, z, !reject)?
+                        .map(|Resolved { civil: c, .. }| Zoned(c, z.clone()))
+                }
+                None => None,
+            }
+        }
+        other => return internal(format!("`add_period` on {other:?}")),
+    };
+    Ok(match (reject, out) {
+        (true, Some(x)) => Value::some(x),
+        (true, None) => Value::none(),
+        (false, Some(x)) => x,
+        (false, None) => panic!("`Clamp` always reaches a date"),
+    })
+}
+
+/// Returns civil time `local` in the zone `name` names, `choice` deciding a time the zone skips or repeats.
+fn zoned(local: &Value, name: &Value, choice: &Value) -> R<Value> {
+    use Value::*;
+    let DateTime(c) = *local else {
+        return internal("`zoned` of a date and time");
+    };
+    let z = text(name)?;
+    let reject = choice.tag() == Some(ctor::REJECT);
+    let r = zone::resolve(c, z, !reject)?.map(|Resolved { civil: c, .. }| Zoned(c, z.to_string()));
+    Ok(match (reject, r) {
+        (true, Some(x)) => Value::some(x),
+        (true, None) => Value::none(),
+        (false, Some(x)) => x,
+        (false, None) => panic!("`Clamp` always resolves a civil time"),
+    })
+}
+
 /// Apply primitive `p` to its argument values `vs`, of types `tys`, at the node's type `ty`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "goes if each family of primitives becomes its own function"
-)]
 pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[Ty]) -> R<Value> {
     use Value::*;
     let v = &vs;
@@ -301,13 +405,7 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
             };
             Ok(Decimal(dec_rescale(*a, *s, *u)?, *u))
         }
-        Prim::Abs => match &v[0] {
-            Int(x) => int_at(i128::from(*x).abs(), ty),
-            Decimal(x, s) => Ok(Decimal(x.abs(), *s)),
-            F64(x) => Ok(F64(x.abs())),
-            F32(x) => Ok(F32(x.abs())),
-            other => internal(format!("`abs` of {other:?}")),
-        },
+        Prim::Abs => abs(&v[0], ty),
         Prim::Convert { checked: false } => convert(&v[0], &v[1..], ty),
         Prim::Convert { checked: true } => checked(convert(&v[0], &v[1..], option_arg(ty)?)),
         Prim::Wrap | Prim::Unwrap => Ok(v[0].clone()),
@@ -320,24 +418,7 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
             .ok_or(Abort::Fault(Fault::InvalidText)),
         Prim::ToText => Ok(Text(textual::to_text(it.schema, &v[0], &tys[0])?)),
         Prim::Print => Ok(Text(textual::print(it.schema, &v[0], &tys[0])?)),
-        Prim::ReadFile { format, .. } => {
-            let Ty::Set(row) = ty else {
-                return internal(format!("a file scan at {ty:?}"));
-            };
-            it.file_records(format, text(&v[0])?, row)?
-                .into_iter()
-                .map(|r| {
-                    r.row.map_err(|detail| {
-                        Abort::Reject(Rejection::BadInput {
-                            source: r.source,
-                            line: r.line,
-                            detail,
-                        })
-                    })
-                })
-                .collect::<R<_>>()
-                .map(Set)
-        }
+        Prim::ReadFile { format, .. } => read_file(it, format, &v[0], ty),
         Prim::Parse => Ok(
             match textual::parse(it.schema, text(&v[0])?, option_arg(ty)?) {
                 Ok(x) => Value::some(x),
@@ -367,101 +448,29 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
             other => internal(format!("`utf8` of {other:?}")),
         },
         Prim::Bytes => Ok(Bytes(text(&v[0])?.as_bytes().to_vec())),
-        Prim::Micros | Prim::Millis | Prim::Seconds | Prim::Minutes | Prim::Hours => {
-            let unit: i64 = match p {
-                Prim::Micros => 1,
-                Prim::Millis => 1_000,
-                Prim::Seconds => 1_000_000,
-                Prim::Minutes => 60_000_000,
-                _ => 3_600_000_000,
-            };
-            let Int(n) = v[0] else {
-                return internal("a length of time from an integer");
-            };
-            Ok(Duration(i64_or(n.checked_mul(unit))?))
-        }
-        Prim::Days | Prim::Weeks | Prim::Months | Prim::Years => {
-            let Int(n) = v[0] else {
-                return internal("a period from an integer");
-            };
-            let count = |k: i128| {
-                i32::try_from(i128::from(n) * k).map_err(|_| Abort::Fault(Fault::OutOfRange))
-            };
-            Ok(match p {
-                Prim::Days => Period {
-                    months: 0,
-                    days: count(1)?,
-                },
-                Prim::Weeks => Period {
-                    months: 0,
-                    days: count(7)?,
-                },
-                Prim::Months => Period {
-                    months: count(1)?,
-                    days: 0,
-                },
-                _ => Period {
-                    months: count(12)?,
-                    days: 0,
-                },
-            })
-        }
-        Prim::AddPeriod => {
-            let Period { months, days } = v[1] else {
-                return internal("`add_period` adds a period");
-            };
-            let reject = v[2].tag() == Some(ctor::REJECT);
-            let shifted = |date: i64| -> R<Option<i64>> {
-                match add_period(date, months, days, !reject) {
-                    Some(d) if date_in_range(d) => Ok(Some(d)),
-                    Some(_) => fault(Fault::ArithmeticOverflow),
-                    None => Ok(None),
-                }
-            };
-            let out = match &v[0] {
-                Date(d) => shifted(*d)?.map(Date),
-                DateTime(t) => {
-                    let (d, rest) = (t.div_euclid(MICROS_PER_DAY), t.rem_euclid(MICROS_PER_DAY));
-                    match shifted(d)? {
-                        Some(nd) => Some(DateTime(i64_or(at_day(nd, rest))?)),
-                        None => None,
-                    }
-                }
-                Zoned(c, z) => {
-                    let (d, rest) = (c.div_euclid(MICROS_PER_DAY), c.rem_euclid(MICROS_PER_DAY));
-                    match shifted(d)? {
-                        Some(nd) => {
-                            let civil = i64_or(at_day(nd, rest))?;
-                            zone::resolve(civil, z, !reject)?
-                                .map(|Resolved { civil: c, .. }| Zoned(c, z.clone()))
-                        }
-                        None => None,
-                    }
-                }
-                other => return internal(format!("`add_period` on {other:?}")),
-            };
-            Ok(match (reject, out) {
-                (true, Some(x)) => Value::some(x),
-                (true, None) => Value::none(),
-                (false, Some(x)) => x,
-                (false, None) => panic!("`Clamp` always reaches a date"),
-            })
-        }
-        Prim::Zoned => {
-            let DateTime(c) = v[0] else {
-                return internal("`zoned` of a date and time");
-            };
-            let z = text(&v[1])?;
-            let reject = v[2].tag() == Some(ctor::REJECT);
-            let r = zone::resolve(c, z, !reject)?
-                .map(|Resolved { civil: c, .. }| Zoned(c, z.to_string()));
-            Ok(match (reject, r) {
-                (true, Some(x)) => Value::some(x),
-                (true, None) => Value::none(),
-                (false, Some(x)) => x,
-                (false, None) => panic!("`Clamp` always resolves a civil time"),
-            })
-        }
+        Prim::Micros => duration(&v[0], 1),
+        Prim::Millis => duration(&v[0], 1_000),
+        Prim::Seconds => duration(&v[0], 1_000_000),
+        Prim::Minutes => duration(&v[0], 60_000_000),
+        Prim::Hours => duration(&v[0], 3_600_000_000),
+        Prim::Days => Ok(Period {
+            months: 0,
+            days: count(&v[0], 1)?,
+        }),
+        Prim::Weeks => Ok(Period {
+            months: 0,
+            days: count(&v[0], 7)?,
+        }),
+        Prim::Months => Ok(Period {
+            months: count(&v[0], 1)?,
+            days: 0,
+        }),
+        Prim::Years => Ok(Period {
+            months: count(&v[0], 12)?,
+            days: 0,
+        }),
+        Prim::AddPeriod => shift_by_period(&v[0], &v[1], &v[2]),
+        Prim::Zoned => zoned(&v[0], &v[1], &v[2]),
         Prim::InZone => {
             let Instant(i) = v[0] else {
                 return internal("`in_zone` of an instant");
