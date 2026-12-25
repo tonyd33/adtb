@@ -174,7 +174,8 @@ pub fn each_failure<T>(
         files,
         seed,
         most,
-        (&[], &is_rename),
+        &[],
+        &is_rename,
         workload,
         Mode::Finishing,
         &mut |failed| {
@@ -204,7 +205,8 @@ pub fn each_fatal_failure<T>(
         files,
         seed,
         most,
-        (also, &is_rename),
+        also,
+        &is_rename,
         workload,
         Mode::Fatal,
         check,
@@ -218,7 +220,8 @@ pub fn each_fatal_failure_at_every_name<T>(
     files: &Files,
     seed: u64,
     most: u64,
-    (also, tail): (&[u64], Tail<'_>),
+    also: &[u64],
+    tail: Tail<'_>,
     workload: &dyn Fn(&SimRuntime) -> T,
     check: &mut dyn FnMut(Failed<Option<T>>),
 ) {
@@ -226,7 +229,8 @@ pub fn each_fatal_failure_at_every_name<T>(
         files,
         seed,
         most,
-        (also, tail),
+        also,
+        tail,
         workload,
         Mode::FatalAtEveryName,
         check,
@@ -237,7 +241,8 @@ fn failure_runs<T>(
     files: &Files,
     seed: u64,
     most: u64,
-    (also, tail): (&[u64], Tail<'_>),
+    also: &[u64],
+    tail: Tail<'_>,
     workload: &dyn Fn(&SimRuntime) -> T,
     mode: Mode,
     check: &mut dyn FnMut(Failed<Option<T>>),
@@ -390,7 +395,7 @@ pub fn each_crash_image_under(
     check: &mut dyn FnMut(usize, Files),
 ) -> Vec<(String, String)> {
     let mut each = |at, drawn: Vec<Files>| drawn.into_iter().for_each(|image| check(at, image));
-    crash_images(config, files, seed, (most, images), workload, &mut each)
+    crash_images(config, files, seed, most, images, workload, &mut each)
 }
 
 /// Search as [`each_crash_image`] does, but give `check` an image that chosen events one after
@@ -424,7 +429,7 @@ pub fn each_distinct_crash_image(
         last = at;
     };
     let config = Config::default();
-    crash_images(config, files, seed, (most, images), workload, &mut each);
+    crash_images(config, files, seed, most, images, workload, &mut each);
     for (first, image) in held {
         check(first..=last, image);
     }
@@ -437,7 +442,8 @@ fn crash_images(
     config: Config,
     files: &Files,
     seed: u64,
-    (most, images): (u64, usize),
+    most: u64,
+    images: usize,
     workload: ArmedEvents<'_>,
     each: &mut dyn FnMut(usize, Vec<Files>),
 ) -> Vec<(String, String)> {

@@ -84,7 +84,7 @@ impl Fixture {
     /// unchanged.
     ///
     /// Preconditions: the fixture was made by [`Fixture::new`].
-    pub fn stage_relation(&mut self, (rel, c): (RelId, u32), stage: adtb_lang::schema::Stage) {
+    pub fn stage_relation(&mut self, rel: RelId, c: u32, stage: adtb_lang::schema::Stage) {
         let ids = self.schema().ids();
         let def = self.schema().relation(rel).elem_def;
         let key = (

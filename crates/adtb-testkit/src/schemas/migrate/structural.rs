@@ -12,7 +12,7 @@ impl Model {
         let can = self.replaceable();
         let mut before = Vec::new();
         let uncarried = broke && self.want == Some(Reach::UncarriedDefault);
-        let shape = self.split_shape(rng, &can, (broke, uncarried), &mut before);
+        let shape = self.split_shape(rng, &can, broke, uncarried, &mut before);
         let can = self.splittable(can);
         let renaming = !broke
             && !self.unbuilt
@@ -30,7 +30,7 @@ impl Model {
         let wrong = broke && shape.is_none();
         let renames = renaming || self.version % 3 == 1;
         if !broke && !self.unbuilt && shape.is_none() && renames && self.renamable(i, c) {
-            return Some(self.renamed_split(rng, (i, c)));
+            return Some(self.renamed_split(rng, i, c));
         }
         let mut out = if broke { Vec::new() } else { self.seeded(i, c) };
         let steer = self.unique_alone(i, c);
@@ -161,7 +161,7 @@ impl Model {
     /// Returns a split of constructor `c` of relation `i` into one product carrying each field
     /// under a fresh name, after an `add field` of a tag naming `c` on half its draws, applying
     /// them to the model.
-    fn renamed_split(&mut self, rng: &mut Rng, (i, c): (usize, usize)) -> Vec<Op> {
+    fn renamed_split(&mut self, rng: &mut Rng, i: usize, c: usize) -> Vec<Op> {
         let mut out: Vec<Op> = self.tag_of(rng, i, &[c], false).into_iter().collect();
         let r = self.rel(i);
         let bare = r.ctors[c]
@@ -274,7 +274,7 @@ impl Model {
     }
 
     /// Returns whether constructor `c` of relation `i` holds a flag a split may route by.
-    fn flagged(&self, (i, c): (usize, usize)) -> bool {
+    fn flagged(&self, i: usize, c: usize) -> bool {
         self.rel(i).ctors[c]
             .fields
             .iter()
@@ -291,7 +291,7 @@ impl Model {
                 if !self.replaces_under(i, &[c], 1, Kind::Split) {
                     return None;
                 }
-                let two = self.flagged((i, c)) && self.replaces_under(i, &[c], 2, Kind::Split);
+                let two = self.flagged(i, c) && self.replaces_under(i, &[c], 2, Kind::Split);
                 let seeds = !self.clone().seeded(i, c).is_empty();
                 if self.unbuilt {
                     return Some(((i, c), !seeds && self.unique_scoped(i, c)));
@@ -309,7 +309,8 @@ impl Model {
         &mut self,
         rng: &mut Rng,
         can: &[(usize, usize)],
-        (broke, uncarried): (bool, bool),
+        broke: bool,
+        uncarried: bool,
         before: &mut Vec<Op>,
     ) -> Option<(usize, usize)> {
         if uncarried {
@@ -332,7 +333,7 @@ impl Model {
         let shapes: Vec<(usize, usize)> = can
             .iter()
             .copied()
-            .filter(|&(i, c)| self.flagged((i, c)) && !self.replaces_under(i, &[c], 2, Kind::Split))
+            .filter(|&(i, c)| self.flagged(i, c) && !self.replaces_under(i, &[c], 2, Kind::Split))
             .collect();
         match rng.pick_some(&shapes) {
             Some(&p) => Some(p),

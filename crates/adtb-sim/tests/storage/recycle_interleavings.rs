@@ -179,7 +179,8 @@ fn run(seed: u64, (racer, first): (Racer, First), (i, j): (usize, usize)) -> Lef
                 Side::Txn(Txn::start(
                     &rt,
                     &e,
-                    (1, Kind::ReadWrite),
+                    1,
+                    Kind::ReadWrite,
                     of_a_statement,
                     reqs,
                 ))

@@ -341,9 +341,8 @@ fn run(seed: u64, (search, racer, first): (Search, Racer, First), (i, j): (usize
         let db = e.database();
         let old = planted(db, search);
         let mut rebuilding = rebuild(&rt, db, search.counts());
-        let txn_on = |boundaries, reqs| {
-            Side::Txn(Txn::start(&rt, &e, (1, Kind::ReadWrite), boundaries, reqs))
-        };
+        let txn_on =
+            |boundaries, reqs| Side::Txn(Txn::start(&rt, &e, 1, Kind::ReadWrite, boundaries, reqs));
         let txn = |reqs| txn_on(of_a_statement as fn(Step) -> bool, reqs);
         let db2 = db.clone();
         let mut side = match racer {
@@ -593,7 +592,8 @@ fn alone(search: Search, racer: Racer) -> Vec<Step> {
 /// first and its boundary. `refused` says whether a statement of the racer fails as quarantined,
 /// given the side stopped first and the rebuild's boundary `i`.
 fn race(
-    (search, racer): (Search, Racer),
+    search: Search,
+    racer: Racer,
     stops: &[Step],
     runs: &dyn Fn(First, usize) -> Runs,
     refused: &dyn Fn(First, usize) -> bool,
@@ -670,7 +670,7 @@ fn a_rebuild_raced_at_each_phase_leaves_the_index_one_built_fresh_would() {
                 (First::Racer, false) => (phases.to_vec(), Second::Whole),
             }
         };
-        race((Search::Phases, racer), &phases, &runs, &|_, _| false);
+        race(Search::Phases, racer, &phases, &runs, &|_, _| false);
     }
 }
 
@@ -701,7 +701,7 @@ fn a_retired_tree_raced_at_each_boundary_frees_its_pages_after_the_swap_and_leav
             (First::Racer, Racer::Append) => true,
             _ => false,
         };
-        race((Search::Retire, racer), &stops, &runs, &refused);
+        race(Search::Retire, racer, &stops, &runs, &refused);
     }
 }
 
@@ -720,7 +720,7 @@ fn a_read_holding_a_page_id_of_a_retired_tree_freed_and_taken_again_answers_as_a
                 First::Racer => (RETIRE.to_vec(), Second::Whole),
             }
         };
-        let stale = race((Search::Stale, racer), &RETIRE, &runs, &|_, _| false);
+        let stale = race(Search::Stale, racer, &RETIRE, &runs, &|_, _| false);
         assert_ne!(
             0, stale,
             "{alloc:?}: no read stopped while the allocation took a page"

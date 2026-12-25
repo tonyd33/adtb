@@ -55,7 +55,9 @@ struct Ran {
 #[track_caller]
 fn drained(
     c: &mut Client,
-    (stream, credit, max_frame): (u32, u64, u32),
+    stream: u32,
+    credit: u64,
+    max_frame: u32,
     back: &mut dyn FnMut(u64) -> u64,
 ) -> Ran {
     let begun = c.frames.len();
@@ -171,7 +173,7 @@ fn row_whole(c: &mut Client, (stream, credit, max_frame): (u32, u64, u32), size:
     let long = "x".repeat(text_of(size) as usize);
     let body = text(ONE, param(long.clone()), credit);
     c.message(stream, Kind::CallText, &body);
-    let ran = drained(c, (stream, credit, max_frame), &mut |n| n);
+    let ran = drained(c, stream, credit, max_frame, &mut |n| n);
     let case = format!("a row of {size}, {credit} credit, frames of {max_frame}");
     assert_eq!(size, ran.data[1].body.len() as u64, "{case}");
     let got: Vec<_> = (ran.data[1..].iter())
@@ -188,7 +190,7 @@ fn type_whole(c: &mut Client, (stream, credit, max_frame): (u32, u64, u32), size
     let name = "n".repeat(name_of(size) as usize);
     let read = format!("from x in [1] select {{ {name}: x }}");
     c.message(stream, Kind::CallText, &text(&read, Vec::new(), credit));
-    let ran = drained(c, (stream, credit, max_frame), &mut |n| n);
+    let ran = drained(c, stream, credit, max_frame, &mut |n| n);
     let case = format!("a type of {size}, {credit} credit, frames of {max_frame}");
     let [described, rows] = &ran.data[..] else {
         panic!("{case}: {} messages, then {:?}", ran.data.len(), ran.last);
@@ -403,7 +405,7 @@ fn rows_of_every_size_arrive_whole_however_small_the_grants() {
                 }
                 owed
             };
-            let ran = drained(&mut c, (1, CREDIT, max_frame), &mut back);
+            let ran = drained(&mut c, 1, CREDIT, max_frame, &mut back);
             let mut results: Vec<Vec<String>> = Vec::new();
             for m in &ran.data {
                 match m.kind {

@@ -236,7 +236,10 @@ enum Held {
 /// edited row's relation. Returns `None` when it answers otherwise.
 fn held(
     got: &Restore,
-    (part, lines, i, edit): (&str, &[&str], usize, LineEdit),
+    part: &str,
+    lines: &[&str],
+    i: usize,
+    edit: LineEdit,
     unedited: &[(String, String)],
     edited: &[(String, String)],
 ) -> Option<Held> {
@@ -457,7 +460,10 @@ fn damaged_part(files: &Files, part: &str, text: &str) -> Files {
 /// Fail with what either restore gave otherwise.
 fn edit_cell(
     fixture: &Fixture,
-    (part, lines, i, edit): (&str, &[&str], usize, LineEdit),
+    part: &str,
+    lines: &[&str],
+    i: usize,
+    edit: LineEdit,
     changed: &str,
     unedited: &[(String, String)],
 ) -> Result<Held, String> {
@@ -477,7 +483,7 @@ fn edit_cell(
         },
     );
     let got = restored_as(&bad, &fixture.log);
-    held(&got, (part, lines, i, edit), unedited, &text_parts(&bad)).ok_or(format!("{got:?}"))
+    held(&got, part, lines, i, edit, unedited, &text_parts(&bad)).ok_or(format!("{got:?}"))
 }
 
 /// What an edit search reached: the kinds of stated cell edited, and how many cells the contract
@@ -551,7 +557,7 @@ fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Reached {
                 };
                 edited += 1;
                 let label = format!("{name}: {edit:?} of line {i} {:?} of {part}", lines[i]);
-                match edit_cell(fixture, (&part, &lines, i, edit), &changed, &unedited) {
+                match edit_cell(fixture, &part, &lines, i, edit, &changed, &unedited) {
                     Ok(Held::Stated) => drop(reached.insert(kind)),
                     Ok(Held::Written) => written += 1,
                     Ok(Held::Refused) => {}

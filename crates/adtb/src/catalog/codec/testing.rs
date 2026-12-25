@@ -138,8 +138,12 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
         let (was, now) = (position(&shipped, &old, id), position(&ctors, &by_ctor, id));
         let stored = filled(&shipped, &old, id, &given);
         let row = reread(
-            (&shipped, old.relation(), was),
-            (&ctors, by_ctor.relation(), now),
+            &shipped,
+            old.relation(),
+            was,
+            &ctors,
+            by_ctor.relation(),
+            now,
             &stored,
         );
         let read = by_ctor.decode(now, &row);
@@ -187,7 +191,8 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
                 field_ty(&ctors, by_ctor.relation(), now, field),
             );
             out.extend(unmirrored(
-                (&shipped, &ctors),
+                &shipped,
+                &ctors,
                 (&tys.0, &tys.1),
                 sum.ctors,
                 &name,
@@ -450,7 +455,8 @@ fn nested_written<T: Decode>(
 /// schema does not hold at the mirror of its position in the first when the engine's text declares
 /// its sum, `tys` the sum's type in each.
 fn unmirrored(
-    (from, to): (&Schema, &Schema),
+    from: &Schema,
+    to: &Schema,
     tys: (&Ty, &Ty),
     ctors: &[Payload],
     name: &str,
@@ -488,7 +494,7 @@ fn unmirrored(
                     .1
                     .clone()
             };
-            out.extend(unmirrored((from, to), (&ty(&old), &ty(&new)), sub, name));
+            out.extend(unmirrored(from, to, (&ty(&old), &ty(&new)), sub, name));
         }
     }
     out
@@ -589,8 +595,12 @@ pub(crate) fn by_name(schema: &Schema, ty: &Ty, v: &Nested) -> Value {
 /// Returns `row`, a stored row of constructor `was` of `from`'s relation `r`, read back by the
 /// heap layout of constructor `now` of `to`'s relation `s`.
 pub(crate) fn reread(
-    (from, r, was): (&Schema, RelId, u32),
-    (to, s, now): (&Schema, RelId, u32),
+    from: &Schema,
+    r: RelId,
+    was: u32,
+    to: &Schema,
+    s: RelId,
+    now: u32,
     row: &[Value],
 ) -> Vec<Value> {
     let (fixed, vars) = Layout::new(row_type(from, r, was)).encode(row).unwrap();

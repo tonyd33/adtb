@@ -236,7 +236,8 @@ fn past_export(
 fn at_a_boundary(
     db: &Database<SimRuntime>,
     dir: &Scratch,
-    (descriptors, seals): (&[Descriptor], &[Seal]),
+    descriptors: &[Descriptor],
+    seals: &[Seal],
 ) {
     let before = seqs(db);
     let rows = api::query(db, "from a in catalog::audit select a");
@@ -337,7 +338,7 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
         exported(&db, &seals[seals.len() - 1]);
         let (descriptors, _) = ledger(&db);
         refusals(&db, &descriptors, &seals);
-        at_a_boundary(&db, &dir, (&descriptors, &seals));
+        at_a_boundary(&db, &dir, &descriptors, &seals);
 
         let block = counted(&descriptors, &seals[2]);
         assert!(block.len() >= 2, "block 2 holds two entries: {block:?}");

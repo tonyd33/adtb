@@ -109,7 +109,8 @@ fn interleave(
 /// row `report`.
 fn serial_or_violated(
     got: &Result<(), Error>,
-    (txn, on): (TxnId, &[&str]),
+    txn: TxnId,
+    on: &[&str],
     name: &str,
     report: &Val,
     ctx: &str,
@@ -154,10 +155,12 @@ fn serial_or_violated(
 /// on one of the constructor relations `on`, or the constraint's violation by the one row
 /// `report`, and that the constraint holds afterwards.
 fn serial(
-    (name, on): (&str, &[&str]),
+    name: &str,
+    on: &[&str],
     src: &str,
     setup: &str,
-    (a, b): (&str, &str),
+    a: &str,
+    b: &str,
     denial: &str,
     report: &Val,
 ) {
@@ -178,8 +181,8 @@ fn serial(
             } else {
                 assert_ne!(0, failed.len(), "{ctx}: both commit");
             }
-            serial_or_violated(&ra, (ta, on), name, report, &ctx);
-            serial_or_violated(&rb, (tb, on), name, report, &ctx);
+            serial_or_violated(&ra, ta, on, name, report, &ctx);
+            serial_or_violated(&rb, tb, on, name, report, &ctx);
             assert_eq!(BTreeSet::new(), left, "{ctx}: the constraint is violated");
         }
     }
@@ -188,16 +191,15 @@ fn serial(
 #[test]
 fn concurrent_deletes_of_two_identities_cannot_jointly_violate_at_least_one() {
     serial(
-        ("has_identity", &["app::identities.Google"]),
+        "has_identity",
+        &["app::identities.Google"],
         &format!("{PEOPLE}{HAS_ONE}"),
         r#"transact
   insert users { id: users.key(1), name: "ann" }
   insert identities.Google { id: identities.key(1), user: users.key(1), gid: "g1" }
   insert identities.Google { id: identities.key(2), user: users.key(1), gid: "g2" }"#,
-        (
-            "delete i in identities where key i == identities.key(1)",
-            "delete i in identities where key i == identities.key(2)",
-        ),
+        "delete i in identities where key i == identities.key(1)",
+        "delete i in identities where key i == identities.key(2)",
         "from u in users where not exists i in identities where i.user == key u select u",
         &Val::Ctor(0, [Val::Int(1), Val::Text("ann".into())].into()),
     );
@@ -214,15 +216,14 @@ constraint identity_limit =
 "
     );
     serial(
-        ("identity_limit", &["app::identities.Google"]),
+        "identity_limit",
+        &["app::identities.Google"],
         &src,
         r#"transact
   insert users { id: users.key(1), name: "ann" }
   insert identities.Google { id: identities.key(1), user: users.key(1), gid: "g1" }"#,
-        (
-            r#"insert identities.Google { id: identities.key(2), user: users.key(1), gid: "g2" }"#,
-            r#"insert identities.Google { id: identities.key(3), user: users.key(1), gid: "g3" }"#,
-        ),
+        r#"insert identities.Google { id: identities.key(2), user: users.key(1), gid: "g2" }"#,
+        r#"insert identities.Google { id: identities.key(3), user: users.key(1), gid: "g3" }"#,
         "from u in users where count(i for i in identities where i.user == key u) > 2 select u",
         &Val::Ctor(0, [Val::Int(1), Val::Text("ann".into())].into()),
     );
@@ -231,16 +232,12 @@ constraint identity_limit =
 #[test]
 fn a_concurrent_delete_and_insert_cannot_jointly_violate_an_inclusion() {
     serial(
-        (
-            "assigned_member",
-            &["app::memberships.Membership", "app::assignments.Assignment"],
-        ),
+        "assigned_member",
+        &["app::memberships.Membership", "app::assignments.Assignment"],
         ROSTER,
         r#"insert memberships { id: memberships.key(1), user: "u", org: "o1" }"#,
-        (
-            r#"delete m in memberships where m.user == "u""#,
-            r#"insert assignments { id: assignments.key(1), user: "u", org: "o1", task: "t" }"#,
-        ),
+        r#"delete m in memberships where m.user == "u""#,
+        r#"insert assignments { id: assignments.key(1), user: "u", org: "o1", task: "t" }"#,
         "from a in assignments where not exists m in memberships where m.user == a.user and m.org == a.org select a",
         &Val::Ctor(
             0,

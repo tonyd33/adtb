@@ -473,7 +473,8 @@ fn cancel_add(
 
 fn transact(
     rt: &SimRuntime,
-    (c, numbers): (&mut Conn, &mut client::Numbers),
+    c: &mut Conn,
+    numbers: &mut client::Numbers,
     names: &[String],
     asked: &mut Vec<Instant>,
 ) -> Step {
@@ -603,7 +604,8 @@ fn interactive(
 fn step(
     rt: &SimRuntime,
     io: &mut <SimRuntime as Runtime>::Io,
-    (c, numbers): (&mut Conn, &mut client::Numbers),
+    c: &mut Conn,
+    numbers: &mut client::Numbers,
     ask: Ask,
     names: &[String],
     asked: &mut Vec<Instant>,
@@ -611,7 +613,7 @@ fn step(
     match ask {
         Ask::Add | Ask::Pair | Ask::Read | Ask::ReadText => single(c, numbers, ask, names),
         Ask::CancelAdd(after) => cancel_add(rt, io, c, after, names),
-        Ask::Txn => transact(rt, (c, numbers), names, asked),
+        Ask::Txn => transact(rt, c, numbers, names, asked),
         Ask::CommitCancel => interactive(rt, io, c, None, names, asked),
         Ask::CancelInside(after) => interactive(rt, io, c, Some(after), names, asked),
     }
@@ -686,7 +688,9 @@ fn recorded(db: &Database<SimRuntime>, number: u64) -> bool {
 /// A resend sent once its request's record committed must get the recorded reply.
 fn resend(
     rt: &SimRuntime,
-    (addr, opts, db): (&Addr, &client::Options, &Database<SimRuntime>),
+    addr: &Addr,
+    opts: &client::Options,
+    db: &Database<SimRuntime>,
     conn: &mut Option<Conn>,
     s: &mut Step,
 ) -> (u32, bool) {
@@ -726,7 +730,9 @@ fn resend(
 /// Run `asks` as client `me`, connecting again after each connection lost.
 fn client(
     rt: &SimRuntime,
-    (addr, opts, db): (&Addr, &client::Options, &Database<SimRuntime>),
+    addr: &Addr,
+    opts: &client::Options,
+    db: &Database<SimRuntime>,
     me: usize,
     asks: &[Ask],
 ) -> Vec<Settled> {
@@ -749,7 +755,7 @@ fn client(
         let mut asked = Vec::new();
         let mut s = match c {
             Ok(mut c) => {
-                let s = step(rt, &mut io, (&mut c, &mut numbers), ask, &names, &mut asked);
+                let s = step(rt, &mut io, &mut c, &mut numbers, ask, &names, &mut asked);
                 if s.alive {
                     conn = Some(c);
                 } else if c.close().is_err() {
@@ -759,7 +765,7 @@ fn client(
             }
             Err(why) => Step::new(Got::Wrong(why), &names),
         };
-        let (resends, found) = resend(rt, (addr, opts, db), &mut conn, &mut s);
+        let (resends, found) = resend(rt, addr, opts, db, &mut conn, &mut s);
         let stop = matches!(s.got, Got::Wrong(_));
         out.push(Settled {
             client: me,
@@ -912,7 +918,7 @@ fn run(seed: u64) -> Run {
                     let (rt2, addr, kept) = (rt.clone(), addr.clone(), kept.clone());
                     let (opts, db) = (opts.clone(), db.clone());
                     rt.spawn(&format!("client {i}"), move || {
-                        let settled = client(&rt2, (&addr, &opts, &db), i, &asks);
+                        let settled = client(&rt2, &addr, &opts, &db, i, &asks);
                         kept.lock().unwrap().settled.extend(settled);
                     })
                 })

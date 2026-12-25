@@ -32,7 +32,7 @@ fn starts(db: &Database<SimRuntime>) -> BTreeSet<String> {
 
 /// Returns the windows that ended by `at`, of a run whose first window opened between `from`
 /// and `to`.
-fn ended(at: Instant, (from, to): (Instant, Instant), slack: Duration) -> (u32, u32) {
+fn ended(at: Instant, from: Instant, to: Instant, slack: Duration) -> (u32, u32) {
     let whole = |since: Instant, by: Duration| {
         let ran = at.saturating_since(since).saturating_sub(by);
         u32::try_from(ran.as_micros() / WINDOW.as_micros()).expect("a run of few windows")
@@ -96,7 +96,7 @@ fn a_crash_loses_at_most_the_window_open_at_it() {
             seen.is_subset(&after),
             "seed {seed}: {seen:?} not in {after:?}"
         );
-        let (least, most) = ended(at, (from, to), WRITE);
+        let (least, most) = ended(at, from, to, WRITE);
         let n = u32::try_from(after.len()).unwrap();
         assert!(
             least <= n && n <= most,

@@ -959,7 +959,8 @@ impl Case {
         want: (Kind, bool, Option<Reach>),
         version: u64,
     ) -> Option<Migration> {
-        self.drawn(seed, want, None, version)
+        let (kind, broke, reach) = want;
+        self.drawn(seed, kind, broke, reach, None, version)
     }
 
     /// Returns the migration [`Case::migration`] draws with `seed` toward structural shape
@@ -968,16 +969,20 @@ impl Case {
     pub fn shaped(
         &self,
         seed: u64,
-        (kind, reach, way): (Kind, Reach, usize),
+        kind: Kind,
+        reach: Reach,
+        way: usize,
         version: u64,
     ) -> Option<Migration> {
-        self.drawn(seed, (kind, false, Some(reach)), Some(way), version)
+        self.drawn(seed, kind, false, Some(reach), Some(way), version)
     }
 
     fn drawn(
         &self,
         seed: u64,
-        (kind, broke, want): (Kind, bool, Option<Reach>),
+        kind: Kind,
+        broke: bool,
+        want: Option<Reach>,
         way: Option<usize>,
         version: u64,
     ) -> Option<Migration> {

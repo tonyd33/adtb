@@ -726,7 +726,8 @@ type Covered = (Vec<Covers>, BTreeMap<u64, Held>);
 fn reverted(
     walk: &mut Walk,
     m: &Migration,
-    (was, mid): (&Covered, &Covered),
+    was: &Covered,
+    mid: &Covered,
     rows: &Rows,
     seen: &mut Reached,
 ) -> Result<(), (String, String)> {
@@ -927,7 +928,7 @@ fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Optio
             }
         }
         if judged && !staged && m.exact() && k % 2 == 0 {
-            if let Err((text, finding)) = reverted(&mut walk, &m, (&was, &mid), &rows, &mut seen) {
+            if let Err((text, finding)) = reverted(&mut walk, &m, &was, &mid, &rows, &mut seen) {
                 return failed(k, &walk.log, &text, finding);
             }
             continue;

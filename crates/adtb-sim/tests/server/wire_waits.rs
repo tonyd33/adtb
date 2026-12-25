@@ -920,7 +920,8 @@ fn waiting_calls(calls: &mut [(Client, &'static str)], case: &str) -> Vec<bool> 
 fn unrecorded(
     early: &mut Client,
     logins: [(Client, Kind); 2],
-    (db, before): (&Database<SimRuntime>, usize),
+    db: &Database<SimRuntime>,
+    before: usize,
     case: &str,
 ) {
     early.message(1, Kind::Cancel, &[]);
@@ -1003,7 +1004,7 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
         }
         let waits = waiting_calls(&mut calls, &case);
         if gate == Gate::Audit {
-            unrecorded(&mut early, logins, (&db, before), &case);
+            unrecorded(&mut early, logins, &db, before, &case);
             logins = greeted(rt, addr);
         }
         shut.go.store(true, Ordering::Release);

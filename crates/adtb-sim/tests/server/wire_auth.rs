@@ -681,7 +681,9 @@ struct Exchanged {
 fn exchange(
     rt: &SimRuntime,
     conn: &mut impl ByHand,
-    (mechanism, role, password): (&str, &str, &str),
+    mechanism: &str,
+    role: &str,
+    password: &str,
     channel: &[u8],
 ) -> Exchanged {
     let mut nonce = [0; adtb_wire::scram::NONCE];
@@ -741,7 +743,7 @@ fn every_failed_scram_attempt_is_challenged_and_refused_alike_after_its_proof() 
         let served = Served::start(&rt);
         let unix = |role, password| {
             let mut c = Client::connect(&rt, &served.unix);
-            let got = exchange(&rt, &mut c, (SCRAM, role, password), &[]);
+            let got = exchange(&rt, &mut c, SCRAM, role, password, &[]);
             c.close();
             got
         };
@@ -765,7 +767,7 @@ fn every_failed_scram_attempt_is_challenged_and_refused_alike_after_its_proof() 
         );
         let tls = |channel: &[u8]| {
             let mut c = Sealed::connect(&rt, &served.tcp, &served.certs.ca);
-            let got = exchange(&rt, &mut c, (PLUS, "web", PASSWORD), channel);
+            let got = exchange(&rt, &mut c, PLUS, "web", PASSWORD, channel);
             c.raw.close();
             got
         };

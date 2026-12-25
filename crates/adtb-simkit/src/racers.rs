@@ -42,7 +42,8 @@ impl Txn {
     pub fn start(
         rt: &SimRuntime,
         e: &Arc<Elems>,
-        (id, kind): (u64, Kind),
+        id: u64,
+        kind: Kind,
         boundaries: fn(Step) -> bool,
         reqs: Vec<Req>,
     ) -> Txn {

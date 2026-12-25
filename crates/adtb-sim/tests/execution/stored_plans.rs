@@ -160,7 +160,7 @@ impl Walk<'_> {
         } else {
             vec![self.argument(writes)]
         };
-        let moved = counted_call(self.db(), (query, ordinal), &args, seed);
+        let moved = counted_call(self.db(), query, ordinal, &args, seed);
         assert!(
             replans || !moved,
             "seed {seed}: a call of `{query}` writes no row"
@@ -256,7 +256,7 @@ impl Walk<'_> {
                 self.marked = false;
                 self.db = Some(open::opened(self.rt, FILE, &self.log(), &options(false)));
                 if changes {
-                    self.replanned("named", &before, ("a migration", "plan"));
+                    self.replanned("named", &before, "a migration", "plan");
                     reached.migrated += 1;
                 }
             }
@@ -284,7 +284,7 @@ impl Walk<'_> {
                     "seed {seed}: a call in a transaction the client holds open does not replan"
                 );
                 self.call(CALLS[1], true, reached);
-                self.replanned("named", &before, ("a quarantine", "plan"));
+                self.replanned("named", &before, "a quarantine", "plan");
                 reached.quarantined += 1;
             }
             Event::Release => {
@@ -297,11 +297,7 @@ impl Walk<'_> {
                 self.close();
                 self.db = Some(open::opened(self.rt, FILE, &self.log(), &options(false)));
                 for (c, was) in CALLS.iter().zip(&before) {
-                    self.replanned(
-                        c.0,
-                        was,
-                        ("an open over another release's plans", "release"),
-                    );
+                    self.replanned(c.0, was, "an open over another release's plans", "release");
                     reached.released += 1;
                 }
             }
@@ -311,7 +307,7 @@ impl Walk<'_> {
 
     /// Assert that `query`'s `Current` row is no longer `before` and that a row of it written
     /// since names `why` it was replanned.
-    fn replanned(&self, query: &str, before: &str, (by, why): (&str, &str)) {
+    fn replanned(&self, query: &str, before: &str, by: &str, why: &str) {
         let (now, _) = self.current(query);
         assert_ne!(before, now, "seed {}: {by} replans `{query}`", self.seed);
         let rows = api::query(
@@ -394,7 +390,8 @@ fn counted(db: &Database<SimRuntime>, query: &str) -> BTreeMap<u64, u64> {
 /// the call. Returns whether those two differ.
 fn counted_call(
     db: &Database<SimRuntime>,
-    (query, ordinal): (&str, u32),
+    query: &str,
+    ordinal: u32,
     args: &[Value],
     seed: u64,
 ) -> bool {
@@ -573,7 +570,7 @@ fn beside_replans(rt: &SimRuntime, seed: u64) -> Beside {
             let args = argument_of(query);
             rt.spawn(query, move || {
                 while !done.load(Ordering::Acquire) {
-                    if counted_call(&db, (query, ordinal), &args, seed) {
+                    if counted_call(&db, query, ordinal, &args, seed) {
                         moved.fetch_add(1, Ordering::Relaxed);
                     }
                     calls.fetch_add(1, Ordering::Release);
@@ -636,7 +633,7 @@ fn beside_replans(rt: &SimRuntime, seed: u64) -> Beside {
     }
     for &(query, ordinal, _) in &CALLS[..2] {
         let args = argument_of(query);
-        let settled = (0..8).any(|_| !counted_call(&db, (query, ordinal), &args, seed));
+        let settled = (0..8).any(|_| !counted_call(&db, query, ordinal, &args, seed));
         assert!(
             settled,
             "seed {seed}: a call of `{query}` ran with no replan beside it"

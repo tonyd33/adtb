@@ -405,7 +405,8 @@ fn restored_twice(
 fn assert_restores(
     got: Result<BTreeSet<i64>, Error>,
     want: &BTreeSet<i64>,
-    (at, next): (Position, Position),
+    at: Position,
+    next: Position,
     end: u64,
     label: &str,
 ) -> bool {
@@ -531,9 +532,9 @@ fn restores_each_commit(crashes: bool) {
             let [position, instant] = restored_twice(&run.files, seed, point);
             let want = users_after(&acked, |b| b.at <= a.at);
             let got = position.expect("a restore by position");
-            by_position += usize::from(assert_restores(got, &want, (a.at, a.at), end, &label));
+            by_position += usize::from(assert_restores(got, &want, a.at, a.at, end, &label));
             if let Some((want, got)) = at_instant.zip(instant) {
-                by_instant += usize::from(assert_restores(got, &want, (a.at, next), end, &label));
+                by_instant += usize::from(assert_restores(got, &want, a.at, next, end, &label));
             }
         }
     }

@@ -1560,7 +1560,7 @@ pub(super) fn reference(case: &schemas::Case, rows: &Rows) -> Result<Fixture, Fi
         .map_err(|p| found("the model's schema does not check", panic_message(&*p)))?;
     for (r, c, stage) in case.closed() {
         let rel = fx.rel(&r);
-        fx.stage_relation((rel, c), stage);
+        fx.stage_relation(rel, c, stage);
     }
     let values = case
         .values(rows)

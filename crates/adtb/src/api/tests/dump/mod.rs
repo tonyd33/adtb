@@ -190,7 +190,7 @@ fn write_rows(rt: &SimRuntime, rows: Vec<CatalogRow>) {
     let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
     let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
     for (relation, ctor, fields) in rows {
-        grants::deploy_fields(&catalog, &pager, &txns, (relation, ctor), fields);
+        grants::deploy_fields(&catalog, &pager, &txns, relation, ctor, fields);
     }
     drop((catalog, txns));
     pager.close();
@@ -483,7 +483,7 @@ fn owner_only(files: &Files) -> Files {
 
 /// Restore the dump at `from` to `to` on `rt`, asserting its report and `to` hold the log grant
 /// of `FILE` dormant, and `to` no role but the schema owner when `owner` holds.
-fn assert_dormant(rt: &SimRuntime, (from, to): (&str, &str), owner: bool) {
+fn assert_dormant(rt: &SimRuntime, from: &str, to: &str, owner: bool) {
     let src = open::opened(rt, FILE, &Log::new(granted_log()), &open::options(2));
     let read = "from g in catalog::grants where g.privilege == \"read\" select g.id";
     let id = answer(&src, read);
@@ -519,12 +519,12 @@ fn assert_dormant(rt: &SimRuntime, (from, to): (&str, &str), owner: bool) {
 fn a_dormant_grant_stays_dormant_through_a_dump_and_restore_once_its_role_exists() {
     let mut sim = Sim::with_files(7, Config::default(), owner_only(&granted()));
     process::run(&mut sim, |rt| {
-        assert_dormant(&rt, (DUMP, COPY), true);
+        assert_dormant(&rt, DUMP, COPY, true);
         let copy = open::opened(&rt, COPY, &Log::new(granted_log()), &open::options(2));
         copy.role_authority().create_role("web").unwrap();
         run(&copy, "dump to \"again\"").unwrap();
         copy.close().unwrap();
-        assert_dormant(&rt, ("again", "third.adt"), false);
+        assert_dormant(&rt, "again", "third.adt", false);
     });
 }
 
@@ -1210,7 +1210,8 @@ fn a_restore_with_any_op_failed_publishes_all_or_nothing() {
         &base,
         11,
         FAILURES,
-        (&pinned, &publishes),
+        &pinned,
+        &publishes,
         &workload,
         &mut |failed| {
             let label = format!("op {} {}", failed.at, failed.struck);

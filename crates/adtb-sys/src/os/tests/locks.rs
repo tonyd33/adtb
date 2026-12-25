@@ -52,7 +52,8 @@ impl Threads for Told {
 /// Run `wait` on a thread that finds `guard`'s lock held, and `release` the guard `held` later.
 /// Returns the processor time the waiting thread used and its yields.
 fn waited<G>(
-    (guard, release): (G, impl FnOnce(G)),
+    guard: G,
+    release: impl FnOnce(G),
     held: Duration,
     wait: impl FnOnce(&Told) + Send,
 ) -> (Duration, usize) {
@@ -90,19 +91,19 @@ fn a_thread_that_waits_for_a_held_lock_uses_no_processor() {
     let waits = [
         (
             "lock",
-            waited((lock.lock(&rt), drop), HELD, |t| drop(lock.lock(t))),
+            waited(lock.lock(&rt), drop, HELD, |t| drop(lock.lock(t))),
         ),
         (
             "read",
-            waited((rw.write(&rt), drop), HELD, |t| drop(rw.read(t))),
+            waited(rw.write(&rt), drop, HELD, |t| drop(rw.read(t))),
         ),
         (
             "write",
-            waited((rw.read(&rt), drop), HELD, |t| drop(rw.write(t))),
+            waited(rw.read(&rt), drop, HELD, |t| drop(rw.write(t))),
         ),
         (
             "park",
-            waited((parks.lock(&rt), drop), HELD, |t| drop(parks.lock(t))),
+            waited(parks.lock(&rt), drop, HELD, |t| drop(parks.lock(t))),
         ),
     ];
     for (what, (used, yields)) in waits {
@@ -127,17 +128,17 @@ fn a_lock_whose_holder_panics_goes_to_the_thread_that_waits() {
     let rt = runtime();
     let lock = Lock::new(7);
     let rw = RwLock::new(8);
-    waited((lock.lock(&rt), poison), Duration::ZERO, |t| {
+    waited(lock.lock(&rt), poison, Duration::ZERO, |t| {
         assert_eq!(7, *lock.lock(t));
     });
-    waited((rw.write(&rt), poison), Duration::ZERO, |t| {
+    waited(rw.write(&rt), poison, Duration::ZERO, |t| {
         assert_eq!(8, *rw.read(t));
     });
-    waited((rw.write(&rt), poison), Duration::ZERO, |t| {
+    waited(rw.write(&rt), poison, Duration::ZERO, |t| {
         assert_eq!(8, *rw.write(t));
     });
     let parks = ParkLock::new(9);
-    waited((parks.lock(&rt), poison), Duration::ZERO, |t| {
+    waited(parks.lock(&rt), poison, Duration::ZERO, |t| {
         assert_eq!(9, *parks.lock(t));
     });
 }
@@ -153,6 +154,6 @@ fn a_thread_reads_a_lock_it_holds_shared_while_a_writer_waits() {
     };
     // A reader queued behind the writer needs the writer asleep.
     let asleep = Duration::from_millis(20);
-    waited((rw.read(&rt), again), asleep, |t| *rw.write(t) = 10);
+    waited(rw.read(&rt), again, asleep, |t| *rw.write(t) = 10);
     assert_eq!(10, *rw.read(&rt));
 }

@@ -103,9 +103,11 @@ fn parks_to(wanted: u64, state: &(AtomicU64, Changes), threads: &Parks) -> u64 {
 
 /// Start thread `n`, which raises the count of `state` `times` times, announcing each.
 fn raising_parked(
-    (n, times): (u64, usize),
+    n: u64,
+    times: usize,
     state: &Arc<(AtomicU64, Changes)>,
-    (table, parked): (&Table, &'static AtomicUsize),
+    table: &Table,
+    parked: &'static AtomicUsize,
 ) -> thread::JoinHandle<()> {
     let (state, table) = (state.clone(), table.clone());
     thread::spawn(move || {
@@ -177,7 +179,7 @@ fn a_parked_wait_ends_after_the_last_of_two_changes() {
         let state = Arc::new((AtomicU64::new(0), Changes::default()));
         let table = Table::default();
         let threads = Parks::new(0, &table, parked);
-        let raises = raising_parked((1, 2), &state, (&table, parked));
+        let raises = raising_parked(1, 2, &state, &table, parked);
         assert_eq!(2, parks_to(2, &state, &threads));
         raises.join().unwrap();
     });
@@ -190,7 +192,7 @@ fn an_announcement_unparks_every_parked_thread() {
         let state = Arc::new((AtomicU64::new(0), Changes::default()));
         let table = Table::default();
         let threads = Parks::new(0, &table, parked);
-        let raises = raising_parked((1, 1), &state, (&table, parked));
+        let raises = raising_parked(1, 1, &state, &table, parked);
         let other = state.clone();
         let waits = thread::spawn(move || parks_to(1, &other, &Parks::new(2, &table, parked)));
         assert_eq!(1, parks_to(1, &state, &threads));

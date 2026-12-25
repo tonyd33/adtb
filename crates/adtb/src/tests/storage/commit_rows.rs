@@ -105,7 +105,8 @@ fn sent(rt: &SimRuntime, session: &RoleSession<SimRuntime>, text: &str) -> Compl
 fn write_over_session(
     rt: &SimRuntime,
     db: &Database<SimRuntime>,
-    (first, bound): (i64, bool),
+    first: i64,
+    bound: bool,
     seen: &Mutex<Seen>,
 ) {
     let authority = db.role_authority();
@@ -281,7 +282,7 @@ fn crashed_round(sim: &mut Sim, round: u64) -> Seen {
             let (db, rt_w, seen) = (db.clone(), rt.clone(), shared.clone());
             rt.spawn("writer", move || {
                 if w >= 2 {
-                    return write_over_session(&rt_w, &db, (first + w, w == 3), &seen);
+                    return write_over_session(&rt_w, &db, first + w, w == 3, &seen);
                 }
                 for id in (first + w..).step_by(usize::try_from(WRITERS).unwrap()) {
                     seen.lock().unwrap().running.insert(rt_w.current(), id);

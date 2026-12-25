@@ -146,12 +146,14 @@ fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
 /// source of that schema.
 fn drawn(
     seed: u64,
-    (reach, kind, way): (Reach, Kind, usize),
+    reach: Reach,
+    kind: Kind,
+    way: usize,
 ) -> Result<Option<(Source, Migration)>, String> {
     let case = schemas::case(seed, 0);
     let source = applied(&Source::default(), &corpus::migration(&case.decls())?)?
         .map_err(|why| format!("the checker refuses the schema: {why:?}"))?;
-    let m = case.shaped(seed, (kind, reach, way), 2);
+    let m = case.shaped(seed, kind, reach, way, 2);
     let m = m.and_then(|m| m.prefix(1));
     Ok(
         m.filter(|m| m.ops().iter().any(|o| o.reach() == Some(reach)))
@@ -174,7 +176,7 @@ fn each_structural_shape_applies_as_predicted() {
                     if hits == wanted() {
                         break;
                     }
-                    match drawn(seed, (reach, kind, way)) {
+                    match drawn(seed, reach, kind, way) {
                         Ok(Some((source, m))) => match judged(&source, &m) {
                             Ok(was_named) => {
                                 hits += 1;

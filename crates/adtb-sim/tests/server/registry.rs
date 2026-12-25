@@ -990,7 +990,7 @@ fn one_worker(seed: u64, body: impl FnOnce(&SimRuntime, &Conn, &Conn)) -> Vec<St
 
 /// Begin a transaction on `a`, write row `row` in it and submit from `b` a call that waits on
 /// that write. Returns the transaction and the waiting call.
-fn written(rt: &SimRuntime, (a, b): (&Conn, &Conn), row: i64) -> (TxnId, Task<SimRuntime>) {
+fn written(rt: &SimRuntime, a: &Conn, b: &Conn, row: i64) -> (TxnId, Task<SimRuntime>) {
     let begin = a.begin().expect("a Begin is admitted");
     let t = loop {
         if let Some(id) = answered_begin(&begin) {
@@ -1021,7 +1021,7 @@ fn written(rt: &SimRuntime, (a, b): (&Conn, &Conn), row: i64) -> (TxnId, Task<Si
 #[test]
 fn a_commit_queued_behind_a_read_at_zero_capacity_runs_once_the_read_is_cancelled() {
     let rows = one_worker(31, |rt, a, b| {
-        let (t, waiter) = written(rt, (a, b), 1);
+        let (t, waiter) = written(rt, a, b, 1);
         let hold = a.request(t, Kind::Hold, 1).expect("the read is admitted");
         let ran = (0..200).any(|_| {
             let formed = matches!(hold.observe(Waker::noop()), Observation::Layout(_));
@@ -1057,7 +1057,7 @@ fn a_commit_queued_behind_a_read_at_zero_capacity_runs_once_the_read_is_cancelle
 #[test]
 fn the_idle_limit_ends_a_transaction_held_by_a_read_at_zero_capacity() {
     let rows = one_worker(32, |rt, a, b| {
-        let (t, waiter) = written(rt, (a, b), 2);
+        let (t, waiter) = written(rt, a, b, 2);
         let hold = a.request(t, Kind::Hold, 2).expect("the read is admitted");
         let commit = a
             .request(t, Kind::Commit, 2)

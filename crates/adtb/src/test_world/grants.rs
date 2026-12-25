@@ -35,7 +35,8 @@ pub(crate) fn deploy_fields<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
-    (name, ctor): (&str, &str),
+    name: &str,
+    ctor: &str,
     fields: Vec<(&str, Value)>,
 ) {
     let (r, c) = catalog_relation(catalog.schema(), name, ctor);

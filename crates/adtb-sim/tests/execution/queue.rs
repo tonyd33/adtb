@@ -308,7 +308,7 @@ fn engine_calls_run_wait_and_are_refused_as_the_queues_rules_say() {
                 },
             )
             .unwrap();
-            queue_run(&rt, seed, (&db, &gate), &met);
+            queue_run(&rt, seed, &db, &gate, &met);
         });
         assert_eq!(Outcome::Finished, outcome, "seed {seed}");
     }
@@ -332,7 +332,8 @@ fn engine_calls_run_wait_and_are_refused_as_the_queues_rules_say() {
 fn queue_run(
     rt: &SimRuntime,
     seed: u64,
-    (db, gate): (&Database<SimRuntime>, &Gate),
+    db: &Database<SimRuntime>,
+    gate: &Gate,
     met: &std::sync::Mutex<(admission::Met, [usize; 3])>,
 ) {
     let mut rng = Rng::new(seed);

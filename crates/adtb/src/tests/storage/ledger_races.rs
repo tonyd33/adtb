@@ -141,8 +141,10 @@ struct Reached {
 fn writer(
     rt: &SimRuntime,
     db: &Database<SimRuntime>,
-    (seed, w): (u64, u64),
-    (seen, ended): (&Mutex<Seen>, &AtomicBool),
+    seed: u64,
+    w: u64,
+    seen: &Mutex<Seen>,
+    ended: &AtomicBool,
 ) {
     let mut rng = Rng::new(seed * 100 + w);
     for n in 0.. {
@@ -325,7 +327,7 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
             let (seen, ended) = (seen.clone(), ended.clone());
             let threads = rt.clone();
             threads.spawn(&format!("writer {w}"), move || {
-                writer(&rt, &db, (seed, w), (&seen, &ended));
+                writer(&rt, &db, seed, w, &seen, &ended);
             })
         })
         .collect();

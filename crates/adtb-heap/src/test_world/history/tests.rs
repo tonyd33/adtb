@@ -667,7 +667,9 @@ fn sees<R: Runtime>(
     txns: &Transactions<R>,
     pager: &Pager<R>,
     pinned: &Pinned,
-    (at, h, heap): (Tid, &Header, HeapNo),
+    at: Tid,
+    h: &Header,
+    heap: HeapNo,
 ) -> Result<bool, PageError> {
     let reader = txns.reader_at(pager, pinned);
     let seen = reader.sees(&h.writers);
@@ -695,7 +697,7 @@ fn rows<R: Runtime>(
     }
     let mut out = Vec::new();
     for (v, heap) in versions {
-        if !sees(txns, pager, pinned, (v.tid, &v.header, heap))? {
+        if !sees(txns, pager, pinned, v.tid, &v.header, heap)? {
             continue;
         }
         let same = seen.entry(v.header.writers).or_default();
@@ -723,7 +725,7 @@ fn probe<R: Runtime>(
 ) -> Result<Option<Vec<Value>>, Error> {
     for e in index.probe_ctor(pager, key, ctor)? {
         let walked = walk(pager, current.id(), sum, e.tid, |l, _| {
-            sees(txns, pager, pinned, (l.tid, &l.header, current.id()))
+            sees(txns, pager, pinned, l.tid, &l.header, current.id())
         })?;
         if let Some((l, row)) = walked
             && l.heap == current.id()
@@ -737,7 +739,7 @@ fn probe<R: Runtime>(
             continue;
         }
         if let Some(v) = past.read(pager, e.tid)?
-            && sees(txns, pager, pinned, (v.tid, &v.header, past.id()))?
+            && sees(txns, pager, pinned, v.tid, &v.header, past.id())?
         {
             return Ok(Some(v.row));
         }

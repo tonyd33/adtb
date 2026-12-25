@@ -286,19 +286,16 @@ fn run(case: Case, (i, j): (usize, usize)) -> Ran {
         let db = e.database();
         let setup = seeded(&rt, &e);
         let mut mapper = match case.mapper {
-            Mapper::Read => Txn::start(
-                &rt,
-                &e,
-                (1, Kind::ReadOnly),
-                of_the_mapper,
-                vec![read_counters()],
-            ),
+            Mapper::Read => {
+                let reqs = vec![read_counters()];
+                Txn::start(&rt, &e, 1, Kind::ReadOnly, of_the_mapper, reqs)
+            }
             Mapper::Commit => {
                 let reqs = vec![Req::Commit];
-                Txn::start(&rt, &e, (1, Kind::ReadWrite), of_a_commit, reqs)
+                Txn::start(&rt, &e, 1, Kind::ReadWrite, of_a_commit, reqs)
             }
         };
-        let txn = |on, reqs| Side::Txn(Txn::start(&rt, &e, (2, Kind::ReadWrite), on, reqs));
+        let txn = |on, reqs| Side::Txn(Txn::start(&rt, &e, 2, Kind::ReadWrite, on, reqs));
         let text = |t: &str| Req::Text(t.to_owned());
         let update = "update c in cells.Even where c.id == 1 set Even { c with n: 1 }";
         let mut racer = match case.racer {
@@ -604,10 +601,10 @@ fn an_incomplete_walk_marks_nothing_and_leaves_its_record_to_a_later_mapping() {
         let db = e.database();
         seeded(&rt, &e);
         let reqs = vec![read_counters()];
-        let mut mapper = Txn::start(&rt, &e, (1, Kind::ReadOnly), of_the_mapper, reqs);
+        let mut mapper = Txn::start(&rt, &e, 1, Kind::ReadOnly, of_the_mapper, reqs);
         let (k, v) = COMMITTED;
         let reqs = vec![Req::Append(k, v), Req::Commit];
-        let mut commit = Txn::start(&rt, &e, (2, Kind::ReadWrite), of_a_commit, reqs);
+        let mut commit = Txn::start(&rt, &e, 2, Kind::ReadWrite, of_a_commit, reqs);
         let ((page, damage), _) = refused(&e);
         let heap = db
             .testing()

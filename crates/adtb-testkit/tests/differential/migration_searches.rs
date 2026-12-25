@@ -218,7 +218,9 @@ impl Walk {
     fn hashes(
         &self,
         folded: &Source,
-        (pinned, bodies, gone): (&AtomicUsize, &AtomicUsize, &AtomicUsize),
+        pinned: &AtomicUsize,
+        bodies: &AtomicUsize,
+        gone: &AtomicUsize,
     ) -> Option<String> {
         let schema = |s: &Source| s.check().map(|c| c.schema().clone()).ok();
         let (Some(applied), Some(replayed)) = (schema(&self.source), schema(folded)) else {
@@ -259,7 +261,7 @@ impl Walk {
             }
         }
         let pins: Vec<_> = chained.iter().map(|(_, r)| *r).zip(&self.schemas).collect();
-        if let Err(e) = pinned_at(&mut sim, &self.log, &pins, (pinned, bodies, gone)) {
+        if let Err(e) = pinned_at(&mut sim, &self.log, &pins, pinned, bodies, gone) {
             return Some(e);
         }
         match adtb::version_hash(folded) {
@@ -299,7 +301,9 @@ fn pinned_at(
     sim: &mut Sim,
     log: &[String],
     pins: &[([u8; 32], &Schema)],
-    (pinned, bodies, gone): (&AtomicUsize, &AtomicUsize, &AtomicUsize),
+    pinned: &AtomicUsize,
+    bodies: &AtomicUsize,
+    gone: &AtomicUsize,
 ) -> Result<(), String> {
     let (last_hash, last) = pins[pins.len() - 1];
     let now = field_names(last);
@@ -511,7 +515,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
         }
         let whole = walk
             .replays(&folded, 1)
-            .or_else(|| walk.hashes(&folded, (&pinned, &bodies, &gone)))
+            .or_else(|| walk.hashes(&folded, &pinned, &bodies, &gone))
             .map(|finding| Failed {
                 seed,
                 k: replayed() * STRETCH,

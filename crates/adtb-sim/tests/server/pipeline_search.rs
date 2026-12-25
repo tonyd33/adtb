@@ -252,7 +252,7 @@ enum Answer {
 
 /// Returns each state `from` may be in once `r`, stopped by `stop`, was answered `got`; `ended`
 /// once its session was terminated before its answer was taken.
-fn left(from: &State, r: &Request, (stop, ended): (Stop, bool), got: &Answer) -> Vec<State> {
+fn left(from: &State, r: &Request, stop: Stop, ended: bool, got: &Answer) -> Vec<State> {
     let (want, next) = from.after(r);
     let at = match r {
         Request::Text(_) => At::Text,
@@ -505,7 +505,7 @@ impl Case<'_> {
     /// Send a batch of requests of transaction `id` through `by` at once, stop some, and take
     /// the states `states` the transaction may be in past each answer. Returns whether its
     /// session was terminated.
-    fn batch(&mut self, (by, id): (&Conn, TxnId), states: &mut Vec<State>, row: i64) -> bool {
+    fn batch(&mut self, by: &Conn, id: TxnId, states: &mut Vec<State>, row: i64) -> bool {
         let mut holder = (self.rng.below(2) == 0).then(|| {
             let other = self.bound();
             let txn = self.begin(&other);
@@ -560,7 +560,7 @@ impl Case<'_> {
                 Ok(task) => answer(&self.rt, &task),
             };
             let mut next: Vec<State> = (states.iter())
-                .flat_map(|s| left(s, &r, (stop, ended), &got))
+                .flat_map(|s| left(s, &r, stop, ended, &got))
                 .collect();
             next.sort();
             next.dedup();
@@ -570,7 +570,7 @@ impl Case<'_> {
                  met gives: {states:#?}",
                 self.what
             );
-            self.meet(&r, &got, (&mut declared, &mut lost));
+            self.meet(&r, &got, &mut declared, &mut lost);
             *states = next;
         }
         if let Some((other, txn)) = holder {
@@ -588,7 +588,8 @@ impl Case<'_> {
         &mut self,
         r: &Request,
         got: &Answer,
-        (declared, lost): (&mut BTreeSet<usize>, &mut BTreeSet<usize>),
+        declared: &mut BTreeSet<usize>,
+        lost: &mut BTreeSet<usize>,
     ) {
         let items = match r {
             Request::Text(items) => items.as_slice(),
@@ -644,9 +645,9 @@ impl Case<'_> {
         let mut by = self.bound();
         let id = self.begin(&by);
         for row in 1..STOOD {
-            if self.batch((&by, id), &mut states, row) {
+            if self.batch(&by, id, &mut states, row) {
                 by = self.bound();
-                self.settle((&by, id), &mut states);
+                self.settle(&by, id, &mut states);
             }
         }
         let read = Request::Text(vec![Item::ReadAll]);
@@ -655,7 +656,7 @@ impl Case<'_> {
             .expect("it is sent");
         let got = answer(&self.rt, &task);
         states = (states.iter())
-            .flat_map(|s| left(s, &read, (Stop::Never, false), &got))
+            .flat_map(|s| left(s, &read, Stop::Never, false, &got))
             .collect();
         assert!(
             !states.is_empty(),
@@ -696,7 +697,7 @@ impl Case<'_> {
     }
 
     /// Read through `by` once the requests of the terminated session have let go of `id`.
-    fn settle(&mut self, (by, id): (&Conn, TxnId), states: &mut Vec<State>) {
+    fn settle(&mut self, by: &Conn, id: TxnId, states: &mut Vec<State>) {
         let read = Request::Text(vec![Item::ReadAll]);
         let busy = rejected(RejectReason::TransactionBusy);
         for _ in 0..10_000 {
@@ -709,7 +710,7 @@ impl Case<'_> {
                 Ok(task) => answer(&self.rt, &task),
             };
             *states = (states.iter())
-                .flat_map(|s| left(s, &read, (Stop::Never, false), &got))
+                .flat_map(|s| left(s, &read, Stop::Never, false, &got))
                 .collect();
             assert!(
                 !states.is_empty(),

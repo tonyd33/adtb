@@ -136,7 +136,8 @@ fn missing(hits: &BTreeMap<Kind, usize>, wanted: usize) -> Vec<&'static str> {
 fn walked(
     seed: u64,
     wanted: usize,
-    (hits, narrowed): (&mut BTreeMap<Kind, usize>, &mut usize),
+    hits: &mut BTreeMap<Kind, usize>,
+    narrowed: &mut usize,
 ) -> Result<(), String> {
     let mut case = schemas::case(seed, 0);
     let first = corpus::migration(&case.decls())?;
@@ -185,7 +186,7 @@ fn a_revert_right_after_a_migration_of_each_kind_restores_the_source_before_it()
         if missing(&hits, wanted).is_empty() && narrowed > 0 {
             break;
         }
-        if let Err(e) = walked(seed, wanted, (&mut hits, &mut narrowed)) {
+        if let Err(e) = walked(seed, wanted, &mut hits, &mut narrowed) {
             failures.push(format!("seed {seed}: {e}"));
         }
     }
@@ -333,7 +334,9 @@ fn held_back(source: &Source, t: &str) -> Result<bool, String> {
 fn walked_later(
     seed: u64,
     wanted: usize,
-    (hits, refused, renamed): (&mut BTreeMap<(Kind, Kind), usize>, &mut usize, &mut usize),
+    hits: &mut BTreeMap<(Kind, Kind), usize>,
+    refused: &mut usize,
+    renamed: &mut usize,
 ) -> Result<(), String> {
     let mut case = schemas::case(seed, 0);
     let first = corpus::migration(&case.decls())?;
@@ -397,7 +400,7 @@ fn a_revert_of_a_constructor_change_after_a_later_one_leaves_the_later_one_alone
         if short(&hits).is_empty() && renamed > 0 {
             break;
         }
-        if let Err(e) = walked_later(seed, wanted, (&mut hits, &mut refused, &mut renamed)) {
+        if let Err(e) = walked_later(seed, wanted, &mut hits, &mut refused, &mut renamed) {
             failures.push(format!("seed {seed}: {e}"));
         }
     }

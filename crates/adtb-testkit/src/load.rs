@@ -169,7 +169,7 @@ impl<'a> Sets<'a> {
         rows.iter()
             .filter_map(|v| match version.change() {
                 None => Some(v.clone()),
-                Some(change) => match changed(self.from, *r, v, change) {
+                Some((suffix, micros)) => match changed(self.from, *r, v, suffix, micros) {
                     Some(c) => Some(c),
                     None => version.of_unchanged().then(|| v.clone()),
                 },
@@ -314,12 +314,7 @@ fn tuple(writes: &[String]) -> String {
 
 /// Returns `row` of relation `rel` with `suffix` appended to each field outside the key that
 /// is text and `micros` added to each that is an instant, or `None` when it has no such field.
-fn changed(
-    schema: &Schema,
-    rel: RelId,
-    row: &Value,
-    (suffix, micros): (&str, i64),
-) -> Option<Value> {
+fn changed(schema: &Schema, rel: RelId, row: &Value, suffix: &str, micros: i64) -> Option<Value> {
     let Value::Ctor(c, fs) = row else {
         panic!("a row is a constructor value")
     };

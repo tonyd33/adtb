@@ -31,7 +31,8 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
         &catalog,
         &pager,
         &txns,
-        ("migrations", "Migration"),
+        "migrations",
+        "Migration",
         vec![
             ("version", Value::I64(1)),
             ("hash", Value::Bytes(vec![7; 31])),
