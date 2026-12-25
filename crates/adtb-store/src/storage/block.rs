@@ -338,7 +338,8 @@ pub(crate) struct Batch {
     start: Lsn,
     seq: u64,
     epoch: u64,
-    blocks: u32,
+    /// The checksum of each of its blocks.
+    sums: Vec<u32>,
     /// Whole records once `accept` builds the batch, and never changed after.
     data: Vec<u8>,
     /// The page size of the file the log belongs to.
@@ -353,7 +354,7 @@ impl Batch {
     }
 
     pub(crate) fn end(&self, block: usize) -> Lsn {
-        self.start.plus(u64::from(self.blocks) * block as u64)
+        self.start.plus((self.sums.len() * block) as u64)
     }
 
     /// Returns each record of the batch with its LSN, decoding each as it is reached.
@@ -408,6 +409,8 @@ pub enum LogProblem {
     Malformed,
     /// A valid block another file's log wrote.
     Foreign,
+    /// A block of an accepted batch that recovery read again and got other bytes of.
+    Changed,
     /// Page `pid` carried LSN `page`, on the page or as a record's previous LSN, which no retained
     /// record wrote, past the finding's LSN: the last record the log holds for the page before it
     /// or, with none, the end of the log recovery kept. The log lost the record that wrote it.
@@ -474,32 +477,42 @@ impl Scan {
 
 /// Returns the batch whose first block is at `start`, if it is whole and verifies.
 pub(crate) fn batch_at<S: LogSource>(img: &mut LogImage<S>, start: Lsn) -> Option<Batch> {
-    accept(img, start, None).ok()
+    accept(img, start, None, None).ok()
 }
 
+/// Why no batch is accepted, with the block that decides it.
 enum Refusal {
     Unreadable(Lsn),
-    NotAccepted,
+    NotAccepted(Lsn),
 }
 
+/// Returns the batch whose first block is at `pos`, one more than `prev` in sequence, if it is
+/// whole and verifies; with `sums`, only if each of its blocks also has the checksum there.
 fn accept<S: LogSource>(
     img: &mut LogImage<S>,
     pos: Lsn,
     prev: Option<u64>,
+    sums: Option<&[u32]>,
 ) -> Result<Batch, Refusal> {
     let block = img.block as u64;
+    let mut read = Vec::new();
+    let mut same = |b: &[u8]| {
+        let sum = u32::from_le_bytes(array_at(b, CHECKSUM));
+        read.push(sum);
+        sums.is_none_or(|sums| sums.get(read.len() - 1) == Some(&sum))
+    };
     let first_block = match img.slot(pos) {
         Slot::Bytes(b) => b,
-        Slot::Missing => return Err(Refusal::NotAccepted),
+        Slot::Missing => return Err(Refusal::NotAccepted(pos)),
         Slot::Unreadable => return Err(Refusal::Unreadable(pos)),
     };
     let first = match read_block(pos, &first_block) {
-        BlockState::Valid(h, data) => (h, data),
-        _ => return Err(Refusal::NotAccepted),
+        BlockState::Valid(h, data) if same(&first_block) => (h, data),
+        _ => return Err(Refusal::NotAccepted(pos)),
     };
     let (h0, d0) = first;
     if h0.file_id != img.file_id || h0.index != 0 || prev.is_some_and(|p| h0.seq != p + 1) {
-        return Err(Refusal::NotAccepted);
+        return Err(Refusal::NotAccepted(pos));
     }
     let full = payload(img.block);
     let mut data = d0.to_vec();
@@ -508,31 +521,32 @@ fn accept<S: LogSource>(
         let at = pos.plus(u64::from(i) * block);
         let bytes = match img.slot(at) {
             Slot::Bytes(b) => b,
-            Slot::Missing => return Err(Refusal::NotAccepted),
+            Slot::Missing => return Err(Refusal::NotAccepted(at)),
             Slot::Unreadable => return Err(Refusal::Unreadable(at)),
         };
         let BlockState::Valid(h, d) = read_block(at, &bytes) else {
-            return Err(Refusal::NotAccepted);
+            return Err(Refusal::NotAccepted(at));
         };
         let agrees = h.seq == h0.seq
             && h.count == h0.count
             && h.epoch == h0.epoch
             && h.file_id == h0.file_id
-            && h.index == i;
+            && h.index == i
+            && same(&bytes);
         if !agrees || last_used != full {
-            return Err(Refusal::NotAccepted);
+            return Err(Refusal::NotAccepted(at));
         }
         data.extend_from_slice(d);
         last_used = usize::from(h.used);
     }
     if last_used == 0 {
-        return Err(Refusal::NotAccepted);
+        return Err(Refusal::NotAccepted(pos));
     }
     Ok(Batch {
         start: pos,
         seq: h0.seq,
         epoch: h0.epoch,
-        blocks: h0.count,
+        sums: read,
         decodes: decodes(&data, img.page_size),
         data,
         page_size: img.page_size,
@@ -602,11 +616,7 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
 /// Returns a gap at `end` when a block of the segment holding `end`, below `from`, was written
 /// for a position at or past `end`: a batch lost to a misdirected write lies in its own segment.
 /// Returns the first block there the device failed to read, when no gap precedes it.
-pub(super) fn misplaced_below<S: LogSource>(
-    img: &mut LogImage<S>,
-    from: Lsn,
-    end: Lsn,
-) -> Option<LogFinding> {
+fn misplaced_below<S: LogSource>(img: &mut LogImage<S>, from: Lsn, end: Lsn) -> Option<LogFinding> {
     let base = end.get() - end.get() % img.segment;
     let below: Vec<Lsn> = img
         .blocks_from(Lsn::from_raw(base))
@@ -615,34 +625,70 @@ pub(super) fn misplaced_below<S: LogSource>(
     below.into_iter().find_map(|at| landed_at(img, at, end))
 }
 
-/// Give `visit` each batch of `img` from the one starting at `from` to `end`, and read nothing
-/// past it. Fail with the start of the first batch before `end` that is not accepted.
-///
-/// Preconditions:
-/// - A [`scan`] of `img` from `from` ended at `end`.
-pub(super) fn each_batch<S: LogSource>(
-    img: &mut LogImage<S>,
+/// The log recovery replays: an image and what recovery's own scan of it accepted.
+#[derive(Debug)]
+pub(super) struct Accepted<S> {
+    img: LogImage<S>,
     from: Lsn,
-    end: Lsn,
-    mut visit: impl FnMut(&Batch),
-) -> Result<(), LogFinding> {
-    let (mut pos, mut prev) = (from, None);
-    while pos < end {
-        let batch = accept(img, pos, prev).map_err(|refused| match refused {
-            Refusal::Unreadable(lsn) => LogFinding {
-                lsn,
-                problem: LogProblem::Unreadable,
-            },
-            Refusal::NotAccepted => LogFinding {
-                lsn: pos,
-                problem: LogProblem::Gap,
-            },
-        })?;
-        pos = batch.end(img.block);
-        prev = Some(batch.seq);
-        visit(&batch);
+    scan: Scan,
+    /// The checksum of each block of the batches accepted, in order.
+    sums: Vec<u32>,
+}
+
+impl<S: LogSource> Accepted<S> {
+    /// Scan `img` for recovery from the batch starting at `from`. Fail with the finding that
+    /// stops recovery.
+    pub(super) fn scan(mut img: LogImage<S>, from: Lsn) -> Result<Self, LogFinding> {
+        let mut sums = Vec::new();
+        let scan = scan(&mut img, from, Mode::Recovery, |batch, _| {
+            sums.extend_from_slice(&batch.sums);
+        });
+        match (scan.fatal).or_else(|| misplaced_below(&mut img, from, scan.end)) {
+            Some(stop) => Err(stop),
+            None => Ok(Accepted {
+                img,
+                from,
+                scan,
+                sums,
+            }),
+        }
     }
-    Ok(())
+
+    pub(super) fn found(&self) -> &Scan {
+        &self.scan
+    }
+
+    pub(super) fn into_findings(self) -> Vec<LogFinding> {
+        self.scan.findings
+    }
+
+    pub(super) fn image(&self) -> &LogImage<S> {
+        &self.img
+    }
+
+    /// Read each batch accepted again and give it to `visit`. Fail at the first block the device
+    /// fails or gives other bytes of, giving `visit` no batch from the one holding it on.
+    pub(super) fn each_batch(&mut self, mut visit: impl FnMut(&Batch)) -> Result<(), LogFinding> {
+        let (mut pos, mut prev) = (self.from, None);
+        let mut sums = self.sums.as_slice();
+        while !sums.is_empty() {
+            let batch = accept(&mut self.img, pos, prev, Some(sums)).map_err(|r| match r {
+                Refusal::Unreadable(lsn) => LogFinding {
+                    lsn,
+                    problem: LogProblem::Unreadable,
+                },
+                Refusal::NotAccepted(lsn) => LogFinding {
+                    lsn,
+                    problem: LogProblem::Changed,
+                },
+            })?;
+            pos = batch.end(self.img.block);
+            prev = Some(batch.seq);
+            sums = &sums[batch.sums.len()..];
+            visit(&batch);
+        }
+        Ok(())
+    }
 }
 
 /// Read the batches of `img` from the batch starting at `from`, and classify what lies past them.
@@ -663,7 +709,7 @@ pub(super) fn scan<S: LogSource>(
     let blank_is_zero = read_block(from, &vec![0; img.block]) == BlockState::Zero;
     loop {
         loop {
-            match accept(img, pos, prev) {
+            match accept(img, pos, prev, None) {
                 Ok(b) => {
                     pos = b.end(img.block);
                     prev = Some(b.seq);
@@ -687,7 +733,7 @@ pub(super) fn scan<S: LogSource>(
                     }
                     break;
                 }
-                Err(Refusal::NotAccepted) => break,
+                Err(Refusal::NotAccepted(_)) => break,
             }
         }
         if !gapped {

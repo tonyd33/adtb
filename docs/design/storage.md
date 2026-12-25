@@ -1092,9 +1092,12 @@ end of the log below the batch it starts from, and stops as above at a
 block there holding from one of its sectors a block valid only for a
 position at or past the end. An unreadable log block in
 the range recovery reads also stops it, and the open fails with an I/O
-failure naming that block, not as damage to the log. A listing of the
-log's directory, or an open of a segment, that the device fails ends
-the open with an I/O failure naming that path.
+failure naming that block, not as damage to the log. Recovery reads each
+batch it accepted a second time to replay it: a block unreadable then
+fails the open in the same way, and a block that then reads otherwise,
+by its checksum, refuses the open as damage naming that block. A
+listing of the log's directory, or an open of a segment, that the
+device fails ends the open with an I/O failure naming that path.
 
 Before it zeroes the tail, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow
@@ -1118,10 +1121,11 @@ is on the device and not a stale kernel cache.
 
 A read of the log at open, by recovery or by the open's reads of the
 retained log, holds of it one chunk of 64 KiB, one batch and one
-decoded record at a time. A batch this build writes holds under
-256 KiB of records, then the records of one call of each thread
-appending and those logged outside a page change, such as a
-checkpoint's (§10.1), whatever a transaction writes.
+decoded record at a time, and recovery 4 bytes more for each block it
+accepted. A batch this build writes holds under 256 KiB of records,
+then the records of one call of each thread appending and those logged
+outside a page change, such as a checkpoint's (§10.1), whatever a
+transaction writes.
 
 Postcondition: after recovery the file holds every commit whose batch
 was accepted, and the log tail past it is zeroed. Schema operators and

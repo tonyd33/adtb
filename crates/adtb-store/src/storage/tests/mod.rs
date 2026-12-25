@@ -6,8 +6,8 @@ use adtb_testkit::scratch::Scratch;
 use super::alloc::diff;
 use super::arming::Unarmed;
 use super::block::{
-    InMemory, LogFinding, LogImage, LogProblem, Mode, Unsettled, batch_at, frame, resolutions_from,
-    scan,
+    Accepted, InMemory, LogFinding, LogImage, LogProblem, Mode, Unsettled, batch_at, frame,
+    resolutions_from, scan,
 };
 use super::crc::{crc32c, crc32c_skipping};
 use super::error::{Damage, OpenError};
@@ -30,6 +30,7 @@ mod incarnation;
 mod mapping_race;
 mod pager;
 mod real_file;
+mod second_read;
 mod stamp_latch;
 
 const BLOCK: usize = 128;
@@ -1050,7 +1051,8 @@ const PLANTED: [Planted; 4] = [
 /// Space: each kind of block a scan reports, after a blank run of every length from one block to
 /// past a chunk's end, at a chunk's first, middle and last block and at the segment's last, read
 /// from memory and from segment files, scanned for recovery and verify; and the tail clear of
-/// each file, which leaves the log's batches and zeros every byte after them.
+/// each file whose log recovery accepts, which leaves the log's batches and zeros every byte
+/// after them.
 #[test]
 fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     use super::driver::Driver;
@@ -1095,7 +1097,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     }
 
     let mut sim = adtb_sim::Sim::new(1, adtb_sim::Config::default());
-    let mut cleared = 0;
+    let (mut cleared, mut refused) = (0, 0);
     let mut left = Vec::new();
     crate::test_world::finished(&mut sim, |rt| {
         let mut drv = Driver::alone(rt.clone());
@@ -1128,10 +1130,18 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                 ));
             }
             let mut segments = Segments::new("log".into(), TAIL_BLOCK, segment, [0; 16], 4096);
-            let mut img = image();
-            let found = scan(&mut img, Lsn::MIN, Mode::Recovery, |_, _| {});
-            assert_eq!(Lsn::from_raw(batches * block), found.end);
-            segments.clear_tail(&mut drv, &img, &found);
+            let stop = tail_expected(Mode::Recovery, batches, planted, at).fatal;
+            let log = match Accepted::scan(image(), Lsn::MIN) {
+                Ok(log) => log,
+                Err(f) => {
+                    refused += 1;
+                    assert_eq!(stop, Some(f), "{planted:?} at {at} after {batches}");
+                    continue;
+                }
+            };
+            assert_eq!(None, stop, "{planted:?} at {at} after {batches}");
+            assert_eq!(Lsn::from_raw(batches * block), log.found().end);
+            segments.clear_tail(&mut drv, &log);
             segments.close(&mut drv);
             let after = drv
                 .read(file, 0, segment as usize)
@@ -1152,7 +1162,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     );
     assert_eq!(4 * cases.len(), got.len());
     assert_eq!(want, got);
-    assert_eq!(cases.len(), cleared);
+    assert_eq!([cases.len() / 2; 2], [cleared, refused]);
     assert_eq!(
         Vec::<(Planted, u64, u64)>::new(),
         left,

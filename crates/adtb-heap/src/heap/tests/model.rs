@@ -480,11 +480,10 @@ fn unsettled(pager: &Pager<SimRuntime>, inventory: &Inventory<'_, SimRuntime>) -
 
 #[test]
 fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
-    const STEPS: u64 = 20;
     let (mut crashes, mut caught) = (0, 0);
-    for step in 0..profile::deep(STEPS) {
+    for seed in 0..profile::deep(2) {
         let mut sim = Sim::new(
-            step,
+            seed,
             Config {
                 switch_rate: 0.3,
                 ..Config::default()
@@ -542,15 +541,13 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
             done.store(true, Ordering::Relaxed);
             rt.join(flusher);
         };
-        let out = crash_loop(
-            &mut sim,
-            step,
-            Faults::none(512),
-            Rounds::new(1, 90_000, 130_000),
-            &mut |r| {
-                r.crash(Box::new(prune));
-            },
-            &mut |rt, _| {
+        sim.record();
+        finished(&mut sim, prune);
+        let recording = sim.recording();
+        for at in profile::spread(&recording.flushes(), 20) {
+            let files = recording.images(at, 1, seed).swap_remove(0);
+            let mut sim = Sim::with_files(seed, Config::default(), files);
+            finished(&mut sim, |rt| {
                 let db = Db::of(Storage::reopen(&rt, &roots).unwrap());
                 let inventory = Inventory {
                     sums: vec![Sum {
@@ -562,16 +559,20 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
                     ..Inventory::default()
                 };
                 caught += usize::from(unsettled(&db.pager, &inventory));
-                Reopen::found(verify_after_crash(&db.pager, &inventory))
-            },
-        );
-        crashes += out.crashed();
+                assert_eq!(
+                    Vec::<String>::new(),
+                    verify_after_crash(&db.pager, &inventory),
+                    "seed {seed}: a crash after {at} device events"
+                );
+            });
+            crashes += 1;
+        }
     }
-    assert_reached("a crash", crashes, profile::deep(9) as usize);
+    assert_reached("a crash", crashes, profile::deep(17) as usize);
     assert_reached(
-        "a run leaving entries to settle",
+        "a crash leaving entries to settle",
         caught,
-        profile::deep(2) as usize,
+        profile::deep(8) as usize,
     );
 }
 

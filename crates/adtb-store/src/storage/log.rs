@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
 
 use super::alloc::edits_by;
-use super::block::{LogImage, LogSource, Scan, Slot, blank_prefix, data_lsn, frame};
+use super::block::{Accepted, LogImage, LogSource, Slot, blank_prefix, data_lsn, frame};
 use super::create::parent;
 use super::driver::{Driver, Failed};
 use super::page::blank;
@@ -527,19 +527,19 @@ impl Segments {
 
     /// Returns whether [`Segments::clear_tail`] would find no block to zero and no segment to
     /// remove.
-    pub(super) fn tail_clear<S: LogSource>(&self, img: &LogImage<S>, s: &Scan) -> bool {
+    pub(super) fn tail_clear<S: LogSource>(&self, log: &Accepted<S>) -> bool {
+        let s = log.found();
         let base = s.end.get() - s.end.get() % self.segment;
-        img.bases().iter().all(|&b| b <= base) && s.used.is_none()
+        log.image().bases().iter().all(|&b| b <= base) && s.used.is_none()
     }
 
-    /// Zero every nonzero block of the log past the end `s`, a recovery scan of `img`, found and
-    /// remove later segments, then force both.
+    /// Zero every nonzero block past the end of `log` and remove later segments, then force both.
     pub(super) fn clear_tail<R: Runtime, S: LogSource>(
         &mut self,
         drv: &mut Driver<R>,
-        img: &LogImage<S>,
-        s: &Scan,
+        log: &Accepted<S>,
     ) {
+        let (img, s) = (log.image(), log.found());
         let end = s.end;
         let base = end.get() - end.get() % self.segment;
         if img.bases().contains(&base) {

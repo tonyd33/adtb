@@ -198,6 +198,9 @@ impl fmt::Display for LogFinding {
                     "the log block at LSN {at} was written by another file's log"
                 )
             }
+            LogProblem::Changed => {
+                write!(f, "the log block at LSN {at} read otherwise a second time")
+            }
             LogProblem::Unlogged { pid, page } => write!(
                 f,
                 "page {} holds LSN {}, which no record the log retains past LSN {at} wrote",

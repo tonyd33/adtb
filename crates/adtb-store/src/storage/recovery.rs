@@ -4,10 +4,7 @@ use std::collections::btree_map::Entry;
 use crate::runtime::{IoError, Runtime};
 
 use super::arming::Arming;
-use super::block::{
-    LogFinding, LogImage, LogProblem, LogSource, Mode, Scan, batch_at, each_batch, misplaced_below,
-    scan,
-};
+use super::block::{Accepted, LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, scan};
 use super::compaction::{self, Header};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
@@ -248,19 +245,19 @@ impl<R: Runtime> Pager<R> {
         let from = img
             .batch_start(redo)
             .ok_or_else(|| OpenError::Log(img.unread_at(redo)))?;
-        let s = scan(&mut img, from, Mode::Recovery, |_, _| {});
-        if let Some(f) = s.fatal.or_else(|| misplaced_below(&mut img, from, s.end)) {
-            return Err(OpenError::Log(f));
-        }
-        if s.first != Some(from) || s.end <= ck {
+        let block = img.block();
+        let mut log = Accepted::scan(img, from).map_err(OpenError::Log)?;
+        let s = log.found();
+        let end = s.end;
+        if s.first != Some(from) || end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
         }
-        if self.reads_only() && !self.recovered(&mut img, &s, from, redo)? {
+        let next = s.last_seq.expect("a batch was accepted") + 1;
+        if self.reads_only() && !self.recovered(&mut log, redo)? {
             return Err(OpenError::Unrecovered);
         }
-        self.log()
-            .resume(s.end, s.last_seq.expect("a batch was accepted") + 1);
-        self.evidence().recovered_to(&Replaying(()), s.end);
+        self.log().resume(end, next);
+        self.evidence().recovered_to(&Replaying(()), end);
         let mut replay = Replay {
             replaying: Replaying(()),
             redo,
@@ -269,13 +266,11 @@ impl<R: Runtime> Pager<R> {
             settled: BTreeMap::new(),
             applied: 0,
         };
-        let block = img.block();
-        let end = s.end;
         let (mut map, mut since) = (map, ck);
         let mut unproven = None;
         let mut closed = false;
         let mut broken = None;
-        each_batch(&mut img, from, end, |batch| {
+        log.each_batch(|batch| {
             if broken.is_some() {
                 return;
             }
@@ -314,9 +309,9 @@ impl<R: Runtime> Pager<R> {
         for (pid, damage) in std::mem::take(&mut replay.unverified) {
             self.damage(pid, damage);
         }
-        self.keep_log_findings(&s.findings);
+        self.keep_log_findings(&log.found().findings);
         if !self.reads_only() {
-            self.write_replayed(&img, &s);
+            self.write_replayed(&log);
         }
         assert!(
             self.dirty_table().snapshot().is_empty(),
@@ -326,45 +321,37 @@ impl<R: Runtime> Pager<R> {
             pages: self.count_file_groups(&replay.replaying),
             armed: self.arm(),
             recovery: Recovery {
-                end: s.end,
+                end,
                 applied: replay.applied,
-                log: s.findings,
+                log: log.into_findings(),
                 damaged: self.damaged().into_iter().collect(),
                 closed,
             },
         })
     }
 
-    /// Clear the log past the end `s`, a recovery scan of `img`, found and write every page
-    /// replayed.
-    fn write_replayed<S: LogSource>(&self, img: &LogImage<S>, s: &Scan) {
+    /// Clear the file's log past the end of `log` and write every page replayed.
+    fn write_replayed<S: LogSource>(&self, log: &Accepted<S>) {
         {
             let mut segments = self.segments().lock(self.rt());
-            self.io(|d| segments.clear_tail(d, img, s));
+            self.io(|d| segments.clear_tail(d, log));
         }
         self.flush_pages(usize::MAX);
     }
 
-    /// Returns whether recovery has nothing to write: the log `s` accepted from `from` holds no
-    /// record of a page at or past `redo` and nothing past its end, and the file header holds
-    /// every stale block found.
-    fn recovered<S: LogSource>(
-        &self,
-        img: &mut LogImage<S>,
-        s: &Scan,
-        from: Lsn,
-        redo: Lsn,
-    ) -> Result<bool, OpenError> {
-        let block = img.block();
+    /// Returns whether recovery has nothing to write: `log` holds no record of a page at or past
+    /// `redo` and nothing past its end, and the file header holds every stale block found.
+    fn recovered<S: LogSource>(&self, log: &mut Accepted<S>, redo: Lsn) -> Result<bool, OpenError> {
+        let block = log.image().block();
         let mut replays = false;
-        each_batch(img, from, s.end, |batch| {
+        log.each_batch(|batch| {
             replays |= (batch.records(block))
                 .any(|r| r.is_ok_and(|(lsn, r)| lsn >= redo && r.page().is_some()));
         })
         .map_err(OpenError::Log)?;
-        let stale = (s.findings.iter()).filter(|f| f.problem == LogProblem::Stale);
+        let stale = (log.found().findings.iter()).filter(|f| f.problem == LogProblem::Stale);
         Ok(!replays
-            && self.segments().lock(self.rt()).tail_clear(img, s)
+            && self.segments().lock(self.rt()).tail_clear(log)
             && !self.header().keep_log_findings(self.rt(), stale))
     }
 
