@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 
 use adtb_lang::limit::Limit;
 
-/// The most bytes a call may hold to wait in a queue. Every text within the text byte bound is to
-/// check to less, else no queue ever admits it.
+/// The most bytes a call may hold to wait in a queue.
 pub static LARGEST_CALL: Limit = Limit::new(64 << 20);
 
 /// Whose a call is, in whose share of a queue it counts.

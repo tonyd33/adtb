@@ -444,11 +444,11 @@ fn start<R: Runtime>(
     bound: Bound,
     call: Call<R>,
 ) -> Result<(Arc<run::Ctx<R>>, frame::Frame), Error> {
-    let Bound {
+    let ir::BoundParts {
         program,
         caller,
         values: params,
-    } = bound;
+    } = bound.into_parts();
     let store = Arc::new(call.store.narrowed(program.reads())?);
     let mut env = frame::Frame::unit(program.vars());
     for (v, x) in params {

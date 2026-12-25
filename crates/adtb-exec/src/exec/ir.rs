@@ -368,9 +368,28 @@ impl Program {
 /// A program with a value for each parameter it declares.
 #[derive(Debug)]
 pub struct Bound {
+    program: Arc<Program>,
+    caller: Option<super::Val>,
+    values: Vec<(Var, super::Val)>,
+}
+
+/// What a [`Bound`] program held.
+pub(super) struct BoundParts {
     pub(super) program: Arc<Program>,
+    /// The value `Caller` denotes, if the statement has one.
     pub(super) caller: Option<super::Val>,
+    /// The value of each parameter the program declares.
     pub(super) values: Vec<(Var, super::Val)>,
+}
+
+impl Bound {
+    pub(super) fn into_parts(self) -> BoundParts {
+        BoundParts {
+            program: self.program,
+            caller: self.caller,
+            values: self.values,
+        }
+    }
 }
 
 struct Lower<'a> {

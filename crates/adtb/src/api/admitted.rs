@@ -14,8 +14,8 @@ use super::{Entered, Error, TxnId};
 /// The bytes a queued call's metadata counts for besides its text and arguments.
 pub(super) const CALL_BYTES: usize = 256;
 
-/// A checked program the database and the admission queue's byte bound admit, with where it
-/// queues. Only [`Engine::admit_program`] builds one.
+/// A checked program the database admits, holding no more than a call may wait with, with where
+/// it queues. Only [`Engine::admit_program`] builds one.
 pub(super) struct Admitted {
     prepared: Prepared,
     entry: Entry,

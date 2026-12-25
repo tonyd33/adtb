@@ -37,7 +37,7 @@ enum Cause {
     Ungranted,
     /// The call reads a file outside `file_roots`.
     Outside,
-    /// The call alone holds more than the admission queue's byte bound.
+    /// The call alone holds more than a call may wait with.
     PastByteBound,
     /// The role loses the privilege of the call while the call waits in the queue.
     Revoked,
