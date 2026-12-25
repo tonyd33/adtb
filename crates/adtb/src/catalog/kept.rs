@@ -11,6 +11,7 @@ use adtb_store::storage::Pager;
 
 use super::keyed::{self, Key, Writer};
 use super::roots::{self, RootsRow};
+use super::roots_heap::SeenRow;
 use super::{Catalog, Error, ROOTS};
 
 /// The only encoding of a kept row's constructor and fields this engine reads.
@@ -104,7 +105,7 @@ impl Catalog {
         let rows = self.roots.rows(pager, txns, &hold, None);
         drop(hold);
         let mut out = Vec::new();
-        for (_, _, row) in rows? {
+        for SeenRow { row, .. } in rows? {
             match row {
                 RootsRow::Kept {
                     relation,

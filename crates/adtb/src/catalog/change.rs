@@ -13,6 +13,7 @@ use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
     stored, type_id,
 };
+use super::rows::IndexHead;
 use super::{Broken, Error, ctor_relations, row_type, rows};
 use crate::exec;
 
@@ -42,13 +43,21 @@ pub(super) fn fields(schema: &Schema, r: RelId, c: u32) -> Vec<Field> {
         .collect()
 }
 
+/// How an index is stored.
+#[derive(Debug, PartialEq, Eq)]
+struct IndexShape {
+    id: u64,
+    unique: bool,
+    ctors: Vec<CatCtorId>,
+}
+
 /// How a relation is stored: each constructor's id and fields, each index's id, whether it is
 /// unique and its constructor ids, and the key field ids, in stored order, of each relation its
 /// fields reach through `Key`.
 #[derive(Debug, PartialEq, Eq)]
 struct Shape {
     ctors: Vec<(CatCtorId, Vec<Field>)>,
-    indexes: Vec<(u64, bool, Vec<CatCtorId>)>,
+    indexes: Vec<IndexShape>,
     keys: KeyIds,
 }
 
@@ -108,10 +117,18 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
             .ctors
             .push((ctor_id(schema, r, c), fields(schema, r, c)));
     }
-    for (id, (r, unique, ctors)) in rows::index_heads(schema) {
+    for (
+        id,
+        IndexHead {
+            rel: r,
+            unique,
+            ctors,
+        },
+    ) in rows::index_heads(schema)
+    {
         let ctors = ctors.iter().map(|&c| ctor_id(schema, r, c)).collect();
         if let Some(shape) = out.get_mut(&rel_id(schema, r)) {
-            shape.indexes.push((id, unique, ctors));
+            shape.indexes.push(IndexShape { id, unique, ctors });
         }
     }
     out
@@ -150,19 +167,35 @@ pub(super) fn rewritten(
         .collect()
 }
 
+/// A field of a constructor of a relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct RowField {
+    pub(super) rel: CatRelId,
+    pub(super) ctor: CatCtorId,
+    pub(super) field: CatFieldId,
+}
+
+/// A field of a constructor of a type held as a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ValueField {
+    pub(super) ty: CatTypeId,
+    pub(super) ctor: CatCtorId,
+    pub(super) field: CatFieldId,
+}
+
 /// What one operator's data map gives beyond the fields and constructors it keeps.
 #[derive(Default)]
 pub(super) struct Moved {
     /// The value of each field a kept constructor gains, from the row before the operator, by
     /// relation id, constructor id and field id.
-    pub fills: BTreeMap<(CatRelId, CatCtorId, CatFieldId), Box<Fill<'static>>>,
+    pub fills: BTreeMap<RowField, Box<Fill<'static>>>,
     /// The rows of the constructors the operator creates, by relation id and constructor id.
     pub routed: BTreeMap<(CatRelId, CatCtorId), Vec<Vec<Value>>>,
     /// The constructors, by relation id and constructor id, whose rows `routed` holds.
     pub consumed: BTreeSet<(CatRelId, CatCtorId)>,
     /// The value of each field a constructor of a type held as a value gains, from the fields of
     /// the value before the operator, by type id, constructor id and field id.
-    pub values: BTreeMap<(CatTypeId, CatCtorId, CatFieldId), Box<Fill<'static>>>,
+    pub values: BTreeMap<ValueField, Box<Fill<'static>>>,
     /// The route of each value of a constructor the operator replaces, of a type held as a
     /// value, by type id and constructor id.
     pub routes: BTreeMap<(CatTypeId, CatCtorId), Box<Route>>,
@@ -283,7 +316,13 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
             let cid = ctor_id(b, rb, cb);
             let rows = match ctor_index(a, ra, cid) {
                 Some(ca) => {
-                    let fill = |fid| moved.fills.get(&(rid, cid, fid));
+                    let fill = |fid| {
+                        moved.fills.get(&RowField {
+                            rel: rid,
+                            ctor: cid,
+                            field: fid,
+                        })
+                    };
                     match carried(&types, ra, ca, rb, cb, &ctors[&cid], fill) {
                         Ok(rows) => rows,
                         Err(Failed::Refused(e)) => {
@@ -335,7 +374,7 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
 struct Types<'m> {
     a: &'m Schema,
     b: &'m Schema,
-    values: &'m BTreeMap<(CatTypeId, CatCtorId, CatFieldId), Box<Fill<'static>>>,
+    values: &'m BTreeMap<ValueField, Box<Fill<'static>>>,
     routes: &'m BTreeMap<(CatTypeId, CatCtorId), Box<Route>>,
     tags: &'m BTreeMap<(CatTypeId, CatCtorId), Option<CatCtorId>>,
 }
@@ -514,14 +553,16 @@ fn keyed<'m>(types: &Types<'m>, ra: RelRef, rb: RelRef) -> Result<Option<Plan<'m
 /// A declared type and its arguments.
 type Instance<'t> = (TypeId, &'t [Ty]);
 
+/// A declared type two types are, with the definition and arguments of each.
+struct SameType<'t> {
+    id: CatTypeId,
+    was: Instance<'t>,
+    is: Instance<'t>,
+}
+
 /// Returns the catalog id of the declared type `ta` of `a`, with the definition and arguments of
 /// `ta` and of `tb` of `b`, when both are that declared type.
-fn same_type<'t>(
-    a: &Schema,
-    ta: &'t Ty,
-    b: &Schema,
-    tb: &'t Ty,
-) -> Option<(CatTypeId, Instance<'t>, Instance<'t>)> {
+fn same_type<'t>(a: &Schema, ta: &'t Ty, b: &Schema, tb: &'t Ty) -> Option<SameType<'t>> {
     let (
         Ty::Data {
             def: da, args: aa, ..
@@ -534,7 +575,11 @@ fn same_type<'t>(
         return None;
     };
     let tid = type_id(a, *da)?;
-    (type_id(b, *db) == Some(tid)).then_some((tid, (*da, aa.as_slice()), (*db, ab.as_slice())))
+    (type_id(b, *db) == Some(tid)).then_some(SameType {
+        id: tid,
+        was: (*da, aa.as_slice()),
+        is: (*db, ab.as_slice()),
+    })
 }
 
 /// Returns how a value of type `ra` of `types.a` becomes one of the same declared type `rb` of
@@ -543,7 +588,12 @@ fn same_type<'t>(
 /// `None` when `ra` and `rb` are not one declared type.
 fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Failed> {
     let (a, b) = (types.a, types.b);
-    let Some((tid, (da, aa), (db, ab))) = same_type(a, ra, b, rb) else {
+    let Some(SameType {
+        id: tid,
+        was: (da, aa),
+        is: (db, ab),
+    }) = same_type(a, ra, b, rb)
+    else {
         return Ok(None);
     };
     let ctors_b = exec::stored_ctors(b, rb);
@@ -571,7 +621,13 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
                 .iter()
                 .map(|(name, t)| {
                     let fid = field_id(b, db, cb as u32, name);
-                    if let Some(f) = fid.and_then(|f| types.values.get(&(tid, id, f))) {
+                    if let Some(f) = fid.and_then(|f| {
+                        types.values.get(&ValueField {
+                            ty: tid,
+                            ctor: id,
+                            field: f,
+                        })
+                    }) {
                         return Ok(Part::Filled(f.as_ref()));
                     }
                     let at = fields_a
@@ -598,7 +654,11 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
 fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
     let (a, b) = (types.a, types.b);
     let (ra, rb) = (repr(a, ta), repr(b, tb));
-    let (tid, (da, _), _) = same_type(a, &ra, b, &rb)?;
+    let SameType {
+        id: tid,
+        was: (da, _),
+        ..
+    } = same_type(a, &ra, b, &rb)?;
     let ctors_b = exec::stored_ctors(b, &rb);
     let at = |id: CtorId| ctors_b.iter().position(|(c, _)| *c == id).map(|k| k as u32);
     let images = exec::stored_ctors(a, &ra)

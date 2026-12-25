@@ -361,7 +361,8 @@ impl<'a, R: Runtime> Testing<'a, R> {
     /// Returns the vacuums of the catalog's rows heap finished since open, and the slots they
     /// freed.
     pub fn rows_vacuumed(self) -> (u64, u64) {
-        self.db.tested_db().rows_vacuumed()
+        let freed = self.db.tested_db().rows_vacuumed();
+        (freed.vacuums, freed.slots)
     }
 
     /// Returns how many commits of the plans of registered calls another replan or registration

@@ -10,6 +10,7 @@ use crate::exec::{Grant, Held, Val};
 use crate::runtime::Runtime;
 
 use super::eval::{Arena, Eff, Effects, Env, Stmt};
+use super::keyed::KeyRow;
 use super::schema::RefField;
 use super::{Counts, Error};
 
@@ -21,6 +22,12 @@ pub(super) type Row = ((RelId, u32), Val);
 pub(super) struct ChangeSet {
     plus: Held<BTreeSet<Row>>,
     minus: Held<BTreeSet<Row>>,
+}
+
+/// How many rows of each constructor a statement inserts and deletes.
+pub(super) struct RowCounts {
+    pub(super) inserted: Counts,
+    pub(super) deleted: Counts,
 }
 
 impl ChangeSet {
@@ -71,7 +78,7 @@ impl ChangeSet {
     }
 
     /// Returns how many rows of each constructor it inserts, then deletes.
-    pub(super) fn counts(&self) -> (Counts, Counts) {
+    pub(super) fn counts(&self) -> RowCounts {
         let count = |rows: &BTreeSet<Row>| {
             let mut out = Counts::new();
             for (rc, _) in rows {
@@ -79,7 +86,10 @@ impl ChangeSet {
             }
             out
         };
-        (count(&self.plus), count(&self.minus))
+        RowCounts {
+            inserted: count(&self.plus),
+            deleted: count(&self.minus),
+        }
     }
 }
 
@@ -101,7 +111,7 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Derive the delete actions of the written effects, form the statement's change set,
     /// apply it, and check it at the statement boundary.
-    pub(super) fn boundary(&self, written: Effects) -> Result<(Counts, Counts), Error> {
+    pub(super) fn boundary(&self, written: Effects) -> Result<RowCounts, Error> {
         let deleted = self.deleted(&written)?;
         let set = self.change_set(written, &deleted)?;
         drop(deleted);
@@ -236,7 +246,7 @@ impl<R: Runtime> Stmt<'_, R> {
         for (r, k) in gone.iter() {
             let row = match pre_rows.get(&(*r, k.clone())) {
                 Some(u) => Some(u.clone()),
-                None => self.by_key(*r, k)?.map(|(_, _, u)| u),
+                None => self.by_key(*r, k)?.map(|KeyRow { row: u, .. }| u),
             };
             if let Some(u) = row {
                 set.delete(*r, u)?;

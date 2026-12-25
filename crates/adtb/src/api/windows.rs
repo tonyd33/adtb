@@ -17,7 +17,7 @@ use crate::runtime::Runtime;
 use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 
 use super::cause::{Corruption, Failure};
-use super::settings::Settings;
+use super::settings::{Settings, StatsWindows};
 use super::verify::Verifier;
 use super::{Error, OpenError, OpenOptions, corrupt, micros};
 
@@ -58,11 +58,18 @@ fn ends(rows: &[WindowRow]) -> i64 {
     rows.iter().map(WindowRow::end).max().unwrap_or(i64::MIN)
 }
 
+/// A window closed or held, `end` past its last instant.
+#[derive(Clone, Copy, Debug)]
+struct Ended {
+    start: i64,
+    end: i64,
+}
+
 /// What the file held of `sys::query_windows` as the database opened.
 #[derive(Debug, Default)]
 pub(super) struct Held {
-    /// The start and end of the last window held.
-    last: Option<(i64, i64)>,
+    /// The last window held.
+    last: Option<Ended>,
     /// The earliest end of a window held.
     oldest: Option<i64>,
 }
@@ -79,22 +86,32 @@ impl Held {
         let windows = windows_of(kept, id)
             .map_err(|row| corrupt(Corruption::Finding(row.clone(), not_a_window())))?;
         Ok(Held {
-            last: (windows.last_key_value()).map(|(&s, rows)| (s, ends(rows))),
+            last: (windows.last_key_value()).map(|(&s, rows)| Ended {
+                start: s,
+                end: ends(rows),
+            }),
             oldest: windows.values().map(|rows| ends(rows)).min(),
         })
     }
 }
 
+/// The open window.
+#[derive(Clone, Copy, Debug)]
+struct Opened {
+    start: i64,
+    length: i64,
+}
+
 /// Where the windows are, in microseconds.
 #[derive(Debug)]
 struct State {
-    /// The start and length of the open window, `None` while the length setting is 0.
-    open: Option<(i64, i64)>,
+    /// The open window, `None` while the length setting is 0.
+    open: Option<Opened>,
     /// The length a window opening now takes, and how long past its end a window is kept.
     length: i64,
     keep: i64,
-    /// The start and end of the last window closed or held.
-    last: Option<(i64, i64)>,
+    /// The last window closed or held.
+    last: Option<Ended>,
     /// The earliest end of a window the file holds, `None` when it holds none.
     oldest: Option<i64>,
     /// The rows of each window closed that the file does not hold yet, by start.
@@ -143,7 +160,7 @@ impl<R: Runtime> Windows<R> {
         let schema = verifier.catalog.schema();
         let table = engine_relation(schema, engine_rel::QUERY_WINDOWS);
         let layout = WindowLayout::new(schema).map_err(corrupt)?;
-        let (length, keep) = settings.stats();
+        let StatsWindows { length, keep } = settings.stats();
         let now = micros(verifier.pager.wall());
         let mut state = State {
             open: None,
@@ -203,7 +220,9 @@ impl<R: Runtime> Windows<R> {
         }
         st.length = length;
         match st.open {
-            Some((start, _)) => self.close(&mut st, start, now.saturating_sub(start).max(0)),
+            Some(Opened { start, .. }) => {
+                self.close(&mut st, start, now.saturating_sub(start).max(0));
+            }
             None => drop(self.verifier.db.close_window(now, 0)),
         }
         st.open = st.opening(now);
@@ -216,7 +235,7 @@ impl<R: Runtime> Windows<R> {
         let now = micros(self.verifier.pager.wall());
         let st = self.state.lock(&self.verifier.rt);
         match st.open {
-            Some((start, length)) => {
+            Some(Opened { start, length }) => {
                 let left = start.saturating_add(length).saturating_sub(now);
                 Duration::from_micros(left.max(0).unsigned_abs())
             }
@@ -230,12 +249,15 @@ impl<R: Runtime> Windows<R> {
         let now = micros(self.verifier.pager.wall());
         let mut st = self.state.lock(&self.verifier.rt);
         match st.open {
-            Some((start, length)) if start.saturating_add(length) <= now => {
+            Some(Opened { start, length }) if start.saturating_add(length) <= now => {
                 self.close(&mut st, start, length);
                 let end = start.saturating_add(length);
                 st.open = (st.length > 0).then(|| {
                     let skipped = now.saturating_sub(end) / st.length;
-                    (end.saturating_add(skipped * st.length), st.length)
+                    Opened {
+                        start: end.saturating_add(skipped * st.length),
+                        length: st.length,
+                    }
                 });
             }
             Some(_) => {}
@@ -255,7 +277,7 @@ impl<R: Runtime> Windows<R> {
     pub(super) fn close_early(&self) -> Result<(), Error> {
         let now = micros(self.verifier.pager.wall());
         let mut st = self.state.lock(&self.verifier.rt);
-        if let Some((start, _)) = st.open {
+        if let Some(Opened { start, .. }) = st.open {
             self.close(&mut st, start, now.saturating_sub(start).max(0));
         }
         st.open = st.opening(now);
@@ -266,7 +288,10 @@ impl<R: Runtime> Windows<R> {
     /// Owe the file the rows of the window from `start` of length `length`.
     fn close(&self, st: &mut State, start: i64, length: i64) {
         let rows = self.verifier.db.close_window(start, length);
-        st.last = Some((start, start.saturating_add(length)));
+        st.last = Some(Ended {
+            start,
+            end: start.saturating_add(length),
+        });
         if !rows.is_empty() {
             st.owed.insert(start, rows);
         }
@@ -367,11 +392,14 @@ impl<R: Runtime> Windows<R> {
 impl State {
     /// Returns the window opening at `now`: of the length setting, starting after the last window
     /// closed or held, `None` for a length of 0.
-    fn opening(&self, now: i64) -> Option<(i64, i64)> {
+    fn opening(&self, now: i64) -> Option<Opened> {
         let start = match self.last {
-            Some((s, end)) => now.max(end).max(s.saturating_add(1)),
+            Some(Ended { start: s, end }) => now.max(end).max(s.saturating_add(1)),
             None => now,
         };
-        (self.length > 0).then_some((start, self.length))
+        (self.length > 0).then_some(Opened {
+            start,
+            length: self.length,
+        })
     }
 }

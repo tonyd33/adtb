@@ -34,10 +34,17 @@ struct Cut {
     head: Option<Digest>,
 }
 
-fn span(d: &Descriptor) -> (i64, i64) {
+/// The least and the greatest `seq` of an entry.
+#[derive(Clone, Copy)]
+struct SeqSpan {
+    lo: i64,
+    hi: i64,
+}
+
+fn span(d: &Descriptor) -> SeqSpan {
     let lo = d.seqs.iter().copied().min().unwrap_or(i64::MAX);
     let hi = d.seqs.iter().copied().max().unwrap_or(i64::MIN);
-    (lo, hi)
+    SeqSpan { lo, hi }
 }
 
 fn at(p: At) -> String {
@@ -76,8 +83,8 @@ fn cut(
     let splits = |m: i64| {
         (ledger.descriptors.iter())
             .map(span)
-            .filter(|&(lo, hi)| lo <= m && m < hi)
-            .map(|(lo, _)| lo)
+            .filter(|&SeqSpan { lo, hi }| lo <= m && m < hi)
+            .map(|SeqSpan { lo, .. }| lo)
             .min()
     };
     if splits(n).is_some() {
@@ -147,7 +154,7 @@ fn cut(
                 held.len()
             ));
         }
-        if held.iter().any(|d| span(d).1 > n) {
+        if held.iter().any(|d| span(d).hi > n) {
             break;
         }
         head = Some(Digest::of(s));

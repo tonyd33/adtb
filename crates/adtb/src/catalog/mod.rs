@@ -87,8 +87,8 @@ use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
 pub(crate) use codec::{
     Codec, Ctor, Decode, Field, Fields, GrantKind, IdField, Kind, Listed, MigrationRow,
-    NonNegative, Relation, RoleGrant, RoleRow, Row, SettingRow, Sum, ctor_fields, field, listed,
-    nullary, payload, relation, sum,
+    NonNegative, Relation, RoleGrant, RoleRow, Row, SettingRow, StoredPosition, Sum, ctor_fields,
+    field, listed, nullary, payload, relation, sum,
 };
 #[cfg(test)]
 pub(crate) use codec::{Coded, coded, testing};
@@ -103,7 +103,7 @@ pub use grants::Dormant;
 pub(crate) use hosts::ExecFailure;
 use hosts::classify;
 pub(crate) use ids::engine_relation;
-use indexed::Indexes;
+use indexed::{HeldIndex, Indexes};
 pub(crate) use kept::{KeptField, KeptRow};
 pub(crate) use keyed::Writer;
 pub(crate) use keying::{IndexKeys, element_types};
@@ -117,7 +117,7 @@ pub(crate) use operators::{MigrationOpRow, OpClauseRow};
 #[cfg(any(test, feature = "testing"))]
 pub use oplog::chained;
 pub use oplog::version_hash;
-pub(crate) use oplog::{Hash, VersionHash, chained_last, unchained};
+pub(crate) use oplog::{Hash, Unchained, VersionHash, chained_last, unchained};
 use read::{Snapshot, delete_keyed, delete_rows};
 pub(crate) use readers::{HeldKeys, Read, Reader, Stale, source_at, stale};
 pub(crate) use root::Changing;
@@ -141,7 +141,7 @@ use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, s
 use readers::{Judged, Pending, Readers};
 use root::Root;
 use roots::RootsRow;
-use roots_heap::Roots;
+use roots_heap::{Roots, SeenRow};
 use transaction::Change;
 
 /// The name of the schema owner's role, the grantor of every log grant.
@@ -258,6 +258,14 @@ impl From<mvcc::Error> for Error {
     }
 }
 
+/// A grant by its grantee, its privilege and its target.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct GrantOf {
+    pub(crate) grantee: String,
+    pub(crate) privilege: Privilege,
+    pub(crate) target: String,
+}
+
 /// The relations of one database file, the system and catalog relations and those its
 /// migrations declare, stored as heaps with their key, unique and plain indexes.
 pub(crate) struct Catalog {
@@ -281,7 +289,7 @@ pub(crate) struct Catalog {
     /// `None` for a catalog that could not be read.
     ledger: Option<Ledger>,
     /// The grantee, privilege and target of each grant [`Catalog::replay_holding`] keeps dormant.
-    held: BTreeSet<(String, Privilege, String)>,
+    held: BTreeSet<GrantOf>,
     /// The catalog rows of the objects of `source`, once read.
     objects: Arc<OnceLock<Rows>>,
 }
@@ -516,7 +524,7 @@ fn named<R: Runtime>(
         let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
         let rows = roots.rows(pager, txns, &hold, None);
         drop(hold);
-        rows?.into_iter().map(|(_, _, row)| row).collect()
+        rows?.into_iter().map(|SeenRow { row, .. }| row).collect()
     };
     let mut out = Named::default();
     for row in rows {
@@ -874,7 +882,7 @@ impl Catalog {
                 index_ctors(held, &spec),
             );
             let keys = index_keys(held, normal.as_ref(), &spec, &Arc::default())?;
-            stored.push((id, (spec, index, keys)));
+            stored.push((id, HeldIndex { spec, index, keys }));
         }
         let stored: Indexes = stored.into_iter().collect();
         let kept = Kept::open(
@@ -1029,12 +1037,12 @@ impl Catalog {
         let rebuilt = next
             .indexes
             .iter()
-            .filter(|(id, (_, index, _))| {
+            .filter(|(id, HeldIndex { index, .. })| {
                 self.indexes
                     .get(id)
-                    .is_some_and(|(_, was, _)| was.tree().root() != index.tree().root())
+                    .is_some_and(|h| h.index.tree().root() != index.tree().root())
             })
-            .map(|(_, (_, index, _))| Quarantine::Index(index.tree().owner()));
+            .map(|(_, HeldIndex { index, .. })| Quarantine::Index(index.tree().owner()));
         dropped
             .filter(|o| !held.contains(o))
             .chain(rebuilt)
@@ -1112,7 +1120,7 @@ impl Catalog {
             .indexes
             .get(&id)
             .unwrap_or_else(|| panic!("the catalog holds index {id}"))
-            .1
+            .index
     }
 
     /// Returns the pages the schema and the visibility of every row are read from: the catalog's
@@ -1163,7 +1171,7 @@ impl Catalog {
         let indexes = self
             .indexes
             .values()
-            .map(|(spec, index, keys)| {
+            .map(|HeldIndex { spec, index, keys }| {
                 let ctors = spec
                     .ctors
                     .iter()
@@ -1205,7 +1213,7 @@ impl Catalog {
             .collect();
         planned(
             self.schema(),
-            self.indexes.values().map(|(s, _, _)| s),
+            self.indexes.values().map(|HeldIndex { spec: s, .. }| s),
             &heaps,
         )
     }

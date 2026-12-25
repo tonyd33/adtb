@@ -10,18 +10,34 @@ use crate::write::{Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text,
 
 use super::super::{Entered, Error, Position, TxnId};
 
+/// A row to insert, or to delete.
+#[derive(Clone, Debug)]
+struct Change {
+    rel: RelId,
+    insert: bool,
+    row: Val,
+}
+
 #[derive(Default)]
 pub(super) struct Changes {
-    rows: Vec<(RelId, bool, Val)>,
+    rows: Vec<Change>,
 }
 
 impl Changes {
     pub(super) fn insert(&mut self, relation: RelId, row: Val) {
-        self.rows.push((relation, true, row));
+        self.rows.push(Change {
+            rel: relation,
+            insert: true,
+            row,
+        });
     }
 
     pub(super) fn delete(&mut self, relation: RelId, row: Val) {
-        self.rows.push((relation, false, row));
+        self.rows.push(Change {
+            rel: relation,
+            insert: false,
+            row,
+        });
     }
 
     /// Apply the rows in `tx`, charging the statement to `grant`, or when `None` to one of the
@@ -39,7 +55,7 @@ impl Changes {
         let mut terms = Terms::default();
         let mut params = Vec::new();
         let mut changes = Vec::new();
-        for (rel, insert, row) in &self.rows {
+        for Change { rel, insert, row } in &self.rows {
             let ty = Ty::Set(Box::new(Ty::Data {
                 def: e.schema().relation(*rel).elem_def,
                 args: Vec::new(),
@@ -99,12 +115,21 @@ pub(super) fn run_under<R: Runtime, T>(
     })
 }
 
+/// What a run in a write transaction returns once it commits.
+pub(super) struct RunCommitted<T> {
+    pub(super) value: T,
+    /// The commit's.
+    pub(super) at: Position,
+    /// The attempts made.
+    pub(super) attempts: u32,
+}
+
 /// Run `body` as [`run`] does in a write transaction. Returns its value, the commit's position
 /// and the attempts made.
 pub(super) fn run_committed<R: Runtime, T>(
     e: &Entered<'_, R>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
-) -> Result<(T, Position, u32), Error> {
+) -> Result<RunCommitted<T>, Error> {
     let mut attempts = 0;
     let begin = &mut |e: &Entered<'_, R>, id| {
         attempts += 1;
@@ -116,7 +141,11 @@ pub(super) fn run_committed<R: Runtime, T>(
         Ok(())
     })?;
     let at = at.expect("a run that returns has committed");
-    Ok((value, Position::from(at), attempts))
+    Ok(RunCommitted {
+        value,
+        at: Position::from(at),
+        attempts,
+    })
 }
 
 /// Run `body` as [`run`] does in a write transaction begun in the order of replans, committing

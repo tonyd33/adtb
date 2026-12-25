@@ -69,10 +69,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Waker;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use verify::HeldRows;
 
 use adtb_file::Disk;
 use adtb_lang::check::{Bundles, Compiled};
-use adtb_lang::evolve::{Logged, Privilege, Source};
+use adtb_lang::evolve::{Logged, Source};
 use adtb_lang::ids::engine_rel;
 use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
@@ -80,7 +81,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
-use crate::catalog::{self, Catalog, saturated};
+use crate::catalog::{self, Catalog, GrantOf, saturated};
 use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
@@ -124,7 +125,7 @@ pub use txn::{AdHocTransaction, Committed, Evaluated, TextResults, TxnCallOption
 pub use txn_id::TxnId;
 pub use typed::{BundleDef, Callable, CtorRelation, Key, Pending, Rows};
 
-use settings::Settings;
+use settings::{Sampling, Settings};
 use sized::Sized;
 use statements::Halted;
 use stop::Stops;
@@ -163,7 +164,7 @@ pub struct CreateOptions {
     pub(crate) after: Option<storage::Position>,
     /// Whether open replays as a restore, and the grantee, privilege and target of each grant
     /// it keeps dormant though its role exists. A grant to a role that does not exist is dormant.
-    pub(crate) replay: Option<BTreeSet<(String, Privilege, String)>>,
+    pub(crate) replay: Option<BTreeSet<GrantOf>>,
     page_size: Option<u32>,
 }
 
@@ -792,7 +793,11 @@ impl Database<adtb_sys::os::OsRuntime> {
     ) -> Result<Database, OpenError> {
         entry(|marked| {
             let path = path.as_ref();
-            let (mut held, dir, name) = file::Held::take(path, options.create.is_some())?;
+            let file::Taken {
+                lock: mut held,
+                dir,
+                name,
+            } = file::Held::take(path, options.create.is_some())?;
             let options = &Sized::of(options, adtb_sys::os::host)?;
             let rt = os_runtime(&dir, options.workers());
             let opened = Engine::open(
@@ -855,8 +860,11 @@ pub fn verify_ledger_file(
     archives: &[&str],
 ) -> Result<Vec<String>, VerifyFileError> {
     entry(|_| {
-        let (_held, dir, name) =
-            file::Held::take_reading(path.as_ref()).map_err(VerifyFileError::Open)?;
+        let file::Taken {
+            lock: _held,
+            dir,
+            name,
+        } = file::Held::take_reading(path.as_ref()).map_err(VerifyFileError::Open)?;
         let options = &OpenOptions::default();
         let options = &Sized::of(options, adtb_sys::os::host).map_err(VerifyFileError::Open)?;
         chain::verify_closed(
@@ -950,7 +958,10 @@ fn setup_of<R: Runtime>(
     txns: Transactions<R>,
     options: &Sized<'_>,
 ) -> Setup<R> {
-    let (memory, grant) = options.query_memory();
+    let sized::Memory {
+        budget: memory,
+        per_query: grant,
+    } = options.query_memory();
     let bindings = catalog.bindings();
     Setup {
         schema,
@@ -1061,8 +1072,11 @@ impl<R: Runtime> Engine<R> {
         let compiled = catalog.checking().clone();
         let schema = compiled.shared_schema().clone();
         let normal = migrate::normal(&compiled)?;
-        let (findings, windows, volatile) =
-            verify::held_rows(&catalog, &pager, &txns, &schema, options, true)?;
+        let HeldRows {
+            findings,
+            windows,
+            volatile,
+        } = verify::held_rows(&catalog, &pager, &txns, &schema, options, true)?;
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
         let db = write::Database::new(
             rt.clone(),
@@ -1123,7 +1137,7 @@ impl<R: Runtime> Engine<R> {
         ));
         db.watch_activity(activity.clone());
         let process = activity.issue_process(started);
-        let (every, keep) = parts.settings.sampling();
+        let Sampling { every, keep } = parts.settings.sampling();
         activity.waits().configure(every, keep);
 
         parts.settings.keep_rows(&db);
@@ -1230,7 +1244,7 @@ impl<R: Runtime> Engine<R> {
         drop(mark_open_damage(&pager, opening, &catalog, &txns));
         let clog_damaged = pager.whole_cause().is_some();
         let writable = !pager.opens_unwritten();
-        catalog.set_query_memory(options.query_memory().0);
+        catalog.set_query_memory(options.query_memory().budget);
         diverged(&catalog, log)?;
         let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
         let opened = micros(pager.wall());
@@ -1314,7 +1328,11 @@ impl<R: Runtime> Engine<R> {
         for c in &registered {
             c.explained(&mut bundles);
         }
-        let (findings, windows, mut volatile) = migrated
+        let HeldRows {
+            findings,
+            windows,
+            mut volatile,
+        } = migrated
             .then(|| verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged))?;
         volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
         let retained = if writable {

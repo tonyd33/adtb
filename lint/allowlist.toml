@@ -567,7 +567,7 @@
 "crates/adtb/src/write/check.rs" = 1
 
 [write_collections]
-"crates/adtb/src/delta/admission.rs" = 4
+"crates/adtb/src/delta/admission.rs" = 3
 "crates/adtb/src/write/apply.rs" = 4
 "crates/adtb/src/write/change.rs" = 5
 "crates/adtb/src/write/check.rs" = 6

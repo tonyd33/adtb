@@ -13,6 +13,7 @@ use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
 use adtb_sys::worker::{HeldWait, OwnThread};
 
+use crate::catalog::Unchained;
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Denier, Field, Fields, IdField, KeptField, KeptRow,
     MigrationRow, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field, listed,
@@ -200,10 +201,19 @@ fn not_two_ints(group: &str) -> Rot {
     }
 }
 
+/// The integers of a kept row of no constructor.
+struct TwoInts {
+    first: i64,
+    second: i64,
+}
+
 /// Returns the two integers of `row`, a kept row of no constructor.
-fn two_ints(row: &KeptRow) -> Result<(i64, i64), Rot> {
+fn two_ints(row: &KeptRow) -> Result<TwoInts, Rot> {
     match (row.ctor, row.fields.as_slice()) {
-        (None, [KeptField::Int(a), KeptField::Int(b)]) => Ok((*a, *b)),
+        (None, [KeptField::Int(a), KeptField::Int(b)]) => Ok(TwoInts {
+            first: *a,
+            second: *b,
+        }),
         _ => Err(not_two_ints(&row.group)),
     }
 }
@@ -339,13 +349,19 @@ impl Findings {
         for row in kept.into_iter().filter(|k| k.relation == id) {
             let bad = |rot| corrupt(Corruption::Finding(row.clone(), rot));
             if row.group == COUNTERS {
-                let (run, next) = two_ints(&row).map_err(bad)?;
+                let TwoInts {
+                    first: run,
+                    second: next,
+                } = two_ints(&row).map_err(bad)?;
                 out.next_run = out.next_run.max(run);
                 out.next_id = out.next_id.max(next);
                 continue;
             }
             if row.group == CURSOR {
-                let (next, started) = two_ints(&row).map_err(bad)?;
+                let TwoInts {
+                    first: next,
+                    second: started,
+                } = two_ints(&row).map_err(bad)?;
                 let next = u64::try_from(next).map_err(|_| {
                     bad(Rot::CatalogRow {
                         row: format!("the {CURSOR} of sys::verify_findings"),
@@ -556,8 +572,8 @@ impl<R: Runtime> Verifier<R> {
         !self.pager.opens_unwritten()
     }
 
-    /// Returns the row of `sys::jobs` of a new pass of the scrub, and its run number and start.
-    pub(super) fn scrub_row(&self, schema: &Schema, table: RelId) -> (Job<'_, R>, i64, i64) {
+    /// Returns the row of `sys::jobs` of a new pass of the scrub, and its run and start.
+    pub(super) fn scrub_row(&self, schema: &Schema, table: RelId) -> (Job<'_, R>, RunStamp) {
         let run = self.next_run();
         let started = self.clock();
         let job = Job {
@@ -568,7 +584,7 @@ impl<R: Runtime> Verifier<R> {
             target: String::new(),
             started,
         };
-        (job, run, started)
+        (job, RunStamp { run, at: started })
     }
 
     /// Returns whether the background task `task` holds a finding, from this open or the file.
@@ -1160,7 +1176,12 @@ impl<R: Runtime> Engine<R> {
             .map_err(|f| write::Broken::Catalog(Box::new(catalog::unresolved(f))))?;
         Ok(unchained
             .into_iter()
-            .map(|(v, stored, chained)| {
+            .map(|u| {
+                let Unchained {
+                    version: v,
+                    stored,
+                    chained,
+                } = u;
                 let chained = hex_digits(&chained).to_string();
                 let at = match stored {
                     Some(stored) => format!(
@@ -1313,13 +1334,15 @@ impl<R: Runtime> Entered<'_, R> {
 #[path = "tests/verify.rs"]
 mod tests;
 
-/// What `verify` holds of the file, the windows of query statistics the file holds, and the rows
-/// of the volatile relations.
-pub(super) type HeldRows = (
-    Findings,
-    super::windows::Held,
-    BTreeMap<RelId, BTreeSet<Val>>,
-);
+/// What the file holds of what the engine keeps in memory.
+pub(super) struct HeldRows {
+    /// What it holds of `verify`.
+    pub(super) findings: Findings,
+    /// The windows of query statistics.
+    pub(super) windows: super::windows::Held,
+    /// The rows of the volatile relations.
+    pub(super) volatile: BTreeMap<RelId, BTreeSet<Val>>,
+}
 
 /// Returns what the file holds of `verify` and of the windows of query statistics, and the rows
 /// of the volatile relations, with no kept rows when the commit log's damage leaves them
@@ -1343,5 +1366,9 @@ pub(super) fn held_rows<R: Runtime>(
     let mut volatile =
         super::settings::process_options(schema, &options.shown()).map_err(corrupt)?;
     volatile.insert(table, findings.vals());
-    Ok((findings, windows, volatile))
+    Ok(HeldRows {
+        findings,
+        windows,
+        volatile,
+    })
 }

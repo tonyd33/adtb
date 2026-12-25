@@ -45,6 +45,20 @@ pub(super) fn not_in_effect<'c>(
         .map(|r| codec.name(*r))
 }
 
+/// How waits are sampled: the interval between samples and how long a sample is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Sampling {
+    pub(super) every: Duration,
+    pub(super) keep: Duration,
+}
+
+/// The windows of query statistics: their length and how long a window is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StatsWindows {
+    pub(super) length: Duration,
+    pub(super) keep: Duration,
+}
+
 /// The file settings the engine acts on, each in microseconds or a count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings {
@@ -67,10 +81,8 @@ pub(super) struct Settings {
     conflicts: u64,
     /// The ad hoc rows `sys::query_stats` keeps.
     shapes: u64,
-    /// The interval between samples of waits and how long a sample is kept.
-    sampling: (Duration, Duration),
-    /// The length of a window of query statistics and how long a window is kept.
-    stats: (Duration, Duration),
+    sampling: Sampling,
+    stats: StatsWindows,
     statement: Option<Duration>,
     transaction: Option<Duration>,
     idle: Option<Duration>,
@@ -96,13 +108,11 @@ fn micros(d: NonNegative) -> Duration {
 }
 
 impl Settings {
-    /// Returns the interval between samples of waits and how long a sample is kept.
-    pub(super) fn sampling(&self) -> (Duration, Duration) {
+    pub(super) fn sampling(&self) -> Sampling {
         self.sampling
     }
 
-    /// Returns the length of a window of query statistics and how long a window is kept.
-    pub(super) fn stats(&self) -> (Duration, Duration) {
+    pub(super) fn stats(&self) -> StatsWindows {
         self.stats
     }
 
@@ -147,8 +157,14 @@ impl Settings {
             budget: F64::new(0.0),
             conflicts: 0,
             shapes: 0,
-            sampling: (Duration::ZERO, Duration::ZERO),
-            stats: (Duration::ZERO, Duration::ZERO),
+            sampling: Sampling {
+                every: Duration::ZERO,
+                keep: Duration::ZERO,
+            },
+            stats: StatsWindows {
+                length: Duration::ZERO,
+                keep: Duration::ZERO,
+            },
             statement: None,
             transaction: None,
             idle: None,
@@ -197,9 +213,14 @@ impl Settings {
             S::IdleLimit(l) => self.idle = l.map(micros),
             S::ConflictLog(n) => self.conflicts = n.unsigned(),
             S::QueryStatsLimit(n) => self.shapes = n.unsigned(),
-            S::WaitSampling { every, keep } => self.sampling = (micros(every), micros(keep)),
-            S::StatsWindow(l) => self.stats.0 = micros(l),
-            S::StatsRetention(k) => self.stats.1 = micros(k),
+            S::WaitSampling { every, keep } => {
+                self.sampling = Sampling {
+                    every: micros(every),
+                    keep: micros(keep),
+                }
+            }
+            S::StatsWindow(l) => self.stats.length = micros(l),
+            S::StatsRetention(k) => self.stats.keep = micros(k),
             S::StreamIdleLimit(l) => self.stream_idle = micros(l),
             S::RequestWindow(k) => self.requests = micros(k),
             S::SafePointDelay(_)

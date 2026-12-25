@@ -9,7 +9,7 @@ use adtb_store::storage::Pager;
 
 use super::keyed::{self, Writer};
 use super::roots::RootsRow;
-use super::roots_heap::Roots;
+use super::roots_heap::{Roots, SeenRow};
 use super::rot::Rot;
 use super::{Catalog, Error, ROOTS};
 
@@ -149,7 +149,7 @@ impl Deployment {
     ) -> Result<Deployed, Error> {
         let mut out = Deployed::default();
         let mut keys = Vec::new();
-        for (_, _, row) in self.roots.rows(pager, txns, hold, None)? {
+        for SeenRow { row, .. } in self.roots.rows(pager, txns, hold, None)? {
             let key = row.key();
             match row {
                 RootsRow::Deployment(f) => {

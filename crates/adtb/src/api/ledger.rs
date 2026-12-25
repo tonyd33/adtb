@@ -217,17 +217,25 @@ pub(super) fn last_truncate<'v>(
     schema: &CommittedSchema,
     stored: &'v [Val],
 ) -> Option<(i64, &'v [u8])> {
-    (truncates(schema, stored))
-        .max_by_key(|(seq, ..)| *seq)
-        .map(|(_, through, digest)| (through, digest))
+    (truncates(schema, stored)).max_by_key(|t| t.seq).map(
+        |Truncated {
+             through, digest, ..
+         }| (through, digest),
+    )
 }
 
-/// Returns the `seq`, `through` and `digest` of each `Truncate` row of `stored`, rows of
-/// `catalog::audit` of `schema`.
+/// A `Truncate` row of `catalog::audit`.
+pub(super) struct Truncated<'v> {
+    pub(super) seq: i64,
+    pub(super) through: i64,
+    pub(super) digest: &'v [u8],
+}
+
+/// Returns each `Truncate` row of `stored`, rows of `catalog::audit` of `schema`.
 pub(super) fn truncates<'v>(
     schema: &CommittedSchema,
     stored: &'v [Val],
-) -> impl Iterator<Item = (i64, i64, &'v [u8])> {
+) -> impl Iterator<Item = Truncated<'v>> {
     let codec = Codec::<AuditRow>::new(schema);
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
     let (_, through) = codec.place(TRUNCATE_THROUGH);
@@ -236,7 +244,11 @@ pub(super) fn truncates<'v>(
         Val::Ctor(c, fields) if *c == ctor => {
             match (fields.get(seq), fields.get(through), fields.get(digest)) {
                 (Some(&Val::Int(seq)), Some(&Val::Int(through)), Some(Val::Bytes(digest))) => {
-                    Some((seq, through, &digest[..]))
+                    Some(Truncated {
+                        seq,
+                        through,
+                        digest: &digest[..],
+                    })
                 }
                 _ => None,
             }

@@ -24,8 +24,15 @@ pub(super) struct Held {
     reserved: Option<(PathBuf, File)>,
 }
 
-/// A lock, the file's directory and its name in that directory.
-type Taken = (Held, PathBuf, String);
+/// A lock taken on a file.
+#[derive(Debug)]
+pub(super) struct Taken {
+    pub(super) lock: Held,
+    /// The file's directory.
+    pub(super) dir: PathBuf,
+    /// Its name in that directory.
+    pub(super) name: String,
+}
 
 #[cfg(test)]
 type Collision = (PathBuf, Box<dyn FnOnce()>);
@@ -206,7 +213,11 @@ impl Held {
             Err(TryLockError::Error(e)) => return Err(OpenError::Io(e)),
         }
         let still = names(&held.path, &held.file).map_err(OpenError::Io)?;
-        Ok(still.then_some((held, dir, name)))
+        Ok(still.then_some(Taken {
+            lock: held,
+            dir,
+            name,
+        }))
     }
 
     /// Lock the reserved file at `path`, which a create is about to remove or rename to this
@@ -321,7 +332,9 @@ mod tests {
         let path = scratch.path("db");
         File::create(&path).expect("the file");
         let mut opens = 0;
-        let (held, _, name) = Held::take_opened(&path, OpenFor::Writing, || {
+        let Taken {
+            lock: held, name, ..
+        } = Held::take_opened(&path, OpenFor::Writing, || {
             opens += 1;
             if opens == 1 {
                 scratch.replace(&path);
@@ -339,7 +352,7 @@ mod tests {
         let scratch = Scratch::new("unlinked");
         let path = scratch.path("db");
         let mut opens = 0;
-        let (held, _, _) = Held::take_opened(&path, OpenFor::Creating, || {
+        let Taken { lock: held, .. } = Held::take_opened(&path, OpenFor::Creating, || {
             opens += 1;
             if opens == 1 {
                 std::fs::remove_file(&path).expect("the unlink");

@@ -8,6 +8,7 @@ use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
 
+use crate::delta::NamedDenial;
 use crate::exec::ctors;
 use crate::exec::{self, Budget, Call, Store, Val};
 use crate::plan;
@@ -384,7 +385,7 @@ fn held(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Held>, Error> {
     let denials = crate::delta::denials(schema, normal).map_err(Broken::Admission)?;
     denials
         .into_iter()
-        .map(|(of, name, t)| {
+        .map(|NamedDenial { of, name, body: t }| {
             let id = match of {
                 DenialIdx::Constraint(c) => ids.constraint_id(c),
                 DenialIdx::Check(c) => ids.check_id(c),

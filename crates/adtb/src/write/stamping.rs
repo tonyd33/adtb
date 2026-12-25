@@ -13,7 +13,7 @@ use crate::key::Tid;
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
-use super::compacting::{ChangeRows, TxnChanges};
+use super::compacting::{ChangeRows, ChangedRows, TxnChanges};
 use super::finish::Recorded;
 use super::{Broken, Database, Error, Txn};
 
@@ -122,7 +122,10 @@ impl<R: Runtime> Database<R> {
         let audit = engine_relation(&self.schema, engine_rel::AUDIT);
         let (_, at) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_HEAD.seq);
         let mut seqs = Vec::new();
-        for (r, inserted, _) in tx.change_rows().rows() {
+        for ChangedRows {
+            rel: r, inserted, ..
+        } in tx.change_rows().rows()
+        {
             for row in inserted.iter().filter(|_| r == audit) {
                 let Val::Ctor(_, fields) = row else {
                     return Err(

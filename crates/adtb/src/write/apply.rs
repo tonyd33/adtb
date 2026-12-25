@@ -17,6 +17,7 @@ use adtb_store::storage::Pid;
 
 use super::admit::Admitted;
 use super::eval::Stmt;
+use super::keyed::KeyRow;
 use super::violation::{Violations, Violator, shared, violate, violate_key};
 use super::{Awaited, Broken, Error, OnWait};
 
@@ -72,9 +73,22 @@ impl Footprint for Written<'_> {
     }
 }
 
-/// The rows of a statement sharing a key of a unique index, by relation, index and encoded key,
-/// with the unique's name.
-type Groups = Held<BTreeMap<(RelId, IndexId, Vec<u8>), (String, BTreeMap<Val, Val>)>>;
+/// A key of a unique index, encoded.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct UniqueKey {
+    rel: RelId,
+    index: IndexId,
+    key: Vec<u8>,
+}
+
+impl Footprint for UniqueKey {
+    fn footprint(&self) -> usize {
+        self.rel.footprint() + self.index.footprint() + self.key.footprint()
+    }
+}
+
+/// The rows of a statement sharing a key of a unique index, with the unique's name.
+type Groups = Held<BTreeMap<UniqueKey, (String, BTreeMap<Val, Val>)>>;
 
 /// The rows a statement deletes, by relation and key, with their constructors.
 type Olds<'s> = Held<BTreeMap<(RelId, Val), (u32, &'s Val)>>;
@@ -134,7 +148,7 @@ impl<R: Runtime> Stmt<'_, R> {
         let xid = self.tx.writer()?;
         let reader = self.reader_as(xid);
         loop {
-            let Some((c, tid, _)) = self.by_key(rel, key)? else {
+            let Some(KeyRow { ctor: c, tid, .. }) = self.by_key(rel, key)? else {
                 self.refuse_unseen(rel, key, c, row)?;
                 continue;
             };
@@ -265,9 +279,9 @@ impl<R: Runtime> Stmt<'_, R> {
         for w in written.iter() {
             self.entries(w, viol, &mut groups)?;
         }
-        for ((rel, ix, _), (name, group)) in groups.iter() {
+        for (UniqueKey { rel, index, .. }, (name, group)) in groups.iter() {
             let row = &self.rel(*rel).elem;
-            violate(viol, Violator::Unique(*ix), name, row, shared([group]))?;
+            violate(viol, Violator::Unique(*index), name, row, shared([group]))?;
         }
         Ok(())
     }
@@ -505,7 +519,12 @@ impl<R: Runtime> Stmt<'_, R> {
                         let row = self.row(w.rel, c, &v.row)?;
                         rows.push((self.key_of(w.rel, &row)?, row));
                     }
-                    groups.alter((w.rel, *id, encoded.clone()), |(n, group)| {
+                    let shared = UniqueKey {
+                        rel: w.rel,
+                        index: *id,
+                        key: encoded.clone(),
+                    };
+                    groups.alter(shared, |(n, group)| {
                         n.clone_from(name);
                         group.extend(rows);
                     })?;

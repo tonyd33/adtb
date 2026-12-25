@@ -9,6 +9,7 @@ use crate::runtime::Runtime;
 
 use super::eval::{Eff, Effects, Env, Stmt, bind};
 use super::input::Input;
+use super::keyed::KeyRow;
 use super::{Broken, Error, TermKind};
 
 /// A record of a source that an insert with `rejects into` rejected.
@@ -312,7 +313,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 Ok(self
                     .by_key(rel, &k)?
                     .into_iter()
-                    .map(|(_, _, v)| v)
+                    .map(|KeyRow { row: v, .. }| v)
                     .collect())
             }
             Conflict::Unique(i) => {

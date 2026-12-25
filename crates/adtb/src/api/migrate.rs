@@ -4,11 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::check::Compiled;
-use adtb_lang::evolve::Privilege;
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
 
-use crate::catalog::{self, Catalog};
+use crate::catalog::{self, Catalog, GrantOf};
 use crate::faults::{self, Step};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
@@ -61,7 +60,7 @@ pub(super) fn migrate<'p, R: Runtime>(
     opening: &Opening,
     log: &Log,
     live: &[registered::Live],
-    replay: Option<&BTreeSet<(String, Privilege, String)>>,
+    replay: Option<&BTreeSet<GrantOf>>,
 ) -> Result<Migrated<'p, R>, OpenError> {
     let stored = catalog.source().log().len();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;

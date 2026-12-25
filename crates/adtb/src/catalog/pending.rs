@@ -297,7 +297,7 @@ impl Catalog {
             .iter()
             .map(|id| RootsRow::IndexRoot {
                 index: *id,
-                at: self.indexes[id].1.tree().root(),
+                at: self.indexes[id].index.tree().root(),
             })
             .collect();
         let m = change.writes();

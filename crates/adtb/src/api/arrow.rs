@@ -157,11 +157,18 @@ pub(super) fn stream(schema: &Schema, rows: DynRows) -> Result<ArrowStream, Erro
 /// Fail with an internal error when a column holds no batch type or no wire type, or the batch's
 /// columns are not the Arrow columns the wire's format maps the type to, by name and in order.
 pub(super) fn layout(schema: &Schema, elem: &Ty) -> Result<Columns, Error> {
-    let named = |(fields, _, _): &Filled, mapped: &Vec<ArrowField>| {
+    let named = |Filled { fields, .. }: &Filled, mapped: &Vec<ArrowField>| {
         fields.len() == mapped.len() && fields.iter().zip(mapped).all(|(f, m)| f.name == m.name)
     };
     let wire = super::wire::result_type(schema, elem);
-    let ((fields, by, order), mapped) = (columns(schema, elem))
+    let (
+        Filled {
+            fields,
+            rows: by,
+            order,
+        },
+        mapped,
+    ) = (columns(schema, elem))
         .zip(wire.and_then(|w| mapped(schema, elem, &w)))
         .filter(|(f, m)| named(f, m))
         .ok_or_else(|| Error::internal(Broken::NoColumns(elem.clone())))?;
@@ -199,8 +206,14 @@ fn unbatched(e: exec::Error) -> Error {
     Error::of_exec(TxnId::NONE, e, |_| None)
 }
 
-/// The fields of a result's columns, how an element fills them and the order of a record's.
-type Filled = (Vec<Field>, exec::Rows, Option<Vec<usize>>);
+/// The columns of a result.
+struct Filled {
+    fields: Vec<Field>,
+    /// How an element fills them.
+    rows: exec::Rows,
+    /// The order of a record's.
+    order: Option<Vec<usize>>,
+}
 
 /// Returns the fields of the columns of a result whose elements are of type `elem`, how an
 /// element fills them, and for an anonymous record the position of each column's field among
@@ -219,7 +232,11 @@ fn columns(schema: &Schema, elem: &Ty) -> Option<Filled> {
             .collect::<Option<Vec<_>>>()?
             .into_iter()
             .unzip();
-        return Some((fields, exec::Rows::Fields, Some(order)));
+        return Some(Filled {
+            fields,
+            rows: exec::Rows::Fields,
+            order: Some(order),
+        });
     }
     let fields: Option<Vec<(String, Ty)>> = match (&t, ctor_set(schema, &t).as_slice()) {
         (t, _) if is_record(schema, t) => Some(exec::stored_ctors(schema, t).swap_remove(0).1),
@@ -231,10 +248,18 @@ fn columns(schema: &Schema, elem: &Ty) -> Option<Filled> {
             .iter()
             .map(|(n, f)| column(n, f))
             .collect::<Option<_>>()?;
-        return Some((fields, exec::Rows::Fields, None));
+        return Some(Filled {
+            fields,
+            rows: exec::Rows::Fields,
+            order: None,
+        });
     }
     let named = if is_sum(schema, &t) { "row" } else { "value" };
-    Some((vec![column(named, elem)?], exec::Rows::Whole, None))
+    Some(Filled {
+        fields: vec![column(named, elem)?],
+        rows: exec::Rows::Whole,
+        order: None,
+    })
 }
 
 /// Returns whether `t`, a type no newtype wraps, is a sum of two or more constructors other

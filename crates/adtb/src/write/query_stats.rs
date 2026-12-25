@@ -17,11 +17,26 @@ use crate::runtime::Runtime;
 
 use super::held::Order;
 use super::query_windows::{Counts, Open, merge};
+use super::stats::CtorKeys;
 use super::{Database, EngineRow, Error};
 
-/// The key of a row of `sys::query_stats`: the call's row of `catalog::registered`, its
-/// fingerprint and its `Current` row of `catalog::plans`.
-pub(crate) type QueryKey = (Option<i64>, [u8; 8], Option<i64>);
+/// The key of a row of `sys::query_stats`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct QueryKey {
+    /// The call's row of `catalog::registered`.
+    pub(crate) query: Option<i64>,
+    pub(crate) fingerprint: [u8; 8],
+    /// Its `Current` row of `catalog::plans`.
+    pub(crate) plan: Option<i64>,
+}
+
+/// What the calls read of a heap.
+#[derive(Clone, Copy, Debug, Default)]
+struct HeapRead {
+    rows: u64,
+    /// The calls that read none of it, though their programs list it.
+    pruned: u64,
+}
 
 /// What the calls of one key did.
 #[derive(Debug)]
@@ -33,9 +48,8 @@ pub(crate) struct QueryTally {
     micros: AtomicU64,
     serialization_failures: AtomicU64,
     retries: AtomicU64,
-    /// The rows the calls read of each heap, and the calls that read none of a heap their
-    /// programs list.
-    heaps: Lock<BTreeMap<HeapId, (u64, u64)>>,
+    /// What the calls read of each heap.
+    heaps: Lock<BTreeMap<HeapId, HeapRead>>,
     window: Open,
 }
 
@@ -126,7 +140,7 @@ impl<R: Runtime> Drop for HeapReads<R> {
         let mut heaps = self.tally.heaps.lock(&self.rt);
         for (h, n) in &self.listed {
             let n = n.load(Ordering::Relaxed);
-            let (rows, pruned) = heaps.entry(*h).or_default();
+            let HeapRead { rows, pruned } = heaps.entry(*h).or_default();
             *rows += n;
             *pruned += u64::from(n == 0);
         }
@@ -255,7 +269,11 @@ impl<R: Runtime> Database<R> {
         let mut tallies = q.tallies.lock(&self.rt);
         let t = &mut *tallies;
         t.stamp += 1;
-        let key = (query, fingerprint, plan);
+        let key = QueryKey {
+            query,
+            fingerprint,
+            plan,
+        };
         let (last, tally) = t
             .by_key
             .entry(key)
@@ -285,22 +303,31 @@ impl<R: Runtime> Database<R> {
         let key = |id: Option<i64>| id.map_or_else(Val::none, |id| Val::some(Val::Int(id)));
         let tallies = self.stats.queries().tallies.lock(&self.rt);
         Ok((tallies.by_key.iter())
-            .map(|((query, fingerprint, plan), (_, t))| {
-                let calls = t.calls.load(Ordering::Relaxed);
-                let micros = t.micros.load(Ordering::Relaxed);
-                layout.row([
-                    key(*query),
-                    Val::Bytes(fingerprint.as_slice().into()),
-                    key(*plan),
-                    Val::Int(saturated(calls)),
-                    Val::Int(saturated(t.rows.load(Ordering::Relaxed))),
-                    Val::Duration(saturated(micros)),
-                    Val::Duration(saturated(micros.checked_div(calls).unwrap_or(0))),
-                    Val::text(""),
-                    Val::Int(saturated(t.serialization_failures.load(Ordering::Relaxed))),
-                    Val::Int(saturated(t.retries.load(Ordering::Relaxed))),
-                ])
-            })
+            .map(
+                |(
+                    QueryKey {
+                        query,
+                        fingerprint,
+                        plan,
+                    },
+                    (_, t),
+                )| {
+                    let calls = t.calls.load(Ordering::Relaxed);
+                    let micros = t.micros.load(Ordering::Relaxed);
+                    layout.row([
+                        key(*query),
+                        Val::Bytes(fingerprint.as_slice().into()),
+                        key(*plan),
+                        Val::Int(saturated(calls)),
+                        Val::Int(saturated(t.rows.load(Ordering::Relaxed))),
+                        Val::Duration(saturated(micros)),
+                        Val::Duration(saturated(micros.checked_div(calls).unwrap_or(0))),
+                        Val::text(""),
+                        Val::Int(saturated(t.serialization_failures.load(Ordering::Relaxed))),
+                        Val::Int(saturated(t.retries.load(Ordering::Relaxed))),
+                    ])
+                },
+            )
             .collect())
     }
 
@@ -312,10 +339,22 @@ impl<R: Runtime> Database<R> {
         let keys = self.heap_keys()?;
         let tallies = self.stats.queries().tallies(&self.rt);
         let mut out = BTreeSet::new();
-        for ((query, fingerprint, plan), t) in tallies {
+        for (
+            QueryKey {
+                query,
+                fingerprint,
+                plan,
+            },
+            t,
+        ) in tallies
+        {
             let heaps = t.heaps.lock(&self.rt).clone();
-            for (heap, (rows, pruned)) in heaps {
-                let Some((rel, ctor)) = keys.get(&heap) else {
+            for (heap, HeapRead { rows, pruned }) in heaps {
+                let Some(CtorKeys {
+                    relation: rel,
+                    ctor,
+                }) = keys.get(&heap)
+                else {
                     continue;
                 };
                 out.insert(layout.row([

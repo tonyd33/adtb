@@ -17,10 +17,11 @@ use crate::plan::{IndexId, repr};
 use crate::runtime::{Instant, Runtime};
 
 use super::apply::UndoLog;
-use super::change::ChangeSet;
+use super::change::{ChangeSet, RowCounts};
 use super::fresh::{self, Occurrences};
 use super::held::{HeldTerms, Planning, Runs};
 use super::input::{self, Input, Local, temp_key};
+use super::keyed::KeyRow;
 use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
 use super::{Broken, Counts, Database, Done, Error, Rejection, TermKind, Txn};
@@ -74,7 +75,12 @@ impl Footprint for Arena {
 }
 
 /// A term planned with the variables bound around it.
-type PlanKey = (Arena, Tm, Vec<Var>);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PlanKey {
+    arena: Arena,
+    term: Tm,
+    bound: Vec<Var>,
+}
 
 /// One statement of a transaction.
 pub(super) struct Stmt<'a, R: Runtime> {
@@ -382,7 +388,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
         };
         let temps = effects.split_off_where(|e| self.schema.temp_id(e.rel()).is_some());
-        let (mut inserted, mut deleted) = self.boundary(effects)?;
+        let RowCounts {
+            mut inserted,
+            mut deleted,
+        } = self.boundary(effects)?;
         self.local.borrow_mut().apply(self.schema, temps.iter())?;
         let mut set = ChangeSet::new(&self.rows_in);
         for e in temps {
@@ -396,7 +405,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
         }
         set.normalise();
-        let (plus, minus) = set.counts();
+        let RowCounts {
+            inserted: plus,
+            deleted: minus,
+        } = set.counts();
         inserted.extend(plus);
         deleted.extend(minus);
         Ok(Done {
@@ -507,7 +519,11 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
         }
         let params: Vec<Var> = env.keys().copied().collect();
-        let key = (a, t, params);
+        let key = PlanKey {
+            arena: a,
+            term: t,
+            bound: params,
+        };
         let cached = self.plans.borrow().get(&key).cloned();
         let program = match cached {
             Some(p) => p,
@@ -555,7 +571,14 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// would run it with.
     pub(super) fn program_of(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
         let ran = (self.plans.borrow().iter())
-            .find(|((a, at, _), _)| *a == Arena::Statement && *at == t)
+            .find(
+                |(
+                    PlanKey {
+                        arena: a, term: at, ..
+                    },
+                    _,
+                )| *a == Arena::Statement && *at == t,
+            )
             .map(|(_, p)| p.clone());
         if let Some(p) = ran {
             return Ok(p);
@@ -1025,7 +1048,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         if let Some(id) = self.schema.temp_id(rel) {
             return Ok(self.local.borrow().by_key(id, &k) == Some(v));
         }
-        Ok(self.by_key(rel, &k)?.is_some_and(|(_, _, u)| u == *v))
+        Ok(self
+            .by_key(rel, &k)?
+            .is_some_and(|KeyRow { row: u, .. }| u == *v))
     }
 
     /// Returns the relations with a reference field into one of `targets`, with those fields
@@ -1111,7 +1136,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Apply change set `set` and check it at the statement boundary. Returns how many rows of
     /// each constructor it inserts, then deletes.
-    pub(super) fn settle(&self, set: ChangeSet) -> Result<(Counts, Counts), Error> {
+    pub(super) fn settle(&self, set: ChangeSet) -> Result<RowCounts, Error> {
         self.check_open(&set)?;
         let set = self.check_sizes(set)?;
         let mut viol = Violations::new(&self.rows_in);
@@ -1145,7 +1170,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         };
         for ((r, c), v) in set.plus() {
             let rel = self.rel(*r);
-            let pre = self.by_key(*r, &self.key_of(*r, v)?)?.map(|(_, _, u)| u);
+            let pre = self
+                .by_key(*r, &self.key_of(*r, v)?)?
+                .map(|KeyRow { row: u, .. }| u);
             if let Some(stage) = closed(schema.stage(*r, *c))
                 && pre.as_ref().map(Val::ctor_of).transpose()? != Some(*c)
             {

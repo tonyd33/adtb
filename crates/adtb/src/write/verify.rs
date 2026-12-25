@@ -211,8 +211,16 @@ struct UnderCheck<'a> {
     held: &'a Held,
 }
 
-/// What one index holds, keyed as the rows of its constructors key it.
-type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
+/// An entry of an index, `key` as the rows of its constructor key it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct HeldEntry {
+    key: Vec<u8>,
+    ctor: CtorId,
+    tid: Tid,
+}
+
+/// What one index holds.
+type Held = BTreeSet<HeldEntry>;
 
 /// The keys of the rows of a relation variable, each with the constructors holding it.
 type Keys = BTreeMap<Val, BTreeSet<u32>>;
@@ -475,7 +483,11 @@ impl<R: Runtime> Database<R> {
                 }
                 Err(e) => return Err(e),
             }
-            held.insert((encoded, e.ctor, e.tid));
+            held.insert(HeldEntry {
+                key: encoded,
+                ctor: e.ctor,
+                tid: e.tid,
+            });
         }
         let rule = self.index_rule(r, id);
         let grant = exec::Budget::new(self.grant)
@@ -563,10 +575,13 @@ impl<R: Runtime> Database<R> {
                 let tid = [&v.tid.page().to_be_bytes()[..], &v.tid.slot().to_be_bytes()].concat();
                 keyed.insert(encoded.clone(), Val::Bytes(tid.into()), row)?;
             }
-            if !roots
-                .into_iter()
-                .any(|root| held.contains(&(encoded.clone(), ctor, root)))
-            {
+            if !roots.into_iter().any(|root| {
+                held.contains(&HeldEntry {
+                    key: encoded.clone(),
+                    ctor,
+                    tid: root,
+                })
+            }) {
                 missing.push(Found::Missing {
                     relation: held_id(self.schema.ids().relation_id(r.id)).raw(),
                     ctor: self.ctor_id(r, c),

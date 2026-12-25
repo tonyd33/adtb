@@ -15,7 +15,7 @@ use super::cause::{Broken, internal};
 use super::server::CallOrigin;
 
 use super::error::{Error, FatalReason, Fault, Limit, RejectReason, Report, RetryReason};
-use super::wire::{Unencoded, Unwired};
+use super::wire::{Unencoded, Unwired, WireReport};
 use super::{Position, TxnId};
 
 /// The fields of each constructor of the prelude sums of errors, call origins and call outcomes,
@@ -238,7 +238,7 @@ pub(super) fn violated(
     rows: Vec<Val>,
 ) -> RejectReason {
     match super::wire::report(schema, row, &rows) {
-        Ok((descriptor, body)) => RejectReason::Violated {
+        Ok(WireReport { descriptor, body }) => RejectReason::Violated {
             constraint,
             report: Report::new(row.clone(), rows, descriptor, body),
             redacted: 0,

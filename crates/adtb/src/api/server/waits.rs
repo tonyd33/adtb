@@ -18,13 +18,26 @@ use crate::write::{self, EngineRow};
 use super::super::micros;
 use super::activity::{Activity, Reason};
 
-/// One call's wait, sampled: its key in `sys::calls`, its session, its row of
-/// `catalog::registered`, its fingerprint and what it waits for.
-pub(super) type Sampled = (i64, u64, Option<i64>, [u8; 8], Reason);
+/// One call's wait, sampled.
+pub(super) struct Sampled {
+    /// Its key in `sys::calls`.
+    pub(super) call: i64,
+    pub(super) session: u64,
+    /// Its row of `catalog::registered`.
+    pub(super) query: Option<i64>,
+    pub(super) fingerprint: [u8; 8],
+    /// What it waits for.
+    pub(super) reason: Reason,
+}
 
 /// What `sys::wait_totals` sums: a reason, a query and a fingerprint, both `None` for the total
 /// over every call.
-type Totaled = (Reason, Option<i64>, Option<[u8; 8]>);
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Totaled {
+    reason: Reason,
+    query: Option<i64>,
+    fingerprint: Option<[u8; 8]>,
+}
 
 /// The samples kept and the totals since open.
 pub(in crate::api) struct Waits<R: Runtime> {
@@ -69,10 +82,23 @@ impl<R: Runtime> Waits<R> {
     pub(super) fn sample(&self, at: i64, every: Duration, sampled: Vec<Sampled>) {
         let mut s = self.state.lock(&self.rt);
         for one in sampled {
-            let (_, _, query, fingerprint, on) = &one;
+            let Sampled {
+                query,
+                fingerprint,
+                reason: on,
+                ..
+            } = &one;
             for key in [
-                (on.clone(), *query, Some(*fingerprint)),
-                (on.clone(), None, None),
+                Totaled {
+                    reason: on.clone(),
+                    query: *query,
+                    fingerprint: Some(*fingerprint),
+                },
+                Totaled {
+                    reason: on.clone(),
+                    query: None,
+                    fingerprint: None,
+                },
             ] {
                 let total = s.totals.entry(key).or_insert((0, Duration::ZERO));
                 *total = (total.0 + 1, total.1 + every);
@@ -98,16 +124,27 @@ impl<R: Runtime> Waits<R> {
         let mut s = self.state.lock(&self.rt);
         s.forget_before(micros(self.rt.wall()));
         (s.samples.iter())
-            .map(|(at, (call, session, query, fingerprint, on))| {
-                Ok(layout.row([
-                    Val::Instant(*at),
-                    Val::Int(*call),
-                    Val::Int(saturated(*session)),
-                    optional(query.map(Val::Int)),
-                    Val::Bytes(fingerprint.as_slice().into()),
-                    on.value(schema)?,
-                ]))
-            })
+            .map(
+                |(
+                    at,
+                    Sampled {
+                        call,
+                        session,
+                        query,
+                        fingerprint,
+                        reason: on,
+                    },
+                )| {
+                    Ok(layout.row([
+                        Val::Instant(*at),
+                        Val::Int(*call),
+                        Val::Int(saturated(*session)),
+                        optional(query.map(Val::Int)),
+                        Val::Bytes(fingerprint.as_slice().into()),
+                        on.value(schema)?,
+                    ]))
+                },
+            )
             .collect()
     }
 
@@ -125,15 +162,24 @@ impl<R: Runtime> Waits<R> {
         )?;
         let s = self.state.lock(&self.rt);
         (s.totals.iter())
-            .map(|((on, query, fingerprint), (count, time))| {
-                Ok(layout.row([
-                    on.value(schema)?,
-                    optional(query.map(Val::Int)),
-                    optional(fingerprint.map(|p| Val::Bytes(p.as_slice().into()))),
-                    Val::Int(*count),
-                    Val::Duration(saturated(time.as_micros())),
-                ]))
-            })
+            .map(
+                |(
+                    Totaled {
+                        reason: on,
+                        query,
+                        fingerprint,
+                    },
+                    (count, time),
+                )| {
+                    Ok(layout.row([
+                        on.value(schema)?,
+                        optional(query.map(Val::Int)),
+                        optional(fingerprint.map(|p| Val::Bytes(p.as_slice().into()))),
+                        Val::Int(*count),
+                        Val::Duration(saturated(time.as_micros())),
+                    ]))
+                },
+            )
             .collect()
     }
 }

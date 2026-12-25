@@ -19,6 +19,14 @@ use super::{Abandoning, Error, LARGE, Migrating, ROOTS, delete_rows};
 #[derive(Clone)]
 pub(super) struct Roots(Arc<Heap>, Arc<AtomicU64>);
 
+/// A row of the roots heap a snapshot sees.
+pub(super) struct SeenRow {
+    /// The transaction that inserted it.
+    pub(super) inserter: Xid,
+    pub(super) tid: Tid,
+    pub(super) row: RootsRow,
+}
+
 impl Roots {
     /// Create an empty roots heap in `pager`, its large-value store of heap id `LARGE`.
     pub(super) fn create<R: Runtime>(pager: &Pager<R>) -> Result<Roots, Error> {
@@ -87,7 +95,7 @@ impl Roots {
         txns: &Transactions<R>,
         hold: &Hold,
         own: Option<Xid>,
-    ) -> Result<Vec<(Xid, Tid, RootsRow)>, Error> {
+    ) -> Result<Vec<SeenRow>, Error> {
         let reader = txns.reader(pager, hold, own);
         'scan: loop {
             let mut versions = Vec::new();
@@ -98,11 +106,11 @@ impl Roots {
                     continue 'scan;
                 };
                 if seen.visible() {
-                    out.push((
-                        v.header.writers.inserter(),
-                        v.tid,
-                        RootsRow::decode(&v.row)?,
-                    ));
+                    out.push(SeenRow {
+                        inserter: v.header.writers.inserter(),
+                        tid: v.tid,
+                        row: RootsRow::decode(&v.row)?,
+                    });
                 }
             }
             return Ok(out);

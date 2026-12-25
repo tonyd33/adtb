@@ -14,6 +14,7 @@ use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, CtorSet, Ctors, DenialIdx, Fields, KeyCtors, RelId, RelRef, Ty};
 
+use crate::api::settings::{Sampling, StatsWindows};
 use crate::catalog::{Codec, Rot, SettingRow, engine_relation, saturated};
 use crate::exec::{self, Val};
 use crate::plan::Node;
@@ -23,6 +24,7 @@ use crate::write::{
     VacuumHold, Vacuumed,
 };
 
+use super::registered::ShownPlan;
 use super::settings::{Effect, Settings};
 use super::text::{DynRows, Issuer, Prepared, rows};
 use super::vacuuming::Asking;
@@ -868,12 +870,18 @@ impl<R: Runtime> Engine<R> {
         }
         let new = [row.clone()].into();
         self.swap_rows(schema, settings, Old::Ctor(setting), new, grant)?;
-        let (window, (every, keep)) = {
+        let (
+            window,
+            StatsWindows {
+                length: every,
+                keep,
+            },
+        ) = {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
             self.background.configure(&settings);
             settings.keep_rows(&self.db);
-            let (every, keep) = settings.sampling();
+            let Sampling { every, keep } = settings.sampling();
             self.activity.waits().configure(every, keep);
             (settings.window, settings.stats())
         };
@@ -1007,7 +1015,7 @@ impl<R: Runtime> Entered<'_, R> {
                             && shows_all
                             && let Some(s) = self.stored_plan(tx, &name, query)?
                         {
-                            let (document, text) = s.shown();
+                            let ShownPlan { document, text } = s.shown();
                             return Ok(explained(schema, document, text, None));
                         }
                         let (call, t) =

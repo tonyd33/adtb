@@ -54,7 +54,7 @@ pub(super) use past::Past;
 mod plans;
 mod readers;
 pub(super) use check::catalog_error;
-pub(super) use plans::Owed;
+pub(super) use plans::{Owed, ShownPlan};
 pub(super) use readers::readers;
 
 use check::{checked, stale};
@@ -1103,6 +1103,15 @@ impl<R: Runtime> Database<R> {
     }
 }
 
+/// A call admitted.
+struct AdmittedCall<'c> {
+    entry: &'c Entry,
+    /// The call running what its callable holds.
+    prepared: Prepared,
+    /// Whether it renews the bundle's lease.
+    renews: bool,
+}
+
 impl<R: Runtime> Registered<R> {
     pub fn name(&self) -> &str {
         &self.checked().name
@@ -1132,8 +1141,11 @@ impl<R: Runtime> Registered<R> {
     pub fn call(&self, ordinal: u32, args: &[Val], opts: &CallOptions) -> Result<Called, Error> {
         let e = self.engine()?;
         let e = &e.call()?;
-        let (entry, p, due) =
-            self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
+        let AdmittedCall {
+            entry,
+            prepared: p,
+            renews: due,
+        } = self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
         let queued = self.queued(Caller::Process, args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let done = e
@@ -1210,7 +1222,7 @@ impl<R: Runtime> Registered<R> {
         args: &[Val],
         in_txn: Option<bool>,
         caller: impl FnOnce() -> Result<Val, Error>,
-    ) -> Result<(&Entry, Prepared, bool), Error> {
+    ) -> Result<AdmittedCall<'_>, Error> {
         let checked = self.checked();
         let entry = checked
             .entry(ordinal)
@@ -1238,7 +1250,11 @@ impl<R: Runtime> Registered<R> {
             None => (&run.terms, run.body),
         };
         let p = p.registered(query, terms.fingerprint(body), runs);
-        Ok((entry, p, due))
+        Ok(AdmittedCall {
+            entry,
+            prepared: p,
+            renews: due,
+        })
     }
 }
 
@@ -1263,7 +1279,11 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         }
         let e = &self.engine.call()?;
         self.expire(e)?;
-        let (entry, p, due) = reg.admitted(e, ordinal, args, Some(self.read_only), || {
+        let AdmittedCall {
+            entry,
+            prepared: p,
+            renews: due,
+        } = reg.admitted(e, ordinal, args, Some(self.read_only), || {
             Ok(self.caller.clone())
         })?;
         let admitted = e.admit_program(
@@ -1400,7 +1420,11 @@ impl<R: Runtime> Registered<R> {
         caller: Val,
         in_txn: Option<bool>,
     ) -> Result<(Bound, Prepared), Error> {
-        let (_, prepared, due) = self.admitted(e, ordinal, args, in_txn, || Ok(caller))?;
+        let AdmittedCall {
+            prepared,
+            renews: due,
+            ..
+        } = self.admitted(e, ordinal, args, in_txn, || Ok(caller))?;
         let bound = Bound {
             due,
             entry: ordinal as usize - 1,

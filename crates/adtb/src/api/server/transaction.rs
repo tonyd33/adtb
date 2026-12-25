@@ -26,6 +26,7 @@ use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
 use super::binding::RoleBinding;
 use super::call::Submission;
 use super::deferring::Deferring;
+use super::gate::AdmittedAs;
 use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
@@ -33,12 +34,20 @@ use super::tables::{CallOrigin, CommitBy, RoleId, service};
 use super::task::{Shared, State, Task, TaskOptions, refusal, served, stopped, submit};
 use super::unchecked;
 
+/// The registration and versions a session is bound to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BoundTo {
+    name: String,
+    pins: Option<u64>,
+    hash: Option<u64>,
+}
+
 /// Whose a transaction is: the role that began it, and the registration and versions it was
 /// bound to, none for an ad hoc session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
     role: RoleId,
-    binding: Option<(String, Option<u64>, Option<u64>)>,
+    binding: Option<BoundTo>,
 }
 
 /// The interactive transactions of the database's role sessions, by id.
@@ -603,7 +612,11 @@ impl<R: Runtime> Through<'_, R> {
             role: self.session.id,
             binding: self.binding.map(|b| {
                 let b = b.binding();
-                (b.bundle.clone(), b.pins, b.catalog)
+                BoundTo {
+                    name: b.bundle.clone(),
+                    pins: b.pins,
+                    hash: b.catalog,
+                }
             }),
         }
     }
@@ -845,8 +858,12 @@ impl<R: Runtime> RoleBinding<R> {
             let claim = t.claimed(&e, txn, Naming::Call)?;
             let opts = claim.open().options(opts)?;
             let read_only = Some(claim.open().read_only);
-            let (admitted, work, call, _open) =
-                self.admit_registered(&e, ordinal, &args, &opts, read_only)?;
+            let AdmittedAs {
+                admitted,
+                work,
+                call,
+                entered: _open,
+            } = self.admit_registered(&e, ordinal, &args, &opts, read_only)?;
             submit(
                 &e,
                 Submission {

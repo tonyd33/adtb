@@ -10,6 +10,7 @@ use crate::catalog::saturated;
 use crate::exec::Val;
 use crate::mvcc::Label;
 use crate::runtime::Runtime;
+use crate::write::stats::{CtorKeys, Dead};
 
 use super::{Database, EngineRow, Error, Txn};
 
@@ -154,7 +155,12 @@ impl<R: Runtime> Database<R> {
     pub(super) fn horizon_rows(&self) -> Result<BTreeSet<Val>, Error> {
         let layout = EngineRow::new(&self.schema, k::HORIZON, HORIZON)?;
         let mut rows = BTreeSet::new();
-        for (heap, below, (relation, ctor)) in self.dead_by_ctor()? {
+        for Dead {
+            heap,
+            below,
+            keys: CtorKeys { relation, ctor },
+        } in self.dead_by_ctor()?
+        {
             let first = self.session.txns.first_hold(heap);
             let Some(first) = first.filter(|f| below.is_some_and(|b| f.xmin < b)) else {
                 continue;

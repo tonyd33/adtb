@@ -152,7 +152,7 @@ struct Query {
 
 /// A constraint the schema cannot admit: it has no index-bounded incremental check.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Refusal {
+pub(crate) struct Refusal {
     /// The constraint's qualified name.
     pub constraint: String,
     pub detail: String,
@@ -177,11 +177,11 @@ pub(super) fn compile(
     let mut transitions = HashMap::new();
     let mut found = Vec::new();
     let mut refused = Vec::new();
-    for (of, qualified, t) in named {
-        let outside = polarity::non_monotone(schema, terms, t);
+    for NamedDenial { of, name, body } in named {
+        let outside = polarity::non_monotone(schema, terms, body);
         if !outside.is_empty() {
             refused.extend(outside.into_iter().map(|detail| Refusal {
-                constraint: qualified.clone(),
+                constraint: name.clone(),
                 detail,
             }));
             continue;
@@ -190,27 +190,27 @@ pub(super) fn compile(
         let mut found_transitions = Vec::new();
         scan(
             terms,
-            t,
+            body,
             &mut BTreeSet::new(),
             &mut found_transitions,
             &mut reads,
         );
-        let whole = unchanged(schema, terms, t);
+        let whole = unchanged(schema, terms, body);
         let mut vars = HashMap::new();
         let mut own = Vec::new();
-        for (at, x, r, s) in found_transitions {
+        for (at, transition) in found_transitions {
             let v = terms.var(&format!("%transition{}", at.0), terms.ty(at).clone());
             vars.insert(at, v);
-            own.push((v, (x, r, s)));
+            own.push((v, transition));
         }
-        let t = terms.substitute(schema, t, |terms, at, _| {
+        let t = terms.substitute(schema, body, |terms, at, _| {
             let v = *vars.get(&at)?;
             Some(Build::new(schema, terms).var(v))
         });
         let free = own.iter().map(|(v, ..)| *v).collect();
         adtb_lang::kernel::validate(schema, terms, &[(t, free)])
             .map_err(|e| Unadmitted::Internal(Broken::IllTyped(e)))?;
-        found.push((of, qualified, t, reads, whole));
+        found.push((of, name, t, reads, whole));
         transitions.extend(own);
     }
     let mut cx = Compiler {
@@ -274,14 +274,19 @@ pub(super) fn compile(
     }
 }
 
+/// A constraint that must return nothing.
+#[derive(Clone, Debug)]
+pub(crate) struct NamedDenial {
+    pub(crate) of: DenialIdx,
+    pub(crate) name: String,
+    pub(crate) body: Tm,
+}
+
 /// Returns each constraint, then each check, of `schema` with its qualified name and normal form,
 /// in declaration order.
 ///
 /// Fail with [`Broken::NoDenial`] naming one that `normal` holds no normal form of.
-pub(crate) fn denials(
-    schema: &Schema,
-    normal: &NormalProgram,
-) -> Result<Vec<(DenialIdx, String, Tm)>, Broken> {
+pub(crate) fn denials(schema: &Schema, normal: &NormalProgram) -> Result<Vec<NamedDenial>, Broken> {
     let name = |m, n: &str| format!("{}::{n}", schema.module(m).name);
     let constraints = schema.constraint_defs().map(|(c, def)| {
         let of = DenialIdx::Constraint(c);
@@ -294,7 +299,7 @@ pub(crate) fn denials(
     constraints
         .chain(checks)
         .map(|(of, name, t)| match t {
-            Some(t) => Ok((of, name, t)),
+            Some(t) => Ok(NamedDenial { of, name, body: t }),
             None => Err(Broken::NoDenial(name)),
         })
         .collect()
@@ -325,7 +330,7 @@ fn scan(
     terms: &Terms,
     t: Tm,
     seen: &mut BTreeSet<Tm>,
-    out: &mut Vec<(Tm, Transition, RelId, Option<CtorSet>)>,
+    out: &mut Vec<(Tm, TransitionOf)>,
     reads: &mut BTreeSet<RelId>,
 ) {
     if !seen.insert(t) {
@@ -333,7 +338,14 @@ fn scan(
     }
     let kind = terms.kind(t);
     if let Some((x, r, s)) = kind.as_transition() {
-        out.push((t, x, r, s.clone()));
+        out.push((
+            t,
+            TransitionOf {
+                transition: x,
+                rel: r,
+                ctors: s.clone(),
+            },
+        ));
         reads.insert(r);
     }
     reads.extend(kind.as_rel().map(|(r, _)| r));
@@ -453,14 +465,31 @@ struct Source {
     elem: Ty,
 }
 
+/// The transition of a relation a variable stands for, of the constructors `ctors`, `None` for
+/// every one.
+#[derive(Clone)]
+struct TransitionOf {
+    transition: Transition,
+    rel: RelId,
+    ctors: Option<CtorSet>,
+}
+
+/// What a set parameter holds: a part of the change of the constructors of a relation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct InputKey {
+    rel: RelId,
+    ctors: CtorSet,
+    part: Part,
+}
+
 struct Compiler<'a> {
     schema: &'a Committed,
     terms: &'a mut Terms,
     facts: Facts,
     total: Totality<'a>,
-    transitions: HashMap<Var, (Transition, RelId, Option<CtorSet>)>,
+    transitions: HashMap<Var, TransitionOf>,
     /// The set parameters of the constraint being compiled.
-    inputs: BTreeMap<(RelId, CtorSet, Part), Var>,
+    inputs: BTreeMap<InputKey, Var>,
     /// The written out size of each term of `terms`, which each delta query charges.
     written: Written,
 }
@@ -562,7 +591,11 @@ impl Compiler<'_> {
                 ..inner
             });
         }
-        let (x, r, s) = self.transitions.get(&kind.as_var()?)?;
+        let TransitionOf {
+            transition: x,
+            rel: r,
+            ctors: s,
+        } = self.transitions.get(&kind.as_var()?)?;
         let origin = match x {
             Transition::Inserted => Origin::Inserted,
             Transition::Deleted => Origin::Deleted,
@@ -578,7 +611,11 @@ impl Compiler<'_> {
 
     /// Returns the variable of the set parameter of `part` of `ctors` of `rel`.
     fn input(&mut self, rel: RelId, ctors: &CtorSet, part: Part, elem: &Ty) -> Var {
-        let k = (rel, ctors.clone(), part);
+        let k = InputKey {
+            rel,
+            ctors: ctors.clone(),
+            part,
+        };
         if let Some(v) = self.inputs.get(&k) {
             return *v;
         }
@@ -592,7 +629,11 @@ impl Compiler<'_> {
 
     /// Returns the set parameter a transition variable stands for.
     fn transition_input(&self, v: Var) -> Option<Input> {
-        let (x, r, s) = self.transitions.get(&v)?;
+        let TransitionOf {
+            transition: x,
+            rel: r,
+            ctors: s,
+        } = self.transitions.get(&v)?;
         let part = match x {
             Transition::Inserted => Part::Inserted,
             Transition::Deleted => Part::Deleted,
@@ -713,7 +754,7 @@ impl Compiler<'_> {
     fn inputs_of(&mut self, t: Tm) -> Vec<Input> {
         let free = self.facts.free(self.terms, t);
         let mut out = Vec::new();
-        for ((rel, ctors, part), var) in &self.inputs {
+        for (InputKey { rel, ctors, part }, var) in &self.inputs {
             if free.contains(var) {
                 out.push(Input {
                     var: *var,

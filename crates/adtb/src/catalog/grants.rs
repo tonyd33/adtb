@@ -16,8 +16,8 @@ use adtb_store::storage::Pager;
 use super::Rot;
 use super::roots::RootsRow;
 use super::{
-    Broken, Catalog, Change, Codec, Error, GrantKind, Migrating, OWNER_ROLE, RoleGrant, RoleRow,
-    Snapshot, delete_rows,
+    Broken, Catalog, Change, Codec, Error, GrantKind, GrantOf, Migrating, OWNER_ROLE, RoleGrant,
+    RoleRow, Snapshot, delete_rows,
 };
 
 /// A log grant whose role did not exist when its row was written. It allows nothing.
@@ -163,8 +163,8 @@ impl Catalog {
         self.rows(&Snapshot::new(pager, txns, hold, own), codec.relation())?
             .into_iter()
             .map(|(c, row)| {
-                let (id, name, _) = codec.decode(c, &row)?.into_parts();
-                Ok((id, name))
+                let role = codec.decode(c, &row)?;
+                Ok((role.id, role.name))
             })
             .collect()
     }
@@ -344,9 +344,11 @@ impl Catalog {
                 for (i, g) in grants.iter_mut().enumerate() {
                     let privilege = g.privilege.privilege();
                     let held = !self.held.is_empty()
-                        && self
-                            .held
-                            .contains(&(g.role.clone(), privilege, target(schema, g)?));
+                        && self.held.contains(&GrantOf {
+                            grantee: g.role.clone(),
+                            privilege,
+                            target: target(schema, g)?,
+                        });
                     if g.dormant || roles.contains(&g.role) && !held {
                         continue;
                     }

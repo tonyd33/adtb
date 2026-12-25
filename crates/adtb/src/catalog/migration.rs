@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::depends;
-use adtb_lang::evolve::{self, Code, Migrated, Privilege, Recorded, Resolved, RowMap, Source};
+use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::parse::{Options, parse_migration};
@@ -15,6 +15,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use super::saturated;
 use crate::btree::Index;
+use crate::delta::Refusal;
 use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
 use crate::key::{CtorId, Value};
@@ -29,17 +30,26 @@ use super::grants::{Dormant, Grantees};
 use super::history::{Rebuilding, key_indexes};
 use super::hosts::classify;
 use super::ids::{CatConstraintId, CatIndexId, stored, type_ctor_id};
-use super::indexed::Indexes;
+use super::indexed::{HeldIndex, Indexes};
 use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::steps::Stepped;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
-    Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id, ctor_index,
-    ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys, indexes,
-    moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key, row_type,
-    rows, steps,
+    GrantOf, Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
+    ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys,
+    indexes, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key,
+    row_type, rows, steps,
 };
+
+/// The catalog a migration leaves.
+struct MigratedTo {
+    catalog: Catalog,
+    /// Each dormant row it writes.
+    dormant: Vec<Dormant>,
+    /// The stamps of its `Commit` row and of its ledger descriptor, of those it writes.
+    stamps: Vec<Stamp>,
+}
 
 impl Catalog {
     /// Apply `text`, the migration numbered one past the schema's version, as one transaction:
@@ -117,7 +127,7 @@ impl Catalog {
         pager: &Pager<R>,
         txns: &Transactions<R>,
         text: &str,
-        held: &BTreeSet<(String, Privilege, String)>,
+        held: &BTreeSet<GrantOf>,
     ) -> Result<Vec<Dormant>, Error> {
         self.held.clone_from(held);
         let replayed = self.replay(pager, txns, text);
@@ -137,7 +147,11 @@ impl Catalog {
         let change = Change::begin(pager, txns, Scope::Every)?.mark(self.root)?;
         let before = (self.source.grants.clone(), self.sequences);
         let applied = self.apply(&change, text, grantees, new, author);
-        let (c, dormant, stamp) = match applied {
+        let MigratedTo {
+            catalog: c,
+            dormant,
+            stamps: stamp,
+        } = match applied {
             Ok(applied) => applied,
             Err(e) => {
                 (self.source.grants, self.sequences) = before;
@@ -181,7 +195,7 @@ impl Catalog {
         grantees: Grantees,
         new: bool,
         author: Option<Author<'_>>,
-    ) -> Result<(Catalog, Vec<Dormant>, Vec<Stamp>), Error> {
+    ) -> Result<MigratedTo, Error> {
         let m = change.writes();
         let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
         if unrecorded && self.sequences().is_none() {
@@ -251,7 +265,11 @@ impl Catalog {
         }
         change.reserve(self, c.next_heap)?;
         dormant.extend(written);
-        Ok((c, dormant, stamp))
+        Ok(MigratedTo {
+            catalog: c,
+            dormant,
+            stamps: stamp,
+        })
     }
 
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
@@ -296,7 +314,12 @@ impl Catalog {
         }
         Err(Error::Refused(
             why.into_iter()
-                .map(|(c, detail)| format!("constraint {c} is not admitted: {detail}"))
+                .map(
+                    |Refusal {
+                         constraint: c,
+                         detail,
+                     }| format!("constraint {c} is not admitted: {detail}"),
+                )
                 .collect(),
         ))
     }
@@ -403,7 +426,12 @@ impl Catalog {
         let shared = duplicates(&b)?;
         if !shared.is_empty() {
             let mut why = Vec::new();
-            for (id, keys, w) in shared {
+            for Shared {
+                index: id,
+                rows: keys,
+                why: w,
+            } in shared
+            {
                 let mut at = None;
                 for rows in &keys {
                     let k = match stepped.widened(self.schema(), id, rows, &placed)? {
@@ -636,9 +664,16 @@ impl Catalog {
             let rid = rel_id(next.schema(), spec.relation);
             let keys = b.indexing.keyed(id).clone();
             if !b.rewritten.contains(&rid) {
-                let (_, index, _) = &self.indexes[&id];
+                let HeldIndex { index, .. } = &self.indexes[&id];
                 let index = index.clone();
-                indexes.push((id, (spec.clone(), index, keys)));
+                indexes.push((
+                    id,
+                    HeldIndex {
+                        spec: spec.clone(),
+                        index,
+                        keys,
+                    },
+                ));
                 continue;
             }
             let index = Index::create(
@@ -655,10 +690,17 @@ impl Catalog {
                 index: id,
                 at: index.tree().root(),
             });
-            indexes.push((id, (spec.clone(), index, keys)));
+            indexes.push((
+                id,
+                HeldIndex {
+                    spec: spec.clone(),
+                    index,
+                    keys,
+                },
+            ));
         }
         next.indexes = indexes.into_iter().collect();
-        for (&id, (spec, index, _)) in self.indexes.iter() {
+        for (&id, HeldIndex { spec, index, .. }) in self.indexes.iter() {
             if b.rewritten.contains(&rel_id(self.schema(), spec.relation)) {
                 gone.push(RootsRow::IndexRoot {
                     index: id,
@@ -932,23 +974,29 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
             }
         }
         if !shared.is_empty() {
-            why.push((
-                *id,
-                seen.into_values().filter(|rows| rows.len() > 1).collect(),
-                format!(
+            why.push(Shared {
+                index: *id,
+                rows: seen.into_values().filter(|rows| rows.len() > 1).collect(),
+                why: format!(
                     "rows of {} share the key {} of `{}`",
                     schema.relation(spec.relation).name,
                     shared.join(", "),
                     spec.clause
                 ),
-            ));
+            });
         }
     }
     Ok(why)
 }
 
-/// A unique rows break: its catalog id, for each key rows share each such row, and why.
-type Shared = (CatIndexId, Vec<Vec<steps::PlacedRow>>, String);
+/// A unique rows break.
+struct Shared {
+    /// Its catalog id.
+    index: CatIndexId,
+    /// For each key rows share, each such row.
+    rows: Vec<Vec<steps::PlacedRow>>,
+    why: String,
+}
 
 /// Returns the components of index key `key`, of types `types`, in the textual syntax of values.
 fn shown_key(schema: &Schema, types: &[Ty], key: &[Value]) -> Result<String, Error> {

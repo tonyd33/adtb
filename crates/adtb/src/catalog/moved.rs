@@ -8,6 +8,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
+use crate::catalog::change::{RowField, ValueField};
 use crate::exec::{self, Conv, Scalar, Val, conv, from_stored, from_stored_row, to_stored};
 use crate::heap::FieldType;
 use crate::key::Value;
@@ -94,15 +95,26 @@ struct Mapping<'s> {
     out: Moved,
 }
 
+/// A relation of the schema before with the same one after.
+struct KeptRelation {
+    was: RelId,
+    id: CatRelId,
+    is: RelId,
+}
+
 /// Each relation of `a` whose element type is `def`, with its catalog id and the same relation
 /// of `b`.
-fn relations_of(a: &Schema, b: &Schema, def: TypeId) -> Vec<(RelId, CatRelId, RelId)> {
+fn relations_of(a: &Schema, b: &Schema, def: TypeId) -> Vec<KeptRelation> {
     a.ids()
         .relation_ids()
         .filter(|&(r, _)| a.relation(r).elem_def == def)
         .filter_map(|(r, _)| {
             let rid = rel_id(a, r);
-            relation(b, rid).map(|rb| (r, rid, rb))
+            relation(b, rid).map(|rb| KeptRelation {
+                was: r,
+                id: rid,
+                is: rb,
+            })
         })
         .collect()
 }
@@ -386,10 +398,17 @@ fn last_field_def(schema: &Schema, r: RelId, c: u32) -> Result<TypeId, Failed> {
     }
 }
 
+/// A key field: its position in the row, and how the row and the key store it.
+struct KeyField {
+    at: usize,
+    row: FieldType,
+    key: FieldType,
+}
+
 /// Where the key of a row of one constructor lies: the position of each key field in the row,
 /// in the order a value of `Key` of the relation holds them, with how the row and the key store
 /// it.
-struct KeyAt(Vec<(usize, FieldType, FieldType)>);
+struct KeyAt(Vec<KeyField>);
 
 impl KeyAt {
     /// Returns where the key of a row of constructor `c` of relation `r` of `a` lies, as a field
@@ -410,7 +429,11 @@ impl KeyAt {
                     .iter()
                     .position(|f| f.id.is_some() && f.id == t.id)
                     .ok_or_else(|| Failed::from(Broken::NoCounterpart(n.clone())))?;
-                Ok((at, from[at].ty.clone(), t.ty.clone()))
+                Ok(KeyField {
+                    at,
+                    row: from[at].ty.clone(),
+                    key: t.ty.clone(),
+                })
             })
             .collect::<Result<_, Failed>>()?;
         Ok(KeyAt(at))
@@ -420,7 +443,13 @@ impl KeyAt {
         let mut vs = self
             .0
             .iter()
-            .map(|(at, from, to)| convert(from, to, &row[*at]).map_err(Failed::Unconverted))
+            .map(
+                |KeyField {
+                     at,
+                     row: from,
+                     key: to,
+                 }| convert(from, to, &row[*at]).map_err(Failed::Unconverted),
+            )
             .collect::<Result<Vec<_>, _>>()?;
         Ok(match vs.len() {
             1 => vs.remove(0),
@@ -518,7 +547,12 @@ impl Mapping<'_> {
         let (a, b) = (self.a, self.b);
         let object = map_named(a, def, Some(&field_name(b, field)));
         let f = Arc::new(compiled(fill, &object, self.hosts)?);
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             for &c in ctors {
                 let Some(cb) = ctor_index(b, rb, ctor_id(a, ra, c)) else {
                     continue;
@@ -534,9 +568,14 @@ impl Mapping<'_> {
                         .map_err(|e| evaluated(&object, e))?;
                     to_stored(&to.ty, &v).map_err(shown)
                 });
-                self.out
-                    .fills
-                    .insert((rid, ctor_id(b, rb, cb), field), fill);
+                self.out.fills.insert(
+                    RowField {
+                        rel: rid,
+                        ctor: ctor_id(b, rb, cb),
+                        field,
+                    },
+                    fill,
+                );
             }
         }
         self.held_fills(def, ctors, field, fill, &f)
@@ -583,16 +622,26 @@ impl Mapping<'_> {
                     .map_err(|e| evaluated(&object, e))?;
                 to_stored(&ty, &v).map_err(shown)
             });
-            self.out
-                .values
-                .insert((tid, type_ctor_id(b, db, cb), field), fill);
+            self.out.values.insert(
+                ValueField {
+                    ty: tid,
+                    ctor: type_ctor_id(b, db, cb),
+                    field,
+                },
+                fill,
+            );
         }
         Ok(())
     }
 
     fn copies(&mut self, def: TypeId, copied: &[CopiedField]) {
         let (a, b) = (self.a, self.b);
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             for &CopiedField { ctor: c, from, to } in copied {
                 let Some(cb) = ctor_index(b, rb, ctor_id(a, ra, c)) else {
                     continue;
@@ -608,7 +657,14 @@ impl Mapping<'_> {
                         .ok_or_else(|| Failed::from(Broken::NotCopied(to.name.clone())))?;
                     convert(&held[at].ty, &to.ty, &row[at]).map_err(Failed::Unconverted)
                 });
-                self.out.fills.insert((rid, ctor_id(b, rb, cb), id), fill);
+                self.out.fills.insert(
+                    RowField {
+                        rel: rid,
+                        ctor: ctor_id(b, rb, cb),
+                        field: id,
+                    },
+                    fill,
+                );
             }
         }
     }
@@ -618,7 +674,12 @@ impl Mapping<'_> {
         let object = map_named(a, def, None);
         let f = Arc::new(compiled(routing, &object, self.hosts)?);
         self.held_routes(def, from, routing, &f);
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             let Some(rows) = self.data.get(&rid) else {
                 continue;
             };
@@ -892,7 +953,12 @@ impl Mapping<'_> {
     ) -> Result<(), Failed> {
         self.held_merges(def, into, discriminator, rows);
         let (a, b) = (self.a, self.b);
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             let Some(data) = self.data.get(&rid) else {
                 continue;
             };
@@ -942,7 +1008,12 @@ impl Mapping<'_> {
         self.held_nests(def, into, from);
         let (a, b) = (self.a, self.b);
         let header = a.ty(def).header().len();
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             let Some(rows) = self.data.get(&rid) else {
                 continue;
             };
@@ -978,7 +1049,12 @@ impl Mapping<'_> {
     fn unnest(&mut self, def: TypeId, from: u32, products: &[Unnested]) -> Result<(), Failed> {
         self.held_unnests(def, from, products);
         let (a, b) = (self.a, self.b);
-        for (ra, rid, rb) in relations_of(a, b, def) {
+        for KeptRelation {
+            was: ra,
+            id: rid,
+            is: rb,
+        } in relations_of(a, b, def)
+        {
             let Some(rows) = self.data.get(&rid) else {
                 continue;
             };
@@ -1060,7 +1136,14 @@ impl Mapping<'_> {
                         };
                         refs.rekeyed(&row[at], &key)
                     });
-                    self.out.fills.insert((x, ctor_id(b, xb, c), id), fill);
+                    self.out.fills.insert(
+                        RowField {
+                            rel: x,
+                            ctor: ctor_id(b, xb, c),
+                            field: id,
+                        },
+                        fill,
+                    );
                 }
             }
         }

@@ -13,7 +13,15 @@ use crate::catalog::{KeptField, saturated};
 use crate::exec::Val;
 use crate::runtime::Runtime;
 
+use super::query_stats::QueryKey;
 use super::{Database, EngineRow, Error};
+
+/// A bucket of durations: how many it counts and the largest.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bucket {
+    count: u64,
+    max: u64,
+}
 
 /// The durations of attempts in microseconds: their count and sum, and a histogram that counts
 /// each value below 32 in a bucket of its own and each other value `v` in a bucket spanning a
@@ -22,7 +30,7 @@ use super::{Database, EngineRow, Error};
 pub(super) struct Durations {
     count: u64,
     sum: u64,
-    buckets: BTreeMap<u16, (u64, u64)>,
+    buckets: BTreeMap<u16, Bucket>,
 }
 
 /// Returns the bucket of [`Durations`] that counts `micros`.
@@ -34,19 +42,29 @@ fn bucket(micros: u64) -> u16 {
     u16::try_from(32 + u64::from(top - 5) * 16 + sub).expect("64 powers of two fit a bucket")
 }
 
-/// What the calls of one key did while a window was open: their calls, the rows they returned,
-/// their serialization failures and the durations of their attempts.
-pub(super) type Counts = (u64, u64, u64, Durations);
+/// What the calls of one key did while a window was open.
+#[derive(Debug)]
+pub(super) struct Counts {
+    pub(super) calls: u64,
+    /// The rows they returned.
+    pub(super) rows: u64,
+    pub(super) serialization_failures: u64,
+    /// Of their attempts.
+    pub(super) durations: Durations,
+}
 
 /// Add the counts of `b` to `a`.
 pub(super) fn merge(a: &mut Counts, b: Counts) {
-    a.0 += b.0;
-    a.1 += b.1;
-    a.2 += b.2;
-    a.3.count += b.3.count;
-    a.3.sum = a.3.sum.saturating_add(b.3.sum);
-    for (k, (n, max)) in b.3.buckets {
-        let (an, amax) = a.3.buckets.entry(k).or_default();
+    a.calls += b.calls;
+    a.rows += b.rows;
+    a.serialization_failures += b.serialization_failures;
+    a.durations.count += b.durations.count;
+    a.durations.sum = a.durations.sum.saturating_add(b.durations.sum);
+    for (k, Bucket { count: n, max }) in b.durations.buckets {
+        let Bucket {
+            count: an,
+            max: amax,
+        } = a.durations.buckets.entry(k).or_default();
         *an += n;
         *amax = (*amax).max(max);
     }
@@ -56,7 +74,7 @@ impl Durations {
     pub(super) fn add(&mut self, micros: u64) {
         self.count += 1;
         self.sum = self.sum.saturating_add(micros);
-        let (n, max) = self.buckets.entry(bucket(micros)).or_default();
+        let Bucket { count: n, max } = self.buckets.entry(bucket(micros)).or_default();
         *n += 1;
         *max = (*max).max(micros);
     }
@@ -71,7 +89,7 @@ impl Durations {
     fn p99(&self) -> u64 {
         let rank = (self.count * 99).div_ceil(100);
         let mut seen = 0;
-        for &(n, max) in self.buckets.values() {
+        for &Bucket { count: n, max } in self.buckets.values() {
             seen += n;
             if seen >= rank {
                 return max;
@@ -117,7 +135,12 @@ impl Open {
         let failures = self.serialization_failures.swap(0, Ordering::Relaxed);
         let durations = std::mem::take(&mut *self.durations.lock(rt));
         let none = calls == 0 && rows == 0 && failures == 0 && durations.count == 0;
-        (!none).then_some((calls, rows, failures, durations))
+        (!none).then_some(Counts {
+            calls,
+            rows,
+            serialization_failures: failures,
+            durations,
+        })
     }
 }
 
@@ -305,7 +328,20 @@ impl<R: Runtime> Database<R> {
             }
         }
         let mut out = Vec::new();
-        for ((query, fingerprint, plan), (calls, rows, failures, durations)) in counted {
+        for (
+            QueryKey {
+                query,
+                fingerprint,
+                plan,
+            },
+            Counts {
+                calls,
+                rows,
+                serialization_failures: failures,
+                durations,
+            },
+        ) in counted
+        {
             out.push(WindowRow {
                 query,
                 fingerprint,

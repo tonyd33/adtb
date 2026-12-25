@@ -461,14 +461,14 @@ impl<R: Runtime> Background<R> {
     fn begin(&self, cursor: Cursor) -> Pass<'_, R> {
         let log = self.verifier.db.scrub_log();
         let end = self.verifier.pager.pages_within();
-        let (job, run, at) = self.verifier.scrub_row(&self.schema, self.jobs);
+        let (job, stamp) = self.verifier.scrub_row(&self.schema, self.jobs);
         let first = cursor.next.unwrap_or(Pid::FIRST_DATA).get();
         job.phase("scrub", done(first, end));
         Pass {
             log,
             end,
             job,
-            stamp: RunStamp { run, at },
+            stamp,
             found: BTreeSet::new(),
             resumed: first > Pid::FIRST_DATA.get(),
         }

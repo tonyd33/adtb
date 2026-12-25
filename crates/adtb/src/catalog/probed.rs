@@ -10,6 +10,7 @@ use adtb_store::storage::{PageError, Pager, Pid};
 
 use super::Catalog;
 use super::ids::{ctor_id, stored};
+use super::indexed::HeldIndex;
 use super::root::{Changing, Root};
 
 impl Catalog {
@@ -90,7 +91,7 @@ impl Catalog {
             let mut indexes: Vec<String> = self
                 .indexes
                 .of(r)
-                .map(|(s, _, _)| {
+                .map(|HeldIndex { spec: s, .. }| {
                     let over: Vec<&str> = s.ctors.iter().map(named).collect();
                     format!("{qualified} {} over {}", s.clause, over.join(" | "))
                 })
@@ -164,8 +165,8 @@ impl Catalog {
         let found = self
             .indexes
             .values()
-            .find(|(_, i, _)| i.tree().root() == root);
-        let Some((spec, _, _)) = found else {
+            .find(|h| h.index.tree().root() == root);
+        let Some(HeldIndex { spec, .. }) = found else {
             return "another index".to_owned();
         };
         let names = schema.ty(schema.relation(spec.relation).elem_def).ctors();

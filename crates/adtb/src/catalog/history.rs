@@ -20,6 +20,7 @@ use super::ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, rela
 use super::indexed::Indexes;
 use super::root::Root;
 use super::roots::RootsRow;
+use super::roots_heap::SeenRow;
 use super::rot::Rot;
 use super::structures::{Listed, ctor_named, index_holder, qualified, relation_holder};
 use super::{Catalog, Error, Migrating, ROOTS};
@@ -279,7 +280,7 @@ pub(super) fn key_indexes<'a>(schema: &Schema, indexes: &'a Indexes) -> BTreeMap
     schema
         .ids()
         .key_ids()
-        .filter_map(|(r, id)| Some((r, &indexes.get(&id)?.1)))
+        .filter_map(|(r, id)| Some((r, &indexes.get(&id)?.index)))
         .collect()
 }
 
@@ -376,7 +377,12 @@ impl Catalog {
         let rows = rows?;
         let mut migrations = BTreeMap::new();
         let mut named = Vec::new();
-        for (x, tid, row) in rows {
+        for SeenRow {
+            inserter: x,
+            tid,
+            row,
+        } in rows
+        {
             match row {
                 RootsRow::Migration { version, .. } => {
                     migrations.insert(version, (x, (Pid::of(tid), Slots::Versions(ROOTS))));

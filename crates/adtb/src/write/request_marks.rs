@@ -46,7 +46,7 @@ impl<R: Runtime> Database<R> {
         let clients = marks(&request, &rows?)?;
         Ok((1..)
             .zip(clients)
-            .map(|(id, (client, (low, recorded)))| {
+            .map(|(id, (client, Marks { low, recorded }))| {
                 let hex: String = client.iter().map(|b| format!("{b:02x}")).collect();
                 mark.row([
                     Val::Int(id),
@@ -59,12 +59,19 @@ impl<R: Runtime> Database<R> {
     }
 }
 
+/// A client's low-water mark and how many of its rows hold a reply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Marks {
+    low: i64,
+    recorded: i64,
+}
+
 /// Returns, for each client `rows` of `catalog::requests` hold, its low-water mark and how many
 /// of its rows hold a reply.
 ///
 /// Fail with `Corrupt` naming the first row whose client, number or reply is not of its type.
-fn marks(request: &EngineRow<7>, rows: &[Val]) -> Result<BTreeMap<Vec<u8>, (i64, i64)>, Rot> {
-    let mut clients: BTreeMap<Vec<u8>, (i64, i64)> = BTreeMap::new();
+fn marks(request: &EngineRow<7>, rows: &[Val]) -> Result<BTreeMap<Vec<u8>, Marks>, Rot> {
+    let mut clients: BTreeMap<Vec<u8>, Marks> = BTreeMap::new();
     for row in rows {
         let replied = |reply: &Val| match reply {
             Val::Ctor(c, fields) if *c == ctor::SOME => {
@@ -82,7 +89,7 @@ fn marks(request: &EngineRow<7>, rows: &[Val]) -> Result<BTreeMap<Vec<u8>, (i64,
                 detail: format!("is {row}, whose client, number or reply is not of its type"),
             }));
         };
-        let (low, recorded) = clients.entry(client.to_vec()).or_default();
+        let Marks { low, recorded } = clients.entry(client.to_vec()).or_default();
         if replied {
             *recorded += 1;
         } else {

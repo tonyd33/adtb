@@ -11,8 +11,16 @@ use crate::runtime::Runtime;
 use super::eval::Stmt;
 use super::{Broken, Error, Rot};
 
+/// A row of a key, with its constructor and the TID of its version.
+#[derive(Clone, Debug)]
+pub(super) struct KeyRow {
+    pub(super) ctor: u32,
+    pub(super) tid: Tid,
+    pub(super) row: Val,
+}
+
 /// Rows of one key, each with its constructor and the TID of its version.
-pub(super) type KeyRows = Vec<(u32, Tid, Val)>;
+pub(super) type KeyRows = Vec<KeyRow>;
 
 impl<R: Runtime> Stmt<'_, R> {
     /// Returns the row of `rel` with key `key` the statement's reads see, with its constructor
@@ -20,7 +28,7 @@ impl<R: Runtime> Stmt<'_, R> {
     ///
     /// Errors:
     /// - [`Broken::DuplicateKey`] when the statement's reads see two rows of `key`.
-    pub(super) fn by_key(&self, rel: RelId, key: &Val) -> Result<Option<(u32, Tid, Val)>, Error> {
+    pub(super) fn by_key(&self, rel: RelId, key: &Val) -> Result<Option<KeyRow>, Error> {
         let (prefix, mut rows) = self.keyed(rel, key)?;
         if rows.len() > 1 {
             let index = &self.db.bindings.indexes()[&self.rel(rel).key_index].index;
@@ -107,7 +115,13 @@ impl<R: Runtime> Stmt<'_, R> {
         }
         Ok((
             prefix,
-            out.into_iter().map(|((c, at), v)| (c, at, v)).collect(),
+            out.into_iter()
+                .map(|((c, at), v)| KeyRow {
+                    ctor: c,
+                    tid: at,
+                    row: v,
+                })
+                .collect(),
         ))
     }
 }

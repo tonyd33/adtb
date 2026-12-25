@@ -14,6 +14,7 @@ use super::super::registered::{Callee, Registered};
 use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
 use super::call::Submission;
+use super::gate::AdmittedAs;
 use super::grant::Calls;
 use super::tables::{CallOrigin, Grant, Tables, service};
 use super::task::{Task, TaskOptions, served, submit};
@@ -300,8 +301,12 @@ impl<R: Runtime> RoleBinding<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
-            let (admitted, work, call, _open) =
-                self.admit_registered(&e, ordinal, &args, &opts, None)?;
+            let AdmittedAs {
+                admitted,
+                work,
+                call,
+                entered: _open,
+            } = self.admit_registered(&e, ordinal, &args, &opts, None)?;
             submit(
                 &e,
                 Submission {

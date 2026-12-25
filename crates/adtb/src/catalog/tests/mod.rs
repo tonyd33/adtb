@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_lang::evolve::{CopiedField, Source};
 use adtb_lang::schema::Schema;
 
+use crate::catalog::change::RowField;
 use crate::key::Value;
 
 use super::Rot;
@@ -166,7 +167,11 @@ fn a_fill_that_fails_internally_fails_the_step_as_internal() {
         .expect("n has an id");
     let mut moved = super::change::Moved::default();
     moved.fills.insert(
-        (rid, cid, fid),
+        RowField {
+            rel: rid,
+            ctor: cid,
+            field: fid,
+        },
         Box::new(|_, _| Err(Broken::LastNotSum.into())),
     );
     assert_eq!(

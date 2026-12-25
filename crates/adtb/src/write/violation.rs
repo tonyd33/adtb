@@ -60,13 +60,21 @@ impl Rejection {
     }
 }
 
+/// The report of a violation: the constraint's name, the type of the rows and the rows.
+#[derive(Debug)]
+struct OtherReport {
+    name: String,
+    row: Ty,
+    rows: BTreeSet<Val>,
+}
+
 /// The violations a statement found, each with the name its refusal prints, held in a grant.
 #[derive(Debug)]
 pub(super) struct Violations {
     /// The keys rows of each relation share.
     keys: BTreeMap<RelId, (String, BTreeSet<Val>)>,
     /// The type of the rows of each other violation's report, and its report.
-    others: BTreeMap<Violator, (String, Ty, BTreeSet<Val>)>,
+    others: BTreeMap<Violator, OtherReport>,
     arena: Arena,
 }
 
@@ -115,10 +123,11 @@ pub(super) fn violate(
     if !v.others.contains_key(&of) {
         v.arena.grow(name.len())?;
     }
-    let (_, _, report) = v
-        .others
-        .entry(of)
-        .or_insert_with(|| (name.to_string(), row.clone(), BTreeSet::new()));
+    let OtherReport { rows: report, .. } = v.others.entry(of).or_insert_with(|| OtherReport {
+        name: name.to_string(),
+        row: row.clone(),
+        rows: BTreeSet::new(),
+    });
     for row in rows {
         let n = row.footprint();
         v.arena.grow(n)?;
@@ -158,10 +167,20 @@ pub(super) fn refuse(viol: Violations) -> Result<(), Error> {
     let other = viol
         .others
         .into_iter()
-        .min_by(|(_, (a, _, _)), (_, (b, _, _))| a.cmp(b));
+        .min_by(|(_, OtherReport { name: a, .. }), (_, OtherReport { name: b, .. })| a.cmp(b));
     let rejection = match (key, other) {
         (None, None) => return Ok(()),
-        (Some((_, (k, _))), Some((violator, (o, row, report)))) if o < k => Rejection::Violated {
+        (
+            Some((_, (k, _))),
+            Some((
+                violator,
+                OtherReport {
+                    name: o,
+                    row,
+                    rows: report,
+                },
+            )),
+        ) if o < k => Rejection::Violated {
             violator,
             constraint: o,
             row: Box::new(row),
@@ -171,7 +190,17 @@ pub(super) fn refuse(viol: Violations) -> Result<(), Error> {
             relation,
             key: keys.into_iter().next().expect("a key violation has a key"),
         },
-        (None, Some((violator, (constraint, row, report)))) => Rejection::Violated {
+        (
+            None,
+            Some((
+                violator,
+                OtherReport {
+                    name: constraint,
+                    row,
+                    rows: report,
+                },
+            )),
+        ) => Rejection::Violated {
             violator,
             constraint,
             row: Box::new(row),

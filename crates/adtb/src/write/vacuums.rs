@@ -231,6 +231,24 @@ pub(super) type Changed = BTreeMap<HeapId, Change>;
 /// The heaps of each relation, each with the id its watermark is held under.
 pub(super) type RelHeaps = BTreeMap<RelId, Vec<(HeapId, u32)>>;
 
+/// A finished vacuum of the catalog's rows heap.
+#[derive(Clone, Copy, Debug)]
+struct RowsVacuum {
+    /// The versions written to the heap when it began.
+    written: u64,
+    /// The pages it left.
+    pages: u64,
+    /// The watermark it began under.
+    horizon: Xid,
+}
+
+/// The vacuums of the rows heap finished since open, and the slots they freed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowsFreed {
+    pub(crate) vacuums: u64,
+    pub(crate) slots: u64,
+}
+
 /// What makes each relation due a background vacuum.
 #[derive(Default)]
 pub(super) struct Dead {
@@ -246,12 +264,10 @@ pub(super) struct Dead {
     horizon: BTreeMap<RelId, Xid>,
     /// When the last finished vacuum of each relation that left versions in history began.
     kept: BTreeMap<RelId, Instant>,
-    /// The versions written to the catalog's rows heap when its last finished vacuum began, the
-    /// pages it left and the watermark it began under; `None` while it has not been vacuumed
-    /// since open.
-    rows: Option<(u64, u64, Xid)>,
-    /// The vacuums of the rows heap finished since open, and the slots they freed.
-    rows_freed: (u64, u64),
+    /// The last finished vacuum of the catalog's rows heap, `None` while it has not been
+    /// vacuumed since open.
+    rows: Option<RowsVacuum>,
+    rows_freed: RowsFreed,
     /// For each heap, by its watermark's id, an id below which no version of the heap names an
     /// aborted transaction or one ended with its abort unrecorded: the bound of its last finished
     /// vacuum.
@@ -328,7 +344,15 @@ impl Dead {
     /// version written counting as dead. Not vacuumed since open, it counts from the open with no
     /// pages.
     fn rows_due(&self, id: u32, written: u64, horizon: impl FnOnce() -> Xid) -> bool {
-        let (at, pages, began) = self.rows.unwrap_or((0, 0, Xid::FIRST));
+        let RowsVacuum {
+            written: at,
+            pages,
+            horizon: began,
+        } = self.rows.unwrap_or(RowsVacuum {
+            written: 0,
+            pages: 0,
+            horizon: Xid::FIRST,
+        });
         self.sweeps([id])
             || (written.saturating_sub(at) >= pages.max(LEAST_DEAD) && began < horizon())
     }
@@ -438,7 +462,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the vacuums of the catalog's rows heap finished since open, and the slots they
     /// freed.
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn rows_vacuumed(&self) -> (u64, u64) {
+    pub(crate) fn rows_vacuumed(&self) -> RowsFreed {
         self.session.dead.lock(&self.rt).rows_freed
     }
 
@@ -544,9 +568,13 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         })?;
         let pages = (report.scanned - report.removed) as u64;
         let mut d = db.session.dead.lock(&db.rt);
-        d.rows = Some((written, pages, horizon));
-        d.rows_freed.0 += 1;
-        d.rows_freed.1 += report.freed as u64;
+        d.rows = Some(RowsVacuum {
+            written,
+            pages,
+            horizon,
+        });
+        d.rows_freed.vacuums += 1;
+        d.rows_freed.slots += report.freed as u64;
         d.swept(
             std::iter::once(id).chain(ledger.iter().map(|h| h.id().get())),
             report.clean_below,

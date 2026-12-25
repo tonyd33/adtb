@@ -467,6 +467,13 @@ pub(crate) struct Row<'a> {
     values: &'a [Value],
 }
 
+/// A `Position` as a catalog row stores it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StoredPosition {
+    pub(crate) epoch: i64,
+    pub(crate) lsn: i64,
+}
+
 impl Row<'_> {
     /// Returns the refusal of this row as damage, `detail` saying why.
     pub(crate) fn refused(&self, detail: String) -> Rot {
@@ -696,11 +703,14 @@ impl Row<'_> {
         })
     }
 
-    /// Returns the epoch and log sequence number of the `Position` in field `f`.
-    pub(crate) fn position(&self, f: Field) -> Result<(i64, i64), Rot> {
+    /// Returns the `Position` in field `f`.
+    pub(crate) fn position(&self, f: Field) -> Result<StoredPosition, Rot> {
         self.read(f, |v| match v {
             Value::Record(parts) => match parts.as_slice() {
-                [Value::I64(epoch), Value::I64(lsn)] => Some((*epoch, *lsn)),
+                [Value::I64(epoch), Value::I64(lsn)] => Some(StoredPosition {
+                    epoch: *epoch,
+                    lsn: *lsn,
+                }),
                 _ => None,
             },
             _ => None,
@@ -734,16 +744,9 @@ impl Row<'_> {
 /// A row of `catalog::roles`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RoleRow {
-    id: i64,
-    name: String,
-    created: i64,
-}
-
-impl RoleRow {
-    /// Returns the role's id, name and creation instant.
-    pub(crate) fn into_parts(self) -> (i64, String, i64) {
-        (self.id, self.name, self.created)
-    }
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) created: i64,
 }
 
 const ROLE: Fields = ctor_fields(k::ROLE, &["id", "name", "created"]);

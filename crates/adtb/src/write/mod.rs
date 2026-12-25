@@ -90,7 +90,7 @@ pub use check::idle_deltas_checked;
 pub(crate) use class::Met;
 #[cfg(test)]
 pub(crate) use compacting::KEPT_LIMIT;
-pub(crate) use compacting::{Busy, ChangeRows};
+pub(crate) use compacting::{Busy, ChangeRows, ChangedRows, NetRows};
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use eval::Kept;

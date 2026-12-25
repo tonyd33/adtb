@@ -13,7 +13,7 @@ use adtb_lang::types::{RelId, Ty};
 
 use crate::batch::IpcError;
 use crate::catalog::{
-    self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, KeptRow,
+    self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, GrantOf, KeptRow,
     LedgerRead, Mark, OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow,
     ctor_fields, engine_relation, field, relation,
 };
@@ -268,6 +268,12 @@ fn read_generators(text: &str, e: &Envelope) -> Option<Vec<(CatRelId, i64)>> {
         .collect()
 }
 
+/// An entry of a dump as text.
+struct TextEntry {
+    name: String,
+    text: String,
+}
+
 /// Returns the entry of each bundle of `rows`, rows of [`BUNDLED`], holding its registration mark
 /// of `d` and its rows, then the [`INDEX`] entry.
 fn bundle_entries(
@@ -275,7 +281,7 @@ fn bundle_entries(
     schema: &Schema,
     rows: &Rows,
     d: &Deployed,
-) -> Result<Vec<(String, String)>, Rot> {
+) -> Result<Vec<TextEntry>, Rot> {
     let b = Bundled::new(schema);
     let (mut index, mut out) = (header_line(e), Vec::new());
     for (bundle, row) in decoded(schema, &b.bundles, rows)? {
@@ -301,12 +307,18 @@ fn bundle_entries(
         if let Some(renewed) = d.expired.get(n) {
             index.push_str(&format!("expired {n} {renewed}\n"));
         }
-        out.push((format!("{BUNDLES}{name}"), text));
+        out.push(TextEntry {
+            name: format!("{BUNDLES}{name}"),
+            text,
+        });
     }
     for (family, role) in &d.families {
         index.push_str(&format!("family {role} {family}\n"));
     }
-    out.push((INDEX.to_owned(), index));
+    out.push(TextEntry {
+        name: INDEX.to_owned(),
+        text: index,
+    });
     Ok(out)
 }
 
@@ -466,9 +478,14 @@ fn read_bundles<'t>(
     let (mut ids, mut families) = (BTreeSet::new(), BTreeSet::new());
     for name in &named {
         let text = entry(name)?.strip_prefix(&header_line(e));
-        let (id, family, mark, mine) = text
+        let ReadBundle {
+            id,
+            family,
+            mark,
+            rows: mine,
+        } = text
             .and_then(|t| read_bundle(schema, t, &name[BUNDLES.len()..]))
-            .filter(|(_, _, mark, _)| mark.as_ref().is_none_or(|m| roles.contains(&m.role)))
+            .filter(|r| r.mark.as_ref().is_none_or(|m| roles.contains(&m.role)))
             .ok_or_else(|| damaged(name))?;
         ids.insert(id);
         families.insert(family);
@@ -489,14 +506,18 @@ fn read_bundles<'t>(
     Ok((rows, facts))
 }
 
-/// Returns the id, family, registration mark and rows of bundle `name` from `text`, its entry
+/// A bundle an entry holds.
+struct ReadBundle {
+    id: i64,
+    family: String,
+    mark: Option<Mark>,
+    rows: Rows,
+}
+
+/// Returns bundle `name` from `text`, its entry
 /// after the header line, once its `catalog::bundles` holds `name`'s row alone, its other rows
 /// are that bundle's and its mark's text is a bundle file of that row's header.
-fn read_bundle(
-    schema: &Schema,
-    text: &str,
-    name: &str,
-) -> Option<(i64, String, Option<Mark>, Rows)> {
+fn read_bundle(schema: &Schema, text: &str, name: &str) -> Option<ReadBundle> {
     let (mut rest, mut mark) = (text, None);
     if let Some(after) = rest.strip_prefix("mark ") {
         let (line, after) = after.split_once('\n')?;
@@ -523,7 +544,12 @@ fn read_bundle(
     let marked = mark.as_ref().is_none_or(|m| {
         Registration::bundle(m.text.as_str()).is_ok_and(|r| r.header() == Some(&bundle.header))
     });
-    (bundle.header.name == name && owned == rows && marked).then_some((id, family, mark, rows))
+    (bundle.header.name == name && owned == rows && marked).then_some(ReadBundle {
+        id,
+        family,
+        mark,
+        rows,
+    })
 }
 
 fn sequenced(schema: &Schema, r: RelId) -> bool {
@@ -620,7 +646,13 @@ pub(super) fn restore_copy<S: Runtime, R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let (manifest, whole, mut rows, kept, carried) = copy.parts();
+    let CopyParts {
+        manifest,
+        whole,
+        mut rows,
+        kept,
+        carried,
+    } = copy.parts();
     let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
     restore_entries(rt, input, path, options)
 }
@@ -635,24 +667,33 @@ pub(super) fn build_copy<S: Runtime, R: Runtime>(
     aside: &str,
     options: &OpenOptions,
 ) -> Result<(), Error> {
-    let (manifest, whole, mut rows, kept, carried) = copy.parts();
+    let CopyParts {
+        manifest,
+        whole,
+        mut rows,
+        kept,
+        carried,
+    } = copy.parts();
     let mut named = || Ok(aside.to_owned());
     let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
     build_entries(rt, input, &mut named, options).map(drop)
 }
 
+/// What a restore reads of a copy.
+struct CopyParts<'s, 'e, R: Runtime> {
+    manifest: DumpManifest,
+    /// Its entries.
+    whole: Entries,
+    /// The reader of its rows.
+    rows: Snapshot<'s, 'e, R>,
+    /// Its kept rows.
+    kept: Rows,
+    /// Its carried rows.
+    carried: Vec<KeptRow>,
+}
+
 impl<'s, 'e, R: Runtime> Copy<'s, 'e, R> {
-    /// Returns its manifest, its entries, the reader of its rows, its kept rows and its carried
-    /// rows.
-    fn parts(
-        self,
-    ) -> (
-        DumpManifest,
-        Entries,
-        Snapshot<'s, 'e, R>,
-        Rows,
-        Vec<KeptRow>,
-    ) {
+    fn parts(self) -> CopyParts<'s, 'e, R> {
         let manifest = DumpManifest {
             envelope: self.envelope,
             snapshot: self.snapshot,
@@ -660,7 +701,13 @@ impl<'s, 'e, R: Runtime> Copy<'s, 'e, R> {
             sealing: None,
         };
         let whole = self.entries.into_iter().collect();
-        (manifest, whole, self.rows, self.kept, self.carried)
+        CopyParts {
+            manifest,
+            whole,
+            rows: self.rows,
+            kept: self.kept,
+            carried: self.carried,
+        }
     }
 }
 
@@ -874,7 +921,11 @@ fn build_entries<R: Runtime>(
     let held = dormant_grants(&schema, &grants, &logged).ok_or_else(|| damaged(IDS))?;
     let held = held
         .into_iter()
-        .map(|d| (d.grantee, d.privilege, d.target))
+        .map(|d| GrantOf {
+            grantee: d.grantee,
+            privilege: d.privilege,
+            target: d.target,
+        })
         .collect();
     let parsed = Parsed {
         schema,
@@ -1035,7 +1086,7 @@ fn security_rows(schema: &Schema, text: &str, e: &Envelope) -> Result<(Rows, Vec
     let roles: Vec<(i64, String)> = roles
         .into_iter()
         .map(|(r, _)| {
-            let (id, name, _) = r.into_parts();
+            let RoleRow { id, name, .. } = r;
             (id, name)
         })
         .collect();
@@ -1194,9 +1245,17 @@ fn on(from: &Schema, to: &Schema, rows: Rows) -> Rows {
     rows.into_iter().map(|(r, v)| (same(r), v)).collect()
 }
 
+/// The rows a swap removes from a relation and those it inserts.
+pub(super) struct Swap {
+    pub(super) rel: RelId,
+    /// Every row for `None`.
+    pub(super) removed: Option<BTreeSet<Val>>,
+    pub(super) inserted: BTreeSet<Val>,
+}
+
 /// The rows a swap of rows removes from each relation, every row for `None`, and the rows it
 /// inserts.
-pub(super) type Swaps = Vec<(RelId, Option<BTreeSet<Val>>, BTreeSet<Val>)>;
+pub(super) type Swaps = Vec<Swap>;
 
 /// The most [`arrows::RowsWriter`] weight of a record batch of a dumped Arrow entry, and the
 /// bytes of a stream a dump holds before it writes them.
@@ -1347,7 +1406,14 @@ impl<'e, R: Runtime> Entered<'e, R> {
     ///
     /// Precondition: each relation is one no migration writes.
     fn replace_rows(&self, rows: Rows, facts: &[Fact]) -> Result<(), Error> {
-        let swaps = rows.into_iter().map(|(r, rows)| (r, None, rows)).collect();
+        let swaps = rows
+            .into_iter()
+            .map(|(r, rows)| Swap {
+                rel: r,
+                removed: None,
+                inserted: rows,
+            })
+            .collect();
         self.swap_rows_of(swaps, facts, write::Recorded::Restore)
     }
 
@@ -1364,7 +1430,12 @@ impl<'e, R: Runtime> Entered<'e, R> {
         let mut terms = Terms::default();
         let mut params = Vec::new();
         let mut changes = Vec::new();
-        for (r, old, rows) in swaps {
+        for Swap {
+            rel: r,
+            removed: old,
+            inserted: rows,
+        } in swaps
+        {
             let set = Ty::Set(Box::new(Ty::Data {
                 def: self.schema().relation(r).elem_def,
                 args: Vec::new(),
@@ -1551,7 +1622,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         let deployed = deployed.map_err(|e| self.met(id, e.into()))?;
         let bundled = rows_of(schema, &BUNDLED, rows)?;
         let bundles = bundle_entries(&envelope, schema, &bundled, &deployed).map_err(rotten)?;
-        for (name, text) in bundles {
+        for TextEntry { name, text } in bundles {
             sink.whole(&name, text.as_bytes())?;
         }
         if let Some(grant) = rows_under {

@@ -17,13 +17,20 @@ const HOST_SHARE: u64 = 4;
 /// The part of the query memory budget one query's grant may hold by default, as a divisor.
 const QUERY_SHARE: u64 = 4;
 
+/// Query memory: the budget and the most one query's grant may hold of it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Memory<T> {
+    pub(super) budget: T,
+    pub(super) per_query: T,
+}
+
 /// Open options with the page pool and the workers sized.
 pub(super) struct Sized<'o> {
     options: &'o OpenOptions,
     pool_frames: usize,
     workers: usize,
     /// The query memory budget and the most one query's grant may hold of it.
-    query_memory: (u64, u64),
+    query_memory: Memory<u64>,
 }
 
 impl Deref for Sized<'_> {
@@ -47,7 +54,7 @@ impl<'o> Sized<'o> {
         options: &'o OpenOptions,
         host: impl FnOnce() -> Result<HostSize, HostUnread>,
     ) -> Result<Sized<'o>, OpenError> {
-        let (budget, per_query) = options.query_memory.parts();
+        let Memory { budget, per_query } = options.query_memory.parts();
         let given = [options.pool_bytes, budget];
         let host = if options.workers.is_some() && given.iter().all(Option::is_some) {
             None
@@ -66,14 +73,20 @@ impl<'o> Sized<'o> {
             options,
             pool_frames,
             workers,
-            query_memory: (budget, bound),
+            query_memory: Memory {
+                budget,
+                per_query: bound,
+            },
         })
     }
 
     /// Returns the query memory budget and the most one query's grant may hold of it.
-    pub(super) fn query_memory(&self) -> (usize, usize) {
+    pub(super) fn query_memory(&self) -> Memory<usize> {
         let bytes = |b: u64| usize::try_from(b).unwrap_or(usize::MAX);
-        (bytes(self.query_memory.0), bytes(self.query_memory.1))
+        Memory {
+            budget: bytes(self.query_memory.budget),
+            per_query: bytes(self.query_memory.per_query),
+        }
     }
 
     pub(super) fn workers(&self) -> usize {
@@ -108,8 +121,14 @@ impl<'o> Sized<'o> {
             let shown: Vec<String> = ps.iter().map(|p| p.display().to_string()).collect();
             (shown.join(", "), !ps.is_empty())
         };
-        let (budget, bound) = self.query_memory;
-        let (given_budget, given_bound) = o.query_memory.parts();
+        let Memory {
+            budget,
+            per_query: bound,
+        } = self.query_memory;
+        let Memory {
+            budget: given_budget,
+            per_query: given_bound,
+        } = o.query_memory.parts();
         let pool = self.pool_bytes();
         let shown = |setting: OpenSetting| {
             let (value, given) = match setting {
@@ -278,7 +297,10 @@ impl QueryMemory {
     }
 
     /// Returns the budget and the per-query bound given.
-    pub(super) fn parts(self) -> (Option<u64>, Option<u64>) {
-        (self.budget, self.per_query)
+    pub(super) fn parts(self) -> Memory<Option<u64>> {
+        Memory {
+            budget: self.budget,
+            per_query: self.per_query,
+        }
     }
 }

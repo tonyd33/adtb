@@ -221,10 +221,21 @@ impl CtorMetrics {
     }
 }
 
-/// A constructor relation's heap id, an id above that of each transaction that made a version
-/// dead in it that no vacuum has freed, and the keys of its relation and constructor in the
-/// catalog.
-pub(super) type Dead = (u32, Option<crate::mvcc::Xid>, (Val, Val));
+/// The keys of a constructor relation's relation and constructor in the catalog.
+#[derive(Clone, Debug)]
+pub(super) struct CtorKeys {
+    pub(super) relation: Val,
+    pub(super) ctor: Val,
+}
+
+/// A constructor relation as vacuum sees it.
+pub(super) struct Dead {
+    /// Its heap id.
+    pub(super) heap: u32,
+    /// An id above that of each transaction that made a version dead in it that no vacuum has freed.
+    pub(super) below: Option<crate::mvcc::Xid>,
+    pub(super) keys: CtorKeys,
+}
 
 /// What `sys::ctor_stats` counts of one constructor relation.
 #[derive(Clone, Debug)]
@@ -273,7 +284,7 @@ impl<R: Runtime> Database<R> {
                 .serialization_failures += 1;
             let of = (self.constructor_relations().into_iter()).find(|o| o.heap == h);
             if let Some(of) = of
-                && let Ok((relation, ctor)) = self.keys(of)
+                && let Ok(CtorKeys { relation, ctor }) = self.keys(of)
             {
                 self.log_conflict(tag, &c, relation, ctor);
             }
@@ -308,7 +319,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the keys in `catalog::relations` and `catalog::constructors` of the constructor
     /// relation of each heap.
-    pub(super) fn heap_keys(&self) -> Result<BTreeMap<HeapId, (Val, Val)>, Error> {
+    pub(super) fn heap_keys(&self) -> Result<BTreeMap<HeapId, CtorKeys>, Error> {
         (self.constructor_relations().into_iter())
             .map(|of| Ok((of.heap, self.keys(of)?)))
             .collect()
@@ -438,7 +449,10 @@ impl<R: Runtime> Database<R> {
         let layout = EngineRow::new(&self.schema, k::CTOR_STATS, CTOR_STATS)?;
         let mut out = BTreeSet::new();
         for c in self.ctor_counts() {
-            let (rel, ctor) = self.keys(Of {
+            let CtorKeys {
+                relation: rel,
+                ctor,
+            } = self.keys(Of {
                 rel: c.relation,
                 ctor: c.ctor,
                 heap: c.heap,
@@ -465,7 +479,10 @@ impl<R: Runtime> Database<R> {
         let layout = EngineRow::new(&self.schema, k::FIELD_STATS, FIELD_STATS)?;
         let mut out = BTreeSet::new();
         for of in self.constructor_relations() {
-            let (rel, ctor) = self.keys(of)?;
+            let CtorKeys {
+                relation: rel,
+                ctor,
+            } = self.keys(of)?;
             let ids = self.field_ids(of);
             let held = self.stats.heaps.lock(&self.rt);
             let Some(g) = held.get(&of.heap).and_then(|k| k.gathered.as_ref()) else {
@@ -493,7 +510,10 @@ impl<R: Runtime> Database<R> {
         let layout = EngineRow::new(&self.schema, k::FIELD_VALUE, FIELD_VALUES)?;
         let mut out = BTreeSet::new();
         for of in self.constructor_relations() {
-            let (rel, ctor) = self.keys(of)?;
+            let CtorKeys {
+                relation: rel,
+                ctor,
+            } = self.keys(of)?;
             let ids = self.field_ids(of);
             let types: BTreeMap<String, Ty> = ctors(&self.schema, &self.rels[&of.rel].elem)
                 .and_then(|cs| cs.into_iter().nth(of.ctor as usize))
@@ -529,20 +549,27 @@ impl<R: Runtime> Database<R> {
         (self.constructor_relations().into_iter())
             .map(|of| {
                 let below = self.session.dead.lock(&self.rt).made_below(of.heap);
-                Ok((heaps[&of.heap].heap.id().get(), below, self.keys(of)?))
+                Ok(Dead {
+                    heap: heaps[&of.heap].heap.id().get(),
+                    below,
+                    keys: self.keys(of)?,
+                })
             })
             .collect()
     }
 
     /// Returns the keys of `of`'s relation and constructor in the catalog.
-    fn keys(&self, of: Of) -> Result<(Val, Val), Error> {
+    fn keys(&self, of: Of) -> Result<CtorKeys, Error> {
         let rel = held_id(self.schema.ids().relation_id(of.rel));
         let key_index = self.rels[&of.rel].key_index;
         let ctor = (self.bindings.indexes()[&key_index].ctors.iter())
             .find(|(_, c)| **c == of.ctor)
             .map(|(id, _)| id.get())
             .ok_or(super::Broken::StatsUnkeyed(of.rel))?;
-        Ok((Val::Int(saturated(rel.raw())), Val::Int(i64::from(ctor))))
+        Ok(CtorKeys {
+            relation: Val::Int(saturated(rel.raw())),
+            ctor: Val::Int(i64::from(ctor)),
+        })
     }
 
     /// Returns the catalog id of each field of a row of `of`, by name.

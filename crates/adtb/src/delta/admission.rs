@@ -7,7 +7,7 @@ use adtb_lang::schema::Committed;
 use crate::exec;
 use crate::plan::{self, Catalog};
 
-use super::Broken;
+use super::{Broken, Refusal};
 
 /// Returns each constraint and check of `schema` without an index-bounded incremental check
 /// over the indexes `catalog` describes, or with an incremental check or a query that validates
@@ -24,12 +24,12 @@ pub(crate) fn refusals(
     schema: &Committed,
     normal: &NormalProgram,
     catalog: &Catalog,
-) -> Result<Vec<(String, String)>, AdmissionError> {
+) -> Result<Vec<Refusal>, AdmissionError> {
     let mut terms = normal.terms().clone();
     let checks = match super::compile(schema, normal, &mut terms, catalog) {
         Ok(checks) => checks,
         Err(super::Unadmitted::Refused(why)) => {
-            return Ok(why.into_iter().map(|r| (r.constraint, r.detail)).collect());
+            return Ok(why);
         }
         Err(super::Unadmitted::Internal(b)) => return Err(AdmissionError::Broken(b)),
         Err(super::Unadmitted::Spent(s)) => return Err(AdmissionError::Spent(s)),
@@ -38,7 +38,10 @@ pub(crate) fn refusals(
     for c in &checks {
         for d in &c.deltas {
             let why = uncompiled(&c.name, exec::compile(schema, catalog, &d.plan))?;
-            out.extend(why.map(|why| (c.name.clone(), why)));
+            out.extend(why.map(|detail| Refusal {
+                constraint: c.name.clone(),
+                detail,
+            }));
         }
     }
     let roots: Vec<(Tm, Vec<Var>)> = checks.iter().map(|c| (c.whole(), Vec::new())).collect();
@@ -59,12 +62,18 @@ pub(crate) fn refusals(
             Ok(whole) => whole,
             Err(Ok(b)) => return Err(AdmissionError::Broken(Broken::WholePlan(b))),
             Err(Err(e)) => {
-                out.push((c.name.clone(), e.to_string()));
+                out.push(Refusal {
+                    constraint: c.name.clone(),
+                    detail: e.to_string(),
+                });
                 continue;
             }
         };
         let why = uncompiled(&c.name, exec::compile(schema, catalog, &whole))?;
-        out.extend(why.map(|why| (c.name.clone(), why)));
+        out.extend(why.map(|detail| Refusal {
+            constraint: c.name.clone(),
+            detail,
+        }));
     }
     out.dedup();
     Ok(out)

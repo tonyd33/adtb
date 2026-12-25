@@ -12,6 +12,7 @@ pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
 use crate::exec::{F32, F64, Val, zoned_offset};
 use crate::write::ChangeRows;
+use crate::write::ChangedRows;
 
 use super::error::Error;
 use super::error_value::unwired;
@@ -213,9 +214,22 @@ pub(in crate::api) fn to_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Val) -> Op
     value(schema, ty, &[], w, v)
 }
 
-/// The encodings of a change set's rows, by relation variable id and constructor tag, each
-/// inserted list then deleted list.
-type Entries = BTreeMap<(u64, u64), (Vec<Vec<u8>>, Vec<Vec<u8>>)>;
+/// A constructor relation as a change set names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CtorKey {
+    relation: u64,
+    tag: u64,
+}
+
+/// The encodings of the rows of a constructor relation a change set changes.
+#[derive(Default)]
+struct EncodedRows {
+    inserted: Vec<Vec<u8>>,
+    deleted: Vec<Vec<u8>>,
+}
+
+/// The encodings of a change set's rows, in the order it lists the relations.
+type Entries = BTreeMap<CtorKey, EncodedRows>;
 
 /// Returns the change set of `rows`, rows of `schema`, every user relation's, in the
 /// encoding of a feed's `changes`: a list of the constructor relations it changed, in order of
@@ -227,7 +241,12 @@ type Entries = BTreeMap<(u64, u64), (Vec<Vec<u8>>, Vec<Vec<u8>>)>;
 /// relation or constructor no catalog id.
 pub(in crate::api) fn change_set(schema: &Schema, rows: &ChangeRows) -> Result<Vec<u8>, Error> {
     let mut out = Entries::new();
-    for (r, inserted, deleted) in rows.rows() {
+    for ChangedRows {
+        rel: r,
+        inserted,
+        deleted,
+    } in rows.rows()
+    {
         entries(schema, r, inserted.iter().map(|v| (v, true)), &mut out)?;
         entries(schema, r, deleted.iter().map(|v| (v, false)), &mut out)?;
     }
@@ -287,7 +306,15 @@ fn entries<'v>(
         };
         let mut row = Vec::new();
         encode(schema, &ty, v, &mut row).map_err(fail)?;
-        let (i, d) = out.entry((id.raw(), tag)).or_default();
+        let EncodedRows {
+            inserted: i,
+            deleted: d,
+        } = out
+            .entry(CtorKey {
+                relation: id.raw(),
+                tag,
+            })
+            .or_default();
         if ins { i } else { d }.push(row);
     }
     Ok(())
@@ -311,7 +338,14 @@ pub(in crate::api) fn row_encoding(
 fn written(out: Entries) -> Vec<u8> {
     let mut w = Writer::new();
     w.uvarint(out.len() as u64);
-    for ((id, tag), (mut inserted, mut deleted)) in out {
+    for (
+        CtorKey { relation: id, tag },
+        EncodedRows {
+            mut inserted,
+            mut deleted,
+        },
+    ) in out
+    {
         w.uvarint(id);
         w.uvarint(tag);
         for rows in [&mut inserted, &mut deleted] {
@@ -354,6 +388,12 @@ impl std::fmt::Display for Unencoded {
     }
 }
 
+/// A violation report in wire form: the ResultType of its rows and the rows as a Rows body.
+pub(in crate::api) struct WireReport {
+    pub(in crate::api) descriptor: Vec<u8>,
+    pub(in crate::api) body: Vec<u8>,
+}
+
 /// Returns the report of `rows`, rows of type `row` at `schema`: the ResultType of `row`, which
 /// no `order by` orders, and the rows as a Rows body.
 ///
@@ -363,7 +403,7 @@ pub(in crate::api) fn report(
     schema: &Schema,
     row: &Ty,
     rows: &[Val],
-) -> Result<(Vec<u8>, Vec<u8>), Unencoded> {
+) -> Result<WireReport, Unencoded> {
     let wty = result_type(schema, row).ok_or(Unencoded::NoType)?;
     let mut body = Writer::new();
     body.uvarint(rows.len() as u64);
@@ -372,7 +412,10 @@ pub(in crate::api) fn report(
         wire::encode(&wty, &v, &mut body).map_err(Unencoded::Wire)?;
     }
     let described = described(wty, false).map_err(Unencoded::Wire)?;
-    Ok((described, body.into_bytes()))
+    Ok(WireReport {
+        descriptor: described,
+        body: body.into_bytes(),
+    })
 }
 
 /// Returns `v`, a value of `ty` with type arguments `env`, as a value of `w`, the wire type of

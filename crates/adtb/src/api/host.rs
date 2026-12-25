@@ -46,6 +46,16 @@ impl fmt::Debug for HostFns {
     }
 }
 
+/// A supplied function a schema declares with a host body.
+struct DeclaredHost<'s> {
+    name: &'s str,
+    /// Its declared version.
+    version: &'s str,
+    supplied: &'s Supplied,
+    /// Whether the supplied determinism and the declared types agree with the declaration.
+    agrees: bool,
+}
+
 impl HostFns {
     pub fn new() -> HostFns {
         HostFns::default()
@@ -95,7 +105,13 @@ impl HostFns {
     /// determinism, at a type no batch column holds, or at a version other than the declared
     /// one, unless a migration of `pending` redefines it at the supplied version.
     pub(super) fn check(&self, schema: &Schema, pending: &[&str]) -> Result<(), OpenError> {
-        for (name, version, s, ok) in self.declared(schema) {
+        for DeclaredHost {
+            name,
+            version,
+            supplied: s,
+            agrees: ok,
+        } in self.declared(schema)
+        {
             if !ok || (s.version != version && !redefined(pending, name, &s.version)) {
                 return Err(OpenError::HostFnMismatch {
                     name: name.to_owned(),
@@ -128,13 +144,8 @@ impl HostFns {
         Ok(())
     }
 
-    /// Returns each supplied function `schema` declares with a host body: its name, its declared
-    /// version, what was supplied, and whether the supplied determinism and the declared types
-    /// agree with the declaration.
-    fn declared<'s>(
-        &'s self,
-        schema: &'s Schema,
-    ) -> impl Iterator<Item = (&'s str, &'s str, &'s Supplied, bool)> {
+    /// Returns each supplied function `schema` declares with a host body.
+    fn declared<'s>(&'s self, schema: &'s Schema) -> impl Iterator<Item = DeclaredHost<'s>> {
         schema.functions.iter().filter_map(move |def| {
             let FnBody::Host {
                 name,
@@ -146,12 +157,12 @@ impl HostFns {
             };
             let s = self.0.get(name)?;
             let det = (s.det == Determinism::Deterministic) == *deterministic;
-            Some((
-                name.as_str(),
-                version.as_str(),
-                s,
-                det && mapped(schema, def),
-            ))
+            Some(DeclaredHost {
+                name: name.as_str(),
+                version: version.as_str(),
+                supplied: s,
+                agrees: det && mapped(schema, def),
+            })
         })
     }
 }

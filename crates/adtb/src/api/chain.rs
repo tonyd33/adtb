@@ -20,7 +20,8 @@ use super::dump::sections;
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
-    Digest, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash, truncates,
+    Digest, Truncated, block_hash, by_seq, last_truncate, merkle_root, read_ledger_text, rows_hash,
+    truncates,
 };
 use super::sized::Sized;
 use super::{Database, Entered, Error, OpenError, TxnId, VerifyFileError, migrate, setup_of};
@@ -292,14 +293,14 @@ fn findings(
         covered: digest.number,
         reaches: (truncates(schema, &file.rows))
             .filter(|_| archives.is_empty())
-            .map(|(seq, through, _)| (block_of(&j, seq), through))
+            .map(|Truncated { seq, through, .. }| (block_of(&j, seq), through))
             .collect(),
     };
     if let Some(a) = anchor.filter(|_| archives.is_empty()) {
         let covered = (truncates(schema, &file.rows))
-            .filter(|(seq, ..)| block_of(&j, *seq) <= digest.number)
-            .max_by_key(|(seq, ..)| *seq)
-            .and_then(|(.., bytes)| Digest::read(bytes))
+            .filter(|t| block_of(&j, t.seq) <= digest.number)
+            .max_by_key(|t| t.seq)
+            .and_then(|Truncated { digest: bytes, .. }| Digest::read(bytes))
             .map_or(0, |d| d.number + 1);
         if covered <= a.number {
             out.push(format!(

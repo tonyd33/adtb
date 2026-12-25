@@ -9,12 +9,14 @@ use adtb_lang::schema::{Schema, TypeDef, TypeDefKind};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree;
+use crate::delta::NamedDenial;
 use crate::heap::{self, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::change::Data;
+use super::indexed::HeldIndex;
 use super::roots::RootsRow;
 use super::{
     Broken, CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers,
@@ -278,7 +280,7 @@ pub(super) fn reports(schema: &Schema, normal: &NormalProgram) -> Result<(), Err
         crate::delta::denials(schema, normal).map_err(|b| Error::from(Broken::Admission(b)))?;
     let mut depths = Depths::default();
     let why: Vec<String> = (denials.into_iter())
-        .filter_map(|(_, name, t)| {
+        .filter_map(|NamedDenial { name, body: t, .. }| {
             let (Ty::Set(row) | Ty::NonEmpty(row)) = normal.terms().ty(t) else {
                 return None;
             };
@@ -385,7 +387,7 @@ impl Catalog {
         let cid = ctor_id(self.schema(), r, c);
         for row in &rows {
             self.heap(r, c).check_row(row)?;
-            for (spec, index, keys) in self.indexes.of(r) {
+            for HeldIndex { spec, index, keys } in self.indexes.of(r) {
                 let Some(key) = row_key(keys, index.schema(), c, row)? else {
                     continue;
                 };

@@ -10,6 +10,7 @@ use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 use adtb_wire::wire::{self, Limits, Reader, Writer};
 
+use crate::catalog::StoredPosition;
 use crate::catalog::{
     Codec, Ctor, Decode, Field, Fields, Relation, Rot, ctor_fields, engine_relation, field,
     relation,
@@ -93,7 +94,7 @@ impl Relation for relation::Requests {
 impl Decode for RequestRow {
     type Relation = relation::Requests;
     const CTORS: &'static [Ctor<RequestRow>] = &[Ctor::new(REQUEST, |r| {
-        let (epoch, lsn) = r.position(POSITION)?;
+        let StoredPosition { epoch, lsn } = r.position(POSITION)?;
         Ok(RequestRow {
             client: (r.bytes(CLIENT)?.try_into()).map_err(|_| r.bad(CLIENT))?,
             number: r.int(NUMBER)?.cast_unsigned(),

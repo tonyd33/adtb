@@ -25,6 +25,7 @@ use super::manage::{Issued, Manage};
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CallRow, Tables, service};
 use super::task::{TaskOptions, args_hash};
+use super::unchecked::NamedParam;
 use super::{Capability, RoleAuthority, denied};
 
 /// The authority of a role's call, judged by this gate alone: the issuer of its text, which
@@ -43,6 +44,15 @@ struct Asking<'a, R: Runtime> {
     caller: &'a Val,
 }
 
+/// A call of a session admitted: its program, its work, what the role's call keeps and the engine
+/// held open.
+pub(super) struct AdmittedAs<'e, R: Runtime> {
+    pub(super) admitted: Admitted,
+    pub(super) work: Work,
+    pub(super) call: RoleCall<R>,
+    pub(super) entered: Entered<'e, R>,
+}
+
 impl<R: Runtime> RoleSession<R> {
     /// Admit ad hoc `text` of the session, each free name typed and bound by `params`, to run as
     /// a task under `opts`, in a transaction of its own when `own` holds, where text that is one
@@ -57,7 +67,7 @@ impl<R: Runtime> RoleSession<R> {
         own: bool,
         params: &[(&str, Ty, Val)],
         opts: &TaskOptions,
-    ) -> Result<(Admitted, Work, RoleCall<R>, Entered<'e, R>), Error> {
+    ) -> Result<AdmittedAs<'e, R>, Error> {
         let authority = RoleAuthority {
             engine: self.engine.clone(),
         };
@@ -200,7 +210,12 @@ impl<R: Runtime> RoleSession<R> {
         );
         let admitted =
             e.admit_program(p, &queued, Authority::Role(Judged(issuer.map(Box::new))))?;
-        Ok((admitted, work, call, entered))
+        Ok(AdmittedAs {
+            admitted,
+            work,
+            call,
+            entered,
+        })
     }
 }
 
@@ -215,7 +230,7 @@ impl<R: Runtime> RoleBinding<R> {
         args: &[Val],
         opts: &TaskOptions,
         in_txn: Option<bool>,
-    ) -> Result<(Admitted, Work, RoleCall<R>, Entered<'e, R>), Error> {
+    ) -> Result<AdmittedAs<'e, R>, Error> {
         let session = self.session();
         let callee = self
             .registered()
@@ -270,7 +285,12 @@ impl<R: Runtime> RoleBinding<R> {
             opts.call.deadline,
         );
         let admitted = e.admit_program(p, &queued, Authority::Role(Judged(None)))?;
-        Ok((admitted, Work::Registered(Box::new(bound)), call, entered))
+        Ok(AdmittedAs {
+            admitted,
+            work: Work::Registered(Box::new(bound)),
+            call,
+            entered,
+        })
     }
 
     /// Refuse the call of `ordinal`, leaving the queue, as [`submit`](RoleBinding::submit) does.
@@ -681,19 +701,18 @@ fn text_args(
 
 /// Returns the audit's arguments hash of `text` with `params`, stopped before its check, as its
 /// check would have.
-pub(super) fn unchecked_args(
-    schema: &Schema,
-    text: &str,
-    params: &[(String, Ty, Val)],
-) -> [u8; 32] {
+pub(super) fn unchecked_args(schema: &Schema, text: &str, params: &[NamedParam]) -> [u8; 32] {
     let parsed = Prepared::parsed(text);
     let items = parsed.as_ref().ok().map(Parsed::items);
-    let given = params.iter().map(|(n, t, v)| (n.as_str(), t, v)).collect();
-    (params.iter().all(|(_, ty, _)| declared(schema, ty)))
+    let given = params
+        .iter()
+        .map(|p| (p.name.as_str(), &p.ty, &p.value))
+        .collect();
+    (params.iter().all(|p| declared(schema, &p.ty)))
         .then(|| text_args(schema, items, given).ok())
         .flatten()
         .unwrap_or_else(|| {
-            let names: Vec<String> = params.iter().map(|(n, ..)| n.clone()).collect();
+            let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
             names_hash(&names)
         })
 }

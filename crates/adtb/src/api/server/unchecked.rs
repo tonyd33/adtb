@@ -15,12 +15,19 @@ use super::super::admitted::{CALL_BYTES, Queued};
 use super::super::{Closes, Entered, Error, micros};
 use super::activity::Facts;
 use super::call::{Call, Submission};
-use super::gate::unchecked_args;
+use super::gate::{AdmittedAs, unchecked_args};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CallRow};
 use super::task::{Ending, Shared, Task, TaskOptions, launch, stop, wake_ended};
 use super::transaction::Claim;
+
+/// A parameter of a text.
+pub(super) struct NamedParam {
+    pub(super) name: String,
+    pub(super) ty: Ty,
+    pub(super) value: Val,
+}
 
 /// A text waiting for its turn on its transaction, then the call it checks as.
 struct Unchecked<R: Runtime> {
@@ -28,7 +35,7 @@ struct Unchecked<R: Runtime> {
     close: Closes,
     shared: Arc<Shared<R>>,
     text: String,
-    params: Vec<(String, Ty, Val)>,
+    params: Vec<NamedParam>,
     opts: TaskOptions,
     /// The principal the text runs for.
     caller: Val,
@@ -87,7 +94,11 @@ pub(super) fn submit<R: Runtime>(
                 shared,
                 text: text.to_owned(),
                 params: (params.iter())
-                    .map(|(n, t, v)| ((*n).to_owned(), t.clone(), v.clone()))
+                    .map(|(n, t, v)| NamedParam {
+                        name: (*n).to_owned(),
+                        ty: t.clone(),
+                        value: v.clone(),
+                    })
                     .collect(),
                 opts,
                 caller,
@@ -120,7 +131,13 @@ impl<R: Runtime> Unchecked<R> {
         drop(claim.open().take(e)?);
         let temps = turn.temps();
         let params: Vec<(&str, Ty, Val)> = (self.params.iter())
-            .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
+            .map(
+                |NamedParam {
+                     name: n,
+                     ty: t,
+                     value: v,
+                 }| (n.as_str(), t.clone(), v.clone()),
+            )
             .collect();
         let judged = self.session.admit_text(
             handle,
@@ -131,7 +148,12 @@ impl<R: Runtime> Unchecked<R> {
             &self.opts,
         );
         self.recorded = judged.is_err();
-        let (admitted, work, mut role_call, _open) = judged?;
+        let AdmittedAs {
+            admitted,
+            work,
+            call: mut role_call,
+            entered: _open,
+        } = judged?;
         claim.open().admits(admitted.prepared())?;
         role_call.readmission = None;
         let admitted = admitted.queued_since(self.entry.start);

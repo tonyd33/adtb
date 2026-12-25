@@ -74,12 +74,21 @@ impl Replanned {
     }
 }
 
+/// What a planned callable runs.
+#[derive(Debug)]
+struct PlannedRun {
+    /// The position of its registration among those planned.
+    registration: usize,
+    /// Its own position in that registration.
+    callable: usize,
+    runs: Runs,
+}
+
 /// What a replan planned.
 #[derive(Debug)]
 pub(in super::super) struct Planned {
-    /// What each callable planned runs, by the position of its registration among those
-    /// planned and its own position in that registration.
-    held: Vec<(usize, usize, Runs)>,
+    /// What each callable planned runs.
+    held: Vec<PlannedRun>,
     /// Whether it wrote a row.
     wrote: bool,
 }
@@ -93,7 +102,12 @@ impl Planned {
         h: &Holding<'_, R>,
         replan: write::Replan,
     ) {
-        for (c, at, runs) in &self.held {
+        for PlannedRun {
+            registration: c,
+            callable: at,
+            runs,
+        } in &self.held
+        {
             served[*c].held.hold(h, *at, replan, runs.clone());
         }
     }
@@ -121,10 +135,19 @@ pub(in super::super) struct Stored {
     row: Val,
 }
 
+/// A plan as text.
+pub(in super::super) struct ShownPlan<'p> {
+    pub(in super::super) document: &'p str,
+    pub(in super::super) text: &'p str,
+}
+
 impl Stored {
     /// Returns the plan's `document` and `text`.
-    pub(in super::super) fn shown(&self) -> (&str, &str) {
-        (&self.document, &self.text)
+    pub(in super::super) fn shown(&self) -> ShownPlan<'_> {
+        ShownPlan {
+            document: &self.document,
+            text: &self.text,
+        }
     }
 
     /// Returns why a replan that planned `node`, whose calls take `grant`, writes a row in
@@ -253,17 +276,31 @@ impl<R: Runtime> Engine<R> {
                 let covered = owed != Owed::Changed || row.is_some_and(|r| stored.contains_key(&r));
                 covered.then_some(row)
             };
-            for (at, row, name, planned) in self.planned(tx, c, covers)? {
+            for PlannedCall {
+                at,
+                row,
+                name,
+                plan: planned,
+            } in self.planned(tx, c, covers)?
+            {
                 let (node, terms) = match planned {
                     Ok(planned) => planned,
                     Err(e) => {
-                        out.held.push((ci, at, Runs::Unplanned(e)));
+                        out.held.push(PlannedRun {
+                            registration: ci,
+                            callable: at,
+                            runs: Runs::Unplanned(e),
+                        });
                         continue;
                     }
                 };
                 let held = |plan, terms| {
                     let held = self.db.held_plan(plan, name, terms, quarantined.clone());
-                    (ci, at, Runs::Held(Arc::new(held)))
+                    PlannedRun {
+                        registration: ci,
+                        callable: at,
+                        runs: Runs::Held(Arc::new(held)),
+                    }
                 };
                 let Some(call) = row else {
                     out.held.push(held(None, terms));
@@ -526,9 +563,19 @@ impl<R: Runtime> Engine<R> {
                 .extend(vars.iter().flatten().map(|x| (*x, Val::record(Vec::new()))));
             let name = format!("{}::{}", c.name, e.name);
             match self.db.hold(tx, self.text_of(&p, &[t]), t) {
-                Ok(held) => out.push((at, row, name, Ok(held))),
+                Ok(held) => out.push(PlannedCall {
+                    at,
+                    row,
+                    name,
+                    plan: Ok(held),
+                }),
                 Err(write::Error::Exec(e @ exec::Error::Unsupported(_))) => {
-                    out.push((at, row, name, Err(e)));
+                    out.push(PlannedCall {
+                        at,
+                        row,
+                        name,
+                        plan: Err(e),
+                    });
                 }
                 Err(err) => return Err(err),
             }
@@ -541,6 +588,13 @@ impl<R: Runtime> Engine<R> {
 /// planning it failed with.
 type PlanOf = Result<(Node, write::HeldTerms), exec::Error>;
 
-/// The position of a planned callable, its row of `catalog::registered` where it has a row of
-/// `catalog::plans`, its name as `registration::name` and its plan.
-type PlannedCall = (usize, Option<i64>, String, PlanOf);
+/// A callable planned.
+struct PlannedCall {
+    /// Its position.
+    at: usize,
+    /// Its row of `catalog::registered`, where it has a row of `catalog::plans`.
+    row: Option<i64>,
+    /// Its name as `registration::name`.
+    name: String,
+    plan: PlanOf,
+}

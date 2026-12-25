@@ -258,13 +258,10 @@ impl<'s> Tables<'s> {
         Ok(self
             .typed(e, tx, &codec)?
             .into_iter()
-            .map(|(row, _)| {
-                let (id, name, created) = row.into_parts();
-                Role {
-                    id: RoleId(id),
-                    name,
-                    created,
-                }
+            .map(|(row, _)| Role {
+                id: RoleId(row.id),
+                name: row.name,
+                created: row.created,
             })
             .collect())
     }

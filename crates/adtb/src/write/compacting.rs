@@ -16,8 +16,13 @@ use super::admit::Admitted;
 use super::stamping::Placed;
 use super::{Database, Error, Txn};
 
-/// A row a statement inserted, `true`, or deleted, `false`.
-pub(crate) type RowChange = (RelId, Val, bool);
+/// A row a statement inserted or deleted.
+#[derive(Clone, Debug)]
+pub(crate) struct RowChange {
+    pub(crate) rel: RelId,
+    pub(crate) row: Val,
+    pub(crate) inserted: bool,
+}
 
 /// The most bytes of kept rows a compaction holds at once. Past it a statement keeps no rows and
 /// the compaction stops.
@@ -119,7 +124,11 @@ impl StmtRows {
         let plus = set.plus().iter().map(|((r, _), v)| (*r, v, true));
         let minus = set.minus().iter().map(|((r, _), v)| (*r, v, false));
         for (r, v, inserted) in plus.chain(minus) {
-            self.all.push((r, v.clone(), inserted));
+            self.all.push(RowChange {
+                rel: r,
+                row: v.clone(),
+                inserted,
+            });
             let Some(kept) = self.kept.as_mut() else {
                 continue;
             };
@@ -129,7 +138,11 @@ impl StmtRows {
                 continue;
             }
             kept.bytes += bytes;
-            kept.rows.push((r, v.clone(), inserted));
+            kept.rows.push(RowChange {
+                rel: r,
+                row: v.clone(),
+                inserted,
+            });
         }
     }
 
@@ -161,7 +174,12 @@ pub(super) struct TxnChanges {
 impl TxnChanges {
     /// Add what a statement wrote: `rows`, and whether it wrote, `wrote`.
     pub(super) fn add(&mut self, rows: Taken, wrote: bool) {
-        for (r, v, inserted) in rows.all {
+        for RowChange {
+            rel: r,
+            row: v,
+            inserted,
+        } in rows.all
+        {
             self.set.change(r, v, inserted);
         }
         match (rows.kept, self.rows.as_mut()) {
@@ -189,7 +207,12 @@ impl TxnChanges {
                 Val::Int(at.lsn.get().cast_signed()),
             ],
         );
-        for (r, v, inserted) in &mut held.rows {
+        for RowChange {
+            rel: r,
+            row: v,
+            inserted,
+        } in &mut held.rows
+        {
             if let (true, Val::Ctor(c, fields)) = (*inserted && *r == placed.rel, &*v)
                 && *c == placed.ctor
             {
@@ -201,14 +224,31 @@ impl TxnChanges {
     }
 }
 
+/// The rows of a relation inserted and deleted.
+#[derive(Debug, Default)]
+struct RelationRows {
+    inserted: BTreeSet<Val>,
+    deleted: BTreeSet<Val>,
+}
+
 /// The rows a transaction's statements left inserted and deleted, by relation: a row a later
 /// statement deletes that an earlier one inserted is in neither, and so is one it inserts again.
 #[derive(Debug, Default)]
-pub(crate) struct ChangeRows(BTreeMap<RelId, (BTreeSet<Val>, BTreeSet<Val>)>);
+pub(crate) struct ChangeRows(BTreeMap<RelId, RelationRows>);
+
+/// The rows of a relation a transaction leaves inserted and deleted.
+pub(crate) struct ChangedRows<'r> {
+    pub(crate) rel: RelId,
+    pub(crate) inserted: &'r BTreeSet<Val>,
+    pub(crate) deleted: &'r BTreeSet<Val>,
+}
 
 impl ChangeRows {
     fn change(&mut self, r: RelId, v: Val, inserted: bool) {
-        let (ins, del) = self.0.entry(r).or_default();
+        let RelationRows {
+            inserted: ins,
+            deleted: del,
+        } = self.0.entry(r).or_default();
         let (to, from) = if inserted { (ins, del) } else { (del, ins) };
         if !from.remove(&v) {
             to.insert(v);
@@ -216,10 +256,30 @@ impl ChangeRows {
     }
 
     /// Returns the rows inserted, then the rows deleted, of each relation a row of which changed.
-    pub(crate) fn rows(&self) -> impl Iterator<Item = (RelId, &BTreeSet<Val>, &BTreeSet<Val>)> {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = ChangedRows<'_>> {
         (self.0.iter())
-            .filter(|(_, (ins, del))| !ins.is_empty() || !del.is_empty())
-            .map(|(r, (ins, del))| (*r, ins, del))
+            .filter(
+                |(
+                    _,
+                    RelationRows {
+                        inserted: ins,
+                        deleted: del,
+                    },
+                )| !ins.is_empty() || !del.is_empty(),
+            )
+            .map(
+                |(
+                    r,
+                    RelationRows {
+                        inserted: ins,
+                        deleted: del,
+                    },
+                )| ChangedRows {
+                    rel: *r,
+                    inserted: ins,
+                    deleted: del,
+                },
+            )
     }
 }
 
@@ -232,6 +292,14 @@ pub(crate) struct Changes {
     lost: bool,
 }
 
+/// The rows of a relation commits leave deleted and those they leave inserted, against the state
+/// before the first.
+pub(crate) struct NetRows {
+    pub(crate) rel: RelId,
+    pub(crate) deleted: BTreeSet<Val>,
+    pub(crate) inserted: BTreeSet<Val>,
+}
+
 impl Changes {
     /// Returns whether a commit wrote rows it did not keep.
     pub(crate) fn lost(&self) -> bool {
@@ -240,11 +308,16 @@ impl Changes {
 
     /// Returns the rows the commits leave deleted and those they leave inserted, by relation,
     /// against the state before the first.
-    pub(crate) fn net(mut self) -> Vec<(RelId, BTreeSet<Val>, BTreeSet<Val>)> {
+    pub(crate) fn net(mut self) -> Vec<NetRows> {
         self.commits.sort_by_key(|(lsn, _)| *lsn);
         let mut last = BTreeMap::new();
         for (_, mut kept) in std::mem::take(&mut self.commits) {
-            for (r, v, inserted) in std::mem::take(&mut kept.rows) {
+            for RowChange {
+                rel: r,
+                row: v,
+                inserted,
+            } in std::mem::take(&mut kept.rows)
+            {
                 last.entry((r, v))
                     .and_modify(|(_, now)| *now = inserted)
                     .or_insert((!inserted, inserted));
@@ -259,7 +332,13 @@ impl Changes {
                 _ => continue,
             };
         }
-        out.into_iter().map(|(r, (g, a))| (r, g, a)).collect()
+        out.into_iter()
+            .map(|(r, (g, a))| NetRows {
+                rel: r,
+                deleted: g,
+                inserted: a,
+            })
+            .collect()
     }
 
     /// Returns how many rows the commits changed.

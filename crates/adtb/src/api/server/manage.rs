@@ -15,7 +15,7 @@ use crate::write::Txn;
 use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
 use super::grant::Calls;
 use super::register::Owned;
-use super::store::Changes;
+use super::store::{Changes, RunCommitted};
 use super::tables::{self, Grant, PeerRow, Role, Tables};
 use super::{RoleAuthority, denied, role_name, store};
 
@@ -333,7 +333,11 @@ impl<R: Runtime> RoleAuthority<R> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &engine.call()?;
         let _writer = e.own_writer()?;
-        let ((), at, attempts) = store::run_committed(e, &mut |e, tx, id, changes| {
+        let RunCommitted {
+            value: (),
+            at,
+            attempts,
+        } = store::run_committed(e, &mut |e, tx, id, changes| {
             m.apply(e, tx, id, changes, OWNER_ROLE)
         })?;
         Ok((at, attempts))

@@ -5,7 +5,7 @@ use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{CatIndexId, CatRelId, ImpliedId, Rule, SetId, engine_ctor as k, engine_rel};
-use adtb_lang::kernel::PathStep;
+use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
     DefaultValue, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
@@ -162,7 +162,7 @@ pub(super) fn same_objects(
         .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
     let ids = |rows: &[(u32, Vec<Value>)]| -> std::collections::HashSet<Value> {
         rows.iter()
-            .map(|(c, row)| row[at[*c as usize].0].clone())
+            .map(|(c, row)| row[at[*c as usize].id].clone())
             .collect()
     };
     ids(before) == ids(after)
@@ -185,11 +185,11 @@ pub(super) fn kept(
         .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
     let held: std::collections::HashSet<&Value> = rows
         .iter()
-        .map(|(c, row)| &row[at[*c as usize].0])
+        .map(|(c, row)| &row[at[*c as usize].id])
         .collect();
     let mut out = rows.to_vec();
     for (c, row) in stored {
-        let (id, dropped) = at[*c as usize];
+        let DroppedAt { id, dropped } = at[*c as usize];
         if held.contains(&row[id]) {
             continue;
         }
@@ -214,13 +214,20 @@ pub(super) fn live(
         return rows;
     };
     rows.into_iter()
-        .filter(|(c, row)| row[at[*c as usize].1] == values::none())
+        .filter(|(c, row)| row[at[*c as usize].dropped] == values::none())
         .collect()
+}
+
+/// The places of the `id` and `dropped` fields in a row.
+#[derive(Clone, Copy)]
+struct DroppedAt {
+    id: usize,
+    dropped: usize,
 }
 
 /// Returns the place of the `id` and `dropped` fields in a row of each constructor of `r`, by
 /// constructor, when `r` is keyed by `id` and every constructor holds `dropped`.
-fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<(usize, usize)>> {
+fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<DroppedAt>> {
     if key_names(schema, r) != ["id"] {
         return None;
     }
@@ -229,7 +236,10 @@ fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<(usize, usize)>> {
         .map(|c| {
             let fields = exec::row(schema, r, c);
             let at = |name: &str| fields.iter().position(|(f, _)| f == name);
-            Some((at("id")?, at("dropped")?))
+            Some(DroppedAt {
+                id: at("id")?,
+                dropped: at("dropped")?,
+            })
         })
         .collect()
 }
@@ -274,7 +284,7 @@ enum Indexed {
 /// The canonical source text of each declared index element that is not a field path, by
 /// relation variable or stored view, index position and element position.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ElementTexts(BTreeMap<(Indexed, usize, usize), String>);
+pub(crate) struct ElementTexts(BTreeMap<IndexFieldAt<Indexed>, String>);
 
 impl ElementTexts {
     /// Returns the texts of the index elements of `schema`, the schema `source` builds.
@@ -320,7 +330,14 @@ impl ElementTexts {
                 let text = files.entry(file).or_insert_with(|| source.file_text(file));
                 let canonical = canonical_term(text, e.span, names)
                     .map_err(|u| super::Error::from(super::Broken::Unnamed(u)))?;
-                texts.insert((owner, i, j), canonical);
+                texts.insert(
+                    IndexFieldAt {
+                        of: owner,
+                        index: i,
+                        field: j,
+                    },
+                    canonical,
+                );
             }
         }
         Ok(ElementTexts(texts))
@@ -333,7 +350,7 @@ impl ElementTexts {
 
     fn of_index(&self, owner: Indexed, i: usize, j: usize) -> String {
         self.0
-            .get(&(owner, i, j))
+            .get(&IndexFieldAt { of: owner, index: i, field: j })
             .unwrap_or_else(|| {
                 panic!("every declared index element that is not a field path has a canonical text, and element {j} of index {i} of {owner:?} has none")
             })
@@ -341,8 +358,14 @@ impl ElementTexts {
     }
 }
 
-/// The id, relation, kind, clause and constructors of a row of `catalog::indexes`.
-type IndexRowOf = (CatIndexId, CatRelId, CatCtorId, String, Vec<CatCtorId>);
+/// A row of `catalog::indexes`.
+struct IndexRowOf {
+    id: CatIndexId,
+    relation: CatRelId,
+    kind: CatCtorId,
+    clause: String,
+    ctors: Vec<CatCtorId>,
+}
 
 /// Returns the row of each key, unique and index of each stored view of `schema`, each element
 /// that is not a field path as `texts` holds it.
@@ -377,7 +400,13 @@ fn view_indexes(schema: &Schema, texts: &ElementTexts) -> Vec<IndexRowOf> {
         });
         if let Some(id) = ids.view_key_id(f) {
             let clause = key_clause(&keyed.flatten().collect::<Vec<_>>());
-            out.push((id, relation, k::INDEX_PRIMARY_KEY, clause, ctors(None)));
+            out.push(IndexRowOf {
+                id,
+                relation,
+                kind: k::INDEX_PRIMARY_KEY,
+                clause,
+                ctors: ctors(None),
+            });
         }
         for (i, def) in view.indexes().iter().enumerate() {
             let Some(id) = ids.view_index_id(f, i) else {
@@ -395,13 +424,13 @@ fn view_indexes(schema: &Schema, texts: &ElementTexts) -> Vec<IndexRowOf> {
                 (ScopePart::Ctor(c), Some(td)) => td.ctors()[c as usize].name.clone(),
                 _ => panic!("a stored view's index scope names constructors of its rows"),
             });
-            out.push((
+            out.push(IndexRowOf {
                 id,
                 relation,
-                index_kind(def),
+                kind: index_kind(def),
                 clause,
-                ctors(def.scope.as_ref()),
-            ));
+                ctors: ctors(def.scope.as_ref()),
+            });
         }
     }
     out
@@ -484,17 +513,36 @@ pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatInde
     out
 }
 
-/// Returns the relation, uniqueness and constructors of every index of `schema` with a catalog
-/// id, by index id.
-pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u32>)> {
-    let keys = schema
-        .ids()
-        .key_ids()
-        .map(|(r, id)| (id.raw(), (r, true, all_ctors(schema, r))));
+/// An index of a schema: its relation, whether it is unique and its constructors.
+pub(super) struct IndexHead {
+    pub(super) rel: RelId,
+    pub(super) unique: bool,
+    pub(super) ctors: Vec<u32>,
+}
+
+/// Returns every index of `schema` with a catalog id, by index id.
+pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
+    let keys = schema.ids().key_ids().map(|(r, id)| {
+        (
+            id.raw(),
+            IndexHead {
+                rel: r,
+                unique: true,
+                ctors: all_ctors(schema, r),
+            },
+        )
+    });
     let declared = schema.ids().index_ids().map(|((r, i), id)| {
         let def = &schema.relation(r).indexes[i];
         let ctors = def.scope.clone().unwrap_or_else(|| all_ctors(schema, r));
-        (id.raw(), (r, def.unique, ctors))
+        (
+            id.raw(),
+            IndexHead {
+                rel: r,
+                unique: def.unique,
+                ctors,
+            },
+        )
     });
     let implied = schema.ids().implied_ids().map(
         |ImpliedId {
@@ -503,7 +551,14 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u3
              id,
          }| {
             let ctors = f.ctor().map_or_else(|| all_ctors(schema, r), |c| vec![c]);
-            (id.raw(), (r, false, ctors))
+            (
+                id.raw(),
+                IndexHead {
+                    rel: r,
+                    unique: false,
+                    ctors,
+                },
+            )
         },
     );
     keys.chain(declared).chain(implied).collect()
@@ -1101,10 +1156,23 @@ impl Builder<'_> {
                 .ctors
                 .iter()
                 .map(|c| type_ctor_id(self.schema, def, *c));
-            (spec.id, relation, spec.kind, spec.clause, cs.collect())
+            IndexRowOf {
+                id: spec.id,
+                relation,
+                kind: spec.kind,
+                clause: spec.clause,
+                ctors: cs.collect(),
+            }
         });
         let rows: Vec<IndexRowOf> = relations.chain(view_indexes(self.schema, texts)).collect();
-        for (id, relation, kind, clause, cs) in rows {
+        for IndexRowOf {
+            id,
+            relation,
+            kind,
+            clause,
+            ctors: cs,
+        } in rows
+        {
             let fields = vec![
                 (INDEX_ID, key(id.raw())),
                 (INDEX_RELATION, key(relation.raw())),

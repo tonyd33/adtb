@@ -5,6 +5,7 @@ use adtb_lang::ids::CatCtorId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
+use crate::catalog::roots_heap::SeenRow;
 use crate::heap::Heap;
 use crate::key::{OrderKey, Value};
 use crate::mvcc::{Scope, Transactions, Xid};
@@ -291,7 +292,7 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
             .rows(&pager, &txns, &hold, None)
             .expect("the roots rows"))
         .into_iter()
-        .map(|(_, _, row)| row)
+        .map(|SeenRow { row, .. }| row)
         .collect();
     });
     let missing: Vec<&RootsRow> = rows.iter().filter(|r| !read.contains(r)).collect();

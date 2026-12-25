@@ -741,12 +741,19 @@ pub(super) fn stored<R: Runtime>(
     Ok(out)
 }
 
+/// A call a deployment write adds, by its row id and its bundle's id.
+struct NewCall {
+    id: i64,
+    bundle: i64,
+    call: CallRow,
+}
+
 /// The rows one deployment write puts in place: each bundle row with the row it replaces, and
-/// the calls it adds, each with its row id and its bundle's id.
+/// the calls it adds.
 #[derive(Default)]
 struct Writes {
     bundles: Vec<(Option<Row>, Row)>,
-    calls: Vec<(i64, i64, CallRow)>,
+    calls: Vec<NewCall>,
     facts: Vec<Fact>,
 }
 
@@ -783,7 +790,13 @@ impl Writes {
             inserted: self
                 .calls
                 .iter()
-                .map(|(id, b, c)| t.stored(t.registered, &t.call_value(*id, *b, c)))
+                .map(
+                    |NewCall {
+                         id,
+                         bundle: b,
+                         call: c,
+                     }| t.stored(t.registered, &t.call_value(*id, *b, c)),
+                )
                 .collect::<Result<_, _>>()?,
         };
         catalog
@@ -974,9 +987,11 @@ pub(super) fn register<R: Runtime>(
             writes.bundles.push((c.old, c.row.clone()));
         }
         let bundle = c.row.id;
-        writes
-            .calls
-            .extend(c.calls.into_iter().map(|(id, call)| (id, bundle, call)));
+        writes.calls.extend(
+            c.calls
+                .into_iter()
+                .map(|(id, call)| NewCall { id, bundle, call }),
+        );
         writes.facts.extend(c.facts);
     }
     writes.commit(catalog, pager, txns)?;

@@ -14,12 +14,13 @@ use adtb_lang::types::RelId;
 use crate::catalog::engine_relation;
 use crate::runtime::{Io, Op, Runtime};
 use crate::write;
+use crate::write::NetRows;
 use adtb_store::daemon::Role;
 use adtb_store::storage::{self, Compaction};
 use adtb_sys::lock::WriteGuard;
 
 use super::super::backup::refused;
-use super::super::dump::{Swaps, build_copy, dumped, generated};
+use super::super::dump::{Swap, Swaps, build_copy, dumped, generated};
 use super::super::entered::Handle;
 use super::super::statements::Refusal;
 use super::super::text::{DynRows, Prepared};
@@ -402,12 +403,28 @@ impl<R: Runtime> Engine<R> {
         let swaps: Swaps = changes
             .net()
             .into_iter()
-            .map(|(r, gone, added)| (r, Some(gone), added))
+            .map(
+                |NetRows {
+                     rel: r,
+                     deleted: gone,
+                     inserted: added,
+                 }| Swap {
+                    rel: r,
+                    removed: Some(gone),
+                    inserted: added,
+                },
+            )
             .collect();
         let user: BTreeSet<RelId> = dumped(schema).collect();
         let copied = (swaps.iter())
-            .filter(|(r, ..)| user.contains(r))
-            .map(|(_, gone, added)| gone.as_ref().map_or(0, BTreeSet::len) + added.len())
+            .filter(|Swap { rel: r, .. }| user.contains(r))
+            .map(
+                |Swap {
+                     removed: gone,
+                     inserted: added,
+                     ..
+                 }| gone.as_ref().map_or(0, BTreeSet::len) + added.len(),
+            )
             .sum();
         if !swaps.is_empty() || !facts.is_empty() {
             qe.swap_rows_of(swaps, &facts, write::Recorded::Compaction)?;

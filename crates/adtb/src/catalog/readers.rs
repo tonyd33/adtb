@@ -196,6 +196,21 @@ struct DroppedUnique {
     name: String,
 }
 
+/// A constructor relation a step stops writes into, and the verb that does so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct StoppedBy {
+    rel: CatRelId,
+    ctor: CatCtorId,
+    verb: &'static str,
+}
+
+/// A constraint or check by its module and name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct RuleKey {
+    module: String,
+    name: String,
+}
+
 /// What the steps of a migration do to write states and constraints, by catalog id, each with
 /// the position of the first operator whose step does it.
 #[derive(Debug, Default)]
@@ -205,13 +220,13 @@ struct Changes {
     /// The value-level constructors a step makes writable.
     value_enabled: BTreeMap<CatCtorId, usize>,
     /// The constructor relations a step stops writes into, with the verb that does so.
-    stopped: BTreeMap<(CatRelId, CatCtorId, &'static str), usize>,
+    stopped: BTreeMap<StoppedBy, usize>,
     dropped: Vec<Dropped>,
     uniques: Vec<DroppedUnique>,
     /// The uniques a step removes.
     lost_uniques: BTreeMap<CatIndexId, usize>,
     /// The constraints and checks a step adds, by module and name.
-    added: BTreeMap<(String, String), usize>,
+    added: BTreeMap<RuleKey, usize>,
 }
 
 impl Changes {
@@ -228,10 +243,22 @@ impl Changes {
                 };
                 match (a.stage(was, k), b.stage(r, c)) {
                     (Stage::Enabled, Stage::Deprecated) => {
-                        self.stopped.entry((rid, cid, "deprecate")).or_insert(op);
+                        self.stopped
+                            .entry(StoppedBy {
+                                rel: rid,
+                                ctor: cid,
+                                verb: "deprecate",
+                            })
+                            .or_insert(op);
                     }
                     (Stage::Enabled, Stage::Declared) => {
-                        self.stopped.entry((rid, cid, "disable")).or_insert(op);
+                        self.stopped
+                            .entry(StoppedBy {
+                                rel: rid,
+                                ctor: cid,
+                                verb: "disable",
+                            })
+                            .or_insert(op);
                     }
                     (Stage::Declared | Stage::Deprecated, Stage::Enabled) => {
                         self.enabled.entry((rid, cid)).or_insert(op);
@@ -258,12 +285,15 @@ impl Changes {
         for id in unique_ids(a).difference(&kept_uniques) {
             self.lost_uniques.entry(*id).or_insert(op);
         }
-        let names = |s: &Schema| -> BTreeSet<(String, String)> {
+        let names = |s: &Schema| -> BTreeSet<RuleKey> {
             let constraints = s.constraints.iter().map(|c| (c.module, c.name.clone()));
             let checks = s.checks.iter().map(|c| (c.module, c.name.clone()));
             constraints
                 .chain(checks)
-                .map(|(m, n)| (s.module(m).name.clone(), n))
+                .map(|(m, name)| RuleKey {
+                    module: s.module(m).name.clone(),
+                    name,
+                })
                 .collect()
         };
         for name in names(b).difference(&names(a)) {
@@ -647,7 +677,15 @@ impl Catalog {
                 refused.extend(self.enabling_value(now, def, c).into_iter().map(at(op)));
             }
         }
-        for (&(rid, cid, verb), &op) in &changes.stopped {
+        for (
+            &StoppedBy {
+                rel: rid,
+                ctor: cid,
+                verb,
+            },
+            &op,
+        ) in &changes.stopped
+        {
             if let Some((r, c)) = ctor_of(now, rid, cid) {
                 refused.extend(self.writing(now, r, c, verb).into_iter().map(at(op)));
             }
@@ -1250,12 +1288,15 @@ pub(super) fn unique_ids(schema: &Schema) -> BTreeSet<CatIndexId> {
 /// operator that `adding` names as adding it.
 fn names_held<'p>(
     next: &Schema,
-    adding: &BTreeMap<(String, String), usize>,
+    adding: &BTreeMap<RuleKey, usize>,
     pending: impl Iterator<Item = &'p Pending>,
 ) -> Vec<(usize, String)> {
     pending
         .filter_map(|p| {
-            let &op = adding.get(&(p.module.clone(), p.name.clone()))?;
+            let &op = adding.get(&RuleKey {
+                module: p.module.clone(),
+                name: p.name.clone(),
+            })?;
             let held = match p.kind {
                 Kind::Constraint(_) => "constraint",
                 Kind::Check(_) => "check",

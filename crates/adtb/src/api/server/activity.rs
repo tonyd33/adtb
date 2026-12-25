@@ -10,6 +10,7 @@ use adtb_lang::ids::{CatCtorId, CatRelId, engine_ctor as k, engine_field as f, e
 use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
+use crate::api::server::task::{LiveCall, Observed};
 use crate::catalog::{OWNER_ROLE, saturated};
 use crate::exec::{Caller, Priority, Val};
 use crate::mvcc::Gate;
@@ -333,15 +334,29 @@ impl<R: Runtime> Activity<R> {
         let sampled: Vec<Sampled> = {
             let calls = self.calls();
             (calls.live())
-                .filter_map(|(id, facts, shared)| {
-                    let (started, waiting, _) = shared.observed();
-                    let on = match waiting {
-                        _ if !started => Reason::Admission,
-                        None => return None,
-                        Some(w) => w.reason(),
-                    };
-                    Some((id, facts.session.id, facts.query, facts.fingerprint(), on))
-                })
+                .filter_map(
+                    |LiveCall {
+                         key: id,
+                         facts,
+                         shared,
+                     }| {
+                        let Observed {
+                            started, waiting, ..
+                        } = shared.observed();
+                        let on = match waiting {
+                            _ if !started => Reason::Admission,
+                            None => return None,
+                            Some(w) => w.reason(),
+                        };
+                        Some(Sampled {
+                            call: id,
+                            session: facts.session.id,
+                            query: facts.query,
+                            fingerprint: facts.fingerprint(),
+                            reason: on,
+                        })
+                    },
+                )
                 .collect()
         };
         self.waits.sample(at, every, sampled);
@@ -368,9 +383,7 @@ impl<R: Runtime> Activity<R> {
             .collect();
         let calls = self.calls();
         self.steps.at(Step::ActivityRead);
-        let calling: BTreeSet<u64> = (calls.live())
-            .map(|(_, facts, _)| facts.session.id)
-            .collect();
+        let calling: BTreeSet<u64> = (calls.live()).map(|l| l.facts.session.id).collect();
         (sessions.iter())
             .map(|s| {
                 let state = match open.get(&s.id) {
@@ -412,7 +425,12 @@ impl<R: Runtime> Activity<R> {
         let calls = self.calls();
         self.steps.at(Step::ActivityRead);
         let mut rows = BTreeSet::new();
-        for (id, facts, shared) in calls.live() {
+        for LiveCall {
+            key: id,
+            facts,
+            shared,
+        } in calls.live()
+        {
             let (state, grant) = call_state(schema, &facts, &shared)?;
             rows.insert(layout.row([
                 Val::Int(id),
@@ -458,7 +476,11 @@ fn call_state<R: Runtime>(
     facts: &Facts,
     shared: &Shared<R>,
 ) -> Result<(Val, i64), write::Error> {
-    let (started, waiting, grant) = shared.observed();
+    let Observed {
+        started,
+        waiting,
+        grant,
+    } = shared.observed();
     let state = match waiting {
         _ if !started => engine_value(schema, k::CALL_QUEUED, vec![Val::Instant(facts.started)])?,
         None => engine_value(schema, k::CALL_RUNNING, Vec::new())?,

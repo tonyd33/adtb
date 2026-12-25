@@ -23,6 +23,7 @@ use super::super::{
 use super::RoleSession;
 use super::activity::{Facts, Wait};
 use super::call::{Call, Submission};
+use super::gate::AdmittedAs;
 use super::requests::RequestId;
 use super::result::{Completion, Format, Layout, ResultBatch};
 use super::transaction::{Claim, Place};
@@ -194,13 +195,24 @@ pub(super) struct Shared<R: Runtime> {
     pub(super) state: Lock<State>,
 }
 
+/// What a call is doing.
+pub(super) struct Observed {
+    pub(super) started: bool,
+    /// What it waits for.
+    pub(super) waiting: Option<Wait>,
+    /// The bytes of the grant it holds.
+    pub(super) grant: usize,
+}
+
 impl<R: Runtime> Shared<R> {
-    /// Returns whether the call has started, what it waits for and the bytes of the grant it
-    /// holds.
-    pub(super) fn observed(&self) -> (bool, Option<Wait>, usize) {
+    pub(super) fn observed(&self) -> Observed {
         let s = self.state.lock(&self.rt);
         let grant = s.grant.upgrade().filter(|_| s.granted);
-        (s.started, s.waiting.clone(), grant.map_or(0, |g| g.limit()))
+        Observed {
+            started: s.started,
+            waiting: s.waiting.clone(),
+            grant: grant.map_or(0, |g| g.limit()),
+        }
     }
 
     /// Fail with what the call's owner asked, once it has asked the call to stop.
@@ -401,6 +413,13 @@ impl<R: Runtime> Default for Running<R> {
     }
 }
 
+/// A call that has not ended, with its key and what it shares with its handle.
+pub(super) struct LiveCall<R: Runtime> {
+    pub(super) key: i64,
+    pub(super) facts: Arc<Facts>,
+    pub(super) shared: Arc<Shared<R>>,
+}
+
 impl<R: Runtime> Running<R> {
     /// Returns the key of a new call `facts` describe, forgetting those that have ended.
     pub(super) fn add(&mut self, facts: &Arc<Facts>, stopper: Arc<Stopper<R>>) -> i64 {
@@ -432,16 +451,20 @@ impl<R: Runtime> Running<R> {
     /// Returns the keys of the calls of session `session` that have not ended.
     pub(super) fn of(&self, session: u64) -> Vec<i64> {
         self.live()
-            .filter(|(_, f, _)| f.session().id() == session)
-            .map(|(id, ..)| id)
+            .filter(|l| l.facts.session().id() == session)
+            .map(|LiveCall { key: id, .. }| id)
             .collect()
     }
 
     /// Returns each call that has not ended, with its key and what it shares with its handle.
-    pub(super) fn live(&self) -> impl Iterator<Item = (i64, Arc<Facts>, Arc<Shared<R>>)> + '_ {
-        self.calls
-            .iter()
-            .filter_map(|(id, (f, s))| Some((*id, f.upgrade()?, s.shared.upgrade()?)))
+    pub(super) fn live(&self) -> impl Iterator<Item = LiveCall<R>> + '_ {
+        self.calls.iter().filter_map(|(id, (f, s))| {
+            Some(LiveCall {
+                key: *id,
+                facts: f.upgrade()?,
+                shared: s.shared.upgrade()?,
+            })
+        })
     }
 }
 
@@ -564,8 +587,12 @@ impl<R: Runtime> RoleSession<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-            let (admitted, work, call, _open) =
-                self.admit_text(&e, text, None, true, params, &opts)?;
+            let AdmittedAs {
+                admitted,
+                work,
+                call,
+                entered: _open,
+            } = self.admit_text(&e, text, None, true, params, &opts)?;
             submit(
                 &e,
                 Submission {

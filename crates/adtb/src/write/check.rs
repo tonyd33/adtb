@@ -15,6 +15,7 @@ use crate::runtime::Runtime;
 
 use super::change::ChangeSet;
 use super::eval::{Arena, Env, Stmt};
+use super::keyed::KeyRow;
 use super::schema::RefField;
 use super::violation::{Violations, Violator, denial_row, violate};
 use super::{Broken, Error};
@@ -101,7 +102,7 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(self
             .all_by_key(f.target, k)?
             .iter()
-            .any(|(c, _, _)| f.ctors.as_ref().is_none_or(|s| s.contains(c))))
+            .any(|KeyRow { ctor: c, .. }| f.ctors.as_ref().is_none_or(|s| s.contains(c))))
     }
 
     /// Check, after the change set is applied, every constraint it can violate: references,
@@ -111,7 +112,11 @@ impl<R: Runtime> Stmt<'_, R> {
         let mut moved: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
         for ((r, c), v) in set.minus() {
             let k = self.key_of(*r, v)?;
-            if !self.all_by_key(*r, &k)?.iter().any(|(d, _, _)| d == c) {
+            if !self
+                .all_by_key(*r, &k)?
+                .iter()
+                .any(|KeyRow { ctor: d, .. }| d == c)
+            {
                 moved.insert((*r, k))?;
             }
         }

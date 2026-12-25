@@ -11,8 +11,16 @@ use crate::exec;
 
 use super::{IndexKeys, IndexSpec};
 
-/// An index of the catalog: its declaration, its tree and the keys its rows give it.
-pub(super) type HeldIndex = (IndexSpec, Index, Arc<IndexKeys>);
+/// An index of the catalog.
+#[derive(Clone, Debug)]
+pub(super) struct HeldIndex {
+    /// Its declaration.
+    pub(super) spec: IndexSpec,
+    /// Its tree.
+    pub(super) index: Index,
+    /// The keys its rows give it.
+    pub(super) keys: Arc<IndexKeys>,
+}
 
 /// The indexes of a catalog by id, and the ids of each relation's indexes in order.
 #[derive(Default)]
@@ -25,7 +33,7 @@ impl FromIterator<(CatIndexId, HeldIndex)> for Indexes {
     fn from_iter<I: IntoIterator<Item = (CatIndexId, HeldIndex)>>(indexes: I) -> Indexes {
         let by_id: BTreeMap<CatIndexId, HeldIndex> = indexes.into_iter().collect();
         let mut by_relation: BTreeMap<RelId, Vec<CatIndexId>> = BTreeMap::new();
-        for (&id, (spec, _, _)) in &by_id {
+        for (&id, HeldIndex { spec, .. }) in &by_id {
             by_relation.entry(spec.relation).or_default().push(id);
         }
         Indexes { by_id, by_relation }
@@ -77,7 +85,7 @@ impl Indexes {
 
     /// Bind the host function bodies of `hosts` to the keys of every index.
     pub(super) fn set_hosts(&mut self, hosts: &Arc<exec::Hosts>) {
-        for (_, _, keys) in self.by_id.values_mut() {
+        for HeldIndex { keys, .. } in self.by_id.values_mut() {
             let mut bound = (**keys).clone();
             bound.set_hosts(hosts);
             *keys = Arc::new(bound);

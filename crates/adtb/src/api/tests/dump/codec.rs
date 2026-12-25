@@ -85,7 +85,10 @@ fn entry(schema: &Schema, bundle: Val) -> String {
 fn a_dumped_bundle_whose_name_holds_no_version_does_not_read() {
     let schema = engine_schema();
     let text = entry(&schema, bundle_row(&schema, "web"));
-    assert_eq!(None, read_bundle(&schema, &text, "web").map(|(id, ..)| id));
+    assert_eq!(
+        None,
+        read_bundle(&schema, &text, "web").map(|ReadBundle { id, .. }| id)
+    );
 }
 
 impl Sampled for FeedRow {

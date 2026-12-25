@@ -221,6 +221,13 @@ pub(crate) fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
     Ok(log.chained(previous, &ops))
 }
 
+/// A version whose stored hash is not the one its log chains to.
+pub(crate) struct Unchained {
+    pub(crate) version: u64,
+    pub(crate) stored: Option<Hash>,
+    pub(crate) chained: Hash,
+}
+
 /// Returns each version of the log of `source` whose hash in `stored` is absent or differs from
 /// the one [`version_hash`] chains to, with the stored hash and the chained one, in version order.
 ///
@@ -228,12 +235,16 @@ pub(crate) fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
 pub(crate) fn unchained(
     source: &Source,
     stored: &BTreeMap<u64, Hash>,
-) -> Replaying<Vec<(u64, Option<Hash>, Hash)>> {
+) -> Replaying<Vec<Unchained>> {
     let mut out = Vec::new();
     chain(super::engine_declarations(), source, |v, _, h| {
         let s = stored.get(&v).copied();
         if s != Some(h) {
-            out.push((v, s, h));
+            out.push(Unchained {
+                version: v,
+                stored: s,
+                chained: h,
+            });
         }
     })?;
     Ok(out)

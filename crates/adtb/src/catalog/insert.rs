@@ -5,6 +5,7 @@ use crate::runtime::Runtime;
 
 use super::admit::Admitted;
 use super::ids::{ctor_id, ctor_index, relation, stored};
+use super::indexed::HeldIndex;
 use super::keying::row_key;
 use super::{Catalog, Error, Migrating};
 
@@ -99,7 +100,7 @@ impl Catalog {
                 let ctor = stored(cid);
                 let keyed = rows.iter().map(|row| {
                     let mut keys = Vec::new();
-                    for (i, (_, index, k)) in held.iter().enumerate() {
+                    for (i, HeldIndex { index, keys: k, .. }) in held.iter().enumerate() {
                         if let Some(key) = row_key(k, index.schema(), c, row)? {
                             keys.push((i, key));
                         }
@@ -114,7 +115,7 @@ impl Catalog {
                 })?;
             }
         }
-        for ((_, index, _), of) in held.iter().zip(&entries) {
+        for (HeldIndex { index, .. }, of) in held.iter().zip(&entries) {
             index.fill(m.pager, of)?;
         }
         Ok(())
@@ -134,7 +135,7 @@ impl Catalog {
         let ctor = stored(ctor_id(self.schema(), r, c));
         let keyed = rows.iter().map(|row| {
             let mut entries = Vec::new();
-            for (_, index, keys) in self.indexes.of(r) {
+            for HeldIndex { index, keys, .. } in self.indexes.of(r) {
                 if let Some(key) = row_key(keys, index.schema(), c, row)? {
                     entries.push((index, key));
                 }

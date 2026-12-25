@@ -2,6 +2,7 @@ use adtb_lang::ids::engine_ctor as k;
 
 use crate::catalog::{self, engine_schema};
 use crate::exec::Val;
+use crate::write::request_marks::Marks;
 use crate::write::{EngineRow, Rot};
 
 use super::{REQUEST, marks};
@@ -23,7 +24,13 @@ fn a_request_row_not_of_its_type_is_rot() {
     ];
     assert_eq!(
         marks(&request, &[request.row(good.clone())]).map(|m| m.into_iter().collect::<Vec<_>>()),
-        Ok(vec![(vec![7; 16], (5, 0))])
+        Ok(vec![(
+            vec![7; 16],
+            Marks {
+                low: 5,
+                recorded: 0
+            }
+        )])
     );
     let wrong = [
         (0, Val::Int(7), "client"),
