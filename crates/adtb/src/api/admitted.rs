@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::exec::{self, Entry, Priority};
+use crate::exec::{self, Caller, Entry, Priority};
 use crate::runtime::{Instant, Runtime};
 use crate::write::{Ask, Bounds, Leave, OnWait, Stop, Txn};
 
@@ -72,8 +72,10 @@ pub(super) enum Authority {
     Role(Judged),
 }
 
-/// Where a call queues: its class, its rank within the class, and when it stops waiting.
+/// Where a call queues: whose it is, its class, its rank within the class, and when it stops
+/// waiting.
 pub(super) struct Queued {
+    caller: Caller,
     class: Priority,
     rank: Option<u8>,
     deadline: Option<SystemTime>,
@@ -84,12 +86,14 @@ pub(super) struct Queued {
 
 impl Queued {
     pub(super) fn new(
+        caller: Caller,
         class: Priority,
         rank: Option<u8>,
         deadline: Option<SystemTime>,
         bytes: usize,
     ) -> Queued {
         Queued {
+            caller,
             class,
             rank,
             deadline,
@@ -98,15 +102,17 @@ impl Queued {
         }
     }
 
-    /// Returns where a call of the bundle `h` heads queues, in the bundle's priority class,
-    /// asking of the budget what its header states.
+    /// Returns where a call `caller` makes of the bundle `h` heads queues, in the bundle's priority
+    /// class, asking of the budget what its header states.
     pub(super) fn of_bundle(
+        caller: Caller,
         h: &super::bundle::Header,
         rank: Option<u8>,
         deadline: Option<SystemTime>,
         bytes: usize,
     ) -> Queued {
         Queued {
+            caller,
             class: h.priority,
             rank,
             deadline,
@@ -124,6 +130,7 @@ impl Queued {
             rt.now() + left
         });
         Entry {
+            caller: self.caller,
             priority: self.class,
             rank: self.rank.unwrap_or(u8::MAX),
             start: rt.now(),
@@ -138,8 +145,8 @@ impl<R: Runtime> Entered<'_, R> {
     /// `sys::query_stats` under its fingerprint.
     ///
     /// Refuse it: on a database quarantined whole with `Quarantined`, unless it is one run of
-    /// `verify` or `dump` alone; and with the statement limit of the queue's byte bound when its
-    /// bytes alone pass that bound.
+    /// `verify` or `dump` alone; and with the statement limit of the most bytes a call may wait
+    /// with when it holds more.
     pub(super) fn admit_program(
         &self,
         mut p: Prepared,
@@ -151,7 +158,7 @@ impl<R: Runtime> Entered<'_, R> {
         }
         let prepared = self.admit_text(Ok(p))?;
         self.db
-            .within_byte_bound(queued.bytes)
+            .may_wait(queued.bytes)
             .map_err(|e| self.write_error(TxnId::NONE, e))?;
         let (query, fingerprint) = prepared.fingerprint();
         let plan = prepared.plan();

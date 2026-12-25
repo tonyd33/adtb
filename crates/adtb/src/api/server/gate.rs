@@ -190,6 +190,7 @@ impl<R: Runtime> RoleSession<R> {
             readmission,
         };
         let queued = Queued::new(
+            self.live.caller(),
             Priority::AdHoc,
             opts.call.priority,
             opts.call.deadline,
@@ -261,9 +262,12 @@ impl<R: Runtime> RoleBinding<R> {
                 assertion,
             }),
         };
-        let queued = self
-            .registered()
-            .queued(args, opts.call.priority, opts.call.deadline);
+        let queued = self.registered().queued(
+            session.live.caller(),
+            args,
+            opts.call.priority,
+            opts.call.deadline,
+        );
         let admitted = e.admit_program(p, &queued, Authority::Role(Judged(None)))?;
         Ok((admitted, Work::Registered(Box::new(bound)), call, entered))
     }

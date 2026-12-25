@@ -59,6 +59,7 @@ pub(super) fn submit<R: Runtime>(
     let caller = (session.authority()).admit_caller(session, &text_hash(text), assertion)?;
     let held: usize = params.iter().map(|(n, _, v)| n.len() + v.size()).sum();
     let queued = Queued::new(
+        session.live.caller(),
         Priority::AdHoc,
         opts.call.priority,
         opts.call.deadline,

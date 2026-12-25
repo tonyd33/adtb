@@ -10,6 +10,7 @@ use adtb_sys::fatal::contain;
 use adtb_sys::lock::{Lock, Ranked};
 use adtb_sys::{pages, worker};
 
+use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
 use super::links::{Connection, Linked, Links};
 use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId, Ticket};
@@ -32,26 +33,11 @@ pub enum Priority {
     Regular,
 }
 
-/// What bounds the calls admitted and not yet started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Admission {
-    pub entries: usize,
-    /// The sum of the queued calls' [`Entry::bytes`].
-    pub bytes: usize,
-}
-
-impl Default for Admission {
-    fn default() -> Admission {
-        Admission {
-            entries: 1024,
-            bytes: 64 << 20,
-        }
-    }
-}
-
 /// Where an admitted call queues, and when it stops waiting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
+    /// Whose call it is.
+    pub caller: Caller,
     pub priority: Priority,
     /// The call's priority within its class, higher first.
     pub rank: u8,
@@ -85,10 +71,13 @@ pub enum Stopped {
 /// Why [`Scheduler::admit`] refused a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The admission queue was full. The same call may be admitted later.
+    /// The admission queue was full, or the caller's share of it. The same call may be admitted
+    /// later.
     Overloaded,
-    /// The call's bytes alone pass the admission byte bound. It is never admitted.
-    TooLarge,
+    /// The call holds more than `most` bytes, the most any call is admitted with.
+    TooLarge {
+        most: usize,
+    },
     ShutDown,
 }
 
@@ -146,7 +135,6 @@ struct Slot {
     alarm: Option<Instant>,
 }
 
-#[derive(Default)]
 struct Calls {
     slots: BTreeMap<CallId, Slot>,
     /// Queued and ready calls.
@@ -155,8 +143,8 @@ struct Calls {
     deadlines: BTreeSet<(Instant, CallId)>,
     /// The alarm of each waiting call with one.
     alarms: BTreeSet<(Instant, CallId)>,
-    queued: usize,
-    queued_bytes: usize,
+    /// What the held and queued calls count for.
+    queued: Ledger,
     next: CallId,
     /// The earliest timer the deadline thread has in flight.
     armed: Option<Instant>,
@@ -165,6 +153,19 @@ struct Calls {
 }
 
 impl Calls {
+    fn new(bound: Admission) -> Calls {
+        Calls {
+            slots: BTreeMap::new(),
+            ready: BTreeSet::new(),
+            deadlines: BTreeSet::new(),
+            alarms: BTreeSet::new(),
+            queued: Ledger::new(bound),
+            next: CallId::default(),
+            armed: None,
+            closed: false,
+        }
+    }
+
     fn order(&self, id: CallId) -> Order {
         let e = &self.slots[&id].entry;
         (Reverse(e.priority), Reverse(e.rank), e.start, id)
@@ -182,8 +183,7 @@ impl Calls {
             self.alarms.remove(&(a, id));
         }
         if matches!(slot.state, State::Held | State::Queued) {
-            self.queued -= 1;
-            self.queued_bytes -= slot.entry.bytes;
+            self.queued.leave(slot.entry.caller, slot.entry.bytes);
         }
         slot.call
             .expect("a call that is not running is held by its slot")
@@ -206,8 +206,7 @@ impl Calls {
         };
         let slot = self.slots.get_mut(&id).expect("a ready call has a slot");
         if slot.state == State::Queued {
-            self.queued -= 1;
-            self.queued_bytes -= slot.entry.bytes;
+            self.queued.leave(slot.entry.caller, slot.entry.bytes);
         }
         if let Some(d) = slot.entry.deadline {
             self.deadlines.remove(&(d, id));
@@ -259,7 +258,6 @@ pub(super) struct Inner {
     idle: Ranked<Vec<ThreadId>>,
     stop: AtomicBool,
     ran: AtomicUsize,
-    admission: Admission,
     deadlines: Lock<Option<Poke>>,
 }
 
@@ -359,11 +357,10 @@ impl<R: Runtime> Scheduler<R> {
     pub fn start_with(rt: R, workers: usize, admission: Admission) -> Arc<Scheduler<R>> {
         let inner = Arc::new(Inner {
             queue: Ranked::new(ranks::TASK_QUEUE, VecDeque::new()),
-            calls: Ranked::new(ranks::CALLS, Calls::default()),
+            calls: Ranked::new(ranks::CALLS, Calls::new(admission)),
             idle: Ranked::new(ranks::IDLE, Vec::new()),
             stop: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
-            admission,
             deadlines: Lock::new(None),
         });
         let links = Arc::new(Links::new(&rt, workers));
@@ -442,10 +439,6 @@ impl<R: Runtime> Scheduler<R> {
         &self.rt
     }
 
-    pub fn admission(&self) -> Admission {
-        self.inner.admission
-    }
-
     pub fn submit(&self, task: Task) {
         self.inner.submit(&self.rt, task);
     }
@@ -453,11 +446,12 @@ impl<R: Runtime> Scheduler<R> {
     /// Queue `call` to run once it is first in the ready order and a worker is free.
     ///
     /// Refuse `call`, queueing nothing: with `ShutDown` once the scheduler
-    /// has shut down, with `TooLarge` when its bytes alone pass the admission byte bound, and
-    /// with `Overloaded` when the calls admitted and not yet started would pass the admission
-    /// bounds.
+    /// has shut down, with `TooLarge` when it holds more than half the admission byte bound, and
+    /// with `Overloaded` when, with it counted, the calls of its caller admitted and not yet
+    /// started would hold more of the admission bounds than those of every caller leave free, in
+    /// calls or in bytes.
     pub fn admit(&self, entry: Entry, call: Box<dyn Resumable>) -> Result<Admitted<R>, Refused> {
-        self.admit_as((State::Queued, self.inner.admission), entry, call)
+        self.admit_as((State::Queued, Fits::Share), entry, call)
     }
 
     /// Queue `call` as [`Scheduler::admit`] does, not to start before the first wake of
@@ -468,7 +462,7 @@ impl<R: Runtime> Scheduler<R> {
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        self.admit_as((State::Held, self.inner.admission), entry, call)
+        self.admit_as((State::Held, Fits::Share), entry, call)
     }
 
     /// Queue `call` as [`Scheduler::admit`] does, past the admission bounds, against which it
@@ -480,33 +474,27 @@ impl<R: Runtime> Scheduler<R> {
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
-        let none = Admission {
-            entries: usize::MAX,
-            bytes: usize::MAX,
-        };
-        self.admit_as((State::Queued, none), entry, call)
+        self.admit_as((State::Queued, Fits::Anything), entry, call)
     }
 
     fn admit_as(
         &self,
-        (state, bound): (State, Admission),
+        (state, fits): (State, Fits),
         entry: Entry,
         call: Box<dyn Resumable>,
     ) -> Result<Admitted<R>, Refused> {
         let (id, early) = {
             let mut c = self.inner.calls.lock(&self.rt);
-            let refusal = if c.closed {
-                Some(Refusal::ShutDown)
-            } else if entry.bytes > bound.bytes {
-                Some(Refusal::TooLarge)
-            } else if c.queued >= bound.entries || c.queued_bytes + entry.bytes > bound.bytes {
-                Some(Refusal::Overloaded)
-            } else {
-                None
-            };
-            if let Some(reason) = refusal {
+            if c.closed {
+                let reason = Refusal::ShutDown;
                 return Err(Refused { reason });
             }
+            (c.queued.check(entry.caller, entry.bytes, fits)).map_err(|unfit| Refused {
+                reason: match unfit {
+                    Unfit::Full => Refusal::Overloaded,
+                    Unfit::TooLarge { most } => Refusal::TooLarge { most },
+                },
+            })?;
             let id = self.queue(&mut c, state, entry, call);
             (id, c.watch_deadline(id))
         };
@@ -538,8 +526,7 @@ impl<R: Runtime> Scheduler<R> {
             alarm: None,
         };
         c.slots.insert(id, slot);
-        c.queued += 1;
-        c.queued_bytes += entry.bytes;
+        c.queued.enter(entry.caller, entry.bytes);
         if state == State::Queued {
             let order = c.order(id);
             c.ready.insert(order);
@@ -547,10 +534,12 @@ impl<R: Runtime> Scheduler<R> {
         id
     }
 
-    /// Queue `call`, stopped before it could end, to end in steps, outside the admission bounds.
-    /// Stop it with `ShutDown` once the scheduler has shut down.
+    /// Queue `call`, stopped before it could end, to end in steps, past the admission bounds,
+    /// against which it counts for the engine. Stop it with `ShutDown` once the scheduler has shut
+    /// down.
     pub fn resume(&self, call: Box<dyn Resumable>) {
         let entry = Entry {
+            caller: Caller::Engine,
             priority: Priority::Regular,
             rank: u8::MAX,
             start: self.rt.now(),

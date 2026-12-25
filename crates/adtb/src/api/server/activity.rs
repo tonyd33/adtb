@@ -11,7 +11,7 @@ use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{OWNER_ROLE, saturated};
-use crate::exec::{Priority, Val};
+use crate::exec::{Caller, Priority, Val};
 use crate::mvcc::Gate;
 use crate::runtime::Runtime;
 use crate::steps::{Step, Steps};
@@ -78,6 +78,15 @@ impl Live {
 
     pub(in crate::api) fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Returns whose the session's calls are, in the queues they wait in.
+    pub(super) fn caller(&self) -> Caller {
+        match self.whose {
+            Whose::Role => Caller::Session(self.id),
+            Whose::Process => Caller::Process,
+            Whose::Engine => Caller::Engine,
+        }
     }
 
     /// Fail with `Terminated` once the session is terminated.

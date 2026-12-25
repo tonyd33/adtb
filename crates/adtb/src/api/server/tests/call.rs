@@ -4,7 +4,7 @@ use std::task::Waker;
 use adtb_sys::lock::Lock;
 use adtb_sys::os::{Backend, OsRuntime};
 
-use crate::exec::{Priority, Resumable, Step};
+use crate::exec::{Caller, Priority, Resumable, Step};
 
 use adtb_sim::SimRuntime;
 
@@ -194,7 +194,7 @@ fn admitted<R: crate::runtime::Runtime>(
     e: &super::super::super::Engine<R>,
     p: Prepared,
 ) -> Admitted {
-    let queued = Queued::new(Priority::AdHoc, None, None, 0);
+    let queued = Queued::new(Caller::Process, Priority::AdHoc, None, None, 0);
     e.enter()
         .expect("it is open")
         .admit_program(p, &queued, Authority::Owner)

@@ -81,7 +81,7 @@ use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
 use crate::catalog::{self, Catalog, saturated};
-use crate::exec::{self, Budget, Priority, Scheduler, Val};
+use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
@@ -628,8 +628,8 @@ impl<R: Runtime> Database<R> {
     /// failure up to `opts.retry`, else its `retry n`, else the retry limit.
     ///
     /// The call waits for its grant in the admission queue, failing with `Overloaded` when the
-    /// queue is full and with the statement limit of the queue's byte bound when it alone holds
-    /// more.
+    /// share of the queue that the calls in process have together does not admit it, and with the
+    /// statement limit of the most bytes a call may wait with when it holds more.
     ///
     /// A database without replicas commits at `local` whatever level the options name.
     ///
@@ -688,6 +688,7 @@ impl<R: Runtime> Database<R> {
                 Some(paths) => paths,
                 None => {
                     let queued = Queued::new(
+                        Caller::Process,
                         Priority::AdHoc,
                         opts.priority,
                         opts.deadline,

@@ -103,20 +103,20 @@ impl<R: Runtime> Resumable for End<R> {
 }
 
 /// A task that keeps its worker until released.
-struct Hold<R: Runtime> {
+pub(super) struct Hold<R: Runtime> {
     rt: R,
     state: Mutex<(bool, Option<ThreadId>)>,
 }
 
 impl<R: Runtime> Hold<R> {
-    fn new(rt: &R) -> Arc<Hold<R>> {
+    pub(super) fn new(rt: &R) -> Arc<Hold<R>> {
         Arc::new(Hold {
             rt: rt.clone(),
             state: Mutex::new((false, None)),
         })
     }
 
-    fn task(self: &Arc<Self>) -> Task {
+    pub(super) fn task(self: &Arc<Self>) -> Task {
         let hold = self.clone();
         Box::new(move || {
             hold.state.lock().unwrap().1 = Some(hold.rt.current());
@@ -126,7 +126,14 @@ impl<R: Runtime> Hold<R> {
         })
     }
 
-    fn release(&self) {
+    /// Wait until a worker runs the task.
+    pub(super) fn taken(&self, rt: &R) {
+        while self.state.lock().unwrap().1.is_none() {
+            rt.yield_now();
+        }
+    }
+
+    pub(super) fn release(&self) {
         let held = {
             let mut st = self.state.lock().unwrap();
             st.0 = true;
@@ -141,41 +148,6 @@ impl<R: Runtime> Hold<R> {
 const X: Xid = Xid::from_raw(7);
 const SEEDS: Range<u64> = 0..4;
 
-fn admission_bounds_entries_and_bytes<R: Runtime>(rt: &R) {
-    let pool = Scheduler::start_with(
-        rt.clone(),
-        0,
-        Admission {
-            entries: 3,
-            bytes: 100,
-        },
-    );
-    let log = Log::new(rt);
-    let bytes = |n| entry(Priority::Regular, 0, n, None);
-    let a = pool.admit(bytes(40), note("a", &log)).unwrap();
-    pool.admit(bytes(40), note("b", &log)).unwrap();
-    assert_eq!(
-        Refusal::Overloaded,
-        pool.admit(bytes(30), note("c", &log)).unwrap_err().reason
-    );
-    pool.admit(bytes(20), note("c", &log)).unwrap();
-    assert_eq!(
-        Refusal::Overloaded,
-        pool.admit(bytes(0), note("d", &log)).unwrap_err().reason
-    );
-    a.cancel();
-    pool.admit(bytes(40), note("e", &log)).unwrap();
-    assert_eq!(
-        Refusal::Overloaded,
-        pool.admit(bytes(0), note("f", &log)).unwrap_err().reason
-    );
-    assert!(pool.help(), "the cancelled call's stop is a task");
-    assert_eq!(vec![Event::Stopped("a", Stopped::Cancelled)], log.events());
-    a.cancel();
-    assert!(!pool.help());
-    pool.shutdown();
-}
-
 /// A held call counts against both bounds until its first wake lets it start, runs only then,
 /// and stops as a queued one on a cancel, at its deadline and at shutdown.
 fn held_calls_count_until_woken_and_stop_as_queued_ones<R: Runtime>(rt: &R) {
@@ -183,8 +155,8 @@ fn held_calls_count_until_woken_and_stop_as_queued_ones<R: Runtime>(rt: &R) {
         rt.clone(),
         1,
         Admission {
-            entries: 4,
-            bytes: 100,
+            entries: 8,
+            bytes: 200,
         },
     );
     let log = Log::new(rt);
@@ -235,22 +207,22 @@ fn held_calls_count_until_woken_and_stop_as_queued_ones<R: Runtime>(rt: &R) {
     );
 }
 
-/// A refused call is handed back; one larger than the byte bound is refused as too large with
+/// A refused call is handed back; one larger than half the byte bound is refused as too large with
 /// nothing queued, and every call after shutdown is refused.
 fn a_call_is_refused_too_large_overloaded_or_after_shutdown<R: Runtime>(rt: &R) {
     let pool = Scheduler::start_with(
         rt.clone(),
         0,
         Admission {
-            entries: 1,
-            bytes: 100,
+            entries: 2,
+            bytes: 200,
         },
     );
     let log = Log::new(rt);
     let big = pool
         .admit(entry(Priority::Regular, 0, 101, None), note("big", &log))
         .unwrap_err();
-    assert_eq!(Refusal::TooLarge, big.reason);
+    assert_eq!(Refusal::TooLarge { most: 100 }, big.reason);
     pool.admit(plain(0), note("a", &log)).unwrap();
     let full = pool.admit(plain(0), note("b", &log)).unwrap_err();
     assert_eq!(Refusal::Overloaded, full.reason);
@@ -315,8 +287,8 @@ fn queued_calls_stop_on_cancel_and_deadline<R: Runtime>(rt: &R) {
         rt.clone(),
         0,
         Admission {
-            entries: 3,
-            bytes: 100,
+            entries: 6,
+            bytes: 200,
         },
     );
     let log = Log::new(rt);
@@ -564,7 +536,7 @@ fn waiting_calls_leave_the_admission_bound<R: Runtime>(rt: &R) {
         rt.clone(),
         2,
         Admission {
-            entries: 2,
+            entries: 4,
             bytes: 1 << 20,
         },
     );
@@ -600,11 +572,6 @@ fn real_in(name: &str) -> (Scratch, OsRuntime) {
     let dir = Scratch::new("calls", name);
     let rt = OsRuntime::new(dir.path(), Backend::Pool { threads: 2 });
     (dir, rt)
-}
-
-#[test]
-fn admission_bounds_entries_and_bytes_with_no_worker() {
-    once(admission_bounds_entries_and_bytes);
 }
 
 #[test]

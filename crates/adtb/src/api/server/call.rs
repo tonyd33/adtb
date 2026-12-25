@@ -11,7 +11,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 
 use crate::exec::{
-    self, Arena, Entry, Exceeded, Grant, Requested, Resumable, Step, Stopped, Ticket, Val,
+    self, Arena, Entry, Exceeded, Grant, Requested, Resumable, Step, Stopped, Ticket, Turn, Val,
 };
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
@@ -190,6 +190,8 @@ pub(super) struct Call<R: Runtime> {
     /// How often the call reruns on a serialization failure, fixed as the call was made.
     reruns: u64,
     ticket: Option<Ticket>,
+    /// Whether it asks for its first grant.
+    turn: Turn,
     grant: Option<Arc<Grant>>,
     phase: Phase<R>,
     /// The read whose safe snapshot a `verify` of the call reads at, begun once one waits for it.
@@ -252,6 +254,7 @@ impl<R: Runtime> Call<R> {
             limit,
             reruns,
             ticket: None,
+            turn: Turn::First,
             grant: None,
             phase: Phase::Start,
             safe: None,
@@ -402,7 +405,7 @@ impl<R: Runtime> Call<R> {
                     start: self.phase.began().unwrap_or(self.admitted.entry().start),
                     ..self.admitted.entry()
                 };
-                match e.db.request_grant(&entry, self.admitted.ask()) {
+                match e.db.request_grant(&entry, self.turn, self.admitted.ask()) {
                     Ok(Requested::Granted(g)) => {
                         self.take_grant(g);
                         return Ok(true);
@@ -447,6 +450,7 @@ impl<R: Runtime> Call<R> {
             ((), [None, None])
         });
         self.grant = Some(grant);
+        self.turn = Turn::Again;
     }
 
     fn give_back_grant(&mut self) {

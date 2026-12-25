@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use adtb_lang::types::Ty;
 use adtb_sys::worker::OwnThread;
 
-use crate::exec::{self, Priority, Val};
+use crate::exec::{self, Caller, Priority, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, OnWait, Txn, Writing};
 
@@ -315,6 +315,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
         let queued = Queued::new(
+            Caller::Process,
             Priority::AdHoc,
             opts.priority,
             opts.deadline,

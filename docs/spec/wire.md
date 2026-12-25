@@ -1083,23 +1083,26 @@ closed. Each connection bounds its open streams (`max_streams`, §2.3).
 
 A call that cannot start at once waits in the engine's admission queue,
 ordered by priority class and then by transaction start
-([catalog.md](catalog.md#81-admission)). Calls of registered queries take
-their bundle's priority class, and within it the `priority` the call
-or its transaction gives; CallText and Append always rank below every
-registered class. The queue is bounded, in calls and in the bytes its
-calls hold while they wait
-([catalog.md](catalog.md#81-admission)); a call that would exceed it is
+([catalog.md](catalog.md#81-admission)). Calls of registered queries
+take their bundle's priority class, and within it the `priority` the
+call or its transaction gives; CallText and Append always rank below
+every registered class. The queue is bounded, in calls and in the bytes
+its calls hold while they wait, and each session, of which a connection
+has one, has a share of it: a call is admitted when, with it counted,
+what its session holds in the queue is at most what stays free, in calls
+and in bytes ([catalog.md](catalog.md#81-admission)). Any other call is
 answered at once with Error `Overloaded` carrying a `retry_after`
 Duration, and is not executed. `retry_after` is a hint, a whole number
-of milliseconds the server suggests the client wait before retrying;
-0 means the server gives no hint. A call that alone holds more than the
-whole byte bound is answered at once with `Rejected { reason:
-StatementLimit { limit: Memory { bytes } } }`, `bytes` the byte bound,
-never with `Retry`, and is not executed. A waiting call keeps its stream open
-and may be cancelled. A text of an interactive transaction that waits for
-the transaction's earlier requests counts against these bounds until its
-turn comes. The first Commit and the first Rollback sent for a
-transaction are admitted past these bounds, whether or not the Commit
+of milliseconds the server suggests the client wait before retrying; 0
+means the server gives no hint. A call that holds more than half the
+byte bound, which no queue admits, is answered at once with `Rejected {
+reason: StatementLimit { limit: Memory { bytes } } }`, `bytes` that
+half, never with `Retry`, and is not executed. A waiting call keeps its
+stream open and may be cancelled. A text of an interactive transaction
+that waits for the transaction's earlier requests counts against these
+bounds, for its session, until its turn comes. The first Commit and the
+first Rollback sent for a transaction are admitted past these bounds,
+and count against them for their session, whether or not the Commit
 carries a request number and whether or not they wait for the
 transaction's earlier requests, so the calls waiting for a transaction
 never refuse the request that ends it. A further Commit or Rollback of
@@ -1281,7 +1284,7 @@ The reasons this part produces:
 | `Rejected` | `TransactionBusy` | The transaction is in use from another connection (§6.2) | Wait for the other connection's request |
 | `Rejected` | `Cancelled` | The client cancelled the call (§5.7) | None |
 | `Rejected` | `DeadlineExceeded` | The call's deadline passed | None |
-| `Rejected` | `StatementLimit` | The call ran past its statement limit, or its arguments exceed the admission byte bound (§8) | None |
+| `Rejected` | `StatementLimit` | The call ran past its statement limit, or it holds more than half the admission byte bound while it waits (§8) | None |
 | `Rejected` | `Violated` | The change set violated a constraint ([constraints.md](constraints.md#7-checking-and-violation-reports)); carries one constraint, its report and the redacted count (below) | Report to the user |
 | `Rejected` | `Denied` | The role lacks the grant the request needs | None |
 | `Rejected` | `Invalid` | Ad hoc text failed to parse or check; carries diagnostics | Fix the text |

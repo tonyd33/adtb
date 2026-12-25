@@ -8,7 +8,7 @@ use std::time::Duration;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::seeds::sweep;
 
-use crate::exec::{Entry, Priority, Resumable, Step, Stopped};
+use crate::exec::{Caller, Entry, Priority, Resumable, Step, Stopped};
 use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId};
 
 /// What a test call did, with `F` the failure a call of the write path ends in.
@@ -107,6 +107,7 @@ pub fn sleep<R: Runtime>(rt: &R, d: Duration) {
 
 pub fn entry(priority: Priority, start: u64, bytes: usize, deadline: Option<Instant>) -> Entry {
     Entry {
+        caller: Caller::Process,
         priority,
         rank: 0,
         start: Instant::from_nanos(start),

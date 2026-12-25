@@ -13,7 +13,9 @@ use adtb::runtime::{
     Addr, AlignedBuf, Clock, Completion, Done, FatalIo, Instant, Io, IoError, Op, OpKind, Runtime,
     Shut, SocketId, ThreadId, Threads, Ticket,
 };
-use adtb_exec::exec::{Connection, Cx, Entry, Priority, Resumable, Scheduler, Step, Stopped};
+use adtb_exec::exec::{
+    Caller, Connection, Cx, Entry, Priority, Resumable, Scheduler, Step, Stopped,
+};
 use adtb_server::{Bounds, Endpoint, Served, Server, Service, Settings, Turn};
 use adtb_sim::{Action, Config, Match, NetFaults, Node, Sim, SimRuntime};
 use adtb_store::storage::{Options, Pager};
@@ -451,6 +453,7 @@ struct Run {
 /// Admit a call on `sched` and wait for it to run. Returns when it ran.
 fn call(rt: &SimRuntime, sched: &Scheduler<SimRuntime>) -> Instant {
     let entry = Entry {
+        caller: Caller::Process,
         priority: Priority::Regular,
         rank: 0,
         start: rt.now(),

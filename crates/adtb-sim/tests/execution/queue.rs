@@ -14,9 +14,10 @@ use adtb::{
 };
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::Rng;
-use adtb_testkit::admission::{self, Answer, Case};
+use adtb_testkit::admission::{self, Answer, Asks, By, Case};
 use adtb_testkit::profile::{assert_reached, deep, sweep};
 
+use adtb_exec::exec::LARGEST_CALL;
 use adtb_exec::test_world::sleep;
 
 use super::tasks::{CALLS, Gate, SCHEMA, Seen, drive, options, read_opts, version_hash, wait_for};
@@ -57,9 +58,22 @@ type Observed = (BTreeSet<i64>, usize, usize, BTreeSet<i64>);
 const QUEUE_BUDGET: usize = 16 << 20;
 const QUEUE_GRANT: usize = 4 << 20;
 
-/// The bytes a padded ad hoc call holds while it waits, past a third of the queue's 64 MiB byte
-/// bound by more than the other calls' few KiB.
-const PAD: usize = 24 << 20;
+/// The calls of the queue test in process, one caller, and those of its one session, another.
+const PROCESS: By = By {
+    caller: 0,
+    asks: Asks::New,
+};
+const SESSION: By = By {
+    caller: 1,
+    asks: Asks::New,
+};
+
+/// The bytes a padded ad hoc call holds while it waits, past a quarter of the queue's byte bound
+/// by more than the other calls' few KiB.
+const PAD: usize = 768 << 10;
+
+/// The largest call the queue tests' databases admit, half their queues' byte bound.
+const LARGEST: usize = 1 << 20;
 
 /// The engine's calls of the queue test beside the model of the queue, each call keyed by its
 /// sequence in the model.
@@ -187,7 +201,7 @@ impl Calls<'_> {
         go.store(true, Ordering::Release);
         self.live.insert(k, Live::Thread(t));
         let order = (0, u8::MAX, start);
-        let answer = (self.model).request(k as u64, order, (QUEUE_GRANT, 4 << 10), None);
+        let answer = (self.model).request(k as u64, PROCESS, order, (QUEUE_GRANT, 4 << 10), None);
         assert!(
             matches!(answer, Answer::Runs(_) | Answer::Waits),
             "{at}: {answer:?}"
@@ -217,7 +231,8 @@ impl Calls<'_> {
         self.live.insert(k, live);
         let bytes = pad.map_or(512, |p| p + (4 << 10));
         let order = (class, u8::MAX, start);
-        let answer = (self.model).request(k as u64, order, (QUEUE_GRANT, bytes), bundle);
+        let by = pad.map_or(SESSION, |_| PROCESS);
+        let answer = (self.model).request(k as u64, by, order, (QUEUE_GRANT, bytes), bundle);
         self.waited[usize::from(pad.is_some())] += usize::from(answer == Answer::Waits);
         if answer == Answer::Overloaded {
             self.refused.insert(k);
@@ -262,13 +277,14 @@ impl Calls<'_> {
     }
 }
 
-/// Under a budget of four calls' grants, make calls of a registered query with no bundle and of
-/// one under a bundle's memory quota, ad hoc calls, some holding most of the queue's byte bound
-/// while they wait, and calls of interactive transactions begun steps before, each holding its
-/// grant at the gate until let through, and check each runs, waits or is refused as the model
-/// of the queue's stated rules says.
+/// Under a budget of four calls' grants, make calls of a registered query with no bundle and of one
+/// under a bundle's memory quota, ad hoc calls, some holding most of a caller's share of the
+/// queue's bytes while they wait, and calls of interactive transactions begun steps before, each
+/// holding its grant at the gate until let through, and check each runs, waits or is refused as the
+/// model of the queue's stated rules says.
 #[test]
 fn engine_calls_run_wait_and_are_refused_as_the_queues_rules_say() {
+    let _largest = LARGEST_CALL.hold(LARGEST);
     let met = std::sync::Mutex::new((admission::Met::default(), [0; 3]));
     for seed in sweep(0..4) {
         let outcome = Sim::new(seed, Config::default()).run(|rt| {
@@ -300,7 +316,7 @@ fn engine_calls_run_wait_and_are_refused_as_the_queues_rules_say() {
     let floors = [
         ("a call waits", Case::Waits),
         ("a release admits a call", Case::AdmittedOnRelease),
-        ("a full queue answers overloaded", Case::Overloaded),
+        ("a caller past its share is overloaded", Case::ShareOfBytes),
         ("a call waits on its bundle's bytes", Case::QuotaBytesWait),
     ];
     for (what, case) in floors {
@@ -334,7 +350,7 @@ fn queue_run(
         gate,
         bindings: [bind("shop"), bind("lean-1.0")],
         keyed: db.registered("shop").unwrap().ordinal("keyed").unwrap(),
-        model: admission::Queue::new(QUEUE_BUDGET, (1024, 64 << 20), vec![quota]),
+        model: admission::Queue::new(QUEUE_BUDGET, (1024, 2 * LARGEST), vec![quota]),
         outcomes: Arc::default(),
         live: BTreeMap::new(),
         begun: Vec::new(),
@@ -348,4 +364,75 @@ fn queue_run(
     for (sum, n) in met.1.iter_mut().zip(calls.waited) {
         *sum += n;
     }
+}
+
+/// Submit through `s` a text that gates `k` and holds `pad` bytes more while it waits.
+fn padded(s: &adtb::RoleSession<SimRuntime>, k: i64, pad: usize) -> Task<SimRuntime> {
+    let p = [(
+        "p",
+        adtb_lang::types::Ty::Base(adtb_lang::types::Base::Text),
+        Value::text(&"x".repeat(pad)),
+    )];
+    let text = format!("from n in [{k}] where p != \"\" select gate(n)");
+    (s.submit_text(&text, &p, read_opts())).expect("the call is admitted")
+}
+
+/// Contract: while started calls of one session wait for a grant until its share of the queue
+/// refuses it, a call of another session and one in process are admitted and answered. The share
+/// of one session alone is 1 MiB, so its fourth waiting call of 288 KiB is refused.
+#[test]
+fn one_sessions_calls_waiting_for_grants_leave_room_for_the_others() {
+    let _largest = LARGEST_CALL.hold(LARGEST);
+    let outcome = Sim::new(5320, Config::default()).run(|rt| {
+        let rt = &rt;
+        let (seen, gate) = (Arc::new(Seen::default()), Arc::new(Gate::default()));
+        let opts = OpenOptions {
+            query_memory: adtb::QueryMemory::default()
+                .with_budget(Some(QUEUE_GRANT as u64))
+                .with_per_query(Some(QUEUE_GRANT as u64)),
+            testing: Knobs::without_background_vacuum(),
+            ..options(rt, &seen, &gate, 8)
+        };
+        let db = Database::open_in(rt.clone(), "shop.adt", &Log::new([SCHEMA]), &opts).unwrap();
+        let [filler, other] = [(); 2].map(|()| db.role_authority().session("owner").unwrap());
+        let waiting = |n| {
+            wait_for(rt, || {
+                db.testing().granted_and_waiting() == (QUEUE_GRANT, n)
+            });
+        };
+
+        let mut calls = vec![(1, padded(&filler, 1, 1))];
+        wait_for(rt, || gate.held() == [1].into());
+        for k in 2..=4 {
+            calls.push((k, padded(&filler, k, 288 << 10)));
+            waiting(k as usize - 1);
+        }
+        let (rows, done) = drive(rt, &padded(&filler, 5, 288 << 10));
+        let Completion::Failed(refused) = done else {
+            panic!("{rows:?}, {done:?}")
+        };
+        assert_eq!(Answered::Overloaded, answered(Err(refused)));
+
+        calls.push((6, padded(&other, 6, 288 << 10)));
+        waiting(4);
+        let in_process = {
+            let db = db.clone();
+            rt.spawn("in process", move || {
+                let got = db.query_text("from n in [7] select n", &[], &CallOptions::default());
+                assert_eq!(Answered::Rows([7].into()), answered(got.map(|r| r.items)));
+            })
+        };
+        waiting(5);
+        for (k, call) in &calls {
+            gate.let_through(rt, *k);
+            let (rows, done) = drive(rt, call);
+            assert!(
+                matches!(done, Completion::Read { .. }),
+                "call {k}: {done:?}"
+            );
+            assert_eq!(vec![Value::Int(*k)], rows);
+        }
+        rt.join(in_process);
+    });
+    assert_eq!(Outcome::Finished, outcome);
 }

@@ -173,7 +173,7 @@ Postconditions of a connection:
 - It keeps a `Recv` in flight while its received and unconsumed bytes
   are under its read bound. It consumes each Credit, Cancel, Ping and
   Goodbye as it arrives, so a client's Credit and Cancel reach their
-  tasks while its requests wait. A request whose bytes pass the
+  tasks while its requests wait. A request whose bytes pass half the
   admission byte bound is refused as
   [../spec/wire.md §8](../spec/wire.md#8-admission-and-overload)
   states, and its later frames are discarded unbuffered. Reading
@@ -843,12 +843,14 @@ during the check refuses a text the check admits, as the call then
 starts, and nothing cuts the check short but the budget of compiling the
 text. The statement limit counts from the first statement, after the
 check. A text not yet checked counts against the admission queue's
-bounds, one entry with the bytes of its text and its parameters, from
-its submit until its turn comes, however long the transaction is busy,
+bounds and its session's share of them, one entry with the bytes of its
+text and its parameters, from its submit until its turn comes, however
+long the transaction is busy,
 so it is refused `Overloaded` at the submit as any call is; one whose
-checked form alone passes the byte bound is refused in its turn. The
+checked form passes half the byte bound is refused in its turn. The
 first Commit and the first Rollback of a transaction are admitted past
-the bounds, at most two requests for each transaction of the registry. Its row
+the bounds, at most two requests for each transaction of the registry,
+and count for their session. Its row
 of `sys::calls` is `Queued` with a fingerprint of eight zero bytes. A
 call settles `Provisional`, with the position of the transaction's
 snapshot, once its statements have ended, its results are formed and its
@@ -876,10 +878,17 @@ declares is known to the transaction's later text calls. A call answered
 version fixed, no temp relation, no file read and no time counted
 against the idle limit. A commit is
 `local` whatever durability it names. The scheduler
-admits resumable calls within bounded queue entries and bytes, orders
-them by priority class, then the call's priority within the class,
+admits resumable calls within bounded queue entries and bytes, of which
+each call's caller, a role session, the program in process or the engine
+itself, has a share
+([catalog.md §8.1](../spec/catalog.md#81-admission)); the queue of the
+query memory budget keeps the same rule over its own bounds, except that
+a call that ran and gave its grant back meets only the whole of them. A
+stopped call whose audit row is still to be written is queued past the
+bounds and counts for the engine. The scheduler orders
+calls by priority class, then the call's priority within the class,
 then transaction start, and hands a refused call
-back to its caller, refusing a call larger than the byte bound as
+back to its caller, refusing a call larger than half the byte bound as
 never admissible. It stops a queued, ready or
 waiting call on cancellation, deadline or shutdown, and never starts or
 resumes a call past its deadline. A submit refused, or a task stopped,

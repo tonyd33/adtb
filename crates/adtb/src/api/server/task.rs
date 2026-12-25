@@ -703,22 +703,22 @@ pub(super) fn launch<R: Runtime>(
             if let Some((t, id)) = &caller {
                 t.forget(*id);
             }
-            Err(refusal(reason, sched.admission().bytes))
+            Err(refusal(reason))
         }
     }
 }
 
-/// Returns the error of a call the admission queue refused, `bound` its byte bound.
-pub(super) fn refusal(reason: Refusal, bound: usize) -> Error {
+/// Returns the error of a call the admission queue refused.
+pub(super) fn refusal(reason: Refusal) -> Error {
     match reason {
         Refusal::Overloaded => Error::Retry {
             reason: RetryReason::Overloaded {
                 retry_after: Duration::ZERO,
             },
         },
-        Refusal::TooLarge => Error::rejected(RejectReason::StatementLimit {
+        Refusal::TooLarge { most } => Error::rejected(RejectReason::StatementLimit {
             limit: Limit::Memory {
-                bytes: saturated(bound),
+                bytes: saturated(most),
             },
         }),
         Refusal::ShutDown => Error::Retry {
@@ -806,7 +806,7 @@ mod tests {
 
     use adtb_sys::os::{Backend, OsRuntime};
 
-    use crate::exec::Priority;
+    use crate::exec::{Caller, Priority};
     use crate::runtime::Threads;
 
     use super::super::super::admitted::{Authority, Queued};
@@ -960,7 +960,7 @@ mod tests {
                 assertion: None,
             }),
         };
-        let queued = Queued::new(Priority::AdHoc, None, None, 0);
+        let queued = Queued::new(Caller::Process, Priority::AdHoc, None, None, 0);
         let admitted = e
             .enter()
             .expect("it is open")
@@ -1007,18 +1007,18 @@ mod tests {
                     retry_after: Duration::ZERO
                 }
             },
-            refusal(Refusal::Overloaded, 64)
+            refusal(Refusal::Overloaded)
         );
         assert_eq!(
             Error::rejected(RejectReason::StatementLimit {
                 limit: Limit::Memory { bytes: 64 }
             }),
-            refusal(Refusal::TooLarge, 64)
+            refusal(Refusal::TooLarge { most: 64 })
         );
         let shutdown = Error::Retry {
             reason: RetryReason::Shutdown,
         };
-        assert_eq!(shutdown, refusal(Refusal::ShutDown, 64));
+        assert_eq!(shutdown, refusal(Refusal::ShutDown));
         assert_eq!(shutdown, stopped(Stopped::ShutDown));
         assert_eq!(
             Error::rejected(RejectReason::DeadlineExceeded),

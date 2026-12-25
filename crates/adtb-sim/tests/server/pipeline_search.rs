@@ -17,6 +17,7 @@ use adtb::{
     Pins, QueryMemory, Registration, RejectReason, RequestId, RetryReason, RoleBinding,
     RoleSession, Task, TaskOptions, TxnId, TxnOptions, Value,
 };
+use adtb_exec::exec::LARGEST_CALL;
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::{query, results};
@@ -834,10 +835,12 @@ fn a_call_whose_answer_passes_its_grant_leaves_nothing_on_its_transaction() {
 }
 
 /// Contract: the admission queue's byte bound holds for texts waiting for their turn on a
-/// transaction, each counted until it is checked. The bound is 64 MiB and each text's parameter
-/// 8 MiB, so the eighth, which holds more than its parameter, is refused.
+/// transaction, each counted until it is checked. The bound is 2 MiB, of which one session alone
+/// may hold half, and each text's parameter 256 KiB, so the fourth, which holds more than its
+/// parameter, is refused.
 #[test]
 fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
+    let _largest = LARGEST_CALL.hold(LARGEST);
     once(5301, |rt| {
         let rt = &rt;
         let db = open(rt, FILE, &Log::new([APP]), &options(1)).expect("the database opens");
@@ -846,12 +849,12 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
             rt,
             &owner.begin(&TxnOptions::default()).expect("it is admitted"),
         );
-        let text = Value::Text("x".repeat(8 << 20).into());
+        let text = Value::Text("x".repeat(256 << 10).into());
         let params = [("p", Ty::Base(Base::Text), text)];
         let send = || owner.submit_text_in(id, "p != \"\"", &params, TaskOptions::default());
         let first = (owner.submit_text_in(id, "1", &[], TaskOptions::default()))
             .expect("the first text is sent");
-        let waiting: Vec<_> = (0..7).map(|n| send().map_err(|e| (n, e))).collect();
+        let waiting: Vec<_> = (0..3).map(|n| send().map_err(|e| (n, e))).collect();
         rt.yield_now();
         sleep(rt, Duration::from_millis(5));
         assert_eq!(Some(overloaded()), send().err());
@@ -861,7 +864,7 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
         };
         assert_eq!(one(Value::Int(1)), answer(rt, &first));
         for task in waiting {
-            let task = task.expect("seven texts fit the bound");
+            let task = task.expect("three texts fit the share");
             assert_eq!(one(Value::bool(true)), answer(rt, &task));
         }
         let last = send().expect("the texts checked count no more");
@@ -869,6 +872,9 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
         db.close().expect("the database closes");
     });
 }
+
+/// The largest call the databases of the tests that fill the queue admit, half its byte bound.
+const LARGEST: usize = 1 << 20;
 
 /// How the transaction that the held texts wait for ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -886,8 +892,9 @@ fn overloaded() -> Error {
     }
 }
 
-/// Send texts of transaction `id` through `by` until the admission queue refuses the smallest:
-/// at 1024 calls, or before at 64 MiB when `by_bytes`. Returns them.
+/// Send texts of transaction `id` through `by`, no other session's call in the admission queue,
+/// until it refuses the smallest: at half its 1024 calls, or before at the bytes of the
+/// largest call when `by_bytes`. Returns them.
 fn filled(by: &RoleSession<SimRuntime>, id: TxnId, by_bytes: bool) -> Vec<Task<SimRuntime>> {
     let send = |bytes: usize| match bytes {
         0 => by.submit_text_in(id, "True", &[], TaskOptions::default()),
@@ -898,7 +905,7 @@ fn filled(by: &RoleSession<SimRuntime>, id: TxnId, by_bytes: bool) -> Vec<Task<S
         }
     };
     let mut texts = Vec::new();
-    let sizes = (0..=23).rev().map(|bit| 1 << bit).filter(|_| by_bytes);
+    let sizes = (0..=17).rev().map(|bit| 1 << bit).filter(|_| by_bytes);
     for bytes in sizes.chain([0]) {
         let full = loop {
             match send(bytes) {
@@ -913,7 +920,7 @@ fn filled(by: &RoleSession<SimRuntime>, id: TxnId, by_bytes: bool) -> Vec<Task<S
             texts.len()
         );
     }
-    assert_eq!(by_bytes, texts.len() < 1024, "{} texts", texts.len());
+    assert_eq!(by_bytes, texts.len() < 512, "{} texts", texts.len());
     texts
 }
 
@@ -930,8 +937,8 @@ fn ended_once(by: &RoleSession<SimRuntime>, id: TxnId) -> [Task<SimRuntime>; 2] 
     first
 }
 
-/// Fill the queue with texts of a transaction that waits for a writer's, by bytes when
-/// `by_bytes`, end the writer's by `end` and check each answer.
+/// Fill a session's share of the queue with texts of a transaction that waits for a writer's, by
+/// bytes when `by_bytes`, end the writer's by `end` and check each answer.
 fn ending(rt: &SimRuntime, end: End, by_bytes: bool) {
     let db = open(rt, FILE, &Log::new([APP]), &options(1)).expect("the database opens");
     results(&db, "set setting TransactionLimit = { limit: None }");
@@ -996,9 +1003,9 @@ fn ending(rt: &SimRuntime, end: End, by_bytes: bool) {
 }
 
 /// Contract: a transaction's Commit and Rollback are admitted while texts that wait for it fill
-/// the admission queue, by count or by bytes, as are those a transaction's own texts are held
-/// before; one of each for each transaction, a further one refused as any call is, and one of a
-/// transaction another connection uses refused as busy.
+/// their session's share of the admission queue, by count or by bytes, as are those a transaction's
+/// own texts are held before; one of each for each transaction, a further one refused as any call
+/// is, and one of a transaction another connection uses refused as busy.
 #[test]
 fn a_commit_and_a_rollback_pass_the_queue_that_waits_for_them_once_each() {
     for (n, (end, by_bytes, always)) in [
@@ -1013,8 +1020,59 @@ fn a_commit_and_a_rollback_pass_the_queue_that_waits_for_them_once_each() {
     .enumerate()
     {
         if always || every_case() {
+            let _largest = LARGEST_CALL.hold(LARGEST);
             eprintln!("{end:?}, the queue full by bytes: {by_bytes}");
             once(5310 + n as u64, |rt| ending(&rt, end, by_bytes));
         }
+    }
+}
+
+/// Contract: while the texts of one session wait behind its busy transaction until its share of
+/// the admission queue refuses it, by count or by bytes, another session's calls are admitted and
+/// answered. By count, a queue of 1024 calls that holds 512 of the first session takes 256 of the
+/// second's.
+#[test]
+fn one_sessions_texts_behind_its_transaction_leave_room_for_anothers() {
+    let _largest = LARGEST_CALL.hold(LARGEST);
+    for by_bytes in [false, true] {
+        once(5330 + u64::from(by_bytes), |rt| {
+            let rt = &rt;
+            let db = open(rt, FILE, &Log::new([APP]), &options(1)).expect("the database opens");
+            let [filler, other] = [(); 2].map(|()| {
+                let session = db.role_authority().session("owner");
+                session.expect("a session")
+            });
+            let [filled_txn, txn] = [&filler, &other].map(|s| {
+                let begin = s.begin(&TxnOptions::default());
+                begun(rt, &begin.expect("it is admitted"))
+            });
+            let text = |s: &RoleSession<SimRuntime>, id| {
+                s.submit_text_in(id, "True", &[], TaskOptions::default())
+            };
+            // Each holds its transaction until it is drained.
+            let [busy, first] = [(&filler, filled_txn), (&other, txn)]
+                .map(|(s, id)| text(s, id).expect("a transaction's first text is sent"));
+            sleep(rt, Duration::from_millis(5));
+            let texts = filled(&filler, filled_txn, by_bytes);
+
+            let count = if by_bytes { 20 } else { 256 };
+            let waiting: Vec<_> = (0..count)
+                .map(|n| text(&other, txn).unwrap_or_else(|e| panic!("text {n}: {e:?}")))
+                .collect();
+            if !by_bytes {
+                assert_eq!(Some(overloaded()), text(&other, txn).err());
+            }
+            let yes = Answer::Ended {
+                rows: vec![format!("{:?}", Value::bool(true))],
+                cut: false,
+            };
+            for task in std::iter::once(&first).chain(&waiting) {
+                assert_eq!(yes, answer(rt, task));
+            }
+            assert_eq!(Some(overloaded()), text(&filler, filled_txn).err());
+            assert_eq!(yes, answer(rt, &busy));
+            drop(texts);
+            db.close().expect("the database closes");
+        });
     }
 }

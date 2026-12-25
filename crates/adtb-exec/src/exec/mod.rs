@@ -10,6 +10,7 @@ mod host;
 mod ir;
 mod join;
 mod layout;
+mod ledger;
 mod links;
 mod memory;
 mod meter;
@@ -44,9 +45,13 @@ pub use layout::{
     field_type, is_record, key_type, key_value_ty, new_order_keys, row, scalar, stored_ctors,
     type_nodes,
 };
+#[cfg(test)]
+pub use ledger::Admission;
+pub use ledger::{Caller, LARGEST_CALL};
 pub use links::{Connection, Cx, Linked, Submitted};
 pub use memory::{
     Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
+    Turn,
 };
 pub use meter::{Meters, Tallies, Tally};
 pub use prim::{print, zoned_offset};
@@ -54,7 +59,7 @@ pub use prim::{print, zoned_offset};
 pub use reads::Reads;
 pub use rot::{Rot, detail};
 #[cfg(test)]
-pub use sched::{Admission, Task};
+pub use sched::Task;
 pub use sched::{Admitted, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped};
 pub use sketch::{Estimates, Frequent, Sketch};
 pub use spill::{Distinct, Merge, Spill, Stop};

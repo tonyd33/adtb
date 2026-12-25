@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Waker;
 
-use crate::exec::{self, Budget, Declined, Entry, Priority, Quota, Requested};
+use crate::exec::{self, Budget, Caller, Declined, Entry, Priority, Quota, Requested, Turn};
 use crate::runtime::{Instant, Runtime};
 use adtb_sys::worker::OwnThread;
 
@@ -165,7 +165,7 @@ impl<R: Runtime> Database<R> {
         (self.budget.granted(), self.budget.waiting())
     }
 
-    /// Returns the grant of `bounds`, else one admitted from the budget for an ad hoc call of
+    /// Returns the grant of `bounds`, else one admitted from the budget for the engine's reads in
     /// `tx`, waiting in the queue until the cancel or deadline of `bounds` stops it.
     pub(crate) fn grant_of(&self, tx: &Txn, bounds: &Bounds) -> Result<Arc<exec::Grant>, Error> {
         match &bounds.grant {
@@ -178,8 +178,8 @@ impl<R: Runtime> Database<R> {
         }
     }
 
-    /// Returns a grant of the database's per-call memory from its budget for a call of
-    /// `priority` whose transaction began at `began`, blocking the calling thread while the call
+    /// Returns a grant of the database's per-call memory from its budget for work of the engine's
+    /// own, of `priority` whose transaction began at `began`, blocking the calling thread while it
     /// waits in the budget's queue. A transaction `me` waits there, in the waits, for every
     /// transaction holding a grant, and one of those that waits for `me` is refused with a
     /// deadlock. Fail with what stops `stop`, and with `Cancelled` once the engine closes,
@@ -191,6 +191,7 @@ impl<R: Runtime> Database<R> {
         stop: &Stop,
     ) -> Result<Arc<exec::Grant>, Error> {
         let entry = Entry {
+            caller: Caller::Engine,
             priority,
             rank: u8::MAX,
             start: began,
@@ -208,7 +209,7 @@ impl<R: Runtime> Database<R> {
         me: Option<Xid>,
         stop: &Stop,
     ) -> Result<Arc<exec::Grant>, Error> {
-        let ticket = match self.request_grant(entry, ask)? {
+        let ticket = match self.request_grant(entry, Turn::First, ask)? {
             Requested::Granted(g) => return Ok(g),
             Requested::Queued(t) => t,
         };
@@ -270,29 +271,34 @@ impl<R: Runtime> Database<R> {
         self.session.waits().left_queue(me);
     }
 
-    /// Request a grant of the database's per-call memory for the call `entry` describes, asking
-    /// `ask` of the budget.
+    /// Request a grant of the database's per-call memory for the call `entry` describes, its
+    /// `turn`th, asking `ask` of the budget.
     ///
-    /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, and with the
-    /// statement limit of the queue's byte bound when the call alone passes it.
+    /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, or on a first
+    /// turn the caller's share of it, and with the statement limit of the most bytes a call may
+    /// wait with when it holds more.
     ///
     /// Precondition: the calling thread does not hold the bundle writer lock, which the holder of
     /// a grant may wait for.
-    pub(crate) fn request_grant(&self, entry: &Entry, ask: &Ask) -> Result<Requested, Error> {
+    pub(crate) fn request_grant(
+        &self,
+        entry: &Entry,
+        turn: Turn,
+        ask: &Ask,
+    ) -> Result<Requested, Error> {
         assert!(
             !ranks::BUNDLE_WRITER.held_here(),
             "a grant of the query memory budget is asked for under the bundle writer lock"
         );
-        self.within_byte_bound(entry.bytes)?;
         let quota = ask.bundle.as_ref().map(|(name, share)| {
             let bytes = self.quota_bytes(*share);
             Quota::new(self.budget.bundle(name), bytes, share.workers)
         });
         self.budget
-            .request(entry, self.grant, quota)
+            .request(entry, turn, self.grant, quota)
             .map_err(|r| match r {
                 Declined::Overloaded => Error::Exec(exec::Error::Overloaded),
-                Declined::TooLarge => self.past_byte_bound(),
+                Declined::TooLarge { most } => past(most),
             })
     }
 
@@ -316,20 +322,22 @@ impl<R: Runtime> Database<R> {
         share.memory().map(|m| (m * limit as f64) as usize)
     }
 
-    /// Refuse a call holding `bytes` while it waits with the statement limit of the queue's byte
-    /// bound when they alone pass it.
-    pub(crate) fn within_byte_bound(&self, bytes: usize) -> Result<(), Error> {
-        if bytes > self.budget.queue_bytes() {
-            return Err(self.past_byte_bound());
+    /// Refuse a call that would hold `bytes` while it waits with the statement limit of the most a
+    /// call may wait with when they pass it.
+    pub(crate) fn may_wait(&self, bytes: usize) -> Result<(), Error> {
+        let most = self.budget.largest_call();
+        if bytes > most {
+            return Err(past(most));
         }
         Ok(())
     }
+}
 
-    fn past_byte_bound(&self) -> Error {
-        Error::Exec(exec::Error::StatementLimit(exec::Exceeded::Memory {
-            limit: self.budget.queue_bytes(),
-        }))
-    }
+/// Returns the refusal of a call that asks more than `limit` bytes.
+fn past(limit: usize) -> Error {
+    Error::Exec(exec::Error::StatementLimit(exec::Exceeded::Memory {
+        limit,
+    }))
 }
 
 /// A transaction's place in the waits while it waits in the budget's queue.

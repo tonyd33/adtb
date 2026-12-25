@@ -623,17 +623,25 @@ impl<R: Runtime> Through<'_, R> {
             return Err(Error::invalid("only a read-only transaction is deferrable"));
         }
         let handle = self.engine()?;
+        let from = self.session.live.caller();
         let (origin, queued) = match self.binding {
             Some(b) => (
                 CallOrigin::Registered {
                     bundle: b.registered().name().to_owned(),
                     query: 0,
                 },
-                b.registered().queued(&[], opts.priority, opts.deadline),
+                b.registered()
+                    .queued(from, &[], opts.priority, opts.deadline),
             ),
             None => (
                 CallOrigin::AdHoc(text_hash("")),
-                Queued::new(Priority::AdHoc, opts.priority, opts.deadline, CALL_BYTES),
+                Queued::new(
+                    from,
+                    Priority::AdHoc,
+                    opts.priority,
+                    opts.deadline,
+                    CALL_BYTES,
+                ),
             ),
         };
         let caller = service(handle.enter().schema(), &self.session.name);
@@ -667,7 +675,8 @@ impl<R: Runtime> Through<'_, R> {
                 match admission {
                     Admission::Runs(runs) => Some(runs),
                     Admission::Resent(resent) => {
-                        let queued = Queued::new(Priority::AdHoc, None, None, CALL_BYTES);
+                        let from = self.session.live.caller();
+                        let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
                         let entry = queued.entry(&handle.enter().rt);
                         return control(&handle, (entry, false), Act::Resent(resent));
                     }
@@ -678,6 +687,7 @@ impl<R: Runtime> Through<'_, R> {
         let claim = self.claimed(&handle, txn, r)?;
         let open = claim.open().clone();
         let entry = Entry {
+            caller: self.session.live.caller(),
             priority: open.class,
             rank: open.rank.unwrap_or(u8::MAX),
             start: open.began,
@@ -733,7 +743,7 @@ fn control<R: Runtime>(
     };
     match queued {
         Ok(admitted) => Ok(Task::owned(shared, admitted)),
-        Err(Refused { reason, .. }) => Err(refusal(reason, sched.admission().bytes)),
+        Err(Refused { reason, .. }) => Err(refusal(reason)),
     }
 }
 

@@ -342,10 +342,11 @@ code generation emitted.
 
 A call, and ad hoc text (§6), passes the engine's admission
 ([catalog.md §8.1](catalog.md#81-admission)) as a server call does: it
-waits in the same queue, fails with `Retry { reason: Overloaded {..}
-}` when the queue is full, and with `Rejected { reason: StatementLimit
-{ limit: Memory { bytes } } }` when it alone holds more than the
-queue's byte bound.
+waits for its grant in the same queue, fails with `Retry { reason:
+Overloaded {..} }` when it must wait and the share of the queue that the
+program's calls in process have together does not admit it, and with
+`Rejected { reason: StatementLimit { limit: Memory { bytes } } }` when
+it holds more than half the queue's byte bound.
 
 A query that only reads runs as a read-only transaction under
 serializable snapshot isolation, without waiting for a safe snapshot,

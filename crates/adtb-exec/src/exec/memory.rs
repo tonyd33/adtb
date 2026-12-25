@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
-use super::sched::{Admission, Entry, Priority};
+use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
+use super::sched::{Entry, Priority};
 use super::{Error, Exceeded};
 use crate::runtime::Instant;
 
@@ -13,7 +14,6 @@ use crate::runtime::Instant;
 #[derive(Debug)]
 pub struct Budget {
     limit: usize,
-    bound: Admission,
     queue: Mutex<Queue>,
 }
 
@@ -21,13 +21,13 @@ pub struct Budget {
 /// queued.
 type Order = (Reverse<Priority>, Reverse<u8>, Instant, u64);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Queue {
     granted: usize,
     next: u64,
     waiting: BTreeMap<Order, Waiting>,
-    /// The sum of the waiting calls' [`Entry::bytes`].
-    held: usize,
+    /// What the waiting calls count for.
+    held: Ledger,
     /// The grants admitted to calls that left the queue and have not taken them.
     admitted: BTreeMap<u64, Arc<Grant>>,
     /// What the running calls of each bundle with a quota hold: bytes of grants and workers.
@@ -38,6 +38,7 @@ struct Queue {
 
 #[derive(Debug)]
 struct Waiting {
+    caller: Caller,
     grant: usize,
     bytes: usize,
     quota: Option<Quota>,
@@ -68,10 +69,20 @@ impl Quota {
 /// Why [`Budget::request`] refused a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Declined {
-    /// The queue would pass its bounds. The same call may be granted later.
+    /// The queue would pass its bounds, or the caller its share of them. The same call may be
+    /// granted later.
     Overloaded,
-    /// The call's bytes alone pass the queue's byte bound, or its grant the budget.
-    TooLarge,
+    /// The call holds more than `most` bytes, the most any waiting call may, or asks a grant of
+    /// more than `most`, the budget.
+    TooLarge { most: usize },
+}
+
+/// Whether a call asks for its first grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    First,
+    /// It ran, and gave its grant back before a wait.
+    Again,
 }
 
 /// How a request for a grant ended.
@@ -100,8 +111,15 @@ impl Budget {
     pub fn bounded(limit: usize, bound: Admission) -> Arc<Budget> {
         Arc::new(Budget {
             limit,
-            bound,
-            queue: Mutex::default(),
+            queue: Mutex::new(Queue {
+                granted: 0,
+                next: 0,
+                waiting: BTreeMap::new(),
+                held: Ledger::new(bound),
+                admitted: BTreeMap::new(),
+                bundles: BTreeMap::new(),
+                keys: BTreeMap::new(),
+            }),
         })
     }
 
@@ -116,9 +134,9 @@ impl Budget {
         *q.keys.entry(name.to_owned()).or_insert(next)
     }
 
-    /// Returns the bound of the queue's bytes.
-    pub fn queue_bytes(&self) -> usize {
-        self.bound.bytes
+    /// Returns the most bytes a call may hold to wait in the queue.
+    pub fn largest_call(&self) -> usize {
+        self.lock().held.largest_call()
     }
 
     /// Returns the bytes the grants now admitted hold.
@@ -166,26 +184,37 @@ impl Budget {
         Some(self.grant(bytes))
     }
 
-    /// Request a grant of `bytes` for the call `entry` describes, of a bundle holding `quota`
-    /// when given: granted at once when no call ahead of it in the queue's order waits, else
-    /// queued by the entry's priority, rank and start. A grant past the quota's bytes is cut to
-    /// them.
+    /// Request a grant of `bytes` for the call `entry` describes, its `turn`th, of a bundle holding
+    /// `quota` when given: granted at once when no call ahead of it in the queue's order waits,
+    /// else queued by the entry's priority, rank and start. A grant past the quota's bytes is cut
+    /// to them.
     ///
-    /// Refuse, queueing nothing: with `TooLarge` when the call's bytes alone pass the queue's
-    /// byte bound or `bytes` pass the budget, and with `Overloaded` when the queue would pass its
-    /// bounds.
+    /// Refuse, queueing nothing: with `TooLarge` when the call holds more than half the queue's
+    /// byte bound or `bytes` pass the budget; and with `Overloaded` when the call would wait and,
+    /// with it counted, the waiting calls would pass the queue's bounds or, on its first turn,
+    /// those of its caller would hold more of them than stays free, in calls or in bytes.
     pub fn request(
         self: &Arc<Budget>,
         entry: &Entry,
+        turn: Turn,
         bytes: usize,
         quota: Option<Quota>,
     ) -> Result<Requested, Declined> {
-        if entry.bytes > self.bound.bytes || bytes > self.limit {
-            return Err(Declined::TooLarge);
+        if bytes > self.limit {
+            return Err(Declined::TooLarge { most: self.limit });
         }
         let grant = quota.and_then(|q| q.bytes).map_or(bytes, |b| bytes.min(b));
         let mut woken = Vec::new();
+        let fits = match turn {
+            Turn::First => Fits::Share,
+            Turn::Again => Fits::Whole,
+        };
         let mut q = self.lock();
+        let full = match q.held.check(entry.caller, entry.bytes, fits) {
+            Ok(()) => false,
+            Err(Unfit::Full) => true,
+            Err(Unfit::TooLarge { most }) => return Err(Declined::TooLarge { most }),
+        };
         let order = (
             Reverse(entry.priority),
             Reverse(entry.rank),
@@ -193,9 +222,9 @@ impl Budget {
             q.next,
         );
         q.next += 1;
-        let full = q.waiting.len() >= self.bound.entries || q.held + entry.bytes > self.bound.bytes;
-        q.held += entry.bytes;
+        q.held.enter(entry.caller, entry.bytes);
         let waiting = Waiting {
+            caller: entry.caller,
             grant,
             bytes: entry.bytes,
             quota,
@@ -205,7 +234,7 @@ impl Budget {
         let heads = self.heads(&q);
         if full && !heads.iter().any(|(o, _)| *o == order) {
             q.waiting.remove(&order);
-            q.held -= entry.bytes;
+            q.held.leave(entry.caller, entry.bytes);
             return Err(Declined::Overloaded);
         }
         self.admit_all(&mut q, heads, &mut woken);
@@ -295,7 +324,7 @@ impl Budget {
         for (order, share) in heads {
             let w = q.waiting.remove(&order).expect("a head waits");
             q.granted += w.grant;
-            q.held -= w.bytes;
+            q.held.leave(w.caller, w.bytes);
             if let Some((bundle, workers)) = share {
                 let held = q.bundles.entry(bundle).or_default();
                 held.0 += w.grant;
@@ -328,7 +357,7 @@ impl Drop for Ticket {
         let unclaimed = {
             let mut q = self.budget.lock();
             if let Some(w) = q.waiting.remove(&self.order) {
-                q.held -= w.bytes;
+                q.held.leave(w.caller, w.bytes);
                 self.budget.admit_heads(&mut q, &mut woken);
             }
             q.admitted.remove(&self.order.3)
@@ -867,12 +896,14 @@ mod tests {
     use std::sync::Arc;
     use std::task::Waker;
 
-    use super::{Budget, Declined, Requested, Ticket};
-    use crate::exec::sched::{Admission, Entry, Priority};
+    use super::{Budget, Declined, Requested, Ticket, Turn};
+    use crate::exec::ledger::{Admission, Caller};
+    use crate::exec::sched::{Entry, Priority};
     use crate::runtime::Instant;
 
     fn entry(priority: Priority, start: u64, bytes: usize) -> Entry {
         Entry {
+            caller: Caller::Process,
             priority,
             rank: u8::MAX,
             start: Instant::from_nanos(start),
@@ -882,7 +913,7 @@ mod tests {
     }
 
     fn queued(b: &Arc<Budget>, e: &Entry) -> Ticket {
-        match b.request(e, 10, None) {
+        match b.request(e, Turn::First, 10, None) {
             Ok(Requested::Queued(t)) => t,
             other => panic!("{other:?}"),
         }
@@ -893,13 +924,13 @@ mod tests {
         let b = Budget::bounded(
             20,
             Admission {
-                entries: 3,
-                bytes: 30,
+                entries: 6,
+                bytes: 60,
             },
         );
         let held: Vec<_> = (0..2)
             .map(
-                |i| match b.request(&entry(Priority::AdHoc, i, 0), 10, None) {
+                |i| match b.request(&entry(Priority::AdHoc, i, 0), Turn::First, 10, None) {
                     Ok(Requested::Granted(g)) => g,
                     other => panic!("{other:?}"),
                 },
@@ -910,12 +941,12 @@ mod tests {
         let high = queued(&b, &entry(Priority::Regular, 9, 10));
         assert_eq!(
             Declined::Overloaded,
-            b.request(&entry(Priority::Regular, 0, 0), 10, None)
+            b.request(&entry(Priority::Regular, 0, 0), Turn::First, 10, None)
                 .unwrap_err()
         );
         assert_eq!(
-            Declined::TooLarge,
-            b.request(&entry(Priority::Regular, 0, 31), 10, None)
+            Declined::TooLarge { most: 30 },
+            b.request(&entry(Priority::Regular, 0, 31), Turn::First, 10, None)
                 .unwrap_err()
         );
         assert!(b.admit(10).is_none());

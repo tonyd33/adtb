@@ -27,7 +27,7 @@ use adtb_lang::translate::{
 use adtb_lang::types::Ty;
 
 use crate::catalog::{self, Catalog};
-use crate::exec::{Priority, Val};
+use crate::exec::{Caller, Priority, Val};
 use crate::runtime::Runtime;
 
 use super::admitted::{Authority, CALL_BYTES, Queued};
@@ -1122,7 +1122,7 @@ impl<R: Runtime> Registered<R> {
         let e = &e.call()?;
         let (entry, p, due) =
             self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
-        let queued = self.queued(args, opts.priority, opts.deadline);
+        let queued = self.queued(Caller::Process, args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let done = e
             .call(&admitted, opts, || {
@@ -1170,18 +1170,19 @@ impl<R: Runtime> Registered<R> {
         self.engine.upgrade().ok_or_else(Error::closed)
     }
 
-    /// Returns where a call with `args` queues, ranked `rank` in the bundle's priority class and
-    /// waiting until `deadline`.
+    /// Returns where a call of `caller` with `args` queues, ranked `rank` in the bundle's priority
+    /// class and waiting until `deadline`.
     pub(super) fn queued(
         &self,
+        caller: Caller,
         args: &[Val],
         rank: Option<u8>,
         deadline: Option<SystemTime>,
     ) -> Queued {
         let bytes = CALL_BYTES + args.iter().map(Val::size).sum::<usize>();
         match &self.checked.header {
-            Some(h) => Queued::of_bundle(h, rank, deadline, bytes),
-            None => Queued::new(Priority::Regular, rank, deadline, bytes),
+            Some(h) => Queued::of_bundle(caller, h, rank, deadline, bytes),
+            None => Queued::new(caller, Priority::Regular, rank, deadline, bytes),
         }
     }
 
@@ -1255,7 +1256,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         })?;
         let admitted = e.admit_program(
             p,
-            &reg.queued(args, opts.priority, opts.deadline),
+            &reg.queued(Caller::Process, args, opts.priority, opts.deadline),
             Authority::Owner,
         )?;
         let at = RunsAt::Pinned(reg.checked.version);

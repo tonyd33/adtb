@@ -991,7 +991,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `Cancelled` | the call was cancelled | §8.4 |
 | `Terminated` | the call's session was terminated | §8.4 |
 | `DeadlineExceeded` | the call's deadline passed | §8.3 |
-| `StatementLimit` | the statement ran past a limit, which `limit` names: `Time` its statement limit or declared limit, after `after`, `Memory` a memory grant of `bytes` it could not stay within by spilling, or an admission byte bound of `bytes` its arguments exceed (§8.1), `Rounds` the fixpoint round limit ([semantics.md §5.10](semantics.md#510-fixpoints)) | §8.3 |
+| `StatementLimit` | the statement ran past a limit, which `limit` names: `Time` its statement limit or declared limit, after `after`, `Memory` a memory grant of `bytes` it could not stay within by spilling, or `bytes`, half the admission byte bound, that it would hold more than while it waits (§8.1), `Rounds` the fixpoint round limit ([semantics.md §5.10](semantics.md#510-fixpoints)) | §8.3 |
 | `TransactionExpired` | an interactive transaction passed its transaction limit, or its idle limit when `idle`; rerunning it unchanged hits the same limit | [transactions.md](transactions.md#54-time-limit), §8.3 |
 | `TransactionBusy` | the interactive transaction is in use from another connection | [wire.md](wire.md#62-interactive-transactions) |
 | `MixedVersions` | a call would run at another schema or catalog version than its transaction's earlier statements, as when a transaction that has made a registered call sends ad hoc text, or one that has run ad hoc text makes a registered call | [transactions.md](transactions.md#2-statements), [applications.md](applications.md#7-the-ad-hoc-role) |
@@ -1854,17 +1854,23 @@ grants are released, the head of the queue runs if its grant fits.
 Priorities are the values of `Priority`: registered calls run at their
 bundle's priority, ad hoc calls at `AdHoc`, the lowest. A call or a
 `Begin` may state a lower priority for itself, never a higher one
-([wire.md](wire.md#51-call)). The engine bounds
-the queue, in calls and in the bytes its calls hold while they wait,
-and answers a call that finds it full with `Retry { reason:
-Overloaded {..} }` ([wire.md](wire.md#8-admission-and-overload)). A
-call that alone holds more than the queue's whole byte bound is
-answered at once with `Rejected { reason: StatementLimit { limit:
-Memory { bytes } } }`, `bytes` the byte bound, never with `Retry`.
-The bytes a call holds are the memory of its arguments, of the text
-and parameters of ad hoc text, and of a fixed overhead per call, as
-the call is admitted; the batches of an Append that arrive after it
-is admitted are not counted.
+([wire.md](wire.md#51-call)). The engine bounds the calls that have not
+started and, apart from them, the started calls that wait for a grant,
+each in calls and in the bytes the calls hold while they wait; a started
+call whose grant can be given at once is not one of them. Of each, a
+session has a share: a call joins when, with it counted, what its
+session holds there is at most what stays free, in calls and in bytes,
+and is else answered with `Retry { reason: Overloaded {..} }`
+([wire.md](wire.md#8-admission-and-overload)). The program's calls in
+process count together as one session. A call that ran and waits for a
+grant again, as after a wait for another transaction, is refused so only
+when the whole bound is reached. A call that holds more than half the
+byte bound is answered at once with `Rejected { reason: StatementLimit {
+limit: Memory { bytes } } }`, `bytes` that half, never with `Retry`. The
+bytes a call holds are the memory of its arguments, of the text and
+parameters of ad hoc text, and of a fixed overhead per call, as the call
+is admitted; the batches of an Append that arrive after it is admitted
+are not counted.
 
 A running call that needs more memory than its grant spills first to
 pages of the pool within the grant, then, when the pool has none to
