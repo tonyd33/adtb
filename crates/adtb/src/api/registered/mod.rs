@@ -1,6 +1,7 @@
 //! Registered queries and transactions: checked and normalised when the database opens, called
 //! by ordinal with arguments, each for the principal of its call.
 
+use crate::key::hex_digits;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -790,7 +791,7 @@ fn pinned(
     let at = now.source.version();
     let what = format!("bundle {}", h.name);
     let hashed = |over: &Over<'_>| {
-        let hash = stated::hex(&over.hash.get()?);
+        let hash = hex_digits(&over.hash.get()?).to_string();
         if hash == h.hash {
             return Ok(());
         }

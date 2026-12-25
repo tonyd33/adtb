@@ -60,6 +60,11 @@ macro_rules! every {
     }};
 }
 
+/// Returns `bytes` as lowercase hexadecimal digits.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Assert that `got` is the refusal `expected` and prints exactly `reason`.
 #[track_caller]
 pub fn refused_as<T, E>(got: Result<T, E>, expected: &E, reason: &str)

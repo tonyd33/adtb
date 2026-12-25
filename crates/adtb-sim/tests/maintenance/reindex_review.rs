@@ -912,7 +912,7 @@ fn seq_db(rt: SimRuntime) -> Database<SimRuntime> {
 fn wait_jobs(rt: &SimRuntime, db: &Database<SimRuntime>) {
     let mut io = rt.io();
     while !api::printed(api::result(db, "from j in sys::jobs select j.id")).is_empty() {
-        common::sleep(rt, &mut io, Duration::from_millis(1));
+        common::sleep_on(rt, &mut io, Duration::from_millis(1));
     }
 }
 
@@ -1598,7 +1598,7 @@ fn read_beside_tasks_waiting_on_a_rebuild(caller: &'static str) -> bool {
                     if rd.load(Ordering::Acquire) {
                         break;
                     }
-                    common::sleep(&clock, &mut io, Duration::from_millis(1));
+                    common::sleep_on(&clock, &mut io, Duration::from_millis(1));
                 }
                 *out.lock().unwrap() = Some(rd.load(Ordering::Acquire));
             }

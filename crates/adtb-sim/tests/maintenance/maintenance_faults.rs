@@ -2249,11 +2249,7 @@ fn scrubbed<T>(
                 break;
             }
             done = unread().is_none() && ended();
-            common::sleep(
-                &rt,
-                &mut rt.io(),
-                Duration::from_secs(if done { 1 } else { 60 }),
-            );
+            common::sleep(&rt, Duration::from_secs(if done { 1 } else { 60 }));
         }
         if let Some(page) = unread() {
             return Err(format!("no pass read page {page} of {pages}"));
@@ -2390,7 +2386,7 @@ fn crashed(image: Files, crash: Instant) -> Result<Files, String> {
         let _db = open::open(&rt, FILE, &rot_log(), &no_create(REINDEX)).expect("the image opens");
         let _watch = watch(&rt, 0, 0, &[]);
         loop {
-            common::sleep(&rt, &mut rt.io(), Duration::from_secs(60));
+            common::sleep(&rt, Duration::from_secs(60));
         }
     });
     match outcome {

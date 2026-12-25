@@ -17,7 +17,6 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use adtb::runtime::Runtime;
 use adtb::testing::{Knobs, Object, Status, Xid};
 use adtb::{Database, Log, OpenOptions, TxnOptions};
 use adtb_sim::SimRuntime;
@@ -191,7 +190,7 @@ fn run() -> Run {
             }
             most.0 = most.0.max(db.testing().probe().durable().get() - log.get());
             most.1 = most.1.max(db.testing().next_xid().get() - ids.get());
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(200));
+            common::sleep(&rt, Duration::from_millis(200));
             if r % ROUNDS == 0 {
                 at.push(measured(&rt, &db));
             }

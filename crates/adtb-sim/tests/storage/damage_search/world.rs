@@ -1183,7 +1183,7 @@ pub(super) fn run(
                 whole = runner.process(&rt);
                 if whole && runner.next > 0 && ops[runner.next - 1] == Op::Crash {
                     let mut io = rt.io();
-                    common::sleep(&rt, &mut io, Duration::from_secs(1000));
+                    common::sleep_on(&rt, &mut io, Duration::from_secs(1000));
                     unreachable!("the crash comes first");
                 }
             }),

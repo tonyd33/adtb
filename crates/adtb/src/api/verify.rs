@@ -19,7 +19,7 @@ use crate::catalog::{
     relation, saturated,
 };
 use crate::exec::{F64, Val};
-use crate::key::Value;
+use crate::key::{Value, hex_digits};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::verify::{self, Depth, Owner};
@@ -1120,11 +1120,11 @@ impl<R: Runtime> Engine<R> {
         Ok(unchained
             .into_iter()
             .map(|(v, stored, chained)| {
-                let chained = super::stated::hex(&chained);
+                let chained = hex_digits(&chained).to_string();
                 let at = match stored {
                     Some(stored) => format!(
                         "catalog::migrations version {v}: stored hash {}, the log hashes {chained}",
-                        super::stated::hex(&stored)
+                        hex_digits(&stored)
                     ),
                     None => {
                         format!("catalog::migrations version {v}: no row, the log hashes {chained}")

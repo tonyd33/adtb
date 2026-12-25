@@ -342,7 +342,7 @@ fn a_reader_at_a_marker_keeps_it_pinned_after_the_pin_drops() {
         db.expire();
         let (at_cutoff, read) = (db.txns.cutoff(), db.read_at(at));
         drop(reader);
-        adtb_testkit::common::sleep(&rt, &mut rt.io(), window);
+        adtb_testkit::common::sleep(&rt, window);
         let recent = history_of(&mut db, 7, 10, 4);
         db.vacuum_keeping();
         db.expire();

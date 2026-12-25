@@ -1,6 +1,7 @@
 //! The ledger's sealer: the thread that seals each block of descriptors, and the hashes a seal
 //! holds.
 
+use crate::key::hex_digits;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -283,10 +284,6 @@ fn anchor(schema: &CommittedSchema, stored: &[Val]) -> Result<Option<Digest>, wr
 /// The line that ends the documents of a dump's `audit` entry and begins its ledger.
 const LEDGER_LINE: &str = "ledger\n";
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     if text.len() != 2 * N || !text.is_ascii() {
         return None;
@@ -319,15 +316,19 @@ pub(super) fn ledger_text(read: &LedgerRead) -> String {
         out.push_str(&format!("descriptor {at} {}\n", seqs.join(",")));
     }
     for s in seals {
-        let entries: Vec<String> = s.entries.iter().map(|e| hex(e)).collect();
+        let entries: Vec<String> = s
+            .entries
+            .iter()
+            .map(|e| hex_digits(e).to_string())
+            .collect();
         out.push_str(&format!(
             "seal {} {} {} {} {} {} {}\n",
             s.number,
             position_text(s.first),
             position_text(s.last),
             s.version,
-            hex(&s.root),
-            hex(&s.hash),
+            hex_digits(&s.root),
+            hex_digits(&s.hash),
             entries.join(","),
         ));
     }

@@ -4,13 +4,14 @@
 
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Done, Io, Op, Runtime, Threads};
+use adtb::runtime::Clock;
 use adtb::testing::{Plant, Quarantine};
 use adtb::version_hash;
 use adtb::{
@@ -186,20 +187,6 @@ fn states(db: &Database<SimRuntime>) -> Vec<String> {
     .into_iter()
     .map(|s| s.trim_matches('"').to_owned())
     .collect()
-}
-
-/// Advance the simulated clock by `d`.
-fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            assert_eq!(Ok(Done::Fired), c.result);
-            return;
-        }
-        rt.park();
-    }
 }
 
 const HOUR: Duration = Duration::from_secs(3600);

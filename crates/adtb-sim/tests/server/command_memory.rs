@@ -20,7 +20,7 @@ use adtb_testkit::process::once;
 use adtb_testkit::profile;
 use adtb_testkit::scratch::Scratch;
 
-use crate::server_binding::sleep;
+use adtb_testkit::common::sleep;
 
 const SCHEMA: &str = "module shop
 add module shop

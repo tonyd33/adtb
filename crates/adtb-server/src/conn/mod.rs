@@ -536,7 +536,10 @@ impl<R: Runtime> Wire<R> {
                     return Err((Refusal::EditionLocked, String::new()));
                 }
                 let pins = Pins {
-                    version: Some((b.version.number, hex(&b.version.hash))),
+                    version: Some((
+                        b.version.number,
+                        adtb::key::hex_digits(&b.version.hash).to_string(),
+                    )),
                     catalog: b.catalog.map(|v| v.number),
                     catalog_exact: true,
                 };
@@ -964,8 +967,4 @@ fn refusal(e: &Error) -> (Refusal, String) {
         },
     };
     (reason, detail)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

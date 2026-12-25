@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Runtime, Threads};
+use adtb::runtime::Threads;
 use adtb::testing::Knobs;
 use adtb::{Completion, Observation, Report, RoleSession, Task, TaskOptions, Value as Val};
 use adtb_lang::textual::Form;
@@ -319,7 +319,7 @@ fn submitted(
             }
         }
         if most == 0 {
-            sleep(rt, &mut rt.io(), Duration::from_micros(10));
+            sleep(rt, Duration::from_micros(10));
         }
     }
     (ended.into_iter().flatten().collect(), most)

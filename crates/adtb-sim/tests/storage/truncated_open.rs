@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb::key::Tid;
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Clock, Threads};
 use adtb::testing::{Failed, Pid, Plant, Quarantine, page::HEADER_LEN};
 use adtb::{CallOptions, CreateOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -56,7 +56,7 @@ fn seeded() -> Seeded {
         // A commit to `notes`, and the seal of its ledger entry within the second after, give the
         // heap of `Commit` rows and the ledger's heaps their first pages before the users'.
         api::results(&db, "insert notes { id: 1 }");
-        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        common::sleep(&rt, Duration::from_millis(1100));
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         let t = db.testing();
         let first = |relation, ctor| t.pages(t.heap(relation, ctor).unwrap()).unwrap()[0];
@@ -357,7 +357,7 @@ fn a_cut_page_ordinary_writes_grew_the_file_over_stays_refused() {
         (0..400).for_each(insert);
         // The ledger seals the entries so far, and the users' heap grows past the pages of the
         // seal and of the `Commit` rows, so its last page is the file's.
-        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        common::sleep(&rt, Duration::from_millis(1100));
         (400..424).for_each(insert);
         let t = db.testing();
         let pages = t.pages(t.heap("app::users", "User").unwrap()).unwrap();
@@ -544,7 +544,7 @@ fn churn(rt: &SimRuntime, db: &Database<SimRuntime>, what: &str) {
                 ] {
                     assert_not_refused(&db.query_text(text, &[], &none), &what);
                 }
-                common::sleep(&probe, &mut probe.io(), Duration::from_millis(1));
+                common::sleep(&probe, Duration::from_millis(1));
             }
         })
     };
@@ -699,7 +699,7 @@ add relation users : User key id generate sequence
         let db = indexed_db(rt);
         api::results(&db, "reindex users");
         let marked = (0..600).any(|_| {
-            common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(100));
+            common::sleep(&rt2, Duration::from_millis(100));
             !db.testing().probe().marks().is_empty()
         });
         assert!(marked, "the rebuild marked what it could not read");

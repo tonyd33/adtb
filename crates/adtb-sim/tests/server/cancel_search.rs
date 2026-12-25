@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb::runtime::{Runtime, Threads};
+use adtb::runtime::Threads;
 use adtb::{
     AdHocTransaction, CancelToken, Database, Error, InTxn, Log, OpenOptions, Pins, Registered,
     Registration, RejectReason, RetryReason, RoleBinding, Task, TaskOptions, TxnCallOptions, TxnId,
@@ -130,7 +130,7 @@ impl World<'_> {
                     if let Some(id) = super::registry::answered_begin(&begin) {
                         break id;
                     }
-                    sleep(&self.rt, &mut self.rt.io(), Duration::from_millis(1));
+                    sleep(&self.rt, Duration::from_millis(1));
                 };
                 Open::Session(binding, id)
             }
@@ -144,7 +144,7 @@ impl World<'_> {
     }
 
     fn wait(&self, d: Duration) {
-        sleep(&self.rt, &mut self.rt.io(), d);
+        sleep(&self.rt, d);
     }
 
     /// Wait until `when`, the transaction `holder` answering calls while it is past the idle limit.
@@ -229,7 +229,7 @@ impl Open<'_> {
                         When::Turns(n) => (0..n).for_each(|_| rt.yield_now()),
                         When::Step(_) => return,
                         When::Waiting | When::Idle => {
-                            sleep(&rt, &mut rt.io(), Duration::from_millis(5));
+                            sleep(&rt, Duration::from_millis(5));
                         }
                     }
                     token.cancel();

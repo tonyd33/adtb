@@ -3,6 +3,7 @@
 //! Cancel, Ping, Goodbye, the stream idle limit and shutdown. Each expected value is the one
 //! wire.md and catalog.md's constructor ids state.
 
+use adtb_testkit::hex;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -60,10 +61,6 @@ fn version_hash() -> [u8; 32] {
         source = source.migrate(&file, text).expect("the migration applies");
     }
     adtb::version_hash(&source).expect("the log resolves")
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn version() -> Version {

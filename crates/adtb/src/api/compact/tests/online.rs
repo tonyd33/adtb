@@ -747,7 +747,7 @@ fn deployment_facts_written_during_a_compaction_are_in_the_new_file() {
         authority
             .register(&owner, &bundle("brief-1.0", " lease 1h", READS))
             .unwrap();
-        adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_secs(4 * 3600));
+        adtb_testkit::common::sleep(&rt, Duration::from_secs(4 * 3600));
         db.close().unwrap();
         let before = facts(&rt, FILE);
         let brief = registered(&before, "brief-1.0");

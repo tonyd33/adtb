@@ -1,5 +1,6 @@
 //! The schema versions a text states for its reads of the past and its file scans.
 
+use crate::key::hex_digits;
 use std::sync::Arc;
 
 use adtb_lang::ast::BundleHeader;
@@ -95,7 +96,13 @@ pub(super) fn held(terms: &Terms, hash: &Hashes, placing: Placing<'_>) -> Result
             return refused(unheld(at, what, v.number(), hash.version()));
         };
         if logged != *stated {
-            return refused(differs(at, what, v.number(), &hex(stated), &hex(&logged)));
+            return refused(differs(
+                at,
+                what,
+                v.number(),
+                &hex_digits(stated).to_string(),
+                &hex_digits(&logged).to_string(),
+            ));
         }
     }
     Ok(())
@@ -153,9 +160,4 @@ impl PinSites {
     pub(super) fn at(self) -> Span {
         self.at
     }
-}
-
-/// Returns `bytes` as lowercase hex digits.
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

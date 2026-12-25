@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use adtb::Log;
 use adtb::OpenOptions;
-use adtb::runtime::Runtime;
 use adtb::testing::Knobs;
 use adtb_sim::{Match, Sim};
 use adtb_simkit::{api, open};
@@ -108,7 +107,7 @@ fn case(seed: u64) -> Reached {
             if round == ROUNDS / 2 {
                 api::results(&db, "reindex items");
             }
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(50));
+            common::sleep(&rt, Duration::from_millis(50));
         }
         reached = Some(Reached {
             exhausted: db.testing().pool_exhausted(),

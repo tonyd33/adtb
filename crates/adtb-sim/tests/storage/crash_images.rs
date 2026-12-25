@@ -61,7 +61,7 @@ fn crash_digest(seed: u64, faults: &Faults, after: Duration) -> u64 {
     let outcome = sim.run(|rt| {
         let mut io = rt.io();
         failed = workload(&rt, &mut io);
-        common::sleep(&rt, &mut io, Duration::from_secs(3600));
+        common::sleep_on(&rt, &mut io, Duration::from_secs(3600));
     });
     assert_eq!(Outcome::Crashed, outcome, "seed {seed}");
     fold_files(fnv(FNV_OFFSET, &failed.to_le_bytes()), &sim.files())
@@ -271,7 +271,7 @@ fn a_crash_tearing_a_whole_log_segment_leaves_the_same_image() {
                 let (log, _) = open(&rt, &mut io, "log", true).expect("create log");
                 allocate(&rt, &mut io, log, 16 * MIB).expect("allocate the segment");
                 write(&rt, &mut io, log, 0, &sector(6)).expect("write the head");
-                common::sleep(&rt, &mut io, Duration::from_secs(3600));
+                common::sleep_on(&rt, &mut io, Duration::from_secs(3600));
             });
             assert_eq!(Outcome::Crashed, outcome, "seed {seed}");
             fold_files(fnv(FNV_OFFSET, sim.trace().as_bytes()), &sim.files())
@@ -342,7 +342,7 @@ fn after_completion(
         let mut io = rt.io();
         let file = forced_head(&rt, &mut io);
         body(&rt, &mut io, file);
-        common::sleep(&rt, &mut io, Duration::from_secs(3600));
+        common::sleep_on(&rt, &mut io, Duration::from_secs(3600));
     });
     assert_eq!(Outcome::Crashed, outcome, "seed {seed}");
     sim.files().remove("log").expect("the log survives")
@@ -360,7 +360,7 @@ fn during(seed: u64, faults: Faults, op: impl FnOnce(FileId) -> Op) -> Vec<u8> {
         let mut io = rt.io();
         let (file, _) = open(&rt, &mut io, "log", false).expect("open log");
         io.submit(op(file));
-        common::sleep(&rt, &mut io, Duration::from_secs(3600));
+        common::sleep_on(&rt, &mut io, Duration::from_secs(3600));
     });
     assert_eq!(Outcome::Crashed, outcome, "seed {seed}");
     sim.files().remove("log").expect("the log survives")

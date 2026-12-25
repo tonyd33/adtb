@@ -960,7 +960,7 @@ fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_th
         let past = db.testing().root(Object::CommitTimes).unwrap();
         // The ledger seals the entries so far now, not with a commit that reads the damaged page
         // before the insert's.
-        adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        adtb_testkit::common::sleep(&rt, Duration::from_millis(1100));
         db.testing().flush();
         let mut io = rt.io();
         let (file, _) = adtb_testkit::common::open(&rt, &mut io, FILE, false).unwrap();
@@ -1026,7 +1026,7 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
             let (other, rt2, then) = (db.clone(), rt.clone(), walked_then.clone());
             let detecting = rt.spawn("detecting", move || {
                 let nap = Duration::from_micros(step * step * 40);
-                adtb_testkit::common::sleep(&rt2, &mut rt2.io(), nap);
+                adtb_testkit::common::sleep(&rt2, nap);
                 *then.lock().unwrap() = Some(other.testing().probe().walks());
                 other
                     .testing()

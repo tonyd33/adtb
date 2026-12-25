@@ -3,6 +3,7 @@
 
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
 use adtb_testkit::profile::every_case;
 
@@ -11,9 +12,7 @@ use std::time::Duration;
 
 use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
-use adtb::runtime::{
-    Clock, Done, HostSize, HostUnread, Instant, Io, Op, Runtime, ThreadId, Threads,
-};
+use adtb::runtime::{Clock, HostSize, HostUnread, Instant, ThreadId, Threads};
 use adtb::{
     CallOptions, Called, CancelToken, Database, Error, Field, InTxn, LoadOptions, Log, OpenError,
     OpenOptions, Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
@@ -92,20 +91,6 @@ fn cancelled(tok: &CancelToken) -> CallOptions {
     CallOptions {
         cancel: Some(tok.clone()),
         ..CallOptions::default()
-    }
-}
-
-/// Advance the simulated clock by `d`.
-fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            assert_eq!(Ok(Done::Fired), c.result);
-            return;
-        }
-        rt.park();
     }
 }
 

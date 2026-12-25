@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Instant, Runtime};
+use adtb::runtime::{Clock, Instant};
 use adtb::{
     Capability, Completion, ConflictOn, Database, Error, Log, Observation, OpenOptions, Pins,
     Registration, RejectReason, RequestId, RetryReason, RoleBinding, RoleSession, Task,
@@ -456,7 +456,7 @@ impl Case<'_> {
     }
 
     fn pause(&self, ms: u64) {
-        sleep(&self.rt, &mut self.rt.io(), Duration::from_millis(ms));
+        sleep(&self.rt, Duration::from_millis(ms));
     }
 
     /// Returns the task's answer, waiting a millisecond at a time up to 200.
@@ -763,7 +763,7 @@ impl Case<'_> {
 
     /// Let every open transaction pass its idle limit.
     fn expire(&mut self) {
-        sleep(&self.rt, &mut self.rt.io(), IDLE + Duration::from_secs(1));
+        sleep(&self.rt, IDLE + Duration::from_secs(1));
         for t in &mut self.txns {
             if t.slot == Slot::Open {
                 t.slot = Slot::Expired;
@@ -957,7 +957,7 @@ fn finished(rt: &SimRuntime, task: &Task<SimRuntime>, what: &str) -> Answer {
         if let Some(a) = answered(task, &mut seen) {
             return a;
         }
-        sleep(rt, &mut rt.io(), Duration::from_millis(1));
+        sleep(rt, Duration::from_millis(1));
     }
     panic!("{what} has no answer");
 }
@@ -996,7 +996,7 @@ fn written(rt: &SimRuntime, (a, b): (&Conn, &Conn), row: i64) -> (TxnId, Task<Si
         if let Some(id) = answered_begin(&begin) {
             break id;
         }
-        sleep(rt, &mut rt.io(), Duration::from_millis(1));
+        sleep(rt, Duration::from_millis(1));
     };
     let write = a
         .request(t, Kind::Write, row)
@@ -1006,7 +1006,7 @@ fn written(rt: &SimRuntime, (a, b): (&Conn, &Conn), row: i64) -> (TxnId, Task<Si
     let waiter = b.session.submit_text(&text, &[], TaskOptions::default());
     let waiter = waiter.expect("the call is admitted");
     waiter.supply(usize::MAX);
-    sleep(rt, &mut rt.io(), Duration::from_millis(5));
+    sleep(rt, Duration::from_millis(5));
     assert_eq!(
         None,
         answered(&waiter, &mut None),
@@ -1025,14 +1025,14 @@ fn a_commit_queued_behind_a_read_at_zero_capacity_runs_once_the_read_is_cancelle
         let hold = a.request(t, Kind::Hold, 1).expect("the read is admitted");
         let ran = (0..200).any(|_| {
             let formed = matches!(hold.observe(Waker::noop()), Observation::Layout(_));
-            sleep(rt, &mut rt.io(), Duration::from_millis(1));
+            sleep(rt, Duration::from_millis(1));
             formed
         });
         assert!(ran, "the read runs on the one worker while the call waits");
         let commit = a
             .request(t, Kind::Commit, 1)
             .expect("the commit is admitted");
-        sleep(rt, &mut rt.io(), Duration::from_millis(5));
+        sleep(rt, Duration::from_millis(5));
         assert_eq!(
             None,
             answered(&commit, &mut None),
@@ -1062,7 +1062,7 @@ fn the_idle_limit_ends_a_transaction_held_by_a_read_at_zero_capacity() {
         let commit = a
             .request(t, Kind::Commit, 2)
             .expect("the commit is admitted");
-        sleep(rt, &mut rt.io(), Duration::from_secs(61));
+        sleep(rt, Duration::from_secs(61));
         assert_eq!(
             Answer::Committed,
             finished(rt, &waiter, "the call the expiry released")
@@ -1094,7 +1094,7 @@ fn the_idle_limit_ends_a_transaction_held_by_a_read_at_zero_capacity() {
 fn completed(rt: &SimRuntime, task: &Task<SimRuntime>, what: &str) -> Completion {
     for _ in 0..500 {
         match task.observe(Waker::noop()) {
-            Observation::Pending => sleep(rt, &mut rt.io(), Duration::from_millis(1)),
+            Observation::Pending => sleep(rt, Duration::from_millis(1)),
             Observation::End => task.drained(),
             Observation::Done(c) => return c,
             Observation::Layout(_) | Observation::Batch(_) => {}
@@ -1117,7 +1117,7 @@ fn a_resent_commit_returns_its_completion_and_commits_once() {
             (0..500)
                 .find_map(|_| {
                     let id = answered_begin(&begin);
-                    sleep(rt, &mut rt.io(), Duration::from_millis(1));
+                    sleep(rt, Duration::from_millis(1));
                     id
                 })
                 .unwrap_or_else(|| panic!("{what} has no answer"))

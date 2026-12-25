@@ -100,7 +100,7 @@ fn shared(scrubbing: bool) -> (Charged, Duration) {
                 &db,
                 "set setting ScrubInterval = { every: Some { value: 1s } }",
             );
-            common::sleep(&rt, &mut rt.io(), Duration::from_secs(2));
+            common::sleep(&rt, Duration::from_secs(2));
             assert_eq!(1, api::query(&db, JOBS).len(), "a scrub pass runs");
         }
         budget(&db, 0.1, 1.0);
@@ -165,7 +165,7 @@ fn a_budget_of_0_does_no_vacuum_work_until_the_call_is_cancelled() {
         let (canceller, clock) = (token.clone(), rt.clone());
         let after = Duration::from_secs(2);
         let t = rt.spawn("canceller", move || {
-            common::sleep(&clock, &mut clock.io(), after);
+            common::sleep(&clock, after);
             canceller.cancel();
         });
         let began = rt.now();
@@ -210,7 +210,7 @@ fn a_close_stops_a_vacuum_waiting_on_its_budget() {
                 got.map(|_| ())
             );
         });
-        common::sleep(&rt, &mut rt.io(), Duration::from_secs(1));
+        common::sleep(&rt, Duration::from_secs(1));
         db.close().expect("the database closes");
         rt.join(t);
     });
@@ -307,7 +307,7 @@ fn expired(rt: &SimRuntime) -> Database<SimRuntime> {
         api::results(&db, &text);
     }
     api::results(&db, "delete i in items where true");
-    common::sleep(rt, &mut rt.io(), Duration::from_secs(2));
+    common::sleep(rt, Duration::from_secs(2));
     db
 }
 
@@ -392,7 +392,7 @@ fn a_long_wait_at_a_budget_of_0_opens_no_io_queue_per_sleep() {
         let token = CancelToken::new();
         let (canceller, clock, mut io) = (token.clone(), rt.clone(), rt.io());
         let t = rt.spawn("canceller", move || {
-            common::sleep(&clock, &mut io, Duration::from_secs(3600));
+            common::sleep_on(&clock, &mut io, Duration::from_secs(3600));
             canceller.cancel();
         });
         let options = CallOptions {
@@ -400,7 +400,7 @@ fn a_long_wait_at_a_budget_of_0_opens_no_io_queue_per_sleep() {
             ..CallOptions::default()
         };
         // The ledger seals the fill's entries now, not with queues of its own during the wait.
-        common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        common::sleep(&rt, Duration::from_millis(1100));
         let before = rt.queues();
         let got = db.query_text("vacuum items", &[], &options).map(|_| ());
         rt.join(t);
@@ -496,7 +496,7 @@ fn cancelled(retained: bool, at: Option<u64>, close: bool) -> (u64, usize, Resul
                         into.store(steps, std::sync::atomic::Ordering::Relaxed);
                         return;
                     }
-                    common::sleep(&clock, &mut clock.io(), Duration::from_micros(20));
+                    common::sleep(&clock, Duration::from_micros(20));
                 }
             })
         });

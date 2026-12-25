@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
-use adtb::runtime::Runtime;
 use adtb::testing::{Knobs, Status, Xid};
 use adtb::{
     AdHocTransaction, Database, Error, Log, OpenOptions, Position, RetryReason, TxnCallOptions,
@@ -258,7 +257,7 @@ fn case(seed: u64) -> Reached {
                 }
                 _ => {
                     let nap = Duration::from_millis(20 + rng.below(300));
-                    common::sleep(&rt, &mut rt.io(), nap);
+                    common::sleep(&rt, nap);
                 }
             }
             assert_eq!(
@@ -273,7 +272,7 @@ fn case(seed: u64) -> Reached {
         drop(held);
         for _ in 0..4 {
             state = write(&db, &mut rng, &state, End::Commit).0;
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(500));
+            common::sleep(&rt, Duration::from_millis(500));
         }
         assert_eq!(
             rows(&state),

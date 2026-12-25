@@ -6,7 +6,7 @@ use std::time::Duration;
 use adtb::runtime::{Entropy, Runtime, Threads};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
-use common::{SECTOR, open, read, record, sleep, sync, sync_dir, write};
+use common::{SECTOR, open, read, record, sleep_on, sync, sync_dir, write};
 
 fn faults() -> Faults {
     Faults {
@@ -37,7 +37,7 @@ fn worker(rt: &SimRuntime, w: u64) {
         }
         let other = rt.next_u64() % 64;
         read(rt, &mut io, file, other * 2 * SECTOR as u64, 2 * SECTOR).ok();
-        sleep(rt, &mut io, Duration::from_micros(rt.next_u64() % 200));
+        sleep_on(rt, &mut io, Duration::from_micros(rt.next_u64() % 200));
     }
 }
 

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Runtime, Threads};
+use adtb::runtime::Threads;
 use adtb::testing::Step;
 use adtb::{
     ArchiveTarget, CallOptions, Log, Observation, OpenOptions, RestorePoint, TaskOptions,
@@ -673,7 +673,7 @@ fn halt_on(seed: u64, thread: &str) -> Halted {
                 failure = p.downcast_ref::<FatalIo>().map(ToString::to_string);
                 break;
             }
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(20));
+            common::sleep(&rt, Duration::from_millis(20));
         }
         let failure = failure.unwrap_or_else(|| panic!("seed {seed}: {thread} met no failure"));
         let after = vec![

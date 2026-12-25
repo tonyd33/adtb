@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Instant, Runtime};
+use adtb::runtime::{Clock, Instant};
 use adtb::{
     AdHocTransaction, CallOptions, Completion, Database, Error, Limit, Log, Observation,
     RejectReason, RetryReason, RoleSession, Task, TaskOptions, TxnCallOptions, TxnOptions,
@@ -140,7 +140,7 @@ fn settled(task: &Task<SimRuntime>) -> Option<Result<(), Error>> {
 }
 
 fn pause(rt: &SimRuntime, d: Duration) {
-    sleep(rt, &mut rt.io(), d);
+    sleep(rt, d);
 }
 
 fn expired(limit: Duration, idle: bool) -> Error {

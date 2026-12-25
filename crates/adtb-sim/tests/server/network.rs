@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::runtime::{
-    Addr, AlignedBuf, Clock, Completion, Creds, Done, Entropy, Io, IoError, Op, OpKind, Peer,
-    Runtime, Shut, SocketId, Threads,
+    Addr, AlignedBuf, Completion, Creds, Done, Entropy, Io, IoError, Op, OpKind, Peer, Runtime,
+    Shut, SocketId, Threads,
 };
 use adtb_sim::{Action, Config, Match, NetFaults, Node, Plan, Planned, Sim, SimRuntime};
+use adtb_testkit::common::sleep_on;
 use adtb_testkit::profile;
 
 fn complete(rt: &SimRuntime, io: &mut <SimRuntime as Runtime>::Io, op: Op) -> Completion {
@@ -26,11 +27,6 @@ fn complete(rt: &SimRuntime, io: &mut <SimRuntime as Runtime>::Io, op: Op) -> Co
 
 fn done(rt: &SimRuntime, io: &mut <SimRuntime as Runtime>::Io, op: Op) -> Result<Done, IoError> {
     complete(rt, io, op).result
-}
-
-fn sleep(rt: &SimRuntime, io: &mut <SimRuntime as Runtime>::Io, d: Duration) {
-    let at = rt.now() + d;
-    assert_eq!(Ok(Done::Fired), done(rt, io, Op::Timer { at }));
 }
 
 fn server_addr() -> Addr {
@@ -174,7 +170,7 @@ fn send(
         }
     }
     if partitioned {
-        sleep(rt, io, heal);
+        sleep_on(rt, io, heal);
         rt.heal();
     }
     None
@@ -372,7 +368,7 @@ fn a_run_ending_with_a_socket_op_in_flight_fails_naming_it() {
                 panic!("the listener starts");
             };
             io.submit(Op::Accept { socket });
-            sleep(&rt, &mut io, Duration::from_millis(1));
+            sleep_on(&rt, &mut io, Duration::from_millis(1));
         });
     });
     assert_eq!(

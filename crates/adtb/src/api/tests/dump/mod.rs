@@ -266,7 +266,7 @@ fn register_bundles(rt: &SimRuntime, db: &Database<SimRuntime>) -> Vec<CatalogRo
     }
     run(db, "supersede bundle app-0.9 by app-1.0").unwrap();
     run(db, "retire bundle old-1.0").unwrap();
-    adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_secs(3 * 3600));
+    adtb_testkit::common::sleep(rt, Duration::from_secs(3 * 3600));
     run(db, "set setting LeaseGrace = { grace: 2h }").unwrap();
     let key = |text: &str| {
         let key = answer(db, text);

@@ -77,7 +77,7 @@ fn a_crash_loses_at_most_the_window_open_at_it() {
                 loop {
                     api::query(&db, "1");
                     seen.lock().unwrap().extend(starts(&db));
-                    adtb_testkit::common::sleep(&rt, &mut io, Duration::from_secs(7));
+                    adtb_testkit::common::sleep_on(&rt, &mut io, Duration::from_secs(7));
                 }
             }),
         );
@@ -118,8 +118,7 @@ fn an_offline_compaction_carries_the_windows() {
         let options = open::options(2);
         let db = open::opened(&rt, NAME, &Log::new([LOG]), &options);
         api::query(&db, "1");
-        let mut io = adtb::runtime::Runtime::io(&rt);
-        adtb_testkit::common::sleep(&rt, &mut io, WINDOW + WRITE);
+        adtb_testkit::common::sleep(&rt, WINDOW + WRITE);
         let before = starts(&db);
         db.close().unwrap();
         adtb::compact_in(rt.clone(), NAME, "c.adt", &options).unwrap();

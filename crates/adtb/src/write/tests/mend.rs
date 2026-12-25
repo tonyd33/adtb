@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_sim::{Config, Match, Sim, SimRuntime};
-use adtb_testkit::common::sleep;
+use adtb_testkit::common::sleep_on;
 use adtb_testkit::process::run;
 use adtb_testkit::profile::{assert_reached, deep};
 use adtb_testkit::search::{Files, each_crash_image_under};
@@ -293,7 +293,7 @@ fn mended(rt: &SimRuntime, db: &Database<SimRuntime>) -> Option<Mended> {
         if let Some(m) = db.testing().mended() {
             return Some(m);
         }
-        sleep(rt, &mut io, Duration::from_millis(100));
+        sleep_on(rt, &mut io, Duration::from_millis(100));
     }
     db.testing().mended()
 }

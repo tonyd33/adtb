@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use adtb::runtime::{AlignedBuf, Clock, Done, Faults, Io, IoError, Op, OpKind, Runtime, Threads};
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Planned, Sim};
-use adtb_testkit::common::{self, complete, open, run, sector, sleep, write};
+use adtb_testkit::common::{self, complete, open, run, sector, sleep_on, write};
 use adtb_testkit::profile::{assert_reached, deep, sweep};
 
 fn held_writes() -> Plan {
@@ -27,7 +27,7 @@ fn the_clock_skips_a_held_op_to_the_next_timer_and_the_crash() {
             let held = write(&writer, &mut io, file, 0, &sector(1));
             unreachable!("a held write completed as {held:?}");
         });
-        sleep(&rt, &mut io, Duration::from_millis(10));
+        sleep_on(&rt, &mut io, Duration::from_millis(10));
         woke = Some(rt.now().saturating_since(start));
         let held = write(&rt, &mut io, file, 512, &sector(2));
         unreachable!("a held write completed as {held:?}");
@@ -155,7 +155,7 @@ fn a_run_action_runs_on_the_submitter_before_its_op_queues() {
         let (inner, log) = (rt.clone(), Arc::clone(&seen));
         let run = Action::Run(Box::new(move || {
             let mut io = inner.io();
-            sleep(&inner, &mut io, Duration::from_secs(1));
+            sleep_on(&inner, &mut io, Duration::from_secs(1));
             let size = complete(&inner, &mut io, Op::Size { file }).result;
             log.lock().unwrap().push((inner.current(), size));
         }));
@@ -254,7 +254,7 @@ fn a_crash_lands_no_planned_write_still_queued() {
                     buf: AlignedBuf::from_slice(&sector(fill)),
                 });
             }
-            sleep(&rt, &mut io, Duration::from_secs(1));
+            sleep_on(&rt, &mut io, Duration::from_secs(1));
             unreachable!("the crash comes first");
         });
         assert_eq!(Outcome::Crashed, outcome, "seed {seed}");

@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use crate::runtime::Runtime;
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::testing::Knobs;
@@ -131,7 +130,7 @@ fn scrub(db: &Database<SimRuntime>, rt: &SimRuntime) -> Met {
         db,
         &format!("set setting ScrubInterval = {{ every: {every} }}"),
     );
-    common::sleep(rt, &mut rt.io(), Duration::from_secs(3600 + 60));
+    common::sleep(rt, Duration::from_secs(3600 + 60));
     let found = api::sorted(api::result(db, "from f in sys::verify_findings select f"));
     let t = db.testing();
     let heap = t
@@ -155,7 +154,7 @@ fn job(db: &Database<SimRuntime>, rt: &SimRuntime, start: &str) -> Met {
         if api::printed(api::result(db, "from j in sys::jobs select j.id")).is_empty() {
             return Met::Finished;
         }
-        common::sleep(rt, &mut rt.io(), Duration::from_millis(100));
+        common::sleep(rt, Duration::from_millis(100));
     }
     let jobs = api::printed(api::result(db, "from j in sys::jobs select j"));
     Met::Other(format!("the job never finished: {jobs:?}"))

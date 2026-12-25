@@ -5,9 +5,7 @@ use std::fmt::Write as _;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
-use adtb::runtime::{Clock, Done, Io, Op, Runtime, Threads};
 use adtb::testing::{Knobs, Limits};
 use adtb::version_hash;
 use adtb::{
@@ -21,6 +19,7 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Base;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::open::options;
+use adtb_testkit::common::sleep;
 use serde_json::Value as Json;
 
 use crate::engine::{self, Ended};
@@ -245,20 +244,6 @@ fn bundle_file(header: &str, body: &str, log: &[String]) -> Result<String, Strin
         "" => body,
         _ => format!("bundle {}\n{body}", pinned(header, log)?),
     })
-}
-
-/// Advance the simulated clock by `d`.
-pub(super) fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket, "the one timer completes");
-            assert_eq!(Ok(Done::Fired), c.result, "the timer fires");
-            return;
-        }
-        rt.park();
-    }
 }
 
 pub(super) fn refused(e: &Error) -> String {

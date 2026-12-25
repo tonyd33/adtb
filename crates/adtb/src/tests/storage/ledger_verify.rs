@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::Rng;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::finished;
 use adtb_testkit::profile::{assert_reached, sweep};
 use adtb_testkit::scratch::Scratch;
@@ -17,7 +18,6 @@ use crate::catalog::{
     TRUNCATE_THROUGH,
 };
 use crate::exec::Val;
-use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
 use crate::{
     CallOptions, Capability, Database, Error, Log, Login, OpenOptions, Registration, RejectReason,
@@ -50,10 +50,6 @@ fn run(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
     let mut done = (db.query_text(text, &[], &CallOptions::default()))
         .unwrap_or_else(|e| panic!("`{text}` runs: {e:?}"));
     api::printed(done.items.pop().expect("the command has a result"))
-}
-
-fn sleep(rt: &SimRuntime, ms: u64) {
-    adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_millis(ms));
 }
 
 fn unhex(hex: &str) -> Vec<u8> {
@@ -155,7 +151,7 @@ fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
     let db = open::opened(rt, open::FILE, &Log::new([USERS, NOTES]), &options);
     every_event(rt, &db, &[USERS, NOTES]);
     inserts(&db, &mut rng);
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     export(&db);
     let first = (db.ledger_gathered().ledger.seals.iter())
         .min_by_key(|s| s.number)
@@ -166,16 +162,16 @@ fn ledgered(rt: &SimRuntime, dir: &Scratch, seed: u64) -> Ledgered {
         .flat_map(|d| d.seqs.clone())
         .max()
         .expect("block 0 holds a row");
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     run(
         &db,
         &format!(r#"archive audit through {through} to "a.txt""#),
     );
     run(&db, &format!("retire bundle {BUNDLE}"));
     inserts(&db, &mut rng);
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     inserts(&db, &mut rng);
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     let digest = export(&db);
     let hold = db.hold_seals();
     inserts(&db, &mut rng);

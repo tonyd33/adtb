@@ -4,15 +4,16 @@
 //! exports the head digest and records it in an `Export` row, past whose block no archive
 //! reaches.
 
+use adtb_testkit::hex;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::finished;
 use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::{At, Descriptor, LedgerRead, Seal};
-use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
 use crate::write::Recorded;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions, RejectReason};
@@ -27,10 +28,6 @@ fn insert(db: &Database<SimRuntime>, id: u32) {
     let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
     let done = db.query_text(&text, &[], &CallOptions::default());
     done.unwrap_or_else(|e| panic!("user {id} is inserted: {e:?}"));
-}
-
-fn sleep(rt: &SimRuntime, ms: u64) {
-    adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_millis(ms));
 }
 
 /// Returns the descriptors of the ledger of `db` in position order and its seals in number order.
@@ -74,10 +71,6 @@ fn invalid(detail: &str) -> Error {
 #[track_caller]
 fn refused(got: Result<Vec<String>, Error>, detail: &str) {
     adtb_testkit::refused_as(got, &invalid(detail), detail);
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Returns the head digest of `seal` as security.md states it: the block number, the last
@@ -299,7 +292,7 @@ fn sealed_blocks(rt: &SimRuntime, db: &Database<SimRuntime>) -> (i64, usize) {
         for i in 0..3 {
             insert(db, block * 10 + i);
         }
-        sleep(rt, 1100);
+        sleep(rt, Duration::from_millis(1100));
         let (descriptors, seals) = ledger(db);
         if block == 0 {
             let first = counted(&descriptors, &seals[0]);
@@ -372,7 +365,7 @@ fn an_archive_removes_a_prefix_and_the_blocks_it_empties_and_the_next_seal_chain
         assert_eq!(Vec::<Seal>::new(), ledger(&db).1, "every sealed block left");
         exported(&db, last);
         drop(hold);
-        sleep(&rt, 1100);
+        sleep(&rt, Duration::from_millis(1100));
         let (_, resealed) = ledger(&db);
         let next = resealed
             .first()
@@ -401,7 +394,7 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
     finished(&mut sim, move |rt| {
         let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &open::options(2));
         insert(&db, 1);
-        sleep(&rt, 1100);
+        sleep(&rt, Duration::from_millis(1100));
         let (_, sealed) = ledger(&db);
         let last = sealed.last().expect("the first entries are sealed").last;
         let forged = Descriptor {
@@ -422,7 +415,7 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
         w.commit(tx, Recorded::EngineOnly)
             .expect("the descriptor commits");
         insert(&db, 2);
-        sleep(&rt, 2200);
+        sleep(&rt, Duration::from_millis(2200));
         assert_eq!(
             sealed,
             ledger(&db).1,

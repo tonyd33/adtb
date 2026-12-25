@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::task::{Wake, Waker};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Clock, Threads};
 use adtb::{
     CallOptions, Completion, ConflictOn, Database, Error, Limit, Log, Observation, OpenOptions,
     Pins, QueryMemory, Registration, RejectReason, RequestId, RetryReason, RoleBinding,
@@ -853,7 +853,7 @@ fn texts_waiting_for_their_turn_count_against_the_admission_bound() {
             .expect("the first text is sent");
         let waiting: Vec<_> = (0..7).map(|n| send().map_err(|e| (n, e))).collect();
         rt.yield_now();
-        sleep(rt, &mut rt.io(), Duration::from_millis(5));
+        sleep(rt, Duration::from_millis(5));
         assert_eq!(Some(overloaded()), send().err());
         let one = |v| Answer::Ended {
             rows: vec![format!("{v:?}")],
@@ -954,7 +954,7 @@ fn ending(rt: &SimRuntime, end: End, by_bytes: bool) {
     };
     assert_eq!(done, answer(rt, &bump(&writer, held)));
     let blocked = bump(&waiter, waits);
-    sleep(rt, &mut rt.io(), Duration::from_millis(5));
+    sleep(rt, Duration::from_millis(5));
     let texts = filled(&waiter, waits, by_bytes);
 
     let busy = rejected(RejectReason::TransactionBusy);

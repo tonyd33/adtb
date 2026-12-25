@@ -201,7 +201,7 @@ impl Round {
             if waiting.is_empty() {
                 return;
             }
-            sleep(&self.rt, &mut self.rt.io(), Duration::from_millis(1));
+            sleep(&self.rt, Duration::from_millis(1));
         }
         panic!("{what}: requests have no answer: {:?}", self.sent());
     }
@@ -406,7 +406,7 @@ fn overlapping(seed: u64) -> Met {
                 if let Some(id) = answered_begin(&begin) {
                     break id;
                 }
-                sleep(&rt, &mut rt.io(), Duration::from_millis(1));
+                sleep(&rt, Duration::from_millis(1));
             };
             round.sent().clear();
             *round.on.lock().expect("unpoisoned") = true;
@@ -418,7 +418,7 @@ fn overlapping(seed: u64) -> Met {
                 })
                 .collect();
             clients.into_iter().for_each(|t| rt.join(t));
-            sleep(&rt, &mut rt.io(), Duration::from_millis(20));
+            sleep(&rt, Duration::from_millis(20));
             *round.on.lock().expect("unpoisoned") = false;
             let gone = round.tick();
             for s in round.sent().iter_mut() {

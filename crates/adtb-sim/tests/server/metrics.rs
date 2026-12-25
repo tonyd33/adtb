@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Done, Io, Op, Runtime, Threads};
 use adtb::{CtorMetrics, Database, Log, Metrics, MetricsCallback, OpenOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::results;
 use adtb_simkit::open::options;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::run;
 
 const SHOP: &str = r"module shop
@@ -19,20 +19,6 @@ add type Payment { id: Key payments }
   | Invoice { due: Text }
 add relation payments : Payment key id generate sequence
 ";
-
-/// Advance the simulated clock by `d`.
-fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            assert_eq!(Ok(Done::Fired), c.result);
-            return;
-        }
-        rt.park();
-    }
-}
 
 /// The live rows of each constructor of `shop::payments`, by name.
 type Live = Vec<(String, u64)>;

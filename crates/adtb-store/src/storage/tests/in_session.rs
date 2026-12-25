@@ -129,8 +129,7 @@ fn segment_of(lsn: u64) -> u64 {
 
 /// Sleep long enough for the checkpointer to finish a cycle it is due.
 fn settle(rt: &SimRuntime) {
-    let mut io = rt.io();
-    common::sleep(rt, &mut io, Duration::from_secs(1));
+    common::sleep(rt, Duration::from_secs(1));
 }
 
 /// Returns the checkpoint at whose segment, less one segment, the log a sample sees must start,
@@ -421,8 +420,7 @@ fn crash_through_recycles_in_session(atomic: bool) {
                 put(&pager, pid, n as u64 + 1_000_000);
                 log.push((rt.recorded(), pid, n as u64 + 1_000_000));
             }
-            let mut io = rt.io();
-            common::sleep(rt, &mut io, Duration::from_secs(1));
+            common::sleep(rt, Duration::from_secs(1));
             *acked.lock().unwrap() = log;
             *removals.lock().unwrap() = removes
                 .entries()
@@ -766,7 +764,7 @@ fn verifies_beside_writes(
                     let start = Probe::of(&pager).appended().get();
                     while Probe::of(&pager).appended().get() < start + thresholds * EVERY {
                         load(&pager, &half, EVERY / 4);
-                        common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(1));
+                        common::sleep(&rt2, Duration::from_millis(1));
                     }
                     writing.fetch_sub(1, Ordering::Relaxed);
                 })
@@ -787,7 +785,7 @@ fn verifies_beside_writes(
             v.runs += 1;
             v.most = v.most.max(listed(&rt, false).len());
             if let Some(pause) = pause {
-                common::sleep(&rt, &mut rt.io(), pause);
+                common::sleep(&rt, pause);
             }
         }
         for w in writers {

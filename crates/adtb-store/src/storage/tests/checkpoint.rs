@@ -284,8 +284,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
             let mut run = load(rt, &pager, &pages, 10 * EVERY, base);
             let first_hot = run.acked.iter().find(|a| a.pid == pages[0]).unwrap();
             let before_first_acks = vec![run.acked[0].event - 1, first_hot.event - 1];
-            let mut io = rt.io();
-            common::sleep(rt, &mut io, Duration::from_secs(1));
+            common::sleep(rt, Duration::from_secs(1));
             run.acked.splice(0..0, warm.acked);
             run.samples.splice(0..0, warm.samples);
             run.times.splice(0..0, warm.times);
@@ -387,8 +386,7 @@ fn crash_in_a_cycle_loses_nothing(atomic: bool) {
             let load = load(rt, &pager, &pages, EVERY, 0);
             *wrote.lock().unwrap() = acked_by(&load.acked, usize::MAX);
             rt.arm(Match::kinds([]));
-            let mut io = rt.io();
-            common::sleep(rt, &mut io, Duration::from_secs(1));
+            common::sleep(rt, Duration::from_secs(1));
             let after = Probe::of(&pager).checkpoint();
             assert!(after > before, "atomic {atomic}: the checkpointer ran");
             let sampled = load.samples.iter().map(|(_, c, _)| *c);
@@ -515,8 +513,7 @@ fn a_close_while_the_checkpointer_runs_waits_for_it_and_the_next_open_replays_no
             })),
         ));
         rt.arm(Match::kind(OpKind::Write).path(harness::NAME));
-        let mut io = rt.io();
-        common::sleep(&rt, &mut io, Duration::from_secs(1));
+        common::sleep(&rt, Duration::from_secs(1));
     });
     assert!(
         sim.numbered().struck().is_some(),
@@ -554,8 +551,7 @@ fn torn_run(files: &Files, pages: &[Pid], crash: Option<Instant>) -> (Sim, Load,
     let outcome = sim.run(|rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(false)).unwrap();
         done = load(&rt, &pager, pages, 12 * EVERY, 0);
-        let mut io = rt.io();
-        common::sleep(&rt, &mut io, Duration::from_secs(1));
+        common::sleep(&rt, Duration::from_secs(1));
     });
     let expected = if crash.is_some() {
         Outcome::Crashed
@@ -664,8 +660,7 @@ fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
             pager.flush_pages(usize::MAX);
             pager.checkpoint();
         });
-        let mut io = rt.io();
-        common::sleep(&rt, &mut io, Duration::from_secs(10));
+        common::sleep(&rt, Duration::from_secs(10));
         unreachable!("the crash comes first");
     });
     assert_eq!(Outcome::Crashed, outcome);

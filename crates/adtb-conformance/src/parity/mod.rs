@@ -563,9 +563,7 @@ fn shown(o: &Outcome) -> String {
 }
 
 #[cfg(feature = "scripts")]
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+pub(crate) use adtb_testkit::hex;
 
 #[cfg(feature = "scripts")]
 fn hex_opt(bytes: Option<&[u8]>) -> String {

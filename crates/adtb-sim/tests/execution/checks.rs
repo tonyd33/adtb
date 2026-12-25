@@ -7,7 +7,7 @@ use std::time::Duration;
 use adtb_sim::{Config, FindingKind, Ledger, Outcome, Sim, Violation, check};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::profile::deep;
-use common::{Durability, commit_all, recover, run, sleep};
+use common::{Durability, commit_all, recover, run, sleep_on};
 use seeds::{assert_reached, share, sweep};
 
 fn sim(seed: u64, faults: Faults) -> Sim {
@@ -32,7 +32,7 @@ fn crash_and_check(seed: u64, durability: Durability, faults: Faults) -> (Vec<Vi
         commit_all(&rt, &l, &(0..8).collect::<Vec<_>>(), durability);
         let mut io = adtb::runtime::Runtime::io(&rt);
         loop {
-            sleep(&rt, &mut io, Duration::from_millis(1));
+            sleep_on(&rt, &mut io, Duration::from_millis(1));
         }
     });
     assert_eq!(Outcome::Crashed, outcome);
@@ -149,7 +149,7 @@ fn in_doubt_commits_may_go_either_way() {
             l.submit(0);
             common::write(&rt, &mut io, file, 0, &common::record(0)).unwrap();
             loop {
-                sleep(&rt, &mut io, Duration::from_millis(1));
+                sleep_on(&rt, &mut io, Duration::from_millis(1));
             }
         });
         let store = run(&mut sim, |rt, _| recover(rt));

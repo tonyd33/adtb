@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb_sim::{Config, Match, Sim, SimRuntime};
+use adtb_testkit::common::sleep;
 use adtb_testkit::profile::{assert_reached, count};
 use adtb_testkit::{Rng, process, search};
 
 use crate::api::verified_closed;
-use crate::runtime::Runtime as _;
 use crate::test_world::{api, open};
 use crate::{CallOptions, Database, Log, OpenOptions, VerifyFileError};
 use adtb_store::storage::{Options, Pager};
@@ -19,10 +19,6 @@ add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
 ";
-
-fn sleep(rt: &SimRuntime, ms: u64) {
-    adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_millis(ms));
-}
 
 fn run(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
     let done = db.query_text(text, &[], &CallOptions::default());
@@ -61,7 +57,7 @@ fn seeded() -> (search::Files, Vec<u8>) {
     let digest = process::run(&mut sim, |rt| {
         let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &open::options(2));
         insert(&db, 0);
-        sleep(&rt, 1100);
+        sleep(&rt, Duration::from_millis(1100));
         let digest = export(&db);
         db.close().expect("the database closes");
         digest
@@ -123,11 +119,11 @@ fn a_verify_of_a_crashed_file_changes_nothing_and_refuses_one_an_open_replays_in
                 if round == 0 {
                     run(&db, r#"compact into "copy.adt""#);
                     while !api::query(&db, "sys::jobs").is_empty() {
-                        sleep(rt, 20);
+                        sleep(rt, Duration::from_millis(20));
                     }
                 }
                 insert(&db, 10 * round + 2);
-                sleep(rt, 1100);
+                sleep(rt, Duration::from_millis(1100));
                 let digest = export(&db);
                 digests.lock().unwrap().push((rt.recorded(), digest));
                 insert(&db, 10 * round + 3);

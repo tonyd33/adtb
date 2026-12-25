@@ -16,5 +16,5 @@ pub use entry::{Entry, Tid};
 pub use hash::{hash32, hash64};
 pub use value::{
     AnonRecordType, AnonSumType, CtorType, F32, F64, KeyType, OrderKey, Scalar, SumType, Value,
-    hex, listed, zone,
+    hex, hex_digits, listed, zone,
 };

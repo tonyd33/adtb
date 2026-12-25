@@ -218,7 +218,13 @@ impl Recovered for Store {
     }
 }
 
-pub fn sleep(rt: &SimRuntime, io: &mut SimIo, d: std::time::Duration) {
+/// Advance the simulated clock by `d`, waiting on a new I/O queue.
+pub fn sleep(rt: &SimRuntime, d: std::time::Duration) {
+    sleep_on(rt, &mut rt.io(), d);
+}
+
+/// Advance the simulated clock by `d`, waiting on the queue `io`.
+pub fn sleep_on(rt: &SimRuntime, io: &mut SimIo, d: std::time::Duration) {
     use adtb_sys::runtime::Clock;
     let at = rt.now() + d;
     assert_eq!(Ok(Done::Fired), complete(rt, io, Op::Timer { at }).result);
@@ -233,7 +239,7 @@ pub fn run_then_crash(sim: &mut adtb_sim::Sim, body: IoBody<'_>) {
     let outcome = sim.run(|rt| {
         let mut io = rt.io();
         body(&rt, &mut io);
-        sleep(&rt, &mut io, std::time::Duration::from_secs(10));
+        sleep_on(&rt, &mut io, std::time::Duration::from_secs(10));
         unreachable!("the crash comes first");
     });
     assert_eq!(adtb_sim::Outcome::Crashed, outcome);

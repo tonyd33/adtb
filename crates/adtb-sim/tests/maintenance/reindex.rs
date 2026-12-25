@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::key::{Entry, Value};
-use adtb::runtime::{Clock, FatalIo, IoError, OpKind, Runtime, Threads};
+use adtb::runtime::{Clock, FatalIo, IoError, OpKind, Threads};
 use adtb::testing::{Damage, Pid, Plant, Quarantine, Reindex, page::HEADER_LEN, panic_text};
 use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
@@ -986,13 +986,13 @@ fn a_grant_runs_while_a_set_setting_waits_for_a_rebuild_holding_the_vacuum_lock(
             if phase == Reindex::Build {
                 reached.store(true, Ordering::Release);
                 while !gate.load(Ordering::Acquire) {
-                    common::sleep(&clock, &mut clock.io(), Duration::from_millis(1));
+                    common::sleep(&clock, Duration::from_millis(1));
                 }
             }
         });
         api::results(&db, USER_REINDEX);
         while !building.load(Ordering::Acquire) {
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(1));
+            common::sleep(&rt, Duration::from_millis(1));
         }
         let paused = db.testing().rebuild_waits();
         let setter = db.clone();
@@ -1003,7 +1003,7 @@ fn a_grant_runs_while_a_set_setting_waits_for_a_rebuild_holding_the_vacuum_lock(
             );
         });
         while db.testing().rebuild_waits() == paused {
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(1));
+            common::sleep(&rt, Duration::from_millis(1));
         }
         let granted = Arc::new(AtomicBool::new(false));
         let (granter, done) = (db.clone(), granted.clone());
@@ -1019,7 +1019,7 @@ fn a_grant_runs_while_a_set_setting_waits_for_a_rebuild_holding_the_vacuum_lock(
             if granted.load(Ordering::Acquire) {
                 break;
             }
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(1));
+            common::sleep(&rt, Duration::from_millis(1));
         }
         let ran = granted.load(Ordering::Acquire);
         open.store(true, Ordering::Release);
@@ -1116,7 +1116,7 @@ fn a_rebuild_under_way_at_each_phase_when_a_fatal_io_failure_lands_changes_no_fi
                 rt.yield_now();
             }
             let ran_past = resumed.load(Ordering::SeqCst);
-            common::sleep(&rt, &mut rt.io(), Duration::from_millis(100));
+            common::sleep(&rt, Duration::from_millis(100));
             let dropped = fatal_of(move || drop(db));
             let after = rt.numbered().kinds()[before..].to_vec();
             seen = Some((reached, fatal, ran_past, dropped, after));

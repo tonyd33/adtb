@@ -52,7 +52,7 @@ fn unvacuumed() -> OpenOptions {
 }
 
 fn nap(rt: &SimRuntime, d: Duration) {
-    common::sleep(rt, &mut rt.io(), d);
+    common::sleep(rt, d);
 }
 
 fn set_interval(db: &Database<SimRuntime>, every: &str) {

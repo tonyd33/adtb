@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Instant, Runtime};
+use adtb::runtime::{Clock, Instant};
 use adtb::{
     AdHocTransaction, Completion, ConflictOn, Database, Error, Log, Observation, RetryReason,
     RoleSession, Task, TaskOptions, TxnId, TxnOptions,
@@ -181,7 +181,7 @@ fn outcome(rt: &SimRuntime, task: &Task<SimRuntime>, what: &str) -> Result<(), E
         if let Some(done) = settled(task) {
             return done;
         }
-        sleep(rt, &mut rt.io(), Duration::from_millis(1));
+        sleep(rt, Duration::from_millis(1));
     }
     panic!("{what} has not ended");
 }
@@ -272,7 +272,7 @@ impl<'d> Case<'d> {
         let began = self.model.tick();
         let call = task.call().expect("a role call has a key");
         if self.owned(row) {
-            sleep(&self.rt, &mut self.rt.io(), Duration::from_millis(5));
+            sleep(&self.rt, Duration::from_millis(5));
             assert_eq!(
                 None,
                 settled(&task).map(drop),
@@ -378,7 +378,7 @@ impl<'d> Case<'d> {
     /// Wait out the step into the next sampling interval, crediting a sample to each waiter.
     fn pass(&mut self, until: Instant) {
         let now = self.rt.now();
-        sleep(&self.rt, &mut self.rt.io(), until.saturating_since(now));
+        sleep(&self.rt, until.saturating_since(now));
         for w in &self.waiters {
             let entry = self
                 .model
@@ -656,7 +656,7 @@ fn case(seed: u64) -> Reached {
             step: 0,
         };
         let mut rng = Rng::new(seed);
-        sleep(&rt, &mut rt.io(), first.saturating_since(rt.now()));
+        sleep(&rt, first.saturating_since(rt.now()));
         for step in 0..STEPS {
             c.step = step;
             let start = first + Duration::from_secs(step);

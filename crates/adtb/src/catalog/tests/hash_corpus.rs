@@ -1,6 +1,7 @@
 //! The version hash of every migration of a corpus that logs each operator, each clause and each
 //! constructor of their nested operands.
 
+use adtb_testkit::hex;
 use std::collections::BTreeSet;
 
 use adtb_lang::evolve::Source;
@@ -229,10 +230,6 @@ fn migrated(from: &Source, text: &str) -> Source {
     })
 }
 
-fn hex(h: [u8; 32]) -> String {
-    h.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Returns the type of field `field` of the rows of `catalog::{relation}`.
 fn field_ty(schema: &Schema, relation: &str, field: &str) -> Ty {
     let m = schema.module_named("catalog").expect("the catalog module");
@@ -305,7 +302,7 @@ fn every_version_of_a_log_holding_each_operator_keeps_its_stored_hash() {
                 reach(&schema, &clause_ty, c, &mut reached);
             }
         }
-        got.push(hex(h));
+        got.push(hex(&h));
     })
     .expect("every logged migration resolves");
     let mut want = BTreeSet::new();

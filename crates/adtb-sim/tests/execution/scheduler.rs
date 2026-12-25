@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{Clock, Entropy, Instant, Runtime, Threads};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
-use common::{run, sleep};
+use common::{run, sleep, sleep_on};
 
 fn interleaving(seed: u64) -> Vec<(usize, usize)> {
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -111,7 +111,7 @@ fn timer_fires_at_its_time() {
     let mut sim = Sim::new(5, Config::default());
     run(&mut sim, |rt, io| {
         let before = rt.now();
-        sleep(rt, io, Duration::from_millis(5));
+        sleep_on(rt, io, Duration::from_millis(5));
         let now = rt.now();
         assert!(
             now >= before + Duration::from_millis(5) && now < before + Duration::from_millis(6),
@@ -127,7 +127,7 @@ fn clock_never_goes_back_across_runs() {
     for _ in 0..3 {
         last = run(&mut sim, |rt, io| {
             assert!(rt.now() >= last);
-            sleep(rt, io, Duration::from_millis(1));
+            sleep_on(rt, io, Duration::from_millis(1));
             rt.now()
         });
     }
@@ -138,7 +138,7 @@ fn wall_clock_follows_the_monotonic_clock() {
     let mut sim = Sim::new(7, Config::default());
     run(&mut sim, |rt, io| {
         let (m0, w0) = (rt.now(), rt.wall());
-        sleep(rt, io, Duration::from_secs(1));
+        sleep_on(rt, io, Duration::from_secs(1));
         let (m1, w1) = (rt.now(), rt.wall());
         assert_eq!(m1.saturating_since(m0), w1.duration_since(w0).unwrap());
         assert!(w0 > SystemTime::UNIX_EPOCH);
@@ -182,17 +182,19 @@ fn crash_stops_every_thread_and_the_next_run_starts_clean() {
             rt.spawn("spinner", move || {
                 let mut io = rt2.io();
                 loop {
-                    sleep(&rt2, &mut io, Duration::from_micros(10));
+                    sleep_on(&rt2, &mut io, Duration::from_micros(10));
                 }
             });
         }
         let mut io = rt.io();
         loop {
-            sleep(&rt, &mut io, Duration::from_micros(10));
+            sleep_on(&rt, &mut io, Duration::from_micros(10));
         }
     });
     assert_eq!(Outcome::Crashed, outcome);
-    run(&mut sim, |rt, io| sleep(rt, io, Duration::from_millis(1)));
+    run(&mut sim, |rt, io| {
+        sleep_on(rt, io, Duration::from_millis(1));
+    });
 }
 
 const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -201,7 +203,7 @@ fn sleeping_daemon(rt: &SimRuntime) {
     let rt2 = rt.clone();
     rt.spawn_daemon("daemon", move || {
         loop {
-            sleep(&rt2, &mut rt2.io(), WEEK);
+            sleep(&rt2, WEEK);
         }
     });
 }
@@ -257,11 +259,11 @@ fn a_daemon_timer_fires_while_another_thread_waits_past_it() {
     let outcome = sim.run(move |rt| {
         let rt2 = rt.clone();
         rt.spawn_daemon("daemon", move || {
-            sleep(&rt2, &mut rt2.io(), Duration::from_secs(1));
+            sleep(&rt2, Duration::from_secs(1));
             *seen.lock().unwrap() += 1;
             rt2.park();
         });
-        sleep(&rt, &mut rt.io(), Duration::from_secs(2));
+        sleep(&rt, Duration::from_secs(2));
     });
     assert_eq!(Outcome::Finished, outcome);
     assert_eq!(1, *fired.lock().unwrap());
@@ -276,7 +278,7 @@ fn a_run_waits_for_a_sleeping_thread_beside_a_daemon() {
         sleeping_daemon(&rt);
         let rt2 = rt.clone();
         rt.spawn("sleeper", move || {
-            sleep(&rt2, &mut rt2.io(), Duration::from_secs(3600));
+            sleep(&rt2, Duration::from_secs(3600));
             *seen.lock().unwrap() = true;
         });
     });
@@ -294,7 +296,7 @@ fn a_panic_after_a_sleep_in_an_unjoined_thread_fails_the_run() {
     sim.run(|rt| {
         let rt2 = rt.clone();
         rt.spawn("late", move || {
-            sleep(&rt2, &mut rt2.io(), Duration::from_secs(1));
+            sleep(&rt2, Duration::from_secs(1));
             panic!("boom");
         });
     });
@@ -309,7 +311,7 @@ fn a_stuck_thread_beside_a_sleeper_is_a_deadlock() {
         rt.spawn("stuck", move || rt2.park());
         let rt3 = rt.clone();
         rt.spawn("sleeper", move || {
-            sleep(&rt3, &mut rt3.io(), Duration::from_secs(3600));
+            sleep(&rt3, Duration::from_secs(3600));
         });
     });
 }
@@ -320,7 +322,7 @@ fn a_panic_in_a_daemon_fails_the_run() {
     let mut sim = Sim::new(38, Config::default());
     sim.run(|rt| {
         rt.spawn_daemon("daemon", || panic!("boom"));
-        sleep(&rt, &mut rt.io(), Duration::from_secs(1));
+        sleep(&rt, Duration::from_secs(1));
     });
 }
 

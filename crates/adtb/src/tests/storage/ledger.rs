@@ -7,7 +7,7 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
 use crate::catalog::{LedgerRead, Seal};
-use crate::runtime::{Runtime as _, Threads as _};
+use crate::runtime::Threads as _;
 use crate::test_world::open;
 use crate::{CallOptions, Database, Log, OpenOptions};
 
@@ -137,7 +137,7 @@ fn a_block_is_sealed_within_a_second_of_its_first_entry() {
     let mut sim = Sim::new(62, Config::default());
     finished(&mut sim, |rt| {
         let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &open::options(2));
-        adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_millis(1100));
+        adtb_testkit::common::sleep(&rt, Duration::from_millis(1100));
         let before = ledger(&db).descriptors.len();
         insert(&db, 1);
         let now = ledger(&db);
@@ -148,7 +148,7 @@ fn a_block_is_sealed_within_a_second_of_its_first_entry() {
         );
         let sealed: usize = chained_prefix(&now).iter().sum();
         assert_eq!(before, sealed, "the insert's entry is open as it commits");
-        adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_millis(1000));
+        adtb_testkit::common::sleep(&rt, Duration::from_millis(1000));
         let counts = chained(&ledger(&db));
         assert_eq!(
             before + 1,

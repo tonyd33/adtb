@@ -6,6 +6,7 @@
 //! schema agreeing with the engine; a revert restoring what an exact migration changed; and a
 //! reopen replaying the log to the same catalog and version hash.
 
+pub(super) use adtb_testkit::hex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -467,11 +468,6 @@ fn catalog_diff(a: &[Got], b: &[Got]) -> Vec<&'static str> {
         .filter(|(_, (x, y))| x != y)
         .map(|(r, _)| *r)
         .collect()
-}
-
-/// Returns `bytes` in lowercase hexadecimal, as a pin states a version's hash.
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Returns the hash the migrations relation holds for version `version`.

@@ -307,7 +307,7 @@ fn wait_for(rt: &SimRuntime, flag: &AtomicBool) {
         if flag.load(Ordering::SeqCst) {
             return;
         }
-        adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_millis(5));
+        adtb_testkit::common::sleep(rt, Duration::from_millis(5));
     }
     panic!("the flag is set within five simulated seconds");
 }

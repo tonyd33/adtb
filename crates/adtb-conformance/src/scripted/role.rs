@@ -16,11 +16,12 @@ use adtb::{
 use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
+use adtb_testkit::common::sleep;
 
 use crate::parity::{self, Completion as Done, Item, Outcome};
 
 use super::plan;
-use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected, sleep};
+use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected};
 use super::txn::{Txns, asserted, call_options, named, pending};
 use super::{Head, Step};
 

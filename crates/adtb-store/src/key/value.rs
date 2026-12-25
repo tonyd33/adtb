@@ -362,8 +362,8 @@ impl std::fmt::Display for Value {
             Value::F64(x) => write!(f, "{}", x.get()),
             Value::Decimal(n) => write!(f, "decimal {n}"),
             Value::Text(t) => write!(f, "`{t}`"),
-            Value::Bytes(b) => write!(f, "bytes {}", Hex(b)),
-            Value::SortKey(b) => write!(f, "sort key {}", Hex(b)),
+            Value::Bytes(b) => write!(f, "bytes {}", hex(b)),
+            Value::SortKey(b) => write!(f, "sort key {}", hex(b)),
             Value::Instant(t) => write!(f, "instant {t}"),
             Value::Date(d) => write!(f, "date {d}"),
             Value::Time(t) => write!(f, "time {t}"),
@@ -397,17 +397,28 @@ impl std::fmt::Display for Listed<'_> {
     }
 }
 
-/// Returns `bytes` in hexadecimal.
+/// Returns `bytes` in hexadecimal after `0x`.
 pub fn hex(bytes: &[u8]) -> impl std::fmt::Display + '_ {
-    Hex(bytes)
+    Hex {
+        bytes,
+        prefix: "0x",
+    }
 }
 
-struct Hex<'a>(&'a [u8]);
+/// Returns `bytes` as lowercase hexadecimal digits alone.
+pub fn hex_digits(bytes: &[u8]) -> impl std::fmt::Display + '_ {
+    Hex { bytes, prefix: "" }
+}
+
+struct Hex<'a> {
+    bytes: &'a [u8],
+    prefix: &'static str,
+}
 
 impl std::fmt::Display for Hex<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("0x")?;
-        for b in self.0 {
+        f.write_str(self.prefix)?;
+        for b in self.bytes {
             write!(f, "{b:02x}")?;
         }
         Ok(())

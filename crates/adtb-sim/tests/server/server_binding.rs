@@ -3,6 +3,7 @@
 
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::once;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use adtb::batch::{self, Batch, BatchBuilder, Type};
 use adtb::key::Scalar;
-use adtb::runtime::{Clock, Done, Io, Op, Runtime, ThreadId, Threads};
+use adtb::runtime::{ThreadId, Threads};
 use adtb::{
     CallDescriptor, CallKind, CallOptions, Capability, Completion, Database, Determinism, Error,
     HostFns, Log, Observation, OpenOptions, Pins, Registration, RejectReason, RoleBinding,
@@ -195,19 +196,6 @@ struct Unpark {
 impl Wake for Unpark {
     fn wake(self: Arc<Self>) {
         self.rt.unpark(self.thread);
-    }
-}
-
-pub(super) fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            assert_eq!(Ok(Done::Fired), c.result);
-            return;
-        }
-        rt.park();
     }
 }
 

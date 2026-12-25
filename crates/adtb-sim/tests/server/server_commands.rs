@@ -22,6 +22,7 @@ use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::{query, results, task};
 use adtb_simkit::open::options;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
 
 const SCHEMA: &str = "module example\nadd module example\nadd type Item = { id: Key items, value: I64 }\nadd relation items : Item key id\n";
@@ -1474,15 +1475,6 @@ fn an_embedded_failed_commit_with_no_command_reruns_the_text() {
     let (got, logs) = doomed_at_commit(LOGGED, embedded);
     got.expect("the rerun commits");
     assert_eq!(vec!["1"], logs);
-}
-
-/// Advance the simulated clock by `d`.
-fn sleep(rt: &SimRuntime, d: Duration) {
-    let mut io = rt.io();
-    io.submit(Op::Timer { at: rt.now() + d });
-    while io.poll().is_none() {
-        rt.park();
-    }
 }
 
 /// Returns what `task` completes with within a simulated second, its output taken.

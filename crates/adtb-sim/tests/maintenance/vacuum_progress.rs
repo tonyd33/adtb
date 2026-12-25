@@ -175,7 +175,7 @@ fn watch(seed: u64) -> Seen {
             while !stopping.load(Ordering::Relaxed) {
                 let got = rows(&watcher);
                 into.lock().unwrap().take(&got, &at);
-                common::sleep(&clock, &mut io, POLL);
+                common::sleep_on(&clock, &mut io, POLL);
             }
         });
         let out = api::printed(api::results(&db, "vacuum items").remove(0));

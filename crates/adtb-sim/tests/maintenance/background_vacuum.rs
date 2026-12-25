@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Entropy, Runtime, Threads};
+use adtb::runtime::{Clock, Entropy, Threads};
 use adtb::{
     CallOptions, Database, Error, Log, OpenError, OpenOptions, RejectReason, TxnCallOptions,
     TxnOptions,
@@ -18,8 +18,9 @@ use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_store::daemon::{Role, Work};
+use adtb_testkit::common::sleep;
 use adtb_testkit::process;
-use adtb_testkit::{common, crash, seeds};
+use adtb_testkit::{crash, seeds};
 
 const SCHEMA: &str = r"module app
 add module app
@@ -80,10 +81,6 @@ fn pages(db: &Database<SimRuntime>, heaps: &[(&str, &str)]) -> Vec<Lsn> {
 
 const ITEMS: [(&str, &str); 2] = [("app::items", "A"), ("app::items", "B")];
 
-fn sleep(rt: &SimRuntime, ms: u64) {
-    common::sleep(rt, &mut rt.io(), Duration::from_millis(ms));
-}
-
 fn running(db: &Database<SimRuntime>) -> bool {
     !api::query(db, "from v in sys::vacuums select v").is_empty()
 }
@@ -122,7 +119,7 @@ fn started(rt: &SimRuntime, db: &Database<SimRuntime>) {
         if running(db) {
             return;
         }
-        sleep(rt, 10);
+        sleep(rt, Duration::from_millis(10));
     }
     panic!("a background vacuum starts within 2 s");
 }
@@ -146,7 +143,7 @@ fn grown(io: f64, aborted: bool) -> (usize, usize, usize) {
                 } else {
                     api::results(&db, BUMP);
                 }
-                sleep(&rt, 500);
+                sleep(&rt, Duration::from_millis(500));
             }
             pages(&db, &ITEMS).len()
         };
@@ -180,19 +177,19 @@ fn versions_past_the_retention_window_leave_with_no_further_writes() {
                 .map(|(r, c)| t.pages(t.history(r, c).unwrap()).unwrap().len())
                 .sum::<usize>()
         };
-        sleep(&rt, 1900);
+        sleep(&rt, Duration::from_millis(1900));
         assert!(
             kept() > 0,
             "the window keeps the old versions until it passes"
         );
-        sleep(&rt, 5000);
+        sleep(&rt, Duration::from_millis(5000));
         assert_eq!(
             0,
             kept(),
             "every kept version left once the window passed it"
         );
         let steps = db.testing().charged().steps;
-        sleep(&rt, 2000);
+        sleep(&rt, Duration::from_millis(2000));
         let after = db.testing().charged().steps;
         assert_eq!(
             steps, after,
@@ -211,7 +208,7 @@ fn a_background_vacuum_gives_way_to_a_command_waiting_for_it() {
     for seed in seeds::sweep(0..3) {
         process::run(&mut vacuuming_sim(seed), |rt| {
             let db = vacuuming(&rt);
-            sleep(&rt, rt.next_u64() % 2000);
+            sleep(&rt, Duration::from_millis(rt.next_u64() % 2000));
             assert!(
                 running(&db),
                 "seed {seed}: the background vacuum still runs"
@@ -293,7 +290,7 @@ fn a_background_vacuum_writes_no_page_of_a_quarantined_heap() {
             db.testing().rebuild_waits(),
             "no vacuum holds the lock at a budget of 0"
         );
-        sleep(&rt, 3000);
+        sleep(&rt, Duration::from_millis(3000));
         assert_ne!(
             others,
             pages(&db, &[("app::others", "O")]),
@@ -317,7 +314,7 @@ fn a_close_during_a_background_vacuum_returns_promptly_and_leaves_it_sound() {
         let took = rt.now().saturating_since(began);
         assert!(took < Duration::from_millis(500), "the close took {took:?}");
         let steps = held.testing().charged().steps;
-        sleep(&rt, 1000);
+        sleep(&rt, Duration::from_millis(1000));
         let after = held.testing().charged().steps;
         assert_eq!(steps, after, "no vacuum step runs once the close returns");
     });
@@ -427,7 +424,7 @@ fn a_background_vacuum_removes_no_version_a_transaction_reads() {
                 let first = api::in_txn(&mut tx, read);
                 let steps = db.testing().charged().steps;
                 for _ in 0..5 {
-                    sleep(&rt, 50 + rt.next_u64() % 100);
+                    sleep(&rt, Duration::from_millis(50 + rt.next_u64() % 100));
                     assert_eq!(first, api::in_txn(&mut tx, read), "seed {seed}, read {r}");
                 }
                 let ran = db.testing().charged().steps > steps;
@@ -472,7 +469,7 @@ fn the_background_vacuum_and_a_scrub_pass_together_stay_within_the_budget() {
                 break;
             }
             vacuumed |= now;
-            sleep(&rt, 20);
+            sleep(&rt, Duration::from_millis(20));
         }
         assert!(
             vacuumed && scrubbed,
@@ -522,7 +519,7 @@ fn a_relation_with_all_visible_pages_is_due_at_its_page_count() {
             &db,
             &format!("delete w in wides where value(key w) <= {dead}"),
         );
-        sleep(&rt, 3000);
+        sleep(&rt, Duration::from_millis(3000));
         assert_eq!(
             0,
             removed(&db, "wides"),
@@ -537,7 +534,7 @@ fn dead_versions_a_reader_holds_stay_counted_until_it_ends() {
         let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
         budget(&db, 1.0);
         fill(&db, 200);
-        sleep(&rt, 1000);
+        sleep(&rt, Duration::from_millis(1000));
         let read_only = TxnOptions {
             read_only: true,
             ..TxnOptions::default()
@@ -546,13 +543,13 @@ fn dead_versions_a_reader_holds_stay_counted_until_it_ends() {
         assert_eq!(200, api::in_txn(&mut tx, "from i in items select i").len());
         let steps = db.testing().charged().steps;
         api::results(&db, "delete i in items where true");
-        sleep(&rt, 2000);
+        sleep(&rt, Duration::from_millis(2000));
         assert!(
             db.testing().charged().steps > steps,
             "a vacuum ran while the reader held its versions"
         );
         tx.commit(None).unwrap();
-        sleep(&rt, 70_000);
+        sleep(&rt, Duration::from_millis(70_000));
         assert_eq!(
             0,
             removed(&db, "items"),
@@ -568,7 +565,7 @@ fn vacuumed_beside(churn: &'static str, quiet: &str) {
         let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
         budget(&db, 1.0);
         fill(&db, 1500);
-        sleep(&rt, 2000);
+        sleep(&rt, Duration::from_millis(2000));
         budget(&db, 0.01);
         let stop = Arc::new(AtomicUsize::new(0));
         let churned = Arc::new(AtomicUsize::new(0));
@@ -580,15 +577,15 @@ fn vacuumed_beside(churn: &'static str, quiet: &str) {
                     api::results(&churning, churn);
                     count.fetch_add(1, Ordering::Relaxed);
                     while running(&churning) {
-                        sleep(&clock, 2);
+                        sleep(&clock, Duration::from_millis(2));
                     }
                 }
-                sleep(&clock, 2);
+                sleep(&clock, Duration::from_millis(2));
             }
         });
         api::results(&db, BUMP);
         api::results(&db, &format!("delete q in {quiet} where true"));
-        sleep(&rt, 5000);
+        sleep(&rt, Duration::from_millis(5000));
         let left = removed(&db, quiet);
         stop.store(1, Ordering::Relaxed);
         rt.join(t);
@@ -612,7 +609,7 @@ fn versions_a_failed_call_inserted_count_as_dead() {
         let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
         budget(&db, 1.0);
         fill(&db, 1);
-        sleep(&rt, 1000);
+        sleep(&rt, Duration::from_millis(1000));
         let mut text: String = (1000..1300)
             .map(|k| format!("insert items.A {{ a: 0, id: items.key({k}), n: 0 }}\n"))
             .collect();
@@ -625,7 +622,7 @@ fn versions_a_failed_call_inserted_count_as_dead() {
             panic!("the last item repeats a key: {failed:?}");
         };
         assert_eq!(("app::items", "items.key(1)"), (&*relation, &*key));
-        sleep(&rt, 3000);
+        sleep(&rt, Duration::from_millis(3000));
         assert_eq!(
             0,
             removed(&db, "items"),
@@ -688,7 +685,7 @@ fn an_open_that_does_no_work_of_its_own_refuses_a_file_that_owes_a_mend_pass() {
             let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
             fill(&db, 100);
             rt.crash_after(Duration::ZERO);
-            sleep(&rt, 1000);
+            sleep(&rt, Duration::from_millis(1000));
         }),
     );
     assert_eq!(Outcome::Crashed, outcome);
@@ -706,7 +703,7 @@ fn an_open_that_does_no_work_of_its_own_refuses_a_file_that_owes_a_mend_pass() {
             };
             match Database::open_in(rt.clone(), NAME, &Log::new([SCHEMA]), &options) {
                 Ok(db) => {
-                    sleep(&rt, 5000);
+                    sleep(&rt, Duration::from_millis(5000));
                     db.close().expect("the database closes");
                     None
                 }

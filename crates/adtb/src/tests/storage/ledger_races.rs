@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::Rng;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::finished;
 use adtb_testkit::profile::{assert_reached, sweep};
 use adtb_testkit::scratch::Scratch;
 
 use crate::api::Gathered;
 use crate::exec::Val;
-use crate::runtime::{Runtime as _, Threads as _};
+use crate::runtime::Threads as _;
 use crate::test_world::{api, open};
 use crate::{CallOptions, Database, Error, Log, RejectReason};
 use adtb_store::steps::Step;
@@ -33,10 +34,6 @@ const DRAWS: usize = 4;
 
 /// The longest a writer holds a sequence number it drew before its commit.
 const HELD: u64 = 4000;
-
-fn sleep(rt: &SimRuntime, ms: u64) {
-    adtb_testkit::common::sleep(rt, &mut rt.io(), Duration::from_millis(ms));
-}
 
 fn seq_of(row: &Val) -> i64 {
     match row {
@@ -158,7 +155,7 @@ fn writer(
             .unwrap_or_else(|e| panic!("seed {seed}: user {id} is inserted: {e:?}"));
         let at = done.commit.expect("an insert commits");
         seen.lock().unwrap().acked.push((at.epoch, at.lsn));
-        sleep(rt, rng.below(400));
+        sleep(rt, Duration::from_millis(rng.below(400)));
     }
 }
 
@@ -332,18 +329,18 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
             })
         })
         .collect();
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     let old = db.ledger_gathered().ledger.descriptors[0].position.epoch;
     let rounds = if compacts { 4 } else { 10 };
     for round in 0..rounds {
-        sleep(rt, 300 + rng.below(900));
+        sleep(rt, Duration::from_millis(300 + rng.below(900)));
         export(&db, &seen, &what);
         reached.late_deleted += deletions_found(&db, &seen, &what);
         for _ in 0..DRAWS {
             if archive(&db, dir, &mut rng, &seen) {
                 uncovered(&db, &seen, &what);
                 reached.uncovered += 1;
-                sleep(rt, 1100);
+                sleep(rt, Duration::from_millis(1100));
                 export(&db, &seen, &what);
                 break;
             }
@@ -356,20 +353,20 @@ fn raced(rt: &SimRuntime, dir: &Scratch, seed: u64, compacts: bool, reached: &mu
     }
     if compacts {
         while !api::query(&db, "sys::jobs").is_empty() {
-            sleep(rt, 50);
+            sleep(rt, Duration::from_millis(50));
         }
         assert_eq!(
             Vec::<String>::new(),
             api::query(&db, "sys::verify_findings"),
             "{what}: the compaction ends"
         );
-        sleep(rt, 1100);
+        sleep(rt, Duration::from_millis(1100));
     }
     ended.store(true, Ordering::Release);
     for w in writers {
         rt.join(w);
     }
-    sleep(rt, 1100);
+    sleep(rt, Duration::from_millis(1100));
     export(&db, &seen, &what);
     verifies_alone(&db, &seen, &what);
     verifies_whole(&db, &seen, &what);
@@ -410,7 +407,7 @@ fn hold_numbers(rt: &SimRuntime, db: &Database<SimRuntime>, seed: u64) {
             (rng.below(4) == 0).then(|| rng.below(HELD))
         };
         if let Some(ms) = pause {
-            sleep(&rt, ms);
+            sleep(&rt, Duration::from_millis(ms));
         }
     }));
 }

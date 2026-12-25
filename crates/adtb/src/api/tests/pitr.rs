@@ -192,7 +192,7 @@ fn write(db: &Database<SimRuntime>, rt: &SimRuntime, writer: i64, acked: &Mutex<
             insert: !delete,
         });
         let pause = 1 + rt.next_u64() % 200;
-        common::sleep(rt, &mut io, Duration::from_micros(pause));
+        common::sleep_on(rt, &mut io, Duration::from_micros(pause));
     }
 }
 
