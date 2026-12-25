@@ -549,7 +549,6 @@ impl Model {
 
     /// Rename object `obj` to `to`, refusing a name taken and, as the operator reads
     /// them, declarations that do not build.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn rename(
         &mut self,
         run: &mut Run,

@@ -257,7 +257,6 @@ fn write_rows() -> Vec<Row> {
     ]
 }
 
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn exec_rows() -> Vec<Row> {
     vec![
         exec_row(
@@ -591,7 +590,6 @@ fn term_broken_rows() -> Vec<Row> {
     ]
 }
 
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn call_broken_rows() -> Vec<Row> {
     use write::Broken as B;
     let c = Class::Checker;

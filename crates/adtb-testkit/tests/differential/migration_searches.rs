@@ -415,7 +415,6 @@ fn replayed_kinds() -> Vec<Kind> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
     let kinds = replayed_kinds();
     let judged = AtomicUsize::new(0);

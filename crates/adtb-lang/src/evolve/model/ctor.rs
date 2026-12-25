@@ -59,7 +59,6 @@ impl Model {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn add_constructor(
         &mut self,
         run: &mut Run,

@@ -30,7 +30,6 @@ impl FnTypes {
 
 impl Builder<'_> {
     /// The constructor and header names of a type, with field types left for later.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn type_skeleton(
         &mut self,
         id: TypeId,

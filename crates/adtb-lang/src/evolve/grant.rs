@@ -618,7 +618,6 @@ impl Resolving<'_> {
         Ok(self.schema.ids().ctor_id(ctor).expect(USER_IDS).raw())
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn privilege(&mut self, p: &ast::Privilege) -> R<Stated> {
         let schema = self.schema;
         let ids = &schema.ids();

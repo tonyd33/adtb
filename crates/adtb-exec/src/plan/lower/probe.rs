@@ -635,7 +635,6 @@ impl Planner<'_> {
 
     /// Returns the chain reading `rows` for each row reaching it, then `body`.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn join(
         &mut self,
         rows: Rows<'_>,

@@ -69,7 +69,6 @@ impl From<Broken> for Error {
 }
 
 impl fmt::Display for Broken {
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Broken::DerefNotKey => f.write_str("a dereference follows a key"),

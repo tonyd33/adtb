@@ -35,8 +35,6 @@ impl Checker<'_> {
         solved
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn solve_args_with(
         &mut self,
         callee: &str,

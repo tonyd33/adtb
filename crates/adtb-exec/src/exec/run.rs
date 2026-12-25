@@ -227,7 +227,6 @@ impl<R: Runtime> Ctx<R> {
         Ok(out)
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn eval_sel(
         self: &Arc<Self>,
         e: &Eval,
@@ -944,7 +943,6 @@ impl<R: Runtime> Ctx<R> {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn end_of(
         self: &Arc<Self>,
         run: &Run,

@@ -395,7 +395,6 @@ const REINDEX_RUNS: usize = 20;
 /// Run every form of reindex beside three writers and a verifier, each until a writer's commit
 /// lands while it runs, and check every row reads back as the writers left it.
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn stress_writers_and_verify() {
     let (_dir, p) = path("stress_verify");
     let db = unhurried(&p, &open::options(4));

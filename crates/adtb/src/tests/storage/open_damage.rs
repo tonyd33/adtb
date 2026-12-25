@@ -991,7 +991,6 @@ fn first_segment(files: &mut Files) -> &mut Vec<u8> {
 /// our checkpoint; a torn block at the redo LSN; their block at the redo LSN. Refuse a torn block
 /// at the checkpoint at a gap where the log stops, at that block.
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed() {
     use adtb_store::storage::{LogFinding, LogProblem};
     let ours = with_users(7, 8);

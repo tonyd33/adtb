@@ -771,7 +771,6 @@ fn database_cause(f: &Facts<'_>) -> &'static str {
     }
 }
 
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 pub(super) fn judge(case: &Case<'_>) -> Verdicts {
     let f = facts(case);
     let o = case.observed;
@@ -1070,8 +1069,6 @@ fn judge_findings(f: &Facts<'_>, found: &Result<Vec<Finding>, String>) -> Vec<(S
 /// row. Else every mark the stale pages map to, unless the
 /// database's mark, which covers every object, is set and allowed, or an unreadable page leaves
 /// the mapping incomplete; and no mark beyond those the case may show.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn judge_marks(f: &Facts<'_>) -> Vec<(String, String)> {
     let marks = f.marks();
     let mut out = Vec::new();

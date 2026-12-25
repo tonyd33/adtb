@@ -235,7 +235,6 @@ impl Checker<'_> {
     }
 
     /// Check a match's scrutinee, the patterns of each arm given with whether it has a guard, and coverage.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn match_patterns(
         &mut self,
         scrutinee: &Expr,
@@ -500,7 +499,6 @@ impl Checker<'_> {
     }
 
     /// Elaborate `p` against a value of `ty`; `origin` is where that value came from when `p` is at the top.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn pattern(&mut self, p: &Pattern, ty: &Ty, origin: RowOrigin, out: &mut Vec<Bound>) -> R<Pat> {
         let bind = |name: &ast::Ident, ty: Ty, origin: RowOrigin, out: &mut Vec<Bound>| -> R<()> {
             if out.iter().any(|b| b.name == name.text) {
@@ -830,7 +828,6 @@ impl Checker<'_> {
 
     /// Returns the subproblems `task` is useful exactly when one of them is, in the order they are
     /// tried, recording in `trail` how each one's witness becomes the task's.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn useful_children<'r>(
         &self,
         task: Task<'r>,

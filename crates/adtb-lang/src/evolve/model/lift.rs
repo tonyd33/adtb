@@ -355,7 +355,6 @@ impl<'a> Lifting<'a> {
         Ok(Part::held(Space::Shared.obj(found.raw()), &name.text).copying(self.from(name)))
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn relation(&self, m: &mut Model, found: &Found, r: &ast::RelationDecl) -> Result<u64, String> {
         let rel = found
             .relation()

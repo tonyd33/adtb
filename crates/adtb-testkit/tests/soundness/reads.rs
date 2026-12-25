@@ -702,8 +702,6 @@ struct Run {
 impl Run {
     /// Judge the read set of `q`, written as `text`, against the reads of its evaluation in `fx`.
     /// Count the kinds of case it reaches only when it is drawn.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn judge(
         &mut self,
         fx: &Fixture,
@@ -918,7 +916,6 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 ///
 /// `ADTB_READS_TEXT` judges that query once in place of the drawn ones and asserts no floor.
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn drawn_query_reads_are_within_the_read_set() {
     let reads_schema = fuzz::reads_schema();
     let src = reads_schema

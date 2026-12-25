@@ -341,7 +341,6 @@ impl ResolvedOp {
 
     /// Returns every object the operator names as an operand or in a clause, with what it does
     /// to it.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(crate) fn objects(&self) -> Vec<(Does, Reached)> {
         use Reached::{Module, Object};
         let does = |d, space, id: &u64| (d, Object(space, *id));

@@ -671,7 +671,6 @@ impl fmt::Display for RetryReason {
 }
 
 impl fmt::Display for RejectReason {
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use RejectReason as R;
         match self {

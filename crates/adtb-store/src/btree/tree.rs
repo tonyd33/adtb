@@ -429,7 +429,6 @@ impl BTree {
 
     /// Returns the descent [`BTree::descend`] makes to `seek`, or for `Side::Before` the one to
     /// the keys just below its key, and what `f` makes of the page it ends at, from the same read.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn descend_to<R: Runtime, T>(
         &self,
         pager: &Pager<R>,

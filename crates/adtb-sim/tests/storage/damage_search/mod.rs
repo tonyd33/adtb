@@ -173,7 +173,6 @@ fn classes(fault: Fault) -> &'static [Class] {
 }
 
 /// Returns the rule by which no case of `fault` asks `row`, `None` for a row its cases must ask.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
     use Phase::{Opening, Running};
     let (class, held, phase) = row;
@@ -810,7 +809,6 @@ fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Hel
 
 /// Returns the cases of `fault` the tier asks, with a vacuum beside each write when
 /// `concurrent`.
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn search(fault: Fault, kinds: Vec<Kind>, tier: &Tier, concurrent: bool) -> Searched {
     let mut s = Searched {
         kinds: kinds.clone(),
@@ -907,7 +905,6 @@ type Shape = (Kind, Option<world::Rel>, Consumer, String);
 /// Returns what `s` found, failing on any kind with fewer than `per_kind` cases, any cell its
 /// consumer never reached, any cell that ends at the open by its rule but had a case whose open
 /// did not fail, or any violation no known failure names.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
     let per_kind = tier.per_kind;
     let mut shapes: BTreeMap<Shape, (usize, &Found)> = BTreeMap::new();
@@ -1424,7 +1421,6 @@ struct Ran {
 /// tier's sequences for a second fault still under its floor, judge each on the verdicts and on
 /// its file's evidence, and fail on a second fault with fewer cases that reached it than the
 /// floor, or a violation no known failure names. Returns what the pairs found.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn pairs(seconds: &[Second]) -> String {
     let (sequences, per) = wide();
     let mut ran: BTreeMap<Second, Ran> = seconds.iter().map(|s| (*s, Ran::default())).collect();

@@ -1467,7 +1467,6 @@ fn rot_sample(classes: &BTreeMap<String, Vec<usize>>, kind: usize) -> BTreeSet<u
 }
 
 #[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn page_rot_gives_the_written_rows_or_a_refusal_naming_damage() {
     hook_rot_panics();
     let (pristine, owners, _) = rot_fixture();
@@ -2303,7 +2302,6 @@ struct Scrubbed {
 }
 
 #[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn the_scrub_files_rot_on_a_page_no_call_reads_as_a_read_would() {
     hook_rot_panics();
     let (pristine, owners, objects) = scrub_fixture();

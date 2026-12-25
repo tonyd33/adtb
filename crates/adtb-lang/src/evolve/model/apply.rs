@@ -275,7 +275,6 @@ impl Model {
     /// back after each operator every constraint and check of `kept` it drops, with its catalog
     /// id, and with a `revert` refusing a fill no inverse takes when `new_text`; naming its text
     /// when `naming`.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve) fn migrate_keeping(
         &self,
         m: &MigrationFile,
@@ -505,7 +504,6 @@ impl Model {
     /// and give the operator that wrote it, or a field of it, the canonical form it has there.
     /// Returns false when the declarations do not build or a late name does not resolve. Set
     /// `unresolved` when an arm has no canonical form.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn resolve_late(
         &mut self,
         late: &[(usize, Late)],

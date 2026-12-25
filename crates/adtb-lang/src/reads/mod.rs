@@ -607,8 +607,6 @@ impl ReadSet {
     /// the value matched of one, joins the aliases of `arena` with the fields it holds.
     ///
     /// Preconditions: a variable's binder is visited before its occurrences.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn reads_of(&mut self, bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) {
         let (schema, terms, t, used) = (bodies.schema, arena.terms, o.t, o.used);
         match terms.kind(t) {
@@ -1033,7 +1031,6 @@ fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
 /// of the variable's occurrences and of the body's parameter. Any other child is used as `t` is.
 ///
 /// Preconditions: `o` is used.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurrence> {
     let Occurrence {
         t,

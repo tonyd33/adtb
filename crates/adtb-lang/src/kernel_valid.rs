@@ -567,7 +567,6 @@ impl Validator<'_> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn node(&self, t: Tm) -> Checked {
         let ty = self.ty(t);
         self.well_formed(ty)?;

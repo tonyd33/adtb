@@ -212,8 +212,6 @@ impl Model {
     /// as `built` resolves the declarations. Returns the edits of declarations' terms.
     ///
     /// Fail with each selection that holds only some of `gone` when `mode` asks for all or none.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn reselect(
         &mut self,
         built: &Built,

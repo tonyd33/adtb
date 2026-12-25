@@ -895,8 +895,6 @@ impl Runner<'_> {
 
     /// Run the operations from `next` up to the next crash or the end on one process. Returns
     /// whether every one ran.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn process(&mut self, rt: &SimRuntime) -> bool {
         self.began.push((self.logged.len(), self.next));
         let crashed = self.next.saturating_sub(1);
@@ -1108,7 +1106,6 @@ impl Runner<'_> {
 /// process shares, observing the holdings after each operation when `observe`,
 /// vacuuming a write's relation on a second thread during the write when `concurrent`, and
 /// reading the file's evidence after each process when `watched`.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(super) fn run(
     seed: u64,
     ops: &[Op],

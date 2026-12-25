@@ -206,7 +206,6 @@ impl<'a> Build<'a> {
 
     /// Returns the type `kind`'s children give it, or `None` when its typing rule leaves the
     /// type open.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn computed(
         schema: &Schema,
         terms: &Terms,

@@ -721,7 +721,6 @@ impl Checker<'_> {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn binary(
         &mut self,
         op: BinOp,
@@ -1147,7 +1146,6 @@ impl Checker<'_> {
         Ok(self.with_row_origin(out, self.row_origin(&o)))
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn backlink(&mut self, x: &Expr, rref: &ast::RelationRef, f: &ast::Ident) -> R<Out> {
         let rel = match self.lookup_value(&rref.relation) {
             Ok(ValueDef::Relation(r)) => r,

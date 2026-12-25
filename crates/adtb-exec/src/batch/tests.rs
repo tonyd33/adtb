@@ -259,7 +259,6 @@ fn check_scalar(x: Scalar, col: &Column) {
     }
 }
 
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn check_union(cs: &[Ctor], col: &Column) {
     let Column::Union {
         len,

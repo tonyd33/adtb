@@ -58,7 +58,6 @@ impl<R: Runtime> RoleSession<R> {
     /// a task under `opts`, in a transaction of its own when `own` holds, where text that is one
     /// statement of roles or peer mappings runs as that statement. Returns the admitted program,
     /// its work, its call and the engine held open.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn admit_text<'e>(
         &self,
         e: &'e Handle<R>,

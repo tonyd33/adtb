@@ -286,7 +286,6 @@ impl Manifest {
             && h.history.windows(2).all(|w| w[0].0 < w[1].0)
     }
 
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn read_lines(lines: &str) -> Option<Manifest> {
         let found = |key: &str| {
             lines

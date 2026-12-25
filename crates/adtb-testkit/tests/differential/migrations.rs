@@ -1247,7 +1247,6 @@ impl Run {
     /// relations at the end of `log`, or is refused for a reason it predicts, and that a log it
     /// commits replays with every migration resolving. Counts the kind it undid when it commits,
     /// a `drop field` or `remove constructor` only when the defaults it predicts are not none.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn earlier_law(&mut self, log: &[String], m: &Migration, cat: &[Got]) -> Result<(), Finding> {
         let changes = m.ops().iter().any(|o| EARLIER_AFTER.contains(&o.kind()));
         let only = |u: &Undo| {
@@ -1645,7 +1644,6 @@ struct Failed {
 
 /// Run the migrations of the case of `seed`, counting what they reach, up to migration `last`
 /// in place of which `instead` runs when given. Returns the first broken invariant.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>) -> Option<Failed> {
     let mut at = (0, Vec::new(), None);
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {

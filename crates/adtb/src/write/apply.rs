@@ -412,7 +412,6 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Insert the entries of written version `w` into every index over its constructor,
     /// checking each unique against the latest committed state.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn entries(
         &self,
         w: &Written,
