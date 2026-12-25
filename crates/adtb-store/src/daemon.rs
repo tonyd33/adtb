@@ -180,8 +180,8 @@ impl<R: Runtime> Still<'_, R> {
 }
 
 impl Standstill {
-    /// Wait for each daemon that may change the file to reach its next wait, and hold them all
-    /// there until the guard drops.
+    /// Wait for each daemon that may change the file to reach its next [`Running::park`] or
+    /// [`Running::give_way`], and hold them all there until the guard drops.
     ///
     /// Precondition: the calling thread is no such daemon and no worker, and holds nothing such a
     /// daemon waits for outside [`Running::park`].
@@ -556,6 +556,14 @@ impl<R: Runtime> Running<R> {
     pub fn park(&self) {
         self.leave();
         self.daemon.rt.park();
+        self.enter();
+    }
+
+    /// Wait for as long as a [`Still`] holds the daemon off, and not at all when none does.
+    ///
+    /// Precondition: the caller holds nothing the holder of a [`Still`] waits for.
+    pub fn give_way(&self) {
+        self.leave();
         self.enter();
     }
 

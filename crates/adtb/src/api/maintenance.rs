@@ -390,6 +390,7 @@ impl<R: Runtime> Background<R> {
         let mut pass: Option<Pass<'_, R>> = None;
         let mut save_at = self.rt.now() + SAVE_EVERY;
         loop {
+            run.give_way();
             let (every, budget, stop) = {
                 let c = self.control.lock(&self.rt);
                 let every = c.every.filter(|_| c.scrubs);

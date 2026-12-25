@@ -8,6 +8,7 @@ use adtb_store::daemon::Role;
 
 use super::*;
 use crate::api::verify::HELD_OFF;
+use crate::testing::Knobs;
 
 const SETTINGS: [&str; 3] = [
     "set setting ScrubInterval = { every: Some { value: 1s } }",
@@ -100,4 +101,52 @@ fn a_sound_file_verifies_clean_while_each_thread_of_its_database_has_work_due() 
         .iter()
         .filter(|r| r.daemon() && r.changes_the_file());
     assert_held_off(&reached, &changing.copied().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_hold_asked_for_amid_a_scrub_pass_at_the_whole_budget_waits_for_one_page_at_most() {
+    const SEEDS: std::ops::Range<u64> = 0..8;
+    let unvacuumed = OpenOptions {
+        testing: Knobs::without_background_vacuum(),
+        ..options()
+    };
+    let mut reading = 0;
+    for seed in sweep(SEEDS) {
+        let mut sim = Sim::new(seed, Config::default());
+        reading += process::run(&mut sim, |rt| {
+            let db = open::opened(&rt, FILE, &Log::new([APP]), &unvacuumed);
+            let users: Vec<String> = (0..200).map(insert_text).collect();
+            api::results(&db, &users.join("\n"));
+            api::results(&db, "set setting VacuumBudget = { io: 1.0, cpu: 1.0 }");
+            let every = ["1s", "0s"][seed as usize % 2];
+            api::results(
+                &db,
+                &format!("set setting ScrubInterval = {{ every: Some {{ value: {every} }} }}"),
+            );
+            let read = || db.testing().charged().steps;
+            while read() < 3 + seed {
+                common::sleep(&rt, Duration::from_micros(20));
+            }
+            let asked = read();
+            let still = db.tested_db().txns().standstill().hold(&rt);
+            let held = read();
+            assert!(
+                held - asked <= 1,
+                "seed {seed}: the hold waited for {} pages",
+                held - asked
+            );
+            let phase = "from j in sys::jobs select j.phase";
+            let under_way = api::query(&db, phase);
+            assert_eq!(vec!["\"scrub\""], under_way, "seed {seed}");
+            common::sleep(&rt, Duration::from_millis(20));
+            assert_eq!(held, read(), "seed {seed}: the scrub read on while held");
+            drop(still);
+            common::sleep(&rt, Duration::from_millis(20));
+            assert!(read() > held, "seed {seed}: the scrub never went on");
+            db.close().unwrap();
+            usize::from(held > asked)
+        });
+    }
+    let what = "a hold asked for while the scrub read a page";
+    assert_reached(what, reading, share(SEEDS, 4));
 }
