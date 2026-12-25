@@ -663,7 +663,8 @@ impl<R: Runtime> Through<'_, R> {
             Some(id) => {
                 let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
                 let hash = call_hash(&self.session.name, &CallOrigin::Interactive, &args);
-                match handle.call()?.admit_request(id, hash)? {
+                let admission = handle.call()?.admit_request(id, hash)?;
+                match admission {
                     Admission::Runs(runs) => Some(runs),
                     Admission::Resent(resent) => {
                         let queued = Queued::new(Priority::AdHoc, None, None, CALL_BYTES);

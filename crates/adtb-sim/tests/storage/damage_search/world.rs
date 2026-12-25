@@ -1050,7 +1050,8 @@ impl Runner<'_> {
         if before < 2 && after >= 1 {
             self.overlaps += 1;
         }
-        if let Some(e) = failure.lock().unwrap().take() {
+        let failed = failure.lock().unwrap().take();
+        if let Some(e) = failed {
             self.failed.insert(i, e);
         }
     }

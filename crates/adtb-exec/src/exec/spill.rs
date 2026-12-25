@@ -199,7 +199,8 @@ impl<R: Runtime> Spill<R> {
 
 impl<R: Runtime> Drop for Spill<R> {
     fn drop(&mut self) {
-        if let Some(mut f) = self.file.lock(self.drives.rt()).take() {
+        let file = self.file.lock(self.drives.rt()).take();
+        if let Some(mut f) = file {
             f.driver.close(f.id);
             if self.drives.stop().stopped().is_none() {
                 f.driver.remove(&f.path);

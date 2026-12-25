@@ -76,6 +76,7 @@ too_many_lines = "deny"
 cognitive_complexity = "deny"
 too_many_arguments = "deny"
 fn_params_excessive_bools = "deny"
+significant_drop_in_scrutinee = "deny"
 
 [profile.test]
 opt-level = 1

@@ -1446,7 +1446,8 @@ fn a_read_runs_while_gated_writes_fill_the_workers() {
         });
         api::results(&db, "reindex ts index (v) offline");
         wait_jobs(&rt, &db);
-        for t in std::mem::take(&mut *threads.lock().unwrap()) {
+        let started = std::mem::take(&mut *threads.lock().unwrap());
+        for t in started {
             rt.join(t);
         }
         let ran = seen.lock().unwrap().unwrap();
@@ -1605,7 +1606,8 @@ fn read_beside_tasks_waiting_on_a_rebuild(caller: &'static str) -> bool {
         });
         api::results(&db, "reindex ts index (v)");
         wait_jobs(&rt, &db);
-        for t in std::mem::take(&mut *threads.lock().unwrap()) {
+        let started = std::mem::take(&mut *threads.lock().unwrap());
+        for t in started {
             rt.join(t);
         }
         let ran = seen.lock().unwrap().unwrap();

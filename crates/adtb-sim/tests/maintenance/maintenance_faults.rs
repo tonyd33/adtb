@@ -404,9 +404,12 @@ fn run_workload(
     rt.arm(eligible);
     mark(true);
     let db = maintain(rt, workload, db, ledger)?;
-    if let Some((_, end)) = &mut ledger.lock().unwrap().step_ops {
-        *end = Some(numbered(rt));
+    let ended = numbered(rt);
+    let mut kept = ledger.lock().unwrap();
+    if let Some((_, end)) = &mut kept.step_ops {
+        *end = Some(ended);
     }
+    drop(kept);
     mark(false);
     commit(&db, workload.last, || mark(true)).map_err(|e| failed("last commit", e))?;
     mark(false);

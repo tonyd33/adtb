@@ -2,7 +2,7 @@
 //! wait and run at the new version, a second one presented while the first waits on an open
 //! transaction is refused, and one waiting while a compaction switches is refused naming it.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -138,6 +138,35 @@ fn calls_arriving_while_migrations_apply_wait_and_run_at_the_new_version() {
             MOVED_TO_SUCCESSOR.load(Ordering::Relaxed) - moved_before,
             1,
         );
+    }
+}
+
+/// A worker that reached the engine before the switch and asks it for its scheduler afterwards, as
+/// a stopped call does whose audit row waits for the engine, runs on and lets the apply end.
+#[test]
+fn a_worker_that_asks_the_switched_engine_for_its_scheduler_does_not_hold_up_the_apply() {
+    for seed in 0..count(3) {
+        let (_dir, options) = migrations(&format!("asks-{seed}"));
+        let mut sim = Sim::new(seed, Config::default());
+        process::run(&mut sim, |rt| {
+            let db = open::opened(&rt, open::FILE, &Log::new([APP]), &options);
+            let asked = Arc::new(AtomicBool::new(false));
+            let task = {
+                let (handle, asked) = (db.engine.clone(), asked.clone());
+                move || {
+                    let engine = handle.enter();
+                    while engine.successor().is_none() {
+                        nap(&rt, Duration::from_millis(1));
+                    }
+                    engine.scheduler();
+                    asked.store(true, Ordering::Release);
+                }
+            };
+            db.tested().scheduler().submit(Box::new(task));
+            assert_eq!(Ok(1), apply(&db), "seed {seed}: one version produced");
+            assert!(asked.load(Ordering::Acquire), "seed {seed}: it never asked");
+            db.close().unwrap();
+        });
     }
 }
 

@@ -266,7 +266,8 @@ pub struct Worker {
 
 fn take<T>(rt: &SimRuntime, slot: &Mutex<Option<T>>) -> T {
     loop {
-        if let Some(v) = slot.lock().unwrap().take() {
+        let taken = slot.lock().unwrap().take();
+        if let Some(v) = taken {
             return v;
         }
         rt.park();

@@ -454,7 +454,8 @@ mod marks {
             &self,
             rt: &R,
         ) -> Result<Pid, Unwritable> {
-            match self.lock(rt).state.page {
+            let page = self.lock(rt).state.page;
+            match page {
                 MarksPage::Writable(pid) => Ok(pid),
                 MarksPage::Unwritable(why) => Err(why),
             }

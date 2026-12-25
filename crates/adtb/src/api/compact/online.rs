@@ -568,12 +568,19 @@ impl<R: Runtime> Engine<R> {
         let mut tries = 0;
         loop {
             job.phase("waiting for calls", 0.9);
-            match self.quiesce(mapping)? {
-                Some(open) if self.db.pending() <= SETTLED => return Ok(open),
-                Some(_) if passes >= PASSES => return Err(Error::invalid(OUTPACED)),
-                Some(_) => {}
-                None if tries + 1 >= TRIES => return Err(Error::invalid(UNQUIET)),
-                None => tries += 1,
+            let quiet = self.quiesce(mapping)?;
+            if let Some(open) = quiet {
+                if self.db.pending() <= SETTLED {
+                    return Ok(open);
+                }
+                if passes >= PASSES {
+                    return Err(Error::invalid(OUTPACED));
+                }
+            } else {
+                tries += 1;
+                if tries >= TRIES {
+                    return Err(Error::invalid(UNQUIET));
+                }
             }
             self.settle_passes(mapping, q, job, &mut passes)?;
         }
@@ -589,8 +596,9 @@ impl<R: Runtime> Engine<R> {
         mapping: &write::Mapping<'_, R>,
     ) -> Result<Option<WriteGuard<'_, bool>>, Error> {
         for _ in 0..TRIES {
-            if let Some(open) = self.quiesce(mapping)? {
-                return Ok(Some(open));
+            let quiet = self.quiesce(mapping)?;
+            if quiet.is_some() {
+                return Ok(quiet);
             }
         }
         Ok(None)

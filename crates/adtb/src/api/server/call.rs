@@ -323,7 +323,8 @@ impl<R: Runtime> Call<R> {
     /// Record the failure `err`, or the owner's request that replaces it. Returns the error to
     /// settle with.
     fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
-        let shown = match self.shared.state.lock(&self.shared.rt).request {
+        let request = self.shared.state.lock(&self.shared.rt).request;
+        let shown = match request {
             Some(r) if !self.unrecorded.get() => r.error(),
             _ => match &self.work {
                 Work::Registered(bound) => bound.reported(err),

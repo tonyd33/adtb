@@ -348,7 +348,8 @@ impl<R: Runtime> Engine<R> {
         self.succeed(next, &why);
         *open = false;
         drop(open);
-        if let Some(s) = self.sched.lock(&self.rt).clone() {
+        let sched = self.sched.lock(&self.rt).clone();
+        if let Some(s) = sched {
             s.shutdown();
         }
         match (lost, refused) {

@@ -597,7 +597,8 @@ impl<R: Runtime> Ctx<R> {
         for b in &run.builds {
             b.lock(&self.rt).take();
         }
-        if let Some(o) = run.emitted.lock(&self.rt).take() {
+        let emitted = run.emitted.lock(&self.rt).take();
+        if let Some(o) = emitted {
             set.absorb(o, &self.spill)?;
         }
         let v = self.sink(&q.sink, set, &env, count)?;
@@ -671,13 +672,12 @@ impl<R: Runtime> Ctx<R> {
                 listing.stopped(early, &read);
             }
         }
-        if let Some(failure) = run.fatal.lock(&self.rt).take() {
+        let fatal = run.fatal.lock(&self.rt).take();
+        if let Some(failure) = fatal {
             reraise(failure);
         }
-        match run.error.lock(&self.rt).take() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        let error = run.error.lock(&self.rt).take();
+        error.map_or(Ok(()), Err)
     }
 
     /// Submit `jobs` as work of `run`: each a task of its own, or, when the grant bounds the

@@ -667,7 +667,8 @@ impl<R: Runtime> Transactions<R> {
         if let Some(e) = self.quarantined() {
             return Err(StatusError::Page(e));
         }
-        match self.clog.read(&self.rt).status(pager, x) {
+        let found = self.clog.read(&self.rt).status(pager, x);
+        match found {
             Err(StatusError::Page(e)) => {
                 Err(StatusError::Page(self.refuse(e).unwrap_or_else(|e| e)))
             }

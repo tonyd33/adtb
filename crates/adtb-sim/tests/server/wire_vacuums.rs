@@ -49,7 +49,8 @@ fn stopping(
                 while !go.load(Ordering::Acquire) {
                     nap(&rt, Duration::from_millis(1));
                 }
-                if let Some(db) = flushed.lock().expect("unpoisoned").take() {
+                let taken = flushed.lock().expect("unpoisoned").take();
+                if let Some(db) = taken {
                     db.testing().flush();
                 }
             }

@@ -442,7 +442,8 @@ fn crash_through_recycles_in_session(atomic: bool) {
                 .filter_map(|k| k.strip_prefix(&dir))
                 .map(|n| u64::from_str_radix(n, 16).unwrap())
                 .collect();
-            for run in recycles(&removals.lock().unwrap()) {
+            let removed = recycles(&removals.lock().unwrap());
+            for run in removed {
                 let (first, last) = (run[0], run[run.len() - 1]);
                 if (first.0 - 1..=first.0).contains(&at) && held.contains(&first.1) {
                     reached[0] += 1;

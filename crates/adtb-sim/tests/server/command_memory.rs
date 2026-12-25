@@ -146,7 +146,8 @@ fn within<T: Send + 'static>(
     });
     let until = rt.now() + SOON;
     loop {
-        if let Some(done) = got.lock().expect("unpoisoned").take() {
+        let taken = got.lock().expect("unpoisoned").take();
+        if let Some(done) = taken {
             return Some(done);
         }
         if rt.now() >= until {

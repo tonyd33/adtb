@@ -466,7 +466,8 @@ fn call(rt: &SimRuntime, sched: &Scheduler<SimRuntime>) -> Instant {
         .admit(entry, Box::new(note))
         .expect("the call is admitted");
     loop {
-        if let Some(at) = *ran.lock().unwrap() {
+        let at = *ran.lock().unwrap();
+        if let Some(at) = at {
             return at;
         }
         rt.park();

@@ -253,7 +253,8 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
             .map_err(|e| format!("xtask check: writing {}: {e}", times.display()))?;
         Ok::<_, String>(failed)
     })?;
-    if let Some(signal) = launch.children().interrupted {
+    let interrupted = launch.children().interrupted;
+    if let Some(signal) = interrupted {
         return Err(format!(
             "check interrupted by signal {signal}: every stage running was killed"
         ));
