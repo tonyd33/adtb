@@ -13,7 +13,7 @@ use crate::storage::Bitmapped;
 use crate::storage::order::ordered_for_test;
 use crate::storage::{
     self, Damage, Finding, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
-    Unarmed,
+    Unarmed, Uncheckable,
 };
 use crate::test_world as harness;
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
@@ -589,6 +589,43 @@ fn a_free_the_list_cannot_fold_clears_its_page_for_every_later_open() {
         Probe::of(pager).records().pages().get(&freed).copied()
     });
     assert_eq!(None, recorded, "the open after");
+}
+
+/// Pages recorded damaged whose copies on the device are sound, so that only the list says a read
+/// must not serve them: one the list alone names, and one it names that a later free ended.
+#[test]
+fn a_checked_read_refuses_what_only_a_list_the_open_could_not_read_names() {
+    let (mut sim, pages) = created(16, false);
+    let (named, freed) = (pages[14], pages[15]);
+    let list = session(&mut sim, false, |pager, _| {
+        let list = pager.damage_list_page();
+        pager.damage(named, Damage::Checksum);
+        pager.damage(freed, Damage::Checksum);
+        pager.checkpoint();
+        pager.damage(list, Damage::Checksum);
+        pager.free(freed).unwrap();
+        pager.checkpoint();
+        list
+    });
+    harness::finished(&mut sim, |rt| {
+        let reads = Match::kind(OpKind::Read).offset(PAGER.range(list).start as u64);
+        rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
+        let (pager, _) = Pager::open(rt.clone(), &options(false)).unwrap();
+        let unread = Unarmed::Page(PageError {
+            pid: list,
+            damage: Damage::Unreadable,
+        });
+        assert_eq!(Err(Uncheckable::Unread(unread)), pager.check_reads());
+        assert_eq!(None, pager.read(named).err(), "no check stands");
+        rt.plan(Plan::new());
+        assert_eq!(Ok(()), pager.check_reads());
+        let refused: Vec<(Pid, Damage)> = pages
+            .iter()
+            .filter_map(|&p| pager.read(p).err().map(|e| (e.pid, e.damage)))
+            .collect();
+        assert_eq!(vec![(named, Damage::Checksum)], refused);
+        pager.close();
+    });
 }
 
 #[test]

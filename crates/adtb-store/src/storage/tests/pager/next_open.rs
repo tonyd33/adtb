@@ -166,3 +166,64 @@ fn a_page_whose_write_was_lost_is_refused_by_the_open_after_an_unarmed_one() {
         assert_reached(&what, n, 4);
     }
 }
+
+/// The last write of a page lost, then each read of the log an open makes failed until the open
+/// has read every page into its pool: once the read serves again and the reads are checked, only
+/// the page that lost its write is refused, though the pool held it.
+#[test]
+fn a_page_read_unchecked_is_refused_once_reads_are_checked() {
+    let layout = Layout {
+        frames: PAGES * 2,
+        segment: 16 * 1024,
+        ..PLAIN
+    };
+    let mut reached = 0;
+    for seed in 0..adtb_testkit::profile::deep(4) {
+        let client = Client::new();
+        let (lost, files) = with_a_lost_write(seed, &client, layout, seed as usize % PAGES);
+        let pages = client.world.lock().unwrap().pages.clone();
+        let logged =
+            || Match::kind(OpKind::Read).prefixed(&format!("{}/", options(layout).log_dir()));
+        let mut n = 0;
+        loop {
+            let case = format!("seed {seed}: log read {n}");
+            let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+            let mut reads = 0;
+            let mut refused = None;
+            let outcome = sim.run(|rt| {
+                let seen = rt.logged(logged());
+                rt.arm(logged());
+                rt.plan(Plan::new().at(n, Action::Fail(IoError::Failed)));
+                let opened = Pager::open(rt.clone(), &options(layout));
+                reads = seen.entries().len() as u64;
+                rt.disarm();
+                rt.plan(Plan::new());
+                let Ok((pager, _)) = opened else {
+                    return;
+                };
+                if pager.unarmed().is_some() {
+                    let failed = pages.iter().filter_map(|&p| pager.read(p).err());
+                    let failed: Vec<PageError> = failed.collect();
+                    assert_eq!(Vec::<PageError>::new(), failed, "{case}: served unchecked");
+                    assert_eq!(Ok(()), pager.check_reads(), "{case}");
+                    let failed = pages.iter().filter_map(|&p| pager.read(p).err());
+                    refused = Some(failed.collect::<Vec<_>>());
+                }
+                pager.close();
+            });
+            assert_eq!(Outcome::Finished, outcome, "{case}");
+            if let Some(refused) = refused {
+                assert!(
+                    matches!(refused[..], [PageError { pid, damage: Damage::Stale { .. } }] if pid == lost),
+                    "{case}: {lost:?} lost its write: {refused:?}"
+                );
+                reached += 1;
+            }
+            n += 1;
+            if n >= reads {
+                break;
+            }
+        }
+    }
+    assert_reached("unarmed opens whose reads are checked later", reached, 4);
+}

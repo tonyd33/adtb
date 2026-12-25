@@ -88,7 +88,7 @@ impl Mapped {
 
 impl Error {
     /// Returns the failure of a call that a mark of `object` refuses.
-    pub(super) fn admitted(object: Quarantine) -> Error {
+    pub(crate) fn admitted(object: Quarantine) -> Error {
         Error::Quarantined {
             objects: BTreeMap::from([(object, None)]),
             by: By::Admitted,

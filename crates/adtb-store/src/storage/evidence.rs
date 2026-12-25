@@ -6,7 +6,7 @@ use crate::runtime::{AlignedBuf, Runtime};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::marker::PhantomData;
 
-use super::arming::{Arming, Unarmed};
+use super::arming::{Arming, Unarmed, Uncheckable};
 use super::block::{LogFinding, LogImage, LogProblem, LogSource, Mode, scan};
 use super::damage_log::ListMove;
 use super::damage_log::Recorded;
@@ -57,6 +57,8 @@ struct Expected {
     logged: HashMap<Pid, Expect>,
     /// Whether the open read the map and a retained log with no gap to the end recovery kept.
     proven: bool,
+    /// Whether a read checks the page it reads in: when `proven`, or once a dump asked for it.
+    checks: bool,
     /// The LSN from which `logged` holds the last record of every page with one, when the retained
     /// log ran from at or before the end recovery kept with no gap.
     covered: Option<Lsn>,
@@ -71,6 +73,7 @@ impl Expected {
             folded: Vec::new(),
             logged: HashMap::new(),
             proven: true,
+            checks: true,
             covered: Some(Lsn::MIN),
             complete: true,
         }
@@ -293,8 +296,8 @@ impl JudgedRead {
 /// What a file's copy of a page must reach besides staying behind the log's end.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Against {
-    /// A read's: the page's expected LSN once the open proved the map and the retained log, and
-    /// the LSN of the pool's copy the reader holds latched, if any.
+    /// A read's: the page's expected LSN once the open proved the map and the retained log or a
+    /// dump asked for the check, and the LSN of the pool's copy the reader holds latched, if any.
     Read(Option<Lsn>),
     /// `verify`'s and scrub's: the page's expected LSN, while the database is held quarantined as
     /// well.
@@ -527,6 +530,8 @@ pub(super) struct Evidence {
     folding: Option<Lsn>,
     /// Whether the open found no list page to read, or read it with no check of its LSN.
     list_unread: bool,
+    /// What replay met, while neither the open nor a dump has read the list page the header names.
+    missing: Option<Vec<(Pid, Met, Lsn)>>,
     /// Stale blocks recovery found past the end of the log.
     log: BTreeSet<LogFinding>,
     /// The entries holding unmapped damage, and whether the list ran out of room, so the whole
@@ -564,6 +569,7 @@ impl Evidence {
             unfolded: false,
             unfolded_from: None,
             list_unread: false,
+            missing: None,
             folding: None,
             log: BTreeSet::new(),
             tally: Tally::new(),
@@ -888,6 +894,7 @@ impl Evidence {
             folded,
             logged: HashMap::new(),
             proven: covered.is_some(),
+            checks: covered.is_some(),
             covered,
             complete,
         };
@@ -974,13 +981,16 @@ impl Evidence {
     ) {
         let sound = base.is_some() && self.proven();
         self.list_unread = !sound;
+        let missing = base.is_none() && list != Pid::NONE;
+        let replayed = std::mem::take(&mut self.replayed);
         let mut recorded = base.unwrap_or_default();
         let mut unfolded = !header_log.is_empty() || header_full;
-        for (pid, met, at) in std::mem::take(&mut self.replayed) {
+        for &(pid, met, at) in &replayed {
             let changed = recorded.meet(pid, met);
             self.unfold_at(changed, at);
             unfolded |= changed;
         }
+        self.missing = missing.then_some(replayed);
         let mut pids: BTreeSet<Pid> = self.pages.keys().copied().collect();
         pids.extend(recorded.pages.keys());
         for pid in pids {
@@ -996,6 +1006,25 @@ impl Evidence {
         self.unfolded = unfolded;
         self.named = list;
         self.list = sound.then_some(list);
+    }
+
+    /// Returns the damage `listed`, the records of the list page the open could not read, holds of
+    /// each page past what replay met, and take its other records. `None` once a list page was read.
+    pub(super) fn missing_records(
+        &mut self,
+        mut listed: Recorded,
+    ) -> Option<BTreeMap<Pid, Damage>> {
+        for &(pid, met, _) in self.missing.as_ref()? {
+            listed.meet(pid, met);
+        }
+        self.log.extend(listed.log);
+        self.tally.overflowed(listed.full);
+        Some(listed.pages)
+    }
+
+    /// Count the list page the open could not read as read, each page it records refused.
+    pub(super) fn list_found(&mut self) {
+        self.missing = None;
     }
 
     /// Returns what a fold writes, counting the list full when it holds more than `capacity`.
@@ -1254,7 +1283,7 @@ impl Evidence {
             return behind;
         }
         match (against, &self.gate) {
-            (Against::Read(_), Gate::Armed(e)) if e.proven && !self.is_freed(pid) => {
+            (Against::Read(_), Gate::Armed(e)) if e.checks && !self.is_freed(pid) => {
                 e.judge(found, pid)
             }
             (Against::Verify, Gate::Armed(e)) if !self.is_freed(pid) => e.judge(found, pid),

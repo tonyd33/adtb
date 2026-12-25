@@ -480,7 +480,7 @@ operating error and never handed out as data.
 | Torn write | Checksum mismatch; repaired from a full-page image in the log (§5.2) |
 | Truncated file | After recovery, a bit of the allocation bitmap set past the end of the file refuses that page, and a bitmap page of a started group past the end of the file (§1.1) reads blank and is refused as below; at open, each bitmap page past the end of the file with an expected LSN is refused, whatever its group; a page a directory entry, index entry, version chain or out-of-line pointer names that reads all zero is refused on every read and write that reaches it through that name |
 | Lost or zeroed bitmap | A blank bitmap page of a started group (§1.1) is refused on every allocation, free and read of the bitmap, before anything is written, and marks the database (§8) |
-| Lost write | Page LSN older than the retained log says it must be, in recovery (§7); after recovery, an LSN below the page's expected LSN, the one LSN every check of a copy read from the file compares against: its last record in the retained log, or else its entry in the page LSN map (§6), or the LSN of the last record logged for it since the open. A record the open read before a gap in the retained log still gives its page a least expected LSN. A read refuses such a copy as stale, a backup copies it as damaged, and `verify` and scrub ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)) report and refuse it; while the database is held quarantined because the open could not prove the retained log (§10.3), only `verify` and scrub check it. A blank page with an expected LSN is stale with LSN 0. A copy below its expected LSN of a page the allocation bitmap calls free is not refused at read-in: the expected LSN is of the incarnation a free ended (§5.1), whose lost write `verify` reports as a chain break (§7). A page whose bitmap page is refused counts as allocated. The commit log alone reads a stale status page, settles it and writes it back ([mvcc.md §4.2](mvcc.md#42-the-commit-log)) |
+| Lost write | Page LSN older than the retained log says it must be, in recovery (§7); after recovery, an LSN below the page's expected LSN, the one LSN every check of a copy read from the file compares against: its last record in the retained log, or else its entry in the page LSN map (§6), or the LSN of the last record logged for it since the open. A record the open read before a gap in the retained log still gives its page a least expected LSN. A read refuses such a copy as stale, a backup copies it as damaged, and `verify` and scrub ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)) report and refuse it; while the database is held quarantined because the open could not prove the retained log (§10.3), only `verify`, scrub and, once it has armed the gate (§8), a `dump` check it. A blank page with an expected LSN is stale with LSN 0. A copy below its expected LSN of a page the allocation bitmap calls free is not refused at read-in: the expected LSN is of the incarnation a free ended (§5.1), whose lost write `verify` reports as a chain break (§7). A page whose bitmap page is refused counts as allocated. The commit log alone reads a stale status page, settles it and writes it back ([mvcc.md §4.2](mvcc.md#42-the-commit-log)) |
 | Page out of shape | A page whose checksum and LSN pass but whose bytes are not what the page naming it, or the role it is read for, requires: blank, of another kind, of another owner, with a header or entries outside their bounds (frame), or of an unknown format. A shape fault is refused, and recorded as `Shape`, only by a caller holding the page's exclusive latch that finds it still out of shape there; a page that changed before that latch is recorded as nothing and read again, or, when the caller abandoned its write to take that latch in order, the write fails as changed. The page refused is the one whose bytes are proved wrong under that latch, never an innocent page another one names: a page a directory entry, a directory page or an out-of-line pointer names is refused only when its header claims the role that name gives it (a heap or large-value page of that owner, a directory page of that space at the level below); otherwise the page holding the entry or pointer is. A large-value page is so judged only in an open that checks every page it reads in against its expected LSN; in an open that does not, a copy claiming another role may be a stale copy of the named page, which is refused. Where both pages claim their roles and still disagree, as a directory page a second entry names or a large-value page lacking the chunk a pointer names, the page holding the second entry or the pointer is refused, and both belong to one heap, so the mark is that heap's and names neither page as the sole culprit; `verify` also reports the large-value page as `Structure`, naming the page holding the pointer or the chunk naming it. Its `verify` finding is `Checksum`, or `Structure` for a page of an unknown format |
 | Lost or misdirected log write | A batch found only at another position of its segment, forced or not, since the file cannot tell which, stops recovery at a gap at the end of the log, which refuses the open naming that LSN (§7); a page read from the file at or past the end of the log recovery kept, or past the log's next LSN once the open has written the page, refused as stale on every read, write, replay and backup that reads it, and in `verify` and scrub; a page LSN, on the page or as a record's previous LSN, that no retained record wrote: past the page's last record in a log with no gap, or at or past the end of the log recovery kept in a gapless log retained from at or before that end; in `verify` and scrub, as an `Unlogged` log finding (§7), judged from the file's copy on every check, whether or not an earlier check refused the page. A read serves a page past its last record below the end of the log; `verify` and scrub refuse it; a trailing forced batch the device loses whole or in part, with no later force and no page carrying its LSN, since its blocks left read as a batch the crash tore, one misdirected into another file, and one misdirected onto bytes a later torn write overwrites leave no evidence in the file and are not detected |
 
@@ -1167,8 +1167,22 @@ Opening a file under that mark, postconditions:
   `Quarantined` naming the database, and it writes nothing. A read of such a
   page or of the retained log that the device fails fails it with `Storage`
   naming the page or the log. Past that check it fails with `Quarantined`
-  only where it must read a page it cannot prove, naming what holds the
-  page, and writes nothing.
+  only where it must read a damaged page, one behind its expected LSN
+  included, naming what holds the page, and writes nothing.
+- Before either check, a `dump` on an open whose read-in gate is off or
+  unproven, or that could not read the damage list, calls
+  `pager.check_reads()`. It reads the page LSN map and the retained log
+  again and arms the gate, so every page read in from then on, by any
+  reader, is checked against its expected LSN; a gap in the log leaves a
+  least LSN for the records before it. It then drops every page the pool
+  holds that was read unchecked, so the next read of it passes the gate,
+  and reads the damage list. When the open could not read that list, each
+  page it names is refused, but one a later record ends or a settle keeps.
+  A read of these the device fails fails the dump with `Storage` naming
+  it; a damaged map page or list page, or a list out of room, with
+  `Quarantined` naming the database. The open stays held or unarmed, and
+  the pager still changes no page read before or after. On an open that
+  armed the gate and read the list, the call does nothing.
 - Nothing past the mark is written. A damage found from then on is recorded
   in memory only. A checkpoint still folds into the damage list every
   record the log holds, including those replay reads at the open of a file
@@ -1223,8 +1237,8 @@ naming the failure while it still fails.
 Once an attempt succeeds, every such call fails with `Storage` saying the
 database must be reopened: the pages the open read with the gate off were
 never checked, so that open never runs normally, and the next open does.
-`verify` keeps no findings, and `dump` checks the commit log and the
-catalog first, as under a mark held for an open.
+`verify` keeps no findings, and `dump` arms the gate and checks the commit
+log and the catalog first, as under a mark held for an open.
 
 Quarantine is a mark the storage layer sets on one heap, one index or
 the whole database, and keeps until the object is repaired. The mapper is
@@ -1520,8 +1534,8 @@ log before that end, leaves the gate off and the open unarmed (§8), and
 marks nothing. A map page the device fails to read leaves the open
 unarmed and marks nothing, but the gate holds the expected LSNs of the
 retained log, unproven. While the gate is off or unproven no page read
-in is checked against an expected LSN. While the database is held
-quarantined this way or the open is unarmed, `verify` and scrub check
+in is checked against an expected LSN, until a `dump` arms it (§8).
+While the database is held quarantined this way or the open is unarmed, `verify` and scrub check
 every page against the expected LSNs the open could read, a record
 before a gap as a least one, and the marks page is never written: a
 mark set in that open, and a damage record it maps, live in memory for that open only (§8). Damaging a page
@@ -1664,6 +1678,8 @@ transaction of restored rows that passes 64 KiB by at most one row, the
 rows of each violation a failing restore reports, and their catalog
 entries (`log`, `ids`, `generators`, `security`, `settings`, `audit` and
 `bundles/`) whole; nothing else they hold grows with a relation's rows.
+A dump that arms the read-in gate (§8) leaves the pager holding the
+expected LSNs an open that armed it holds (§10.3), outside the grant.
 A restore writes each distinct row of a data entry once, however many
 of its record batches repeat it.
 An online compaction holds what a restore holds, and the source's grant: it

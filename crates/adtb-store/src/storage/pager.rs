@@ -1170,6 +1170,15 @@ impl<R: Runtime> Pager<R> {
         Some(PageShared { g })
     }
 
+    /// Drop the pool's copy of `pid`, so its next read reads the file.
+    pub(super) fn drop_copy(&self, pid: Pid) {
+        let held = self.hold(pid);
+        if held.resident() {
+            self.unreserve(pid);
+            self.evict(held.g);
+        }
+    }
+
     /// Returns the exclusive latch on page `pid` without reading it in.
     #[expect(
         clippy::disallowed_methods,

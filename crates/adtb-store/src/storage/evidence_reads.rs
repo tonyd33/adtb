@@ -144,10 +144,12 @@ impl<R: Runtime> Pager<R> {
             return Err(Unarmed::LogBlock(lsn));
         }
         let gapless = log.gap.is_none();
+        let proven = gapless && map.is_ok();
         let mut expected = Expected {
             folded,
             logged: HashMap::new(),
-            proven: gapless && map.is_ok(),
+            proven,
+            checks: proven,
             covered: (gapless && log.first.is_none_or(|f| f <= end)).then_some(end),
             complete: gapless && log.first.is_none_or(|f| f == Lsn::MIN),
         };
@@ -161,6 +163,39 @@ impl<R: Runtime> Pager<R> {
             Ok(()) => Arming::Unproven(None),
         };
         Ok((expected, arming, read))
+    }
+
+    /// Check every page read from now on against its expected LSN and the damage list, whether or
+    /// not the open could: arm a gate that checks no read from the page LSN map and the retained
+    /// log, read again, drop each page the pool holds unchecked, and read the damage list. Do
+    /// nothing when the open armed the gate and read the list.
+    ///
+    /// Fail with the read of these the device failed, or when a map page or the list page is
+    /// damaged or the list ran out of room. A gap in the retained log leaves each page a least LSN.
+    pub fn check_reads(&self) -> Result<(), Uncheckable> {
+        if self.checks_reads() {
+            return Ok(());
+        }
+        let armed = matches!(&self.evidence().gate, Gate::Armed(e) if e.checks);
+        if !armed {
+            let (mut expected, arming, _) = self.expected().map_err(Uncheckable::Unread)?;
+            match arming {
+                Arming::Proven | Arming::Unproven(None) => {}
+                Arming::Unproven(Some(e)) => return Err(e.into()),
+                Arming::Failed(why) => return Err(Uncheckable::Unread(why)),
+            }
+            (expected.proven, expected.checks) = (false, true);
+            self.evidence().gate = Gate::Armed(expected);
+        }
+        // The first pass drops every bitmap page read unchecked, the second each page read since
+        // that one of them called free.
+        for _ in 0..2 {
+            let unchecked = self.evidence().unchecked.clone();
+            for pid in unchecked {
+                self.drop_copy(pid);
+            }
+        }
+        self.check_damage_list()
     }
 
     fn unarmed_by(&self, why: Unarmed) -> Arming {

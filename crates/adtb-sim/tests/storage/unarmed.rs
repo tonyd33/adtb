@@ -21,11 +21,12 @@ add type Note = { id: Key notes, text: Text }
 add relation notes : Note key id generate sequence
 ";
 
-const FILE: &str = "app.adt";
-const LOG_DIR: &str = "app.adt-log";
-const DATA: DataFile = DataFile::new(FILE, 8192);
+pub(super) const FILE: &str = "app.adt";
+pub(super) const LOG_DIR: &str = "app.adt-log";
+pub(super) const DATA: DataFile = DataFile::new(FILE, 8192);
 const NAMES: &str = "from u in users select u.name";
-const LATE: &str = "this open read pages it could not check, so the database must be reopened";
+pub(super) const LATE: &str =
+    "this open read pages it could not check, so the database must be reopened";
 
 fn options() -> OpenOptions {
     OpenOptions {
@@ -78,7 +79,7 @@ fn made() -> Files {
     sim.files()
 }
 
-fn storage(detail: &str) -> Error {
+pub(super) fn storage(detail: &str) -> Error {
     Error::Fatal {
         reason: FatalReason::Storage {
             detail: detail.to_owned(),
@@ -155,11 +156,11 @@ fn failing(op: &Submitted, ops: LogOps, n: u64) -> (Plan, Plan, String) {
     }
 }
 
-fn fail() -> Action {
+pub(super) fn fail() -> Action {
     Action::Fail(IoError::Failed)
 }
 
-fn reads_of(pid: Pid) -> Match {
+pub(super) fn reads_of(pid: Pid) -> Match {
     Match::kind(OpKind::Read)
         .path(FILE)
         .covers(DATA.range(pid).start as u64)
@@ -329,10 +330,10 @@ fn met(rt: &SimRuntime, target: &Target, opened: &mut bool) -> Option<Met> {
         let dumped = db
             .query_text("dump to \"d1\"", &[], &CallOptions::default())
             .err();
-        let unlogged = matches!(target, Target::Log { .. }).then(|| storage(&detail));
-        assert_eq!(
-            unlogged, dumped,
-            "{label}: a dump answers unless it cannot read the log"
+        let named = [&detail, &unread(target)].map(|d| Some(storage(d)));
+        assert!(
+            named.contains(&dumped),
+            "{label}: a dump names the read its check of pages needs: {dumped:?}"
         );
         rt.plan(Plan::new());
         assert_eq!(

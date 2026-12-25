@@ -1,7 +1,7 @@
 use crate::runtime::IoError;
 
 use super::Lsn;
-use super::error::io_text;
+use super::error::{Damage, io_text};
 use super::pager::PageError;
 
 /// Why the read-in gate is not armed for this open: a read the device failed, or one that
@@ -31,6 +31,24 @@ impl std::fmt::Display for Unarmed {
             Unarmed::Late => f.write_str(
                 "this open read pages it could not check, so the database must be reopened",
             ),
+        }
+    }
+}
+
+/// Why no check of the pages a dump reads can stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Uncheckable {
+    /// A read of the retained log, the page LSN map or the damage list failed.
+    Unread(Unarmed),
+    /// A page of the page LSN map or the damage list is damaged, or the list ran out of room.
+    Damaged,
+}
+
+impl From<PageError> for Uncheckable {
+    fn from(e: PageError) -> Uncheckable {
+        match e.damage {
+            Damage::Unreadable => Uncheckable::Unread(Unarmed::Page(e)),
+            _ => Uncheckable::Damaged,
         }
     }
 }

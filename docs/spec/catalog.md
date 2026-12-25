@@ -2377,8 +2377,7 @@ against the log, or to read its record of damage, every call but a
 succeeds, those calls fail with `Fatal { reason: Storage {..} }` saying
 the database must be reopened, and only the next open runs normally.
 Meanwhile the open writes nothing, a `dump` checks pages as on a
-database quarantined whole and fails with that same failure when the
-check cannot read what it needs, and an open given migrations beyond
+database quarantined whole, and an open given migrations beyond
 the file's log fails with `OpenError::Io` naming the failure.
 
 A `dump` of a database quarantined whole first checks every page of
@@ -2391,6 +2390,17 @@ naming the database, and it writes nothing. A read of such a page or of
 the retained log that the device fails fails the dump with
 `Fatal { reason: Storage {..} }` naming it, as for any other read the
 device fails, and it writes nothing.
+
+A `dump` never writes a database that lacks an acknowledged write the
+file shows it lost. When the open could not check pages against the log,
+or could not read its record of damage, a `dump` first reads what those
+checks need, then checks every page it reads by checksum and by log
+position, a page the open had read before included. A page behind its log
+position, or one the record of damage names, fails the dump with
+`Fatal { reason: Quarantined {..} }` naming what holds the page. A damaged
+page among what the checks need fails it naming the database, and one
+the device cannot read with `Fatal { reason: Storage {..} }` naming the
+read. Each of these writes nothing.
 
 A call fails with `Fatal { reason: Quarantined {..} }` exactly when
 the constructors it reads

@@ -7,7 +7,7 @@ use crate::mvcc::Settling;
 use crate::runtime::Runtime;
 use crate::steps::{Map, Step};
 
-use super::arming::Unarmed;
+use super::arming::{Unarmed, Uncheckable};
 use super::block::{LogFinding, LogProblem};
 use super::error::{Damage, Shape};
 use super::evidence::{Begun, Cause, Mapping, Met, Pending, meet_recorded};
@@ -478,6 +478,32 @@ impl<R: Runtime> Pager<R> {
         };
         self.evidence()
             .load_list(base, list, header_log, header_full);
+        Ok(())
+    }
+
+    /// Read the list page again through a gate that checks it, refusing each page it records
+    /// damaged when the open could not read it.
+    ///
+    /// Fail when the page cannot be read or is damaged, or when the list ran out of room.
+    pub(super) fn check_damage_list(&self) -> Result<(), Uncheckable> {
+        let list = self.damage_list_page();
+        if list != Pid::NONE {
+            let listed = self.read_decoded(list, |p| decode(p).ok_or(Shape::Frame))?;
+            let missing = self.evidence().missing_records(listed);
+            if let Some(missing) = missing {
+                for (pid, damage) in missing {
+                    if matches!(damage, Damage::Settled { .. }) {
+                        self.append().record_damage(pid, damage);
+                    } else if self.refusal(pid).is_none() {
+                        self.refuse_latched(self.hold(pid), damage);
+                    }
+                }
+                self.evidence().list_found();
+            }
+        }
+        if self.recorded().full {
+            return Err(Uncheckable::Damaged);
+        }
         Ok(())
     }
 

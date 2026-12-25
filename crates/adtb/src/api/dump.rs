@@ -20,7 +20,7 @@ use crate::catalog::{
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
-use adtb_store::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
+use adtb_store::storage::{self, BackupError, DumpManifest, Envelope, Passphrase, Quarantine};
 
 use super::arrows;
 use super::backup::{CATALOG_VERSION, RestorePoint, refused};
@@ -1298,38 +1298,38 @@ fn dormant_grants(
 }
 
 impl<'e, R: Runtime> Entered<'e, R> {
-    /// Fail with `Quarantined` naming the database when it is quarantined whole and a page the
-    /// schema or the visibility of a row is read from fails its check against the retained log, or
-    /// the retained log cannot settle an id in progress. Fail with the storage failure of such a
-    /// page, or of a read of the retained log, the device failed: an unarmed open's own failure
-    /// when the open is unarmed.
+    /// On an open that refuses every other call, have the pager check every page read from now
+    /// on, then the pages the schema and the visibility of a row are read from.
+    ///
+    /// Fail with `Quarantined` naming the database when one of those fails its check against the
+    /// retained log, the retained log cannot settle an id in progress, or what the check reads is
+    /// damaged. Fail with the storage failure of a read of these the device failed.
     fn admit_dump(&self) -> Result<(), Error> {
-        let refused = self.db.admit_database().err();
-        let unarmed = matches!(refused, Some(write::Error::Unarmed(_)));
-        let Some(refused) = refused.map(|e| self.write_error(super::TxnId::NONE, e)) else {
+        if self.db.admit_database().is_ok() {
             return Ok(());
-        };
-        let unread = |failure| {
-            if unarmed {
-                refused.clone()
-            } else {
-                Error::storage(failure)
-            }
+        }
+        let quarantined = || {
+            let e = write::Error::admitted(Quarantine::Database);
+            self.write_error(super::TxnId::NONE, e)
         };
         let page = |e: storage::PageError| match e.damage {
-            storage::Damage::Unreadable => unread(Failure::Page(e)),
-            _ => refused.clone(),
+            storage::Damage::Unreadable => Error::storage(Failure::Page(e)),
+            _ => quarantined(),
         };
+        self.pager.check_reads().map_err(|e| match e {
+            storage::Uncheckable::Unread(why) => Error::storage(Failure::Unarmed(why)),
+            storage::Uncheckable::Damaged => quarantined(),
+        })?;
         let pages = (self.catalog.read_from(&self.pager, self.db.txns())).map_err(page)?;
         let log = self.pager.read_log(true);
         if let Some(e) = log.unread() {
-            return Err(unread(Failure::Log(e.clone())));
+            return Err(Error::storage(Failure::Log(e.clone())));
         }
         (self.db.txns().commit_log().unresolved(&self.pager)).map_err(page)?;
         for pid in pages {
             let checked = self.pager.check_page(pid, &log);
-            if !checked.map_err(|e| unread(Failure::Page(e)))?.is_empty() {
-                return Err(refused);
+            if !checked.map_err(page)?.is_empty() {
+                return Err(quarantined());
             }
         }
         Ok(())

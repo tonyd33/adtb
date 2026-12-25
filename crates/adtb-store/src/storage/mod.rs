@@ -45,7 +45,7 @@ pub use alloc::Reservation;
 #[cfg(any(test, feature = "testing"))]
 pub use archive::Status as ArchiveStatus;
 pub use archive::{Archiver, recycle_at_open};
-pub use arming::Unarmed;
+pub use arming::{Unarmed, Uncheckable};
 #[cfg(test)]
 pub use backup::Part;
 pub use backup::proof::{
