@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::ast::FnBody;
-use adtb_lang::kernel::{self, CaseArm, Const, Kind, Terms, Tm};
+use adtb_lang::kernel::{self, CaseArm, Const, Kind, Prim, Terms, Tm};
 use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::types::{Base, FnId, IntRange, RelRef, Ty, decimal_in_range};
 
@@ -12,7 +12,7 @@ use super::layout::batch_type;
 use super::frame::{Frame, Sel};
 use super::host::{HostCall, Hosts};
 use super::memory::{Arena, Grant};
-use super::prim::{self, Op};
+use super::prim::{self, Op, TextOp};
 use super::store::conv;
 use super::types::{At, base, ctors, field, key_fields};
 use super::value::{F32, F64, Val, mistyped};
@@ -34,51 +34,9 @@ pub(super) enum Ins {
         args: Vec<Opd>,
         dst: u32,
     },
-    Record {
-        fields: Vec<Opd>,
-        dst: u32,
-    },
-    /// Build the placeholder of fresh value occurrence `occurrence` from the values of `scope`.
-    Placeholder {
-        occurrence: u32,
-        scope: Vec<Opd>,
-        dst: u32,
-    },
-    /// Build constructor `ctor` from `fields`, already in the order a `Val::Ctor` holds them.
-    Ctor {
-        ctor: u32,
-        fields: Vec<Opd>,
-        dst: u32,
-    },
-    Field {
-        src: Opd,
-        at: At,
-        dst: u32,
-    },
-    /// The key of a row: one field's value, or the record of the fields at `at`, in name order.
-    Key {
-        src: Opd,
-        at: Vec<At>,
-        single: bool,
-        dst: u32,
-    },
-    Tag {
-        src: Opd,
-        dst: u32,
-    },
-    Singleton {
-        src: Opd,
-        dst: u32,
-    },
-    Union {
-        a: Opd,
-        b: Opd,
-        dst: u32,
-    },
-    /// The elements of a set whose constructor `keep` holds.
-    Restrict {
-        src: Opd,
-        keep: Vec<bool>,
+    /// Put the value `make` builds at each row in `dst`.
+    Make {
+        make: Make,
         dst: u32,
     },
     Bind {
@@ -126,6 +84,40 @@ pub(super) enum Ins {
     Unreachable,
 }
 
+/// A value built of a row's operands, which raises no fault.
+#[derive(Clone, Debug)]
+pub(super) enum Make {
+    Record(Vec<Opd>),
+    /// The placeholder of fresh value occurrence `occurrence` from the values of `scope`.
+    Placeholder {
+        occurrence: u32,
+        scope: Vec<Opd>,
+    },
+    /// Constructor `ctor` of `fields`, already in the order a `Val::Ctor` holds them.
+    Ctor {
+        ctor: u32,
+        fields: Vec<Opd>,
+    },
+    Field {
+        src: Opd,
+        at: At,
+    },
+    /// The key of a row: one field's value, or the record of the fields at `at`, in name order.
+    Key {
+        src: Opd,
+        at: Vec<At>,
+        single: bool,
+    },
+    Tag(Opd),
+    Singleton(Opd),
+    Union(Opd, Opd),
+    /// The elements of a set whose constructor `keep` holds.
+    Restrict {
+        src: Opd,
+        keep: Vec<bool>,
+    },
+}
+
 /// Instructions, and the operand holding their value once they have run.
 #[derive(Clone, Debug)]
 pub(super) struct Block {
@@ -148,7 +140,7 @@ impl Regs {
     /// Hold the bytes of `args` of the grant of `sh` as long as these registers, when `op` joins
     /// them into one value.
     fn charge_join(&self, op: &Op, args: &[&Val], sh: &Shared) -> Result<(), Error> {
-        if !matches!(op, Op::ConcatText | Op::ConcatBytes) {
+        if !matches!(op, Op::Text(TextOp::ConcatText | TextOp::ConcatBytes)) {
             return Ok(());
         }
         let Some(grant) = &sh.grant else {
@@ -160,6 +152,13 @@ impl Regs {
             .get_or_insert_with(|| grant.arena())
             .grow(bytes)
     }
+}
+
+/// What the instructions of one evaluation read and write besides the rows selected.
+struct Running<'f> {
+    frame: &'f mut Frame,
+    regs: Regs,
+    sh: &'f Shared,
 }
 
 /// Where faults of rows go while they run.
@@ -195,6 +194,16 @@ impl Catch {
     /// Returns the faults caught so far, each with its row, in the order they were caught.
     pub fn faults(&self) -> &[(u32, Fault)] {
         &self.faults
+    }
+
+    /// Fault every row of `sel` with `f`, leaving none.
+    fn fault_all(&mut self, sel: &mut Sel, f: Fault) -> Result<(), Error> {
+        let since = self.faults.len();
+        for &r in sel.iter() {
+            self.fault(r, f)?;
+        }
+        self.drop_faulted(since, sel);
+        Ok(())
     }
 
     /// Remove from `sel` the rows faulted since the catch held `since` faults.
@@ -286,12 +295,13 @@ impl Code {
         catch: &mut Catch,
         sh: &Shared,
     ) -> Result<Vec<(u32, Val)>, Error> {
-        let mut regs = Regs(vec![Vec::new(); self.regs as usize], RefCell::new(None));
-        self.run(&self.block, f, &mut regs, sel, catch, sh)?;
-        Ok(sel
-            .iter()
-            .map(|&r| (r, self.get(self.block.out, f, &regs, r).clone()))
-            .collect())
+        let mut on = Running {
+            frame: f,
+            regs: Regs(vec![Vec::new(); self.regs as usize], RefCell::new(None)),
+            sh,
+        };
+        self.run(&self.block, &mut on, sel, catch)?;
+        Ok(self.column(self.block.out, &on, sel))
     }
 
     /// Evaluate the expression at one row of a frame of one row.
@@ -325,12 +335,19 @@ impl Code {
         Ok(v.pop().expect("a row with no catch keeps its value").1)
     }
 
-    fn get<'a>(&'a self, o: Opd, f: &'a Frame, regs: &'a Regs, row: u32) -> &'a Val {
+    fn get<'a>(&'a self, o: Opd, on: &'a Running<'_>, row: u32) -> &'a Val {
         match o {
-            Opd::Var(v) => f.get(v, row),
-            Opd::Reg(r) => &regs.0[r as usize][row as usize],
+            Opd::Var(v) => on.frame.get(v, row),
+            Opd::Reg(r) => &on.regs.0[r as usize][row as usize],
             Opd::Lit(i) => &self.lits[i as usize],
         }
+    }
+
+    /// Returns the value of `o` at each row of `sel`, by row.
+    fn column(&self, o: Opd, on: &Running<'_>, sel: &Sel) -> Vec<(u32, Val)> {
+        sel.iter()
+            .map(|&r| (r, self.get(o, on, r).clone()))
+            .collect()
     }
 
     fn put(regs: &mut Regs, len: usize, dst: u32, vals: Vec<(u32, Val)>) {
@@ -343,199 +360,55 @@ impl Code {
         }
     }
 
-    /// Evaluate `each` at every row of `sel`; drop rows whose evaluation faults.
+    /// Returns what `each` gives at every row of `sel`, by row.
     fn map<'a>(
         &'a self,
-        f: &'a Frame,
-        regs: &'a Regs,
-        sel: &mut Sel,
-        catch: &mut Catch,
-        mut each: impl FnMut(&dyn Fn(Opd) -> &'a Val) -> Result<Result<Val, Fault>, Error>,
+        on: &'a Running<'_>,
+        sel: &Sel,
+        mut each: impl FnMut(&dyn Fn(Opd) -> &'a Val) -> Result<Val, Error>,
     ) -> Result<Vec<(u32, Val)>, Error> {
-        let since = catch.faults().len();
         let mut out = Vec::with_capacity(sel.len());
-        for &r in sel.iter() {
-            let get = |o: Opd| self.get(o, f, regs, r);
-            match each(&get)? {
-                Ok(v) => out.push((r, v)),
-                Err(fault) => catch.fault(r, fault)?,
-            }
+        for &r in sel {
+            out.push((r, each(&|o| self.get(o, on, r))?));
         }
-        catch.drop_faulted(since, sel);
         Ok(out)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per instruction; each arm would have to be a function"
-    )]
     fn run(
         &self,
         b: &Block,
-        f: &mut Frame,
-        regs: &mut Regs,
+        on: &mut Running<'_>,
         sel: &mut Sel,
         catch: &mut Catch,
-        sh: &Shared,
     ) -> Result<(), Error> {
-        let len = f.len();
+        let len = on.frame.len();
         for ins in &b.ins {
             if sel.is_empty() {
                 return Ok(());
             }
             match ins {
                 Ins::Prim { op, args, dst } => {
-                    let mut xs: Vec<&Val> = Vec::with_capacity(args.len());
-                    let since = catch.faults().len();
-                    let mut out = Vec::with_capacity(sel.len());
-                    for &r in sel.iter() {
-                        xs.clear();
-                        xs.extend(args.iter().map(|o| self.get(*o, f, regs, r)));
-                        regs.charge_join(op, &xs, sh)?;
-                        if op.prints()
-                            && let Some(d) = &sh.draws
-                            && d.record(xs[0])
-                        {
-                            out.push((r, Val::Text(Arc::from(""))));
-                            continue;
-                        }
-                        match prim::apply(op, &xs)? {
-                            Ok(v) => out.push((r, v)),
-                            Err(fault) => catch.fault(r, fault)?,
-                        }
-                    }
-                    drop(xs);
-                    catch.drop_faulted(since, sel);
-                    Code::put(regs, len, *dst, out);
+                    let out = self.prim(op, args, on, sel, catch)?;
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
-                Ins::Record { fields, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        Ok(Ok(Val::record(
-                            fields.iter().map(|o| get(*o).clone()).collect(),
-                        )))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Placeholder {
-                    occurrence,
-                    scope,
-                    dst,
-                } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        let p = Val::Placeholder {
-                            occurrence: *occurrence,
-                            scope: scope.iter().map(|o| get(*o).clone()).collect(),
-                        };
-                        Ok(Ok(match sh.draws.as_ref().and_then(|d| d.drawn(&p)) {
-                            Some(v) => v.clone(),
-                            None => p,
-                        }))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Ctor { ctor, fields, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        Ok(Ok(Val::ctor(
-                            *ctor,
-                            fields.iter().map(|o| get(*o).clone()).collect(),
-                        )))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Field { src, at, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        let v = get(*src);
-                        let i = match v {
-                            Val::Ctor(..) => at.of(v.ctor_of()?)?,
-                            _ => at.of(0)?,
-                        };
-                        Ok(Ok(v.fields()?[i].clone()))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Key {
-                    src,
-                    at,
-                    single,
-                    dst,
-                } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        let v = get(*src);
-                        let c = v.ctor_of()?;
-                        let fs = v.fields()?;
-                        let mut ks: Vec<Val> = at
-                            .iter()
-                            .map(|a| {
-                                let at = a.of(c)?;
-                                fs.get(at)
-                                    .cloned()
-                                    .ok_or_else(|| mistyped("a value with the key's fields", v))
-                            })
-                            .collect::<Result<_, Error>>()?;
-                        Ok(Ok(if *single {
-                            ks.pop().expect("a key has a field")
-                        } else {
-                            Val::record(ks)
-                        }))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Tag { src, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        Ok(Ok(Val::tag(get(*src).ctor_of()?)))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Singleton { src, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        Ok(Ok(Val::set(BTreeSet::from([get(*src).clone()]))))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Union { a, b, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        let (x, y) = (get(*a).as_set()?, get(*b).as_set()?);
-                        Ok(Ok(if y.is_empty() {
-                            get(*a).clone()
-                        } else if x.is_empty() {
-                            get(*b).clone()
-                        } else {
-                            Val::set(x.union(y).cloned().collect())
-                        }))
-                    })?;
-                    Code::put(regs, len, *dst, out);
-                }
-                Ins::Restrict { src, keep, dst } => {
-                    let out = self.map(f, regs, sel, catch, |get| {
-                        let mut kept = BTreeSet::new();
-                        for v in get(*src).as_set()? {
-                            let c = v.ctor_of()?;
-                            let kept_ctor = keep.get(c as usize).copied();
-                            if kept_ctor.ok_or_else(|| mistyped("a constructor of the set", v))? {
-                                kept.insert(v.clone());
-                            }
-                        }
-                        Ok(Ok(Val::set(kept)))
-                    })?;
-                    Code::put(regs, len, *dst, out);
+                Ins::Make { make, dst } => {
+                    let out = self.make(make, on, sel)?;
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
                 Ins::Bind { var, src } => {
-                    let vals: Vec<(u32, Val)> = sel
-                        .iter()
-                        .map(|&r| (r, self.get(*src, f, regs, r).clone()))
-                        .collect();
-                    f.bind(*var, vals);
+                    let vals = self.column(*src, on, sel);
+                    on.frame.bind(*var, vals);
                 }
                 Ins::Narrow { src, ctor, var } => {
                     let mut vals = Vec::with_capacity(sel.len());
                     for &r in sel.iter() {
-                        let v = self.get(*src, f, regs, r);
+                        let v = self.get(*src, on, r);
                         if v.ctor_of()? != *ctor {
                             return Err(Broken::Unreachable.into());
                         }
                         vals.push((r, v.clone()));
                     }
-                    f.bind(*var, vals);
+                    on.frame.bind(*var, vals);
                 }
                 Ins::If {
                     cond,
@@ -546,102 +419,46 @@ impl Code {
                     let Split {
                         holds: mut t,
                         fails: mut e,
-                    } = split_bool(sel, |r| self.get(*cond, f, regs, r).truth())?;
+                    } = split_bool(sel, |r| self.get(*cond, on, r).truth())?;
                     let since = catch.faults().len();
                     let mut out = Vec::new();
                     for (blk, s) in [(then, &mut t), (els, &mut e)] {
-                        self.run(blk, f, regs, s, catch, sh)?;
-                        out.extend(
-                            s.iter()
-                                .map(|&r| (r, self.get(blk.out, f, regs, r).clone())),
-                        );
+                        self.run(blk, on, s, catch)?;
+                        out.extend(self.column(blk.out, on, s));
                     }
                     catch.drop_faulted(since, sel);
-                    Code::put(regs, len, *dst, out);
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
                 Ins::Case { scrut, arms, dst } => {
-                    let mut by: Vec<Sel> = vec![Vec::new(); arms.len()];
-                    for &r in sel.iter() {
-                        let c = self.get(*scrut, f, regs, r).ctor_of()?;
-                        super::arm(arms, c)?;
-                        by[c as usize].push(r);
-                    }
-                    let since = catch.faults().len();
-                    let mut out = Vec::new();
-                    for (c, mut s) in by.into_iter().enumerate() {
-                        if s.is_empty() {
-                            continue;
-                        }
-                        let (var, blk) = super::arm(arms, c as u32)?;
-                        let vals: Vec<(u32, Val)> = s
-                            .iter()
-                            .map(|&r| (r, self.get(*scrut, f, regs, r).clone()))
-                            .collect();
-                        f.bind(*var, vals);
-                        self.run(blk, f, regs, &mut s, catch, sh)?;
-                        out.extend(
-                            s.iter()
-                                .map(|&r| (r, self.get(blk.out, f, regs, r).clone())),
-                        );
-                    }
-                    catch.drop_faulted(since, sel);
-                    Code::put(regs, len, *dst, out);
+                    let out = self.case(*scrut, arms, on, sel, catch)?;
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
                 Ins::Try { body, dst } => {
-                    let mut inner = Catch::on();
-                    let mut s = sel.clone();
-                    self.run(body, f, regs, &mut s, &mut inner, sh)?;
-                    let mut out: Vec<(u32, Val)> = s
-                        .iter()
-                        .map(|&r| {
-                            (
-                                r,
-                                Val::ctor(ctor::OK, vec![self.get(body.out, f, regs, r).clone()]),
-                            )
-                        })
-                        .collect();
-                    out.extend(
-                        inner
-                            .faults()
-                            .iter()
-                            .map(|(r, x)| (*r, Val::ctor(ctor::ERR, vec![Val::tag(x.ctor())]))),
-                    );
-                    Code::put(regs, len, *dst, out);
+                    let out = self.caught(body, on, sel)?;
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
                 Ins::Caller { dst } => {
-                    let c = sh.caller.clone().ok_or(Error::NoCaller)?;
+                    let c = on.sh.caller.clone().ok_or(Error::NoCaller)?;
                     let out = sel.iter().map(|&r| (r, c.clone())).collect();
-                    Code::put(regs, len, *dst, out);
+                    Code::put(&mut on.regs, len, *dst, out);
                 }
                 Ins::Host { call, args, dst } => {
                     let rows: Vec<Vec<&Val>> = sel
                         .iter()
-                        .map(|&r| args.iter().map(|o| self.get(*o, f, regs, r)).collect())
+                        .map(|&r| args.iter().map(|o| self.get(*o, on, r)).collect())
                         .collect();
-                    match call.call(&sh.hosts, &rows)? {
+                    match call.call(&on.sh.hosts, &rows)? {
                         Ok(vals) => {
                             let out = sel.iter().copied().zip(vals).collect();
-                            Code::put(regs, len, *dst, out);
+                            Code::put(&mut on.regs, len, *dst, out);
                         }
-                        Err(fault) => {
-                            let since = catch.faults().len();
-                            for &r in sel.iter() {
-                                catch.fault(r, fault)?;
-                            }
-                            catch.drop_faulted(since, sel);
-                        }
+                        Err(fault) => catch.fault_all(sel, fault)?,
                     }
                 }
-                Ins::Fault(fault) => {
-                    let since = catch.faults().len();
-                    for &r in sel.iter() {
-                        catch.fault(r, *fault)?;
-                    }
-                    catch.drop_faulted(since, sel);
-                }
+                Ins::Fault(fault) => catch.fault_all(sel, *fault)?,
                 Ins::Reject { msg } => {
                     if let Some(&r) = sel.first() {
-                        let t = self.get(*msg, f, regs, r).as_text()?;
+                        let t = self.get(*msg, on, r).as_text()?;
                         return Err(Error::Rejected {
                             source: String::new(),
                             line: 0,
@@ -655,6 +472,175 @@ impl Code {
             }
         }
         Ok(())
+    }
+
+    /// Returns `op` of `args` at each row of `sel`, dropping the rows it faults at.
+    fn prim(
+        &self,
+        op: &Op,
+        args: &[Opd],
+        on: &Running<'_>,
+        sel: &mut Sel,
+        catch: &mut Catch,
+    ) -> Result<Vec<(u32, Val)>, Error> {
+        let mut xs: Vec<&Val> = Vec::with_capacity(args.len());
+        let since = catch.faults().len();
+        let mut out = Vec::with_capacity(sel.len());
+        for &r in sel.iter() {
+            xs.clear();
+            xs.extend(args.iter().map(|o| self.get(*o, on, r)));
+            on.regs.charge_join(op, &xs, on.sh)?;
+            if op.prints()
+                && let Some(d) = &on.sh.draws
+                && d.record(xs[0])
+            {
+                out.push((r, Val::Text(Arc::from(""))));
+                continue;
+            }
+            match prim::apply(op, &xs)? {
+                Ok(v) => out.push((r, v)),
+                Err(fault) => catch.fault(r, fault)?,
+            }
+        }
+        catch.drop_faulted(since, sel);
+        Ok(out)
+    }
+
+    /// Returns the value `make` builds at each row of `sel`.
+    fn make(&self, make: &Make, on: &Running<'_>, sel: &Sel) -> Result<Vec<(u32, Val)>, Error> {
+        match make {
+            Make::Record(fields) => self.map(on, sel, |get| {
+                Ok(Val::record(
+                    fields.iter().map(|o| get(*o).clone()).collect(),
+                ))
+            }),
+            Make::Placeholder { occurrence, scope } => self.map(on, sel, |get| {
+                let p = Val::Placeholder {
+                    occurrence: *occurrence,
+                    scope: scope.iter().map(|o| get(*o).clone()).collect(),
+                };
+                Ok(match on.sh.draws.as_ref().and_then(|d| d.drawn(&p)) {
+                    Some(v) => v.clone(),
+                    None => p,
+                })
+            }),
+            Make::Ctor { ctor, fields } => self.map(on, sel, |get| {
+                Ok(Val::ctor(
+                    *ctor,
+                    fields.iter().map(|o| get(*o).clone()).collect(),
+                ))
+            }),
+            Make::Field { src, at } => self.map(on, sel, |get| {
+                let v = get(*src);
+                let i = match v {
+                    Val::Ctor(..) => at.of(v.ctor_of()?)?,
+                    _ => at.of(0)?,
+                };
+                Ok(v.fields()?[i].clone())
+            }),
+            Make::Key { src, at, single } => self.map(on, sel, |get| {
+                let v = get(*src);
+                let c = v.ctor_of()?;
+                let fs = v.fields()?;
+                let mut ks: Vec<Val> = at
+                    .iter()
+                    .map(|a| {
+                        let at = a.of(c)?;
+                        fs.get(at)
+                            .cloned()
+                            .ok_or_else(|| mistyped("a value with the key's fields", v))
+                    })
+                    .collect::<Result<_, Error>>()?;
+                Ok(if *single {
+                    ks.pop().expect("a key has a field")
+                } else {
+                    Val::record(ks)
+                })
+            }),
+            Make::Tag(src) => self.map(on, sel, |get| Ok(Val::tag(get(*src).ctor_of()?))),
+            Make::Singleton(src) => self.map(on, sel, |get| {
+                Ok(Val::set(BTreeSet::from([get(*src).clone()])))
+            }),
+            Make::Union(a, b) => self.map(on, sel, |get| {
+                let (x, y) = (get(*a).as_set()?, get(*b).as_set()?);
+                Ok(if y.is_empty() {
+                    get(*a).clone()
+                } else if x.is_empty() {
+                    get(*b).clone()
+                } else {
+                    Val::set(x.union(y).cloned().collect())
+                })
+            }),
+            Make::Restrict { src, keep } => self.map(on, sel, |get| {
+                let mut kept = BTreeSet::new();
+                for v in get(*src).as_set()? {
+                    let c = v.ctor_of()?;
+                    let kept_ctor = keep.get(c as usize).copied();
+                    if kept_ctor.ok_or_else(|| mistyped("a constructor of the set", v))? {
+                        kept.insert(v.clone());
+                    }
+                }
+                Ok(Val::set(kept))
+            }),
+        }
+    }
+
+    /// Returns the value of the arm each row of `sel` takes by the constructor of `scrut`, dropping
+    /// the rows that fault.
+    fn case(
+        &self,
+        scrut: Opd,
+        arms: &[Option<(u32, Block)>],
+        on: &mut Running<'_>,
+        sel: &mut Sel,
+        catch: &mut Catch,
+    ) -> Result<Vec<(u32, Val)>, Error> {
+        let mut by: Vec<Sel> = vec![Vec::new(); arms.len()];
+        for &r in sel.iter() {
+            let c = self.get(scrut, on, r).ctor_of()?;
+            super::arm(arms, c)?;
+            by[c as usize].push(r);
+        }
+        let since = catch.faults().len();
+        let mut out = Vec::new();
+        for (c, mut s) in by.into_iter().enumerate() {
+            if s.is_empty() {
+                continue;
+            }
+            let (var, blk) = super::arm(arms, c as u32)?;
+            let vals = self.column(scrut, on, &s);
+            on.frame.bind(*var, vals);
+            self.run(blk, on, &mut s, catch)?;
+            out.extend(self.column(blk.out, on, &s));
+        }
+        catch.drop_faulted(since, sel);
+        Ok(out)
+    }
+
+    /// Returns `body` at each row of `sel` as `Ok` its value, or `Err` the fault it raises.
+    fn caught(
+        &self,
+        body: &Block,
+        on: &mut Running<'_>,
+        sel: &Sel,
+    ) -> Result<Vec<(u32, Val)>, Error> {
+        let mut inner = Catch::on();
+        let mut s = sel.clone();
+        self.run(body, on, &mut s, &mut inner)?;
+        let mut out: Vec<(u32, Val)> = s
+            .iter()
+            .map(|&r| {
+                let v = self.get(body.out, on, r).clone();
+                (r, Val::ctor(ctor::OK, vec![v]))
+            })
+            .collect();
+        out.extend(
+            inner
+                .faults()
+                .iter()
+                .map(|(r, x)| (*r, Val::ctor(ctor::ERR, vec![Val::tag(x.ctor())]))),
+        );
+        Ok(out)
     }
 }
 
@@ -677,6 +663,17 @@ impl Emit {
     fn reg(&mut self) -> u32 {
         self.regs += 1;
         self.regs - 1
+    }
+
+    /// Push the instruction `of` makes of a new register. Returns the register.
+    fn put(&mut self, ins: &mut Vec<Ins>, of: impl FnOnce(u32) -> Ins) -> Opd {
+        let dst = self.reg();
+        ins.push(of(dst));
+        Opd::Reg(dst)
+    }
+
+    fn make(&mut self, ins: &mut Vec<Ins>, make: Make) -> Opd {
+        self.put(ins, |dst| Ins::Make { make, dst })
     }
 
     fn lit(&mut self, v: Val) -> Opd {
@@ -783,10 +780,16 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per term kind; each arm would have to be its own emitter"
-    )]
+    /// Returns the operands of `xs`, compiled in order.
+    fn exprs<'t>(
+        &self,
+        e: &mut Emit,
+        ins: &mut Vec<Ins>,
+        xs: impl IntoIterator<Item = &'t Tm>,
+    ) -> Result<Vec<Opd>, Error> {
+        xs.into_iter().map(|x| self.expr(e, ins, *x)).collect()
+    }
+
     fn expr(&self, e: &mut Emit, ins: &mut Vec<Ins>, t: Tm) -> Result<Opd, Error> {
         kernel::validate_node(self.schema, self.terms, t).map_err(Broken::IllTyped)?;
         let ty = self.terms.ty(t);
@@ -800,92 +803,34 @@ impl<'a> Compiler<'a> {
                     e.at.insert(t, opd);
                     opd
                 }
-                (None, Err(fault)) => {
-                    let dst = e.reg();
-                    ins.push(Ins::Fault(fault));
-                    Opd::Reg(dst)
-                }
+                (None, Err(fault)) => e.put(ins, |_| Ins::Fault(fault)),
             },
-            Kind::Prim(p, xs) => {
-                let args: Vec<Opd> = xs
-                    .iter()
-                    .map(|x| self.expr(e, ins, *x))
-                    .collect::<Result<_, _>>()?;
-                let tys: Vec<Ty> = xs.iter().map(|x| self.terms.ty(*x).clone()).collect();
-                let consts: Vec<Option<Val>> = args
-                    .iter()
-                    .map(|a| match a {
-                        Opd::Lit(i) => Some(e.lits[*i as usize].clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let op = prim::choose(self.schema, p.clone(), &tys, &consts, ty)?;
-                let dst = e.reg();
-                ins.push(Ins::Prim { op, args, dst });
-                Opd::Reg(dst)
-            }
+            Kind::Prim(p, xs) => self.prim(e, ins, p, xs, ty)?,
             Kind::Record(fs) => {
-                let fields = fs
-                    .iter()
-                    .map(|(_, x)| self.expr(e, ins, *x))
-                    .collect::<Result<_, _>>()?;
-                let dst = e.reg();
-                ins.push(Ins::Record { fields, dst });
-                Opd::Reg(dst)
+                let fields = self.exprs(e, ins, fs.iter().map(|(_, x)| x))?;
+                e.make(ins, Make::Record(fields))
             }
             Kind::Placeholder {
                 occurrence, scope, ..
             } => {
-                let scope = scope
-                    .iter()
-                    .map(|x| self.expr(e, ins, *x))
-                    .collect::<Result<_, _>>()?;
-                let dst = e.reg();
-                ins.push(Ins::Placeholder {
-                    occurrence: *occurrence,
-                    scope,
-                    dst,
-                });
-                Opd::Reg(dst)
+                let scope = self.exprs(e, ins, scope)?;
+                let occurrence = *occurrence;
+                e.make(ins, Make::Placeholder { occurrence, scope })
             }
             Kind::Ctor { ctor, fields } => {
-                let given: Vec<(String, Opd)> = fields
-                    .iter()
-                    .map(|(n, x)| Ok((n.clone(), self.expr(e, ins, *x)?)))
-                    .collect::<Result<_, Error>>()?;
-                let order = match repr(self.schema, ty) {
-                    Ty::Data { .. } => ctors(self.schema, ty)
-                        .expect("a constructor's data type is a sum")
-                        .swap_remove(*ctor as usize)
-                        .into_iter()
-                        .map(|(n, _)| n)
-                        .collect(),
-                    _ => given.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-                };
-                let fields = order
-                    .iter()
-                    .map(|n| {
-                        given
-                            .iter()
-                            .find(|(g, _)| g == n)
-                            .map(|(_, o)| *o)
-                            .expect("a constructor is given every field it declares")
-                    })
-                    .collect();
-                let dst = e.reg();
-                ins.push(Ins::Ctor {
-                    ctor: *ctor,
-                    fields,
-                    dst,
-                });
-                Opd::Reg(dst)
+                let fields = self.ctor_fields(e, ins, *ctor, fields, ty)?;
+                e.make(
+                    ins,
+                    Make::Ctor {
+                        ctor: *ctor,
+                        fields,
+                    },
+                )
             }
             Kind::Field(x, name) => {
                 let at = field(self.schema, self.terms.ty(*x), name)?;
                 let src = self.expr(e, ins, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Field { src, at, dst });
-                Opd::Reg(dst)
+                e.make(ins, Make::Field { src, at })
             }
             Kind::Key(x) => {
                 let Ty::Key {
@@ -897,35 +842,22 @@ impl<'a> Compiler<'a> {
                 };
                 let (at, single) = key_fields(self.schema, *rel, self.terms.ty(*x))?;
                 let src = self.expr(e, ins, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Key {
-                    src,
-                    at,
-                    single,
-                    dst,
-                });
-                Opd::Reg(dst)
+                e.make(ins, Make::Key { src, at, single })
             }
             Kind::KeyOf(_, x) => self.expr(e, ins, *x)?,
             Kind::Tag(x) => {
                 let src = self.expr(e, ins, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Tag { src, dst });
-                Opd::Reg(dst)
+                e.make(ins, Make::Tag(src))
             }
             Kind::Singleton(x) => {
                 let src = self.expr(e, ins, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Singleton { src, dst });
-                Opd::Reg(dst)
+                e.make(ins, Make::Singleton(src))
             }
             Kind::EmptySet => e.lit(Val::empty_set()),
             Kind::Union(a, b) => {
                 let a = self.expr(e, ins, *a)?;
                 let b = self.expr(e, ins, *b)?;
-                let dst = e.reg();
-                ins.push(Ins::Union { a, b, dst });
-                Opd::Reg(dst)
+                e.make(ins, Make::Union(a, b))
             }
             Kind::Restrict(x, set) => {
                 let elem = super::types::elem(self.schema, self.terms.ty(*x))
@@ -936,9 +868,7 @@ impl<'a> Compiler<'a> {
                     keep[*c as usize] = true;
                 }
                 let src = self.expr(e, ins, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Restrict { src, keep, dst });
-                Opd::Reg(dst)
+                e.make(ins, Make::Restrict { src, keep })
             }
             Kind::Let(v, a, b) => {
                 let src = self.expr(e, ins, *a)?;
@@ -949,74 +879,23 @@ impl<'a> Compiler<'a> {
                 let cond = self.expr(e, ins, *c)?;
                 let then = self.block(e, *a)?;
                 let els = self.block(e, *b)?;
-                let dst = e.reg();
-                ins.push(Ins::If {
+                e.put(ins, |dst| Ins::If {
                     cond,
                     then,
                     els,
                     dst,
-                });
-                Opd::Reg(dst)
+                })
             }
-            Kind::Case { scrutinee, arms }
-                if let [CaseArm { ctor, var: v, body }] = arms
-                    .iter()
-                    .filter(|a| !self.terms.kind(a.body).is_unreachable())
-                    .collect::<Vec<_>>()[..] =>
-            {
-                let src = self.expr(e, ins, *scrutinee)?;
-                ins.push(Ins::Narrow {
-                    src,
-                    ctor: *ctor,
-                    var: v.0,
-                });
-                self.expr(e, ins, *body)?
-            }
-            Kind::Case { scrutinee, arms } => {
-                let sty = self.terms.ty(*scrutinee);
-                let n = ctors(self.schema, sty).map_or(0, |c| c.len());
-                let scrut = self.expr(e, ins, *scrutinee)?;
-                let mut compiled = vec![None; n];
-                for CaseArm {
-                    ctor: c,
-                    var: v,
-                    body,
-                } in arms
-                {
-                    compiled[*c as usize] = Some((v.0, self.block(e, *body)?));
-                }
-                let dst = e.reg();
-                ins.push(Ins::Case {
-                    scrut,
-                    arms: compiled,
-                    dst,
-                });
-                Opd::Reg(dst)
-            }
+            Kind::Case { scrutinee, arms } => self.case(e, ins, *scrutinee, arms)?,
             Kind::Try(x) => {
                 let body = self.block(e, *x)?;
-                let dst = e.reg();
-                ins.push(Ins::Try { body, dst });
-                Opd::Reg(dst)
+                e.put(ins, |dst| Ins::Try { body, dst })
             }
-            Kind::Caller => {
-                let dst = e.reg();
-                ins.push(Ins::Caller { dst });
-                Opd::Reg(dst)
-            }
+            Kind::Caller => e.put(ins, |dst| Ins::Caller { dst }),
             Kind::Call { func, args, .. } => {
-                let call = self.host(*func, args, ty)?;
-                let args = args
-                    .iter()
-                    .map(|x| self.expr(e, ins, *x))
-                    .collect::<Result<_, _>>()?;
-                let dst = e.reg();
-                ins.push(Ins::Host {
-                    call: Box::new(call),
-                    args,
-                    dst,
-                });
-                Opd::Reg(dst)
+                let call = Box::new(self.host(*func, args, ty)?);
+                let args = self.exprs(e, ins, args)?;
+                e.put(ins, |dst| Ins::Host { call, args, dst })
             }
             Kind::Reject(m) => {
                 let msg = self.expr(e, ins, *m)?;
@@ -1061,6 +940,104 @@ impl<'a> Compiler<'a> {
                 )));
             }
         })
+    }
+
+    /// Compile primitive `p` of `xs` at result type `ty`, chosen by their types and literals.
+    fn prim(
+        &self,
+        e: &mut Emit,
+        ins: &mut Vec<Ins>,
+        p: &Prim,
+        xs: &[Tm],
+        ty: &Ty,
+    ) -> Result<Opd, Error> {
+        let args = self.exprs(e, ins, xs)?;
+        let tys: Vec<Ty> = xs.iter().map(|x| self.terms.ty(*x).clone()).collect();
+        let consts: Vec<Option<Val>> = args
+            .iter()
+            .map(|a| match a {
+                Opd::Lit(i) => Some(e.lits[*i as usize].clone()),
+                _ => None,
+            })
+            .collect();
+        let op = prim::choose(self.schema, p.clone(), &tys, &consts, ty)?;
+        Ok(e.put(ins, |dst| Ins::Prim { op, args, dst }))
+    }
+
+    /// Returns the operands of `fields`, compiled in the order given, in the order constructor
+    /// `ctor` of `ty` declares them.
+    fn ctor_fields(
+        &self,
+        e: &mut Emit,
+        ins: &mut Vec<Ins>,
+        ctor: u32,
+        fields: &[(String, Tm)],
+        ty: &Ty,
+    ) -> Result<Vec<Opd>, Error> {
+        let given: Vec<(String, Opd)> = fields
+            .iter()
+            .map(|(n, x)| Ok((n.clone(), self.expr(e, ins, *x)?)))
+            .collect::<Result<_, Error>>()?;
+        let order = match repr(self.schema, ty) {
+            Ty::Data { .. } => ctors(self.schema, ty)
+                .expect("a constructor's data type is a sum")
+                .swap_remove(ctor as usize)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect(),
+            _ => given.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+        };
+        Ok(order
+            .iter()
+            .map(|n| {
+                given
+                    .iter()
+                    .find(|(g, _)| g == n)
+                    .map(|(_, o)| *o)
+                    .expect("a constructor is given every field it declares")
+            })
+            .collect())
+    }
+
+    /// Compile a `case` of `scrutinee`. One with a single reachable arm runs that arm in place,
+    /// after a check of the constructor.
+    fn case(
+        &self,
+        e: &mut Emit,
+        ins: &mut Vec<Ins>,
+        scrutinee: Tm,
+        arms: &[CaseArm<Tm>],
+    ) -> Result<Opd, Error> {
+        let reachable: Vec<_> = arms
+            .iter()
+            .filter(|a| !self.terms.kind(a.body).is_unreachable())
+            .collect();
+        if let [CaseArm { ctor, var: v, body }] = reachable[..] {
+            let src = self.expr(e, ins, scrutinee)?;
+            ins.push(Ins::Narrow {
+                src,
+                ctor: *ctor,
+                var: v.0,
+            });
+            return self.expr(e, ins, *body);
+        }
+        let sty = self.terms.ty(scrutinee);
+        let n = ctors(self.schema, sty).map_or(0, |c| c.len());
+        let scrut = self.expr(e, ins, scrutinee)?;
+        let mut compiled = vec![None; n];
+        for CaseArm {
+            ctor: c,
+            var: v,
+            body,
+        } in arms
+        {
+            compiled[*c as usize] = Some((v.0, self.block(e, *body)?));
+        }
+        Ok(e.put(ins, |dst| Ins::Case {
+            scrut,
+            arms: compiled,
+            dst,
+        }))
     }
 }
 

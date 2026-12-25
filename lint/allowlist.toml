@@ -279,10 +279,6 @@
 
 [size_expects]
 "crates/adtb-conformance/src/scripted/session.rs" = 2
-"crates/adtb-exec/src/exec/code.rs" = 2
-"crates/adtb-exec/src/exec/prim/mod.rs" = 1
-"crates/adtb-exec/src/plan/lower/mod.rs" = 1
-"crates/adtb-exec/src/plan/lower/probe.rs" = 1
 "crates/adtb-heap/src/heap/tests/row_damage.rs" = 1
 "crates/adtb-lang/src/evolve/model/apply.rs" = 1
 "crates/adtb-lang/src/evolve/model/op.rs" = 1

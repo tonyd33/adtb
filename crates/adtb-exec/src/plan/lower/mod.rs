@@ -718,7 +718,6 @@ impl Planner<'_> {
         out
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn eval(&mut self, t: Tm) -> Result<Eval, Error> {
         self.refuse(t)?;
         if self.scalar(t) {
@@ -741,23 +740,7 @@ impl Planner<'_> {
                 let body = Eval::If(c, Box::new(self.eval(a)?), Box::new(self.eval(b)?));
                 Ok(wrap_eval(lets, body))
             }
-            Kind::Case { scrutinee, arms } => {
-                let (lets, s) = self.lift_eval(scrutinee)?;
-                let mut out = Vec::new();
-                for CaseArm {
-                    ctor: c,
-                    var: v,
-                    body: a,
-                } in arms
-                {
-                    out.push(CaseArm {
-                        ctor: c,
-                        var: v,
-                        body: self.eval(a)?,
-                    });
-                }
-                Ok(wrap_eval(lets, Eval::Case(s, out)))
-            }
+            Kind::Case { scrutinee, arms } => self.case(scrutinee, arms),
             Kind::Try(e) => Ok(Eval::Try(Box::new(self.eval(e)?))),
             Kind::At {
                 instant,
@@ -778,34 +761,11 @@ impl Planner<'_> {
                 Ok(wrap_eval(lets, Eval::Lookup(lookup)))
             }
             Kind::Agg {
-                op: Agg::User(a),
-                var,
-                source,
-                body,
-            } => {
-                let sink = Sink::Fold {
-                    var,
-                    body: self.eval(body)?,
-                    fold: self.fold(a, &ty)?,
-                };
-                self.query(source, sink, Some(&[body]))
-            }
-            Kind::Agg {
                 op,
                 var,
                 source,
                 body,
-            } => {
-                let body_ty = self.ty(body);
-                let sink = Sink::Agg {
-                    op,
-                    var,
-                    body: self.eval(body)?,
-                    ty,
-                    body_ty,
-                };
-                self.query(source, sink, Some(&[body]))
-            }
+            } => self.aggregate(op, var, source, body, ty),
             Kind::Exists(s) => self.query(s, Sink::Exists, Some(&[])),
             Kind::IsEmpty(s) => self.query(s, Sink::IsEmpty, Some(&[])),
             Kind::Group { var, source, by } => {
@@ -889,6 +849,46 @@ impl Planner<'_> {
                 .expression(t, &ty)?
                 .ok_or_else(|| Broken::Unplanned(t).into()),
         }
+    }
+
+    fn case(&mut self, scrutinee: Tm, arms: Vec<CaseArm<Tm>>) -> Result<Eval, Error> {
+        let (lets, s) = self.lift_eval(scrutinee)?;
+        let mut out = Vec::new();
+        for CaseArm { ctor, var, body } in arms {
+            out.push(CaseArm {
+                ctor,
+                var,
+                body: self.eval(body)?,
+            });
+        }
+        Ok(wrap_eval(lets, Eval::Case(s, out)))
+    }
+
+    /// Plan the aggregate `op`, of result type `ty`, of `body` over each `var` of `source`.
+    fn aggregate(
+        &mut self,
+        op: Agg,
+        var: Var,
+        source: Tm,
+        body: Tm,
+        ty: Ty,
+    ) -> Result<Eval, Error> {
+        let folded = self.eval(body)?;
+        let sink = match op {
+            Agg::User(a) => Sink::Fold {
+                var,
+                body: folded,
+                fold: self.fold(a, &ty)?,
+            },
+            Agg::Count | Agg::Sum | Agg::Min | Agg::Max | Agg::Avg => Sink::Agg {
+                op,
+                var,
+                body: folded,
+                ty,
+                body_ty: self.ty(body),
+            },
+        };
+        self.query(source, sink, Some(&[body]))
     }
 
     /// Plan `t` as a query of its elements when it is a set a chain streams, or else as an

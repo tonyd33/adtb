@@ -17,7 +17,10 @@ use super::code::{Compiler, Shared};
 use super::frame::Frame;
 use super::ir::AggOp;
 use super::join::spilled_var;
-use super::prim::{Arith, Op, Width, apply};
+use super::prim::{
+    Arith, DecOp, DurationOp, FloatOp, IntOp, Op, PeriodOp, PointOp, SpanOp, TextOp, Width,
+    ZonedOp, apply,
+};
 use super::sink::aggregate;
 use super::spill::{put, record};
 use super::value::{F32, F64, Val};
@@ -134,51 +137,75 @@ fn broken_op(op: Op, xs: &[Val]) -> Broken {
 fn a_primitive_of_mistyped_operands_is_an_internal_error() {
     let day = Val::Duration(86_400_000_000);
     let cases = [
-        (Op::ConcatText, vec![Val::Int(1), Val::Int(2)], "text"),
         (
-            Op::ConcatBytes,
+            Op::Text(TextOp::ConcatText),
+            vec![Val::Int(1), Val::Int(2)],
+            "text",
+        ),
+        (
+            Op::Text(TextOp::ConcatBytes),
             vec![Val::text("a"), Val::text("b")],
             "bytes",
         ),
         (
-            Op::Int(Arith::Add, Width::I64),
+            Op::Int(IntOp::Arith(Arith::Add, Width::I64)),
             vec![Val::text("a"), Val::Int(1)],
             "an integer",
         ),
-        (Op::DecMul, vec![Val::Int(1), Val::Int(2)], "a decimal"),
-        (Op::DurAdd, vec![Val::Int(1), Val::Int(2)], "a duration"),
-        (Op::PeriodNeg, vec![Val::Int(1)], "a period"),
-        (Op::FloatNeg, vec![Val::Int(1)], "a float"),
         (
-            Op::PointShift { sub: false },
+            Op::Decimal(DecOp::Mul),
+            vec![Val::Int(1), Val::Int(2)],
+            "a decimal",
+        ),
+        (
+            Op::Duration(DurationOp::Add),
+            vec![Val::Int(1), Val::Int(2)],
+            "a duration",
+        ),
+        (Op::Period(PeriodOp::Neg), vec![Val::Int(1)], "a period"),
+        (Op::Float(FloatOp::Neg), vec![Val::Int(1)], "a float"),
+        (
+            Op::Point(PointOp::Shift { sub: false }),
             vec![Val::text("a"), day],
             "an instant or a date-time",
         ),
         (
-            Op::PointDiff,
+            Op::Point(PointOp::Diff),
             vec![Val::Instant(0), Val::DateTime(0)],
             "two instants or two date-times",
         ),
-        (Op::DateDiff, vec![Val::Int(1), Val::Int(2)], "two dates"),
-        (Op::ToInstant, vec![Val::Instant(0)], "a zoned date-time"),
         (
-            Op::Zoned { reject: false },
+            Op::Point(PointOp::DateDiff),
+            vec![Val::Int(1), Val::Int(2)],
+            "two dates",
+        ),
+        (
+            Op::Zoned(ZonedOp::ToInstant),
+            vec![Val::Instant(0)],
+            "a zoned date-time",
+        ),
+        (
+            Op::Zoned(ZonedOp::New { reject: false }),
             vec![Val::Date(0), Val::text("UTC"), Val::tag(0)],
             "a date-time",
         ),
         (
-            Op::InZone,
+            Op::Zoned(ZonedOp::InZone),
             vec![Val::Date(0), Val::text("UTC")],
             "an instant",
         ),
-        (Op::Start, vec![Val::Int(1)], "values with fields"),
         (
-            Op::AddPeriod { reject: false },
+            Op::Span(SpanOp::Start),
+            vec![Val::Int(1)],
+            "values with fields",
+        ),
+        (
+            Op::Point(PointOp::AddPeriod { reject: false }),
             vec![Val::Int(1), Val::Period { months: 1, days: 0 }, Val::tag(0)],
             "a date, a date-time or a zoned date-time",
         ),
         (
-            Op::Round { from: 2, to: 0 },
+            Op::Decimal(DecOp::Round { from: 2, to: 0 }),
             vec![Val::Decimal(150), Val::Int(0), Val::Int(0)],
             "a Rounding",
         ),
@@ -200,7 +227,7 @@ fn a_primitive_of_mistyped_operands_is_an_internal_error() {
 
 #[test]
 fn a_checked_primitive_of_mistyped_operands_is_an_internal_error_not_none() {
-    let op = Op::Checked(Box::new(Op::Int(Arith::Div, Width::I64)));
+    let op = Op::Checked(Box::new(Op::Int(IntOp::Arith(Arith::Div, Width::I64))));
     let found = Val::text("a");
     let what = broken_op(op, &[found.clone(), Val::Int(0)]);
     assert_eq!(
@@ -330,15 +357,21 @@ fn deferred_rows_binding_a_variable_twice_out_of_order_or_past_the_plan_are_rot(
 fn printing_a_value_not_of_its_form_is_an_internal_error() {
     let printed =
         |what: Broken, is: &str| matches!(what, Broken::Print(e) if e.message.contains(is));
-    let what = broken_op(Op::Print(Arc::new(Form::Base(Base::Text))), &[Val::Int(1)]);
+    let what = broken_op(
+        Op::Text(TextOp::Print(Arc::new(Form::Base(Base::Text)))),
+        &[Val::Int(1)],
+    );
     assert!(printed(what, "is text"));
-    let what = broken_op(Op::ToText(Arc::new(Form::Uuid)), &[Val::Int(1)]);
+    let what = broken_op(
+        Op::Text(TextOp::ToText(Arc::new(Form::Uuid))),
+        &[Val::Int(1)],
+    );
     assert!(printed(what, "is bytes"));
     let set = Form::Set {
         elem: Box::new(Form::Base(Base::I64)),
         nonempty: false,
     };
-    let what = broken_op(Op::Print(Arc::new(set)), &[Val::Int(1)]);
+    let what = broken_op(Op::Text(TextOp::Print(Arc::new(set))), &[Val::Int(1)]);
     assert!(printed(what, "is a set"));
 }
 
@@ -351,7 +384,7 @@ fn an_ordered_result_prints_its_elements_in_its_order() {
     let listed = Val::List(Arc::from([Val::Int(3), Val::Int(1), Val::Int(2)]));
     assert_eq!(
         Ok(Val::text("[3, 1, 2]")),
-        run(Op::Print(Arc::new(set)), &[listed])
+        run(Op::Text(TextOp::Print(Arc::new(set))), &[listed])
     );
 }
 

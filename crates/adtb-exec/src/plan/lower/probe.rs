@@ -29,6 +29,19 @@ struct Then<'a> {
     rest: Tm,
 }
 
+/// What a join runs around its probe: the steps before it, the conditions the probe may take over,
+/// and what follows those it leaves.
+struct Around<'a> {
+    pre: Vec<Step>,
+    prefix: &'a Movable,
+    rest: Tm,
+}
+
+/// Returns the rows a build of the constructors `ctors` is expected to keep past `filters`.
+fn kept_rows(ctors: &CtorSet, filters: &[(Slot, Moved)]) -> f64 {
+    ctors.len() as f64 * HEAP_ROWS * 0.5f64.powi(filters.len() as i32)
+}
+
 impl Planner<'_> {
     /// Returns the lookup computing `deref`, a dereference of `key` admitting `admits`.
     pub(super) fn lookup(
@@ -634,7 +647,6 @@ impl Planner<'_> {
     }
 
     /// Returns the chain reading `rows` for each row reaching it, then `body`.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn join(
         &mut self,
         rows: Rows<'_>,
@@ -658,18 +670,11 @@ impl Planner<'_> {
         }
         let sc = &sc.clone().times(0.5f64.powi(pre.len() as i32));
         let prefix = self.total_prefix(&conds);
-        let mut options: Vec<(f64, Access)> = Vec::new();
-        if (self.rw.index_join || self.bounded)
-            && let Some(probe) = self.index_for(rows, &prefix, rest)
-        {
-            let per = if probe.unique() {
-                PROBE_COST
-            } else {
-                PROBE_COST + PROBE_ROWS
-            };
-            options.push((sc.rows * per, Access::Index(probe)));
-        }
-        if options.is_empty() && ctors.len() > 1 && (self.rw.index_join || self.bounded) {
+        let indexed = self.rw.index_join || self.bounded;
+        let probe = indexed
+            .then(|| self.index_for(rows, &prefix, rest))
+            .flatten();
+        if probe.is_none() && ctors.len() > 1 && indexed {
             let each: Vec<CtorSet> = ctors.iter().map(|&c| CtorSet::from([c])).collect();
             let one = |ctors| Rows { ctors, ..rows };
             if each
@@ -683,8 +688,40 @@ impl Planner<'_> {
                 return Ok(chain(Vec::new(), End::Fork(arms)));
             }
         }
-        if self.bounded && options.is_empty() {
+        if self.bounded && probe.is_none() {
             return Err(self.unbounded(rows, &prefix));
+        }
+        let access = self.cheapest(rows, probe, &prefix, sc);
+        let around = Around {
+            pre,
+            prefix: &prefix,
+            rest,
+        };
+        match access {
+            Access::Index(probe) => self.join_index(rows, probe, around, q, sc),
+            Access::Build { keys, filters } => self.join_build(rows, keys, filters, around, q, sc),
+        }
+    }
+
+    /// Returns the cheapest way to read `rows` once for each row of `sc`: the index probe `probe`,
+    /// a build keyed by the equalities of `prefix`, or a build of every row its filters keep. A
+    /// bounded plan reads only by `probe`.
+    fn cheapest(
+        &mut self,
+        rows: Rows<'_>,
+        probe: Option<IndexProbe>,
+        prefix: &Movable,
+        sc: &Scope,
+    ) -> Access {
+        let Rows { ctors, var: y, .. } = rows;
+        let mut options: Vec<(f64, Access)> = Vec::new();
+        if let Some(probe) = probe {
+            let per = if probe.unique() {
+                PROBE_COST
+            } else {
+                PROBE_COST + PROBE_ROWS
+            };
+            options.push((sc.rows * per, Access::Index(probe)));
         }
         let mut keys = Vec::new();
         let mut filters = Vec::new();
@@ -705,7 +742,7 @@ impl Planner<'_> {
             }
         }
         let build_rows = ctors.len() as f64 * HEAP_ROWS;
-        let kept = build_rows * 0.5f64.powi(filters.len() as i32);
+        let kept = kept_rows(ctors, &filters);
         if !keys.is_empty() && !self.bounded {
             options.push((
                 build_rows + sc.rows,
@@ -728,71 +765,101 @@ impl Planner<'_> {
             .into_iter()
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .expect("a cross join is always an option");
-        match access {
-            Access::Index(probe) => {
-                let n = if probe.unique() { 1.0 } else { PROBE_ROWS };
-                let IndexProbe {
-                    index,
-                    key,
-                    range,
-                    used,
-                } = probe;
-                let left = prefix.without(&used)?;
-                let inner = sc.clone().times(n);
-                let then = Then { conds: &left, rest };
-                let routes = self.routes(rows, &index.ctors, then, q, &inner)?;
-                let key = key
-                    .into_iter()
-                    .map(|k| self.here(k.place(), sc))
-                    .collect::<Result<_, _>>()?;
-                let range = range.map(|s| self.span_here(s, sc)).transpose()?;
-                let mut ends = self.index_ends(&index, key, range, y, routes);
-                Ok(match ends.len() {
-                    0 if pre.is_empty() => nothing(),
-                    0 => chain(pre, End::Nothing),
-                    1 => chain(pre, ends.pop().expect("one end")),
-                    _ => chain(
-                        pre,
-                        End::Fork(ends.into_iter().map(|e| chain(Vec::new(), e)).collect()),
-                    ),
-                })
-            }
-            Access::Build { keys, filters } => {
-                let n = if keys.is_empty() { kept } else { 1.0 };
-                let mut moved = Vec::new();
-                let (mut build_keys, mut probe) = (Vec::new(), Vec::new());
-                for EqualKey {
-                    slot: s,
-                    build: b,
-                    probe: p,
-                } in keys
-                {
-                    moved.push(s);
-                    build_keys.push(b);
-                    probe.push(p);
-                }
-                let mut build_filters = Vec::new();
-                for (s, f) in filters {
-                    moved.push(s);
-                    build_filters.push(f);
-                }
-                let build = self.build(rows, build_keys, build_filters, q)?;
-                let left = prefix.without(&moved)?;
-                let known = (ctors.len() == 1).then(|| ctors[0]);
-                let inner = sc.bind_known(y, known).times(n);
-                let rest = self.filtered(&left, rest, q, &inner)?;
-                let probe = probe
-                    .into_iter()
-                    .map(|k| self.here(Moved::place(k), sc))
-                    .collect::<Result<_, _>>()?;
-                pre.push(Step::Probe {
-                    build,
-                    key: probe,
-                    var: y,
-                });
-                Ok(prepend(pre, rest))
-            }
+        access
+    }
+
+    /// Returns the chain of `around` with a probe of the index of `probe` for each row.
+    fn join_index(
+        &mut self,
+        rows: Rows<'_>,
+        probe: IndexProbe,
+        around: Around<'_>,
+        q: &mut QueryCx,
+        sc: &Scope,
+    ) -> Result<Chain, Error> {
+        let Around { pre, prefix, rest } = around;
+        let n = if probe.unique() { 1.0 } else { PROBE_ROWS };
+        let IndexProbe {
+            index,
+            key,
+            range,
+            used,
+        } = probe;
+        let left = prefix.without(&used)?;
+        let inner = sc.clone().times(n);
+        let then = Then { conds: &left, rest };
+        let routes = self.routes(rows, &index.ctors, then, q, &inner)?;
+        let key = key
+            .into_iter()
+            .map(|k| self.here(k.place(), sc))
+            .collect::<Result<_, _>>()?;
+        let range = range.map(|s| self.span_here(s, sc)).transpose()?;
+        let mut ends = self.index_ends(&index, key, range, rows.var, routes);
+        Ok(match ends.len() {
+            0 if pre.is_empty() => nothing(),
+            0 => chain(pre, End::Nothing),
+            1 => chain(pre, ends.pop().expect("one end")),
+            _ => chain(
+                pre,
+                End::Fork(ends.into_iter().map(|e| chain(Vec::new(), e)).collect()),
+            ),
+        })
+    }
+
+    /// Returns the chain of `around` with a probe, for each row, of a build of `rows` by `keys`
+    /// that keeps those passing `filters`.
+    fn join_build(
+        &mut self,
+        rows: Rows<'_>,
+        keys: Vec<EqualKey>,
+        filters: Vec<(Slot, Moved)>,
+        around: Around<'_>,
+        q: &mut QueryCx,
+        sc: &Scope,
+    ) -> Result<Chain, Error> {
+        let Rows { ctors, var: y, .. } = rows;
+        let Around {
+            mut pre,
+            prefix,
+            rest,
+        } = around;
+        let n = if keys.is_empty() {
+            kept_rows(ctors, &filters)
+        } else {
+            1.0
+        };
+        let mut moved = Vec::new();
+        let (mut build_keys, mut probe) = (Vec::new(), Vec::new());
+        for EqualKey {
+            slot: s,
+            build: b,
+            probe: p,
+        } in keys
+        {
+            moved.push(s);
+            build_keys.push(b);
+            probe.push(p);
         }
+        let mut build_filters = Vec::new();
+        for (s, f) in filters {
+            moved.push(s);
+            build_filters.push(f);
+        }
+        let build = self.build(rows, build_keys, build_filters, q)?;
+        let left = prefix.without(&moved)?;
+        let known = (ctors.len() == 1).then(|| ctors[0]);
+        let inner = sc.bind_known(y, known).times(n);
+        let rest = self.filtered(&left, rest, q, &inner)?;
+        let probe = probe
+            .into_iter()
+            .map(|k| self.here(Moved::place(k), sc))
+            .collect::<Result<_, _>>()?;
+        pre.push(Step::Probe {
+            build,
+            key: probe,
+            var: y,
+        });
+        Ok(prepend(pre, rest))
     }
 
     fn build(

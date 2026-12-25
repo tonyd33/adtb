@@ -3,7 +3,7 @@ use std::sync::Arc;
 use adtb_lang::textual::{Elems, Scalar, Textual};
 use adtb_lang::types::Base;
 
-use super::{F32, F64, Val};
+use super::super::value::{F32, F64, Val};
 
 impl Textual for Val {
     fn scalar(&self) -> Option<Scalar<'_>> {
