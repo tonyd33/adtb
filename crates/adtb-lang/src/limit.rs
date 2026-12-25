@@ -174,6 +174,17 @@ pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Run `f`, charging the text this thread compiles nothing for it. Returns what `f` charged.
+pub(crate) fn charged_by(f: impl FnOnce()) -> usize {
+    let whole = usize::MAX;
+    let _outer = Spend::installing(Some((Ok(whole), whole)));
+    f();
+    match LEFT.get() {
+        Some((Ok(left), _)) => whole - left,
+        _ => whole,
+    }
+}
+
 /// Returns the tokens of `text`.
 pub fn tokens(text: &str) -> usize {
     crate::lex::lex(text).0.len()

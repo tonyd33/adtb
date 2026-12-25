@@ -819,6 +819,9 @@ impl Catalog {
                     next.insert_all(m, part)?;
                 }
             }
+            if before.is_empty() {
+                continue;
+            }
             let held: HashSet<&(u32, Vec<Value>)> = rows.iter().collect();
             for (c, rows) in by_ctor(before.iter().filter(|&row| !held.contains(row))) {
                 let at = key_fields(self.schema(), was, c);

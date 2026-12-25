@@ -15,8 +15,8 @@ pub use crate::elab::{
     RestorePoint, RowBody, Source, Txn, check_feed, check_row, element_refs, row_query,
     schema_refs, scope_refs,
 };
+use crate::elab::{EngineIndexes, adhoc_in, bodies, past_in, query_in, script, txn_in};
 pub(crate) use crate::elab::{Judge, Judged, view_element_refs};
-use crate::elab::{adhoc_in, bodies, past_in, query_in, script, txn_in};
 
 mod order;
 pub use order::{declaration_order, schema_migration};
@@ -35,7 +35,7 @@ pub(crate) fn checked_as<S: AsSchema>(
     schema: S,
     judged: Judged,
 ) -> Result<Compiled<S>, Vec<FileDiag>> {
-    let (program, mut diags) = bodies(schema.as_schema(), None, judged);
+    let (program, mut diags) = bodies(schema.as_schema(), None, judged, EngineIndexes::Checked);
     let poisoned = diags.iter().any(|d| d.diag.kind == DiagKind::Poisoned);
     diags.retain(|d| d.diag.kind != DiagKind::Poisoned);
     if !diags.is_empty() || poisoned {

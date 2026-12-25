@@ -25,7 +25,8 @@ pub(crate) struct IndexKeys {
 #[derive(Clone, Debug)]
 struct Ctor {
     parts: Vec<Part>,
-    /// How each stored field of a row becomes a value an expression reads.
+    /// How each stored field of a row becomes a value an expression reads; empty when no part is
+    /// one.
     convs: Vec<Conv>,
     /// The positions of the fields the key reads.
     reads: BTreeSet<usize>,
@@ -81,7 +82,11 @@ impl IndexKeys {
                     }
                 }
             }
-            let convs = row.iter().map(|(_, t)| conv(schema, t)).collect();
+            let evaluates = parts.iter().any(|part| matches!(part, Part::Expr(_)));
+            let convs = match evaluates {
+                true => row.iter().map(|(_, t)| conv(schema, t)).collect(),
+                false => Vec::new(),
+            };
             out.insert(
                 c,
                 Ctor {

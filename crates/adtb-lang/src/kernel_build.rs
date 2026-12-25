@@ -3,7 +3,7 @@ use super::{
     Agg, Conflict, Const, Kind, Prim, Site, StatedVersion, Terms, Tm, Transition, TxnOptions, Var,
 };
 use crate::kernel::CaseArm;
-use crate::schema::{Generator, Schema, elem, held_fields, restrict};
+use crate::schema::{Generator, Schema, elem, held_field, restrict};
 use crate::span::Span;
 use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, canonical};
 
@@ -371,14 +371,13 @@ impl<'a> Build<'a> {
     }
 
     fn field_ty(schema: &Schema, row: &Ty, l: &str) -> Result<Ty, String> {
-        let fs = held_fields(schema, row);
-        let Some((_, ft)) = fs.iter().find(|(n, _)| n == l) else {
+        let Some(ft) = held_field(schema, row, l) else {
             return Err(format!(
                 "`{}` has no field `{l}` every constructor holds",
                 schema.show_ty(row)
             ));
         };
-        Ok(match (ft, row) {
+        Ok(match (&ft, row) {
             (
                 Ty::Key {
                     rel: RelRef::Declared(r),
@@ -389,7 +388,7 @@ impl<'a> Build<'a> {
                 rel: RelRef::Declared(*r),
                 ctors: KeyCtors::of_row(ctors.clone()),
             },
-            _ => ft.clone(),
+            _ => ft,
         })
     }
 

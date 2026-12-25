@@ -13,6 +13,7 @@ mod capability;
 mod computed_scope;
 mod demanded;
 mod elaboration;
+mod engine_indexes;
 mod generic_solving;
 mod or_patterns;
 mod principal;

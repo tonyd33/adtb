@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use crate::types::{FnId, RelId, Ty, TypeId};
 
 /// A constructor of a declared type, by its position among the type's constructors.
@@ -8,6 +10,15 @@ pub struct CtorRef {
 }
 
 impl CtorRef {
+    /// Returns the range holding every reference to a constructor of `def`, whether or not `def`
+    /// has it.
+    pub(crate) fn all_of(def: TypeId) -> RangeInclusive<CtorRef> {
+        CtorRef { def, ctor: 0 }..=CtorRef {
+            def,
+            ctor: u32::MAX,
+        }
+    }
+
     pub(crate) fn new(def: TypeId, ctor: u32) -> CtorRef {
         CtorRef { def, ctor }
     }
@@ -39,6 +50,17 @@ pub struct FieldRef {
 }
 
 impl FieldRef {
+    /// Returns the range holding every reference to a field of `def`, whether or not `def` has
+    /// it.
+    pub(crate) fn all_of(def: TypeId) -> RangeInclusive<FieldRef> {
+        let (part, pos) = (FieldPart::Header, 0);
+        FieldRef { def, part, pos }..=FieldRef {
+            def,
+            part: FieldPart::Ctor(u32::MAX),
+            pos: u32::MAX,
+        }
+    }
+
     pub(crate) fn new(def: TypeId, part: FieldPart, pos: u32) -> FieldRef {
         FieldRef { def, part, pos }
     }

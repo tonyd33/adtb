@@ -112,7 +112,7 @@ impl Builder<'_> {
         if let TypeDefKind::Sum { header, ctors, .. } = &kind {
             let mut seen = BTreeSet::new();
             for f in header {
-                if !seen.insert(f.name.clone()) {
+                if !seen.insert(f.name.as_str()) {
                     self.err(
                         file,
                         f.span,
@@ -123,13 +123,13 @@ impl Builder<'_> {
             for c in ctors {
                 let mut own = BTreeSet::new();
                 for f in &c.fields {
-                    if !own.insert(f.name.clone()) {
+                    if !own.insert(f.name.as_str()) {
                         self.err(
                             file,
                             f.span,
                             format!("field `{}` is declared twice", f.name),
                         );
-                    } else if seen.contains(&f.name) {
+                    } else if seen.contains(f.name.as_str()) {
                         self.err(
                             file,
                             f.span,

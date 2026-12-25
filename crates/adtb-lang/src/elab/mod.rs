@@ -628,6 +628,15 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// What a walk of a schema's bodies does with the uniques and indexes of the engine's own
+/// relation variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EngineIndexes {
+    Checked,
+    /// Charges the text being compiled what checking them does, and checks none.
+    Charged,
+}
+
 /// Where whether two uniques or two indexes of a relation variable are one is judged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Judged {
@@ -646,12 +655,19 @@ pub struct FileRef {
 }
 
 /// Returns every schema object the bodies of a schema name, by file and span, with each `match` the bodies hold.
+/// Leaves out what the uniques and indexes of the engine's own relation variables name, none of
+/// which another file declares, and charges the text being compiled for them all the same.
 ///
 /// A body that does not check contributes the names resolved before its first error; a match that misses
 /// constructors is not an error here.
 pub fn schema_refs(schema: &Schema) -> Vec<FileRef> {
     let mut refs = Vec::new();
-    bodies(schema, Some(&mut refs), Judged::Here);
+    bodies(
+        schema,
+        Some(&mut refs),
+        Judged::Here,
+        EngineIndexes::Charged,
+    );
     refs
 }
 

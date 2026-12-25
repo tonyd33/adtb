@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use adtb_lang::schema::{Schema, TypeDefKind};
+use adtb_lang::schema::{CtorDef, Schema, TypeDef, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::types::{Base, Fields, RelId, RelRef, Ty, TypeId};
 
@@ -109,23 +109,21 @@ pub fn ctor_fields(schema: &Schema, ty: &Ty) -> Vec<Vec<(String, Ty)>> {
         Ty::Tag(t) => ctor_fields(schema, &t).iter().map(|_| Vec::new()).collect(),
         Ty::Data { def, args, .. } => {
             let d = schema.ty(def);
-            let header: Vec<(String, Ty)> = d
-                .header()
-                .iter()
-                .map(|f| (f.name.clone(), f.ty.subst(&args)))
-                .collect();
-            d.ctors()
-                .iter()
-                .map(|c| {
-                    let mut fs = header.clone();
-                    fs.extend(c.fields.iter().map(|f| (f.name.clone(), f.ty.subst(&args))));
-                    fs
-                })
+            (d.ctors().iter())
+                .map(|c| declared_fields(d, c, &args))
                 .collect()
         }
         Ty::Sum { ctors, .. } => ctors.iter().map(|(_, fs)| fs.to_vec()).collect(),
         t => panic!("{t:?} is not a sum"),
     }
+}
+
+/// Returns the fields of constructor `c` of the declared sum `d` under type arguments `args`,
+/// the header fields first.
+fn declared_fields(d: &TypeDef, c: &CtorDef, args: &[Ty]) -> Vec<(String, Ty)> {
+    (d.header().iter().chain(&c.fields))
+        .map(|f| (f.name.clone(), f.ty.subst(args)))
+        .collect()
 }
 
 /// Returns whether `ty`, a type no newtype wraps, is a declared record.
@@ -358,5 +356,11 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
 
 /// Returns the fields of a row of constructor `ctor` of relation `rel`, the header's first.
 pub fn row(schema: &Schema, rel: RelId, ctor: u32) -> Vec<(String, Ty)> {
-    ctor_fields(schema, &schema.relation(rel).elem).swap_remove(ctor as usize)
+    match repr(schema, &schema.relation(rel).elem) {
+        Ty::Data { def, args, .. } => {
+            let d = schema.ty(def);
+            declared_fields(d, &d.ctors()[ctor as usize], &args)
+        }
+        t => ctor_fields(schema, &t).swap_remove(ctor as usize),
+    }
 }

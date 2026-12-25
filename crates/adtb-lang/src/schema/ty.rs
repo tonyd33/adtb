@@ -1,4 +1,4 @@
-use crate::schema::{Schema, TypeDefKind};
+use crate::schema::{CtorDef, FieldDef, Schema, TypeDefKind};
 use crate::types::*;
 
 /// Returns whether type parameter `i` of `def` occurs in a field, so is covariant; otherwise it is bivariant.
@@ -386,6 +386,42 @@ pub(crate) fn held_fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     }
 }
 
+/// Returns the type of the field `name` of each value of `ty`, as [`held_fields`] gives it.
+pub(crate) fn held_field(schema: &Schema, ty: &Ty, name: &str) -> Option<Ty> {
+    let Ty::Data { def, args, ctors } = ty else {
+        return (fields(schema, ty).into_iter()).find_map(|(n, t)| (n == name).then_some(t));
+    };
+    let TypeDefKind::Sum {
+        header, ctors: all, ..
+    } = &schema.ty(*def).kind
+    else {
+        return None;
+    };
+    if let Some(f) = header.iter().find(|f| f.name == name) {
+        return Some(f.ty.subst(args));
+    }
+    let every: Vec<u32>;
+    let set = match ctors {
+        Some(set) => set,
+        None => {
+            every = (0..all.len() as u32).collect();
+            &every
+        }
+    };
+    let first = &all[*set.first()? as usize];
+    (first.fields.iter().filter(|f| f.name == name)).find_map(|f| shared_field(all, args, set, f))
+}
+
+/// Returns the type of `f`, a field of one constructor of `all`, under `args` when each
+/// constructor of `set` declares it at that type.
+fn shared_field(all: &[CtorDef], args: &[Ty], set: &[u32], f: &FieldDef) -> Option<Ty> {
+    let ty = f.ty.subst(args);
+    let declares = |c: &u32| {
+        (all[*c as usize].fields.iter()).any(|g| g.name == f.name && g.ty.subst(args).alike(&ty))
+    };
+    set.iter().all(declares).then_some(ty)
+}
+
 /// Every field a value of `ty` has, in field-access order: header fields, then the fields every constructor shares.
 pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     match ty {
@@ -427,14 +463,7 @@ pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
                 return out;
             };
             for f in &all[first as usize].fields {
-                let fty = f.ty.subst(args);
-                let shared = set.iter().all(|&c| {
-                    all[c as usize]
-                        .fields
-                        .iter()
-                        .any(|g| g.name == f.name && g.ty.subst(args).alike(&fty))
-                });
-                if shared {
+                if let Some(fty) = shared_field(all, args, &set, f) {
                     out.push((f.name.clone(), fty));
                 }
             }

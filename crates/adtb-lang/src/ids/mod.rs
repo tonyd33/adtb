@@ -521,18 +521,14 @@ impl CatalogIds {
     /// Returns each constructor of `def` by index.
     pub fn type_ctor_ids(&self, def: TypeId) -> impl Iterator<Item = (CtorRef, CatCtorId)> + '_ {
         self.ctors
-            .iter()
-            .skip_while(move |(c, _)| c.def() < def)
-            .take_while(move |(c, _)| c.def() == def)
+            .range(CtorRef::all_of(def))
             .map(|(&c, &id)| (c, id))
     }
 
     /// Returns each field of `def`, the header's first, then each constructor's own by position.
     pub fn type_field_ids(&self, def: TypeId) -> impl Iterator<Item = (FieldRef, CatFieldId)> + '_ {
         self.fields
-            .iter()
-            .skip_while(move |(f, _)| f.def() < def)
-            .take_while(move |(f, _)| f.def() == def)
+            .range(FieldRef::all_of(def))
             .map(|(&f, &id)| (f, id))
     }
 

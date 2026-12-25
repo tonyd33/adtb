@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use super::*;
 use crate::schema::{self, Said, Tree};
 
@@ -119,11 +121,13 @@ impl<'s> Owner<'s> {
 
 /// Returns the program of every body of `schema`, each function and aggregate checked before
 /// the first body that names it, with the diagnostics of the bodies that do not check. With
-/// `record`, appends the schema objects each body names.
+/// `record`, appends the schema objects each body names. `engine` says what is done with the
+/// uniques and indexes of the engine's own relation variables.
 pub(crate) fn bodies(
     schema: &Schema,
     record: Option<&mut Vec<FileRef>>,
     judged: Judged,
+    engine: EngineIndexes,
 ) -> (Program, Vec<FileDiag>) {
     let mut b = Bodies {
         schema,
@@ -157,9 +161,14 @@ pub(crate) fn bodies(
     b.constraints();
     b.checks();
     b.domains();
+    if engine == EngineIndexes::Charged {
+        b.charge_engine_indexes();
+    }
     for (i, r) in schema.relations.iter().enumerate() {
         b.relation(RelId(i as u32), r);
-        b.indexes(&Owner::relation(schema, RelId(i as u32)));
+        if engine == EngineIndexes::Checked || !r.file.is_engine() {
+            b.indexes(&Owner::relation(schema, RelId(i as u32)));
+        }
     }
     for (i, f) in schema.functions.iter().enumerate() {
         if let Some((file, _)) = &f.stored {
@@ -420,6 +429,30 @@ impl<'s> Bodies<'s, '_> {
                     .insert((rel, j), (var.expect("bound"), tm));
             }
         }
+    }
+
+    /// Charge what checking the uniques and indexes of the engine's own relation variables does,
+    /// which is the same in every schema, counted over the first schema of the process.
+    ///
+    /// Preconditions:
+    /// - Every function and aggregate is checked.
+    fn charge_engine_indexes(&mut self) {
+        static CHARGED: OnceLock<usize> = OnceLock::new();
+        let charged = *CHARGED.get_or_init(|| {
+            crate::limit::charged_by(|| {
+                let named = self.record.as_ref().map(|record| record.len());
+                for (i, r) in self.schema.relations.iter().enumerate() {
+                    if r.file.is_engine() {
+                        self.indexes(&Owner::relation(self.schema, RelId(i as u32)));
+                    }
+                }
+                if let Some((record, named)) = self.record.as_deref_mut().zip(named) {
+                    record.truncate(named);
+                }
+            })
+        });
+        // A body checked after this meets the refusal at its next charge.
+        crate::limit::charge(crate::limit::Pass::Check, charged).ok();
     }
 
     /// Check each element of each unique and index of `o`, and refuse a unique or index that is
