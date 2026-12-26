@@ -296,38 +296,39 @@ fn retained<S: LogSource>(
 ) -> (Retained, Vec<LogFinding>) {
     let mut last = BTreeMap::new();
     let Some(first) = img.first_batch() else {
-        let gap = (end != Lsn::MIN).then_some(end);
-        let none = Retained {
-            last,
-            first: None,
-            gap,
-            unreadable: None,
-        };
-        return (none, Vec::new());
+        return (
+            Retained {
+                last,
+                first: None,
+                gap: (end != Lsn::MIN).then_some(end),
+                unreadable: None,
+            },
+            Vec::new(),
+        );
     };
     let block = img.block();
     let mut undecoded = None;
     let s = scan(img, first, Mode::Before(end), |batch, after_gap| {
-        reading.visit(batch, after_gap, block);
-        if batch.start() >= end || undecoded.is_some() {
-            return;
-        }
-        for record in batch.records(block) {
-            let Ok((lsn, r)) = record else {
-                undecoded = Some(batch.start());
-                break;
-            };
-            last.extend(r.page().map(|(pid, _)| (pid, lsn)));
+        let counts = batch.start() < end && undecoded.is_none();
+        let whole = reading.visit(batch, after_gap, block, |pid, lsn| {
+            if counts {
+                last.insert(pid, lsn);
+            }
+        });
+        if counts && !whole {
+            undecoded = Some(batch.start());
         }
     });
     let before = || s.findings.iter().filter(|f| f.lsn < end);
     let unreadable = |f: &&LogFinding| f.problem == LogProblem::Unreadable;
     let found = before().filter(|f| !unreadable(f)).map(|f| f.lsn);
-    let short = (s.end < end).then_some(s.end);
     let retained = Retained {
         last,
         first: Some(first),
-        gap: found.chain(short).chain(undecoded).max(),
+        gap: found
+            .chain((s.end < end).then_some(s.end))
+            .chain(undecoded)
+            .max(),
         unreadable: before().filter(unreadable).map(|f| f.lsn).min(),
     };
     (retained, s.findings)

@@ -139,14 +139,22 @@ pub(super) struct LogReading {
 impl LogReading {
     /// Read `batch`, the next batch of the scan, which follows a gap when `after_gap`. A batch
     /// whose records do not decode is read as a gap: no record before it chains to one after it.
-    pub(super) fn visit(&mut self, batch: &Batch, after_gap: bool, block: usize) {
+    /// Call `seen` with the page and LSN of each record of a page that decodes. Returns whether all
+    /// records did.
+    pub(super) fn visit(
+        &mut self,
+        batch: &Batch,
+        after_gap: bool,
+        block: usize,
+        mut seen: impl FnMut(Pid, Lsn),
+    ) -> bool {
         if after_gap {
             self.last.clear();
         }
         for record in batch.records(block) {
             let Ok((lsn, record)) = record else {
                 self.last.clear();
-                return;
+                return false;
             };
             match &record {
                 Record::Commit { xid, .. } => self.commits.push(*xid),
@@ -169,6 +177,7 @@ impl LogReading {
             let Some((pid, prev)) = record.page() else {
                 continue;
             };
+            seen(pid, lsn);
             if prev == Lsn::UNCHAINED {
                 self.broken.remove(&pid);
                 self.settled.remove(&pid);
@@ -185,6 +194,7 @@ impl LogReading {
                 }
             }
         }
+        true
     }
 
     /// Returns the log read, as of `end`, with the scan's `findings`, none at or past `end` when
@@ -358,7 +368,7 @@ impl<R: Runtime> Pager<R> {
         let first = img.first_batch();
         let s = first.map(|first| {
             scan(&mut img, first, Mode::Verify, |batch, after_gap| {
-                reading.visit(batch, after_gap, block);
+                reading.visit(batch, after_gap, block, |_, _| {});
             })
         });
         reading.into_log(end, s.iter().flat_map(|s| &s.findings), live)
