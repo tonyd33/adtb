@@ -12,9 +12,8 @@ use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{
-    At, COMMIT_HEAD, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal, SealedEntry,
-    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, audit_codec,
-    engine_relation,
+    AUDIT, At, COMMIT_HEAD, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal, SealedEntry,
+    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -195,7 +194,7 @@ pub(super) fn unsealable(
 
 /// Returns the encoding of the rows of `catalog::audit` of `schema`.
 pub(super) fn audit_encoding(schema: &CommittedSchema) -> RowEncoding<'_> {
-    RowEncoding::of(schema, engine_relation(schema, engine_rel::AUDIT))
+    RowEncoding::of(schema, AUDIT.relation())
 }
 
 /// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` by
@@ -215,7 +214,7 @@ pub(super) fn rows_hash<'v>(
 
 /// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.
 pub(super) fn by_seq(stored: &[Val]) -> BTreeMap<i64, &Val> {
-    let (_, at) = audit_codec().place(COMMIT_HEAD.seq);
+    let (_, at) = AUDIT.place(COMMIT_HEAD.seq);
     (stored.iter())
         .filter_map(|v| match v {
             Val::Ctor(_, fields) => match fields.get(at) {
@@ -260,7 +259,7 @@ pub(super) fn position_of(v: &Val) -> Option<At> {
 
 /// Returns each `Truncate` row of `stored`, rows of `catalog::audit` of `schema`.
 pub(super) fn truncates<'v>(stored: &'v [Val]) -> impl Iterator<Item = Truncated<'v>> {
-    let codec = audit_codec();
+    let codec = &*AUDIT;
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
     let (_, through) = codec.place(TRUNCATE_THROUGH);
     let (_, digest) = codec.place(TRUNCATE_DIGEST);
@@ -287,7 +286,7 @@ pub(super) fn truncates<'v>(stored: &'v [Val]) -> impl Iterator<Item = Truncated
 /// Returns the `Export` row of `stored`, rows of `catalog::audit` of `schema`, with the greatest
 /// `seq`, as its `seq` and `digest`.
 pub(super) fn last_export(stored: &[Val]) -> Option<(i64, &[u8])> {
-    let codec = audit_codec();
+    let codec = &*AUDIT;
     let (ctor, seq) = codec.place(EXPORT_HEAD.seq);
     let (_, digest) = codec.place(EXPORT_DIGEST);
     (stored.iter())
@@ -703,7 +702,7 @@ impl<R: Runtime> Sealer<R> {
         if seen.descriptors.is_empty() {
             return Ok(Sealing::Open);
         }
-        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let audit = AUDIT.relation();
         let mut stored = None;
         let anchor = match seen.seals.iter().max_by_key(|s| s.number) {
             Some(last) => Some(Digest::of(last)),

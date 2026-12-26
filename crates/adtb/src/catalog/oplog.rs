@@ -192,17 +192,16 @@ impl OperatorRow {
 /// Fail with the diagnostics of the first migration of the log that does not resolve, or the
 /// migration model's failure on it.
 pub fn version_hash(source: &Source) -> Replaying<Hash> {
-    chain(super::engine_declarations(), source, |_, _, _| {})
+    chain(source, |_, _, _| {})
 }
 
 /// Returns the hash [`version_hash`] returns, giving `each` the version each migration of the
 /// log leaves, in order, with its operators and its hash.
 pub(super) fn chain(
-    schema: &Schema,
     source: &Source,
     mut each: impl FnMut(u64, &[OperatorRow], Hash),
 ) -> Replaying<Hash> {
-    let log = Log::new(schema);
+    let log = &*LOG;
     let mut h = [0; 32];
     for l in source.log() {
         let ops = log.rows(&source.resolved(l.number())?);
@@ -217,7 +216,7 @@ pub(super) fn chain(
 ///
 /// Fail as [`version_hash`] does on the last migration of the log.
 pub(crate) fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
-    let log = log();
+    let log = &*LOG;
     let ops = log.rows(&source.resolved(source.version())?);
     Ok(log.chained(previous, &ops))
 }
@@ -238,7 +237,7 @@ pub(crate) fn unchained(
     stored: &BTreeMap<u64, Hash>,
 ) -> Replaying<Vec<Unchained>> {
     let mut out = Vec::new();
-    chain(super::engine_declarations(), source, |v, _, h| {
+    chain(source, |v, _, h| {
         let s = stored.get(&v).copied();
         if s != Some(h) {
             out.push(Unchained {
@@ -276,12 +275,8 @@ pub(super) struct Log {
     clauses: Codec<OpClauseRow>,
 }
 
-/// Returns the codecs over every schema, each of which holds the engine's declarations first and
-/// alike.
-pub(super) fn log() -> &'static Log {
-    static LOG: LazyLock<Log> = LazyLock::new(|| Log::new(super::engine_declarations()));
-    &LOG
-}
+/// The codecs over every schema, each of which holds the engine's declarations first and alike.
+pub(super) static LOG: LazyLock<Log> = LazyLock::new(|| Log::new(super::engine_declarations()));
 
 impl Log {
     /// Preconditions: no field the codecs encode is of type `ZonedDateTime`, whose encoding the

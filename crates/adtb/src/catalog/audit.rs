@@ -156,13 +156,10 @@ pub(crate) const TRUNCATE_DIGEST: Field = field(TRUNCATE, "digest");
 pub(crate) const TRUNCATE_REACHED: Field = field(TRUNCATE, "reached");
 pub(crate) const EXPORT_DIGEST: Field = field(EXPORT, "digest");
 
-/// Returns the codec of `catalog::audit` over every schema, each of which holds the engine's
-/// declarations first and alike.
-pub(crate) fn audit_codec() -> &'static Codec<AuditRow> {
-    static CODEC: LazyLock<Codec<AuditRow>> =
-        LazyLock::new(|| Codec::new(super::engine_declarations()));
-    &CODEC
-}
+/// The codec of `catalog::audit` over every schema, each of which holds the engine's declarations
+/// first and alike.
+pub(crate) static AUDIT: LazyLock<Codec<AuditRow>> =
+    LazyLock::new(|| Codec::new(super::engine_declarations()));
 
 impl Relation for relation::Audit {
     type Row = AuditRow;
@@ -306,7 +303,7 @@ impl Catalog {
         m: &Migrating<'_, R>,
         counters: &mut Sequences,
     ) -> Result<i64, Error> {
-        let relation = audit_codec().relation();
+        let relation = AUDIT.relation();
         counters.draw(m.pager, relation.0, 1).map_err(|e| match e {
             CounterError::Exhausted => Error::Refused(vec![
                 "the sequence numbers of catalog::audit are spent".to_owned(),
@@ -351,7 +348,7 @@ impl Catalog {
             inserted,
         };
         let row = (author.commit)(&rewrite, numbered).map_err(Broken::MigrationCommit)?;
-        let codec = audit_codec();
+        let codec = &*AUDIT;
         let (ctor, field) = codec.place(COMMIT_POSITION);
         let Val::Ctor(c, fields) = &row else {
             return Err(
@@ -415,7 +412,7 @@ impl Catalog {
         at: i64,
         count: usize,
     ) -> Result<Vec<i64>, Error> {
-        let codec = audit_codec();
+        let codec = &*AUDIT;
         let version = i64::try_from(self.source.version())
             .map_err(|_| Error::Refused(vec!["the schema's versions are spent".to_owned()]))?;
         let mut seqs = Vec::with_capacity(count);

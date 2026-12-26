@@ -2,11 +2,10 @@
 
 use std::cell::Ref;
 
-use adtb_lang::ids::engine_rel;
 use adtb_lang::types::RelId;
 use adtb_store::storage::Stamp;
 
-use crate::catalog::{COMMIT_HEAD, COMMIT_POSITION, audit_codec, engine_relation};
+use crate::catalog::{AUDIT, COMMIT_HEAD, COMMIT_POSITION};
 use crate::exec::Val;
 use crate::heap::Heap;
 use crate::key::Tid;
@@ -119,8 +118,8 @@ impl<R: Runtime> Database<R> {
     /// Fail with the failure of the insert, and with `Broken` when a row inserted holds no `seq`
     /// or the database holds no ledger.
     pub(super) fn described(&self, tx: &Txn) -> Result<Option<Stamp>, Error> {
-        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
-        let (_, at) = audit_codec().place(COMMIT_HEAD.seq);
+        let audit = AUDIT.relation();
+        let (_, at) = AUDIT.place(COMMIT_HEAD.seq);
         let mut seqs = Vec::new();
         for ChangedRows {
             rel: r, inserted, ..
@@ -166,7 +165,7 @@ impl<R: Runtime> Database<R> {
         tx: &Txn,
         recorded: Recorded<'_>,
     ) -> Result<Option<Placed>, Error> {
-        let audit = engine_relation(&self.schema, engine_rel::AUDIT);
+        let audit = AUDIT.relation();
         let s = &self.schema;
         let user = |r: RelId| !s.module(s.relation(r).module).engine;
         let stored = tx.written.borrow().wrote_any(user);
@@ -179,7 +178,7 @@ impl<R: Runtime> Database<R> {
             }
             _ => return Ok(None),
         };
-        let (ctor, field) = audit_codec().place(COMMIT_POSITION);
+        let (ctor, field) = AUDIT.place(COMMIT_POSITION);
         let heap = (self.rels.get(&audit))
             .and_then(|r| r.ctors.get(ctor as usize))
             .ok_or(Broken::CommitRow(

@@ -35,7 +35,6 @@ use super::indexed::{HeldIndex, Indexes};
 use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::steps::Stepped;
-use super::structures::Structures;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
     GrantOf, Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
@@ -164,13 +163,11 @@ impl Catalog {
         if let Some(m) = c.source.log().last() {
             change.migrating(m.number());
         }
-        let (before_it, after_it) = (self.structures(), c.structures());
-        let gone = self.marks_gone_in(&before_it, &c, &after_it);
-        let release = match pager.releasing(&gone) {
+        let release = match pager.releasing(&self.marks_gone_in(&c)) {
             Ok(release) => release,
             Err((mark, _)) => {
                 (self.source.grants, self.sequences) = before;
-                return Err(change.fail(self, before_it.refusal(mark)));
+                return Err(change.fail(self, self.structures().refusal(mark)));
             }
         };
         let landed =
@@ -181,9 +178,7 @@ impl Catalog {
                     return Err(e);
                 }
             };
-        let roots = |s: &Structures| s.inventory::<R>(None).roots();
-        let grown = roots(&after_it).is_superset(&roots(&before_it));
-        drop((before_it, after_it));
+        let grown = c.holds_every::<R>(self);
         *self = c;
         if let Some(ledger) = self.ledger.as_ref().filter(|_| !stamp.is_empty()) {
             ledger.landed(pager.rt());
@@ -236,7 +231,7 @@ impl Catalog {
             self.sequences = self.counter_page(m.pager)?;
         }
         let operators = match recordable(&next, &compiled, &recorded, &file) {
-            Ok(ops) => oplog::log().rows(ops),
+            Ok(ops) => oplog::LOG.rows(ops),
             Err(why) => return Err(refused_at(&file, text, why)),
         };
         let next = Checked::new(next, compiled)?;
@@ -807,15 +802,11 @@ impl Catalog {
             let (stored, kept);
             let keeps = rows::keeps_dropped(next.schema(), r);
             let (before, rows) = if keeps && !rows::same_objects(next.schema(), r, before, rows) {
-                stored = match old.get(&rid) {
-                    Some(_) => {
-                        let mut stored = self.rows(&Snapshot::of(m), was)?;
-                        rows::retain_declared(self.schema(), was, &mut stored);
-                        stored
-                    }
+                let held = match old.get(&rid) {
+                    Some(_) => self.rows(&Snapshot::of(m), was)?,
                     None => Vec::new(),
                 };
-                kept = rows::kept(next.schema(), r, rows, &stored, version);
+                [stored, kept] = rows::kept(next.schema(), r, rows, held, version);
                 (stored.as_slice(), &kept)
             } else {
                 (before, rows)
@@ -848,7 +839,7 @@ impl Catalog {
             return Ok(None);
         }
         let previous = self.stored_hash(m)?;
-        let hash = oplog::log().chained(previous, b.operators);
+        let hash = oplog::LOG.chained(previous, b.operators);
         for (r, rows) in rows::recorded(
             next.schema(),
             &next.source,

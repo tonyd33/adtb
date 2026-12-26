@@ -10,7 +10,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_store::storage::{self, Pager};
 
 use crate::catalog::{
-    At, COMMIT_POSITION, Catalog, Descriptor, LedgerRead, Seal, SealedEntry, audit_codec,
+    AUDIT, At, COMMIT_POSITION, Catalog, Descriptor, LedgerRead, Seal, SealedEntry,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -115,20 +115,19 @@ fn read_closed<R: Runtime>(
     let file = db.and_then(|db| {
         db.admit_database()?;
         let tx = db.begin_untracked()?;
-        let read = gathered(&db, &schema, &tx);
+        let read = gathered(&db, &tx);
         db.end_untracked(tx);
         read
     });
     Ok((schema, file.map_err(corrupt)?))
 }
 
-/// Returns the rows of `catalog::audit` of `schema` and the ledger as `tx` of `db` sees them.
+/// Returns the rows of `catalog::audit` and the ledger as `tx` of `db` sees them.
 fn gathered<R: Runtime>(
     db: &write::Database<R>,
-    schema: &CommittedSchema,
     tx: &write::Txn,
 ) -> Result<Gathered, write::Error> {
-    let audit = crate::catalog::engine_relation(schema, engine_rel::AUDIT);
+    let audit = AUDIT.relation();
     Ok(Gathered {
         rows: db.relation_rows(tx, audit, None)?,
         ledger: db.ledger_seen(tx)?,
@@ -190,7 +189,7 @@ impl<R: Runtime> Entered<'_, R> {
     /// Returns the rows of `catalog::audit` and the ledger, read at one snapshot.
     fn gathered(&self) -> Result<Gathered, Error> {
         let tx = self.begin_read(TxnId::NONE)?;
-        let read = gathered(&self.db, self.schema(), &tx);
+        let read = gathered(&self.db, &tx);
         (self.db.abort_returning(tx, read)).map_err(|w| self.write_error(TxnId::NONE, w))
     }
 }
@@ -627,7 +626,7 @@ fn entry(
 
 /// Returns whether a `Commit` row of `j` that `d` names holds a position other than that of `d`.
 fn misplaced(j: &Joined<'_>, d: &Descriptor) -> bool {
-    let (ctor, field) = audit_codec().place(COMMIT_POSITION);
+    let (ctor, field) = AUDIT.place(COMMIT_POSITION);
     (d.seqs.iter()).any(|seq| match j.rows.get(seq) {
         Some(Val::Ctor(c, fields)) if *c == ctor => {
             fields.get(field).and_then(position_of) != Some(d.position)

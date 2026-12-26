@@ -185,7 +185,7 @@ impl Catalog {
             name: "the commit times tree",
         });
         if let Some(ledger) = &self.ledger {
-            let audit = super::engine_relation(schema, adtb_lang::ids::engine_rel::AUDIT);
+            let audit = super::AUDIT.relation();
             let [descriptors, seals] = ledger.heaps();
             for (heap, name) in [(descriptors, "descriptors"), (seals, "seals")] {
                 let holder = relation_holder(schema, audit, Quarantine::Heap(heap.id().get()));

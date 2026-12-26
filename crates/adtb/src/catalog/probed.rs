@@ -47,10 +47,9 @@ impl Catalog {
             format!("change {changing}"),
             format!("next heap {}", i64::from(self.next_heap) - i64::from(base)),
         ];
-        let mut modules: Vec<&ModuleDef> = schema
+        let mut modules: Vec<_> = schema
             .modules
             .iter()
-            .map(|m| &**m)
             .filter(|m| m.engine == engine)
             .collect();
         modules.sort_by(|a, b| a.name.cmp(&b.name));

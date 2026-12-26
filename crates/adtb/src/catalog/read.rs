@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::RelId;
 
@@ -15,6 +16,7 @@ use crate::plan;
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Quarantine};
 
+use super::ids::engine_relation;
 use super::oplog::StoredHashes;
 use super::structures::{Structures, ctor_named, relation_holder};
 use super::{Abandoning, Catalog, Codec, Error, Hash, Migrating, MigrationRow, Rot, VersionHash};
@@ -276,7 +278,7 @@ struct Migrations<R: Runtime> {
 /// Returns the failure of a read of the hash of `version`, which no row of `catalog::migrations`
 /// of a file whose catalog schema is `schema` and whose heap of it is `heap` stores.
 pub(super) fn no_migration(schema: &Schema, heap: &Heap, version: u64) -> Rot {
-    let r = Codec::<MigrationRow>::new(schema).relation();
+    let r = engine_relation(schema, engine_rel::MIGRATIONS);
     let holder = relation_holder(schema, r, Quarantine::Heap(heap.id().get()));
     Rot::NoMigration { version, holder }
 }
@@ -319,7 +321,7 @@ pub(super) fn stored_hashes<R: Runtime>(
     heaps: &BTreeMap<(RelId, u32), Arc<Heap>>,
     version: u64,
 ) -> VersionHash {
-    let r = Codec::<MigrationRow>::new(schema).relation();
+    let r = engine_relation(schema, engine_rel::MIGRATIONS);
     let migrations = Migrations {
         pager: pager.clone(),
         txns: txns.clone(),

@@ -8,12 +8,12 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
-    CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN,
-    COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, EXPORT_DIGEST, EXPORT_HEAD,
-    Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD, LOGIN_LISTENER,
-    LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE,
-    RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD,
-    TRUNCATE_REACHED, TRUNCATE_THROUGH, audit_codec, ctor_fields, engine_relation, field, relation,
+    AUDIT, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
+    COMMIT_ORIGIN, COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, EXPORT_DIGEST,
+    EXPORT_HEAD, Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD,
+    LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION,
+    RETIRE_BUNDLE, RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD,
+    TRUNCATE_REACHED, TRUNCATE_THROUGH, ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -789,7 +789,7 @@ impl<'s> Tables<'s> {
             (head.principal, Val::text(principal)),
         ];
         fields.extend(event);
-        let (c, fields) = audit_codec().encode(ctor, fields);
+        let (c, fields) = AUDIT.encode(ctor, fields);
         Val::ctor(c, fields)
     }
 

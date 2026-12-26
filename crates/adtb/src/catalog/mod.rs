@@ -79,11 +79,11 @@ pub(crate) use crate::exec::OrderKeys;
 #[cfg(test)]
 pub(crate) use audit::AuditRow;
 pub(crate) use audit::{
-    Author, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
+    AUDIT, Author, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
     COMMIT_ORIGIN, COMMIT_POSITION, DENIED_HEAD, DENIED_ORIGIN, EXPORT_DIGEST, EXPORT_HEAD,
     GRANT_HEAD, GRANT_STATEMENT, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
     Numbered, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD,
-    Rewritten, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, audit_codec,
+    Rewritten, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH,
 };
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
@@ -723,6 +723,15 @@ impl Catalog {
             .collect();
         let change = Change::begin(pager, txns, Scope::Every)?;
         let none = Readers::default();
+        static ROWS: OnceLock<Rows> = OnceLock::new();
+        let rows = || {
+            rows::objects_of(
+                next.schema().ids(),
+                &next.compiled,
+                &next.source,
+                &next.texts,
+            )
+        };
         let built = admit::bounded(next.schema())
             .and_then(|()| Indexing::new(&empty, &next, &none))
             .and_then(|indexing| {
@@ -741,7 +750,7 @@ impl Catalog {
                         data: &data,
                         rewritten: &every,
                         old: &Rows::new(),
-                        new: next.every_object(),
+                        new: ROWS.get_or_init(rows),
                         operators: &[],
                     },
                 )
@@ -1052,17 +1061,17 @@ impl Catalog {
         self.heaps.values().chain(self.kept.heaps()).chain(ledger)
     }
 
-    /// Returns the mark of each heap and index of this catalog, whose structures are `held`, that
-    /// `next`, whose structures are `holds`, does not hold, and of each index whose tree `next`
-    /// holds in place of this catalog's.
-    fn marks_gone_in(
-        &self,
-        held: &Structures,
-        next: &Catalog,
-        holds: &Structures,
-    ) -> BTreeSet<Quarantine> {
-        let kept = holds.objects();
-        let dropped = held.objects().into_iter();
+    /// Returns whether this catalog holds every structure of `before`, each by its root page.
+    fn holds_every<R: Runtime>(&self, before: &Catalog) -> bool {
+        let roots = |c: &Catalog| c.structures().inventory::<R>(None).roots();
+        roots(self).is_superset(&roots(before))
+    }
+
+    /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of
+    /// each index whose tree `next` holds in place of this catalog's.
+    fn marks_gone_in(&self, next: &Catalog) -> BTreeSet<Quarantine> {
+        let held = next.structures().objects();
+        let dropped = self.structures().objects().into_iter();
         let rebuilt = next
             .indexes
             .iter()
@@ -1073,7 +1082,7 @@ impl Catalog {
             })
             .map(|(_, HeldIndex { index, .. })| Quarantine::Index(index.tree().owner()));
         dropped
-            .filter(|o| !kept.contains(o))
+            .filter(|o| !held.contains(o))
             .chain(rebuilt)
             .collect()
     }
@@ -1334,15 +1343,6 @@ impl Checked {
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;
         let checked = Checked::new(Source::default(), compiled)?;
         Ok(ENGINE.get_or_init(|| checked).clone())
-    }
-
-    /// Returns the catalog rows of every object of the version, made once per process.
-    ///
-    /// Preconditions:
-    /// - It is what [`Checked::engine`] returns.
-    fn every_object(&self) -> &'static Rows {
-        static ROWS: OnceLock<Rows> = OnceLock::new();
-        ROWS.get_or_init(|| rows::every_object(&self.compiled, &self.source, &self.texts))
     }
 
     /// Returns the catalog rows of the objects of the version but those every version holds
