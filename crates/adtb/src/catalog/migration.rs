@@ -782,9 +782,9 @@ impl Catalog {
     /// Write the catalog rows of `next`'s version as `m.x` over this catalog's: delete the stored
     /// row with the key of each row `b.old` holds that `b.new` does not, insert each other row of
     /// `b.new`, and insert the row of its migration. A relation of objects keyed by id
-    /// keeps the stored row of each object the version lacks, `dropped` set to the version where
-    /// it held none, and reads its stored rows only when the version adds or drops an object of
-    /// it. Returns the hash the migration's row holds, `None` for an empty log.
+    /// keeps the stored row of each object the version drops, `dropped` set to the version where
+    /// it held none, and reads its stored rows only when the version drops an object of it. Returns
+    /// the hash the migration's row holds, `None` for an empty log.
     fn write_rows<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -804,20 +804,13 @@ impl Catalog {
             if before == rows.as_slice() {
                 continue;
             }
-            let (stored, kept);
-            let keeps = rows::keeps_dropped(next.schema(), r);
-            let (before, rows) = if keeps && !rows::same_objects(next.schema(), r, before, rows) {
-                let held = match old.get(&rid) {
-                    Some(_) => self.rows(&Snapshot::of(m), was)?,
-                    None => Vec::new(),
-                };
-                [stored, kept] = rows::kept(next.schema(), r, rows, held, version);
-                (stored.as_slice(), &kept)
-            } else {
-                (before, rows)
-            };
-            let had: HashSet<&(u32, Vec<Value>)> = before.iter().collect();
-            let fresh = rows.iter().filter(|&row| !had.contains(row));
+            let schema = next.schema();
+            let stored = || self.rows(&Snapshot::of(m), was);
+            let apart = rows::Before::of(schema, r, before, rows, version, stored)?;
+            let before: Vec<_> = (apart.kept.into_iter()).chain(&apart.dropped).collect();
+            let rows: Vec<_> = rows.iter().chain(&apart.marked).collect();
+            let had: HashSet<&(u32, Vec<Value>)> = before.iter().copied().collect();
+            let fresh = rows.iter().copied().filter(|&row| !had.contains(row));
             let mut parts = Vec::new();
             for (c, rows) in by_ctor(fresh) {
                 parts.push(next.admitted(pager, r, c, rows.into_iter().cloned())?);
@@ -832,8 +825,8 @@ impl Catalog {
             if before.is_empty() {
                 continue;
             }
-            let held: HashSet<&(u32, Vec<Value>)> = rows.iter().collect();
-            for (c, rows) in by_ctor(before.iter().filter(|&row| !held.contains(row))) {
+            let held: HashSet<&(u32, Vec<Value>)> = rows.into_iter().collect();
+            for (c, rows) in by_ctor(before.into_iter().filter(|&row| !held.contains(row))) {
                 let at = key_fields(self.schema(), was, c);
                 let key = |row: &[Value]| at.iter().map(|&i| row[i].clone()).collect();
                 let keys = rows.iter().map(|row| key(row)).collect();

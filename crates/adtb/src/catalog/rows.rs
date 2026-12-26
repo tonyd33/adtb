@@ -1,12 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{
-    CatIndexId, CatRelId, CatalogIds, FIRST_LOG_ID, ImpliedId, Rule, SetId, engine_ctor as k,
-    engine_rel,
+    CatIndexId, CatRelId, CatalogIds, ImpliedId, Rule, SetId, engine_ctor as k, engine_rel,
 };
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
@@ -162,68 +161,60 @@ pub(super) fn recorded(
     b.rows
 }
 
-/// Returns whether `r` is a relation of objects keyed by id whose rows hold when the object was
-/// dropped.
-pub(super) fn keeps_dropped(schema: &Schema, r: RelId) -> bool {
-    dropped_at(schema, r).is_some()
+/// A stored row of a relation: its constructor and its fields.
+type Row = (u32, Vec<Value>);
+
+/// The rows of a relation before a migration, those of the objects it drops apart.
+#[derive(Default)]
+pub(super) struct Before<'r> {
+    /// The rows of the other objects.
+    pub(super) kept: Vec<&'r Row>,
+    /// The stored row of each object it drops.
+    pub(super) dropped: Vec<Row>,
+    /// Those rows with `dropped` set to the version where they held `None`.
+    pub(super) marked: Vec<Row>,
 }
 
-/// Returns whether `before` and `after`, rows of `r`, hold the rows of the same objects.
-///
-/// Preconditions:
-/// - `keeps_dropped(schema, r)`.
-pub(super) fn same_objects(
-    schema: &Schema,
-    r: RelId,
-    before: &[(u32, Vec<Value>)],
-    after: &[(u32, Vec<Value>)],
-) -> bool {
-    let at = dropped_at(schema, r)
-        .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
-    let ids = |rows: &[(u32, Vec<Value>)]| -> std::collections::HashSet<Value> {
-        rows.iter()
-            .map(|(c, row)| row[at[*c as usize].id].clone())
-            .collect()
-    };
-    ids(before) == ids(after)
-}
-
-/// Returns the rows of `stored`, those relation `r` of `schema` holds, of objects outside the
-/// engine's modules, and the rows of such objects it holds once migration `version` applies:
-/// `rows`, those of the version's objects, and each stored one whose id `rows` lacks, with
-/// `dropped` set to `version` where it holds `None`.
-///
-/// Preconditions:
-/// - `keeps_dropped(schema, r)`.
-pub(super) fn kept(
-    schema: &Schema,
-    r: RelId,
-    rows: &[(u32, Vec<Value>)],
-    mut stored: Vec<(u32, Vec<Value>)>,
-    version: u64,
-) -> [Vec<(u32, Vec<Value>)>; 2] {
-    let at = dropped_at(schema, r)
-        .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
-    stored.retain(
-        |(c, row)| !matches!(row[at[*c as usize].id], Value::I64(id) if id < FIRST_LOG_ID as i64),
-    );
-    let held: std::collections::HashSet<&Value> = rows
-        .iter()
-        .map(|(c, row)| &row[at[*c as usize].id])
-        .collect();
-    let mut out = rows.to_vec();
-    for (c, row) in &stored {
-        let DroppedAt { id, dropped } = at[*c as usize];
-        if held.contains(&row[id]) {
-            continue;
+impl<'r> Before<'r> {
+    /// Returns `before` apart, where `before` and `after` are the rows [`objects_of`] gives for `r`
+    /// before and after migration `version` and `stored` reads those the file holds of `r`. Calls
+    /// `stored` only when `after` lacks an object of `before`, and drops none of a relation that is
+    /// not keyed by id or keeps no row of a dropped object.
+    pub(super) fn of<E>(
+        schema: &Schema,
+        r: RelId,
+        before: &'r [Row],
+        after: &[Row],
+        version: u64,
+        stored: impl FnOnce() -> Result<Vec<Row>, E>,
+    ) -> Result<Before<'r>, E> {
+        let mut out = Before {
+            kept: before.iter().collect(),
+            ..Before::default()
+        };
+        let Some(at) = dropped_at(schema, r) else {
+            return Ok(out);
+        };
+        let id = |(c, row): &Row| row[at[*c as usize].id].clone();
+        let held: HashSet<Value> = after.iter().map(id).collect();
+        let gone: HashSet<Value> = (before.iter().map(id))
+            .filter(|id| !held.contains(id))
+            .collect();
+        if gone.is_empty() {
+            return Ok(out);
         }
-        let mut row = row.clone();
-        if row[dropped] == values::none() {
-            row[dropped] = values::some(key(version));
+        out.kept.retain(|row| !gone.contains(&id(row)));
+        out.dropped = stored()?;
+        out.dropped.retain(|row| gone.contains(&id(row)));
+        out.marked.clone_from(&out.dropped);
+        for (c, row) in &mut out.marked {
+            let dropped = &mut row[at[*c as usize].dropped];
+            if *dropped == values::none() {
+                *dropped = values::some(key(version));
+            }
         }
-        out.push((*c, row));
+        Ok(out)
     }
-    [stored, out]
 }
 
 /// Returns the rows of `rows`, stored rows of `r`, whose objects the version holds: for a
