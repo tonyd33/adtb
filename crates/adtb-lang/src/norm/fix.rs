@@ -1,7 +1,7 @@
 use super::CaseArm;
 use std::collections::{HashMap, HashSet};
 
-use crate::kernel::{Kind, Prim, Terms, Tm, Var};
+use crate::kernel::{Kind, Prim, Terms, Tm, TmMap, TmSet, Var};
 use crate::schema::ctor;
 
 /// Where a subterm of a `fix` body sits, for stratification.
@@ -246,9 +246,9 @@ pub fn bounded(terms: &Terms, t: Tm) -> bool {
     let mut b = Bounds {
         terms,
         vars: binds.iter().map(|(x, _)| (*x, Taint::Elem)).collect(),
-        memo: HashMap::new(),
+        memo: TmMap::default(),
         origins: HashMap::new(),
-        flowed: HashSet::new(),
+        flowed: TmSet::default(),
         ok: true,
     };
     for (_, e) in binds {
@@ -260,10 +260,10 @@ pub fn bounded(terms: &Terms, t: Tm) -> bool {
 struct Bounds<'t> {
     terms: &'t Terms,
     vars: HashMap<Var, Taint>,
-    memo: HashMap<Tm, Taint>,
+    memo: TmMap<Taint>,
     /// The terms a variable's value comes from: a `let`'s bound value, a generator's source, a scrutinee, an inner `fix`'s bodies.
     origins: HashMap<Var, Vec<Tm>>,
-    flowed: HashSet<Tm>,
+    flowed: TmSet,
     ok: bool,
 }
 

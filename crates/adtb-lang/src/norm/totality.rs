@@ -1,8 +1,6 @@
-use std::collections::HashMap;
-
 use crate::ast::FnBody;
 use crate::capability::{self, RootKind};
-use crate::kernel::{Agg, Const, Kind, Prim, Terms, Tm};
+use crate::kernel::{Agg, Const, Kind, Prim, Terms, Tm, TmMap};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -29,8 +27,8 @@ impl Abort {
 pub struct Totality<'s> {
     schema: &'s Schema,
     hiding: bool,
-    memo: HashMap<Tm, Abort>,
-    draws: HashMap<Tm, bool>,
+    memo: TmMap<Abort>,
+    draws: TmMap<bool>,
     /// The class of each user-defined aggregate, by position among the schema's aggregates.
     aggregates: Vec<Abort>,
 }
@@ -45,8 +43,8 @@ impl<'s> Totality<'s> {
         Totality {
             schema,
             hiding,
-            memo: HashMap::new(),
-            draws: HashMap::new(),
+            memo: TmMap::default(),
+            draws: TmMap::default(),
             aggregates: Vec::new(),
         }
     }

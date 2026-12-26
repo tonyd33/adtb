@@ -6,7 +6,9 @@ use std::rc::Rc;
 use crate::capability::{self, RootKind};
 pub use crate::capability::{Root, RootBody};
 use crate::elab::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
-use crate::kernel::{Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
+use crate::kernel::{
+    Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, TmMap, Var,
+};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -337,7 +339,7 @@ struct Normaliser<'a> {
     out_frees: Frees,
     tot: Totality<'a>,
     free: HashMap<(usize, Var), Var>,
-    fv: [HashMap<Tm, FreeVars>; 2],
+    fv: [TmMap<FreeVars>; 2],
     memo: HashMap<MemoKey, Tm>,
     budget: Budget,
     /// The kind of the text normalised: its ad hoc items and commands, or its registered body.
@@ -364,7 +366,7 @@ impl<'a> Normaliser<'a> {
             tot: Totality::new(schema, RootKind::Adhoc)
                 .with_aggregates(p.terms(), p.aggregate_parts()),
             free: HashMap::new(),
-            fv: [HashMap::new(), HashMap::new()],
+            fv: [TmMap::default(), TmMap::default()],
             memo: HashMap::new(),
             budget: Budget::default(),
             text: RootKind::Adhoc,

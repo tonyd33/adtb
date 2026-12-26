@@ -1,6 +1,6 @@
 //! Define the typed kernel: terms, primitives, aggregates and their store.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,6 +17,8 @@ mod build;
 mod ends;
 #[path = "kernel_prim.rs"]
 mod prim_ty;
+#[path = "kernel_sets.rs"]
+mod sets;
 #[cfg(test)]
 #[path = "tests/kernel.rs"]
 mod tests;
@@ -29,6 +31,7 @@ pub use ends::{Kept, Write};
 #[cfg(test)]
 pub(crate) use prim_ty::comparable;
 pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
+pub(crate) use sets::{TmMap, TmSet};
 
 pub use valid::{
     Body, Invalid, Valid, ValidTerms, assert_valid, validate, validate_node, validate_normal,
@@ -522,12 +525,12 @@ pub enum Search {
 /// The state of one [`Terms::renamed`]: each variable's image and each term's copy.
 struct Renaming {
     vars: BTreeMap<Var, Var>,
-    copies: HashMap<Tm, Tm>,
+    copies: TmMap<Tm>,
 }
 
 /// The free variables of terms of one arena, kept across calls.
 #[derive(Debug, Default)]
-pub struct Frees(HashMap<Tm, Rc<BTreeSet<Var>>>);
+pub struct Frees(TmMap<Rc<BTreeSet<Var>>>);
 
 impl Frees {
     /// Returns the variables free in `t`.
@@ -739,7 +742,7 @@ impl Terms {
         root: Tm,
         mut image: impl FnMut(&mut Terms, Tm, &[Tm]) -> Option<Tm>,
     ) -> Tm {
-        let mut done: HashMap<Tm, Tm> = HashMap::new();
+        let mut done: TmMap<Tm> = TmMap::default();
         let mut stack = vec![(root, false)];
         while let Some((t, ready)) = stack.pop() {
             if done.contains_key(&t) {
@@ -836,7 +839,7 @@ impl Terms {
 
     /// Returns whether a read of the past is reachable from `t`.
     pub fn reads_the_past(&self, t: Tm) -> bool {
-        let (mut seen, mut todo) = (HashSet::new(), vec![t]);
+        let (mut seen, mut todo) = (TmSet::default(), vec![t]);
         while let Some(t) = todo.pop() {
             if !seen.insert(t) {
                 continue;
@@ -889,7 +892,7 @@ impl Terms {
     /// Preconditions:
     /// - `step` returns the same for a term on every path to it.
     pub fn search(&self, t: Tm, mut step: impl FnMut(Tm) -> Search) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = TmSet::default();
         let mut stack = vec![t];
         while let Some(s) = stack.pop() {
             if !seen.insert(s) {
@@ -918,7 +921,7 @@ impl Terms {
     pub(crate) fn renamed(&mut self, t: Tm, map: &BTreeMap<Var, Var>, frees: &mut Frees) -> Tm {
         let mut r = Renaming {
             vars: map.clone(),
-            copies: HashMap::new(),
+            copies: TmMap::default(),
         };
         self.copy_renamed(t, &mut r, frees)
     }

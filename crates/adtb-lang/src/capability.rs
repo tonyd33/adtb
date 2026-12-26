@@ -1,10 +1,10 @@
 //! The roots of programs and ad hoc text, what each kind of root reads and what it may reach.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::kernel::Bounds;
-use crate::kernel::{Agg, Kind, Prim, Terms, Tm, Var};
+use crate::kernel::{Agg, Kind, Prim, Terms, Tm, TmSet, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -327,7 +327,7 @@ pub(crate) fn scan(
     roots: &[Tm],
 ) -> (BTreeSet<Reach>, BTreeSet<Root>) {
     let (mut reaches, mut calls) = (BTreeSet::new(), BTreeSet::new());
-    let mut seen = HashSet::new();
+    let mut seen = TmSet::default();
     let mut todo = roots.to_vec();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {

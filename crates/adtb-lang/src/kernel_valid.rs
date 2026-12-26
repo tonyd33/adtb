@@ -1,9 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::prim_ty::{Bounds, prim_ty};
-use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, Var};
+use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, TmMap, TmSet, Var};
 use crate::ast::FnBody;
 use crate::kernel::CaseArm;
 use crate::schema::{
@@ -119,7 +119,7 @@ pub(crate) fn validate_bounded(
         return Err(e.clone());
     }
     typed(schema, terms, bounds, roots.iter().map(|(t, _)| *t))?;
-    let mut frees = HashMap::new();
+    let mut frees = TmMap::default();
     for (root, params) in roots {
         if let Some(x) = free(terms, *root, &mut frees)
             .iter()
@@ -139,7 +139,7 @@ pub(crate) fn validate_bounded(
 
 /// Returns a variable that two terms reachable from `roots` bind, with the second of them.
 fn rebound(terms: &Terms, roots: &[(Tm, Vec<Var>)]) -> Option<(Var, Tm)> {
-    let mut seen = HashSet::new();
+    let mut seen = TmSet::default();
     let mut bound = HashSet::new();
     let mut stack: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
     while let Some(t) = stack.pop() {
@@ -182,8 +182,8 @@ pub fn validate_normal(
         let reason = format!("`{name}` is bound by two terms");
         return Err(Invalid { at, reason });
     }
-    let mut replacing = HashSet::new();
-    let mut seen = HashSet::new();
+    let mut replacing = TmSet::default();
+    let mut seen = TmSet::default();
     let mut todo: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
@@ -273,10 +273,11 @@ pub enum Body {
 /// a constraint's body, a `Present` only as the final result of a root, and no type naming a
 /// type parameter the body does not have.
 pub fn validate_placed(terms: &Terms, roots: &[Tm], at: Body) -> Result<(), Invalid> {
-    let mut seen = HashSet::new();
+    // The terms seen last in a root, and those seen elsewhere.
+    let mut seen = [TmSet::default(), TmSet::default()];
     let mut todo: Vec<(Tm, bool)> = roots.iter().map(|t| (*t, true)).collect();
     while let Some((t, last)) = todo.pop() {
-        if !seen.insert((t, last)) {
+        if !seen[usize::from(!last)].insert(t) {
             continue;
         }
         let refused = match terms.kind(t) {
@@ -396,7 +397,7 @@ fn typed(
         terms,
         bounds,
     };
-    let mut seen = HashSet::new();
+    let mut seen = TmSet::default();
     let mut todo: Vec<Tm> = roots.collect();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
@@ -409,7 +410,7 @@ fn typed(
 }
 
 /// Returns the variables free in `t`, keeping each term's in `memo`, on a stack of its own.
-fn free(terms: &Terms, t: Tm, memo: &mut HashMap<Tm, Rc<BTreeSet<Var>>>) -> Rc<BTreeSet<Var>> {
+fn free(terms: &Terms, t: Tm, memo: &mut TmMap<Rc<BTreeSet<Var>>>) -> Rc<BTreeSet<Var>> {
     let mut stack = vec![(t, false)];
     while let Some((s, ready)) = stack.pop() {
         if memo.contains_key(&s) {
