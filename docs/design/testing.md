@@ -18,7 +18,8 @@ from another crate. A test of the pager or of a structure reaches it
 through the crate that owns it, `adtb-store` or `adtb-heap`. A test that
 needs the catalog, the write path or another private item of `adtb` is a
 unit test of `adtb`, beside the layer it tests; every other test of a
-whole database is in a test binary of `adtb-sim`.
+whole database is outside `adtb`, most of them in a test binary of
+`adtb-sim`.
 
 The harness the simulator's tests share is two crates (§5):
 `adtb-testkit`, which names no engine type, holds the crash loop,
@@ -26,8 +27,8 @@ failure searches, byte damage, the loading of rows through a session,
 runs of a simulation and the isolation checker; `adtb-simkit` holds the isolation
 workload over the engine, the loading of rows through the public API and the database of the
 `verify` tests, and passes on the opens and the query helpers of `adtb`'s `test_world`. The
-component world, a pager and structures a test builds without a catalog, is the rest of
-`test_world`, for the unit tests of `adtb` and of the crates below it.
+component world, a pager and structures a test builds without a catalog, is the `test_world` of
+`adtb-store` and of `adtb-heap`.
 
 ## 1. Entry points
 
@@ -316,10 +317,10 @@ damage over the file layout, the loading of rows through any session
 that runs ad hoc statements, and runs of a simulation. It depends on
 `adtb-sim`, `adtb-sys`, `adtb-lang` and
 `adtb-reference` only, so `adtb`'s unit tests use it as `adtb-sim`'s
-tests do. The opens and the query helpers over the public API are
-`adtb::test_world::{open, api}`, built under
-`cfg(test)` and the feature `testing`, one copy that `adtb`'s unit tests
-use and `adtb-simkit` re-exports: a unit test of `adtb` cannot depend on
+tests do. The opens, the query helpers over the public API and the
+database of the quarantine tests are
+`adtb::test_world::{open, api, quarantine}`, built under `cfg(test)` and the feature `testing`, one copy that
+`adtb`'s unit tests use. `adtb-simkit` re-exports the first two: a unit test of `adtb` cannot depend on
 `adtb-simkit`, which links a second `adtb`. `adtb-simkit` holds what
 else names the engine, through the public API and `adtb::testing` only:
 the loading of rows, the database of the `verify` tests and the
