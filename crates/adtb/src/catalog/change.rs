@@ -14,7 +14,7 @@ use super::ids::{
     stored, type_id,
 };
 use super::rows::IndexHead;
-use super::{Broken, Error, ctor_relations, row_type, rows};
+use super::{Broken, Error, ctor_count, row_type, rows};
 use crate::exec;
 
 /// The rows of the relations a migration rewrites, by relation id and then constructor id, each
@@ -100,9 +100,13 @@ fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds)
     }
 }
 
+/// Returns the shape of each relation outside the engine's modules, whose own every schema
+/// stores alike.
 fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
     let mut out: BTreeMap<CatRelId, Shape> = BTreeMap::new();
-    for (r, c) in ctor_relations(schema) {
+    let ids = schema.ids().declared();
+    let ctors = |r| (0..ctor_count(schema, r)).map(move |c| (r, c));
+    for (r, c) in ids.relation_ids().flat_map(|(r, _)| ctors(r)) {
         let rid = rel_id(schema, r);
         let shape = out.entry(rid).or_insert(Shape {
             ctors: Vec::new(),
@@ -124,7 +128,7 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
             unique,
             ctors,
         },
-    ) in rows::index_heads(schema)
+    ) in rows::index_heads(schema, &ids)
     {
         let ctors = ctors.iter().map(|&c| ctor_id(schema, r, c)).collect();
         if let Some(shape) = out.get_mut(&rel_id(schema, r)) {

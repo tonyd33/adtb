@@ -1052,17 +1052,17 @@ impl Catalog {
         self.heaps.values().chain(self.kept.heaps()).chain(ledger)
     }
 
-    /// Returns whether this catalog holds every structure of `before`, each by its root page.
-    fn holds_every<R: Runtime>(&self, before: &Catalog) -> bool {
-        let roots = |c: &Catalog| c.structures().inventory::<R>(None).roots();
-        roots(self).is_superset(&roots(before))
-    }
-
-    /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of
-    /// each index whose tree `next` holds in place of this catalog's.
-    fn marks_gone_in(&self, next: &Catalog) -> BTreeSet<Quarantine> {
-        let held = next.structures().objects();
-        let dropped = self.structures().objects().into_iter();
+    /// Returns the mark of each heap and index of this catalog, whose structures are `held`, that
+    /// `next`, whose structures are `holds`, does not hold, and of each index whose tree `next`
+    /// holds in place of this catalog's.
+    fn marks_gone_in(
+        &self,
+        held: &Structures,
+        next: &Catalog,
+        holds: &Structures,
+    ) -> BTreeSet<Quarantine> {
+        let kept = holds.objects();
+        let dropped = held.objects().into_iter();
         let rebuilt = next
             .indexes
             .iter()
@@ -1073,7 +1073,7 @@ impl Catalog {
             })
             .map(|(_, HeldIndex { index, .. })| Quarantine::Index(index.tree().owner()));
         dropped
-            .filter(|o| !held.contains(o))
+            .filter(|o| !kept.contains(o))
             .chain(rebuilt)
             .collect()
     }

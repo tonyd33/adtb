@@ -35,6 +35,7 @@ use super::indexed::{HeldIndex, Indexes};
 use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::steps::Stepped;
+use super::structures::Structures;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
     GrantOf, Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
@@ -163,11 +164,13 @@ impl Catalog {
         if let Some(m) = c.source.log().last() {
             change.migrating(m.number());
         }
-        let release = match pager.releasing(&self.marks_gone_in(&c)) {
+        let (before_it, after_it) = (self.structures(), c.structures());
+        let gone = self.marks_gone_in(&before_it, &c, &after_it);
+        let release = match pager.releasing(&gone) {
             Ok(release) => release,
             Err((mark, _)) => {
                 (self.source.grants, self.sequences) = before;
-                return Err(change.fail(self, self.structures().refusal(mark)));
+                return Err(change.fail(self, before_it.refusal(mark)));
             }
         };
         let landed =
@@ -178,7 +181,9 @@ impl Catalog {
                     return Err(e);
                 }
             };
-        let grown = c.holds_every::<R>(self);
+        let roots = |s: &Structures| s.inventory::<R>(None).roots();
+        let grown = roots(&after_it).is_superset(&roots(&before_it));
+        drop((before_it, after_it));
         *self = c;
         if let Some(ledger) = self.ledger.as_ref().filter(|_| !stamp.is_empty()) {
             ledger.landed(pager.rt());

@@ -574,9 +574,9 @@ pub(super) struct IndexHead {
     pub(super) ctors: Vec<u32>,
 }
 
-/// Returns every index of `schema` with a catalog id, by index id.
-pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
-    let keys = schema.ids().key_ids().map(|(r, id)| {
+/// Returns every index of `schema` whose id `ids` holds, by index id.
+pub(super) fn index_heads(schema: &Schema, ids: &CatalogIds) -> BTreeMap<u64, IndexHead> {
+    let keys = ids.key_ids().map(|(r, id)| {
         (
             id.raw(),
             IndexHead {
@@ -586,7 +586,7 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
             },
         )
     });
-    let declared = schema.ids().index_ids().map(|((r, i), id)| {
+    let declared = ids.index_ids().map(|((r, i), id)| {
         let def = &schema.relation(r).indexes[i];
         let ctors = def.scope.clone().unwrap_or_else(|| all_ctors(schema, r));
         (
@@ -598,7 +598,7 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
             },
         )
     });
-    let implied = schema.ids().implied_ids().map(
+    let implied = ids.implied_ids().map(
         |ImpliedId {
              rel: r,
              field: f,
