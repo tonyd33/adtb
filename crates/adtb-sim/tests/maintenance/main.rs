@@ -1,6 +1,7 @@
 mod background_vacuum;
 mod bounded_growth;
 mod catalog_root;
+mod compact;
 mod frame_reserve;
 mod maintenance_faults;
 mod query_windows;
