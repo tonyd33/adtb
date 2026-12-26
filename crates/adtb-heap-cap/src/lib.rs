@@ -142,6 +142,9 @@ struct Pending {
     bytes: Cell<isize>,
     /// The most `bytes` has been since the last addition, and at least zero.
     high: Cell<isize>,
+    /// What a charge keeps `bytes` below: [`SLACK`] once the thread added to the process's count,
+    /// which reads the cap, and before that less than any charge does.
+    below: Cell<isize>,
     allocations: Cell<usize>,
     /// The bytes this thread's allocations charged, freed since or not.
     charged: Cell<usize>,
@@ -152,6 +155,7 @@ impl Pending {
         Self {
             bytes: Cell::new(0),
             high: Cell::new(0),
+            below: Cell::new(isize::MIN),
             allocations: Cell::new(0),
             charged: Cell::new(0),
         }
@@ -159,12 +163,12 @@ impl Pending {
 
     /// Hold a charge of `cost`, and add what this thread holds to `heap` once it or `cost` reaches
     /// [`SLACK`].
-    #[inline]
+    #[inline(always)]
     fn charge(&self, heap: &HeapCap, cost: usize) {
         self.allocations.set(self.allocations.get().wrapping_add(1));
         self.charged.set(self.charged.get().wrapping_add(cost));
-        let held = self.bytes.get().wrapping_add(signed(cost));
-        if cost < SLACK && held < signed(SLACK) {
+        let held = self.bytes.get().wrapping_add(cost as isize);
+        if cost < SLACK && held < self.below.get() {
             self.bytes.set(held);
             if held > self.high.get() {
                 self.high.set(held);
@@ -178,8 +182,8 @@ impl Pending {
     /// [`SLACK`] below zero.
     #[inline]
     fn refund(&self, heap: &HeapCap, cost: usize) {
-        let held = self.bytes.get().wrapping_sub(signed(cost));
-        if cost < SLACK && held > -signed(SLACK) {
+        let held = self.bytes.get().wrapping_sub(cost as isize);
+        if cost < SLACK && held > -(SLACK as isize) {
             self.bytes.set(held);
         } else {
             self.spill(heap, -signed(cost));
@@ -191,13 +195,12 @@ impl Pending {
     fn spill(&self, heap: &HeapCap, bytes: isize) {
         let held = self.bytes.replace(0).saturating_add(bytes);
         let high = self.high.replace(0).max(held);
+        self.below.set(SLACK as isize);
         heap.publish(held, high);
     }
 
     fn flush(&self, heap: &HeapCap) {
-        let held = self.bytes.replace(0);
-        let high = self.high.replace(0);
-        heap.publish(held, high);
+        self.spill(heap, 0);
     }
 }
 
@@ -247,7 +250,6 @@ impl HeapCap {
         usize::try_from(self.live.load(Relaxed)).unwrap_or(0)
     }
 
-    #[inline]
     fn cap(&self) -> usize {
         match self.cap.load(Relaxed) {
             UNREAD => self.read_cap(),
@@ -283,9 +285,8 @@ impl HeapCap {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn charge(&self, cost: usize) {
-        self.cap();
         let held = self.batched
             && PENDING
                 .try_with(|pending| pending.0.charge(self, cost))
