@@ -23,12 +23,14 @@ tests of `damage_log.rs` read both tables from it.
 - A lock held while another lock or a page latch is waited for has a rank in the table of
   `crates/adtb-store/src/ranks.rs`, whose text order is the order of all of the engine's locks; any
   other is a leaf. State a lock order there, not in a comment.
-- The engine's tests that open a database sit in `crates/adtb/src/tests/storage/`,
-  `crates/adtb/src/api/tests/`, `crates/adtb/src/api/compact/tests/` and
-  `crates/adtb/src/write/tests/`; those of a pager alone in
-  `crates/adtb-store/src/storage/tests/`.
+- The engine's tests that open a database sit in `crates/adtb-sim/tests/storage/` and
+  `crates/adtb-sim/tests/maintenance/`; those that need a private item of `adtb` in
+  `crates/adtb/src/tests/storage/`, `crates/adtb/src/api/tests/`,
+  `crates/adtb/src/api/compact/tests/` and `crates/adtb/src/write/tests/`; those of a pager alone
+  in `crates/adtb-store/src/storage/tests/`.
 
 Tests: `cargo nextest run -p adtb-store -E 'test(/^storage::/)'`;
+`cargo nextest run -p adtb-sim --test storage --test maintenance`;
 `cargo nextest run -p adtb --lib -E 'test(/^(tests::storage|(api|api::compact|write)::tests)::/)'`; the scripts under
 `crates/adtb-sim/scripts/faults/`. The damage search, `crates/adtb-sim/tests/storage/damage_search/`,
 runs one case of each page kind and fault under `cargo xtask test --profile damage`. Under

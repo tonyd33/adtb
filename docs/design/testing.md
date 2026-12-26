@@ -10,12 +10,15 @@ open takes only in tests. It exists only with the `testing` feature of
 `adtb`, which only the tests of `adtb-sim`, `adtb-testkit` and `adtb-shell` enable,
 and in `adtb`'s own unit tests.
 
-The public API and `adtb::testing` are all a test outside `adtb` names
-of the engine. Every layer module of `adtb` is private; `batch` and
-`key` are public as the row values the load and call surfaces take.
-The compiler refuses a path into a layer from another crate. A test
-that needs a pager, a structure or the write path below them is a unit
-test of `adtb`, beside the layer it tests.
+A test outside `adtb` names of `adtb` its public API, `adtb::testing` and
+`adtb::test_world::{open, api, quarantine}` alone. Every layer module of
+`adtb` is private; `batch` and `key` are public as the row values the
+load and call surfaces take. The compiler refuses a path into a layer
+from another crate. A test of the pager or of a structure reaches it
+through the crate that owns it, `adtb-store` or `adtb-heap`. A test that
+needs the catalog, the write path or another private item of `adtb` is a
+unit test of `adtb`, beside the layer it tests; every other test of a
+whole database is in a test binary of `adtb-sim`.
 
 The harness the simulator's tests share is two crates (§5):
 `adtb-testkit`, which names no engine type, holds the crash loop,
@@ -24,7 +27,7 @@ runs of a simulation and the isolation checker; `adtb-simkit` holds the isolatio
 workload over the engine, the loading of rows through the public API and the database of the
 `verify` tests, and passes on the opens and the query helpers of `adtb`'s `test_world`. The
 component world, a pager and structures a test builds without a catalog, is the rest of
-`test_world`, for `adtb`'s unit tests.
+`test_world`, for the unit tests of `adtb` and of the crates below it.
 
 ## 1. Entry points
 
@@ -322,9 +325,8 @@ else names the engine, through the public API and `adtb::testing` only:
 the loading of rows, the database of the `verify` tests and the
 isolation workload over the engine
 ([runtime.md §6](runtime.md#6-isolation-histories)).
-Only unit tests of `adtb`, beside the layer they test, build a pager
-or a structure below the public API, with the rest of `test_world`,
-under `cfg(test)` only.
+The rest of `adtb`'s `test_world`, under `cfg(test)` only, builds the
+catalog and the write path for `adtb`'s unit tests.
 
 - The crash loop recognises a fatal I/O failure by the
   `adtb_sys::runtime::FatalIo` payload.
