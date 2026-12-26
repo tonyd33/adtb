@@ -202,32 +202,20 @@ fn assert_bounded(what: &str, few: usize, [(n, data_n), (n2, data_2n)]: [(usize,
     );
 }
 
+/// Measure a dump, then a restore and an online compaction of each database dumped, the last
+/// changing it.
 #[test]
-fn a_dump_and_the_open_before_it_hold_the_same_bound_at_n_and_2n_rows() {
-    let few = dumped(FEW).held;
-    let at = [N, 2 * N].map(|rows| {
+fn a_dump_a_restore_and_an_online_compaction_each_hold_the_same_bound_at_n_and_2n_rows() {
+    let [few, at_n, at_2n] = [FEW, N, 2 * N].map(|rows| {
         let d = dumped(rows);
-        (d.held, d.data)
+        let (restored, compacted) = (restored(&d, rows), compacted_online(&d, rows));
+        ([d.held, restored, compacted], d.data)
     });
-    assert_bounded("a dump", few, at);
-}
-
-#[test]
-fn a_restore_and_an_open_of_its_copy_hold_the_same_bound_at_n_and_2n_rows() {
-    let few = restored(&dumped(FEW), FEW);
-    let at = [N, 2 * N].map(|rows| {
-        let d = dumped(rows);
-        (restored(&d, rows), d.data)
-    });
-    assert_bounded("a restore", few, at);
-}
-
-#[test]
-fn an_online_compaction_holds_the_same_bound_at_n_and_2n_rows() {
-    let few = compacted_online(&dumped(FEW), FEW);
-    let at = [N, 2 * N].map(|rows| {
-        let d = dumped(rows);
-        (compacted_online(&d, rows), d.data)
-    });
-    assert_bounded("an online compaction", few, at);
+    for (i, what) in ["a dump", "a restore", "an online compaction"]
+        .into_iter()
+        .enumerate()
+    {
+        let at = [at_n, at_2n].map(|(held, data)| (held[i], data));
+        assert_bounded(what, few.0[i], at);
+    }
 }
