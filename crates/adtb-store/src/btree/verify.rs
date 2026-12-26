@@ -117,16 +117,35 @@ fn in_order(items: &[Item], low: Option<&[u8]>, high: Option<&[u8]>) -> bool {
 }
 
 impl BTree {
-    /// Returns every entry in order, failing at the first page that breaks
-    /// the tree's structure.
+    /// Returns every entry in order, failing as [`BTree::verify_pages`] does.
+    pub fn verify<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Vec<u8>>, Error> {
+        let mut entries = Vec::new();
+        self.verify_with(pager, |leaf| {
+            entries.extend(leaf.iter().map(|i| i.key().to_vec()));
+        })?;
+        Ok(entries)
+    }
+
+    /// Returns every page of the tree as [`BTree::pages`] does, failing at the first page that
+    /// breaks the tree's structure.
     ///
     /// Each level is walked by its right links. Each page's low key is its
     /// left sibling's high key, and no page reached is marked unlinked. A
     /// page lacks a downlink from the level above exactly when it is marked
     /// incomplete; every downlink must name a page of the level below, in
     /// order, whose low key is the downlink's separator.
-    pub fn verify<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Vec<u8>>, Error> {
+    pub fn verify_pages<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Error> {
+        self.verify_with(pager, |_| {})
+    }
+
+    /// Verify as [`BTree::verify_pages`] does, giving `leaf` the items of each leaf in order.
+    fn verify_with<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        mut leaf: impl FnMut(&[Item]),
+    ) -> Result<Vec<Pid>, Error> {
         let mut seen = BTreeSet::new();
+        let mut pages = Vec::new();
         let height = visit(pager, self.owner(), self.root(), |n| {
             if n.right().is_some() || n.high()?.is_some() || n.low()?.is_some() {
                 return Err(Malformed);
@@ -134,7 +153,6 @@ impl BTree {
             Ok(n.level())
         })?;
         let mut downlinks: Vec<(Pid, Option<Vec<u8>>)> = vec![(self.root(), None)];
-        let mut entries = Vec::new();
         for level in (0..=height).rev() {
             let mut chain: BTreeMap<Pid, (usize, Option<Vec<u8>>, bool)> = BTreeMap::new();
             let mut below = Vec::new();
@@ -144,6 +162,7 @@ impl BTree {
                 if !seen.insert(pid) {
                     return Err(malformed(pid));
                 }
+                pages.push(pid);
                 let page = visit(pager, self.owner(), pid, |n| {
                     if n.level() != level
                         || n.deleted()
@@ -172,7 +191,7 @@ impl BTree {
                     return Err(malformed(pid));
                 }
                 if level == 0 {
-                    entries.extend(page.items.iter().map(|i| i.key().to_vec()));
+                    leaf(&page.items);
                 } else {
                     let first = page.items.first().ok_or(malformed(pid))?;
                     if first.key() != low.as_deref().unwrap_or_default() {
@@ -204,7 +223,7 @@ impl BTree {
             }
             downlinks = below;
         }
-        Ok(entries)
+        Ok(pages)
     }
 
     /// Returns each node found to break the tree's structure, with what it breaks, while writers

@@ -312,10 +312,13 @@ impl<'p, R: Runtime> Walk<'p, R> {
         self.complete = false;
     }
 
-    fn own(&mut self, owner: Owner, pages: impl IntoIterator<Item = Pid>) {
+    /// Enter `pages` as `owner`'s. Returns whether nothing owned any of them before.
+    fn own(&mut self, owner: Owner, pages: impl IntoIterator<Item = Pid>) -> bool {
+        let mut alone = true;
         for pid in pages {
             if let Some(other) = self.owners.insert(pid, owner) {
                 self.found(pid, Problem::Shared(other, owner));
+                alone = false;
             }
             if !self.depth.contents
                 && let Err(e) = self.pager.read(pid)
@@ -323,12 +326,17 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 self.damaged(e);
             }
         }
+        alone
     }
 
-    fn owned(&mut self, owner: Owner, pages: Result<Vec<Pid>, PageError>) {
+    /// Enter `pages` as [`Walk::own`] does. Returns false when they were not read.
+    fn owned(&mut self, owner: Owner, pages: Result<Vec<Pid>, PageError>) -> bool {
         match pages {
             Ok(pages) => self.own(owner, pages),
-            Err(e) => self.damaged(e),
+            Err(e) => {
+                self.damaged(e);
+                false
+            }
         }
     }
 
@@ -383,13 +391,20 @@ impl<'p, R: Runtime> Walk<'p, R> {
     }
 
     fn tree(&mut self, tree: BTree) {
-        if self.depth.indexes
-            && let Err(e) = tree.verify(self.pager)
-        {
-            self.tree_error(tree, e);
+        let owner = Owner::Tree(tree.owner());
+        if self.depth.indexes {
+            match tree.verify_pages(self.pager) {
+                Ok(pages) => {
+                    self.own(owner, pages);
+                    return;
+                }
+                Err(e) => self.tree_error(tree, e),
+            }
         }
         match tree.pages(self.pager) {
-            Ok(pages) => self.own(Owner::Tree(tree.owner()), pages),
+            Ok(pages) => {
+                self.own(owner, pages);
+            }
             Err(e) => self.tree_error(tree, e),
         }
     }
@@ -405,7 +420,11 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 Problem::Unsettled(owner, what)
             });
         }
-        self.owned(owner, heap.owned_pages(self.pager));
+        let alone = self.owned(owner, heap.owned_pages(self.pager));
+        // Reading the pages of the heap refuses one its directory names twice.
+        if alone && !contents {
+            return;
+        }
         match heap.pages(self.pager) {
             Ok(pages) => {
                 for pid in pages.into_iter().filter(|_| contents) {
