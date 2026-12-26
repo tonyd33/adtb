@@ -500,6 +500,7 @@ scripts/faults/commit-whose-abort-record-meets-a-damaged-commit-log-fails.test: 
 scripts/faults/dump-crashed-before-publishing-leaves-no-dump.test: up to line 5: after a Crash step
 scripts/faults/dump-meeting-damage-ends-its-transaction.test: up to line 12: after a Fault step
 scripts/faults/marked/a-migration-that-keeps-every-structure-marks-no-damage-it-does-not-meet.test: up to line 17: after a Fault step
+scripts/faults/marked/a-migration-that-only-adds-objects-does-not-meet-damage-in-the-stored-catalog-rows.test: up to line 13: after a Fault step
 scripts/faults/marked/backup-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
 scripts/faults/marked/call-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
 scripts/faults/marked/damage-a-migration-meets-is-marked-by-its-open.test: up to line 19: after a Fault step
