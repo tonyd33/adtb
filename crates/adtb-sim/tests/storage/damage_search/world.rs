@@ -812,7 +812,8 @@ impl Runner<'_> {
     /// begins a process when `None`. A record first made after an operation is mapped at the end
     /// of the first call, or by the first open, from that operation on: note the operations
     /// around both, whose holdings place its page, and the marks before it and after that
-    /// mapping.
+    /// mapping. A record an open leaves and no earlier operation named, with no mark set, may
+    /// name damage the open read past its last mapping, which the next call or open maps.
     fn note_records<R: Runtime>(&mut self, db: &Database<R>, op: Option<usize>) {
         let marks = db.testing().probe().marks();
         let records = db.testing().probe().records();
@@ -829,6 +830,7 @@ impl Runner<'_> {
                 },
             ),
         };
+        let noted = self.unmapped.len();
         for pid in records.pages().keys() {
             if self.recorded.insert(*pid) {
                 self.unmapped
@@ -836,7 +838,12 @@ impl Runner<'_> {
             }
         }
         if let Some(phase) = phase {
-            for (pid, mut placed, before) in self.unmapped.drain(..) {
+            let late = if phase == Phase::Opening && marks == self.marks {
+                self.unmapped.split_off(noted)
+            } else {
+                Vec::new()
+            };
+            for (pid, mut placed, before) in std::mem::replace(&mut self.unmapped, late) {
                 placed.extend(&around);
                 placed.sort_unstable();
                 placed.dedup();
