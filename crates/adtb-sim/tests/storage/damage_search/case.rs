@@ -232,7 +232,7 @@ impl Plan {
     /// Returns whether `placed` lists the incarnation of the page `w` writes: a structure listed by
     /// its object whose pages carry `w`'s owner, or the one structure listed by no object that
     /// holds a page of `w`'s kind.
-    fn lists(&self, placed: Placed, w: WriteOut) -> bool {
+    pub(super) fn lists(&self, placed: Placed, w: WriteOut) -> bool {
         match placed.2 {
             Some(owner) => owner == w.owner,
             None => world::class(w.kind, w.owner, &self.ids)

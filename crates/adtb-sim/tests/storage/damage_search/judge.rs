@@ -479,13 +479,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                     Fault::LostEarlier => !stale && !read,
                     _ => false,
                 };
-            let backup = case.observed.backup.as_ref();
-            let rewritten = backup.and_then(|b| b.written.get(&w.pid));
-            let met = rewritten
-                .and_then(|r| plan.sole(*r))
-                .or(at_end)
-                .map(|p| p.0)
-                .or(walked);
+            let met = met_by_backup(case, w.pid, at_end, walked);
             let lasting = hit.fault == Fault::UnreadableLasting;
             let lost = lasting && case.observed.walked.get(&w.pid) == Some(&None);
             let whole = lost || (met.is_some_and(copy_whole) && lasting);
@@ -619,6 +613,32 @@ fn refused_on_its_own_page(f: &Facts<'_>, op: usize, marks: &BTreeSet<Quarantine
 fn logged_past(case: &Case<'_>, pid: Pid) -> bool {
     let found = page::lsn(&world::page(&case.observed.files, pid)).get();
     ledger::last_logged(&case.ran.files, pid).is_some_and(|last| last > found)
+}
+
+/// Returns what holds page `pid` when the backup copies it: the one structure that holds every
+/// page of the kind this process last wrote it as; else `at_end`, where the plan's run left it,
+/// when the case's last write of the page is of the incarnation listed there, or the plan left the
+/// page free and this process wrote none; else `walked`.
+fn met_by_backup(
+    case: &Case<'_>,
+    pid: Pid,
+    at_end: Option<Placed>,
+    walked: Option<Holding>,
+) -> Option<Holding> {
+    let plan = case.plan;
+    let backup = case.observed.backup.as_ref();
+    let rewritten = backup.and_then(|b| b.written.get(&pid));
+    let faulted = case.ran.trace.writes.iter().rev().find(|w| w.pid == pid);
+    let listed = |placed: &Placed| match (rewritten.or(faulted), placed.0.0) {
+        (_, Held::Free) => rewritten.is_none(),
+        (Some(last), _) => plan.lists(*placed, *last),
+        (None, _) => false,
+    };
+    rewritten
+        .and_then(|r| plan.sole(*r))
+        .or(at_end.filter(listed))
+        .map(|p| p.0)
+        .or(walked)
 }
 
 /// Returns the one holder the mapping's walk finds page `pid` in. A page the plan's run never
