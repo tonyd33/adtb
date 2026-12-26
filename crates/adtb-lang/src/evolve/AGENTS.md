@@ -39,8 +39,8 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
   over the generated migrations, with no engine by
   `crates/adtb-testkit/tests/differential/migration_searches/reverts.rs` and with one by the
   migration search.
-- A value held on a `Logged` derives only from that `Logged`'s own fields: every source whose
-  log holds the migration shares it. It assumes no `limit::Limit` a `testing` build holds changes
+- A value held on a `Logged` derives only from that `Logged`'s own fields, or is what its one
+  application gave, as `resolved_as` takes: every source whose log holds the migration shares it. It assumes no `limit::Limit` a `testing` build holds changes
   while it lives.
 - Every open replays the stored log through `Source::migrate`, so a refusal added for new text
   applies only where `Run::is_new_text` holds; the engine script

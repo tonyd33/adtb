@@ -18,6 +18,7 @@ use crate::write::NetRows;
 use adtb_store::daemon::Role;
 use adtb_store::storage::{self, Compaction};
 use adtb_sys::lock::WriteGuard;
+use adtb_sys::worker::OwnThread;
 
 use super::super::backup::refused;
 use super::super::dump::{Swap, Swaps, build_copy, dumped, generated};
@@ -473,9 +474,12 @@ impl<R: Runtime> Engine<R> {
         job: &Job<'_, R>,
         passes: u32,
     ) -> Result<Option<String>, Ended> {
-        let _paused = self.pause_reporter();
-        let open = match self.quiet_for_switch(mapping, &q, job, passes) {
-            Ok(open) => open,
+        let quiet = self.pause_reporter(mapping).and_then(|paused| {
+            let paused = paused.ok_or_else(|| Error::invalid(UNQUIET))?;
+            Ok((paused, self.quiet_for_switch(mapping, &q, job, passes)?))
+        });
+        let (_paused, open) = match quiet {
+            Ok(quiet) => quiet,
             Err(e) => {
                 let closed = q.close();
                 return Err(Ended::before(closed.err().unwrap_or(e)));
@@ -700,21 +704,37 @@ impl<R: Runtime> Engine<R> {
         Ok(())
     }
 
-    /// Run no metrics callback until the guard drops, waiting for the one running to end.
-    pub(in crate::api) fn pause_reporter(&self) -> impl Drop + '_ {
-        struct Paused<'a, R: Runtime>(Option<&'a adtb_store::daemon::Daemon<R>>);
-        impl<R: Runtime> Drop for Paused<'_, R> {
-            fn drop(&mut self) {
-                if let Some(t) = self.0 {
-                    t.resume();
-                }
+    /// Start no metrics callback until the hold drops, waiting for the one running to end unless
+    /// the calling thread runs it. Returns `None` once it has run for [`TRIES`] times [`QUIET`]
+    /// with a transaction open all the while, which it may wait for, and at once on a worker.
+    ///
+    /// Fail with `Cancelled` once the engine closes.
+    pub(in crate::api) fn pause_reporter(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+    ) -> Result<Option<impl std::marker::Sized + '_>, Error> {
+        let Some(reporter) = &self.reporter else {
+            return Ok(Some(None));
+        };
+        let most = QUIET * u32::try_from(TRIES).expect("a few looks");
+        let mut idle = self.rt.now();
+        let paused = reporter.pause(|| {
+            (self.db.rebuild_stopped()).map_err(|w| Some(self.job_error(mapping, w)))?;
+            let now = self.rt.now();
+            if self.db.idle() {
+                idle = now;
             }
+            match OwnThread::here() {
+                Some(own) if now.saturating_since(idle) < most => self.db.pause_a_poll(own),
+                _ => return Err(None),
+            }
+            Ok(())
+        });
+        match paused {
+            Ok(paused) => Ok(Some(Some(paused))),
+            Err(None) => Ok(None),
+            Err(Some(e)) => Err(e),
         }
-        let reporter = self.reporter.as_deref();
-        if let Some(t) = reporter {
-            t.pause();
-        }
-        Paused(reporter)
     }
 
     /// Stop every thread of this engine that reads its file and close the file as

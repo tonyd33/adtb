@@ -1,5 +1,7 @@
-//! The calls a host function's body makes on the database that runs it, under each statement and
-//! job that runs one: each ends, or is refused at once naming the work that holds what it needs.
+//! The calls the program's code makes on the database that runs it. A host function's body makes
+//! each under each statement and job that runs one: it ends, or is refused at once naming the work
+//! that holds what it needs. A metrics callback makes each beside what waits for the callback: it
+//! ends as it does on another thread.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -843,4 +845,284 @@ fn a_call_of_a_body_in_a_task_is_refused_for_the_work_the_task_is_of() {
     }
     let shared = shared.load(Ordering::SeqCst);
     assert_reached("a worker that ran tasks of both calls", shared, 1);
+}
+
+/// What another thread runs from the start of a callback on, waiting for the callback or not.
+struct Beside {
+    name: &'static str,
+    run: fn(&SimRuntime, &Database<SimRuntime>, &str) -> Ran,
+    /// Whether it waits until the callback returns, whatever the callback calls first.
+    waits: bool,
+    /// Returns whether a call of this name may return `got`.
+    answers: fn(&str, &Ran) -> bool,
+}
+
+const JOB_RUNS: &str = "a compaction or reindex job runs; `apply migrations` applied nothing";
+
+fn ended_by(reason: RejectReason) -> Error {
+    Error::Rejected { reason }
+}
+
+static BESIDE: [Beside; 5] = [
+    Beside {
+        name: "nothing",
+        run: |_, _, _| Ok(()),
+        waits: false,
+        answers: |_, got| *got == Ok(()),
+    },
+    Beside {
+        name: "close",
+        run: |_, db, _| db.clone().close(),
+        waits: true,
+        answers: |call, got| {
+            let ended = [RejectReason::Closed, RejectReason::Cancelled];
+            *got == Ok(()) || call != "close" && ended.map(|r| Err(ended_by(r))).contains(got)
+        },
+    },
+    Beside {
+        name: "compact",
+        run: |rt, db, _| {
+            run(db, r#"compact into "outer.adt""#)?;
+            let jobs = "from j in sys::jobs select j.id";
+            // A close the callback makes ends the job and refuses the read.
+            while let Ok(mut got) = db.query_text(jobs, &[], &CallOptions::default())
+                && got.items.pop().expect("one item").next().is_some()
+            {
+                sleep(rt, Duration::from_millis(50));
+            }
+            Ok(())
+        },
+        waits: true,
+        answers: |call, got| {
+            let refused = match call {
+                "reindex" => Err(invalid("a compaction of the database runs")),
+                "compact" => Err(invalid("a compaction of the database runs already")),
+                "apply" => Err(invalid(JOB_RUNS)),
+                _ => Ok(()),
+            };
+            *got == refused
+        },
+    },
+    Beside {
+        name: "apply",
+        run: |_, db, dir| run(db, &format!("apply migrations \"{dir}/0003-more.adt\"")),
+        waits: true,
+        answers: |call, got| {
+            let in_progress = Err(ended_by(RejectReason::MigrationInProgress));
+            *got == if call == "apply" { in_progress } else { Ok(()) }
+        },
+    },
+    Beside {
+        name: "apply within a transaction",
+        run: |_, db, dir| {
+            run(db, "set setting TransactionLimit = { limit: None }")?;
+            let mut t = db.begin(&TxnOptions::default())?;
+            t.query_text(UPDATE, &[], &TxnCallOptions::default())?;
+            let got = run(db, &format!("apply migrations \"{dir}/0003-more.adt\""));
+            let Err(Error::Rejected {
+                reason: RejectReason::Invalid { detail },
+            }) = got
+            else {
+                panic!("the migration is refused: {got:?}");
+            };
+            let named = (detail.strip_prefix("transactions "))
+                .and_then(|d| d.strip_suffix(" stayed open; `apply migrations` applied nothing"));
+            let named: Vec<&str> = named.expect("the refusal names them").split(", ").collect();
+            assert!(named.contains(&t.id().get().to_string().as_str()));
+            assert_eq!(
+                2,
+                named.len(),
+                "it and the write that waits for it: {detail}"
+            );
+            t.commit(None).map(drop)
+        },
+        waits: true,
+        answers: |_, got| *got == Ok(()),
+    },
+];
+
+/// Returns the options whose metrics callback runs `f` once, with the handle set after the open
+/// taken, and how often it was invoked.
+fn reporting(
+    f: impl Fn(Database<SimRuntime>) + Send + Sync + 'static,
+) -> (Handle, Arc<AtomicUsize>, OpenOptions) {
+    let (handle, invoked): (Handle, Arc<AtomicUsize>) = Default::default();
+    let (own, counted) = (handle.clone(), invoked.clone());
+    let options = OpenOptions {
+        on_metrics: Some(MetricsCallback::new(Duration::from_secs(1), move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let db = own.lock().unwrap().take();
+            if let Some(db) = db {
+                f(db);
+            }
+        })),
+        ..options(|b| Ok(slugs(b)))
+    };
+    (handle, invoked, options)
+}
+
+/// Run `beside` from the start of a callback on, the callback making `calls` in turn a second
+/// later, and check what each returned.
+fn check_callback(beside: &'static Beside, calls: &'static [Inner]) {
+    let dir = Scratch::new("callback-calls", &format!("{}-{}", beside.name, calls[0].0));
+    std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
+    let dir = dir.path().display().to_string();
+    once(11, move |rt| {
+        let made: Arc<Mutex<Vec<Made>>> = Arc::default();
+        let [began, ended, returned]: [Arc<AtomicBool>; 3] = Default::default();
+        let (seen, clock, files) = (made.clone(), rt.clone(), dir.clone());
+        let (began_in, ended_in, returned_in) = (began.clone(), ended.clone(), returned.clone());
+        let (own, invoked, options) = reporting(move |db| {
+            began_in.store(true, Ordering::SeqCst);
+            sleep(&clock, Duration::from_secs(1));
+            assert_eq!(
+                !beside.waits,
+                ended_in.load(Ordering::SeqCst),
+                "{}",
+                beside.name
+            );
+            for (name, call) in calls {
+                made.lock().unwrap().push((name, None));
+                let start = clock.now();
+                let got = call(&db, &files);
+                let took = clock.now().saturating_since(start);
+                made.lock().unwrap().last_mut().expect("just made").1 = Some((got, took));
+            }
+            returned_in.store(true, Ordering::SeqCst);
+        });
+        let db = open::opened(&rt, open::FILE, &Log::new([NOTES, KEYED]), &options);
+        note(&db);
+        *own.lock().unwrap() = Some(db.clone());
+        let at = || {
+            format!(
+                "a callback beside {} calling {:?}",
+                beside.name,
+                seen.lock().unwrap()
+            )
+        };
+        let on = rt.clone();
+        soon(&rt, at, move || {
+            while !began.load(Ordering::SeqCst) {
+                sleep(&on, Duration::from_millis(10));
+            }
+            let ran = (beside.run)(&on, &db, &dir);
+            ended.store(true, Ordering::SeqCst);
+            let want = match (beside.name, calls[0].0) {
+                ("apply", "close") => Err(ended_by(RejectReason::Cancelled)),
+                ("apply", "compact") => Err(invalid(JOB_RUNS)),
+                _ => Ok(()),
+            };
+            assert_eq!(want, ran, "{} beside {}", beside.name, calls[0].0);
+            while !returned.load(Ordering::SeqCst) {
+                sleep(&on, Duration::from_millis(10));
+            }
+            let open = beside.name != "close" && calls[0].0 != "close";
+            let want = open
+                .then_some(())
+                .ok_or_else(|| ended_by(RejectReason::Closed));
+            assert_eq!(want, run(&db, "count(n for n in notes)"));
+            if open {
+                let before = invoked.load(Ordering::SeqCst);
+                sleep(&on, Duration::from_secs(3));
+                let after = invoked.load(Ordering::SeqCst);
+                assert_reached("a callback after the calls", after - before, 1);
+            }
+            db.close().expect("the database closes");
+        });
+        let made = seen.lock().unwrap();
+        for (name, _) in calls {
+            let times = made.iter().filter(|(call, _)| call == name).count();
+            assert_reached(name, times, 1);
+        }
+        for (name, got) in made.iter() {
+            let (got, _) = got.as_ref().expect("each call returned");
+            assert!(
+                (beside.answers)(name, got),
+                "{} calling {name}: {got:?}",
+                beside.name
+            );
+        }
+    });
+}
+
+/// Check each call beside `BESIDE[at]`, in a run of its own each that keeps another from running.
+fn check_callback_beside(at: usize) {
+    let alone = ["apply", "close", "reindex", "compact"];
+    let shared = CALLS.len() - alone.len();
+    check_callback(&BESIDE[at], &CALLS[..shared]);
+    for (i, name) in alone.into_iter().enumerate() {
+        assert_eq!(name, CALLS[shared + i].0);
+        check_callback(&BESIDE[at], &CALLS[shared + i..=shared + i]);
+    }
+}
+
+#[test]
+fn a_call_a_metrics_callback_makes_returns() {
+    check_callback_beside(0);
+}
+
+#[test]
+fn a_call_a_metrics_callback_makes_returns_as_a_close_waits_for_the_callback() {
+    check_callback_beside(1);
+}
+
+#[test]
+fn a_call_a_metrics_callback_makes_returns_as_a_compaction_waits_for_the_callback() {
+    check_callback_beside(2);
+}
+
+#[test]
+fn a_call_a_metrics_callback_makes_returns_as_a_migration_waits_for_the_callback() {
+    check_callback_beside(3);
+}
+
+/// The callback waits for the transaction, whose thread waits for the callback.
+#[test]
+fn a_migration_is_refused_for_the_transaction_a_metrics_callback_waits_for() {
+    let row = CALLS.iter().position(|(name, _)| *name == "write its row");
+    let row = row.expect("a write of the row the transaction wrote");
+    check_callback(&BESIDE[4], &CALLS[row..=row]);
+}
+
+/// The last handle drops within a callback, or on another thread while one runs.
+#[test]
+fn a_drop_of_the_last_handle_within_or_beside_a_metrics_callback_closes_the_database() {
+    for within in [true, false] {
+        once(12, |rt| {
+            let (began, returned) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (clock, began_in, returned_in) = (rt.clone(), began.clone(), returned.clone());
+            let (own, _, options) = reporting(move |db| {
+                let held = within.then_some(db);
+                began_in.store(true, Ordering::SeqCst);
+                sleep(&clock, Duration::from_secs(1));
+                drop(held);
+                returned_in.store(true, Ordering::SeqCst);
+            });
+            let db = open::opened(&rt, open::FILE, &Log::new([NOTES]), &options);
+            note(&db);
+            *own.lock().unwrap() = Some(db.clone());
+            let on = rt.clone();
+            soon(
+                &rt,
+                || format!("the drop within: {within}"),
+                move || {
+                    while !began.load(Ordering::SeqCst) {
+                        sleep(&on, Duration::from_millis(10));
+                    }
+                    drop(db);
+                    assert_eq!(!within, returned.load(Ordering::SeqCst));
+                    while !returned.load(Ordering::SeqCst) {
+                        sleep(&on, Duration::from_millis(10));
+                    }
+                },
+            );
+            let options = self::options(|b| Ok(slugs(b)));
+            let db = open::opened(&rt, open::FILE, &Log::new([NOTES]), &options);
+            assert_eq!(vec!["2"], api::query(&db, "count(n for n in notes)"));
+            db.close().expect("the database closes");
+        });
+    }
 }

@@ -18,4 +18,7 @@
 - A call the embedder's code makes on its own database never waits for its own thread. Before a wait
   for what a statement, command or job may hold while it runs such code, ask
   `write::Database::outside_own_work` or a kin of it in `write/underway.rs`, which refuses the call
-  naming that work. A command or a job names itself by `running`.
+  naming that work. A command or a job names itself by `running`. A metrics callback runs within
+  no work, on a thread a close, a switch and a compaction wait for: wait for it only by
+  `Daemon::pause` or `Daemon::stop`, which never wait for the calling thread, and ask
+  `Daemon::in_step` before a wait for a thread that stops it.

@@ -1071,4 +1071,22 @@ impl MetricsCallback {
 }
 ```
 
+The engine holds no transaction and no lock while it runs the callback.
+Once open has returned, the callback may make any call on the database it
+reports on, and the call returns what it would return on another thread;
+none is refused for being made there. The callback does not end with a
+call of its own that closes the database or applies migrations:
+
+- a close or `apply migrations` waits for a running callback, but not for
+  the one that calls it, which runs on once the call has returned;
+- a close the callback makes while another close runs returns at once,
+  before the file is released;
+- once its `apply migrations` has opened the database at the new version,
+  the callback may be invoked again before the invocation that applied it
+  returns.
+
+The callback must not wait for a close, an `apply migrations` or a
+`compact` that another thread runs: each waits for the callback to
+return.
+
 Rulings: ops/expose/callback

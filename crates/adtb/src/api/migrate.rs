@@ -244,8 +244,13 @@ impl<R: Runtime> Engine<R> {
         let log = self.log_with(set)?;
         let through = set.last().map_or(0, |(n, _)| *n);
         let mapping = self.db.mapping();
-        let _paused = self.pause_reporter();
-        let quiet = self.quiet(&mapping).map_err(|e| {
+        let quiet = self.pause_reporter(&mapping).and_then(|paused| {
+            let Some(paused) = paused else {
+                return Ok(None);
+            };
+            Ok(self.quiet(&mapping)?.map(|open| (paused, open)))
+        });
+        let quiet = quiet.map_err(|e| {
             let open = *self.open.write(&self.rt);
             if !open && self.successor().is_some() {
                 Error::invalid(
@@ -256,7 +261,7 @@ impl<R: Runtime> Engine<R> {
                 e
             }
         })?;
-        let Some(open) = quiet else {
+        let Some((_paused, open)) = quiet else {
             let running: Vec<String> = self.db.holding().iter().map(i64::to_string).collect();
             let held = if running.is_empty() {
                 "calls kept running".to_owned()

@@ -513,8 +513,9 @@ impl<R: Runtime> Engine<R> {
     /// its workers, stop every submitted task, write every changed page, take a checkpoint, close
     /// the files and release the lock on the database file. Every later call is refused.
     ///
-    /// A close on a scheduler thread, or on the thread already closing the engine, returns at
-    /// once while another close runs. The observers of the calls the close stops are woken once
+    /// A close on a scheduler thread, within the metrics callback, or on the thread already
+    /// closing the engine, returns at once while another close runs, which may wait for its
+    /// thread. The observers of the calls the close stops are woken once
     /// it has ended.
     ///
     /// Stop and join the threads of a database a fatal I/O failure stopped instead, writing
@@ -544,7 +545,8 @@ impl<R: Runtime> Engine<R> {
             .lock(&self.rt)
             .as_ref()
             .is_some_and(|s| s.runs_on(me));
-        let closing = if on_worker {
+        let in_callback = self.reporter.as_ref().is_some_and(|r| r.in_step());
+        let closing = if on_worker || in_callback {
             let Some(closing) = self.closing.try_lock() else {
                 return Ok(());
             };
@@ -805,12 +807,13 @@ impl<R: Runtime> Database<R> {
     /// transactions still open end uncommitted, and every later call through any handle on the
     /// database, a clone or a registration, is refused as the database is closed.
     ///
-    /// A close on a thread that runs submitted tasks, or on the thread already closing the
-    /// database, returns at once while another close runs, before the file is released.
+    /// A close on a thread that runs submitted tasks, within the metrics callback, or on the
+    /// thread already closing the database, returns at once while another close runs, before the
+    /// file is released.
     ///
     /// Errors:
-    /// - `Invalid`, the database left open, when a host function or a callback calls it on the
-    ///   thread of the work that runs it, which the close would wait for.
+    /// - `Invalid`, the database left open, when a host function's body calls it on the thread of
+    ///   the statement, command or job that runs the body, which the close would wait for.
     /// - `Storage` naming the windows of `sys::query_windows` owed to the file when their write
     ///   fails; the close still runs to its end.
     pub fn close(self) -> Result<(), Error> {

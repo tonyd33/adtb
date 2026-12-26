@@ -1625,7 +1625,9 @@ pass leaves no fewer than the one before it, or 8 passes have run; each
 pass moves the job's phase and its done. Then the job looks, for at most
 a second, for a moment when no transaction is open and no call runs:
 calls that start while it waits for the running ones to end wait for it,
-and it pauses the program's metrics callback for the look. When more
+and it pauses the program's metrics callback for the look, first waiting
+for a running one to return, until a transaction has stayed open for 8
+seconds of that wait, which counts as 8 looks that found no moment. When more
 than 64 kept rows are left and fewer than 8 passes have run, or the look
 finds no such moment, it lets calls go and passes again. It stops when
 more than 64 kept rows are left after 8 passes, after 8 looks that found

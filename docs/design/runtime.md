@@ -478,8 +478,8 @@ Postconditions of the scheduler:
 - A worker that waits for a page latch hands on in the same way before
   each yield and each park of the wait: the holder may be reading the
   device. One that waits for the morsels other workers run of its query
-  does so before each park; it is unparked when a task is queued, which
-  it may run, and when the last morsel it waits for ends. One that waits
+  does so before each park; it is unparked when the last of them ends,
+  and runs no other call's task meanwhile. One that waits
   for a lock (`adtb_sys::lock`) other than a `ParkLock` does not, and its
   completions wait until the holder lets go, a holder that waits for the
   device included.

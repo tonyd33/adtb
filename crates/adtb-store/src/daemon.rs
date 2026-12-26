@@ -239,10 +239,10 @@ struct Control {
     stopped: bool,
     /// Set while a start spawns the thread outside the lock.
     starting: bool,
-    /// While set it runs no step.
-    paused: bool,
-    /// Set while it runs a step.
-    stepping: bool,
+    /// The pauses in force. It starts no step while there is one.
+    pauses: usize,
+    /// The thread running a step, while one runs.
+    stepping: Option<ThreadId>,
     thread: Option<ThreadId>,
 }
 
@@ -253,9 +253,29 @@ pub struct Daemon<R: Runtime> {
     /// What holds the daemon off, when its role may change the file.
     standstill: Option<Arc<Standstill>>,
     control: Lock<Control>,
-    /// Announced once `starting` or `stepping` falls.
+    /// Announced once `starting` falls.
     settled: Changes,
     poked: Arc<AtomicBool>,
+}
+
+/// The hold that keeps a daemon from starting a step until it drops.
+pub struct Paused<'d, R: Runtime>(&'d Daemon<R>);
+
+adtb_sys::debug_name!([R: Runtime] Paused<'_, R>);
+
+impl<R: Runtime> Drop for Paused<'_, R> {
+    fn drop(&mut self) {
+        self.0.control.lock(&self.0.rt).pauses -= 1;
+    }
+}
+
+/// The step a daemon runs, which ends as it drops.
+struct Stepping<'d, R: Runtime>(&'d Daemon<R>);
+
+impl<R: Runtime> Drop for Stepping<'_, R> {
+    fn drop(&mut self) {
+        self.0.control.lock(&self.0.rt).stepping = None;
+    }
 }
 
 impl<R: Runtime> std::fmt::Debug for Daemon<R> {
@@ -420,10 +440,25 @@ impl<R: Runtime> Daemon<R> {
         }
     }
 
-    /// Run no step until [`Daemon::resume`], waiting for the one running to end.
-    pub fn pause(&self) {
-        self.control.lock(&self.rt).paused = true;
-        drop(self.once(|c| !c.stepping));
+    /// Start no step until the returned hold drops, and wait for the one running to end, unless
+    /// the calling thread is in it, looking again each time `wait` returns. Fail as `wait` fails.
+    ///
+    /// Postcondition: while the hold lives no thread but the calling one is in a step. A step the
+    /// calling thread is in goes on once the caller returns to it.
+    pub fn pause<E>(&self, mut wait: impl FnMut() -> Result<(), E>) -> Result<Paused<'_, R>, E> {
+        self.control.lock(&self.rt).pauses += 1;
+        let paused = Paused(self);
+        let me = self.rt.current();
+        while (self.control.lock(&self.rt).stepping).is_some_and(|t| t != me) {
+            wait()?;
+        }
+        Ok(paused)
+    }
+
+    /// Returns whether the calling thread is in a step of this daemon, which a stop on any other
+    /// thread waits for.
+    pub fn in_step(&self) -> bool {
+        self.control.lock(&self.rt).stepping == Some(self.rt.current())
     }
 
     /// Wait until `ready` holds. Returns the state it holds of.
@@ -432,10 +467,6 @@ impl<R: Runtime> Daemon<R> {
             let c = self.control.lock(&self.rt);
             ready(&c).then_some(c)
         })
-    }
-
-    pub fn resume(&self) {
-        self.control.lock(&self.rt).paused = false;
     }
 
     /// Mark the daemon stopped, so no later start runs it. Returns its thread, which the caller
@@ -601,13 +632,12 @@ impl<R: Runtime> Running<R> {
         let d = &self.daemon;
         {
             let mut c = d.control.lock(&d.rt);
-            c.stepping = !c.paused;
-            if !c.stepping {
+            if c.pauses > 0 {
                 return;
             }
+            c.stepping = Some(d.rt.current());
         }
+        let _stepping = Stepping(d);
         step();
-        d.control.lock(&d.rt).stepping = false;
-        d.settled.announce(&d.rt);
     }
 }
