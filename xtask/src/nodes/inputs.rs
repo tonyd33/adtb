@@ -299,10 +299,10 @@ impl Snapshot {
                     let Some(dir) = packages.members.get(id) else {
                         continue;
                     };
-                    let is = |name: &String| packages.id(name) == Ok(id);
+                    let own = packages.id(member) == Ok(id);
                     let left_out = |file: &Path| {
-                        (!is(member) || apart.iter().any(is)) && file.starts_with(dir.join("tests"))
-                            || apart.iter().any(is) && file.starts_with(dir.join("src"))
+                        !own && file.starts_with(dir.join("tests"))
+                            || apart.iter().any(|path| file.starts_with(path))
                     };
                     files.extend(self.inside(dir).filter(|file| !left_out(file)));
                 }

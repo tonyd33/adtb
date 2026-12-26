@@ -47,7 +47,7 @@ enum Input {
     /// A file, or each file under a directory.
     Path(String),
     /// Each file of a workspace member and of each member it builds with but the `tests` of these.
-    /// Of a member in `apart`, not its `src` and `tests`.
+    /// Not those `apart` names or that are under a directory it names.
     Links { member: String, apart: Vec<String> },
 }
 

@@ -4,15 +4,63 @@
 use super::{Input, Node, Table};
 use crate::sets;
 
-/// The crates whose `src` and `tests` no replay is about: the engine below the wire and the
-/// simulator. The rest of each, its manifest among it, calls for a replay.
-const APART: [&str; 6] = [
-    "adtb-exec",
-    "adtb-file",
-    "adtb-heap",
-    "adtb-lang",
-    "adtb-sim",
-    "adtb-store",
+/// The sources no replay is about: the engine below the wire, the simulator and, of `adtb`, what
+/// decides which rows or which refusal a call answers with but not the form a client is sent. Any
+/// other source of the crates a replay links calls for one, a new module of `api` among them.
+const APART: [&str; 46] = [
+    "crates/adtb-exec/src",
+    "crates/adtb-file/src",
+    "crates/adtb-heap/src",
+    "crates/adtb-lang/src",
+    "crates/adtb-sim/src",
+    "crates/adtb-store/src",
+    "crates/adtb/src/AGENTS.md",
+    "crates/adtb/src/CLAUDE.md",
+    "crates/adtb/src/api/apply.rs",
+    "crates/adtb/src/api/arrows.rs",
+    "crates/adtb/src/api/backup.rs",
+    "crates/adtb/src/api/chain.rs",
+    "crates/adtb/src/api/compact",
+    "crates/adtb/src/api/dump.rs",
+    "crates/adtb/src/api/expiry.rs",
+    "crates/adtb/src/api/failed_open.rs",
+    "crates/adtb/src/api/file.rs",
+    "crates/adtb/src/api/host.rs",
+    "crates/adtb/src/api/instances.rs",
+    "crates/adtb/src/api/ledger.rs",
+    "crates/adtb/src/api/load.rs",
+    "crates/adtb/src/api/maintenance.rs",
+    "crates/adtb/src/api/metrics.rs",
+    "crates/adtb/src/api/migrate.rs",
+    "crates/adtb/src/api/quota.rs",
+    "crates/adtb/src/api/reads.rs",
+    "crates/adtb/src/api/registered/past.rs",
+    "crates/adtb/src/api/registered/plans.rs",
+    "crates/adtb/src/api/registered/readers.rs",
+    "crates/adtb/src/api/reindex.rs",
+    "crates/adtb/src/api/server/tests",
+    "crates/adtb/src/api/settings.rs",
+    "crates/adtb/src/api/sized.rs",
+    "crates/adtb/src/api/stop.rs",
+    "crates/adtb/src/api/testing.rs",
+    "crates/adtb/src/api/tests",
+    "crates/adtb/src/api/vacuuming.rs",
+    "crates/adtb/src/api/verify.rs",
+    "crates/adtb/src/api/windows.rs",
+    "crates/adtb/src/catalog",
+    "crates/adtb/src/delta",
+    "crates/adtb/src/sequence.rs",
+    "crates/adtb/src/testing",
+    "crates/adtb/src/tests",
+    "crates/adtb/src/verify",
+    "crates/adtb/src/write",
+];
+
+/// The sources under those of [`APART`] that decide a form a client is sent: the wire type of each
+/// type, and the type of the rows a violated constraint reports.
+const FORMS: [&str; 2] = [
+    "crates/adtb/src/catalog/wire_type.rs",
+    "crates/adtb/src/write/violation.rs",
 ];
 
 /// The test binaries that write the traces the replays read.
@@ -145,15 +193,19 @@ pub(super) fn table(tests: Vec<(String, String)>) -> Table {
             ..node(
                 super::REPLAY,
                 1,
-                vec![
-                    apart("adtb-shell"),
-                    apart("adtb-conformance"),
-                    path("crates/adtb-sim/scripts"),
-                    path("crates/adtb-sim/tests/scripted"),
-                    path("conformance"),
-                    path("sdk"),
-                    path("xtask"),
-                ],
+                FORMS
+                    .map(path)
+                    .into_iter()
+                    .chain([
+                        apart("adtb-shell"),
+                        apart("adtb-conformance"),
+                        path("crates/adtb-sim/scripts"),
+                        path("crates/adtb-sim/tests/scripted"),
+                        path("conformance"),
+                        path("sdk"),
+                        path("xtask"),
+                    ])
+                    .collect(),
             )
         },
         Node {

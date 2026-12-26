@@ -798,14 +798,15 @@ itself: when the check replays the corpus, the suite's parity tests write the tr
 its trace. The tests of the runner run the few cases they name once
 more, and write no trace the stage reads. The check replays the corpus unless a replay
 passed on the same inputs in the same target directory, and always with
-`--all`, which CI passes. The engine's sources below the wire, the
-simulator's, those of the crates no replay links, the test targets of the
+`--all`, which CI passes. The engine's sources but those of `adtb` that
+decide the form a client is sent, the simulator's, those of the crates no replay links, the test targets of the
 crates it links, the documentation and the lint rules are no input of it,
 but for the tests that write the traces. When it does not replay, the suite writes no trace, the stage
 runs each SDK's type check, unit and end-to-end tests and compares the
 edition descriptors, and both the check's output and the stage's log say
 that the replay was left out and why. An engine change that alters what
-a TypeScript or Python client sees is then found by CI alone.
+a TypeScript or Python client sees, but not what the Rust one does, is
+then found by CI alone.
 
 The stage runs
 the TypeScript SDK's type check, its unit and its end-to-end tests, then

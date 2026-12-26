@@ -83,8 +83,11 @@ For a fresh clone, host prerequisites and optional editor setup, read
   process of it opens an undeclared file or a directory over one, and the build stage fails on a source or an input of a build script no linking node declares.
   Where the kernel refuses the watcher, each of these fails and names `--all`, which runs them unwatched and records nothing.
   Nothing finds a file reached only by its metadata, by executing it, through a hard link or through io_uring, an open of an absent file, what a process that outlives its test opens, or a source rustc reads only under Loom or Miri.
-  An engine change below the wire that alters what a TypeScript or Python client sees is no input of the replay, so CI finds it
-  and not the local check: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
+  The replay is about the clients and the wire: of `crates/adtb/src` its inputs are what decides the form a client is sent, all of `api` that
+  `APART` in that table does not name, `catalog/wire_type.rs` and `write/violation.rs`. A test of xtask fails when a source the replay is not
+  about names the wire codec, or in `crates/adtb` the encoder, the error values or the descriptors over it; nothing but review finds one that decides a form otherwise.
+  An engine change that alters what a TypeScript or Python client sees but not what the Rust one does is so found by CI
+  and not by the local check, unless it changes one of these inputs: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
   three clients. When the check replays, and only then, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it

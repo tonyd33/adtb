@@ -164,7 +164,8 @@ fn ran(nodes: &Nodes) -> BTreeSet<String> {
         .collect()
 }
 
-/// The directories a node declares, and the members it links, each with those apart.
+/// The directories a node declares, and the members it links, each with those whose sources and
+/// tests are apart.
 type Declared = (Vec<String>, Vec<(usize, Vec<usize>)>);
 
 /// What the search generated, from which it says what a change must run.
@@ -224,7 +225,9 @@ impl World {
                 let paths = paths.iter().cloned().map(Input::Path);
                 let members = members.iter().map(|(member, apart)| Input::Links {
                     member: name(*member),
-                    apart: apart.iter().copied().map(name).collect(),
+                    apart: (apart.iter())
+                        .flat_map(|of| ["src", "tests"].map(|d| format!("crates/m{of}/{d}")))
+                        .collect(),
                 });
                 Node {
                     name: format!("n{i}"),
@@ -431,6 +434,58 @@ fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all()
     println!("{some} changes ran some nodes, {all} all and {none} none");
     println!("{undone} undone ones ran some, {featured} links needed the build's features");
     assert!(some >= 10 && all >= 5 && none >= 5 && undone >= 4 && featured >= 1);
+}
+
+#[test]
+fn a_source_no_replay_is_about_exists_and_encodes_no_value_for_the_wire() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits in the repository");
+    let table = table::table(Vec::new());
+    let replay = (table.nodes.iter())
+        .find(|node| node.name == REPLAY)
+        .expect("the replay is a node");
+    for input in &replay.inputs {
+        if let Input::Links { apart, .. } = input {
+            for path in apart {
+                assert!(root.join(path).exists(), "{path} is gone");
+            }
+        }
+    }
+    let workspace = Workspace {
+        root: root.to_path_buf(),
+        target: root.join("target"),
+    };
+    let snapshot = Snapshot::take(&workspace, &table).expect("the checkout is read");
+    let in_tests = |file: &Path| file.components().any(|part| part.as_os_str() == "tests");
+    let left_out: Vec<&PathBuf> = (snapshot.undeclared(replay).into_iter())
+        .filter(|file| file.starts_with("crates") && file.extension().is_some_and(|e| e == "rs"))
+        .filter(|file| !in_tests(file))
+        .collect();
+    for part in [
+        "crates/adtb/src/write",
+        "crates/adtb/src/api",
+        "crates/adtb-exec/src",
+    ] {
+        assert!(left_out.iter().any(|file| file.starts_with(part)), "{part}");
+    }
+    let mut encoding = Vec::new();
+    for file in left_out {
+        let text = std::fs::read_to_string(root.join(file)).expect("a source is read");
+        // The ledger hashes rows in the wire encoding and sends none.
+        let text = text
+            .replace("use super::wire::RowEncoding;", "")
+            .replace("use super::wire::{RowEncoding, Unencoded};", "");
+        let encodes = text.contains("adtb_wire")
+            || file.starts_with("crates/adtb")
+                && ["wire::", "error_value::", "describe::"]
+                    .iter()
+                    .any(|codec| text.contains(codec));
+        if encodes {
+            encoding.push(file);
+        }
+    }
+    assert_eq!(encoding, Vec::<&PathBuf>::new());
 }
 
 fn one_node(number: u32) -> Table {
