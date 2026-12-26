@@ -2,6 +2,7 @@
 //! waiting command, what it never writes, a close and a crash while it runs, and the snapshots
 //! it leaves readable.
 
+use adtb::key::Value;
 use adtb::testing::{Knobs, Lsn, Plant, page, panic_text};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -162,40 +163,78 @@ fn dead_versions_leave_with_no_command() {
     }
 }
 
+/// Returns the versions the history of `items` holds, by how many runs of [`BUMP`] made each,
+/// from rows whose fields [`fill`] gave one value.
+fn in_history(db: &Database<SimRuntime>) -> BTreeMap<i64, usize> {
+    let t = db.testing();
+    let mut held = BTreeMap::new();
+    for (r, c) in ITEMS {
+        for v in t.versions(t.history(r, c).unwrap(), None).unwrap() {
+            let fields = || {
+                v.row.iter().map(|f| match f {
+                    Value::I64(i) => *i,
+                    f => panic!("a field of items is an I64, not {f:?}"),
+                })
+            };
+            let bumps = fields().max().unwrap() - fields().min().unwrap();
+            *held.entry(bumps).or_default() += 1;
+        }
+    }
+    held
+}
+
 #[test]
 fn versions_past_the_retention_window_leave_with_no_further_writes() {
-    process::once(22, |rt| {
-        let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
-        api::results(&db, "set setting RetentionWindow = { length: 2s }");
-        fill(&db, 100);
-        for _ in 0..3 {
-            api::results(&db, BUMP);
-        }
-        let kept = || {
-            let t = db.testing();
-            (ITEMS.iter())
-                .map(|(r, c)| t.pages(t.history(r, c).unwrap()).unwrap().len())
-                .sum::<usize>()
-        };
-        let filled = (0..500).any(|_| {
-            sleep(&rt, Duration::from_millis(10));
-            kept() > 0
+    const WINDOW: Duration = Duration::from_secs(4);
+    const ROWS: usize = 100;
+    const BUMPS: i64 = 3;
+    for seed in seeds::sweep(0..5) {
+        process::once(seed, |rt| {
+            let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
+            api::results(&db, "set setting RetentionWindow = { length: 4s }");
+            fill(&db, ROWS as i64);
+            let mut last = rt.now();
+            for _ in 0..BUMPS {
+                last = rt.now();
+                api::results(&db, BUMP);
+            }
+            let past = || rt.now().saturating_since(last);
+            let every = (0..BUMPS).map(|n| (n, ROWS)).collect::<BTreeMap<_, _>>();
+            while in_history(&db) != every {
+                assert!(
+                    past() < WINDOW * 3 / 4,
+                    "seed {seed}: a vacuum moves every old version in three quarters of the window"
+                );
+                sleep(&rt, Duration::from_millis(10));
+            }
+            let first = past();
+            let mut polls = 0;
+            while past() < WINDOW - Duration::from_millis(20) {
+                assert_eq!(
+                    Some(&ROWS),
+                    in_history(&db).get(&(BUMPS - 1)),
+                    "seed {seed}: the versions of the last update, held from {first:?}, at {:?}",
+                    past()
+                );
+                polls += 1;
+                sleep(&rt, Duration::from_millis(10));
+            }
+            assert!(polls >= 50, "seed {seed}: {polls} polls within the window");
+            sleep(&rt, Duration::from_millis(5000));
+            assert_eq!(
+                BTreeMap::new(),
+                in_history(&db),
+                "seed {seed}: every kept version left once the window passed it"
+            );
+            let steps = db.testing().charged().steps;
+            sleep(&rt, Duration::from_millis(2000));
+            let after = db.testing().charged().steps;
+            assert_eq!(
+                steps, after,
+                "seed {seed}: an empty history makes the relation due no more"
+            );
         });
-        assert!(filled, "a vacuum keeps the old versions the window holds");
-        sleep(&rt, Duration::from_millis(5000));
-        assert_eq!(
-            0,
-            kept(),
-            "every kept version left once the window passed it"
-        );
-        let steps = db.testing().charged().steps;
-        sleep(&rt, Duration::from_millis(2000));
-        let after = db.testing().charged().steps;
-        assert_eq!(
-            steps, after,
-            "an empty history makes the relation due no more"
-        );
-    });
+    }
 }
 
 #[test]
