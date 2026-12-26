@@ -12,7 +12,7 @@ use crate::worker;
 
 pub(crate) use rank::{Aside, check_latch, latched};
 pub use rank::{HeldRank, Here, Rank, held_beside};
-#[cfg(any(debug_assertions, feature = "latch-checks"))]
+#[cfg(debug_assertions)]
 pub(crate) use rank::{latch_released, latch_taken};
 
 /// The groups of ranks, lowest first, by how their locks and page latches nest.
@@ -35,8 +35,8 @@ pub enum Place {
     Runtime,
 }
 
-/// Ranks kept per thread, in debug builds and when `latch-checks` is on.
-#[cfg(any(debug_assertions, feature = "latch-checks"))]
+/// Ranks kept per thread, in debug builds.
+#[cfg(debug_assertions)]
 mod rank {
     use std::cell::Cell;
     use std::fmt;
@@ -385,8 +385,8 @@ mod rank {
     }
 }
 
-/// Ranks that hold nothing and check nothing, in release builds without `latch-checks`.
-#[cfg(not(any(debug_assertions, feature = "latch-checks")))]
+/// Ranks that hold nothing and check nothing, in release builds.
+#[cfg(not(debug_assertions))]
 mod rank {
     use std::marker::PhantomData;
 
@@ -670,8 +670,8 @@ fn taken<G>(tried: TryLockResult<G>) -> Option<G> {
 /// A holder may block in the runtime, as on I/O, but must not park waiting for a thread that
 /// needs the lock.
 ///
-/// In debug builds and under `latch-checks`, a wait for the lock panics first if the calling
-/// thread holds a lock not ranked below it.
+/// In debug builds, a wait for the lock panics first if the calling thread holds a lock not ranked
+/// below it.
 #[derive(Debug)]
 pub struct Lock<T> {
     lock: HostMutex<T>,
@@ -682,7 +682,7 @@ pub struct Lock<T> {
 pub type LockGuard<'a, T> = Guard<HostGuard<'a, T>, HeldRank>;
 
 impl<T: Default> Default for Lock<T> {
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Lock<T> {
         Lock::new(T::default())
     }
@@ -690,7 +690,7 @@ impl<T: Default> Default for Lock<T> {
 
 impl<T> Lock<T> {
     /// Returns a leaf: its holder waits only for locks ranked above the leaves.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub const fn new(value: T) -> Lock<T> {
         Lock::ranked(Rank::leaf(), value)
     }
@@ -708,7 +708,7 @@ impl<T> Lock<T> {
         Some(self.held(rank::here(), taken(self.lock.try_lock())?))
     }
 
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lock(&self, threads: &impl Threads) -> LockGuard<'_, T> {
         let here = self.rank.check();
         loop {
@@ -762,7 +762,7 @@ pub type ParkGuard<'a, T, R> = Guard<LockGuard<'a, T>, Unpark<'a, R>>;
 
 impl<T> ParkLock<T> {
     /// Returns a leaf, as [`Lock::new`] does.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: T) -> ParkLock<T> {
         ParkLock::ranked(Rank::leaf(), value)
     }
@@ -774,7 +774,7 @@ impl<T> ParkLock<T> {
         }
     }
 
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lock<'a, R: Threads>(&'a self, threads: &'a R) -> ParkGuard<'a, T, R> {
         self.lock.rank.check();
         self.released.park(threads, || self.try_lock(threads))
@@ -784,7 +784,7 @@ impl<T> ParkLock<T> {
     /// it holds.
     ///
     /// Preconditions: a thread that makes `done` hold holds the lock meanwhile.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lock_unless<'a, R: Threads>(
         &'a self,
         threads: &'a R,
@@ -836,7 +836,7 @@ pub type ReadGuard<'a, T> = Guard<RwLockReadGuard<'a, T>, (HeldRank, Release<'a>
 pub type WriteGuard<'a, T> = Guard<RwLockWriteGuard<'a, T>, (HeldRank, Release<'a>)>;
 
 impl<T: Default> Default for RwLock<T> {
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> RwLock<T> {
         RwLock::new(T::default())
     }
@@ -844,7 +844,7 @@ impl<T: Default> Default for RwLock<T> {
 
 impl<T> RwLock<T> {
     /// Returns a leaf, as [`Lock::new`] does.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: T) -> RwLock<T> {
         RwLock::ranked(Rank::leaf(), value)
     }
@@ -876,7 +876,7 @@ impl<T> RwLock<T> {
     }
 
     /// Wait while a writer holds the lock, then share it with other readers.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn read(&self, threads: &impl Threads) -> ReadGuard<'_, T> {
         if !rank::shares(address(self)) {
             self.rank.check();
@@ -885,7 +885,7 @@ impl<T> RwLock<T> {
     }
 
     /// Wait until no reader or writer holds the lock, then hold it alone.
-    #[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn write(&self, threads: &impl Threads) -> WriteGuard<'_, T> {
         self.rank.check();
         self.released.wait(threads, || self.try_write())

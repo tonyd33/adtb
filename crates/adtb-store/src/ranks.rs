@@ -145,8 +145,8 @@ ranks! {
 /// refuses a call the body makes on that thread.
 pub const UNDER_A_BODY: &[Rank] = &[OPEN, COPY_OPEN, VACUUM];
 
-/// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch or
-/// an index latch as it does `what`.
+/// Panic, in debug builds, if the calling thread holds a page latch or an index latch as it does
+/// `what`.
 pub fn unlatched(what: std::fmt::Arguments<'_>) {
     let latched = adtb_sys::pages::latched_by_this_thread();
     assert!(

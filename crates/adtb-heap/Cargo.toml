@@ -12,7 +12,6 @@ adtb-store.workspace = true
 adtb-sys.workspace = true
 
 [features]
-latch-checks = ["adtb-sys/latch-checks"]
 testing = ["adtb-store/testing", "dep:adtb-sim"]
 
 [lints]

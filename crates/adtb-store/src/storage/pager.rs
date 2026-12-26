@@ -1038,8 +1038,8 @@ impl<R: Runtime> Pager<R> {
 
     /// Wait for the lock held across a recycle.
     ///
-    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch,
-    /// which the recycle under way may wait for.
+    /// Panic, in debug builds, if the calling thread holds a page latch, which the recycle under
+    /// way may wait for.
     pub(super) fn recycling(&self) -> LockGuard<'_, ()> {
         let latched = pages::latched_by_this_thread();
         assert!(
@@ -1076,8 +1076,8 @@ impl<R: Runtime> Pager<R> {
 
     /// Take the meta lock.
     ///
-    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds the log lock,
-    /// which only an [`Append`] holds beside it.
+    /// Panic, in debug builds, if the calling thread holds the log lock, which only an [`Append`]
+    /// holds beside it.
     fn own_meta(&self) -> LockGuard<'_, Meta> {
         assert!(
             !ranks::LOG.held_here(),
@@ -1234,14 +1234,13 @@ impl<R: Runtime> Pager<R> {
         Some(PageOptimistic { pager: self, o })
     }
 
-    /// Returns the number of page latches the calling thread holds, in debug builds and when
-    /// `latch-checks` is on; 0 otherwise.
+    /// Returns the number of page latches the calling thread holds, in debug builds; 0 otherwise.
     pub fn latched_here(&self) -> usize {
         self.mem.latched_here()
     }
 
-    /// Panic, in debug builds and when `latch-checks` is on, if the calling thread latches more
-    /// than [`LATCHES_PER_THREAD`] pages.
+    /// Panic, in debug builds, if the calling thread latches more than [`LATCHES_PER_THREAD`]
+    /// pages.
     pub(super) fn check_bound(&self) {
         let held = self.mem.latched_here();
         assert!(

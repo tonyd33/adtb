@@ -231,9 +231,8 @@ impl<R: Runtime> Waits<R> {
     /// Register `waker` to be woken once `on` has ended. `me` is the waiting transaction, if it
     /// has an xid, waiting to write a version of heap `heap`.
     ///
-    /// Fail, registering nothing, if `on` already waits for `me` directly or through others.
-    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch
-    /// or an index latch.
+    /// Fail, registering nothing, if `on` already waits for `me` directly or through others. Panic,
+    /// in debug builds, if the calling thread holds a page latch or an index latch.
     ///
     /// Postconditions: on `Pending`, `me` waits for `on`, and unless the registration is
     /// withdrawn first, `waker` is woken once `on` has ended.

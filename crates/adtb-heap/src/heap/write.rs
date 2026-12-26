@@ -12,10 +12,10 @@ use super::row::Pointer;
 use super::stage::Stage;
 use super::{Error, HeapNo, Refused};
 
-/// A latch's place in the one order every thread takes latches in, shared or exclusive: heap
-/// pages by page id, then large-value store pages by page id, then directory pages by level, the
-/// highest first, and by page id within a level, then visibility map pages by page id. The
-/// order is checked by a stage in debug builds and under `latch-checks`.
+/// A latch's place in the one order every thread takes latches in, shared or exclusive: heap pages
+/// by page id, then large-value store pages by page id, then directory pages by level, the highest
+/// first, and by page id within a level, then visibility map pages by page id. The order is checked
+/// by a stage in debug builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rank {
     Heap(Pid),

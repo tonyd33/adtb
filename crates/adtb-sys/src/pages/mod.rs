@@ -47,9 +47,8 @@ const SPINS: usize = if cfg!(all(test, adtb_loom)) { 0 } else { 8 };
 /// them, which looks again and parks.
 const WAIT_LISTS: usize = if cfg!(all(test, adtb_loom)) { 1 } else { 64 };
 
-/// The latches the calling thread holds, by page memory and page, kept in debug builds and when
-/// the simulator's tests enable `latch-checks`.
-#[cfg(any(debug_assertions, feature = "latch-checks"))]
+/// The latches the calling thread holds, by page memory and page, kept in debug builds.
+#[cfg(debug_assertions)]
 mod held {
     use std::cell::RefCell;
 
@@ -97,7 +96,7 @@ mod held {
     }
 }
 
-#[cfg(not(any(debug_assertions, feature = "latch-checks")))]
+#[cfg(not(debug_assertions))]
 mod held {
     pub(super) fn refuse(_: usize, _: u64, _: bool) {}
     pub(super) fn take(_: usize, _: u64, _: bool) {}
@@ -107,8 +106,8 @@ mod held {
     }
 }
 
-/// Returns the number of latches the calling thread holds in any page memory, in debug builds and
-/// when `latch-checks` is on; 0 otherwise.
+/// Returns the number of latches the calling thread holds in any page memory, in debug builds; 0
+/// otherwise.
 pub fn latched_by_this_thread() -> usize {
     crate::lock::latched()
 }

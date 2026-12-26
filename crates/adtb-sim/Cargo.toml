@@ -14,7 +14,7 @@ adtb-heap-cap.workspace = true
 blake3 = { version = "1.8.3", default-features = false }
 adtb-conformance = { workspace = true, features = ["scripts"] }
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
-adtb = { workspace = true, features = ["latch-checks", "testing"] }
+adtb = { workspace = true, features = ["testing"] }
 adtb-exec = { workspace = true, features = ["testing"] }
 adtb-heap.workspace = true
 adtb-reference.workspace = true
@@ -24,7 +24,6 @@ adtb-wire.workspace = true
 adtb-store = { workspace = true, features = ["testing"] }
 adtb-simkit.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"] }
-adtb-sys = { workspace = true, features = ["latch-checks"] }
 arrow-ipc = "=60.1.0"
 arrow-array = "=60.1.0"
 arrow-schema = "=60.1.0"

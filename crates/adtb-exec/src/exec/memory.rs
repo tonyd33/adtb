@@ -269,8 +269,8 @@ impl Budget {
     /// Return `bytes` of a released grant and what it held of its bundle's quota, then admit
     /// the queue's heads as [`Budget::admit_heads`] does, waking each call admitted.
     ///
-    /// Panic, in debug builds and under `latch-checks`, whether or not a call waits, if the
-    /// calling thread holds a lock not ranked below the calls lock, which a wake takes.
+    /// Panic, in debug builds, whether or not a call waits, if the calling thread holds a lock not
+    /// ranked below the calls lock, which a wake takes.
     fn release(self: &Arc<Budget>, bytes: usize, share: Option<(u32, usize)>) {
         ranks::CALLS.check();
         let mut woken = Vec::new();

@@ -157,10 +157,9 @@ themselves:
 
 A lock among the latches is taken under latches of some kinds of page and
 held as pages of a later kind are latched, so the latch order keeps its
-waits free of a cycle, not its rank. In debug builds and under the feature
-`latch-checks` a wait that breaks the order, for a lock or for a page
-latch, panics before it begins, naming both. In a release build without
-the feature a rank has no size and nothing is checked.
+waits free of a cycle, not its rank. In debug builds a wait that breaks
+the order, for a lock or for a page latch, panics before it begins,
+naming both. In a release build a rank has no size and nothing is checked.
 
 The ranks order the locks of one engine's code. Where engine code calls the
 embedder's, a host function, a task's observer or a metrics callback, it

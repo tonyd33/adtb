@@ -199,8 +199,7 @@ impl<R: Runtime> Database<R> {
             .map_committing(|pids| self.holders_each(pids), ordered);
     }
 
-    /// Panic, in debug builds and when `latch-checks` is on, if the calling thread holds a page
-    /// latch.
+    /// Panic, in debug builds, if the calling thread holds a page latch.
     fn unlatched(&self) {
         let latched = self.pager.latched_here();
         assert!(
@@ -209,8 +208,7 @@ impl<R: Runtime> Database<R> {
         );
     }
 
-    /// Panic, in debug builds and when `latch-checks` is on, if the calling thread holds a page
-    /// latch or the serialization lock.
+    /// Panic, in debug builds, if the calling thread holds a page latch or the serialization lock.
     fn unlocked(&self) {
         self.unlatched();
         assert!(

@@ -325,8 +325,8 @@ impl Steps {
 
     /// Call the hook with `step`.
     ///
-    /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch,
-    /// or an engine lock `step` does not name.
+    /// Panic, in debug builds, if the calling thread holds a page latch, or an engine lock `step`
+    /// does not name.
     pub fn at(&self, step: Step) {
         let latched = adtb_sys::pages::latched_by_this_thread();
         assert!(

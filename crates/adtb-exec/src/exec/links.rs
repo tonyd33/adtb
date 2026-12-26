@@ -305,8 +305,8 @@ impl<R: Runtime> Links<R> {
     ///
     /// Returns whether it ended the last connection of a closed table.
     ///
-    /// Panic when it ends with an op in flight, and, in debug builds and under `latch-checks`,
-    /// when it returns holding a page latch.
+    /// Panic when it ends with an op in flight, and, in debug builds, when it returns holding a
+    /// page latch.
     pub(super) fn step(&self, rt: &R, i: usize, taken: Taken<R>) -> bool {
         let Taken {
             id,

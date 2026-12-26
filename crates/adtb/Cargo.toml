@@ -21,7 +21,6 @@ blake3 = { version = "1.8.3", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [features]
-latch-checks = ["adtb-heap/latch-checks", "adtb-sys/latch-checks"]
 testing = [
   "adtb-exec/testing",
   "adtb-heap/testing",

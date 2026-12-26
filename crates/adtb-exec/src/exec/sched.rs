@@ -731,8 +731,8 @@ impl Inner {
         self.unpark_idle(rt);
     }
 
-    /// Run one step of call `id`, then queue it again, leave it waiting, stop it or drop it.
-    /// Panic, in debug builds and under `latch-checks`, if the step waits holding a page latch.
+    /// Run one step of call `id`, then queue it again, leave it waiting, stop it or drop it. Panic,
+    /// in debug builds, if the step waits holding a page latch.
     fn step<R: Runtime>(&self, rt: &R, id: CallId, mut call: Box<dyn Resumable>, waker: &Waker) {
         let step = match contain(AssertUnwindSafe(|| call.run(waker))) {
             Ok(step) => step,

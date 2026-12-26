@@ -26,9 +26,9 @@ pub struct Outside {
 /// Mark the calling thread as running the embedder's code until the mark drops: a panic there
 /// unwinds, a call it makes may park the thread, and the order of locks starts anew for it.
 ///
-/// Panic, in debug builds and under `latch-checks`, if the thread holds a page latch or a lock a
-/// call of the embedder's might wait for: one not ranked above the page latches.
-#[cfg_attr(any(debug_assertions, feature = "latch-checks"), track_caller)]
+/// Panic, in debug builds, if the thread holds a page latch or a lock a call of the embedder's
+/// might wait for: one not ranked above the page latches.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn outside() -> Outside {
     let ranks = Aside::new();
     DEPTH.with(|d| d.set(d.get() + 1));

@@ -52,10 +52,10 @@ impl<'p, R: Runtime> Stage<'p, R> {
             .max()
     }
 
-    /// Panic, in debug builds and when `latch-checks` is on, if a latch on `rank`, shared or
-    /// exclusive, is not above every latch held.
+    /// Panic, in debug builds, if a latch on `rank`, shared or exclusive, is not above every latch
+    /// held.
     fn ordered(&self, rank: Rank) {
-        if !cfg!(any(debug_assertions, feature = "latch-checks")) {
+        if !cfg!(debug_assertions) {
             return;
         }
         if let Some(top) = self.top() {
@@ -106,9 +106,9 @@ impl<'p, R: Runtime> Stage<'p, R> {
             .collect()
     }
 
-    /// Panic, in debug builds and when `latch-checks` is on, if the stage holds a directory page.
+    /// Panic, in debug builds, if the stage holds a directory page.
     pub(super) fn holds_no_directory(&self) {
-        if !cfg!(any(debug_assertions, feature = "latch-checks")) {
+        if !cfg!(debug_assertions) {
             return;
         }
         let dir = self.pages.iter().find_map(|h| match h.rank {
