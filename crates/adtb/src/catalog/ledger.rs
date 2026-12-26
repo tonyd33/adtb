@@ -8,7 +8,9 @@ use crate::heap::{FieldType, Heap, LargeStore};
 use crate::key::{Scalar, Value};
 use crate::mvcc::{Transactions, Xid};
 use crate::runtime::Runtime;
+use adtb_store::daemon::Poke;
 use adtb_store::storage::{Pager, Pid, Stamp};
+use adtb_sys::lock::Lock;
 
 use super::root::Root;
 use super::{Abandoning, Broken, Error, Rot};
@@ -205,8 +207,15 @@ pub(crate) struct Ledger {
     seals: Arc<Heap>,
     /// The count of versions written to the catalog's rows, whose vacuum sweeps these heaps.
     written: Arc<AtomicU64>,
-    /// The count of descriptors inserted since the open, committed or not.
-    described: Arc<AtomicU64>,
+    landed: Arc<Landed>,
+}
+
+/// The commits that inserted a descriptor since the open, each counted once it is visible.
+#[derive(Debug, Default)]
+struct Landed {
+    count: AtomicU64,
+    /// The thread waiting for the next.
+    waiting: Lock<Option<Poke>>,
 }
 
 impl Ledger {
@@ -221,7 +230,7 @@ impl Ledger {
             descriptors: Arc::new(Heap::create(pager, from, from + 1, descriptor_type())?),
             seals: Arc::new(Heap::create(pager, from + 2, from + 3, seal_type())?),
             written,
-            described: Arc::default(),
+            landed: Arc::default(),
         })
     }
 
@@ -250,7 +259,7 @@ impl Ledger {
             descriptors: open(descriptors, descriptor_type())?,
             seals: open(seals, seal_type())?,
             written,
-            described: Arc::default(),
+            landed: Arc::default(),
         })
     }
 
@@ -268,13 +277,34 @@ impl Ledger {
         [&self.descriptors, &self.seals]
     }
 
-    /// Returns how many descriptors were inserted since the open, committed or not.
+    /// Returns how many commits [`Ledger::landed`] counted since the open.
     pub(crate) fn described(&self) -> u64 {
-        self.described.load(Ordering::Acquire)
+        self.landed.count.load(Ordering::Acquire)
+    }
+
+    /// Count a commit that inserted a descriptor and poke the thread [`Ledger::wait_past`] keeps.
+    ///
+    /// Precondition: a snapshot taken from now on sees the commit.
+    pub(crate) fn landed<R: Runtime>(&self, rt: &R) {
+        self.landed.count.fetch_add(1, Ordering::Release);
+        let waiting = self.landed.waiting.lock(rt).take();
+        if let Some(poke) = waiting {
+            poke.poke(rt);
+        }
+    }
+
+    /// Keep `poke` for the next commit counted, unless one was since the count was `passed`.
+    /// Returns whether it is kept.
+    pub(crate) fn wait_past<R: Runtime>(&self, rt: &R, passed: u64, poke: Poke) -> bool {
+        let mut waiting = self.landed.waiting.lock(rt);
+        let none = self.described() == passed;
+        *waiting = none.then_some(poke);
+        none
     }
 
     /// Insert, as `x`, the descriptor of a commit of `x` writing the rows of `catalog::audit`
-    /// numbered `seqs`, its position all ones. Returns the stamp of its position.
+    /// numbered `seqs`, its position all ones. Returns the stamp of its position. The caller calls
+    /// [`Ledger::landed`] once `x` has committed.
     pub(crate) fn describe<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -289,7 +319,6 @@ impl Ledger {
             &self.descriptors,
             &Descriptor::unstamped(seqs),
         )?;
-        self.described.fetch_add(1, Ordering::Release);
         (self.descriptors.stamp(tid, POSITION))
             .ok_or_else(|| Broken::Ledger("a descriptor's position lies in its fixed part").into())
     }

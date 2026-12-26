@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
-use adtb_store::daemon::{Daemon, Role};
+use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{
@@ -457,7 +457,7 @@ pub(super) struct Sealer<R: Runtime> {
     ticker: Lock<Option<Arc<Daemon<R>>>>,
     /// Held across a seal, so two never number one block.
     sealing: Lock<()>,
-    /// The count of descriptors inserted when a pass last found none open.
+    /// The count of commits with a descriptor when a pass last found none open.
     passed: Lock<Option<u64>>,
     /// The failure `sys::verify_findings` shows, the last pass stopped at or one the file holds.
     failed: Lock<Option<String>>,
@@ -548,8 +548,8 @@ impl<R: Runtime> Sealer<R> {
             let step = me.clone();
             let daemon =
                 Daemon::changing(rt.clone(), Role::Ledger, verifier.db.txns().standstill());
-            let ticker = daemon.ticking(|| Some(SEAL_DELAY), move |_| step.seal_new());
-            *me.ticker.lock(rt) = Some(ticker);
+            daemon.start(move |run| step.run(run));
+            *me.ticker.lock(rt) = Some(daemon);
         }
         me
     }
@@ -608,6 +608,34 @@ impl<R: Runtime> Sealer<R> {
             Ok(()) => into.db.commit(qtx, Recorded::Compaction).map(drop),
             Err(e) => Err(into.db.abandoned(qtx, e)),
         }
+    }
+
+    /// Seal what is open each second counted from the start, sleeping while no commit inserted a
+    /// descriptor since a pass last found none open.
+    fn run(&self, run: &mut Running<R>) {
+        let start = run.now();
+        while !run.stopped() {
+            if self.waits(run) {
+                run.rest();
+                continue;
+            }
+            let into = run.now().saturating_since(start).as_nanos() % SEAL_DELAY.as_nanos();
+            let left = SEAL_DELAY.as_nanos() - into;
+            let due = run.now() + Duration::from_nanos(u64::try_from(left).expect("a second"));
+            while !run.stopped() && run.now() < due {
+                run.sleep(due);
+            }
+            if !run.stopped() {
+                run.step(|| self.seal_new());
+            }
+        }
+    }
+
+    /// Returns whether a pass found none open since the last commit that inserted a descriptor,
+    /// having the next one poke `run`.
+    fn waits(&self, run: &Running<R>) -> bool {
+        let passed = *self.passed.lock(&self.rt);
+        passed.is_some_and(|passed| self.db.wait_described(passed, run.poker()))
     }
 
     /// Seal every descriptor open, a block of at most [`BLOCK`] at a time, unless none was

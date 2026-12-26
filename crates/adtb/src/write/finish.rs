@@ -118,6 +118,9 @@ impl<R: Runtime> Database<R> {
                 self.note_commit(c.lsn().get(), copied);
                 drop(gate);
                 self.session.count_dead(&changed, true, by);
+                if let Some(ledger) = self.structures.book().filter(|_| described.is_some()) {
+                    ledger.landed(&self.rt);
+                }
                 Ok(self.pager.position(c.lsn()))
             }
             Err(Ok(e)) => {

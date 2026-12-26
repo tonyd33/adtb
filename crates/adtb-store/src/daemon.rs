@@ -511,6 +511,14 @@ impl<R: Runtime> Running<R> {
         self.daemon.stopped()
     }
 
+    /// Returns the wake of the daemon's thread.
+    pub fn poker(&self) -> Poke {
+        Poke {
+            thread: self.daemon.rt.current(),
+            poked: self.daemon.poked.clone(),
+        }
+    }
+
     /// Returns whether the daemon was poked since it last asked, clearing it.
     pub fn poked(&self) -> bool {
         self.daemon.poked.swap(false, Ordering::AcqRel)
@@ -557,12 +565,21 @@ impl<R: Runtime> Running<R> {
         self.enter();
     }
 
+    /// Sleep until a poke or a stop.
+    pub fn rest(&mut self) {
+        self.rest_until(None);
+    }
+
     /// Sleep until `until`, a poke or a stop.
     pub fn sleep(&mut self, until: Instant) {
         self.timer(until);
+        self.rest_until(Some(until));
+    }
+
+    fn rest_until(&mut self, until: Option<Instant>) {
         loop {
             self.poll();
-            if self.stopped() || self.poked() || self.now() >= until {
+            if self.stopped() || self.poked() || until.is_some_and(|at| self.now() >= at) {
                 return;
             }
             self.park();

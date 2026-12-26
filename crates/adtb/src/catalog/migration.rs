@@ -179,6 +179,9 @@ impl Catalog {
                 }
             };
         *self = c;
+        if let Some(ledger) = self.ledger.as_ref().filter(|_| !stamp.is_empty()) {
+            ledger.landed(pager.rt());
+        }
         self.end_landed(pager, txns, landed);
         Ok(dormant)
     }

@@ -220,8 +220,8 @@ A block is a run of consecutive descriptors in position order,
 numbered from 0. The sealer, a thread of the `adtb` api layer, wakes
 each second and, in a transaction of its own, seals the descriptors
 past the last seal its snapshot sees, at most 1024 to a block, until
-none is open. A wake after which no descriptor was inserted since a
-pass found none open reads nothing. A clean close stops it and seals
+none is open. Once a pass found none open it sleeps until the next
+commit that inserts a descriptor is visible. A clean close stops it and seals
 once more before the closed record; a seal that fails there fails the
 close, unless the database is quarantined, and leaves its descriptors
 open. A database opened to write nothing runs no sealer. An entry whose

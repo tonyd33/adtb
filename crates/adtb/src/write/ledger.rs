@@ -2,15 +2,23 @@
 
 use crate::catalog::LedgerRead;
 use crate::runtime::Runtime;
+use adtb_store::daemon::Poke;
 
 use super::{Broken, Database, Error, Txn};
 
 impl<R: Runtime> Database<R> {
-    /// Returns how many descriptors were inserted since the open, committed or not.
+    /// Returns how many commits that inserted a descriptor were counted since the open.
     pub(crate) fn ledger_described(&self) -> u64 {
         self.structures
             .book()
             .map_or(0, crate::catalog::Ledger::described)
+    }
+
+    /// Keep `poke` for the next commit that inserts a descriptor as
+    /// [`crate::catalog::Ledger::wait_past`] does. Returns whether it is kept, or the database
+    /// holds no ledger.
+    pub(crate) fn wait_described(&self, passed: u64, poke: Poke) -> bool {
+        (self.structures.book()).is_none_or(|l| l.wait_past(&self.rt, passed, poke))
     }
 
     /// Returns what the snapshot of `tx`, with its own writes, sees of the ledger.
