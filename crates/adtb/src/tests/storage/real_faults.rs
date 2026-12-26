@@ -659,13 +659,13 @@ fn judged(
     fatal_in(seed, db, what, || judge(&on))
 }
 
-/// Have every write and force fail from when the calling thread's next commit has logged its record
-/// and is to wait for its force. Returns whether that has come.
+/// Have every write and force fail from when the calling thread's next commit is to log its record,
+/// so that no thread's force makes the record durable. Returns whether that has come.
 fn fail_next_force(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime) -> Arc<AtomicBool> {
     let came = Arc::new(AtomicBool::new(false));
     let (rt, seen, me) = (rt.clone(), came.clone(), std::thread::current().id());
     db.testing().on_step(move |s| {
-        let mine = s == Step::Logged && std::thread::current().id() == me;
+        let mine = s == Step::Recording && std::thread::current().id() == me;
         if mine && !seen.swap(true, Ordering::AcqRel) {
             rt.set_faults(Faults {
                 fail_p: 1.0,
@@ -743,10 +743,10 @@ fn workload(
     if plan.fails {
         let came = fail_next_force(seed, db, rt);
         let ended = insert((seed, rows()), db, commits);
-        let logged = came.load(Ordering::Acquire);
+        let recorded = came.load(Ordering::Acquire);
         assert_eq!(
             (true, None),
-            (logged, ended),
+            (recorded, ended),
             "seed {seed}: the last insert"
         );
         commits.forced += 1;
