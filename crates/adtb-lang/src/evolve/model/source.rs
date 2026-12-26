@@ -7,13 +7,14 @@ impl Model {
     /// written, and each object of them by its key with the id the model holds, of each named
     /// one alone while they do not build.
     pub(super) fn source(&self) -> Source {
+        let (ids, placed) = match self.built(&[], &self.ahead_inputs()) {
+            Ok((b, _)) => (keys_of(&b), b.placed()),
+            Err(ds) => (None, Placed::unbuilt(ds[0].diag.message.clone())),
+        };
         self.seeded(Source {
             decls: self.printed().expect("the declarations print"),
-            ids: self.ids().unwrap_or_else(|_| self.named_keys()),
-            placed: match self.built(&[], &self.ahead_inputs()) {
-                Ok((b, _)) => b.placed(),
-                Err(ds) => Placed::unbuilt(ds[0].diag.message.clone()),
-            },
+            ids: ids.unwrap_or_else(|| self.named_keys()),
+            placed,
             modules: self.modules.clone(),
             installed: self.installed.clone(),
             packages: self.packages.clone(),
@@ -80,13 +81,15 @@ impl Model {
         let (built, _) = self
             .built(&[], &self.ahead_inputs())
             .map_err(|ds| ds[0].diag.message.clone())?;
-        let schema = built.schema();
-        let objs = built.objects();
-        let ids = schema.ids();
-        let keys = keyed(&objs, &|s| ids.slot_id(s))
-            .ok_or("an object of the built declarations has no id")?;
-        Ok(keys.into_iter().collect())
+        keys_of(&built).ok_or_else(|| "an object of the built declarations has no id".into())
     }
+}
+
+/// Returns the catalog id of each object of `built` by its key, `None` when one has no id.
+fn keys_of(built: &run::Built) -> Option<BTreeMap<ObjectKey, u64>> {
+    let (objs, ids) = (built.objects(), built.schema().ids());
+    let keys = keyed(&objs, &|s| ids.slot_id(s))?;
+    Some(keys.into_iter().collect())
 }
 
 impl Model {

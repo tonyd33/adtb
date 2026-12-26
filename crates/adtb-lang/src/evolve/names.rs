@@ -47,7 +47,7 @@ impl Logged {
 
     /// Returns the source before this migration's first operator and after each.
     pub fn states(&self) -> Replaying<Vec<Source>> {
-        Ok(model::replay(self)?.states)
+        Ok(model::replay(self)?.states())
     }
 
     /// Returns the source before operator `k` of this migration and the steps operator `k` takes
@@ -55,11 +55,9 @@ impl Logged {
     ///
     /// Fail with the refusals of the operators that do not apply, or why the steps fail.
     pub fn stepped(&self, k: usize) -> Replaying<(Source, Vec<Step>)> {
-        let Replay {
-            mut states,
-            mut got,
-            ..
-        } = model::replay(self)?;
+        let replay = model::replay(self)?;
+        let before = replay.states().swap_remove(k);
+        let Replay { mut got, .. } = replay;
         let m = model::logged_file(self);
         let steps = got.op_steps(&m).into_iter().nth(k);
         let steps = steps.ok_or_else(|| {
@@ -68,6 +66,6 @@ impl Logged {
                 "an earlier operator's steps fail",
             )]
         })??;
-        Ok((states.swap_remove(k), steps))
+        Ok((before, steps))
     }
 }

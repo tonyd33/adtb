@@ -114,11 +114,21 @@ impl Undone {
 
 /// A migration of the log applied again by the model.
 pub(in crate::evolve) struct Replay {
-    /// The source before its first operator and after each.
-    pub(in crate::evolve) states: Vec<Source>,
+    /// The model before its first operator, as the source before it is read.
+    first: Model,
     /// The names of its text, or the copies a later operator rewrote before they were named.
     pub(in crate::evolve) names: Result<Names, Vec<Diag>>,
     pub(in crate::evolve) got: Migrated,
+}
+
+impl Replay {
+    /// Returns the source before its first operator and after each.
+    pub(in crate::evolve) fn states(&self) -> Vec<Source> {
+        std::iter::once(&self.first)
+            .chain(self.got.afters())
+            .map(Model::replay_source)
+            .collect()
+    }
 }
 
 /// Returns the migration file of `logged`.
@@ -251,9 +261,6 @@ pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
     let mut first = got.start().clone();
     first.version += 1;
     first.expecting(&m);
-    let states: Vec<Source> = std::iter::once(first.replay_source())
-        .chain(got.afters().iter().map(Model::replay_source))
-        .collect();
     let names = match got.names() {
         Some(names) => names.clone(),
         None => Err(vec![Diag::new(
@@ -261,14 +268,14 @@ pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
             "the logged migration does not check",
         )]),
     };
-    Ok(Replay { states, names, got })
+    Ok(Replay { first, names, got })
 }
 
 /// Returns the sources migration `logged` passes through as the model applies its operators
 /// again, and the names of its text, each operand naming an object tied to its id; a refusal of
 /// one of them is at `span`.
 fn replayed(logged: &Logged, span: Span) -> Res<Replayed> {
-    let Replay { states, names, got } = match replay(logged) {
+    let replay = match replay(logged) {
         Ok(r) => r,
         Err(Failed::Broken(d)) => return Err(Fail::Broken(d.message)),
         Err(Failed::Refused(ds)) => {
@@ -278,6 +285,8 @@ fn replayed(logged: &Logged, span: Span) -> Res<Replayed> {
             return refuse_at(span, format!("the log does not replay: {why}"));
         }
     };
+    let states = replay.states();
+    let Replay { names, got, .. } = replay;
     let models = std::iter::once(got.start().clone())
         .chain(got.afters().iter().cloned())
         .collect();
