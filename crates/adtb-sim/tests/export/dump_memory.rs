@@ -152,10 +152,11 @@ fn restored(d: &Dumped, rows: usize) -> usize {
 }
 
 /// Returns the heap an online compaction of `d`'s database held at most, from its command to
-/// the end of its job, once the database holds its `rows` rows.
+/// the end of its job, with no vacuum of the rows due beside it, once the database holds its `rows` rows.
 fn compacted_online(d: &Dumped, rows: usize) -> usize {
     let path = d.dir.join("app.adt");
     let db = adtb::open(&path, &Log::new([APP]), &options(Some(GRANT))).expect("reopen");
+    printed(&db, "vacuum items");
     let held = peak(|| {
         printed(
             &db,
@@ -208,8 +209,10 @@ fn assert_bounded(what: &str, few: usize, [(n, data_n), (n2, data_2n)]: [(usize,
 fn a_dump_a_restore_and_an_online_compaction_each_hold_the_same_bound_at_n_and_2n_rows() {
     let [few, at_n, at_2n] = [FEW, N, 2 * N].map(|rows| {
         let d = dumped(rows);
-        let (restored, compacted) = (restored(&d, rows), compacted_online(&d, rows));
-        ([d.held, restored, compacted], d.data)
+        (
+            [d.held, restored(&d, rows), compacted_online(&d, rows)],
+            d.data,
+        )
     });
     for (i, what) in ["a dump", "a restore", "an online compaction"]
         .into_iter()
