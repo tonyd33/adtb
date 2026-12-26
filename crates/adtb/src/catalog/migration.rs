@@ -163,7 +163,11 @@ impl Catalog {
         if let Some(m) = c.source.log().last() {
             change.migrating(m.number());
         }
-        let release = match pager.releasing(&self.marks_gone_in(&c)) {
+        let gone = match pager.any_quarantined() {
+            true => self.marks_gone_in(&c),
+            false => BTreeSet::new(),
+        };
+        let release = match pager.releasing(&gone) {
             Ok(release) => release,
             Err((mark, _)) => {
                 (self.source.grants, self.sequences) = before;

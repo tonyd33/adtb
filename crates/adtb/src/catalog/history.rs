@@ -22,7 +22,7 @@ use super::root::Root;
 use super::roots::RootsRow;
 use super::roots_heap::SeenRow;
 use super::rot::Rot;
-use super::structures::{Listed, ctor_named, index_holder, qualified, relation_holder};
+use super::structures::{Keeps, Listed, index_holder, relation_holder};
 use super::{Catalog, Error, Migrating, ROOTS};
 
 /// The structures a database keeps history in, and the schema version each heap and each
@@ -261,15 +261,14 @@ impl Kept {
         for (&(r, c), (past, of)) in &self.heaps {
             let holder = relation_holder(schema, r, Quarantine::Heap(*of));
             let sum = sums.entry(r).or_default();
-            let name = format!("the history of {}", ctor_named(schema, r, c));
-            sum.heap(stored(ctor_id(schema, r, c)), holder, past.clone(), name);
+            let keeps = Keeps::PastCtor(r, c);
+            sum.heap(stored(ctor_id(schema, r, c)), holder, past.clone(), keeps);
         }
         for (r, (past, owner)) in &self.indexes {
             let holder = index_holder(schema, *r, *owner);
-            let name = format!("the history key index of {}", qualified(schema, *r));
             sums.entry(*r)
                 .or_default()
-                .index(holder, past.clone(), name);
+                .index(holder, past.clone(), Keeps::PastKey(*r));
         }
         (sums.into_values().collect(), self.record)
     }
