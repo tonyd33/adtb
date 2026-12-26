@@ -22,16 +22,23 @@ use super::super::page::{Arrangement, CONTENTS, HeapPage};
 use super::super::stage::Stage;
 use super::super::vm::{self, Vm};
 use super::super::write::{Level, Rank};
-use super::{CAPACITY, COUNT, Fit, LEVEL, Space, VM, entry, level, max_fanout, set_word};
+use super::{CAPACITY, COUNT, Fit, LEVEL, Space, VM, entry, level, max_fanout, root_of, set_word};
 
 fn pager(scratch: &Scratch) -> Pager<OsRuntime> {
     let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
     Pager::create(rt, &Options::new("dir.adt")).unwrap()
 }
 
+fn empty(pager: &Pager<OsRuntime>, fanout: u16) -> Space {
+    let root = pager.allocate(1, PageKind::FreeSpaceMap, 7).unwrap();
+    let format = |p: &mut [&mut [u8]]| root_of(p[0], fanout, None);
+    pager.update(&[root], format).unwrap();
+    Space::open(7, root)
+}
+
 /// Returns a space of `pages` pages whose directory pages hold two entries each.
 fn space(pager: &Pager<OsRuntime>, pages: usize) -> Space {
-    let space = Space::create(pager, 7, 2, None).unwrap();
+    let space = empty(pager, 2);
     for _ in 0..pages {
         space
             .append(pager, space.root(), Arrangement::Slotted)
@@ -101,7 +108,7 @@ fn a_blame_through_a_stage_changed_above_the_blamed_page_abandons_the_stage_and_
     let scratch = Scratch::new("heap-dir", "blame-abandons");
     let pager = pager(&scratch);
     let root = space(&pager, 0).root();
-    let map = Vm::create(&pager, 7).unwrap();
+    let map = pager.allocate(1, PageKind::VisibilityMap, 7).unwrap();
     let rank = Rank::Dir {
         level: Level::Root,
         pid: root,
@@ -665,7 +672,7 @@ fn a_root_entry_past_the_last_position_refuses_the_root_within_a_bound() {
     let mut options = Options::new("dir.adt");
     options.page_size = 32768;
     let pager = Arc::new(Pager::create(rt.clone(), &options).unwrap());
-    let s = Space::create(&pager, 7, 2048, None).unwrap();
+    let s = empty(&pager, 2048);
     s.append(&pager, s.root(), Arrangement::Slotted).unwrap();
     let data = s.pages(&pager).unwrap()[0];
     let fresh = || pager.allocate(1, PageKind::FreeSpaceMap, 7).unwrap();

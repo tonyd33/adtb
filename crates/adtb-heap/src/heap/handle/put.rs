@@ -1,13 +1,12 @@
 use std::ops::Deref;
 
 use crate::key::{Tid, Value};
-use crate::mvcc::Xid;
+use crate::mvcc::{Writers, Xid};
 use crate::runtime::Runtime;
-use crate::storage::{Pager, Pid, Stamp};
+use crate::storage::{Pager, Stamp};
 
 use super::super::page::{HeapPage, HeapPageMut, Owned, Slot};
 use super::super::row::Pointer;
-use super::super::stage::Stage;
 use super::super::version::{Flags, HEADER_LEN, Header};
 use super::super::write::{Failed, HeapWrite, Rank, Took};
 use super::super::{Abandons, Error, Refused};
@@ -80,11 +79,14 @@ impl Heap {
             if let Some(t) = self.try_put(write.stage(), pager, pid, &first.version, Flags::NONE)? {
                 let mut tids = vec![t];
                 let mut retain = first.held.clone();
+                let copy = write.stage().page(pager, Rank::Heap(pid))?;
+                let mut page = HeapPageMut::any(copy);
                 for Ready { version, held } in rest {
-                    let Some(t) = put_staged(write.stage(), pager, pid, version)? else {
+                    let Some(slot) = (page.as_mut()).and_then(|p| p.insert(version, Flags::NONE))
+                    else {
                         break;
                     };
-                    tids.push(t);
+                    tids.push(tid(pid, slot));
                     retain.extend(held.iter().cloned());
                 }
                 return match write.commit(Took::Found(self, pid), &retain) {
@@ -92,11 +94,14 @@ impl Heap {
                     committed => Ok((tids, committed)),
                 };
             }
+            let xid = Header::read(&first.version).writers.inserter();
+            let whole = holds_only(&*write.stage().page(pager, Rank::Heap(pid))?, self.id, xid);
             drop(write);
             let gone = |e: Refused| e.of_heap(self.id());
-            if self
-                .prune_full(pager, pid, judge.as_deref_mut())
-                .map_err(gone)?
+            if !whole
+                && self
+                    .prune_full(pager, pid, judge.as_deref_mut())
+                    .map_err(gone)?
             {
                 continue;
             }
@@ -114,6 +119,18 @@ impl Heap {
         let at = self.layout.position_at(field)?;
         Some(Stamp::new(tid, at, inserted_body))
     }
+}
+
+/// Returns whether `page` is a page of heap `id` whose every slot holds a version `xid` inserted
+/// and none deleted, of which pruning frees nothing while `xid` runs.
+fn holds_only(page: &impl Owned, id: u32, xid: Xid) -> bool {
+    HeapPage::any(page).is_some_and(|p| {
+        p.owner() == id
+            && (0..p.slot_count()).all(|s| {
+                matches!(p.get(s), Slot::Normal { at, .. }
+                    if Header::read(&p[at.clone()]).writers == Writers::inserted(xid))
+            })
+    })
 }
 
 /// A page's bytes and their owner.
@@ -142,23 +159,4 @@ fn inserted_body(page: &[u8], owner: u32, slot: u16, xid: u64) -> Option<usize> 
     };
     let header = Header::read(&page[at.clone()]);
     (header.writers.inserter().get() == xid).then_some(at.start + HEADER_LEN)
-}
-
-/// Put `version` on the staged copy of `pid`, a listed page of the heap's row format the stage
-/// holds. Returns its TID, or `None` when the page has no room.
-fn put_staged<'p, R: Runtime>(
-    stage: &mut Stage<'p, R>,
-    pager: &'p Pager<R>,
-    pid: Pid,
-    version: &[u8],
-) -> Result<Option<Tid>, Error> {
-    let mut page = stage.read(pager, Rank::Heap(pid))?;
-    let Some(mut heap_page) = HeapPageMut::any(&mut page) else {
-        return Ok(None);
-    };
-    let Some(slot) = heap_page.insert(version, Flags::NONE) else {
-        return Ok(None);
-    };
-    stage.put(pager, Rank::Heap(pid), page.into_bytes())?;
-    Ok(Some(tid(pid, slot)))
 }

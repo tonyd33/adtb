@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::heap::page::{HeapPage, Slot};
 use crate::heap::version::tid_bits;
-use crate::heap::{
-    CtorType, Error, FieldType, HEADER_LEN, Heap, HeapNo, LargeStore, Refused, walk,
-};
+use crate::heap::{CtorType, Error, FieldType, HEADER_LEN, Heap, HeapNo, Refused, walk};
 use crate::key::{CtorId, Scalar, Tid, Value};
 use crate::mvcc::{Fate, Transactions, Xid};
 use crate::steps::{Judging, Step};
@@ -834,7 +832,7 @@ fn a_sweep_meeting_a_next_chunk_on_a_page_of_no_store_refuses_the_chunk_naming_i
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).unwrap();
         let txns = Transactions::create(rt, &pager).unwrap();
-        let large = LargeStore::create(&pager, 9).unwrap();
+        let large = Heap::create(&pager, 8, 9, Vec::new()).unwrap().large();
         let pointer = large
             .write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), &[7; 9001])
             .unwrap();
@@ -936,7 +934,7 @@ fn a_sweep_refuses_a_touched_page_out_of_frame() {
         finished(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(FRAMES)).unwrap();
             let txns = Transactions::create(rt, &pager).unwrap();
-            let large = LargeStore::create(&pager, 9).unwrap();
+            let large = Heap::create(&pager, 8, 9, Vec::new()).unwrap().large();
             let pointer = large
                 .write(&pager, Xid::from_raw(1), HeapNo::from_raw(10), b"sweepmark")
                 .unwrap();
@@ -975,7 +973,7 @@ fn a_chunk_insert_refuses_the_page_of_a_tail_it_cannot_find() {
     let mut sim = Sim::new(1, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FRAMES)).unwrap();
-        let large = LargeStore::create(&pager, 9).unwrap();
+        let large = Heap::create(&pager, 8, 9, Vec::new()).unwrap().large();
         let broken = Arc::new(Mutex::new(None));
         let (seen, breaker) = (Arc::clone(&broken), pager.clone());
         let inserted = |s| matches!(s, Step::ChunkInserted(_));

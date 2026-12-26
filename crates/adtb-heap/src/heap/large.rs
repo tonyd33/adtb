@@ -11,7 +11,6 @@ use crate::storage::{
 };
 use crate::vacuum::Vacuuming;
 
-use super::dir::planted::fanout;
 use super::dir::{Above, Fit, Space, need_category, page_category};
 use super::page::{
     Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot, array_at, u32_at, u64_at,
@@ -295,14 +294,6 @@ pub struct LargeStore {
 }
 
 impl LargeStore {
-    /// Create an empty store; `id` comes from the heap id space.
-    pub(super) fn create<R: Runtime>(pager: &Pager<R>, id: u32) -> Result<LargeStore, PageError> {
-        let fanout = fanout(pager.page_size());
-        Ok(LargeStore {
-            space: Space::create(pager, id, fanout, None)?,
-        })
-    }
-
     pub fn open(id: u32, root: Pid) -> LargeStore {
         LargeStore {
             space: Space::open(id, root),

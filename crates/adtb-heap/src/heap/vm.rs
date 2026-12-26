@@ -1,5 +1,5 @@
 use crate::runtime::Runtime;
-use crate::storage::{self, PageError, PageKind, Pager, Pid, Shape};
+use crate::storage::{self, PageKind, Pager, Pid, Shape};
 
 use super::Refused;
 use super::blame::{Blame, Holds};
@@ -137,11 +137,6 @@ pub(super) struct Vm {
 }
 
 impl Vm {
-    /// Returns the root of a new empty map of `owner`.
-    pub(super) fn create<R: Runtime>(pager: &Pager<R>, owner: u32) -> Result<Pid, PageError> {
-        pager.allocate(1, PageKind::VisibilityMap, owner)
-    }
-
     pub(super) fn open(root: Pid, owner: u32, named_by: Pid) -> Vm {
         Vm {
             root,

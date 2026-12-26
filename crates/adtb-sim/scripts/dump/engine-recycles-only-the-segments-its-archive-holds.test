@@ -74,10 +74,11 @@ reopen
 query
   from a in sys::archive select a.archived
 ----
-Some { value: Position { epoch: 1, lsn: 491520 } }
+Some { value: Position { epoch: 1, lsn: 475136 } }
 
 probe files app.adt-log
 ----
+app.adt-log/0000000000074000
 app.adt-log/0000000000078000
 app.adt-log/000000000007c000
 app.adt-log/0000000000080000
@@ -94,7 +95,6 @@ app.adt-log/00000000000a8000
 app.adt-log/00000000000ac000
 app.adt-log/00000000000b0000
 app.adt-log/00000000000b4000
-app.adt-log/00000000000b8000
 
 heal
 
@@ -104,4 +104,4 @@ reopen
 
 probe files app.adt-log
 ----
-app.adt-log/00000000000b8000
+app.adt-log/00000000000b4000

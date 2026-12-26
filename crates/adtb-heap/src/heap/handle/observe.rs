@@ -12,7 +12,7 @@ pub enum Laid {
     /// A page and what each of its slots holds, with the header of each version.
     Page {
         pid: Pid,
-        kind: Option<storage::PageKind>,
+        kind: Option<PageKind>,
         format: u16,
         flagged: bool,
         mapped: bool,
@@ -50,7 +50,7 @@ impl Heap {
             drop(guard);
             out.push(Laid::Page {
                 pid,
-                kind: storage::PageKind::from_u16(kind),
+                kind: PageKind::from_u16(kind),
                 format,
                 flagged,
                 mapped: self.all_visible(pager, pid)?,

@@ -5,12 +5,14 @@ use crate::key::{Tid, Value};
 use crate::mvcc::{Fate, StatusError, Writers, Xid};
 use crate::runtime::Runtime;
 use crate::steps::Change;
-use crate::storage::{PageError, PageExclusive, PageShared, Pager, Pid, Shape, Stopped, Undecoded};
+use crate::storage::{
+    PageError, PageExclusive, PageKind, PageShared, Pager, Pid, Shape, Stopped, Undecoded,
+};
 use crate::vacuum::Vacuuming;
 
 use super::blame::unchanged;
-use super::dir::planted::fanout;
-use super::dir::{Space, need_category, page_category};
+use super::dir::planted;
+use super::dir::{Space, need_category, page_category, root_of};
 use super::large::{self, LargeStore, Liar};
 use super::page::{Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot};
 use super::row::{FieldType, Layout, POINTER_LEN, Pointer, Stored, value_limit};
@@ -223,11 +225,11 @@ impl Heap {
         store: u32,
         row: Vec<FieldType>,
     ) -> Result<Heap, Error> {
-        Heap::create_with_fanout(pager, id, store, row, fanout(pager.page_size()))
+        Heap::create_with_fanout(pager, id, store, row, planted::fanout(pager.page_size()))
     }
 
-    /// Create an empty heap and its store, of ids `ids`, whose directory pages hold `fanout`
-    /// entries each.
+    /// Create an empty heap `id` and its store `store` in one update, the heap's directory pages
+    /// holding `fanout` entries each.
     pub fn create_with_fanout<R: Runtime>(
         pager: &Pager<R>,
         id: u32,
@@ -237,9 +239,18 @@ impl Heap {
     ) -> Result<Heap, Error> {
         let layout = Layout::new(row);
         let arrangement = arrangement_of(&layout, pager.page_size())?;
-        let large = LargeStore::create(pager, store)?;
-        let vm = Vm::create(pager, id)?;
-        let space = Space::create(pager, id, fanout, Some(vm))?;
+        let mut new = pager.reserve();
+        let roots = [
+            new.page(1, PageKind::FreeSpaceMap, store)?,
+            new.page(1, PageKind::VisibilityMap, id)?,
+            new.page(1, PageKind::FreeSpaceMap, id)?,
+        ];
+        let [store_root, vm, root] = roots;
+        pager.update_with(new, &roots, |p| {
+            root_of(p[0], planted::fanout(pager.page_size()), None);
+            root_of(p[2], fanout, Some(vm));
+        })?;
+        let (space, large) = (Space::open(id, root), LargeStore::open(store, store_root));
         Ok(Heap::assemble(pager, id, space, large, layout, arrangement))
     }
 

@@ -38,6 +38,9 @@ pub(super) fn init(page: &mut [u8]) {
     set_upper(page, page.len());
 }
 
+/// The offset of a line pointer's state byte in it.
+const STATE: usize = 4;
+
 struct Pointer {
     offset: usize,
     len: usize,
@@ -50,7 +53,7 @@ impl Pointer {
         Pointer {
             offset: usize::from(u16::from_le_bytes([b[0], b[1]])),
             len: usize::from(u16::from_le_bytes([b[2], b[3]])),
-            state: b[4],
+            state: b[STATE],
             flags: u16::from_le_bytes([b[6], b[7]]),
         }
     }
@@ -67,7 +70,7 @@ fn set_pointer(page: &mut [u8], slot: usize, p: &Pointer) {
     let at = POINTERS + POINTER * slot;
     page[at..at + 2].copy_from_slice(&(p.offset as u16).to_le_bytes());
     page[at + 2..at + 4].copy_from_slice(&(p.len as u16).to_le_bytes());
-    page[at + 4] = p.state;
+    page[at + STATE] = p.state;
     page[at + 5] = 0;
     page[at + 6..at + 8].copy_from_slice(&p.flags.to_le_bytes());
 }
@@ -92,7 +95,7 @@ pub(super) fn get(page: &[u8], slot: usize) -> Slot {
 /// Give the line pointer of `slot` a state no slot holds.
 #[cfg(any(test, feature = "testing"))]
 pub(super) fn break_pointer(page: &mut [u8], slot: usize) {
-    page[POINTERS + POINTER * slot + 4] = 9;
+    page[POINTERS + POINTER * slot + STATE] = 9;
 }
 
 pub(super) fn set_flags(page: &mut [u8], slot: usize, flags: Flags) {
@@ -174,9 +177,12 @@ pub(super) fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
 /// Returns the slot, or `None`, changing nothing, if the page lacks the room.
 pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
     let n = count(page);
-    let slot = (0..n)
-        .find(|&s| pointer(page, s).state == UNUSED)
-        .unwrap_or(n);
+    let slot = (page[POINTERS..POINTERS + POINTER * n]
+        .as_chunks::<POINTER>()
+        .0
+        .iter())
+    .position(|b| b[STATE] == UNUSED)
+    .unwrap_or(n);
     if slot >= usize::from(u16::MAX) {
         return None;
     }

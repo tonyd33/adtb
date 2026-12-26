@@ -39,4 +39,4 @@ advance 2s
 query
   from a in sys::archive select { d: a.destination, a: a.archived, f: a.failure, incomplete: a.lag < 16384 }
 ----
-{ d: "store", a: Some { value: Position { epoch: 1, lsn: 524288 } }, f: None, incomplete: True }
+{ d: "store", a: Some { value: Position { epoch: 1, lsn: 507904 } }, f: None, incomplete: True }

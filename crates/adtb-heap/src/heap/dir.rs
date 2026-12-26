@@ -94,6 +94,17 @@ fn init(node: &mut [u8], level: u32, capacity: u64) {
     node[VM..VM + 8].copy_from_slice(&vm.to_le_bytes());
 }
 
+/// Make the zeroed page `node` the root of an empty directory whose pages hold `fanout` entries
+/// each, naming the visibility map rooted at `vm`, if any.
+pub(super) fn root_of(node: &mut [u8], fanout: u16, vm: Option<Pid>) {
+    assert!(
+        fanout >= 2 && fanout <= max_fanout(node.len()),
+        "directory fanout {fanout} is out of range"
+    );
+    node[VM..VM + 8].copy_from_slice(&vm.unwrap_or(Pid::NONE).get().to_le_bytes());
+    init(node, 0, u64::from(fanout));
+}
+
 /// Make entry `at` of directory page `node` name `pid`, raising the page's count to hold it.
 #[cfg(any(test, feature = "testing"))]
 pub(super) fn plant_entry(node: &mut [u8], at: usize, pid: Pid) {
@@ -315,30 +326,6 @@ pub(super) struct Space {
 }
 
 impl Space {
-    /// Create an empty space whose directory pages hold `fanout` entries each, and whose root
-    /// names the visibility map rooted at `vm`, if any.
-    pub(super) fn create<R: Runtime>(
-        pager: &Pager<R>,
-        owner: u32,
-        fanout: u16,
-        vm: Option<Pid>,
-    ) -> Result<Space, PageError> {
-        assert!(
-            fanout >= 2 && fanout <= max_fanout(pager.page_size()),
-            "directory fanout {fanout} is out of range"
-        );
-        let mut new = pager.reserve();
-        let root = new.page(1, PageKind::FreeSpaceMap, owner)?;
-        pager.update_with(new, &[root], |p| {
-            p[0][VM..VM + 8].copy_from_slice(&vm.unwrap_or(Pid::NONE).get().to_le_bytes());
-            init(p[0], 0, u64::from(fanout));
-        })?;
-        Ok(Space {
-            owner,
-            root: Some(root),
-        })
-    }
-
     pub(super) fn open(owner: u32, root: Pid) -> Space {
         Space {
             owner,
