@@ -4,6 +4,7 @@ mod catalog_root;
 mod compact;
 mod frame_reserve;
 mod maintenance_faults;
+mod quarantine;
 mod query_windows;
 mod reindex;
 mod reindex_interleavings;
