@@ -37,7 +37,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo clippy --workspace --all-targets -- -D warnings`: lint Rust.
 - `cargo fmt --all --check`: check Rust formatting.
 - `cargo xtask test [ARGS]`: run the tests under a memory limit; ARGS go to
-  `cargo nextest run`.
+  `cargo nextest run`. A failed run removes the check's records of the test binaries it built.
 - `cargo xtask check [REVSET] [--all]`: run every check but the nodes whose inputs did not change since they passed, including the Loom models,
   Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
   warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
@@ -71,17 +71,18 @@ For a fresh clone, host prerequisites and optional editor setup, read
   heap cap test starts every binary, the damage profile and the replay of the
   corpus through the TypeScript and the Python client, which makes the binaries that write its traces run. `xtask/src/nodes/table.rs` states the inputs of
   each: the files it declares, those of the crates it links but the `tests` directories of all but its own, and for every node the toolchain, the lock
-  file, the configuration of cargo and nextest and any file no node claims. These, the variables `xtask/src/nodes/inputs.rs` lets it
-  see, its command line, its number in the table, the kernel and the core count are its key, and `target/nodes/NODE` holds
+  file, every `Cargo.toml`, the configuration of cargo and nextest and any file no node claims. These, the features the build turns on, the variables `xtask/src/nodes/inputs.rs` lets it
+  see, among them those a build script's C compiler reads, its command line, its number in the table, the kernel and the core count are its key, and `target/nodes/NODE` holds
   the key it last passed on. The check
   writes that record only when the node passed, for a test binary when the whole suite did, and its inputs are the same after the run as before
-  the check. It removes the record when the node starts, and runs a node with no record, one it cannot read or an input it
+  the check, with the same change times, their directories' too, so an edit undone meanwhile leaves none. A check holds `target/check.lock` to its end, and a second one in the target directory fails at once. It removes the record when the node starts, and runs a node with no record, one it cannot read or an input it
   cannot place. It prints which nodes it skips and why each other one runs. In `times.tsv` a skipped
   one has a row `skipped` with no cost, and a suite that skipped a binary is `partial`. Raise a node's number to void its records in every workspace.
   A test that reads a file of the checkout outside the crates it links names it in its binary's row there:
   `xtask watch`, which starts each test binary, the lint, docs and tree-sitter stages and each step of the replay, fails it by the file's name when a
   process of it opens an undeclared file or a directory over one, and the build stage fails on a source or an input of a build script no linking node declares.
-  Nothing finds a file reached only by its metadata or through io_uring, or a source rustc reads only under Loom or Miri.
+  Where the kernel refuses the watcher, each of these fails and names `--all`, which runs them unwatched and records nothing.
+  Nothing finds a file reached only by its metadata, by executing it, through a hard link or through io_uring, an open of an absent file, what a process that outlives its test opens, or a source rustc reads only under Loom or Miri.
   An engine change below the wire that alters what a TypeScript or Python client sees is no input of the replay, so CI finds it
   and not the local check: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
   three clients. When the check replays, and only then, the suite's parity tests

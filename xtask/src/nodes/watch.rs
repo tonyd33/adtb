@@ -130,7 +130,12 @@ pub(super) fn run(
             status
         });
         let listener = listeners.recv().map_err(|e| format!("watching: {e}"))?;
-        let listener = listener.map_err(failed)?;
+        let listener = listener.map_err(|e| {
+            format!(
+                "the kernel refuses to watch {node}: {e}; `cargo xtask check --all` runs it \
+                 unwatched and records nothing"
+            )
+        })?;
         while wait(&listener, &ends).map_err(failed)? {
             answer(&listener, undeclared, &mut opened).map_err(failed)?;
         }
@@ -153,6 +158,16 @@ pub(super) fn run(
     ))
 }
 
+/// Returns why the kernel refuses to watch a command, `None` when it does not.
+pub(super) fn refused() -> Option<String> {
+    // The filter stays with the thread, which ends.
+    match thread::scope(|s| s.spawn(listen).join()) {
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => Some(e.to_string()),
+        Err(_) => Some("the probe panicked".to_owned()),
+    }
+}
+
 /// End this process as `status` ended.
 pub(super) fn end_as(status: ExitStatus) -> ! {
     if let Some(signal) = status.signal() {
@@ -166,7 +181,7 @@ pub(super) fn end_as(status: ExitStatus) -> ! {
 
 /// Make each open by path of this thread and of every process it starts wait for the holder of the
 /// returned descriptor.
-fn listen() -> io::Result<OwnedFd> {
+pub(super) fn listen() -> io::Result<OwnedFd> {
     let op = |code: u32, k: u32, jt: usize, jf: usize| libc::sock_filter {
         code: code as u16,
         jt: jt as u8,

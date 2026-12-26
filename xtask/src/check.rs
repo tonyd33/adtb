@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::counter::Counter;
-use crate::nodes::{self, Nodes};
+use crate::nodes::{self, Hold, Nodes};
 use crate::sdk::Replay;
 use crate::sets::{self, Builds};
 use crate::step::{self, Cost, Meter, say};
@@ -117,6 +117,7 @@ impl Stage {
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
 /// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Skip each node of the node table that a record says passed on the same inputs. With `all`, skip none and replay the corpus through every client. Fails when the download or any stage fails.
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>, all: bool) -> Result<(), String> {
+    let hold = Hold::take(workspace)?;
     let base = match revset {
         Some(revset) => {
             let base = base(workspace, revset)?;
@@ -151,7 +152,7 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>, all: bool) -> Res
         std::env::current_exe().map_err(|e| format!("xtask check: no path to xtask: {e}"))?;
     tree::adopt_orphans().map_err(|e| format!("xtask check: {e}"))?;
     signals::block().map_err(|e| format!("xtask check: {e}"))?;
-    let nodes = Nodes::plan(workspace, base.as_deref(), command_lines(workspace), all)?;
+    let nodes = Nodes::plan(workspace, hold, command_lines(workspace), all)?;
     for name in nodes.skipped() {
         times.skipped(name);
     }
@@ -397,8 +398,8 @@ fn overlap() -> Option<usize> {
     (cores >= 2 * DAMAGE_SLOTS).then(|| (cores / 4).max(DAMAGE_SLOTS))
 }
 
-/// Run `stage` of `workspace` with the standard streams of this process. With `base`, the lint
-/// stage checks the allowlist, the size stage the budget and the layers stage the upward references
+/// Run `stage` of `workspace` with the standard streams of this process. With `base`, the repository
+/// stage checks the lint allowlist, the size stage the budget and the layers stage the upward references
 /// against those at that revision.
 /// With `threads`, the tests and the damage search run that many test threads. With `own_target`,
 /// clippy builds into `clippy` under the target directory. The tests are those of every binary but
@@ -417,7 +418,7 @@ pub(crate) fn stage(
     let threads = test_threads(threads);
     match stage {
         Stage::Clippy => clippy(workspace, name, own_target),
-        Stage::Lint => lint::run(&workspace.root, base, false),
+        Stage::Lint => lint::run(&workspace.root, None, false),
         Stage::Build => test::build(workspace).and_then(|output| {
             std::io::stderr()
                 .write_all(&output)
@@ -438,7 +439,11 @@ pub(crate) fn stage(
         Stage::Damage => step::run(name, damage(workspace).args(&threads)),
         Stage::Size => size::run(workspace, base, false),
         Stage::Layers => layers::run(workspace, base, false),
-        Stage::Repo => repo::run(&workspace.root),
+        Stage::Repo => repo::run(&workspace.root).and_then(|()| match base {
+            // The lint is a node, which a new base does not make run.
+            Some(base) => lint::allowlist_rises(&workspace.root, base),
+            None => Ok(()),
+        }),
         Stage::TreeSitter => grammar::run(workspace),
     }
 }

@@ -119,19 +119,32 @@ pub(crate) fn run(root: &Path, against: Option<&str>, counts: bool) -> Result<()
     if counts {
         return write_stdout(&allowlist::render(&tally.counts));
     }
-    let listed = read(root, allowlist::PATH).and_then(|text| {
-        allowlist::parse(&text).map_err(|e| format!("{}: {e}", allowlist::PATH))
-    })?;
+    let listed = listed(root)?;
     let mut problems = tally.findings;
     problems.extend(ratchet(&rules, &tally.counts, &listed));
     if let Some(revision) = against {
         problems.extend(rises(&listed, &base(root, revision)?, revision));
     }
+    end(&rules, &problems)
+}
+
+/// Check the allowlist at `root` against the one at `revision`, running no rule.
+pub(crate) fn allowlist_rises(root: &Path, revision: &str) -> Result<(), String> {
+    let problems = rises(&listed(root)?, &base(root, revision)?, revision);
+    end(&rules(root)?, &problems)
+}
+
+/// Print `problems` and fail when there is one.
+fn end(rules: &[Rule], problems: &[Problem]) -> Result<(), String> {
     if problems.is_empty() {
         return Ok(());
     }
-    write_stdout(&report(&rules, &problems))?;
+    write_stdout(&report(rules, problems))?;
     Err(format!("{STEP} failed: {} problems", problems.len()))
+}
+
+fn listed(root: &Path) -> Result<Counts, String> {
+    allowlist::parse(&read(root, allowlist::PATH)?).map_err(|e| format!("{}: {e}", allowlist::PATH))
 }
 
 fn rules(root: &Path) -> Result<Vec<Rule>, String> {

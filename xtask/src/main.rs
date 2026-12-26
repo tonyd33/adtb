@@ -54,7 +54,8 @@ enum Task {
     /// their listing, which the test of every test binary's heap cap reads in place of building. The full output goes to
     /// `target/test.txt`, the build's when it fails. Prints the build errors, the summary with every
     /// failed, killed and timed out test and each failed test's output, the scope's peak memory
-    /// and that path, and fails when nextest does.
+    /// and that path, and fails when nextest does, having removed the check's record of each test
+    /// binary built.
     ///
     /// The scope is a systemd user scope of its own under `adtb.slice`, holding at most 14G.
     /// `adtb.slice`, every run together, is throttled past 60% of the machine's memory and holds
@@ -73,7 +74,7 @@ enum Task {
     /// Run every check of the workspace in one memory-limited scope, as `test` does.
     ///
     /// Skip each node of the node table that passed here on the same inputs, and print why each other
-    /// one runs.
+    /// one runs. Fail at once when another check runs in the target directory.
     /// Clippy lints the workspace with every target, then each member but two that need test features
     /// without test targets or any feature of a member.
     /// Build the test binaries and the programs they start in one build stage; the tests and the damage profile run them and
@@ -98,7 +99,8 @@ enum Task {
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
         /// Run every node whatever passed before, and replay the corpus through the Rust client
-        /// beside the TypeScript and the Python one, as CI does.
+        /// beside the TypeScript and the Python one, as CI does. Where the kernel refuses to watch
+        /// what a node opens, run the nodes unwatched and record none.
         #[arg(long)]
         all: bool,
     },

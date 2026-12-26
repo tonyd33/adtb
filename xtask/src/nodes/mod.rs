@@ -9,13 +9,14 @@ mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::sets::Source;
+use crate::sets::{self, Source};
 use crate::step::say;
 use crate::workspace::Workspace;
-use inputs::{Packages, Snapshot};
+use inputs::{Key, Packages, Snapshot};
 use watch::Undeclared;
 
 const STEP: &str = "nodes";
@@ -25,6 +26,9 @@ pub(crate) const REPLAY: &str = "replay";
 
 /// The name by which the suite's test binaries share a command line.
 pub(crate) const SUITE: &str = "tests";
+
+/// The file of the target directory whose presence says that the nodes run unwatched.
+const UNWATCHED: &str = "unwatched";
 
 /// Work a check skips when it passed on the same inputs.
 struct Node {
@@ -42,12 +46,9 @@ struct Node {
 enum Input {
     /// A file, or each file under a directory.
     Path(String),
-    /// Each file of a workspace member and of each member it builds with but the `tests` of these,
-    /// and the features cargo turns on in them and in their dependencies. Of a member in `apart`,
-    /// not its `src` and `tests`.
+    /// Each file of a workspace member and of each member it builds with but the `tests` of these.
+    /// Of a member in `apart`, not its `src` and `tests`.
     Links { member: String, apart: Vec<String> },
-    /// A file as the revision the check compares with holds it.
-    Base(String),
 }
 
 struct Table {
@@ -56,62 +57,101 @@ struct Table {
     every_key: Vec<String>,
     /// The files and directories only work that every check does reads.
     every_check: Vec<String>,
+    /// The arguments that tell cargo which features the build turns on.
+    features: &'static [&'static str],
 }
 
 /// What a check decided about one node.
 struct Planned {
     /// The inputs as they were before the check started any work, or why they cannot be stated.
-    key: Result<String, String>,
+    key: Result<Key, String>,
     /// Why it runs, `None` when it is skipped.
     runs: Option<String>,
+}
+
+/// The hold of one check on its target directory, let go when it is dropped or the process ends.
+pub(crate) struct Hold {
+    _lock: File,
+}
+
+impl Hold {
+    /// Take the target directory of `workspace`, or fail at once when another check holds it.
+    pub(crate) fn take(workspace: &Workspace) -> Result<Self, String> {
+        let target = &workspace.target;
+        let path = target.join("check.lock");
+        let lock = std::fs::create_dir_all(target)
+            .and_then(|()| File::create(&path))
+            .map_err(|e| format!("{STEP}: creating {}: {e}", path.display()))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self { _lock: lock }),
+            Err(TryLockError::WouldBlock) => Err(format!(
+                "another check runs in {}: wait for it to end",
+                target.display()
+            )),
+            Err(TryLockError::Error(e)) => Err(format!("{STEP}: locking {}: {e}", path.display())),
+        }
+    }
 }
 
 /// The nodes of one check: which run, and the records of those that pass.
 pub(crate) struct Nodes {
     table: Table,
     commands: BTreeMap<String, String>,
-    base: Option<String>,
     planned: BTreeMap<String, Planned>,
+    /// Whether the kernel refuses to watch a node, so that no pass is recorded.
+    unwatched: bool,
+    _hold: Hold,
 }
 
 impl Nodes {
     /// Decide which nodes run and print it with why, and remove the record of each that does.
     /// `commands` holds the command line of each node, the test binaries' under [`SUITE`], without
-    /// which it runs. With `all`, every node runs.
+    /// which it runs. With `all`, every node runs, unwatched and unrecorded where the kernel refuses
+    /// the watcher.
     ///
     /// Preconditions:
     /// - No build of the check has started.
     pub(crate) fn plan(
         workspace: &Workspace,
-        base: Option<&str>,
+        hold: Hold,
         commands: BTreeMap<String, String>,
         all: bool,
     ) -> Result<Self, String> {
         // Without packages the suite has no node, and it runs whole.
-        let tests = Packages::read(workspace).map(|packages| packages.tests);
+        let tests = Packages::read(workspace, &sets::FEATURES).map(|packages| packages.tests);
         let table = table::table(tests.unwrap_or_default());
-        Self::plan_of(table, workspace, base, commands, all)
+        Self::plan_of(table, workspace, hold, commands, all)
     }
 
     fn plan_of(
         table: Table,
         workspace: &Workspace,
-        base: Option<&str>,
+        hold: Hold,
         commands: BTreeMap<String, String>,
         all: bool,
     ) -> Result<Self, String> {
+        let refused = if all { watch::refused() } else { None };
         let mut nodes = Self {
             table,
             commands,
-            base: base.map(str::to_owned),
             planned: BTreeMap::new(),
+            unwatched: refused.is_some(),
+            _hold: hold,
         };
+        let unwatched = list_of(&workspace.target, UNWATCHED);
+        remove(&unwatched)?;
+        if let Some(why) = refused {
+            say(format_args!(
+                "xtask check: runs every node unwatched and records none: {why}"
+            ))?;
+            write(&unwatched, b"")?;
+        }
         let snapshot = nodes.snapshot(workspace);
         for node in &nodes.table.nodes {
             let key = nodes.key(&snapshot, node);
             let runs = match &key {
                 _ if all => Some("every node was asked for".to_owned()),
-                Ok(key) => changed(&record(workspace, &node.name), key),
+                Ok(key) => changed(&record(workspace, &node.name), &key.inputs),
                 Err(e) => Some(e.clone()),
             };
             let undeclared = (snapshot.as_ref()).map_or(Vec::new(), |s| s.undeclared(node));
@@ -166,14 +206,14 @@ impl Nodes {
         nodes.map(|node| node.name.as_str()).collect()
     }
 
-    /// Record that each node of `names` that ran passed, unless an input of it changed since the
-    /// plan. Nothing else writes a record.
+    /// Record that each node of `names` that ran passed, unless an input of it changed or was
+    /// written since the plan. Nothing else writes a record.
     pub(crate) fn passed(&self, workspace: &Workspace, names: &[&str]) -> Result<(), String> {
         let ran: Vec<_> = (names.iter())
             .filter_map(|name| Some((*name, self.planned.get(*name)?)))
             .filter(|(_, planned)| planned.runs.is_some())
             .collect();
-        if ran.is_empty() {
+        if ran.is_empty() || self.unwatched {
             return Ok(());
         }
         let snapshot = self.snapshot(workspace);
@@ -182,8 +222,10 @@ impl Nodes {
             let node = self.table.nodes.iter().find(|node| node.name == name);
             let node = node.ok_or_else(|| format!("{STEP}: the table lost {name}"))?;
             match (&planned.key, self.key(&snapshot, node)) {
-                (Ok(before), Ok(now)) => match difference(before, &now) {
-                    None => write(&record(workspace, name), now.as_bytes())?,
+                (Ok(before), Ok(now)) => match difference(&before.inputs, &now.inputs)
+                    .or_else(|| difference(&before.written, &now.written))
+                {
+                    None => write(&record(workspace, name), now.inputs.as_bytes())?,
                     Some(why) => not(&format!("since the check started, {why}"))?,
                 },
                 (Err(e), _) => not(e)?,
@@ -194,10 +236,10 @@ impl Nodes {
     }
 
     fn snapshot(&self, workspace: &Workspace) -> Result<Snapshot, String> {
-        Snapshot::take(workspace, &self.table, self.base.as_deref())
+        Snapshot::take(workspace, &self.table)
     }
 
-    fn key(&self, snapshot: &Result<Snapshot, String>, node: &Node) -> Result<String, String> {
+    fn key(&self, snapshot: &Result<Snapshot, String>, node: &Node) -> Result<Key, String> {
         let command = self
             .commands
             .get(if node.in_suite { SUITE } else { &node.name });
@@ -208,7 +250,7 @@ impl Nodes {
 
 /// Run `command` as `node`, or as the test binary nextest names when it is none, and end as it
 /// does. Fails when it or a process under it opens a file the node does not declare. The listing of
-/// a test binary's tests, and a binary that is no node, runs unwatched.
+/// a test binary's tests, and a binary that is no node, runs unwatched, as all do when the plan said so.
 ///
 /// Preconditions:
 /// - A check of the target directory this program is in planned the nodes.
@@ -220,7 +262,10 @@ pub(crate) fn watch(node: Option<String>, command: &[OsString]) -> Result<(), St
         (Some(node), _) | (None, Ok(node)) => node,
         (None, Err(e)) => return Err(format!("{STEP}: nextest names no test binary: {e}")),
     };
-    if node == table::ALWAYS || command.iter().any(|arg| arg == "--list") {
+    if node == table::ALWAYS
+        || command.iter().any(|arg| arg == "--list")
+        || list_of(target, UNWATCHED).exists()
+    {
         return Err(watch::become_it(command));
     }
     let undeclared = Undeclared::read(&list_of(target, &node))?;
@@ -252,7 +297,7 @@ pub(crate) fn watched(node: &str, command: &Command) -> Result<Command, String> 
 /// Preconditions:
 /// - The check planned the nodes.
 pub(crate) fn built_from(workspace: &Workspace, sources: &[Source]) -> Result<(), String> {
-    let packages = Packages::read(workspace)?;
+    let packages = Packages::read(workspace, &sets::FEATURES)?;
     let mut problems = BTreeSet::new();
     for (id, member) in packages.tests.iter().filter(|(id, _)| id != table::ALWAYS) {
         let undeclared = Undeclared::read(&list_of(&workspace.target, id))?;
@@ -280,6 +325,13 @@ pub(crate) fn built_from(workspace: &Workspace, sources: &[Source]) -> Result<()
         return Ok(());
     }
     Err(Vec::from_iter(problems).join("\n"))
+}
+
+/// Remove the records of the test binaries `ids` names, which a run outside a check failed, and of
+/// each node that runs one of them.
+pub(crate) fn failed(workspace: &Workspace, ids: &[String]) -> Result<(), String> {
+    let damage = (ids.iter().any(|id| id == table::STORAGE)).then_some(table::DAMAGE);
+    (ids.iter().map(String::as_str).chain(damage)).try_for_each(|id| remove(&record(workspace, id)))
 }
 
 /// Clear the environment of `command` but for the variables whose values are in every key.

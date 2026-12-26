@@ -25,6 +25,7 @@ const OUTCOMES: [&str; 5] = ["FAIL", "SIGKILL", "SIGABRT", "SIGSEGV", "TIMEOUT"]
 /// Build the test binaries ARGS select with `cargo nextest run --no-run ARGS`, then run
 /// `cargo nextest run --no-fail-fast ARGS` with their listing named, its full output in
 /// `target/test.txt`, and print the build errors, nextest's summary and the scope's peak memory.
+/// When a test fails, remove the check's records of the binaries built.
 /// Returns the build's or nextest's result; a failure to record or print the output is printed as
 /// a note.
 pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
@@ -37,12 +38,17 @@ pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String
     if !status.success() {
         return finish(&build, status, "the build failed: ", &out, &mut log);
     }
-    write_listing(workspace, &binaries)?;
+    let (ids, paths): (Vec<_>, Vec<_>) = binaries.into_iter().unzip();
+    write_listing(workspace, &paths)?;
     let mut nextest = workspace.cargo(&["nextest", "run"]);
     nextest
         .args(["--no-fail-fast", "--cargo-message-format", "json"])
         .args(args);
-    record(workspace, nextest, &out, &mut log)
+    let ran = record(workspace, nextest, &out, &mut log);
+    if ran.is_err() {
+        nodes::failed(workspace, &ids)?;
+    }
+    ran
 }
 
 /// Run the test binaries `build` last built with `cargo nextest run --no-fail-fast ARGS`, building
@@ -158,9 +164,8 @@ pub(crate) fn build_command(workspace: &Workspace) -> Command {
         "json",
         "--cargo-message-format",
         sets::MESSAGES,
-        "--features",
-        "adtb-shell/testing",
-    ]);
+    ])
+    .args(sets::FEATURES);
     list
 }
 
@@ -227,12 +232,12 @@ fn record(
 }
 
 /// Run `command`, its standard error and its compiler messages to `log`, printing the errors
-/// among them. Returns its exit and the path of each test binary cargo built.
+/// among them. Returns its exit and the nextest id and the path of each test binary cargo built.
 fn drive(
     command: &mut Command,
     out: &Path,
     log: &mut File,
-) -> Result<(ExitStatus, Vec<String>), String> {
+) -> Result<(ExitStatus, Vec<(String, String)>), String> {
     command.stdout(Stdio::piped()).stderr(
         log.try_clone()
             .map_err(|e| format!("{STEP}: sharing {}: {e}", out.display()))?,
@@ -279,9 +284,9 @@ fn finish(
 }
 
 /// Write each compiler message cargo prints as JSON to `log` as rustc renders it, and print the
-/// errors among them. Any other line goes to `log` as it is. Returns the path of each test binary
-/// cargo reports built.
-fn copy_messages(stdout: impl BufRead, log: &mut File) -> Result<Vec<String>, String> {
+/// errors among them. Any other line goes to `log` as it is. Returns the nextest id and
+/// the path of each test binary cargo reports built.
+fn copy_messages(stdout: impl BufRead, log: &mut File) -> Result<Vec<(String, String)>, String> {
     let mut binaries = Vec::new();
     for line in stdout.lines() {
         let line = line.map_err(|e| format!("{STEP}: reading nextest's output: {e}"))?;
@@ -298,8 +303,9 @@ fn copy_messages(stdout: impl BufRead, log: &mut File) -> Result<Vec<String>, St
             if message["reason"] == "compiler-artifact"
                 && message["profile"]["test"] == true
                 && let Some(binary) = message["executable"].as_str()
+                && let Some(id) = Builds::test_id(STEP, &message)?
             {
-                binaries.push(binary.to_owned());
+                binaries.push((id, binary.to_owned()));
             }
             continue;
         };

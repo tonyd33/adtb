@@ -10,6 +10,17 @@ const MEMBERS: usize = 4;
 const DIRS: usize = 4;
 const NODES: usize = 5;
 
+/// The features the build turns on: those of the last member, whose links to others may need them.
+const FEATURES: [&str; 2] = ["--features", "m3/f"];
+
+/// When a member links another.
+#[derive(Clone, Copy, PartialEq)]
+enum Link {
+    Always,
+    InTests,
+    WithFeature,
+}
+
 /// Pseudorandom draws from a seed.
 struct Draw(u64);
 
@@ -57,27 +68,31 @@ impl Checkout {
         std::fs::write(path, text).expect("the checkout is written");
     }
 
-    /// Write a workspace of `links.len()` members, each depending on those `links` names, as a
-    /// dependency of its tests alone where it says so.
-    fn write_members(&self, links: &[Vec<(usize, bool)>]) {
+    /// Write a workspace of `links.len()` members, each depending on those `links` names when it
+    /// says.
+    fn write_members(&self, links: &[Vec<(usize, Link)>]) {
         let mut members = Vec::new();
         let mut lock = "version = 4\n".to_owned();
         for (i, links) in links.iter().enumerate() {
+            let optional: Vec<String> = (links.iter())
+                .filter(|(_, when)| *when == Link::WithFeature)
+                .map(|(of, _)| format!("dep:m{of}"))
+                .collect();
             let mut manifest = format!(
-                "[package]\nname = \"m{i}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\nf = []\n"
+                "[package]\nname = \"m{i}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\nf = {optional:?}\n"
             );
             writeln!(
                 lock,
                 "\n[[package]]\nname = \"m{i}\"\nversion = \"0.1.0\"\ndependencies = ["
             )
             .expect("a string takes text");
-            for (of, tests) in links {
-                let table = if *tests {
-                    "dev-dependencies"
-                } else {
-                    "dependencies"
+            for (of, when) in links {
+                let (table, more) = match when {
+                    Link::Always => ("dependencies", ""),
+                    Link::InTests => ("dev-dependencies", ""),
+                    Link::WithFeature => ("dependencies", "\noptional = true"),
                 };
-                writeln!(manifest, "[{table}.m{of}]\npath = \"../m{of}\"")
+                writeln!(manifest, "[{table}.m{of}]\npath = \"../m{of}\"{more}")
                     .expect("a string takes text");
                 writeln!(lock, " \"m{of}\",").expect("a string takes text");
             }
@@ -99,7 +114,8 @@ impl Checkout {
         let commands = (table.nodes.iter())
             .map(|node| (node.name.clone(), command.to_owned()))
             .collect();
-        Nodes::plan_of(table, &self.0, None, commands, false).expect("the check is planned")
+        let hold = Hold::take(&self.0).expect("no other check runs");
+        Nodes::plan_of(table, &self.0, hold, commands, false).expect("the check is planned")
     }
 
     /// Returns the names of the nodes the next check runs.
@@ -108,7 +124,13 @@ impl Checkout {
     }
 
     fn pass(&self, table: Table) {
+        self.pass_while(table, || {});
+    }
+
+    /// Record the pass of each node that runs, calling `during` between the plan and the pass.
+    fn pass_while(&self, table: Table, during: impl FnOnce()) {
         let nodes = self.plan(table, "run");
+        during();
         let names: Vec<&str> = nodes.planned.keys().map(String::as_str).collect();
         nodes
             .passed(&self.0, &names)
@@ -147,7 +169,7 @@ type Declared = (Vec<String>, Vec<(usize, Vec<usize>)>);
 
 /// What the search generated, from which it says what a change must run.
 struct World {
-    links: Vec<Vec<(usize, bool)>>,
+    links: Vec<Vec<(usize, Link)>>,
     nodes: Vec<Declared>,
     /// The node each needs, if any.
     needs: Vec<Option<usize>>,
@@ -161,7 +183,8 @@ impl World {
                 let mut links = Vec::new();
                 for of in 0..i {
                     if draw.one_in(2) {
-                        links.push((of, draw.one_in(3)));
+                        let when = [Link::Always, Link::InTests, Link::WithFeature];
+                        links.push((of, when[draw.below(3)]));
                     }
                 }
                 links
@@ -216,13 +239,18 @@ impl World {
             nodes,
             every_key: vec!["Cargo.toml".to_owned(), "d0/a".to_owned()],
             every_check: vec![self.every_check.clone(), "checked".to_owned()],
+            features: &FEATURES,
         }
     }
 
     fn reached(&self, from: usize, tests: bool) -> BTreeSet<usize> {
         let mut found = BTreeSet::from([from]);
-        for (of, only_tests) in &self.links[from] {
-            if tests || !only_tests {
+        for (of, when) in &self.links[from] {
+            if match when {
+                Link::Always => true,
+                Link::InTests => tests,
+                Link::WithFeature => from == MEMBERS - 1,
+            } {
                 found.extend(self.reached(*of, false));
             }
         }
@@ -246,17 +274,23 @@ impl World {
             })
     }
 
-    /// Returns the nodes a change of the file at `path` runs: all where no node declares it, else
-    /// those that do and what they need.
+    /// Returns the nodes a change of the file at `path` runs: all where it is a manifest or no node
+    /// declares it, else those that do and what they need.
     fn must_run(&self, path: &str) -> BTreeSet<String> {
         let checked =
             path.starts_with(&format!("{}/", self.every_check)) || path.starts_with("checked/");
-        let every = path == "Cargo.toml"
+        let every = path.ends_with("Cargo.toml")
             || path == "d0/a"
             || !checked && !(0..NODES).any(|i| self.declares(i, path));
-        let mut run: BTreeSet<usize> = (0..NODES)
-            .filter(|&i| every || self.declares(i, path))
-            .collect();
+        self.with_needs(
+            (0..NODES)
+                .filter(|&i| every || self.declares(i, path))
+                .collect(),
+        )
+    }
+
+    /// Returns the names of the nodes of `run` and of those they need.
+    fn with_needs(&self, mut run: BTreeSet<usize>) -> BTreeSet<String> {
         for _ in 0..NODES {
             run.extend(run.clone().into_iter().filter_map(|i| self.needs[i]));
         }
@@ -267,6 +301,7 @@ impl World {
 #[test]
 fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all() {
     let (mut some, mut all, mut none) = (0, 0, 0);
+    let (mut undone, mut featured) = (0, 0);
     for seed in 1..=TREES {
         let draw = &mut Draw(0x9e37_79b9_7f4a_7c15 ^ seed);
         let world = World::drawn(draw);
@@ -292,11 +327,41 @@ fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all()
         assert_eq!(checkout.runs(world.table()), BTreeSet::new(), "seed {seed}");
         let records = checkout.records();
         assert_eq!(records.len(), NODES, "seed {seed}");
+        let put_back = || {
+            for (record, held) in &records {
+                std::fs::write(record, held).expect("a record is put back");
+            }
+        };
+        let last = MEMBERS - 1;
+        featured += (world.links[last].iter())
+            .filter(|(_, when)| *when == Link::WithFeature)
+            .filter(|(of, _)| {
+                let source = format!("crates/m{of}/src/lib.rs");
+                (0..NODES).any(|i| {
+                    world.declares(i, &source) && world.nodes[i].1.iter().any(|(m, _)| *m == last)
+                })
+            })
+            .count();
+        let bare = Table {
+            features: &[],
+            ..world.table()
+        };
+        assert_eq!(checkout.runs(bare).len(), NODES, "seed {seed}: no feature");
+        put_back();
+        let failing = draw.below(NODES);
+        failed(&checkout.0, &[format!("n{failing}")]).expect("a record is removed");
+        assert_eq!(
+            checkout.runs(world.table()),
+            world.with_needs(BTreeSet::from([failing])),
+            "seed {seed}: n{failing} failed outside a check"
+        );
         for file in &files {
+            put_back();
             let path = checkout.0.root.join(file);
             let before = std::fs::read_to_string(&path).expect("the file is read");
             let source = file.contains("m") && !file.ends_with("t.rs");
-            let (what, changed) = match draw.below(if source { 2 } else { 4 }) {
+            let how = draw.below(if source { 2 } else { 4 });
+            let change = || match how {
                 0 => {
                     std::fs::write(&path, format!("{before}\n# after")).expect("it is written");
                     ("changed", file.clone())
@@ -316,6 +381,15 @@ fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all()
                     ("became a link", file.clone())
                 }
             };
+            let undo = |changed: &str| {
+                if changed != file {
+                    std::fs::remove_file(checkout.0.root.join(changed)).expect("it is removed");
+                } else if path.symlink_metadata().is_ok() && how > 0 {
+                    std::fs::remove_file(&path).expect("it is removed");
+                }
+                checkout.write(file, &before);
+            };
+            let (what, changed) = change();
             let must = world.must_run(&changed);
             match must.len() {
                 0 => none += 1,
@@ -327,19 +401,36 @@ fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all()
                 must,
                 "seed {seed}: {file} {what}"
             );
-            if changed != *file {
-                std::fs::remove_file(checkout.0.root.join(&changed)).expect("it is removed");
-            } else if path.symlink_metadata().is_ok() {
-                std::fs::remove_file(&path).expect("it is removed");
+            undo(&changed);
+            if draw.one_in(2) {
+                continue;
             }
-            checkout.write(file, &before);
-            for (record, held) in &records {
-                std::fs::write(record, held).expect("a record is put back");
+            for (record, _) in &records {
+                remove(record).expect("a record is removed");
             }
+            checkout.pass_while(world.table(), || undo(&change().1));
+            let ran = checkout.runs(world.table());
+            // The check knows of a file that came and went only by the directories over it.
+            let must = if how == 1 {
+                let held = (0..NODES).filter(|&i| world.declares(i, &changed));
+                world.with_needs(held.collect())
+            } else {
+                must
+            };
+            assert!(
+                if how == 0 {
+                    ran == must
+                } else {
+                    ran.is_superset(&must)
+                },
+                "seed {seed}: {file} {what} and was put back during the check: {ran:?} ran, not {must:?}"
+            );
+            undone += usize::from(!must.is_empty() && must.len() < NODES);
         }
     }
     println!("{some} changes ran some nodes, {all} all and {none} none");
-    assert!(some >= 10 && all >= 5 && none >= 5);
+    println!("{undone} undone ones ran some, {featured} links needed the build's features");
+    assert!(some >= 10 && all >= 5 && none >= 5 && undone >= 4 && featured >= 1);
 }
 
 fn one_node(number: u32) -> Table {
@@ -353,6 +444,7 @@ fn one_node(number: u32) -> Table {
         }],
         every_key: Vec::new(),
         every_check: Vec::new(),
+        features: &[],
     }
 }
 
@@ -380,11 +472,12 @@ fn a_node_is_skipped_only_on_the_whole_record_of_a_pass_on_the_same_key() {
     kept(&whole);
     assert!(runs(one_node(2)), "its number was raised");
     kept(&whole);
-    let other = checkout.plan(one_node(1), "run --more");
-    assert!(other.runs("n"), "its command line changed");
+    let other = checkout.plan(one_node(1), "run --more").runs("n");
+    assert!(other, "its command line changed");
 
     kept(&whole);
-    let all = Nodes::plan_of(one_node(1), &checkout.0, None, BTreeMap::new(), true);
+    let hold = Hold::take(&checkout.0).expect("no other check runs");
+    let all = Nodes::plan_of(one_node(1), &checkout.0, hold, BTreeMap::new(), true);
     assert!(
         all.expect("the check is planned").runs("n"),
         "all was asked"
@@ -399,6 +492,15 @@ fn a_node_is_skipped_only_on_the_whole_record_of_a_pass_on_the_same_key() {
     during
         .passed(&checkout.0, &["n"])
         .expect("an edit is no error");
+    let second = Hold::take(&checkout.0).map(|_| ());
+    assert_eq!(
+        second,
+        Err(format!(
+            "another check runs in {}: wait for it to end",
+            checkout.0.target.display()
+        ))
+    );
+    drop(during);
     assert!(runs(one_node(1)), "an input changed while it ran");
 }
 
@@ -448,4 +550,17 @@ fn a_watched_command_fails_naming_each_undeclared_file_a_process_of_it_opens() {
         assert_eq!(opens(script), Ok(Some(0)), "{script}");
     }
     assert_eq!(opens("exit 3"), Ok(Some(3)));
+    // A thread takes one watcher, so the kernel refuses it the second.
+    let nested = std::thread::scope(|s| {
+        let twice = || {
+            let first = watch::listen();
+            let command = ["true"].map(OsString::from);
+            let second = watch::run("n", &command, &undeclared).map(|status| status.code());
+            (first.is_ok(), second)
+        };
+        s.spawn(twice).join().expect("the thread ends")
+    });
+    let refused = "the kernel refuses to watch n: Device or resource busy (os error 16); \
+                   `cargo xtask check --all` runs it unwatched and records nothing";
+    assert_eq!(nested, (true, Err(refused.to_owned())));
 }

@@ -17,6 +17,9 @@ const MOST: [(&str, usize); 2] = [("build", 1), ("clippy", 2)];
 /// the same crates in the program, and the build script of `adtb-codegen-tests` runs the generator.
 const IN_A_BUILD_SCRIPT: [&str; 3] = ["adtb-codegen", "adtb-heap-cap", "adtb-lang"];
 
+/// The arguments that turn on the features the test binaries are built with.
+pub(crate) const FEATURES: [&str; 2] = ["--features", "adtb-shell/testing"];
+
 /// The cargo argument that writes a message of each build to standard output and leaves the
 /// diagnostics on standard error.
 pub(crate) const MESSAGES: &str = "json-render-diagnostics";
@@ -84,6 +87,24 @@ impl Builds {
         Ok(others)
     }
 
+    /// Returns the nextest id of the test binary `message` tells of, `None` for a package of no
+    /// member.
+    pub(crate) fn test_id(stage: &str, message: &Value) -> Result<Option<String>, String> {
+        let target = &message["target"];
+        let id = |member| {
+            Some(binary_id(
+                member,
+                target["kind"][0].as_str()?,
+                target["name"].as_str()?,
+            ))
+        };
+        match Self::member(stage, message)? {
+            Some(member) => (id(member).map(Some))
+                .ok_or_else(|| format!("{stage}: cargo names no target in {message}")),
+            None => Ok(None),
+        }
+    }
+
     /// Returns the member whose build `message` tells of, `None` for a package of no member.
     fn member<'a>(stage: &str, message: &'a Value) -> Result<Option<&'a str>, String> {
         let unread = || format!("{stage}: cargo names no build in {message}");
@@ -122,6 +143,7 @@ impl Builds {
         }
         let file = files[0].as_str().map(Path::new).ok_or_else(unread)?;
         let kind = target["kind"][0].as_str().ok_or_else(unread)?;
+        let id = Self::test_id(stage, message)?;
         // cargo writes no list of what a program was built from: its test binary has the same source.
         if kind != "custom-build" && (kind != "bin" || test == true) {
             let name = file.file_stem().and_then(|name| name.to_str());
@@ -131,8 +153,7 @@ impl Builds {
                 None => name,
             };
             let written = file.with_file_name(format!("{name}.d"));
-            let of = target["name"].as_str().ok_or_else(unread)?;
-            let tested = (test == true).then(|| binary_id(member, kind, of));
+            let tested = id.filter(|_| test == true);
             self.read.push((written, member.to_owned(), tested));
         }
         let target = format!("{} {} test={test}", target["kind"], target["name"]);

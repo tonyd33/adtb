@@ -2,6 +2,7 @@
 //! fail a node that reads one its row lacks.
 
 use super::{Input, Node, Table};
+use crate::sets;
 
 /// The crates whose `src` and `tests` no replay is about: the engine below the wire and the
 /// simulator. The rest of each, its manifest among it, calls for a replay.
@@ -105,7 +106,9 @@ const TESTS: [(&str, u32, &[&str]); 18] = [
 pub(super) const ALWAYS: &str = "xtask::bin/xtask";
 
 /// The binary the damage profile runs.
-const STORAGE: &str = "adtb-sim::storage";
+pub(super) const STORAGE: &str = "adtb-sim::storage";
+
+pub(super) const DAMAGE: &str = "damage";
 
 /// Returns the table, `tests` being the test binaries of the workspace, each with its member. Raise
 /// a node's number to void every record of it.
@@ -117,23 +120,14 @@ pub(super) fn table(tests: Vec<(String, String)>) -> Table {
         needs: Vec::new(),
         in_suite: false,
     };
-    let test = |id: &str, member: &str| {
+    let binary = |id: &str, member: &str| {
         let row = TESTS.iter().find(|(name, _, _)| *name == id);
         let (number, files) = row.map_or((1, &[][..]), |(_, number, files)| (*number, *files));
         let files = files.iter().map(|file| path(file));
         node(id, number, files.chain([links(member)]).collect())
     };
     let mut nodes = vec![
-        node(
-            "lint",
-            1,
-            vec![
-                path("crates"),
-                path("lint"),
-                path("xtask"),
-                Input::Base("lint/allowlist.toml".to_owned()),
-            ],
-        ),
+        node("lint", 1, vec![path("crates"), path("lint"), path("xtask")]),
         node(
             "docs",
             1,
@@ -163,19 +157,20 @@ pub(super) fn table(tests: Vec<(String, String)>) -> Table {
             )
         },
         Node {
-            name: "damage".to_owned(),
-            ..test(STORAGE, "adtb-sim")
+            name: DAMAGE.to_owned(),
+            ..binary(STORAGE, "adtb-sim")
         },
     ];
     let suite = tests.iter().filter(|(id, _)| id != ALWAYS);
     nodes.extend(suite.map(|(id, member)| Node {
         in_suite: true,
-        ..test(id, member)
+        ..binary(id, member)
     }));
     Table {
         nodes,
         every_key: EVERY_KEY.map(str::to_owned).to_vec(),
         every_check: EVERY_CHECK.map(str::to_owned).to_vec(),
+        features: &sets::FEATURES,
     }
 }
 
