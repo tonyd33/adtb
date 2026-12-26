@@ -135,7 +135,7 @@ fn tag_width(ctors: &[CtorType]) -> usize {
 
 /// Shapes placed by decreasing alignment.
 struct Packed {
-    shape: Fixed,
+    align: usize,
     /// Each one's offset.
     offsets: Vec<usize>,
     /// The end of the last before padding.
@@ -153,12 +153,8 @@ fn pack(shapes: &[Fixed]) -> Packed {
         offsets[i] = end;
         end += shapes[i].size;
     }
-    let align = shapes.iter().map(|s| s.align).max().unwrap_or(1);
     Packed {
-        shape: Fixed {
-            size: align_up(end, align),
-            align,
-        },
+        align: shapes.iter().map(|s| s.align).max().unwrap_or(1),
         offsets,
         end,
     }
@@ -167,30 +163,39 @@ fn pack(shapes: &[Fixed]) -> Packed {
 fn fixed_of(t: &FieldType) -> Option<Fixed> {
     match t {
         FieldType::Scalar(s) => scalar_fixed(*s),
-        FieldType::Record(fs) => record_fixed(fs).map(|(f, _)| f),
+        FieldType::Record(fs) => record_fixed(fs),
         FieldType::Sum(cs) => sum_fixed(cs).map(|(f, _)| f),
     }
 }
 
-fn record_fixed(fields: &[FieldType]) -> Option<(Fixed, Vec<usize>)> {
+/// Returns the shape of a record of `fields` as [`pack`] places them: each one's size is a multiple
+/// of its alignment, so placed by decreasing alignment they leave no gap.
+fn record_fixed(fields: &[FieldType]) -> Option<Fixed> {
+    let (mut size, mut align) = (0, 1);
+    for t in fields {
+        let f = fixed_of(t)?;
+        (size, align) = (size + f.size, align.max(f.align));
+    }
+    size = align_up(size, align);
+    Some(Fixed { size, align })
+}
+
+/// Returns the offset of each of `fields` in a record stored whole.
+fn offsets(fields: &[FieldType]) -> Option<Vec<usize>> {
     let shapes: Vec<Fixed> = fields.iter().map(fixed_of).collect::<Option<_>>()?;
-    let Packed {
-        shape: f, offsets, ..
-    } = pack(&shapes);
-    Some((f, offsets))
+    Some(pack(&shapes).offsets)
 }
 
 /// Returns the shape of a sum stored whole in the fixed part and the offset of its payload.
 fn sum_fixed(ctors: &[CtorType]) -> Option<(Fixed, usize)> {
-    let payloads: Vec<Fixed> = ctors
-        .iter()
-        .map(|c| record_fixed(&c.fields).map(|(f, _)| f))
-        .collect::<Option<_>>()?;
-    let size = payloads.iter().map(|p| p.size).max().unwrap_or(0);
+    let (mut size, mut payload_align) = (0, 1);
+    for c in ctors {
+        let f = record_fixed(&c.fields)?;
+        (size, payload_align) = (size.max(f.size), payload_align.max(f.align));
+    }
     if size > FIXED_SUM_PAYLOAD {
         return None;
     }
-    let payload_align = payloads.iter().map(|p| p.align).max().unwrap_or(1);
     let tag = tag_width(ctors);
     let at = align_up(tag, payload_align);
     let align = payload_align.max(tag).max(1);
@@ -330,7 +335,7 @@ fn ctor_index(ctors: &[CtorType], id: u64) -> Result<u32, Undecoded> {
 }
 
 fn put_record_fixed(fields: &[FieldType], vs: &[Value], out: &mut [u8]) -> Result<(), Unencodable> {
-    let (_, offsets) = record_fixed(fields).expect("a fixed record");
+    let offsets = offsets(fields).expect("a fixed record");
     for ((t, v), at) in fields.iter().zip(vs).zip(offsets) {
         let size = fixed_of(t).unwrap().size;
         put_fixed(t, v, &mut out[at..at + size])?;
@@ -339,7 +344,7 @@ fn put_record_fixed(fields: &[FieldType], vs: &[Value], out: &mut [u8]) -> Resul
 }
 
 fn get_record_fixed(fields: &[FieldType], b: &[u8]) -> Result<Vec<Value>, Undecoded> {
-    let (_, offsets) = record_fixed(fields).expect("a fixed record");
+    let offsets = offsets(fields).expect("a fixed record");
     fields
         .iter()
         .zip(offsets)
@@ -653,7 +658,7 @@ impl Layout {
             vars += 1;
         }
         let Packed {
-            shape,
+            align,
             offsets,
             end,
         } = pack(&shapes);
@@ -677,7 +682,7 @@ impl Layout {
             fields,
             places,
             fixed_len: end,
-            align: shape.align,
+            align,
             vars,
         }
     }
@@ -711,7 +716,7 @@ impl Layout {
             FieldType::Scalar(Scalar::I64),
             FieldType::Scalar(Scalar::I64),
         ];
-        let (_, offsets) = record_fixed(fields)?;
+        let offsets = offsets(fields)?;
         match self.places[field] {
             Place::Fixed { at, size: 16 } if *fields == i64s && offsets == [0, 8] => Some(at),
             Place::Fixed { .. } | Place::Split { .. } | Place::Var { .. } => None,
