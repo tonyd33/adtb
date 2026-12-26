@@ -521,18 +521,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
             });
         }
     }
-    let unreadable_pids: BTreeSet<Pid> = case
-        .hits
-        .iter()
-        .filter(|h| h.fault == Fault::UnreadableLasting)
-        .map(|h| h.written.pid)
-        .collect();
-    for p in pages
-        .iter_mut()
-        .filter(|p| unreadable_pids.contains(&p.pid))
-    {
-        p.must_not_name = false;
-    }
+    settle_pages(case, &mut pages);
     let expected: BTreeSet<Quarantine> = pages
         .iter()
         .filter(|p| p.must_report)
@@ -573,6 +562,34 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
 /// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
 /// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
 /// backup refuses such a page it cannot read.
+/// Amend what the rules ask of each page by what the other damaged pages of the case are: a page
+/// also unreadable for good may be named, and a lost write no damage record names and only the page
+/// LSN map proved need not be when the first open met a page of the map out of shape.
+fn settle_pages(case: &Case<'_>, pages: &mut [Page]) {
+    let hits = case.hits.iter();
+    let unreadable: BTreeSet<Pid> = hits
+        .filter(|h| h.fault == Fault::UnreadableLasting)
+        .map(|h| h.written.pid)
+        .collect();
+    let unproven = pages.iter().any(|p| p.unproven);
+    for p in pages {
+        if unreadable.contains(&p.pid) {
+            p.must_not_name = false;
+        }
+        let evidenced = case.ran.recorded.contains(&p.pid) || logged_past(case, p.pid);
+        if unproven && is_lost(p.fault) && p.kind != Kind::LsnMap && !evidenced {
+            p.must_report = false;
+        }
+    }
+}
+
+/// Returns whether the log the run left retains a change or image of page `pid` past the copy on
+/// the file.
+fn logged_past(case: &Case<'_>, pid: Pid) -> bool {
+    let found = page::lsn(&world::page(&case.observed.files, pid)).get();
+    ledger::last_logged(&case.ran.files, pid).is_some_and(|last| last > found)
+}
+
 /// Returns the one holder the mapping's walk finds page `pid` in. A page the plan's run never
 /// placed in its last incarnation, as one a close writes, is held there.
 fn walked(case: &Case<'_>, pid: Pid) -> Option<Holding> {
