@@ -14,14 +14,14 @@ use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, sweep};
 use adtb_testkit::search::Files;
 
-use crate::exec::Val;
-use crate::key::Value;
-use crate::test_world::open;
-use crate::testing::dump::{BATCH_LIMIT, write_rows};
-use crate::{
+use adtb::key::Value;
+use adtb::testing::dump::{BATCH_LIMIT, write_rows};
+use adtb::{
     ArchiveTarget, CallOptions, Database, Error, Log, OpenOptions, RejectReason, Report,
     RestorePoint, restore_in,
 };
+use adtb_exec::exec::Val;
+use adtb_simkit::open;
 use adtb_store::storage;
 
 const FILE: &str = "app.adt";

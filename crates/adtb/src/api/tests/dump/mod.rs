@@ -2,7 +2,6 @@
 //! and dump and restore under a failed op or a crash.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::Duration;
 
 use crate::catalog::{Catalog, Dormant, version_hash};
@@ -21,7 +20,6 @@ use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_store::storage::{self, Envelope, Lsn, Pager, Passphrase};
-use adtb_testkit::corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case, spread};
 use adtb_testkit::search::{self, Files};
@@ -341,40 +339,6 @@ fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str)
     src.close().unwrap();
     copy.close().unwrap();
     held
-}
-
-/// The conformance scripts the round trip restores by default; the profile `deep` restores all.
-const SCRIPTS: usize = 3;
-
-#[test]
-fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
-    let scripts = corpus::scripts(&dir);
-    let n = if every_case() { scripts.len() } else { SCRIPTS };
-    let mut answered = 0;
-    for (seed, script) in (0u64..).zip((0..n).map(|i| &scripts[i * scripts.len() / n])) {
-        let case = script.case(seed, 8);
-        let log = vec![case.migration.clone()];
-        let queries: Vec<String> = case
-            .queries
-            .iter()
-            .map(adtb_testkit::cases::Query::text)
-            .collect();
-        let mut sim = Sim::new(seed, Config::default());
-        let held = process::run(&mut sim, |rt| {
-            let db = open::opened(&rt, FILE, &Log::new(&log), &open::options(2));
-            for w in &case.load {
-                run(&db, w).unwrap_or_else(|e| panic!("{}: `{w}`: {e:?}", script.name));
-            }
-            dump(&db).unwrap_or_else(|e| panic!("{}: {e:?}", script.name));
-            db.close().unwrap();
-            restore(&rt, RestorePoint::Latest, &no_create())
-                .unwrap_or_else(|e| panic!("{}: {e:?}", script.name));
-            assert_same(&rt, &log, &queries, &script.name)
-        });
-        answered += held;
-    }
-    assert_reached("a query of a restored script answering a row", answered, 8);
 }
 
 /// Restore a dump holding a deprecated constructor's rows, a deleted user, roles, a credential

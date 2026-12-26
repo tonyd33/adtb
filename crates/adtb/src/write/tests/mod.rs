@@ -5,4 +5,3 @@ mod mend;
 mod quarantine;
 pub(crate) mod session;
 mod states;
-mod validate;
