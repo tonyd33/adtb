@@ -12,8 +12,8 @@ mod grammar;
 mod layers;
 mod lint;
 mod listing;
+mod nodes;
 mod ratchet;
-mod replay;
 mod repo;
 mod scope;
 mod sdk;
@@ -31,7 +31,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::replay::Replay;
+use crate::sdk::Replay;
 use crate::workspace::Workspace;
 
 #[derive(Debug, Parser)]
@@ -94,10 +94,10 @@ enum Task {
         /// of the parent of the revset's root.
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
-        /// Replay the corpus through the Rust, the TypeScript and the Python client whatever
-        /// changed, as CI does.
+        /// Run every node whatever passed before, and replay the corpus through the Rust client
+        /// beside the TypeScript and the Python one, as CI does.
         #[arg(long)]
-        replay_all: bool,
+        all: bool,
     },
     /// Run one stage of `check` in this process.
     #[command(hide = true)]
@@ -177,8 +177,8 @@ fn main() -> ExitCode {
         Task::Test { args } => {
             scope::enter("test").and_then(|()| test::run(&Workspace::find()?, &args))
         }
-        Task::Check { revset, replay_all } => scope::enter("check")
-            .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), replay_all)),
+        Task::Check { revset, all } => scope::enter("check")
+            .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), all)),
         Task::Stage {
             stage,
             base,

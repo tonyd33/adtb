@@ -38,7 +38,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo fmt --all --check`: check Rust formatting.
 - `cargo xtask test [ARGS]`: run the tests under a memory limit; ARGS go to
   `cargo nextest run`.
-- `cargo xtask check [REVSET] [--replay-all]`: run every check, including the Loom models,
+- `cargo xtask check [REVSET] [--all]`: run every check but the nodes whose inputs did not change since they passed, including the Loom models,
   Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
   warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
   it is linked), source-size limits, the module layering, the repository stage, the documentation build with
@@ -66,19 +66,23 @@ For a fresh clone, host prerequisites and optional editor setup, read
   tests of the SDKs against that binary, which need the certificates of a parity run. The build and clippy stages count the builds of each member from cargo's
   messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
   clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
-  no build runs in the target while a test runs. The check replays the corpus through the TypeScript and the Python client only when a file the
-  replays are about changed since a whole replay last passed in this target directory, whose record of
-  hashes is `target/sdk/replayed`; with no record, or one it cannot read or compare, it replays.
-  `xtask/src/replay.rs` states the files it is not about: the `src` and `tests` of the engine
-  crates below the wire, of the simulator and of the crates no replay links, but for the tests that
-  write the traces, then `docs`, `lint` and the pages at the root. Any other file counts, a new
-  crate's included. The check prints whether it replays and why, and the `sdk` stage's log says what
-  it left out. So an engine change that alters what a TypeScript or Python client sees is found by CI
-  and not by the local check: CI passes `--replay-all`, which replays everything through all
+  no build runs in the target while a test runs. A node is work the check
+  skips when it passed on the same inputs: lint, docs, tree-sitter, loom, miri and the replay of the
+  corpus through the TypeScript and the Python client. `xtask/src/nodes/table.rs` states the inputs of
+  each: the files it declares, those of the crates it links, and for every node the toolchain, the lock
+  file, the configuration of cargo and nextest and any file no node claims. A node sees only the
+  variables `xtask/src/nodes/inputs.rs` lets in. These, its command line, its number in the table,
+  the kernel and the core count are its key, and `target/nodes/NODE` holds the key it last passed on. The check
+  writes that record only when the node passed and its inputs are the same after the run as before
+  the check, removes it when the node starts, and runs a node with no record, one it cannot read or an input it
+  cannot place. It prints which nodes it skips and why each other one runs, and `times.tsv` marks a skipped
+  one `skipped`, with no cost. Raise a node's number to void its records in every workspace.
+  An engine change below the wire that alters what a TypeScript or Python client sees is no input of the replay, so CI finds it
+  and not the local check: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
   three clients. When the check replays, and only then, the suite's parity tests
   also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
-  appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--replay-all`
+  appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--all`
   through the Rust one; without it the suite's parity alone sends each case through the Rust client, over the simulated network. Each replays against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and the stage compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do

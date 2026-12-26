@@ -1,0 +1,372 @@
+//! The files, crates and variables of a checkout as one moment has them, and the key of a node on
+//! them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+use super::{Input, Node, STEP, Table};
+use crate::workspace::Workspace;
+use crate::{ratchet, step};
+
+/// The variables a node sees, their values in every key.
+const LET_IN: [&str; 21] = [
+    "AR",
+    "AS",
+    "CARGO_HOME",
+    "CC",
+    "CXX",
+    "HOME",
+    "LANG",
+    "LD",
+    "LD_LIBRARY_PATH",
+    "LOCALE_ARCHIVE",
+    "LOGNAME",
+    "NEXTEST_PROFILE",
+    "PATH",
+    "PKG_CONFIG_PATH",
+    "PYTHONHASHSEED",
+    "PYTHONNOUSERSITE",
+    "PYTHONPATH",
+    "RUSTUP_HOME",
+    "SOURCE_DATE_EPOCH",
+    "TMPDIR",
+    "USER",
+];
+
+/// The first letters of the other variables a node sees.
+const LET_IN_ALIKE: [&str; 4] = ["ADTB_", "CARGO_TARGET_", "LC_", "NIX_"];
+
+/// Returns the variables of this process that a node sees.
+pub(super) fn let_in() -> impl Iterator<Item = (OsString, OsString)> {
+    std::env::vars_os().filter(|(name, _)| {
+        name.to_str().is_some_and(|name| {
+            LET_IN.contains(&name) || LET_IN_ALIKE.iter().any(|alike| name.starts_with(alike))
+        })
+    })
+}
+
+/// The packages of the workspace's build, resolved with the features of all of it.
+struct Packages {
+    /// The directory from the root of each member, by its id.
+    members: BTreeMap<String, PathBuf>,
+    /// The id of each member by its name.
+    ids: BTreeMap<String, String>,
+    /// The features of each package, by its id.
+    features: BTreeMap<String, String>,
+    /// The packages each links or builds with, by their ids, the second those of its tests.
+    links: BTreeMap<String, [Vec<String>; 2]>,
+}
+
+impl Packages {
+    fn read(workspace: &Workspace) -> Result<Self, String> {
+        let metadata = step::output(
+            STEP,
+            workspace
+                .cargo(&["metadata"])
+                .args(["--format-version", "1"]),
+        )?;
+        let metadata: Value = serde_json::from_slice(&metadata)
+            .map_err(|e| format!("cargo metadata printed no JSON: {e}"))?;
+        Self::of(&workspace.root, &metadata)
+            .ok_or_else(|| "cargo metadata printed no packages this reads".to_owned())
+    }
+
+    fn of(root: &Path, metadata: &Value) -> Option<Self> {
+        let mut packages = Self {
+            members: BTreeMap::new(),
+            ids: BTreeMap::new(),
+            features: BTreeMap::new(),
+            links: BTreeMap::new(),
+        };
+        let members: BTreeSet<&str> = strings(&metadata["workspace_members"])?;
+        for package in metadata["packages"].as_array()? {
+            let id = package["id"].as_str()?;
+            if !members.contains(id) {
+                continue;
+            }
+            let dir = Path::new(package["manifest_path"].as_str()?).parent()?;
+            let dir = dir.strip_prefix(root).ok()?.to_path_buf();
+            let name = package["name"].as_str()?.to_owned();
+            packages.ids.insert(name, id.to_owned());
+            packages.members.insert(id.to_owned(), dir);
+        }
+        for node in metadata["resolve"]["nodes"].as_array()? {
+            let id = node["id"].as_str()?.to_owned();
+            let mut links = [Vec::new(), Vec::new()];
+            for link in node["deps"].as_array()? {
+                let kinds = link["dep_kinds"].as_array()?;
+                let tests = kinds.iter().all(|kind| kind["kind"] == "dev");
+                links[usize::from(tests)].push(link["pkg"].as_str()?.to_owned());
+            }
+            let features: Vec<&str> = strings(&node["features"])?.into_iter().collect();
+            packages.features.insert(id.clone(), features.join(" "));
+            packages.links.insert(id, links);
+        }
+        Some(packages)
+    }
+
+    /// Returns the id of the member `name`.
+    fn id(&self, name: &str) -> Result<&str, String> {
+        (self.ids.get(name).map(String::as_str))
+            .ok_or_else(|| format!("the workspace has no member {name}"))
+    }
+
+    /// Returns the ids of the package `id` and of each it builds with, its own tests' among them.
+    fn linked(&self, id: &str) -> Result<BTreeSet<&str>, String> {
+        let links = |id: &str| {
+            (self.links.get(id)).ok_or_else(|| format!("cargo metadata resolves no package {id}"))
+        };
+        let mut found = BTreeSet::new();
+        let mut next: Vec<&str> = links(id)?.iter().flatten().map(String::as_str).collect();
+        while let Some(id) = next.pop() {
+            if found.insert(id) {
+                next.extend(links(id)?[0].iter().map(String::as_str));
+            }
+        }
+        let (id, _) = self.links.get_key_value(id).ok_or("no package")?;
+        found.insert(id);
+        Ok(found)
+    }
+}
+
+fn strings(value: &Value) -> Option<BTreeSet<&str>> {
+    value.as_array()?.iter().map(Value::as_str).collect()
+}
+
+/// The inputs of every node as one moment has them.
+pub(super) struct Snapshot {
+    root: PathBuf,
+    target: PathBuf,
+    /// The hash of each file git tracks or would track, or why it has none.
+    files: BTreeMap<PathBuf, Result<String, String>>,
+    packages: Result<Packages, String>,
+    /// The lines of every key that name no file.
+    every: String,
+    /// The files that are in every key.
+    common: BTreeSet<PathBuf>,
+    /// Each file a node declares as the base holds it.
+    base: BTreeMap<String, Result<String, String>>,
+}
+
+impl Snapshot {
+    pub(super) fn take(
+        workspace: &Workspace,
+        table: &Table,
+        base: Option<&str>,
+    ) -> Result<Self, String> {
+        let inputs = || table.nodes.iter().flat_map(|node| &node.inputs);
+        let base = inputs().filter_map(|input| match input {
+            Input::Base(path) => Some((path.clone(), at_base(&workspace.root, base, path))),
+            _ => None,
+        });
+        let mut snapshot = Self {
+            root: workspace.root.clone(),
+            target: workspace.target.clone(),
+            files: files(&workspace.root)?,
+            packages: Packages::read(workspace),
+            every: String::new(),
+            common: BTreeSet::new(),
+            base: base.collect(),
+        };
+        snapshot.every = snapshot.environment()?;
+        let mut claimed = BTreeSet::new();
+        for input in inputs() {
+            // A node whose input has no place runs, and what it would claim is every node's.
+            if let Ok(files) = snapshot.of(input) {
+                claimed.extend(files);
+            }
+        }
+        claimed.extend(snapshot.under(&table.every_check));
+        let every_key: BTreeSet<_> = snapshot.under(&table.every_key).collect();
+        let common = (snapshot.files.keys())
+            .filter(|file| !claimed.contains(file) || every_key.contains(file))
+            .cloned()
+            .collect();
+        snapshot.common = common;
+        Ok(snapshot)
+    }
+
+    /// Returns the key of `node` run by `command`, a line for each input of its name and its
+    /// value, or why an input cannot be read or placed.
+    pub(super) fn key(&self, node: &Node, command: &str) -> Result<String, String> {
+        let mut lines = self.every.clone();
+        let mut line = |input: &str, value: &str| {
+            writeln!(lines, "{input}\t{value:?}").map_err(|e| format!("writing a key: {e}"))
+        };
+        line("its number", &node.number.to_string())?;
+        line("its command line", &self.placed(command))?;
+        let mut files: BTreeSet<&PathBuf> = self.common.iter().collect();
+        for input in &node.inputs {
+            files.extend(self.of(input)?);
+            match input {
+                Input::Path(_) => {}
+                Input::Base(path) => {
+                    let held = (self.base.get(path)).ok_or("a base file nobody read")?;
+                    line(&format!("{path} at the base"), held.as_ref()?)?;
+                }
+                Input::Links { member, .. } => {
+                    let packages = self.packages.as_ref()?;
+                    for id in packages.linked(packages.id(member)?)? {
+                        let features = (packages.features.get(id)).ok_or("no features")?;
+                        line(&format!("the features of {}", self.placed(id)), features)?;
+                    }
+                }
+            }
+        }
+        for file in files {
+            line(&format!("{file:?}"), self.files[file].as_ref()?)?;
+        }
+        Ok(lines)
+    }
+
+    /// Returns the files of `input`, or why it has none.
+    fn of<'a>(&'a self, input: &'a Input) -> Result<BTreeSet<&'a PathBuf>, String> {
+        let files: BTreeSet<_> = match input {
+            Input::Base(_) => return Ok(BTreeSet::new()),
+            Input::Path(path) => self.under(std::slice::from_ref(path)).collect(),
+            Input::Links { member, apart } => {
+                let packages = self.packages.as_ref()?;
+                let mut files = BTreeSet::new();
+                for id in packages.linked(packages.id(member)?)? {
+                    let Some(dir) = packages.members.get(id) else {
+                        continue;
+                    };
+                    let left_out = |file: &Path| {
+                        (apart.iter()).any(|name| packages.id(name) == Ok(id))
+                            && ["src", "tests"]
+                                .iter()
+                                .any(|d| file.starts_with(dir.join(d)))
+                    };
+                    files.extend(self.inside(dir).filter(|file| !left_out(file)));
+                }
+                files
+            }
+        };
+        if files.is_empty() {
+            return Err(match input {
+                Input::Path(path) | Input::Base(path) => format!("no file is under {path}"),
+                Input::Links { member, .. } => format!("{member} has no file"),
+            });
+        }
+        Ok(files)
+    }
+
+    fn under<'a>(&'a self, paths: &'a [String]) -> impl Iterator<Item = &'a PathBuf> {
+        paths.iter().flat_map(|path| self.inside(Path::new(path)))
+    }
+
+    /// Returns the file `path`, or each file under it.
+    fn inside(&self, path: &Path) -> impl Iterator<Item = &PathBuf> {
+        let within = path.to_path_buf();
+        (self.files.range(path.to_path_buf()..))
+            .map(|(file, _)| file)
+            .take_while(move |file| file.starts_with(&within))
+    }
+
+    /// Returns `text` with the target directory and the root replaced by what no checkout changes.
+    fn placed(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for (dir, name) in [(&self.target, "TARGET"), (&self.root, "ROOT")] {
+            if let Some(dir) = dir.to_str() {
+                text = text.replace(dir, name);
+            }
+        }
+        text
+    }
+
+    /// Returns the lines of the variables a node sees and of the kernel and the cores it runs on,
+    /// each directory of `PATH` as its links resolve, which names the toolchain of a dev shell.
+    fn environment(&self) -> Result<String, String> {
+        let host = "/proc/sys/kernel/osrelease";
+        let kernel =
+            std::fs::read_to_string(host).map_err(|e| format!("{STEP}: reading {host}: {e}"))?;
+        let cores = std::thread::available_parallelism()
+            .map_err(|e| format!("{STEP}: counting the cores: {e}"))?;
+        let mut lines = format!("the kernel\t{kernel:?}\nthe cores\t{cores}\n");
+        for (name, value) in let_in().collect::<BTreeMap<_, _>>() {
+            let value = if name == "PATH" {
+                let dirs = std::env::split_paths(&value)
+                    .map(|dir| dir.canonicalize().unwrap_or(dir).into_os_string());
+                dirs.collect::<Vec<_>>().join(OsStr::new(":"))
+            } else {
+                value
+            };
+            let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
+            lines += &format!("the variable {name}\t{:?}\n", self.placed(&value));
+        }
+        Ok(lines)
+    }
+}
+
+fn at_base(root: &Path, base: Option<&str>, path: &str) -> Result<String, String> {
+    let Some(base) = base else {
+        return Ok("no base".to_owned());
+    };
+    let held = ratchet::text_at(STEP, root, base, path)?;
+    Ok(held.map_or("no file".to_owned(), |text| format!("the text {text}")))
+}
+
+/// Returns the hash of each file git tracks or would track in the checkout at `root`, with whether
+/// it is executable, or why one has none. A file the checkout deleted is left out.
+fn files(root: &Path) -> Result<BTreeMap<PathBuf, Result<String, String>>, String> {
+    let git = |args: &[&str], paths: &[PathBuf]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(root).args(args).args(paths);
+        step::output(STEP, &mut git)
+    };
+    let listed = git(
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        &[],
+    )?;
+    let mut files = BTreeMap::new();
+    let mut modes = BTreeMap::new();
+    for path in listed.split(|&byte| byte == 0).filter(|p| !p.is_empty()) {
+        let path = PathBuf::from(OsStr::from_bytes(path));
+        match root.join(&path).symlink_metadata() {
+            Ok(found) if found.is_file() => {
+                modes.insert(path, found.permissions().mode() & 0o100 != 0);
+            }
+            Ok(_) => {
+                let why = format!("{} is no regular file", path.display());
+                files.insert(path, Err(why));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let why = format!("reading {}: {e}", path.display());
+                files.insert(path, Err(why));
+            }
+        }
+    }
+    let modes: Vec<(PathBuf, bool)> = modes.into_iter().collect();
+    for some in modes.chunks(1000) {
+        let paths: Vec<PathBuf> = some.iter().map(|(path, _)| path.clone()).collect();
+        let hashed = git(&["hash-object", "--no-filters", "--"], &paths)?;
+        let hashed = String::from_utf8(hashed).map_err(|e| format!("git wrote no UTF-8: {e}"))?;
+        let hashed: Vec<&str> = hashed.lines().collect();
+        if hashed.len() != some.len() {
+            return Err(format!(
+                "git wrote {} hashes of {} files",
+                hashed.len(),
+                some.len()
+            ));
+        }
+        for ((path, runs), hash) in some.iter().zip(hashed) {
+            let runs = if *runs { " and executable" } else { "" };
+            files.insert(path.clone(), Ok(format!("{hash}{runs}")));
+        }
+    }
+    Ok(files)
+}

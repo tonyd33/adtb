@@ -8,14 +8,60 @@ use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
-use crate::replay::{self, Replay, home};
 use crate::step::{self, Cost};
 use crate::workspace::Workspace;
 
 pub(crate) const STEP: &str = "sdk";
 
-/// The flag of `xtask check` that replays through every client whatever changed.
-const REPLAY_ALL: &str = "--replay-all";
+/// The flag of `xtask check` that runs every node and replays through every client.
+const ALL: &str = "--all";
+
+/// What a check replays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Replay {
+    /// Every trace through the Rust, the TypeScript and the Python client.
+    All,
+    /// Every trace through the TypeScript and the Python client.
+    Sdks,
+    /// Nothing, and why.
+    LeftOut(String),
+}
+
+impl Replay {
+    /// Returns the replay `arg` named.
+    pub(crate) fn parse(named: &str) -> Result<Self, String> {
+        match (named, named.strip_prefix("none: ")) {
+            ("all", _) => Ok(Self::All),
+            ("sdks", _) => Ok(Self::Sdks),
+            (_, Some(why)) => Ok(Self::LeftOut(why.to_owned())),
+            _ => Err(format!("no replay {named}")),
+        }
+    }
+
+    pub(crate) fn arg(&self) -> String {
+        match self {
+            Self::All => "all".to_owned(),
+            Self::Sdks => "sdks".to_owned(),
+            Self::LeftOut(why) => format!("none: {why}"),
+        }
+    }
+}
+
+/// Returns the directory the stage keeps its files in.
+fn home(workspace: &Workspace) -> PathBuf {
+    workspace.target.join("sdk")
+}
+
+/// Remove what an earlier check left in [`home`].
+pub(crate) fn clear(workspace: &Workspace) -> Result<(), String> {
+    let home = home(workspace);
+    match std::fs::remove_dir_all(&home) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{STEP}: removing {}: {e}", home.display()))
+        }
+        _ => Ok(()),
+    }
+}
 
 /// Returns the directory the suite writes each parity case's trace under.
 pub(crate) fn traces(workspace: &Workspace) -> PathBuf {
@@ -41,7 +87,7 @@ pub(crate) fn tell_suite_passed(workspace: &Workspace) -> Result<(), String> {
 /// client observed with the run in process. Say which replay is left out and why. After the replay
 /// of an SDK check the types of all the code its generator wrote of the traces' descriptors.
 /// Each step is a process group of its own that is killed once the step ends.
-/// Once every step passes, record the replay and remove the traces. Fails when a step fails, its
+/// Once every step passes, remove the traces. Fails when a step fails, its
 /// floor included, and when the suite left out the trace of a case.
 ///
 /// Preconditions:
@@ -104,12 +150,12 @@ pub(crate) fn run(workspace: &Workspace, replay: &Replay) -> Result<(), String> 
             ])
             .and_then(|()| compared("rust")),
             Replay::Sdks => step::say(format_args!(
-                "{STEP}: left out the replay through the Rust client, which {REPLAY_ALL} adds"
+                "{STEP}: left out the replay through the Rust client, which {ALL} adds"
             )),
-            Replay::LeftOut(why) => {
-                let line = replay::left_out(why);
-                step::say(format_args!("{STEP}: {line}; {REPLAY_ALL} makes it"))
-            }
+            Replay::LeftOut(why) => step::say(format_args!(
+                "{STEP}: left out the replay of the corpus through the TypeScript and Python \
+                     clients: {why}; {ALL} makes it"
+            )),
         };
         let joined = [(typescript, "TypeScript"), (python, "Python")].map(|(checks, name)| {
             (checks.join()).unwrap_or_else(|_| Err(format!("{STEP}: the {name} checks panicked")))
@@ -120,10 +166,7 @@ pub(crate) fn run(workspace: &Workspace, replay: &Replay) -> Result<(), String> 
     if !failed.is_empty() {
         return Err(failed.join("\n"));
     }
-    if replays {
-        replay::passed(workspace)?;
-    }
-    replay::clear(workspace)
+    clear(workspace)
 }
 
 /// Returns the `adtb` binary the build stage built with the test binaries, in one graph with them.

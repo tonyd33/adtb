@@ -796,13 +796,11 @@ binaries, and the stage starts once the build has passed, beside the suite. It e
 itself: when the check replays the corpus, the suite's parity tests write the traces into
 `target/sdk/traces` (§3.1), so one run of a case gives its verdict and
 its trace. The tests of the runner run the few cases they name once
-more, and write no trace the stage reads. The check replays the corpus when a file the replays are about changed
-since a whole replay last passed in the same target directory, and
-always with `--replay-all`, which CI passes. Without a record of one it
-can compare, it replays. The files the replays are not about are the
-engine's sources below the wire, the simulator's, those of the crates no
-replay links, the documentation and the lint rules; any other file
-counts. When it does not replay, the suite writes no trace, the stage
+more, and write no trace the stage reads. The check replays the corpus unless a replay
+passed on the same inputs in the same target directory, and always with
+`--all`, which CI passes. The engine's sources below the wire, the
+simulator's, those of the crates no replay links, the documentation and
+the lint rules are no input of it. When it does not replay, the suite writes no trace, the stage
 runs each SDK's type check, unit and end-to-end tests and compares the
 edition descriptors, and both the check's output and the stage's log say
 that the replay was left out and why. An engine change that alters what
@@ -818,7 +816,7 @@ and its end-to-end tests, its corpus runner, and `mypy` once over the code
 it generated of the whole corpus. The comparison for each language follows
 its replay, and fails on each case whose trace is not there: one the
 suite skipped, filtered out or never ran included. The Rust replayer and
-its comparison run beside both with `--replay-all`; without the flag the stage's log says it left them out, and the
+its comparison run beside both with `--all`; without the flag the stage's log says it left them out, and the
 suite's parity sends each case through the Rust client over the simulated
 network.
 

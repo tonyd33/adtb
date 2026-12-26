@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
@@ -10,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::counter::Counter;
-use crate::replay::{self, Replay};
+use crate::nodes::{self, Nodes};
+use crate::sdk::Replay;
 use crate::sets::{self, Builds};
 use crate::step::{self, Cost, Meter, say};
 use crate::tree::{self, Pidfd};
@@ -63,6 +65,10 @@ const TESTS: [Stage; 3] = [Stage::Tests, Stage::Damage, Stage::Sdk];
 /// clippy they stop when it fails; otherwise they run after it passes.
 const BUILT: [Stage; 4] = [Stage::Build, Stage::Tests, Stage::Damage, Stage::Sdk];
 
+/// The stages with the environment of the check, in which the test binaries are built. Every other
+/// one sees only the variables whose values are in a node's key.
+const AS_BUILT: [Stage; 2] = [Stage::Clippy, Stage::Build];
+
 /// The flag of `xtask stage clippy` that builds into `clippy` under the target directory.
 const OWN_TARGET: &str = "--own-target";
 
@@ -109,12 +115,8 @@ impl Stage {
 
 /// Download what the stages read from the network, then run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
-/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. The suite writes the traces and the `sdk` stage replays them as [`replay::plan`] says, with `replay_all` through every client. Fails when the download or any stage fails.
-pub(crate) fn run(
-    workspace: &Workspace,
-    revset: Option<&str>,
-    replay_all: bool,
-) -> Result<(), String> {
+/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Skip each node of the node table that a record says passed on the same inputs. With `all`, skip none and replay the corpus through every client. Fails when the download or any stage fails.
+pub(crate) fn run(workspace: &Workspace, revset: Option<&str>, all: bool) -> Result<(), String> {
     let base = match revset {
         Some(revset) => {
             let base = base(workspace, revset)?;
@@ -134,8 +136,7 @@ pub(crate) fn run(
     let suite = workspace.target.join("test.txt");
     std::fs::write(&suite, "xtask check: the suite did not run\n")
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
-    replay::clear(workspace)?;
-    let replay = replay::plan(workspace, replay_all)?;
+    sdk::clear(workspace)?;
     let (meter, mut counter) = (Meter::start(), Counter::start());
     let fetched = fetch(workspace);
     let (fetched_cost, count) = (meter.cost(), counter.read());
@@ -150,11 +151,20 @@ pub(crate) fn run(
         std::env::current_exe().map_err(|e| format!("xtask check: no path to xtask: {e}"))?;
     tree::adopt_orphans().map_err(|e| format!("xtask check: {e}"))?;
     signals::block().map_err(|e| format!("xtask check: {e}"))?;
+    let nodes = Nodes::plan(workspace, base.as_deref(), command_lines(workspace), all)?;
+    for name in nodes.skipped() {
+        times.skipped(name);
+    }
     let launch = Launch {
         program,
         logs,
         base,
-        replay,
+        replay: match (all, nodes.runs(nodes::REPLAY)) {
+            (true, _) => Replay::All,
+            (false, true) => Replay::Sdks,
+            (false, false) => Replay::LeftOut("no input of it changed".to_owned()),
+        },
+        nodes,
         children: Mutex::default(),
     };
     let (sender, ended) = mpsc::channel();
@@ -233,6 +243,11 @@ impl Times {
         self.counted = self.counted.zip(count).map(|(sum, count)| sum + count);
     }
 
+    /// Add the row of a node that did no work, its costs empty.
+    fn skipped(&mut self, name: &str) {
+        self.rows.push_str(&format!("{name}\tskipped\t\t\t\n"));
+    }
+
     fn unrun(&mut self, name: &str) {
         self.rows.push_str(&format!("{name}\tdid not run\t\t\t\n"));
     }
@@ -252,14 +267,17 @@ impl Times {
     }
 }
 
-/// Start every stage on threads of `s`, each sending `sender` its result as it ends: clippy beside
+/// Start every stage that is no skipped node on threads of `s`, each sending `sender` its result as it ends: clippy beside
 /// the build where [`overlap`] allows it, else before it.
 fn start_stages<'scope>(
     s: &'scope thread::Scope<'scope, '_>,
     launch: &'scope Launch,
     sender: &mpsc::Sender<Ran>,
 ) {
-    for stage in FREE {
+    for stage in FREE
+        .into_iter()
+        .filter(|stage| launch.nodes.runs(stage.name()))
+    {
         let sender = sender.clone();
         s.spawn(move || launch.run(stage, &[]).map(|ran| sender.send(ran)));
     }
@@ -337,6 +355,13 @@ fn collect(
         if ran.failed() {
             failed.push(ran.stage.name());
         }
+        if ran.passed() {
+            let names = match ran.stage {
+                Stage::Sdk => nodes::REPLAY,
+                stage => stage.name(),
+            };
+            launch.nodes.passed(workspace, &[names])?;
+        }
         stages.push(ran.stage);
     }
     Ok(Ended { stages, failed })
@@ -387,7 +412,6 @@ pub(crate) fn stage(
         .unwrap_or_default();
     match stage {
         Stage::Clippy => clippy(workspace, name, own_target),
-        Stage::Fmt => step::run(name, workspace.fmt().args(["--all", "--check"])),
         Stage::Lint => lint::run(&workspace.root, base, false),
         Stage::Build => test::build(workspace).and_then(|output| {
             std::io::stderr()
@@ -402,10 +426,10 @@ pub(crate) fn stage(
                     .and_then(|()| sdk::tell_suite_passed(workspace))
             }
         },
-        Stage::Loom => loom(workspace, name),
-        Stage::Miri => miri(workspace, name),
-        Stage::Deny => step::run(name, &mut workspace.deny(&["--offline", "check"])),
-        Stage::Shear => step::run(name, &mut workspace.shear()),
+        Stage::Fmt | Stage::Deny | Stage::Shear | Stage::Loom | Stage::Miri | Stage::Docs => {
+            (commands(workspace, stage)?.iter_mut())
+                .try_for_each(|command| step::run(name, command))
+        }
         Stage::Damage => step::run(
             name,
             test::reuse(workspace)
@@ -415,18 +439,18 @@ pub(crate) fn stage(
         Stage::Size => size::run(workspace, base, false),
         Stage::Layers => layers::run(workspace, base, false),
         Stage::Repo => repo::run(&workspace.root),
-        Stage::Docs => docs(workspace, name),
         Stage::TreeSitter => grammar::run(workspace),
     }
 }
 
 /// How a stage starts: this program, the directory of the stages' logs, the allowlist base, what
-/// the check replays and the stages running.
+/// the check replays, its nodes and the stages running.
 struct Launch {
     program: PathBuf,
     logs: PathBuf,
     base: Option<String>,
     replay: Replay,
+    nodes: Nodes,
     children: Mutex<Children>,
 }
 
@@ -505,6 +529,9 @@ impl Launch {
             .try_clone()
             .map_err(|e| format!("sharing {}: {e}", log.display()))?;
         let mut command = Command::new(&self.program);
+        if !AS_BUILT.contains(&stage) {
+            nodes::confine(&mut command);
+        }
         command.args(["stage", stage.name()]);
         if let Some(base) = &self.base {
             command.args(["--base", base]);
@@ -704,29 +731,69 @@ fn clippy(workspace: &Workspace, name: &str, own_target: bool) -> Result<(), Str
     tested.and(plain).judge(name)
 }
 
-/// Lint adtb-sys under `--cfg adtb_loom`, then run the Loom models of the page state word
-/// and of waits for a lock, each built into `loom` under the target directory.
-fn loom(workspace: &Workspace, name: &str) -> Result<(), String> {
+/// Returns the commands `stage` runs one after another, none for a stage that does more.
+fn commands(workspace: &Workspace, stage: Stage) -> Result<Vec<Command>, String> {
+    Ok(match stage {
+        Stage::Fmt => {
+            let mut fmt = workspace.fmt();
+            fmt.args(["--all", "--check"]);
+            vec![fmt]
+        }
+        Stage::Deny => vec![workspace.deny(&["--offline", "check"])],
+        Stage::Shear => vec![workspace.shear()],
+        Stage::Loom => loom(workspace),
+        Stage::Miri => vec![miri(workspace)?],
+        Stage::Docs => docs(workspace),
+        _ => Vec::new(),
+    })
+}
+
+/// Returns the command line of each node: the commands of a stage that is no more than these, else
+/// the stage's own, whose code is among the node's inputs.
+fn command_lines(workspace: &Workspace) -> BTreeMap<String, String> {
+    let mut lines = BTreeMap::new();
+    for stage in FREE {
+        if let Ok(commands) = commands(workspace, stage) {
+            let line = if commands.is_empty() {
+                format!("xtask stage {}", stage.name())
+            } else {
+                commands
+                    .iter()
+                    .map(step::shown)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            lines.insert(stage.name().to_owned(), line);
+        }
+    }
+    lines.insert(nodes::REPLAY.to_owned(), "xtask stage sdk".to_owned());
+    lines
+}
+
+/// Returns the lint of adtb-sys under `--cfg adtb_loom`, then the run of the Loom models of the
+/// page state word and of waits for a lock, each built into `loom` under the target directory.
+fn loom(workspace: &Workspace) -> Vec<Command> {
     let target = workspace.target.join("loom");
-    let loom_cargo = |subcommand: &[&str]| {
+    let loom_cargo = |subcommand: &[&str], args: &[&str]| {
         let mut cargo = workspace.cargo(subcommand);
         cargo
             .env("RUSTFLAGS", "--cfg adtb_loom")
-            .env("CARGO_TARGET_DIR", &target);
+            .env("CARGO_TARGET_DIR", &target)
+            .args(args);
         cargo
     };
-    step::run(
-        name,
-        loom_cargo(&["clippy"]).args(["-p", "adtb-sys", "--all-targets", "--", "-D", "warnings"]),
-    )?;
-    step::run(
-        name,
-        loom_cargo(&["nextest", "run"]).args(["-p", "adtb-sys", "--lib", "loom_tests::"]),
-    )
+    let lints = ["-p", "adtb-sys", "--all-targets", "--", "-D", "warnings"];
+    let models = ["-p", "adtb-sys", "--lib", "loom_tests::"];
+    vec![
+        loom_cargo(&["clippy"], &lints),
+        loom_cargo(&["nextest", "run"], &models),
+    ]
 }
 
-/// Run adtb-sys's unit tests under Miri, with the nightly toolchain `ADTB_NIGHTLY_BIN` names.
-fn miri(workspace: &Workspace, name: &str) -> Result<(), String> {
+/// Returns the run of adtb-sys's unit tests under Miri, with the nightly toolchain
+/// `ADTB_NIGHTLY_BIN` names.
+fn miri(workspace: &Workspace) -> Result<Command, String> {
+    let name = Stage::Miri.name();
     let nightly = std::env::var_os(NIGHTLY)
         .map(PathBuf::from)
         .ok_or_else(|| {
@@ -743,32 +810,25 @@ fn miri(workspace: &Workspace, name: &str) -> Result<(), String> {
     miri.args(["-p", "adtb-sys", "--lib"])
         .env("PATH", path)
         .env("CARGO", &cargo);
-    step::run(name, &mut miri)
+    Ok(miri)
 }
 
-/// Build the documentation site and check its links and fragments offline.
-fn docs(workspace: &Workspace, name: &str) -> Result<(), String> {
-    step::run(
-        name,
-        workspace
-            .command("mdbook")
-            .arg("build")
-            .arg(&workspace.root),
-    )?;
+/// Returns the build of the documentation site and the offline check of its links and fragments.
+fn docs(workspace: &Workspace) -> Vec<Command> {
+    let mut build = workspace.command("mdbook");
+    build.arg("build").arg(&workspace.root);
     let site = workspace.root.join("target/docs-site/html");
-    step::run(
-        name,
-        workspace
-            .command("lychee")
-            .args([
-                "--offline",
-                "--include-fragments",
-                "--no-progress",
-                "--root-dir",
-            ])
-            .arg(&site)
-            .arg(&site),
-    )
+    let mut links = workspace.command("lychee");
+    links
+        .args([
+            "--offline",
+            "--include-fragments",
+            "--no-progress",
+            "--root-dir",
+        ])
+        .arg(&site)
+        .arg(&site);
+    vec![build, links]
 }
 
 /// Returns the names of the workspace members.
