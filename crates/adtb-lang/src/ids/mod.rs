@@ -1,6 +1,8 @@
 //! Catalog id kinds, the engine's fixed ids, and the catalog ids of a schema's objects by handle.
 
 use std::collections::BTreeMap;
+use std::ops::{Bound, RangeInclusive};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::refs::{CtorRef, FieldRef};
@@ -144,8 +146,31 @@ impl TempRelId {
 /// The catalog ids of a schema's objects, by the handle of each in the schema.
 ///
 /// Every object of a user module has an id, and every object of an engine module its fixed id.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct CatalogIds {
+    /// The fixed ids, which every schema built over the same engine modules shares.
+    engine: Arc<Layer>,
+    /// The other ids. No object and no id is in both layers.
+    own: Layer,
+}
+
+impl PartialEq for CatalogIds {
+    fn eq(&self, other: &CatalogIds) -> bool {
+        let layers = |ids: &CatalogIds| [ids.engine.held.len(), ids.own.held.len()];
+        if self.engine == other.engine {
+            return self.own == other.own;
+        }
+        layers(self).iter().sum::<usize>() == layers(other).iter().sum()
+            && (self.engine.held.iter().chain(&self.own.held))
+                .all(|(obj, slot)| other.holder(obj.space, obj.id) == Some(slot))
+    }
+}
+
+impl Eq for CatalogIds {}
+
+/// Ids of some objects of a schema.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Layer {
     types: BTreeMap<TypeId, CatTypeId>,
     ctors: BTreeMap<CtorRef, CatCtorId>,
     relations: BTreeMap<RelId, CatRelId>,
@@ -307,108 +332,156 @@ pub struct ImpliedId {
 }
 
 impl CatalogIds {
+    /// Returns these ids as the ones the engine's modules hold, which a clone shares.
+    pub(crate) fn of_engine(self) -> CatalogIds {
+        assert!(
+            self.engine.held.is_empty(),
+            "the engine's ids are given once"
+        );
+        CatalogIds {
+            engine: Arc::new(self.own),
+            own: Layer::default(),
+        }
+    }
+
+    fn get<K: Ord, V: Copy>(&self, map: fn(&Layer) -> &BTreeMap<K, V>, key: &K) -> Option<V> {
+        (map(&self.own)
+            .get(key)
+            .or_else(|| map(&self.engine).get(key)))
+        .copied()
+    }
+
+    /// Returns the entries of a map of each layer, by key: the engine's modules are built first,
+    /// so its handles are below every other.
+    fn each<'a, K: Ord + 'a, V: 'a>(
+        &'a self,
+        map: fn(&Layer) -> &BTreeMap<K, V>,
+    ) -> impl Iterator<Item = (&'a K, &'a V)> {
+        let (engine, own) = (map(&self.engine), map(&self.own));
+        if let (Some((last, _)), Some((first, _))) =
+            (engine.last_key_value(), own.first_key_value())
+        {
+            assert!(
+                last < first,
+                "the handles of the engine's objects come before every other"
+            );
+        }
+        engine.iter().chain(own)
+    }
+
+    /// Returns the entries of a map of each layer in `keys`, which are of one layer.
+    fn range<'a, K: Ord + 'a, V: 'a>(
+        &'a self,
+        map: fn(&Layer) -> &BTreeMap<K, V>,
+        keys: RangeInclusive<K>,
+    ) -> impl Iterator<Item = (&'a K, &'a V)> {
+        (map(&self.engine).range((Bound::Included(keys.start()), Bound::Included(keys.end()))))
+            .chain(map(&self.own).range(keys))
+    }
+
     pub fn type_id(&self, def: TypeId) -> Option<CatTypeId> {
-        self.types.get(&def).copied()
+        self.get(|l| &l.types, &def)
     }
 
     pub fn ctor_id(&self, c: CtorRef) -> Option<CatCtorId> {
-        self.ctors.get(&c).copied()
+        self.get(|l| &l.ctors, &c)
     }
 
     pub fn relation_id(&self, rel: RelId) -> Option<CatRelId> {
-        self.relations.get(&rel).copied()
+        self.get(|l| &l.relations, &rel)
     }
 
     pub fn field_id(&self, f: FieldRef) -> Option<CatFieldId> {
-        self.fields.get(&f).copied()
+        self.get(|l| &l.fields, &f)
     }
 
     pub fn set_id(&self, rel: RelId, name: &str) -> Option<CatSetId> {
-        self.sets.get(&(rel, name.to_string())).copied()
+        self.get(|l| &l.sets, &(rel, name.to_string()))
     }
 
     pub fn key_id(&self, rel: RelId) -> Option<CatIndexId> {
-        self.keys.get(&rel).copied()
+        self.get(|l| &l.keys, &rel)
     }
 
     /// Returns the id of the unique or index at position `at` of `RelationDef::indexes`.
     pub fn index_id(&self, rel: RelId, at: usize) -> Option<CatIndexId> {
-        self.indexes.get(&(rel, at)).copied()
+        self.get(|l| &l.indexes, &(rel, at))
     }
 
     /// Returns the id of the index reference field `f` of `rel` implies.
     pub fn implied_id(&self, rel: RelId, f: FieldRef) -> Option<CatIndexId> {
-        self.implied.get(&(rel, f)).copied()
+        self.get(|l| &l.implied, &(rel, f))
     }
 
     pub fn generated_id(&self, rel: RelId) -> Option<CatDefaultId> {
-        self.generated.get(&rel).copied()
+        self.get(|l| &l.generated, &rel)
     }
 
     /// Returns the id of the default of field `f` of `rel`.
     pub fn default_id(&self, rel: RelId, f: FieldRef) -> Option<CatDefaultId> {
-        self.defaults.get(&(rel, f)).copied()
+        self.get(|l| &l.defaults, &(rel, f))
     }
 
     pub fn computed_id(&self, rel: RelId, at: usize) -> Option<CatComputedId> {
-        self.computed.get(&(rel, at)).copied()
+        self.get(|l| &l.computed, &(rel, at))
     }
 
     pub fn function_id(&self, f: FnId) -> Option<CatFunctionId> {
-        self.functions.get(&f).copied()
+        self.get(|l| &l.functions, &f)
     }
 
     /// Returns the id of the aggregate at position `at` of `Schema::aggregates`.
     pub fn aggregate_id(&self, at: usize) -> Option<CatFunctionId> {
-        self.aggregates.get(&at).copied()
+        self.get(|l| &l.aggregates, &at)
     }
 
     pub fn constraint_id(&self, c: ConstraintIdx) -> Option<CatConstraintId> {
-        self.constraints.get(&c.index()).copied()
+        self.get(|l| &l.constraints, &c.index())
     }
 
     pub fn check_id(&self, c: CheckIdx) -> Option<CatConstraintId> {
-        self.checks.get(&c.index()).copied()
+        self.get(|l| &l.checks, &c.index())
     }
 
     /// Returns the id of the relation variable stored view `f` holds.
     pub fn view_id(&self, f: FnId) -> Option<CatRelId> {
-        self.views.get(&f).copied()
+        self.get(|l| &l.views, &f)
     }
 
     /// Returns the id of the row type of stored view `f`, a view whose element type is not a
     /// declared type.
     pub fn view_type_id(&self, f: FnId) -> Option<CatTypeId> {
-        self.view_types.get(&f).copied()
+        self.get(|l| &l.view_types, &f)
     }
 
     pub fn view_key_id(&self, f: FnId) -> Option<CatIndexId> {
-        self.view_keys.get(&f).copied()
+        self.get(|l| &l.view_keys, &f)
     }
 
     /// Returns the id of the unique or index at position `at` among stored view `f`'s.
     pub fn view_index_id(&self, f: FnId, at: usize) -> Option<CatIndexId> {
-        self.view_indexes.get(&(f, at)).copied()
+        self.get(|l| &l.view_indexes, &(f, at))
     }
 
     /// Returns the id of the one constructor of the row type of stored view `f`.
     pub fn view_ctor_id(&self, f: FnId) -> Option<CatCtorId> {
-        self.view_ctors.get(&f).copied()
+        self.get(|l| &l.view_ctors, &f)
     }
 
     /// Returns the id of field `name` of the row constructor of stored view `f`.
     pub fn view_field_id(&self, f: FnId, name: &str) -> Option<CatFieldId> {
-        self.view_fields.get(&(f, name.to_string())).copied()
+        self.get(|l| &l.view_fields, &(f, name.to_string()))
     }
 
     /// Returns the object of `space` whose id is `id`.
     fn holder(&self, space: Space, id: u64) -> Option<&Slot> {
-        self.held.get(&Obj { space, id })
+        let obj = Obj { space, id };
+        (self.own.held.get(&obj)).or_else(|| self.engine.held.get(&obj))
     }
 
     /// Returns whether an object of `space` has id `id`.
     pub fn holds(&self, space: Space, id: u64) -> bool {
-        self.held.contains_key(&Obj { space, id })
+        self.holder(space, id).is_some()
     }
 
     /// Returns the type whose id is `id`.
@@ -495,11 +568,11 @@ impl CatalogIds {
     }
 
     pub fn rule_id(&self, r: Rule) -> Option<CatConstraintId> {
-        self.rules.get(&r).copied()
+        self.get(|l| &l.rules, &r)
     }
 
     pub fn rule_ids(&self) -> impl Iterator<Item = (Rule, CatConstraintId)> + '_ {
-        self.rules.iter().map(|(&r, &id)| (r, id))
+        self.each(|l| &l.rules).map(|(&r, &id)| (r, id))
     }
 
     /// Returns the aggregate, as position among `Schema::aggregates`, whose id is `id`.
@@ -511,37 +584,35 @@ impl CatalogIds {
     }
 
     pub fn type_ids(&self) -> impl Iterator<Item = (TypeId, CatTypeId)> + '_ {
-        self.types.iter().map(|(&t, &id)| (t, id))
+        self.each(|l| &l.types).map(|(&t, &id)| (t, id))
     }
 
     pub fn ctor_ids(&self) -> impl Iterator<Item = (CtorRef, CatCtorId)> + '_ {
-        self.ctors.iter().map(|(&c, &id)| (c, id))
+        self.each(|l| &l.ctors).map(|(&c, &id)| (c, id))
     }
 
     /// Returns each constructor of `def` by index.
     pub fn type_ctor_ids(&self, def: TypeId) -> impl Iterator<Item = (CtorRef, CatCtorId)> + '_ {
-        self.ctors
-            .range(CtorRef::all_of(def))
+        self.range(|l| &l.ctors, CtorRef::all_of(def))
             .map(|(&c, &id)| (c, id))
     }
 
     /// Returns each field of `def`, the header's first, then each constructor's own by position.
     pub fn type_field_ids(&self, def: TypeId) -> impl Iterator<Item = (FieldRef, CatFieldId)> + '_ {
-        self.fields
-            .range(FieldRef::all_of(def))
+        self.range(|l| &l.fields, FieldRef::all_of(def))
             .map(|(&f, &id)| (f, id))
     }
 
     pub fn relation_ids(&self) -> impl Iterator<Item = (RelId, CatRelId)> + '_ {
-        self.relations.iter().map(|(&r, &id)| (r, id))
+        self.each(|l| &l.relations).map(|(&r, &id)| (r, id))
     }
 
     pub fn field_ids(&self) -> impl Iterator<Item = (FieldRef, CatFieldId)> + '_ {
-        self.fields.iter().map(|(&f, &id)| (f, id))
+        self.each(|l| &l.fields).map(|(&f, &id)| (f, id))
     }
 
     pub fn set_ids(&self) -> impl Iterator<Item = SetId<'_>> {
-        self.sets.iter().map(|((r, n), &id)| SetId {
+        self.each(|l| &l.sets).map(|((r, n), &id)| SetId {
             rel: *r,
             name: n,
             id,
@@ -549,60 +620,58 @@ impl CatalogIds {
     }
 
     pub fn key_ids(&self) -> impl Iterator<Item = (RelId, CatIndexId)> + '_ {
-        self.keys.iter().map(|(&r, &id)| (r, id))
+        self.each(|l| &l.keys).map(|(&r, &id)| (r, id))
     }
 
     /// Returns each unique and index by relation and position among `RelationDef::indexes`.
     pub fn index_ids(&self) -> impl Iterator<Item = ((RelId, usize), CatIndexId)> + '_ {
-        self.indexes.iter().map(|(&i, &id)| (i, id))
+        self.each(|l| &l.indexes).map(|(&i, &id)| (i, id))
     }
 
     /// Returns each unique and index of `rel` by position among `RelationDef::indexes`.
     pub fn relation_index_ids(&self, rel: RelId) -> impl Iterator<Item = (usize, CatIndexId)> + '_ {
-        self.indexes
-            .range((rel, 0)..=(rel, usize::MAX))
+        self.range(|l| &l.indexes, (rel, 0)..=(rel, usize::MAX))
             .map(|(&(_, at), &id)| (at, id))
     }
 
     pub fn implied_ids(&self) -> impl Iterator<Item = ImpliedId> + '_ {
-        self.implied
-            .iter()
+        self.each(|l| &l.implied)
             .map(|(&(rel, field), &id)| ImpliedId { rel, field, id })
     }
 
     pub fn generated_ids(&self) -> impl Iterator<Item = (RelId, CatDefaultId)> + '_ {
-        self.generated.iter().map(|(&r, &id)| (r, id))
+        self.each(|l| &l.generated).map(|(&r, &id)| (r, id))
     }
 
     /// Returns each default by relation and the field it fills.
     pub fn default_ids(&self) -> impl Iterator<Item = ((RelId, FieldRef), CatDefaultId)> + '_ {
-        self.defaults.iter().map(|(&d, &id)| (d, id))
+        self.each(|l| &l.defaults).map(|(&d, &id)| (d, id))
     }
 
     pub fn computed_ids(&self) -> impl Iterator<Item = ((RelId, usize), CatComputedId)> + '_ {
-        self.computed.iter().map(|(&c, &id)| (c, id))
+        self.each(|l| &l.computed).map(|(&c, &id)| (c, id))
     }
 
     pub fn function_ids(&self) -> impl Iterator<Item = (FnId, CatFunctionId)> + '_ {
-        self.functions.iter().map(|(&f, &id)| (f, id))
+        self.each(|l| &l.functions).map(|(&f, &id)| (f, id))
     }
 
     pub fn aggregate_ids(&self) -> impl Iterator<Item = (usize, CatFunctionId)> + '_ {
-        self.aggregates.iter().map(|(&i, &id)| (i, id))
+        self.each(|l| &l.aggregates).map(|(&i, &id)| (i, id))
     }
 
     pub fn constraint_ids(&self) -> impl Iterator<Item = (ConstraintIdx, CatConstraintId)> + '_ {
-        self.constraints
-            .iter()
+        self.each(|l| &l.constraints)
             .map(|(&i, &id)| (ConstraintIdx::at(i), id))
     }
 
     pub fn check_ids(&self) -> impl Iterator<Item = (CheckIdx, CatConstraintId)> + '_ {
-        self.checks.iter().map(|(&i, &id)| (CheckIdx::at(i), id))
+        self.each(|l| &l.checks)
+            .map(|(&i, &id)| (CheckIdx::at(i), id))
     }
 
     pub fn view_ids(&self) -> impl Iterator<Item = (FnId, CatRelId)> + '_ {
-        self.views.iter().map(|(&f, &id)| (f, id))
+        self.each(|l| &l.views).map(|(&f, &id)| (f, id))
     }
 
     /// Give the object at `slot` the id whose stored form is `id`.
@@ -610,11 +679,32 @@ impl CatalogIds {
     /// Preconditions: no other object of `slot`'s space holds `id`.
     pub fn set(&mut self, slot: &Slot, id: u64) {
         self.forget(slot);
-        if let Some(other) = self.held.insert(slot.space().obj(id), slot.clone()) {
+        if let Some(other) = self.holder(slot.space(), id) {
             panic!(
                 "no two objects of a schema share a catalog id: {other:?} and {slot:?} hold {id}"
             );
         }
+        self.own.set(slot, id);
+    }
+
+    /// Returns the stored form of the id of the object at `slot`.
+    pub fn slot_id(&self, slot: &Slot) -> Option<u64> {
+        self.own.slot_id(slot).or_else(|| self.engine.slot_id(slot))
+    }
+
+    /// Remove the id of the object at `slot`.
+    pub fn forget(&mut self, slot: &Slot) {
+        self.own.forget(slot);
+        if self.engine.slot_id(slot).is_some() {
+            Arc::make_mut(&mut self.engine).forget(slot);
+        }
+    }
+}
+
+impl Layer {
+    /// Give the object at `slot`, which has no id, the id whose stored form is `id`.
+    fn set(&mut self, slot: &Slot, id: u64) {
+        self.held.insert(slot.space().obj(id), slot.clone());
         match slot.clone() {
             Slot::Type(t) => drop(self.types.insert(t, CatTypeId(id))),
             Slot::Ctor(c) => drop(self.ctors.insert(c, CatCtorId(id))),
@@ -641,8 +731,7 @@ impl CatalogIds {
         }
     }
 
-    /// Returns the stored form of the id of the object at `slot`.
-    pub fn slot_id(&self, slot: &Slot) -> Option<u64> {
+    fn slot_id(&self, slot: &Slot) -> Option<u64> {
         match slot.clone() {
             Slot::Type(t) => self.types.get(&t).map(|x| x.0),
             Slot::Ctor(c) => self.ctors.get(&c).map(|x| x.0),
@@ -669,8 +758,7 @@ impl CatalogIds {
         }
     }
 
-    /// Remove the id of the object at `slot`.
-    pub fn forget(&mut self, slot: &Slot) {
+    fn forget(&mut self, slot: &Slot) {
         let old = match slot.clone() {
             Slot::Type(t) => self.types.remove(&t).map(u64::from),
             Slot::Ctor(c) => self.ctors.remove(&c).map(u64::from),

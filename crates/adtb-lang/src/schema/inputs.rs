@@ -61,21 +61,17 @@ impl Schema {
     pub(crate) fn relabelled(&self, ids: AssignIds, states: &States) -> Schema {
         let ids = ids(self);
         let mut stages = BTreeMap::new();
-        for (r, rel) in ids.relation_ids() {
-            for c in self.ty(self.relation(r).elem_def).ctor_refs() {
-                let stage = ids
-                    .ctor_id(c)
-                    .and_then(|ctor| states.relations.get(&(rel, ctor)));
-                if let Some(&s) = stage
-                    && s != Stage::Enabled
-                {
-                    stages.insert((r, c.index()), s);
-                }
+        for (&(rel, ctor), &s) in &states.relations {
+            if let (Some(r), Some(c)) = (ids.relation_of(rel), ids.ctor_of(ctor))
+                && s != Stage::Enabled
+                && c.def() == self.relation(r).elem_def
+            {
+                stages.insert((r, c.index()), s);
             }
         }
         let mut value_stages = BTreeMap::new();
-        for (c, ctor) in ids.ctor_ids() {
-            if let Some(&s) = states.values.get(&ctor)
+        for (&ctor, &s) in &states.values {
+            if let Some(c) = ids.ctor_of(ctor)
                 && s != Stage::Enabled
             {
                 value_stages.insert((c.def(), c.index()), s);

@@ -195,8 +195,7 @@ fn each_engine_field_constant_is_the_one_field_of_its_name_in_its_type() {
 
 impl CatalogIds {
     pub(crate) fn view_field_ids(&self) -> impl Iterator<Item = (FnId, &str, CatFieldId)> + '_ {
-        self.view_fields
-            .iter()
+        self.each(|l| &l.view_fields)
             .map(|((f, n), &id)| (*f, n.as_str(), id))
     }
 }

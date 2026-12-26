@@ -864,5 +864,5 @@ pub(crate) fn engine(schema: &Schema) -> CatalogIds {
             index += 1;
         }
     }
-    ids
+    ids.of_engine()
 }
