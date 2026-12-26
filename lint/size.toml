@@ -21,7 +21,7 @@
 
 [prod]
 "crates/adtb-client" = 8023
-"crates/adtb" = 341552
+"crates/adtb" = 341550
 "crates/adtb-codegen" = 4766
 "crates/adtb-exec" = 115473
 "crates/adtb-file" = 6897
