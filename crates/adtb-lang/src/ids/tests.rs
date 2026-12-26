@@ -199,3 +199,46 @@ impl CatalogIds {
             .map(|((f, n), &id)| (*f, n.as_str(), id))
     }
 }
+
+/// Whether an object holds an id, and what a placing lists for it: nothing, no id or a new one.
+const PLACINGS: [(bool, Option<bool>); 6] = [
+    (false, None),
+    (false, Some(false)),
+    (false, Some(true)),
+    (true, None),
+    (true, Some(false)),
+    (true, Some(true)),
+];
+
+#[test]
+fn placed_ids_are_those_listed_and_the_ones_held_by_objects_not_listed() {
+    for a in PLACINGS {
+        for b in PLACINGS {
+            let mut ids = CatalogIds::default();
+            let mut placed = Vec::new();
+            let mut expected = Vec::new();
+            for (n, (holds, listed)) in [(1, a), (2, b)] {
+                let slot = Slot::Type(TypeId(n));
+                let held = holds.then_some(1024 + u64::from(n));
+                if let Some(id) = held {
+                    ids.set(&slot, id);
+                }
+                let given = listed.map(|new| new.then_some(2024 + u64::from(n)));
+                placed.extend(given.map(|id| (slot.clone(), id)));
+                expected.push((slot, given.unwrap_or(held)));
+            }
+            let got = ids.placed(&placed);
+            for (slot, id) in &expected {
+                assert_eq!(*id, got.slot_id(slot), "{a:?} and {b:?}: {slot:?}");
+            }
+            for id in [1025, 1026, 2025, 2026] {
+                let holder = expected.iter().find(|(_, i)| *i == Some(id));
+                assert_eq!(
+                    holder.map(|(slot, _)| slot.clone()),
+                    got.type_of(CatTypeId(id)).map(Slot::Type),
+                    "{a:?} and {b:?}: the holder of {id}"
+                );
+            }
+        }
+    }
+}

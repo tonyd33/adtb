@@ -44,16 +44,7 @@ impl Placed {
     /// Returns the ids of `schema`, its own but for the objects of its user modules, which take
     /// the ids of `placed`.
     fn ids(schema: &Schema, placed: &[(Slot, Option<u64>)]) -> CatalogIds {
-        let mut out = schema.ids().clone();
-        for (slot, _) in placed {
-            out.forget(slot);
-        }
-        for (slot, id) in placed {
-            if let Some(id) = id {
-                out.set(slot, *id);
-            }
-        }
-        out
+        schema.ids().placed(placed)
     }
 
     /// Returns the ids for `schema`, built from `files`.

@@ -166,12 +166,17 @@ macro_rules! layer {
         }
 
         impl Layer {
-            /// Give the object at `slot`, which has no id, the id whose stored form is `id`.
+            /// Give the object at `slot` the id whose stored form is `id`, in place of any it has.
             fn set(&mut self, slot: &Slot, id: u64) {
-                self.held.insert(slot.space().obj(id), slot.clone());
-                match slot.clone() {
-                    $(Slot::$slot($($part),+) => drop(self.$map.insert(($($part),+), $id(id))),)*
+                let old = match slot.clone() {
+                    $(Slot::$slot($($part),+) => {
+                        self.$map.insert(($($part),+), $id(id)).map(|id| id.0)
+                    })*
+                };
+                if let Some(old) = old {
+                    self.held.remove(&slot.space().obj(old));
                 }
+                self.held.insert(slot.space().obj(id), slot.clone());
             }
 
             fn slot_id(&self, slot: &Slot) -> Option<u64> {
@@ -707,8 +712,8 @@ impl CatalogIds {
     ///
     /// Preconditions: no other object of `slot`'s space holds `id`.
     pub fn set(&mut self, slot: &Slot, id: u64) {
-        self.forget(slot);
-        if let Some(other) = self.holder(slot.space(), id) {
+        self.leave_engine(slot);
+        if let Some(other) = self.holder(slot.space(), id).filter(|&other| other != slot) {
             panic!(
                 "no two objects of a schema share a catalog id: {other:?} and {slot:?} hold {id}"
             );
@@ -724,6 +729,42 @@ impl CatalogIds {
     /// Remove the id of the object at `slot`.
     pub fn forget(&mut self, slot: &Slot) {
         self.own.forget(slot);
+        self.leave_engine(slot);
+    }
+
+    /// Returns these ids with each object of `placed` holding the id beside it, or none, whatever
+    /// it holds here. Panic as [`CatalogIds::set`] does when two objects then hold one id.
+    pub fn placed(&self, placed: &[(Slot, Option<u64>)]) -> CatalogIds {
+        if let Some(whole) = self.all_placed(placed) {
+            return whole;
+        }
+        let mut out = self.clone();
+        for (slot, _) in placed {
+            out.forget(slot);
+        }
+        for (slot, id) in placed {
+            if let Some(id) = id {
+                out.set(slot, *id);
+            }
+        }
+        out
+    }
+
+    /// Returns what [`CatalogIds::placed`] does, building the ids outside the engine's anew, when
+    /// `placed` gives an id to each object that has one here outside them and to no other.
+    fn all_placed(&self, placed: &[(Slot, Option<u64>)]) -> Option<CatalogIds> {
+        let mut out = CatalogIds {
+            engine: self.engine.clone(),
+            own: Layer::default(),
+        };
+        for (slot, id) in placed {
+            self.own.slot_id(slot)?;
+            out.set(slot, (*id)?);
+        }
+        (out.own.held.len() == self.own.held.len()).then_some(out)
+    }
+
+    fn leave_engine(&mut self, slot: &Slot) {
         if self.engine.slot_id(slot).is_some() {
             Arc::make_mut(&mut self.engine).forget(slot);
         }
