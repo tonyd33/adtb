@@ -1,5 +1,6 @@
 //! Hold a scratch directory for a test.
 
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -26,14 +27,26 @@ impl Scratch {
 
     /// Create a new directory in the host's shared memory, unique across processes and calls, for
     /// a test whose contract does not depend on the device: its forces and reads cost no device
-    /// time. Where the host has none, as [`Scratch::new`].
+    /// time. Where the host gives no directory there that takes a file of direct I/O, as
+    /// [`Scratch::new`].
+    ///
+    /// The files of a test that is killed or fails stay in memory until they are removed or the
+    /// machine restarts.
     pub fn in_memory(group: &str, label: &str) -> Self {
-        let memory = Path::new("/dev/shm");
-        if memory.is_dir() {
-            Self::under(memory, &format!("adtb-{group}-{label}"))
-        } else {
-            Self::new(group, label)
-        }
+        Self::direct(Path::new("/dev/shm"), &format!("adtb-{group}-{label}"))
+            .unwrap_or_else(|_| Self::new(group, label))
+    }
+
+    /// Create a new directory under `parent` as [`Scratch::under`] does. Fail, leaving none, when
+    /// a file in it does not open for direct I/O.
+    fn direct(parent: &Path, label: &str) -> std::io::Result<Self> {
+        let scratch = Self::try_under(parent, label)?;
+        let probe = scratch.path.join("direct");
+        (std::fs::OpenOptions::new().write(true).create_new(true))
+            .custom_flags(libc::O_DIRECT)
+            .open(&probe)?;
+        std::fs::remove_file(probe)?;
+        Ok(scratch)
     }
 
     /// Create a new directory under the host's temporary directory, unique across processes and
@@ -43,14 +56,19 @@ impl Scratch {
     }
 
     fn under(parent: &Path, label: &str) -> Self {
+        Self::try_under(parent, label)
+            .unwrap_or_else(|error| panic!("create scratch directory: {error}"))
+    }
+
+    fn try_under(parent: &Path, label: &str) -> std::io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{label}-{}-{nonce}", std::process::id()));
             match std::fs::create_dir(&path) {
-                Ok(()) => return Self { path },
+                Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("create scratch directory: {error}"),
+                Err(error) => return Err(error),
             }
         }
     }

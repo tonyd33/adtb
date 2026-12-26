@@ -1,0 +1,45 @@
+# A migration that keeps every structure and reads nothing of a damaged heap applies and marks
+# nothing, across a reopen; the read that meets the damage marks it.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Doc = { id: Key docs, title: Text }
+  add relation docs : Doc key id generate sequence
+
+run
+  insert users { name: "a" }
+
+run
+  insert docs { title: "t" }
+
+flip heap app::users User
+
+migrate
+  module app
+  add type Label = { id: Key tags, name: Text }
+  add relation tags : Label key id generate sequence
+
+probe damage
+----
+
+probe marks
+----
+
+query
+  from d in docs select d.title
+----
+"t"
+
+reopen
+
+probe marks
+----
+
+fatal Quarantined { what: "app::users.User" }
+  from u in users select u.name
+
+probe marks
+----
+app::users.User

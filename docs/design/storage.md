@@ -951,7 +951,9 @@ each later checkpoint while the free fails. Until the free commits, the
 allocated pages a sweep or `verify` reads leave out both. A crash before
 that header write leaves the new page, and one after it before the free
 leaves the old page, allocated and named by nothing, which `verify`
-reports `Leaked`. One that
+reports `Leaked`. The next change of the schema that lets go of a
+structure, or that ends one left unfinished, frees that page; a
+migration that keeps every structure does not. One that
 cannot latch it for its damage, or cannot allocate the new page, folds
 nothing into it from then on, and marks nothing. A record no fold has taken holds the redo LSN
 of every later checkpoint at or below it, so no recycle removes it and

@@ -162,6 +162,7 @@ fn public_commits_preserve_acknowledged_pairs_under_write_and_sync_failure() {
     );
     recovered_commit_prefix(baseline.files(), 2, 2, u64::MAX);
     let (mut writes, mut syncs, mut before_ack, mut after_ack) = (0, 0, 0, 0);
+    let mut committing = 0;
     let mut positions = BTreeSet::new();
     search::each_fatal_failure(&files, seed, 4, &[], &workload, &mut |failed| {
         assert_eq!(None, failed.out, "failure {}: {}", failed.at, failed.struck);
@@ -179,6 +180,9 @@ fn public_commits_preserve_acknowledged_pairs_under_write_and_sync_failure() {
                 seen.stage(failed.at),
             )
         };
+        committing += usize::from(
+            failed.struck.kind() == OpKind::Sync && matches!(stage, CommitStage::Commit),
+        );
         eprintln!(
             "failure {} {:?}: struck {stage:?}; acknowledged {}, attempted {attempted}",
             failed.at,
@@ -206,6 +210,11 @@ fn public_commits_preserve_acknowledged_pairs_under_write_and_sync_failure() {
     assert_reached("distinct failure positions", positions.len(), 3);
     assert_reached("failed writes", writes, 1);
     assert_reached("failed file forces", syncs, 1);
+    assert_reached(
+        "a commit whose force of its logged record failed",
+        committing,
+        1,
+    );
     assert_reached("fatal before the first new acknowledgement", before_ack, 1);
     assert_reached("fatal after an earlier acknowledgement", after_ack, 1);
 }

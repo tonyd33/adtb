@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use adtb::testing::{Holder, Object};
+use adtb::testing::{Holder, Object, Pid};
 use adtb::{Database, Error, OpenError, RejectReason};
 use adtb_lang::ast::{BinOp, Expr, ExprKind, FnBody, Lit, UnOp};
 use adtb_lang::evolve::Source;
@@ -181,6 +181,9 @@ struct Reached {
     /// The catalog rows of objects keyed by id judged after committed migrations, and those of
     /// them the migrations set `dropped` on.
     kept: (usize, usize),
+    /// The committed migrations that kept each structure [`kept::roots`] finds, `verify` run after
+    /// each.
+    grown: usize,
 }
 
 impl Reached {
@@ -202,6 +205,7 @@ impl Reached {
         }
         self.kept.0 += other.kept.0;
         self.kept.1 += other.kept.1;
+        self.grown += other.grown;
         self.every_ctor.extend(other.every_ctor);
         self.unsteered.0 += other.unsteered.0;
         self.unsteered.1 += other.unsteered.1;
@@ -393,8 +397,10 @@ struct Run {
     /// The catalog relations and stored version hash at the end of `log`.
     catalog: Vec<Got>,
     hash: Option<Value>,
-    /// The pages allocated after a sweep in a session that opened `log` and wrote nothing.
+    /// The pages allocated after a sweep in a session that opened `log` and wrote nothing, and the
+    /// page each structure started from.
     pages: usize,
+    roots: BTreeSet<Pid>,
     /// Each migration of `log` as a later revert of it reads it.
     undo: Vec<Undo>,
     /// Each kind a committed revert of an earlier exact migration holding it undid, as
@@ -407,6 +413,9 @@ struct Run {
     /// The catalog rows of objects keyed by id judged after committed migrations, and those of
     /// them the migrations set `dropped` on.
     kept: (usize, usize),
+    /// The committed migrations that kept each structure [`kept::roots`] finds, `verify` run after
+    /// each.
+    grown: usize,
 }
 
 /// Returns the contents of each relation of `case` on `db`.
@@ -1090,20 +1099,25 @@ impl Run {
             catalog,
             hash,
             pages: 0,
+            roots: BTreeSet::new(),
             undo,
             earlier: BTreeMap::new(),
             tried: BTreeMap::new(),
             shapes: BTreeMap::new(),
             kept: (0, 0),
+            grown: 0,
         })
     }
 
-    /// Returns the pages allocated after a sweep in a session that opens the log and writes
-    /// nothing.
-    fn settled(&mut self) -> Result<usize, Finding> {
+    /// Note the pages allocated after a sweep in a session that opens the log and writes nothing,
+    /// and the page each structure starts from.
+    fn settle(&mut self) -> Result<(), Finding> {
         let case = &self.case;
-        opened(&mut self.sim, &self.log, |db| swept(db, case))
-            .map_err(|e| found("the database does not reopen", format!("{e:?}")))?
+        (self.pages, self.roots) = opened(&mut self.sim, &self.log, |db| {
+            Ok((swept(db, case)?, kept::roots(db)?))
+        })
+        .map_err(|e| found("the database does not reopen", format!("{e:?}")))??;
+        Ok(())
     }
 
     /// Delete the rows `m`'s operators need gone on the engine and the reference, judged
@@ -1139,7 +1153,7 @@ impl Run {
     /// Apply `m` and judge it, advancing the run past it when it commits. Returns how it ended.
     fn step(&mut self, m: &Migration, k: u64) -> Result<Ended, Finding> {
         self.empty(m)?;
-        self.pages = self.settled()?;
+        self.settle()?;
         let admitted = checked(&self.source, m)?;
         let text = m.text();
         let mut log = self.log.clone();
@@ -1149,7 +1163,7 @@ impl Run {
         let applied = opened(&mut self.sim, &log, |db| {
             let shape = shape(db);
             let got = rows(db, &migrated);
-            let sweep = swept(db, &migrated);
+            let sweep = swept(db, &migrated).and_then(|_| kept::roots(db));
             let ids = db.schema().ids().clone();
             (
                 shape,
@@ -1201,7 +1215,7 @@ impl Run {
                 rows_diff(&migrated, &want_rows, &got),
             ));
         }
-        sweep?;
+        self.grown += usize::from(sweep?.is_superset(&self.roots));
         let (judged, dropped) = kept::kept(&self.catalog, &cat, &ids, version)?;
         self.kept.0 += judged;
         self.kept.1 += dropped;
@@ -1736,6 +1750,7 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
             earlier: run.earlier,
             shapes: run.shapes,
             kept: run.kept,
+            grown: run.grown,
             ..Reached::default()
         });
         None
@@ -1834,8 +1849,9 @@ fn generated_migrations_keep_their_invariants() {
         );
     }
     eprintln!(
-        "catalog rows judged after a committed migration: {}, set dropped: {}",
-        reached.kept.0, reached.kept.1
+        "catalog rows judged after a committed migration: {}, set dropped: {}; migrations that \
+         kept every structure: {}",
+        reached.kept.0, reached.kept.1, reached.grown
     );
     if let Some((seed, first)) = failures.first() {
         let small = shrink(*seed, first.clone());
@@ -1876,6 +1892,11 @@ fn generated_migrations_keep_their_invariants() {
     assert_reached(
         "a catalog row a committed migration set its dropped version on",
         reached.kept.1,
+        1,
+    );
+    assert_reached(
+        "a verify after a migration that kept every structure",
+        reached.grown,
         1,
     );
     assert_eq!(

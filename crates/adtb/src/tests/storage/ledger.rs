@@ -1,14 +1,18 @@
 //! The ledger's seals: each block of descriptors sealed in position order, at most 1024 to a
 //! block, within a second of its first entry and at close, its hash chained to the block before.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_testkit::Rng;
 use adtb_testkit::process::finished;
+use adtb_testkit::profile::{assert_reached, sweep};
 
 use crate::catalog::{LedgerRead, Seal};
-use crate::runtime::Threads as _;
+use crate::runtime::{Clock as _, Threads as _};
 use crate::test_world::open;
+use crate::testing::Step;
 use crate::{CallOptions, Database, Log, OpenOptions};
 
 const USERS: &str = r"module app
@@ -157,4 +161,74 @@ fn a_block_is_sealed_within_a_second_of_its_first_entry() {
         );
         db.close().expect("the database closes");
     });
+}
+
+/// How long before the sealer's second a round's inserts may begin, and the microseconds they are
+/// drawn over: some commit before the pass, some in it and some after it.
+const EARLY: Duration = Duration::from_micros(2500);
+const SPREAD: u64 = 2500;
+
+/// The rounds of commits each seed of the search below draws.
+const ROUNDS: u32 = 12;
+
+/// Contract: no descriptor is open a second after its commit, whenever the commit lands about the
+/// pass that seals and the rest that follows a pass finding none open. Each round, writers commit
+/// about the sealer's next second, and none commits after them.
+#[test]
+fn no_descriptor_is_open_a_second_after_the_last_commit_about_a_pass_and_its_rest() {
+    let mut raced = 0;
+    for seed in sweep(63..67) {
+        let mut sim = Sim::new(seed, Config::default());
+        finished(&mut sim, |rt| {
+            let options = OpenOptions {
+                testing: crate::testing::Knobs::without_background_vacuum(),
+                ..open::options(4)
+            };
+            let db = open::opened(&rt, open::FILE, &Log::new([USERS]), &options);
+            adtb_testkit::common::sleep(&rt, Duration::from_millis(1100));
+            insert(&db, 0);
+            let sealing = Arc::new(OnceLock::new());
+            let (at, clock) = (sealing.clone(), rt.clone());
+            db.testing().on_step(move |step| {
+                if step == Step::Recording {
+                    at.get_or_init(|| clock.now());
+                }
+            });
+            adtb_testkit::common::sleep(&rt, Duration::from_millis(1100));
+            let first = *sealing.get().expect("the sealer commits a seal");
+            let mut rng = Rng::new(seed);
+            for round in 0..ROUNDS {
+                let before = ledger(&db).descriptors.len();
+                let passed = rt.now().saturating_since(first).as_secs();
+                let from = first + (Duration::from_secs(passed + 1) - EARLY);
+                let writers: Vec<_> = (1..=3)
+                    .map(|w| {
+                        let at = from + Duration::from_micros(rng.below(SPREAD));
+                        let (db, clock) = (db.clone(), rt.clone());
+                        rt.spawn("writer", move || {
+                            adtb_testkit::common::sleep(&clock, at.saturating_since(clock.now()));
+                            insert(&db, round * 3 + w);
+                        })
+                    })
+                    .collect();
+                for w in writers {
+                    rt.join(w);
+                }
+                adtb_testkit::common::sleep(&rt, Duration::from_millis(1010));
+                let read = ledger(&db);
+                let sealed = read.seals.iter().map(|s| s.last).max();
+                let open = (read.descriptors.iter())
+                    .filter(|d| sealed.is_none_or(|last| d.position > last))
+                    .count();
+                assert_eq!(
+                    (before + 3, 0),
+                    (read.descriptors.len(), open),
+                    "seed {seed}, round {round}: the descriptors, and those open"
+                );
+            }
+            raced += db.raced_seals();
+            db.close().expect("the database closes");
+        });
+    }
+    assert_reached("a commit landing between a pass and its rest", raced, 5);
 }

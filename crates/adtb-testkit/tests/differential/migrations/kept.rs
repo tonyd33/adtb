@@ -1,11 +1,14 @@
 //! The rows a migration leaves in the catalog relations of objects keyed by id: each row of the
 //! version before kept by id, its `dropped` set to the migration's version exactly where the
-//! schema after holds no object of that id.
+//! schema after holds no object of that id. And the pages the structures it leaves start from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use adtb::Database;
+use adtb::testing::{Object, Pid};
 use adtb_lang::ids::{CatalogIds, Space};
 use adtb_reference::Value;
+use adtb_sim::SimRuntime;
 
 use super::super::Got;
 use super::{CATALOG, Finding, found};
@@ -120,4 +123,19 @@ fn key(v: &Value) -> Option<u64> {
         },
         _ => None,
     }
+}
+
+/// Returns the page each heap, large-value store and index of `db`, and its page of id counters,
+/// starts from.
+pub(super) fn roots(db: &Database<SimRuntime>) -> Result<BTreeSet<Pid>, Finding> {
+    let t = db.testing();
+    let engine = [
+        Object::CatalogRows,
+        Object::CatalogRowsLarge,
+        Object::Sequences,
+    ];
+    (t.objects().into_iter().chain(engine))
+        .map(|o| t.root(o))
+        .collect::<Result<_, _>>()
+        .map_err(|e| found("a structure has no root page", format!("{e:?}")))
 }

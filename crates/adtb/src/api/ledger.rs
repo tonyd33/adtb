@@ -468,6 +468,10 @@ pub(super) struct Sealer<R: Runtime> {
     /// The count of holds keeping the thread from sealing.
     #[cfg(test)]
     held: std::sync::atomic::AtomicUsize,
+    /// The passes a commit with a descriptor landed in after they read the count, so that the
+    /// rest after each must not begin.
+    #[cfg(test)]
+    raced: std::sync::atomic::AtomicUsize,
 }
 
 adtb_sys::debug_name!([R: Runtime] Sealer<R>);
@@ -483,6 +487,12 @@ impl<R: Runtime> super::Database<R> {
     /// the same.
     pub(crate) fn hold_seals(&self) -> SealHold<R> {
         SealHold::new(&self.tested().sealer)
+    }
+
+    /// Returns how many passes of the sealer's thread a commit with a descriptor landed in after
+    /// they read the count.
+    pub(crate) fn raced_seals(&self) -> usize {
+        (self.tested().sealer.raced).load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -547,6 +557,8 @@ impl<R: Runtime> Sealer<R> {
             ),
             #[cfg(test)]
             held: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            raced: std::sync::atomic::AtomicUsize::new(0),
         });
         if writes {
             let step = me.clone();
@@ -631,6 +643,10 @@ impl<R: Runtime> Sealer<R> {
             }
             if !run.stopped() {
                 run.step(|| self.seal_new());
+                #[cfg(test)]
+                if (*self.passed.lock(&self.rt)).is_some_and(|n| n != self.db.ledger_described()) {
+                    (self.raced).fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                }
             }
         }
     }
