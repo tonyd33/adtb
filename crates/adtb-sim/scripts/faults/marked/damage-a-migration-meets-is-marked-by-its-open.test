@@ -1,5 +1,6 @@
-# A migration that reads nothing of a damaged heap applies; the damage its walk meets is marked
-# by the open that applies it, and stays marked across a reopen.
+# A migration that drops an index and reads nothing of a damaged heap applies; the damage its walk
+# for the pages the index left meets is marked by the open that applies it, and stays marked across
+# a reopen.
 migrate
   module app
   add module app
@@ -7,6 +8,7 @@ migrate
   add relation users : User key id generate sequence
   add type Doc = { id: Key docs, title: Text }
   add relation docs : Doc key id generate sequence
+    index (title)
 
 run
   insert users { name: "a" }
@@ -20,6 +22,7 @@ migrate
   module app
   add type Label = { id: Key tags, name: Text }
   add relation tags : Label key id generate sequence
+  drop index (title) in docs
 
 probe damage
 ----

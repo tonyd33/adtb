@@ -1,5 +1,5 @@
-# A schema change frees no page of an index whose leaves past the first a downlink reaches and no
-# right link does: the walk that would count them leaked stops, the change keeps its mark for the
+# A schema change that drops a relation frees no page of an index whose leaves past the first a
+# downlink reaches and no right link does: the walk that would count them leaked stops, the change keeps its mark for the
 # next open, and a probe by key still reaches a row of the last leaf.
 use pages
 
@@ -14,6 +14,7 @@ migrate
   module app
   add type Label = { id: I64 }
   add relation labels : Label key id
+  drop relation docs
 
 probe catalog
 ----
@@ -23,12 +24,6 @@ app::counts.Count heap 2
 app::counts.Count history heap 14
 app::counts history key index 25
 app::counts key id over Count
-app::docs.Draft heap 8
-app::docs.Draft history heap 20
-app::docs.Final heap 10
-app::docs.Final history heap 22
-app::docs history key index 27
-app::docs key id over Draft | Final
 app::labels.Label heap 28
 app::labels.Label history heap 30
 app::labels history key index 32

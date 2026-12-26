@@ -178,11 +178,12 @@ impl Catalog {
                     return Err(e);
                 }
             };
+        let grown = c.holds_every(self);
         *self = c;
         if let Some(ledger) = self.ledger.as_ref().filter(|_| !stamp.is_empty()) {
             ledger.landed(pager.rt());
         }
-        self.end_landed(pager, txns, landed);
+        self.end_grown(pager, txns, landed, grown);
         Ok(dormant)
     }
 

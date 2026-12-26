@@ -1,6 +1,6 @@
 # A unique whose leaf lost its last write and that a live bundle holds pending: a later migration
-# meets the stale leaf and applies, and the open that releases the bundle settles the drop and
-# frees the leaf, the file verifying clean.
+# that drops a relation meets the stale leaf and applies, and the open that releases the bundle
+# settles the drop and frees the leaf, the file verifying clean.
 seed 136
 log
   module auth
@@ -8,6 +8,8 @@ log
   add type User = { id: Key users, name: Text }
   add relation users : User key id generate sequence
     unique (name)
+  add type Draft = { id: I64 }
+  add relation drafts : Draft key id
 bundle web-2.0 pins 1 edition "2026-10"
   import auth
   query count () -> I64 = count(key u for u in users)
@@ -46,6 +48,7 @@ migrate
   module auth
   add type Label = { name: Text, lang: Text }
   add relation labels : Label key name
+  drop relation drafts
 
 probe damage
 ----
@@ -54,14 +57,14 @@ index auth::users unique (name): Stale
 probe catalog
 ----
 change Schema
-next heap 10
-auth::labels.Label heap 5
-auth::labels.Label history heap 7
-auth::labels history key index 9
+next heap 15
+auth::labels.Label heap 10
+auth::labels.Label history heap 12
+auth::labels history key index 14
 auth::labels key name over Label
 auth::users.User heap 0
-auth::users.User history heap 2
-auth::users history key index 4
+auth::users.User history heap 4
+auth::users history key index 8
 auth::users key id over User
 auth::users unique (name) over User
 
@@ -70,14 +73,14 @@ reopen
 probe catalog
 ----
 change None
-next heap 10
-auth::labels.Label heap 5
-auth::labels.Label history heap 7
-auth::labels history key index 9
+next heap 15
+auth::labels.Label heap 10
+auth::labels.Label history heap 12
+auth::labels history key index 14
 auth::labels key name over Label
 auth::users.User heap 0
-auth::users.User history heap 2
-auth::users history key index 4
+auth::users.User history heap 4
+auth::users history key index 8
 auth::users key id over User
 
 probe marks

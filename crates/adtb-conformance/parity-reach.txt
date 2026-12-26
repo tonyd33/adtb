@@ -44,7 +44,7 @@ scripts/authority/call-grants/an-absent-grantee-is-invalid-for-a-role-that-may-g
 scripts/authority/call-grants/the-bundle-owner-the-family-owner-and-an-option-holder-grant.test: in process only: no step has a wire form
 scripts/authority/operator-grant-as-deployment-revoke.test: in process only: no step has a wire form
 scripts/authority/operator-log-mentions-prevent-dropping-the-role-even-after-revoke.test: in process only: no step has a wire form
-scripts/bundles/a-lost-write-under-a-pending-unique-is-met-by-a-migration-and-freed-at-the-settling-open.test: up to line 25: after a Fault step
+scripts/bundles/a-lost-write-under-a-pending-unique-is-met-by-a-migration-and-freed-at-the-settling-open.test: up to line 27: after a Fault step
 scripts/bundles/a-pin-holding-a-dropped-check-or-unique-names-it-by-kind.test: in process only: no step has a wire form
 scripts/bundles/ad-hoc-priority.test: in process only: no step has a wire form
 scripts/bundles/another-lease-different-content.test: in process only: no step has a wire form
@@ -501,7 +501,7 @@ scripts/faults/dump-crashed-before-publishing-leaves-no-dump.test: up to line 5:
 scripts/faults/dump-meeting-damage-ends-its-transaction.test: up to line 12: after a Fault step
 scripts/faults/marked/backup-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
 scripts/faults/marked/call-reading-a-missing-migrations-row-quarantines-the-database.test: up to line 5: after a Plant step
-scripts/faults/marked/damage-a-migration-meets-is-marked-by-its-open.test: up to line 17: after a Fault step
+scripts/faults/marked/damage-a-migration-meets-is-marked-by-its-open.test: up to line 19: after a Fault step
 scripts/faults/marked/damaged-history-heap-page-marks-its-constructors-heap.test: up to line 7: after a Fault step
 scripts/faults/marked/damaged-history-key-index-page-marks-the-key-index.test: up to line 7: after a Fault step
 scripts/faults/marked/diverged-log-refused-and-empty-log-opens-under-a-flipped-status-page.test: up to line 13: after a Fault step

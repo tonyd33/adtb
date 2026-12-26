@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use adtb::key::{CtorId, Entry, Tid, Value};
 use adtb::runtime::Threads;
 use adtb::testing::{
-    Damage, Failed, Flags, HeapError, Object, PageError, Pid, Plant, Quarantine, panic_text,
+    Damage, Failed, Flags, HeapError, Knobs, Object, PageError, Pid, Plant, Quarantine, panic_text,
 };
 use adtb::{CallOptions, Capability, Database, Fault, Log, RejectReason};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -533,7 +533,12 @@ add relation users : User key id generate sequence
 add check named on users (scalar_len(name) > 0)
 ";
         let grant = "module app\ngrant read users to dba\n";
-        let db = Database::open_in(rt.clone(), NAME, &Log::new([app]), &open::options(2))
+        // A verify a background vacuum holds off runs again under the next run number.
+        let options = adtb::OpenOptions {
+            testing: Knobs::without_background_vacuum(),
+            ..open::options(2)
+        };
+        let db = Database::open_in(rt.clone(), NAME, &Log::new([app]), &options)
             .expect("the database opens");
         let authority = db.role_authority();
         authority.create_role("dba").unwrap();
@@ -543,7 +548,7 @@ add check named on users (scalar_len(name) > 0)
                 .unwrap();
         }
         db.close().unwrap();
-        let db = Database::open_in(rt.clone(), NAME, &Log::new([app, grant]), &open::options(2))
+        let db = Database::open_in(rt.clone(), NAME, &Log::new([app, grant]), &options)
             .expect("the database opens");
         api::results(&db, r#"insert users { id: users.key(1), name: "n1" }"#);
         let t = db.testing();

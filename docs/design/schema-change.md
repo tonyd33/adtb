@@ -79,7 +79,10 @@ Postconditions:
   constructor relation that holds rows, a unique or key that two mapped
   rows share. A refused migration changes nothing.
 - Once `migrate` or `open` returns, no page of a structure the
-  migration replaced, or created and did not commit, is allocated.
+  migration replaced, or created and did not commit, is allocated. A
+  `migrate` that keeps every structure, after no change left
+  unfinished, looks for no such page, so it meets no damage outside the
+  pages it reads and writes.
 - `declared` gives, beyond the rows of each object, a row of
   `functions` for each function and aggregate of the user modules,
   and for each migration of the log a row of `migration_ops` for each

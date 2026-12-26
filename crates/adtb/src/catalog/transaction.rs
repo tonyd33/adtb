@@ -345,14 +345,32 @@ impl Catalog {
         txns: &Transactions<R>,
         landed: Landed<'_>,
     ) -> Lsn {
+        self.end_grown(pager, txns, landed, false)
+    }
+
+    /// End `landed` as [`Catalog::end_landed`] does, looking for no page and no mark when it
+    /// kept every structure, as `grown` says, and no change before it left its mark.
+    #[track_caller]
+    pub(super) fn end_grown<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+        landed: Landed<'_>,
+        grown: bool,
+    ) -> Lsn {
         let Landed { committed, mark } = landed;
         let ended = match mark {
             Mark::Unmarked => return committed.done(),
             Mark::Began(began) => Some(began),
             Mark::Joined => None,
         };
-        let freed = committed.then(faults::Step::FreeLeaked, || self.free_leaked(pager, txns));
-        if !freed.is_some_and(|f| f.released) {
+        let released = committed.then(faults::Step::FreeLeaked, || {
+            if grown && ended.is_some() {
+                return Ok(true);
+            }
+            self.free_leaked(pager, txns).map(|f| f.released)
+        });
+        if released != Some(true) {
             return committed.done();
         }
         let ended = committed.then(faults::Step::EndChange, || {
