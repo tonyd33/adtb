@@ -126,6 +126,9 @@ struct Page {
     unproven: bool,
     /// The row of the stated table its mark comes from.
     row: Option<Row>,
+    /// The operation whose migration made the page for a relation of its own and was then refused,
+    /// which leaves no structure of the file holding it.
+    unmade: Option<usize>,
 }
 
 /// The facts of a case the rules read.
@@ -518,6 +521,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                 open: judged.open,
                 unproven: judged.unproven,
                 row: judged.row,
+                unmade: unmade(case, &w, rel),
             });
         }
     }
@@ -559,12 +563,25 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     }
 }
 
-/// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
-/// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
-/// backup refuses such a page it cannot read.
-/// Amend what the rules ask of each page by what the other damaged pages of the case are: a page
-/// also unreadable for good may be named, and a lost write no damage record names and only the page
-/// LSN map proved need not be when the first open met a page of the map out of shape.
+/// Returns the operation whose migration made the page `w` writes for `rel` and was refused naming
+/// a mark other than the whole database's.
+fn unmade(case: &Case<'_>, w: &WriteOut, rel: Option<Rel>) -> Option<usize> {
+    let During::Op(op) = w.during else {
+        return None;
+    };
+    let held_before = case.plan.placed(w.pid, op.checked_sub(1)?).is_some();
+    let refused = case.ran.refused_by_relation.contains_key(&op);
+    (rel.is_some() && refused && !held_before).then_some(op)
+}
+
+/// Amend what the rules ask of each page by what the other damaged pages of the case are:
+///
+/// - A page also unreadable for good may be named.
+/// - A lost write no damage record names, and only the page LSN map proved, need not be reported
+///   when the first open met a page of the map out of shape: that open checks each page against
+///   the LSNs of the retained log alone.
+/// - A page of a migration that was refused has no holder of its own: the walks the other damaged
+///   pages stop hold it.
 fn settle_pages(case: &Case<'_>, pages: &mut [Page]) {
     let hits = case.hits.iter();
     let unreadable: BTreeSet<Pid> = hits
@@ -580,7 +597,21 @@ fn settle_pages(case: &Case<'_>, pages: &mut [Page]) {
         if unproven && is_lost(p.fault) && p.kind != Kind::LsnMap && !evidenced {
             p.must_report = false;
         }
+        if p.unmade.is_some() {
+            (p.mark, p.row) = (None, None);
+            p.may.clear();
+        }
     }
+}
+
+/// Returns whether the refusal of the migration of operation `op`, `marks` set, names what the
+/// record of a stale page of its own maps to: the relations whose walks other damage stops, no
+/// structure of the file holding the page.
+fn refused_on_its_own_page(f: &Facts<'_>, op: usize, marks: &BTreeSet<Quarantine>) -> bool {
+    let stale = || f.pages.iter().filter(|p| damages_file(p.fault));
+    let stopped: BTreeSet<Quarantine> = stale().flat_map(|p| &p.may).copied().collect();
+    let set: BTreeSet<Quarantine> = marks.difference(&f.baseline).copied().collect();
+    stale().any(|p| p.unmade == Some(op)) && !set.is_empty() && set.is_subset(&stopped)
 }
 
 /// Returns whether the log the run left retains a change or image of page `pid` past the copy on
@@ -603,6 +634,9 @@ fn unplaced(p: &Placed) -> bool {
     p.0.0 == Held::Unreached
 }
 
+/// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
+/// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
+/// backup refuses such a page it cannot read.
 fn copy_whole(held: Holding) -> bool {
     PHASES.iter().any(|p| {
         matches!(
@@ -922,7 +956,7 @@ fn catalog(f: &Facts<'_>, v: &mut impl FnMut(Consumer, String, String)) {
     let tags = f.case.plan.ids.marks.get(&Rel::Tags).map(|(heap, _)| *heap);
     for (i, (version, marks)) in &f.case.ran.refused_by_relation {
         let reads = *version == world::LAST && tags.is_some_and(|heap| marks.contains(&heap));
-        if !reads {
+        if !reads && !refused_on_its_own_page(f, *i, marks) {
             v(
                 Consumer::Catalog,
                 "a migration is refused by the mark of a relation it does not read".into(),
