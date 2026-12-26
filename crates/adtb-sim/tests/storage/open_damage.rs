@@ -1,16 +1,16 @@
 //! Opening, verifying and dropping a transaction on a file with a page no relation holds damaged:
 //! the file opens for `verify` only and every other call fails `Quarantined`.
 
-use crate::testing::{Object, Plant};
+use adtb::testing::{Object, Plant};
 use adtb_testkit::process::finished;
 use adtb_testkit::scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{IoError, OpKind};
-use crate::test_world::api;
-use crate::test_world::open;
-use crate::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, TxnOptions};
+use adtb::runtime::{IoError, OpKind};
+use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, TxnOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_store::storage::ordered_for_test;
 use adtb_store::storage::{
     Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
@@ -47,7 +47,7 @@ fn quarantined<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
     }
 }
 
-fn status_page<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
+fn status_page<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     *db.testing()
         .commit_log()
         .status()
@@ -56,22 +56,22 @@ fn status_page<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
         .unwrap()
 }
 
-fn roles_page<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
+fn roles_page<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     let t = db.testing();
     t.pages(t.heap("catalog::roles", "Role").unwrap()).unwrap()[0]
 }
 
-fn grants_page<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
+fn grants_page<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     let t = db.testing();
     t.owned(t.heap("catalog::grants", "RoleGrant").unwrap())
         .unwrap()[0]
 }
 
-fn catalog_root<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
+fn catalog_root<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     db.testing().root(Object::Catalog).unwrap()
 }
 
-fn clog_root<R: crate::runtime::Runtime>(db: &Database<R>) -> Pid {
+fn clog_root<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     db.testing().commit_log().root()
 }
 
@@ -128,7 +128,7 @@ fn a_flip_in_a_real_file_of_a_page_no_relation_holds_opens_for_verify_only_and_v
                 .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
             assert_serves_only_verify(db, Some(page));
         }
-        let found = api::printed(crate::verify_file(&path, &app(), &real_options()).unwrap());
+        let found = api::printed(adtb::verify_file(&path, &app(), &real_options()).unwrap());
         assert_findings(&found, Some(page));
     }
 }
@@ -459,12 +459,12 @@ fn a_file_whose_header_is_damaged_still_fails_open() {
 
 /// Drop a transaction that wrote once its status page is refused, after a call the refusal
 /// marked the database for when `marked_first`, and return the status page.
-fn dropped_on_damage<R: crate::runtime::Runtime>(db: &Database<R>, marked_first: bool) -> Pid {
+fn dropped_on_damage<R: adtb::runtime::Runtime>(db: &Database<R>, marked_first: bool) -> Pid {
     let mut open = db.begin(&TxnOptions::default()).unwrap();
     open.query_text(
         r#"insert users { id: users.key(5), name: "n" }"#,
         &[],
-        &crate::TxnCallOptions::default(),
+        &adtb::TxnCallOptions::default(),
     )
     .unwrap();
     let page = status_page(db);
@@ -542,7 +542,7 @@ fn scratch(name: &str) -> (Scratch, std::path::PathBuf) {
 
 fn real_options() -> OpenOptions {
     OpenOptions {
-        create: Some(crate::CreateOptions::default()),
+        create: Some(adtb::CreateOptions::default()),
         ..OpenOptions::default()
     }
 }
@@ -709,7 +709,7 @@ fn verify_of_a_marked_database_keeps_no_findings_and_writes_no_page() {
         .plant(Plant::Mark(Quarantine::Database))
         .unwrap();
     db.close().unwrap();
-    let found = api::printed(crate::verify_file(&path, &app(), &real_options()).unwrap());
+    let found = api::printed(adtb::verify_file(&path, &app(), &real_options()).unwrap());
     assert_eq!(marked, structure_places(&found));
 
     let mut sim = Sim::new(53, Config::default());
@@ -1171,7 +1171,7 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
 fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_names_it() {
     let seed = 63;
     let options = OpenOptions {
-        testing: crate::testing::Knobs::default().with_segment_size(PAGE as u64),
+        testing: adtb::testing::Knobs::default().with_segment_size(PAGE as u64),
         ..open::options(2)
     };
     let mut sim = Sim::new(seed, Config::default());

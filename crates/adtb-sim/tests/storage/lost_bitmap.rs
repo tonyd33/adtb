@@ -1,20 +1,19 @@
 //! A bitmap page lost or zeroed is damage and never free space. Each damaged file refuses the call
 //! and marks, and leaves named pages as they were. A healthy file, cut by no fault, never refuses.
 
-use crate::testing::{Knobs, Object, Plant};
+use adtb::testing::{Knobs, Object, Plant};
 use adtb_testkit::process::finished;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::open_damage::{NOT_KEPT, UNREAD, places};
-use crate::heap::{Slot, slots_of};
-use crate::key::Value;
-use crate::mvcc::{Status, statuses_of};
-use crate::runtime::Threads;
-use crate::sequence::reservations;
-use crate::test_world::api;
-use crate::test_world::open;
-use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
+use adtb::key::Value;
+use adtb::runtime::Threads;
+use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
+use adtb_heap::heap::{Slot, slots_of};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_simkit::api;
+use adtb_simkit::open;
+use adtb_store::mvcc::{Status, statuses_of};
 use adtb_store::storage::{self, HEADER_LEN, Lsn, PageKind, Pid, Quarantine};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::sweep;
@@ -93,6 +92,25 @@ fn one_group<T>(row: &str, pick: impl FnOnce(&Database<SimRuntime>) -> T) -> (Fi
     (sim.files(), picked.unwrap())
 }
 
+/// Returns the reservation of each counter of the counters page `page`, by relation id, `None`
+/// when the page is out of shape: past the header it holds a `u32` count, then the `u32` id of
+/// each counter and the `i64` its reservation ends before, in id order.
+fn reservations(page: &[u8]) -> Option<BTreeMap<u32, i64>> {
+    if storage::kind(page) != PageKind::Catalog as u16 {
+        return None;
+    }
+    let (count, body) = page[HEADER_LEN..].split_at(4);
+    let count = u32::from_le_bytes(count.try_into().unwrap()) as usize;
+    let counters: Vec<(u32, i64)> = (body.get(..count * 12)?.as_chunks::<12>().0.iter())
+        .map(|counter| {
+            let (id, end) = counter.split_at(4);
+            let id = u32::from_le_bytes(id.try_into().unwrap());
+            (id, i64::from_le_bytes(end.try_into().unwrap()))
+        })
+        .collect();
+    (counters.is_sorted_by_key(|(id, _)| *id)).then(|| counters.into_iter().collect())
+}
+
 /// What a refused call wrote before it met the damage, each page keeping its kind and owner.
 #[derive(Clone, Copy, PartialEq)]
 enum Writes {
@@ -168,8 +186,13 @@ impl Kept {
             let cleared = x.iter().zip(y).filter(|(x, y)| *x & !*y != 0).count();
             assert_eq!(0, cleared, "{what}: bytes of the bitmap lost a bit");
         } else if page == self.counters {
+            assert_eq!(
+                storage::format(before),
+                storage::format(after),
+                "{what}: format"
+            );
             let (x, y) = (reservations(before), reservations(after));
-            let (Ok(x), Ok(y)) = (&x, &y) else {
+            let (Some(x), Some(y)) = (&x, &y) else {
                 panic!("{what}: counters out of shape: {x:?} {y:?}");
             };
             for (id, r) in x {
@@ -432,7 +455,7 @@ fn a_migration_over_a_zeroed_bitmap_is_refused_and_the_files_own_log_opens_for_v
     let mut sim = Sim::with_files(1, Config::default(), files);
     finished(&mut sim, |rt| {
         let got = Database::open_in(rt.clone(), FILE, &Log::new([APP, MORE]), &options(256));
-        let Err(crate::OpenError::MigrationRefused { version, reason }) = got else {
+        let Err(adtb::OpenError::MigrationRefused { version, reason }) = got else {
             panic!("expected migration 2 refused, found {:?}", got.map(drop));
         };
         let database = Error::Fatal {

@@ -77,15 +77,6 @@ fn counters(page: &[u8]) -> Result<BTreeMap<u32, Counter>, Shape> {
         .collect())
 }
 
-/// Returns the reservation of each counter of `page`, by relation id.
-#[cfg(test)]
-pub(crate) fn reservations(page: &[u8]) -> Result<BTreeMap<u32, i64>, Shape> {
-    Ok(counters(page)?
-        .into_iter()
-        .map(|(id, c)| (id, c.reserved))
-        .collect())
-}
-
 /// The values each counter draws past its reservation before it reserves again.
 const BLOCK: i64 = 64;
 

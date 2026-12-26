@@ -2,14 +2,14 @@
 
 use std::time::Duration;
 
-use crate::test_world::api;
-use crate::test_world::open;
-use crate::testing::Knobs;
-use crate::{
+use adtb::testing::Knobs;
+use adtb::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenOptions, RestorePoint,
     restore_in,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_store::storage::{self, HEADER_LEN, Lsn, Options, Pager, Pid};
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
@@ -102,7 +102,7 @@ fn recovered_end(files: &Files) -> Lsn {
     })
 }
 
-fn answered(got: Result<Vec<crate::DynRows>, Error>) -> Met {
+fn answered(got: Result<Vec<adtb::DynRows>, Error>) -> Met {
     match got {
         Err(Error::Fatal {
             reason: FatalReason::Quarantined { what },
