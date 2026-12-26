@@ -73,7 +73,7 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
         });
         let _stop = Stop(&stop);
         for i in 0..WRITES {
-            if flips.load(Ordering::Acquire) >= FLIPS {
+            if written >= 1 && flips.load(Ordering::Acquire) >= FLIPS {
                 break;
             }
             let path = format!("roots/out/sub/f{i}.csv");
