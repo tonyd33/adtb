@@ -325,9 +325,18 @@ fn submitted(
     (ended.into_iter().flatten().collect(), most)
 }
 
-/// Returns the refusal of each of `texts` run `way`, in process planned by each of two settings
-/// and as a call the workers run beside the others, and the most of those that ran at one time.
-fn refusals(way: Way, draw: u64, texts: &[String]) -> (Vec<[(String, Report); 3]>, usize) {
+/// The most schedules a way of several workers is run on before two of its calls run at once.
+const SCHEDULES: u64 = 16;
+
+/// Returns the refusal of each of `texts` run `way` on schedule `schedule`, in process planned by
+/// each of two settings and as a call the workers run beside the others, and the most of those that
+/// ran at one time.
+fn refusals(
+    way: Way,
+    draw: u64,
+    schedule: u64,
+    texts: &[String],
+) -> (Vec<[(String, Report); 3]>, usize) {
     let decls = match way.indexed {
         true => {
             assert!(
@@ -344,7 +353,8 @@ fn refusals(way: Way, draw: u64, texts: &[String]) -> (Vec<[(String, Report); 3]
         switch_rate: 0.05,
         ..Config::default()
     };
-    process(&mut Sim::new(100 * draw + way.seed, config), |rt| {
+    let seed = 100 * draw + way.seed + WAYS.len() as u64 * schedule;
+    process(&mut Sim::new(seed, config), |rt| {
         let opts = OpenOptions {
             workers: Some(way.workers),
             testing: Knobs::default().with_morsel_rows(way.morsel_rows),
@@ -420,23 +430,28 @@ fn a_violated_value_is_the_references_over_plans_workers_and_runs() {
         }
         let mut first: Vec<Option<Vec<u8>>> = vec![None; texts.len()];
         for way in WAYS {
-            let (got, beside) = refusals(way, draw, &texts);
-            parallel += usize::from(beside > 1);
-            for (i, each) in got.into_iter().enumerate() {
-                let ((name, rows), form) = &wants[i];
-                let named = rows.iter().all(|v| unnamed(v.clone()) == *v);
-                drawn += usize::from(!named);
-                for (constraint, report) in each {
-                    let what = format!("draw {draw}, {way:?}: {}", texts[i]);
-                    assert_eq!(*name, constraint, "{what}");
-                    let got = report.rows().iter().map(|v| read_back(v, form));
-                    assert_eq!(unnamed_all(rows.clone()), unnamed_all(got), "{what}");
-                    let bytes = first[i].get_or_insert_with(|| report.bytes().to_vec());
-                    if named {
-                        assert_eq!(bytes, report.bytes(), "{what}: the bytes of the report");
+            let (mut beside, mut schedule) = (0, 0);
+            let schedules = if way.workers > 1 { SCHEDULES } else { 1 };
+            while beside < 2 && schedule < schedules {
+                let (got, most) = refusals(way, draw, schedule, &texts);
+                (beside, schedule) = (most, schedule + 1);
+                for (i, each) in got.into_iter().enumerate() {
+                    let ((name, rows), form) = &wants[i];
+                    let named = rows.iter().all(|v| unnamed(v.clone()) == *v);
+                    drawn += usize::from(!named);
+                    for (constraint, report) in each {
+                        let what = format!("draw {draw}, {way:?}: {}", texts[i]);
+                        assert_eq!(*name, constraint, "{what}");
+                        let got = report.rows().iter().map(|v| read_back(v, form));
+                        assert_eq!(unnamed_all(rows.clone()), unnamed_all(got), "{what}");
+                        let bytes = first[i].get_or_insert_with(|| report.bytes().to_vec());
+                        if named {
+                            assert_eq!(bytes, report.bytes(), "{what}: the bytes of the report");
+                        }
                     }
                 }
             }
+            parallel += usize::from(way.workers > 1 && beside > 1);
         }
     }
     for (what, _) in BREAKS {
@@ -445,6 +460,10 @@ fn a_violated_value_is_the_references_over_plans_workers_and_runs() {
     }
     profile::assert_reached("constraints reported", names.len(), 10);
     profile::assert_reached("rows of one report", most, 8);
-    profile::assert_reached("ways running calls at once", parallel, 3 * runs);
+    profile::assert_reached(
+        "ways of several workers running calls at once",
+        parallel,
+        3 * runs,
+    );
     profile::assert_reached("reports of drawn keys", drawn, WAYS.len() * runs);
 }
