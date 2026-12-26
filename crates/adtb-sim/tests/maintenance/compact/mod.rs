@@ -8,6 +8,7 @@ use adtb::{
 };
 use adtb_sim::{Config, Match, Sim, SimRuntime};
 use adtb_simkit::open;
+use adtb_testkit::catalog::EVERY;
 use adtb_testkit::process;
 use adtb_testkit::search::{self, Files};
 
@@ -194,35 +195,3 @@ fn a_compaction_crashed_anywhere_leaves_the_source_and_nothing_or_the_whole_copy
         },
     );
 }
-
-/// Every catalog relation the engine keeps in the file.
-const EVERY: [&str; 28] = [
-    "types",
-    "constructors",
-    "ctor_states",
-    "value_states",
-    "fields",
-    "relations",
-    "named_sets",
-    "set_members",
-    "indexes",
-    "index_ctors",
-    "constraints",
-    "functions",
-    "defaults",
-    "computed",
-    "plans",
-    "settings",
-    "roles",
-    "bundles",
-    "registered",
-    "feeds",
-    "feed_members",
-    "grants",
-    "credentials",
-    "peer_mappings",
-    "audit",
-    "migrations",
-    "migration_ops",
-    "migration_clauses",
-];

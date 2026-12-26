@@ -7,6 +7,7 @@ use adtb::{
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::open;
+use adtb_testkit::catalog::{DEPLOYED, LOGGED};
 use adtb_testkit::corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case};
@@ -47,39 +48,6 @@ fn rows(db: &Database<SimRuntime>, text: &str) -> Result<Option<Vec<String>>, Er
         out
     }))
 }
-
-/// Returns the texts reading every stored relation of `db`, the catalog's included.
-/// The catalog relations the log alone fills, which a restore of the log reproduces.
-const LOGGED: [&str; 14] = [
-    "types",
-    "constructors",
-    "ctor_states",
-    "value_states",
-    "fields",
-    "relations",
-    "named_sets",
-    "set_members",
-    "indexes",
-    "index_ctors",
-    "constraints",
-    "functions",
-    "defaults",
-    "computed",
-];
-
-/// The catalog relations of deployment state a dump carries.
-const DEPLOYED: [&str; 10] = [
-    "bundles",
-    "registered",
-    "feeds",
-    "feed_members",
-    "roles",
-    "credentials",
-    "grants",
-    "peer_mappings",
-    "settings",
-    "audit",
-];
 
 /// Returns the texts reading every relation of a user module of `db`, of [`LOGGED`] and of
 /// [`DEPLOYED`].

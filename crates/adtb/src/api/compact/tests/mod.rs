@@ -6,6 +6,7 @@ mod online;
 use crate::test_world::open;
 use crate::{CallOptions, CompactError, Database, Log, OpenOptions, compact_in};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_testkit::catalog::EVERY;
 use adtb_testkit::process;
 
 const FILE: &str = "app.adt";
@@ -35,38 +36,6 @@ fn rows(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
 fn compact(rt: &SimRuntime) -> Result<(), CompactError> {
     compact_in(rt.clone(), FILE, COPY, &no_create())
 }
-
-/// Every catalog relation the engine keeps in the file.
-const EVERY: [&str; 28] = [
-    "types",
-    "constructors",
-    "ctor_states",
-    "value_states",
-    "fields",
-    "relations",
-    "named_sets",
-    "set_members",
-    "indexes",
-    "index_ctors",
-    "constraints",
-    "functions",
-    "defaults",
-    "computed",
-    "plans",
-    "settings",
-    "roles",
-    "bundles",
-    "registered",
-    "feeds",
-    "feed_members",
-    "grants",
-    "credentials",
-    "peer_mappings",
-    "audit",
-    "migrations",
-    "migration_ops",
-    "migration_clauses",
-];
 
 #[test]
 fn a_compacted_file_holds_every_catalog_row_findings_and_counters_of_its_source() {

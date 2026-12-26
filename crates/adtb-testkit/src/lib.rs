@@ -10,6 +10,7 @@ extern crate adtb_heap_cap as _;
 pub mod admission;
 pub mod backends;
 pub mod cases;
+pub mod catalog;
 pub mod certs;
 pub mod common;
 pub mod corpus;
