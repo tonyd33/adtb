@@ -299,6 +299,7 @@
 "crates/adtb/src/write/tests/calls.rs" = 1
 
 [testing_gates]
+"crates/adtb-codegen/src/lib.rs" = 1
 "crates/adtb-exec/src/exec/memory.rs" = 2
 "crates/adtb-exec/src/exec/mod.rs" = 1
 "crates/adtb-exec/src/exec/reads.rs" = 1
@@ -343,6 +344,7 @@
 "crates/adtb-lang/src/sampled.rs" = 3
 "crates/adtb-lang/src/schema/built_in.rs" = 1
 "crates/adtb-lang/src/schema/mod.rs" = 2
+"crates/adtb-shell/src/main.rs" = 1
 "crates/adtb-shell/src/serve.rs" = 4
 "crates/adtb-store/src/btree/index.rs" = 2
 "crates/adtb-store/src/btree/leaf.rs" = 2

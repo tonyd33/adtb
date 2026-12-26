@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 mod scripts;
 
 use std::collections::BTreeSet;

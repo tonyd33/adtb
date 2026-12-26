@@ -1,6 +1,8 @@
 //! Kernel forms the conformance runner cannot reach: a given caller, and history the reference
 //! does not evaluate.
 
+extern crate adtb_heap_cap as _;
+
 use adtb_reference::{Abort, Value};
 use adtb_testkit::fixture::*;
 

@@ -17,7 +17,8 @@ jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [dev-dependencies]
-adtb-lang = { workspace = true, features = ["test-heap-cap", "testing"] }
+adtb-heap-cap.workspace = true
+adtb-lang = { workspace = true, features = ["testing"] }
 adtb-testkit.workspace = true
 
 [lints]

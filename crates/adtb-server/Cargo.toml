@@ -14,7 +14,7 @@ rustls.workspace = true
 
 [dev-dependencies]
 adtb-testkit.workspace = true
-adtb-lang = { workspace = true, features = ["test-heap-cap"] }
+adtb-heap-cap.workspace = true
 
 [lints]
 workspace = true

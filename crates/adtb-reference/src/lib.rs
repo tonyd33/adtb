@@ -1,6 +1,9 @@
 //! The reference interpreter: the test oracle for the engine.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate adtb_heap_cap as _;
+
 mod big;
 mod boundary;
 mod eval;

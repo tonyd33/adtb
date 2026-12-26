@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 use adtb_lang::kernel::{Const, Kind, Prim, Terms, Tm};
 use adtb_lang::types::{Base, Ty};
 use adtb_reference::Abort;

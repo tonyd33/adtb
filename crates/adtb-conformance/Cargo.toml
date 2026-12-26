@@ -8,13 +8,14 @@ publish.workspace = true
 
 [features]
 # Cap the heap of the binary, as tests cap theirs.
-test-heap-cap = ["adtb-lang/test-heap-cap"]
+test-heap-cap = ["dep:adtb-heap-cap"]
 # Run the engine scripts, which open the engine with its testing knobs.
 scripts = ["adtb/testing", "dep:adtb-simkit", "dep:adtb-testkit"]
 
 [dependencies]
 clap.workspace = true
 adtb.workspace = true
+adtb-heap-cap = { workspace = true, optional = true }
 adtb-lang.workspace = true
 adtb-reference.workspace = true
 adtb-script.workspace = true
@@ -28,8 +29,8 @@ adtb-sys.workspace = true
 serde_json = { version = "=1.0.157", features = ["unbounded_depth"] }
 
 [dev-dependencies]
-adtb-conformance = { path = ".", features = ["scripts"] }
-adtb-lang = { workspace = true, features = ["test-heap-cap"] }
+adtb-conformance = { path = ".", features = ["scripts", "test-heap-cap"] }
+adtb-heap-cap.workspace = true
 adtb-testkit.workspace = true
 
 [lints]

@@ -11,14 +11,16 @@ name = "adtb"
 path = "src/main.rs"
 
 [features]
-# Let `adtb serve` be told to hold the engine's own work, as a replay of traces does.
-testing = ["adtb/testing"]
+# Let `adtb serve` be told to hold the engine's own work, as a replay of traces does, and cap the
+# heap of the program.
+testing = ["adtb/testing", "dep:adtb-heap-cap"]
 
 [dependencies]
 clap.workspace = true
 jiff = { version = "0.2.38", default-features = false, features = ["std"] }
 adtb.workspace = true
 adtb-client.workspace = true
+adtb-heap-cap = { workspace = true, optional = true }
 adtb-lang.workspace = true
 adtb-server.workspace = true
 adtb-sys.workspace = true
@@ -27,7 +29,7 @@ zeroize = { version = "1.9.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 adtb = { workspace = true, features = ["testing"] }
-adtb-lang = { workspace = true, features = ["test-heap-cap"] }
+adtb-heap-cap.workspace = true
 adtb-testkit.workspace = true
 libc = "0.2.186"
 rustls.workspace = true

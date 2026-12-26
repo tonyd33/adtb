@@ -1,6 +1,8 @@
 //! What the generator emits and refuses, from the text it writes; the code it writes is compiled
 //! and called by `adtb-codegen-tests`.
 
+extern crate adtb_heap_cap as _;
+
 use adtb_codegen::{BundleSource, Error, generate};
 
 const V1: &str = "module shop

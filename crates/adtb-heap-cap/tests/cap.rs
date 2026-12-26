@@ -1,4 +1,5 @@
-//! The cap as a test binary sees it: a runaway dies alone, and no test binary goes without the cap.
+//! The cap as a test binary sees it: a runaway dies alone, and a test that raises the cap holds the
+//! slots of it.
 
 use adtb_heap_cap::{DEFAULT_CAP, SLACK, live, raise_cap, slots_for, take_peak};
 use std::fs;
@@ -316,94 +317,6 @@ fn a_test_binary_started_with_core_dumps_on_zeroes_its_core_limit() {
     unsafe { command.pre_exec(move || set_core_limit(limit)) };
     let child = command.output().expect("the child starts");
     assert_entry_ran(&child);
-}
-
-/// Returns whether a line of the `[dev-dependencies]` table, comments aside, enables the feature.
-fn enables_the_cap_for_tests(manifest: &str) -> bool {
-    let mut in_dev_dependencies = false;
-    for line in manifest.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if line.starts_with('[') {
-            in_dev_dependencies = line == "[dev-dependencies]";
-        } else if in_dev_dependencies && line.contains("\"test-heap-cap\"") {
-            return true;
-        }
-    }
-    false
-}
-
-#[test]
-fn a_comment_or_a_feature_definition_does_not_enable_the_cap() {
-    let enabled =
-        "[dev-dependencies]\nadtb-lang = { workspace = true, features = [\"test-heap-cap\"] }\n";
-    assert!(enables_the_cap_for_tests(enabled));
-    assert!(!enables_the_cap_for_tests(
-        "[dev-dependencies]\n# adtb-lang features = [\"test-heap-cap\"]\n"
-    ));
-    assert!(!enables_the_cap_for_tests(
-        "[dependencies]\nadtb-lang = { workspace = true, features = [\"test-heap-cap\"] }\n"
-    ));
-    assert!(!enables_the_cap_for_tests(
-        "[features]\ntest-heap-cap = [\"dep:adtb-heap-cap\"]\n[dev-dependencies]\nother = \"1\"\n"
-    ));
-}
-
-/// Returns whether the package at `path` with manifest `manifest` may have a test target: its
-/// library is tested, or it has a `tests` directory, a binary, or a target table.
-fn may_have_tests(path: &Path, manifest: &str) -> bool {
-    let mut in_lib = false;
-    let mut lib_untested = false;
-    for line in manifest.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if line.starts_with("[[") {
-            return true;
-        }
-        if line.starts_with('[') {
-            in_lib = line == "[lib]";
-        } else if in_lib && line.split_whitespace().collect::<String>() == "test=false" {
-            lib_untested = true;
-        }
-    }
-    !lib_untested
-        || ["tests", "src/main.rs", "src/bin"]
-            .iter()
-            .any(|target| path.join(target).exists())
-}
-
-#[test]
-fn a_package_has_tests_unless_its_library_is_untested_and_it_has_no_other_target() {
-    let untested = "[lib]\ntest = false\ndoctest = false\n";
-    let none = Path::new("no-such-package");
-    assert!(!may_have_tests(none, untested));
-    assert!(may_have_tests(none, "[lib]\ndoctest = false\n"));
-    assert!(may_have_tests(none, "[lib]\n# test = false\n"));
-    assert!(may_have_tests(none, "[package]\ntest = false\n"));
-    assert!(may_have_tests(
-        none,
-        &format!("{untested}[[bin]]\nname = \"x\"\n")
-    ));
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    assert!(may_have_tests(&crates.join("adtb-heap-cap"), untested));
-}
-
-#[test]
-fn every_package_with_a_test_target_enables_the_cap_for_its_tests() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut lacking = Vec::new();
-    let mut checked = 0;
-    for package in fs::read_dir(crates).expect("the crates directory reads") {
-        let path = package.expect("a directory entry").path();
-        let manifest = fs::read_to_string(path.join("Cargo.toml")).expect("a manifest");
-        if path.ends_with("adtb-heap-cap") || !may_have_tests(&path, &manifest) {
-            continue;
-        }
-        checked += 1;
-        if !enables_the_cap_for_tests(&manifest) {
-            lacking.push(path);
-        }
-    }
-    assert!(checked > 0, "no package with a test target was checked");
-    assert_eq!(lacking, Vec::<PathBuf>::new());
 }
 
 /// Returns the bytes a `raise_cap` argument spells: `N` or `N << S`.

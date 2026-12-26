@@ -7,14 +7,11 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Cap the heap of a test binary this crate links into.
-test-heap-cap = ["dep:adtb-heap-cap"]
 # Validate kernel terms at the exits of check and of `norm::program`, as a debug build does, and
 # let a process hold each `limit::Limit` to another value.
 testing = []
 
 [dependencies]
-adtb-heap-cap = { workspace = true, optional = true }
 regex = { version = "1.13.1", default-features = false, features = ["std", "unicode"] }
 regex-syntax = { version = "0.8.11", default-features = false, features = ["std", "unicode"] }
 unicode-normalization = { version = "0.1.26", default-features = false }
@@ -23,5 +20,5 @@ unicode-normalization = { version = "0.1.26", default-features = false }
 workspace = true
 
 [dev-dependencies]
-adtb-lang = { path = ".", features = ["test-heap-cap"] }
+adtb-heap-cap.workspace = true
 adtb-testkit.workspace = true

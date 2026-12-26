@@ -72,7 +72,7 @@ tests live in it:
 | `adtb-server` | The server of the wire protocol over `adtb` ([server.md](server.md)): its listeners, its connections on the engine's workers, TLS and authentication | `adtb`, `adtb-sys`, `adtb-wire`, `rustls` |
 | `adtb-client` | The Rust client of the wire protocol over the runtime's socket ops: TLS, the handshake, calls, transactions and request numbers | `adtb-sys`, `adtb-wire`, `rustls` |
 | `adtb-shell` | The `adtb` binary: the shell over a file or a server, `adtb serve`, `adtb describe`, and the commands over a file, `verify`, `backup`, `ledger` and `audit` among them | `adtb`, `adtb-client`, `adtb-lang`, `adtb-server`, `adtb-sys`, `adtb-wire`, `clap`, `jiff`, `zeroize` |
-| `adtb-heap-cap` | The allocator that aborts a test process past its cap of live heap; only tests link it, through the `test-heap-cap` feature | `libc` |
+| `adtb-heap-cap` | The allocator that aborts a test process past its cap of live heap; only test binaries, the programs a test build makes and the `adtb-conformance` runner under its `test-heap-cap` feature link it | `libc` |
 | `adtb-tree-sitter` | The editor grammar of `tools/tree-sitter-adtb`, compiled, and the tests that compare it with `adtb-lang` | `tree-sitter-language`, a C compiler at build time; its tests `adtb-lang`, `adtb-script` and `adtb-testkit` |
 | `adtb-codegen` | Rust code generation from a migration log and bundle files ([kernel.md §8](kernel.md#8-code-generators)) | `adtb-lang` |
 | `adtb-codegen-tests` | The code generated from fixture schemas and bundles, compiled and called over the simulator, and the Rust examples of the user manual, each run as a test; one build script writes both | `adtb`, `adtb-codegen` at build time |

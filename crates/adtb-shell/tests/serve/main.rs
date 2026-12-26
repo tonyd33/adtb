@@ -1,7 +1,7 @@
 //! `adtb serve` run as a child process, the shell connected to it, and a list-append workload
 //! against it under SIGKILL, SIGSTOP and SIGCONT.
 
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 mod served;
 mod workload;

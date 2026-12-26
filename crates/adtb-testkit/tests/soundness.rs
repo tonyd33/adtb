@@ -1,6 +1,8 @@
 //! Typing soundness: every value the reference returns for a well-typed term inhabits the type
 //! the checker gave the term, and every row a statement inserts or deletes inhabits its row type.
 
+extern crate adtb_heap_cap as _;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::ops::Range;

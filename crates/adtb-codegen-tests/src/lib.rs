@@ -2,7 +2,7 @@
 //! examples.
 
 #[cfg(test)]
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 pub mod manual;
 

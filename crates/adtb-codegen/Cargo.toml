@@ -6,12 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Cap the heap of the program.
+testing = ["dep:adtb-heap-cap"]
+
 [dependencies]
 clap.workspace = true
+adtb-heap-cap = { workspace = true, optional = true }
 adtb-lang.workspace = true
 
 [dev-dependencies]
-adtb-lang = { workspace = true, features = ["test-heap-cap"] }
+adtb-codegen = { path = ".", features = ["testing"] }
+adtb-heap-cap.workspace = true
 
 [lints]
 workspace = true

@@ -2,6 +2,8 @@
 //! outcome, every change a write makes is charged, and a grant set admits a statement exactly
 //! when it covers what the statement reads and writes.
 
+extern crate adtb_heap_cap as _;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::check::{Adhoc, check_adhoc};

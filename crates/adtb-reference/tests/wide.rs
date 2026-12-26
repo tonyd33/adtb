@@ -1,5 +1,7 @@
 //! A block of tens of thousands of bindings, evaluated on a 2 MB thread.
 
+extern crate adtb_heap_cap as _;
+
 use std::fmt::Write;
 use std::thread;
 

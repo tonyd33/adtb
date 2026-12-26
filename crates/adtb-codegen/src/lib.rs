@@ -2,6 +2,9 @@
 //! file, error type and typed callables, and the host types of the schema, over the in-process
 //! API of `adtb`.
 
+#[cfg(any(test, feature = "testing"))]
+extern crate adtb_heap_cap as _;
+
 mod emit;
 mod names;
 

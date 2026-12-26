@@ -1,4 +1,4 @@
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 mod common;
 mod memory;

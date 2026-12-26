@@ -1,6 +1,6 @@
 //! The exit status of the `adtb-codegen` binary on a usage error.
 
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 #[test]
 fn a_usage_error_exits_with_one() {

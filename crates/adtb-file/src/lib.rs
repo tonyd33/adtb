@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate adtb_heap_cap as _;
+
 mod formats;
 mod host;
 

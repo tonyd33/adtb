@@ -12,6 +12,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(any(test, feature = "test-heap-cap"))]
+extern crate adtb_heap_cap as _;
+
 pub mod engine;
 pub mod parity;
 pub mod probe;

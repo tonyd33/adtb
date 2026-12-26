@@ -1,5 +1,7 @@
 //! The textual syntax of values: printing, reading at a known type, and versioned documents.
 
+extern crate adtb_heap_cap as _;
+
 use std::collections::BTreeSet;
 
 use adtb_lang::textual::Form;

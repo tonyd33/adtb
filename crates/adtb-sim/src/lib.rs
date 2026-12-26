@@ -1,6 +1,9 @@
 //! Simulated storage, clock, randomness and scheduler, with fault injection.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate adtb_heap_cap as _;
+
 macro_rules! trace {
     ($trace:expr, $($line:tt)+) => {
         writeln!($trace, $($line)+).expect("a trace accepts every write")

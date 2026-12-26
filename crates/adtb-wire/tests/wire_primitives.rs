@@ -1,4 +1,4 @@
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 use adtb_wire::wire::{Error, Limits, Position, Reader, Version, Writer};
 

@@ -1,6 +1,8 @@
 //! The editor grammar agrees with adtb-lang on which texts parse, and its external scanner agrees
 //! with the generated parser on the external tokens.
 
+extern crate adtb_heap_cap as _;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

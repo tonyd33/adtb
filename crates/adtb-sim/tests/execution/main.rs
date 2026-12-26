@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 mod checked_registration;
 mod checks;
 mod constraints;

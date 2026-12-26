@@ -1,5 +1,8 @@
 //! Run the `adtb` shell: parse its flags, open or create the file and read texts.
 
+#[cfg(any(test, feature = "testing"))]
+extern crate adtb_heap_cap as _;
+
 mod describe;
 mod ledger;
 mod printed;

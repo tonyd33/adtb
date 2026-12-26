@@ -1,6 +1,6 @@
 //! The `adtb` binary run against a real database file.
 
-extern crate adtb_lang as _;
+extern crate adtb_heap_cap as _;
 
 use adtb_testkit::scratch::Scratch;
 use std::io::{Read, Write};

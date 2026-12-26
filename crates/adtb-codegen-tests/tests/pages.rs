@@ -1,5 +1,7 @@
 //! The Rust examples of the manual's pages, each run as a test.
 
+extern crate adtb_heap_cap as _;
+
 #[expect(
     dead_code,
     reason = "goes if the manual's examples use every item their bundle generates"

@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 use adtb_lang::types::{Base, Ctors, Fields, Ty};
 use adtb_reference::Value;
 use adtb_testkit::fixture::{Fixture, int, key, set, text};

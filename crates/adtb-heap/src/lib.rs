@@ -1,6 +1,9 @@
 //! Row versions in heaps, their history and vacuum, and structural verification.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate adtb_heap_cap as _;
+
 mod btree;
 mod consumed;
 pub mod heap;

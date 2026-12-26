@@ -1,6 +1,6 @@
 //! Every `unsafe` block of the engine, and the runtime interfaces: I/O, clock, threads, entropy.
 
-#[cfg(feature = "test-heap-cap")]
+#[cfg(test)]
 extern crate adtb_heap_cap as _;
 
 pub mod buf;

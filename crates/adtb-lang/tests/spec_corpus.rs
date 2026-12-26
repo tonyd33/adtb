@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 use std::fs;
 use std::path::Path;
 

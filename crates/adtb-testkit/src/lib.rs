@@ -4,6 +4,9 @@
 //! and runs of a simulation, which need `adtb-sim` and `adtb-sys`.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate adtb_heap_cap as _;
+
 #[cfg(feature = "sim")]
 pub mod admission;
 #[cfg(feature = "sim")]

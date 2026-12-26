@@ -25,7 +25,7 @@ dependencies = [
 name = "adtb-client"
 version = "0.1.0"
 dependencies = [
- "adtb-lang",
+ "adtb-heap-cap",
  "adtb-sys",
  "adtb-wire",
  "rustls",
@@ -35,6 +35,8 @@ dependencies = [
 name = "adtb-codegen"
 version = "0.1.0"
 dependencies = [
+ "adtb-codegen",
+ "adtb-heap-cap",
  "adtb-lang",
  "clap",
 ]
@@ -45,6 +47,7 @@ version = "0.1.0"
 dependencies = [
  "adtb",
  "adtb-codegen",
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-sim",
  "adtb-simkit",
@@ -58,6 +61,7 @@ dependencies = [
  "adtb",
  "adtb-client",
  "adtb-conformance",
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-reference",
  "adtb-script",
@@ -95,6 +99,7 @@ dependencies = [
 name = "adtb-file"
 version = "0.1.0"
 dependencies = [
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-sys",
  "unicode-normalization",
@@ -104,7 +109,7 @@ dependencies = [
 name = "adtb-heap"
 version = "0.1.0"
 dependencies = [
- "adtb-lang",
+ "adtb-heap-cap",
  "adtb-sim",
  "adtb-store",
  "adtb-sys",
@@ -123,7 +128,6 @@ name = "adtb-lang"
 version = "0.1.0"
 dependencies = [
  "adtb-heap-cap",
- "adtb-lang",
  "adtb-testkit",
  "regex",
  "regex-syntax",
@@ -135,6 +139,7 @@ name = "adtb-reference"
 version = "0.1.0"
 dependencies = [
  "adtb-file",
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-testkit",
  "icu_casemap",
@@ -154,7 +159,7 @@ name = "adtb-server"
 version = "0.1.0"
 dependencies = [
  "adtb",
- "adtb-lang",
+ "adtb-heap-cap",
  "adtb-sys",
  "adtb-testkit",
  "adtb-wire",
@@ -167,6 +172,7 @@ version = "0.1.0"
 dependencies = [
  "adtb",
  "adtb-client",
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-server",
  "adtb-sys",
@@ -213,6 +219,7 @@ name = "adtb-simkit"
 version = "0.1.0"
 dependencies = [
  "adtb",
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-sim",
  "adtb-testkit",
@@ -240,7 +247,6 @@ name = "adtb-sys"
 version = "0.1.0"
 dependencies = [
  "adtb-heap-cap",
- "adtb-sys",
  "io-uring",
  "libc",
  "loom",
@@ -268,6 +274,7 @@ dependencies = [
 name = "adtb-tree-sitter"
 version = "0.1.0"
 dependencies = [
+ "adtb-heap-cap",
  "adtb-lang",
  "adtb-script",
  "adtb-testkit",
@@ -281,7 +288,7 @@ dependencies = [
 name = "adtb-wire"
 version = "0.1.0"
 dependencies = [
- "adtb-lang",
+ "adtb-heap-cap",
  "adtb-testkit",
  "hmac",
  "pbkdf2",

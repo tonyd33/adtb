@@ -14,8 +14,8 @@
 //! `threads-required` in `.config/nextest.toml` of at least its cap divided by [`DEFAULT_CAP`],
 //! rounded up.
 //!
-//! Linking this crate installs the allocator, except under Miri. Test builds link it through the
-//! `test-heap-cap` feature of `adtb-lang` or `adtb-sys`.
+//! Linking this crate installs the allocator, except under Miri. Each test binary links it by
+//! naming it, and so does each program a test starts, under a feature of the program.
 //!
 //! The allocator's first use sets the process's soft `RLIMIT_CORE` to zero, so a crash of any kind
 //! dumps no core.

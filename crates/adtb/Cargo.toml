@@ -38,7 +38,7 @@ workspace = true
 adtb-exec = { workspace = true, features = ["testing"] }
 adtb-heap = { workspace = true, features = ["testing"] }
 adtb-heap-cap.workspace = true
-adtb-lang = { workspace = true, features = ["test-heap-cap", "testing"] }
+adtb-lang = { workspace = true, features = ["testing"] }
 adtb-reference.workspace = true
 adtb-sim.workspace = true
 adtb-store = { workspace = true, features = ["testing"] }

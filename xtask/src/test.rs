@@ -135,15 +135,7 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
     let [nextest_listing] = others.as_slice() else {
         return Err(format!("{STEP}: nextest wrote no one listing: {others:?}"));
     };
-    let listing: serde_json::Value = serde_json::from_str(nextest_listing)
-        .map_err(|e| format!("{STEP}: nextest's listing is no JSON: {e}"))?;
-    let binaries: Vec<String> = listing["rust-binaries"]
-        .as_object()
-        .ok_or_else(|| format!("{STEP}: nextest's listing has no `rust-binaries`"))?
-        .values()
-        .filter_map(|binary| binary["binary-path"].as_str().map(str::to_owned))
-        .collect();
-    write_listing(workspace, &binaries)?;
+    write_listing(workspace, &listed_binaries(nextest_listing)?)?;
     for (path, bytes) in [
         (&built.binaries, nextest_listing.as_bytes()),
         (&built.metadata, cargo_metadata.as_slice()),
@@ -151,6 +143,32 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         write(path, bytes)?;
     }
     Ok(listed.stderr)
+}
+
+/// Returns the path of each test binary, then of each program built beside them, in nextest's
+/// listing `text`.
+fn listed_binaries(text: &str) -> Result<Vec<String>, String> {
+    let listing: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("{STEP}: nextest's listing is no JSON: {e}"))?;
+    let lacks = |what: &str| format!("{STEP}: nextest's listing has no `{what}`");
+    let path = |value: &serde_json::Value, what| {
+        let path = value.as_str().map(str::to_owned);
+        path.ok_or_else(|| lacks(what))
+    };
+    let tests = listing["rust-binaries"].as_object();
+    let mut binaries = (tests.ok_or_else(|| lacks("rust-binaries"))?.values())
+        .map(|binary| path(&binary["binary-path"], "binary-path"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let build = &listing["rust-build-meta"];
+    let target = path(&build["target-directory"], "target-directory")?;
+    let programs = build["non-test-binaries"].as_object();
+    for program in (programs.ok_or_else(|| lacks("non-test-binaries"))?.values())
+        .flat_map(|of| of.as_array().into_iter().flatten())
+        .filter(|program| program["kind"] == "bin-exe")
+    {
+        binaries.push(format!("{target}/{}", path(&program["path"], "path")?));
+    }
+    Ok(binaries)
 }
 
 /// Returns the build [`build`] makes, which writes nextest's listing and cargo's messages.
@@ -175,8 +193,8 @@ struct Built {
     binaries: PathBuf,
     /// The workspace's `cargo metadata`.
     metadata: PathBuf,
-    /// The path of each test binary, one to a line, which the test of every test binary's heap
-    /// cap reads.
+    /// The path of each test binary and of each program built beside them, one to a line, which
+    /// the test of every test binary's heap cap reads.
     listing: PathBuf,
 }
 
@@ -407,10 +425,11 @@ mod cap_tests {
     use std::process::Command;
 
     use crate::listing;
+    use crate::sets;
     use crate::workspace::Workspace;
 
-    /// Returns the paths of the test binaries of `workspace` that do not abort at a one byte cap,
-    /// building them first unless `ADTB_TEST_BINARIES` names their listing, a path to a line.
+    /// Returns the paths of the test binaries of `workspace`, and of the programs their build makes,
+    /// that do not abort at a one byte cap, building them first unless `ADTB_TEST_BINARIES` names their listing, a path to a line.
     ///
     /// # Panics
     ///
@@ -444,12 +463,8 @@ mod cap_tests {
                     "cargo nextest list fails: {}",
                     String::from_utf8_lossy(&listed.stderr)
                 );
-                String::from_utf8_lossy(&listed.stdout)
-                    .split("\"binary-path\":\"")
-                    .skip(1)
-                    .filter_map(|rest| rest.split('"').next())
-                    .map(str::to_owned)
-                    .collect()
+                super::listed_binaries(&String::from_utf8_lossy(&listed.stdout))
+                    .unwrap_or_else(|e| panic!("{e}"))
             }
         };
         assert!(!binaries.is_empty(), "no test binary is listed");
@@ -469,6 +484,7 @@ mod cap_tests {
             "json",
             "--cargo-quiet",
         ])
+        .args(sets::FEATURES)
         .env_remove("NEXTEST_PROFILE");
         list
     }

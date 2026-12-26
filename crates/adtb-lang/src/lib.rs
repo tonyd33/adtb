@@ -1,7 +1,7 @@
 //! The language front end: lexer, parser, checker, schema evolution and the typed kernel. No I/O.
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "test-heap-cap")]
+#[cfg(test)]
 extern crate adtb_heap_cap as _;
 
 pub mod analysis;

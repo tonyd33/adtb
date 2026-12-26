@@ -1,6 +1,8 @@
 //! The textual syntax over a value type of its own: every form prints in its literal syntax
 //! and reads back as printed.
 
+extern crate adtb_heap_cap as _;
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 

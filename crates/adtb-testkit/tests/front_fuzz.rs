@@ -1,3 +1,5 @@
+extern crate adtb_heap_cap as _;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::thread;

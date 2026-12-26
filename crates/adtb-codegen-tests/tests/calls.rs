@@ -2,6 +2,8 @@
 //! agrees with the ad hoc text of the same query, and the generated ids and ordinals agree with
 //! those the database assigns.
 
+extern crate adtb_heap_cap as _;
+
 use adtb_simkit::api;
 use adtb_testkit::process::once;
 
