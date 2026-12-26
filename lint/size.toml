@@ -37,7 +37,7 @@
 
 [test]
 "crates/adtb-client" = 7
-"crates/adtb" = 206141
+"crates/adtb" = 206210
 "crates/adtb-codegen" = 1010
 "crates/adtb-codegen-tests" = 4584
 "crates/adtb-conformance" = 88423
