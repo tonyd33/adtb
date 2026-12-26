@@ -13,7 +13,7 @@ adtb-wire.workspace = true
 rustls.workspace = true
 
 [dev-dependencies]
-adtb-testkit.workspace = true
+adtb-testkit = { workspace = true, features = ["testing"] }
 adtb-heap-cap.workspace = true
 
 [lints]

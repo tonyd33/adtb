@@ -7,14 +7,14 @@ license.workspace = true
 publish = false
 
 [features]
-sim = ["dep:adtb-sim", "dep:adtb-sys"]
+# Sample the hits of the memos of `adtb-lang` under the nextest profile `deep`.
+testing = ["adtb-lang/testing"]
 
 [dependencies]
-adtb-lang = { workspace = true, features = ["testing"] }
+adtb-lang.workspace = true
 adtb-reference.workspace = true
-adtb-script.workspace = true
-adtb-sim = { workspace = true, optional = true }
-adtb-sys = { workspace = true, optional = true }
+adtb-sim.workspace = true
+adtb-sys.workspace = true
 libc = "0.2.186"
 ring = "0.17.14"
 unicode-normalization = { version = "0.1.26", default-features = false }
@@ -23,7 +23,7 @@ unicode-normalization = { version = "0.1.26", default-features = false }
 adtb-heap-cap.workspace = true
 adtb = { workspace = true, features = ["testing"] }
 adtb-conformance.workspace = true
-adtb-testkit = { path = ".", features = ["sim"] }
+adtb-testkit = { path = ".", features = ["testing"] }
 
 [lints]
 workspace = true

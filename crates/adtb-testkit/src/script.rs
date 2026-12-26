@@ -5,8 +5,6 @@
 //! them, follow a `----` line, one per line, unindented, and end at a blank line, a comment or the
 //! next directive. Lines starting with `#` between directives are comments.
 
-#![forbid(unsafe_code)]
-
 use std::fmt;
 use std::fs;
 use std::io;
@@ -162,8 +160,8 @@ pub enum Rows {
 /// `starts` accepts as a directive.
 pub fn blocks(
     text: &str,
-    starts: impl Fn(&str) -> bool,
-    takes_rows: impl Fn(&str) -> Rows,
+    starts: &dyn Fn(&str) -> bool,
+    takes_rows: &dyn Fn(&str) -> Rows,
 ) -> Result<Vec<Block>, Unread> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
@@ -235,7 +233,7 @@ pub fn conformance_blocks(text: &str) -> Result<Vec<Block>, Unread> {
         Some(Kind::Run { .. }) => Rows::Optional,
         _ => Rows::Never,
     };
-    blocks(text, |line| kind(line).is_some(), takes_rows)
+    blocks(text, &|line| kind(line).is_some(), &takes_rows)
 }
 
 /// Returns the script the conformance file `text` holds.

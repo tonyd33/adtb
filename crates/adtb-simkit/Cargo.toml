@@ -10,7 +10,7 @@ publish = false
 adtb = { workspace = true, features = ["testing"] }
 adtb-lang = { workspace = true, features = ["testing"] }
 adtb-sim.workspace = true
-adtb-testkit = { workspace = true, features = ["sim"] }
+adtb-testkit = { workspace = true, features = ["testing"] }
 
 [dev-dependencies]
 adtb-heap-cap.workspace = true

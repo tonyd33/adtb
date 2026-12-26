@@ -56,9 +56,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   every time anew, the crate index entry of each locked crate into `target/deny`, failing with
   their output when either fails; then every stage starts at once, and
   the dependency policy stage runs offline on that index, so it fails on a crate yanked since. Clippy lints the workspace with every target, then, with `-p`, every
-  member but `adtb-simkit`, `adtb-testkit` and `adtb-codegen-tests`, without test targets and with no feature of any
+  member but `adtb-simkit` and `adtb-codegen-tests`, without test targets and with no feature of any
   member on, so a crate that compiles or lints clean only with test features fails it; a feature one
-  of those three uses and does not declare is found by building it alone. No test-support crate is
+  of those two uses and does not declare is found by building it alone. No test-support crate is
   linted alone, so nothing finds a feature of an outside crate that one uses and does not declare. One build stage builds the
   test binaries and, in the same graph, the conformance runner and the `adtb` binary they start,
   with `adtb-shell`'s `testing` feature: no stage runs the binary as shipped, which the `nix` job of

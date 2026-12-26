@@ -1,41 +1,34 @@
 //! The engine-free helpers the tests share: fixtures, generators, sweep sizes, byte damage, the
-//! storage design's mark table and the isolation checker. The `sim` feature adds the crash loops,
-//! failure searches, the choice of the host's I/O backends, the loading of rows through a session
-//! and runs of a simulation, which need `adtb-sim` and `adtb-sys`.
+//! storage design's mark table, the isolation checker, the crash loops, failure searches, the choice
+//! of the host's I/O backends, the loading of rows through a session, runs of a simulation and the
+//! reader of conformance files and engine scripts.
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
 extern crate adtb_heap_cap as _;
 
-#[cfg(feature = "sim")]
 pub mod admission;
-#[cfg(feature = "sim")]
 pub mod backends;
 pub mod cases;
 pub mod certs;
-#[cfg(feature = "sim")]
 pub mod common;
 pub mod corpus;
-#[cfg(feature = "sim")]
 pub mod crash;
 pub mod damage;
 pub mod draw;
-#[cfg(feature = "sim")]
 pub mod entropy;
 pub mod fixture;
 pub mod fuzz;
 pub mod inhabit;
 pub mod isolation;
-#[cfg(feature = "sim")]
 pub mod load;
 pub mod marks;
-#[cfg(feature = "sim")]
 pub mod process;
 pub mod profile;
 pub mod running;
 pub mod schemas;
 pub mod scratch;
-#[cfg(feature = "sim")]
+pub mod script;
 pub mod search;
 pub mod sections;
 pub mod seeds;

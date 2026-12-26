@@ -8,11 +8,11 @@ use std::path::Path;
 use adtb_lang::ast::AdhocItem;
 use adtb_lang::check::schema_migration;
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
-use adtb_script::{Kind, conformance_scripts};
 
 use crate::Rng;
 use crate::cases::Case;
 use crate::fixture::Fixture;
+use crate::script::{self, Kind, conformance_scripts};
 
 /// A conformance script of one module whose writes the reference accepts.
 #[derive(Clone, Debug)]
@@ -60,7 +60,7 @@ impl Script {
     /// Returns the case script `name` of the conformance file `script`, or `None` when its
     /// schema is not one module or generates values other than sequences, it holds no query a
     /// case can ask, or the reference refuses its schema or a write.
-    fn read(name: String, script: &adtb_script::Script) -> Option<Script> {
+    fn read(name: String, script: &script::Script) -> Option<Script> {
         let mut schema = None;
         let mut load = Vec::new();
         let mut queries = Vec::new();

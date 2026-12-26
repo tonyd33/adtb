@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use adtb_script::{Rows, blocks};
+use adtb_testkit::script::{Rows, blocks};
 
 use super::checked::Checked;
 use super::fail;
@@ -632,7 +632,7 @@ pub(super) fn script(root: &Path, path: &Path) -> Result<Vec<Step>, String> {
 fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, String> {
     let at = shown(root, path);
     let text = fs::read_to_string(path).map_err(|e| format!("{at}: {e}"))?;
-    let found = blocks(&text, starts, takes_rows)
+    let found = blocks(&text, &starts, &takes_rows)
         .map_err(|u| format!("{at}:{}: {}", u.line(), u.message()))?;
     let mut out = Vec::new();
     for b in found {

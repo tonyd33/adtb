@@ -72,11 +72,11 @@ const AS_BUILT: [Stage; 2] = [Stage::Clippy, Stage::Build];
 /// The flag of `xtask stage clippy` that builds into `clippy` under the target directory.
 const OWN_TARGET: &str = "--own-target";
 
-/// The members clippy lints with the test targets alone. None ships, and each has the engine or
-/// its front end built once more: `adtb-simkit` and `adtb-testkit` turn test features on, and the
-/// build script of `adtb-codegen-tests` runs the generator. A feature one uses and does not declare
-/// is found by building it alone.
-const WITH_TESTS: [&str; 3] = ["adtb-codegen-tests", "adtb-simkit", "adtb-testkit"];
+/// The members clippy lints with the test targets alone. Neither ships, and each has the engine or
+/// its front end built once more: `adtb-simkit` turns test features on, and the build script of
+/// `adtb-codegen-tests` runs the generator. A feature one uses and does not declare is found by
+/// building it alone.
+const WITH_TESTS: [&str; 2] = ["adtb-codegen-tests", "adtb-simkit"];
 
 /// The nextest slots each damage search test holds.
 const DAMAGE_SLOTS: usize = 4;

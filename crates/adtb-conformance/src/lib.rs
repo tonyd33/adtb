@@ -36,9 +36,9 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
 use adtb_reference::{Abort, Database, Disk, Interpreter, Rejection, Supply, Value, textual};
-use adtb_script::{ReasonField, Unread};
+use adtb_testkit::script::{ReasonField, Unread};
 
-pub use adtb_script::{Directive, Kind, Script, directive_words};
+pub use adtb_testkit::script::{Directive, Kind, Script, directive_words};
 pub use engine::{migrations, run_engine, run_engine_in};
 
 /// A directive whose outcome differs from its script, or a script the runner cannot read.
@@ -150,7 +150,7 @@ fn refused(line: usize, message: String, reason: &str, detail: &str) -> Differen
 
 /// Returns the script the conformance file `text` holds.
 pub fn parse(text: &str) -> Result<Script, Difference> {
-    adtb_script::parse(text).map_err(unread)
+    adtb_testkit::script::parse(text).map_err(unread)
 }
 
 /// Returns the difference of a script the reader cannot read.
@@ -581,7 +581,7 @@ fn shown_text(s: &str) -> String {
 
 /// Returns how reason `got`, in textual syntax, differs from each field `want` lists, if it does.
 pub(crate) fn unlisted(want: &[ReasonField], got: &str) -> Option<String> {
-    let (_, fields) = adtb_script::reason(got).unwrap_or_default();
+    let (_, fields) = adtb_testkit::script::reason(got).unwrap_or_default();
     want.iter().find_map(|ReasonField { name, value }| {
         match fields.iter().find(|f| f.name == *name) {
             Some(f) if f.value == *value => None,

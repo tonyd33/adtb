@@ -2,14 +2,14 @@
 
 use std::fs;
 
-use adtb_script::{Block, Unread};
+use adtb_testkit::script::{Block, Unread};
 
 use super::{Case, Edit, Format, shown};
 
 fn blocks(format: Format, text: &str) -> Result<Vec<Block>, String> {
     let unread = |u: Unread| format!("{}: {}", u.line(), u.message());
     match format {
-        Format::Conformance => adtb_script::conformance_blocks(text).map_err(unread),
+        Format::Conformance => adtb_testkit::script::conformance_blocks(text).map_err(unread),
         #[cfg(feature = "scripts")]
         Format::Scripts => crate::scripted::blocks(text).map_err(unread),
         #[cfg(not(feature = "scripts"))]

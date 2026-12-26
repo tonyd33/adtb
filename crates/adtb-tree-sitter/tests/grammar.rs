@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use adtb_lang::parse::{MAX_DEPTH, Options, parse_example};
-use adtb_script::conformance_scripts;
 use adtb_testkit::fuzz::{case, spec_corpus};
 use adtb_testkit::profile::{assert_reached, sweep};
+use adtb_testkit::script::conformance_scripts;
 use adtb_testkit::spec::{Block, blocks};
 use tree_sitter::Parser;
 

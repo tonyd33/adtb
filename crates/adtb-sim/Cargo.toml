@@ -23,7 +23,7 @@ adtb-server.workspace = true
 adtb-wire.workspace = true
 adtb-store = { workspace = true, features = ["testing"] }
 adtb-simkit.workspace = true
-adtb-testkit = { workspace = true, features = ["sim"] }
+adtb-testkit = { workspace = true, features = ["testing"] }
 arrow-ipc = "=60.1.0"
 arrow-array = "=60.1.0"
 arrow-schema = "=60.1.0"

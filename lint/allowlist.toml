@@ -383,6 +383,7 @@
 "crates/adtb-store/src/storage/verify.rs" = 2
 "crates/adtb-store/src/test_world/mod.rs" = 10
 "crates/adtb-store/src/testing.rs" = 30
+"crates/adtb-testkit/src/profile.rs" = 2
 "crates/adtb/src/api/entered.rs" = 1
 "crates/adtb/src/api/error.rs" = 1
 "crates/adtb/src/api/expiry.rs" = 1
@@ -487,7 +488,6 @@
 "crates/adtb-lang/src/span/file_id.rs" = 1
 "crates/adtb-lang/src/types.rs" = 1
 "crates/adtb-reference/src/eval.rs" = 4
-"crates/adtb-script/src/lib.rs" = 2
 "crates/adtb-shell/src/session.rs" = 1
 "crates/adtb-sim/src/plan.rs" = 1
 "crates/adtb-sim/src/rng.rs" = 1
@@ -511,6 +511,7 @@
 "crates/adtb-sys/src/runtime/mod.rs" = 2
 "crates/adtb-testkit/src/crash.rs" = 3
 "crates/adtb-testkit/src/rng.rs" = 1
+"crates/adtb-testkit/src/script.rs" = 2
 "crates/adtb-wire/src/wire/primitives.rs" = 1
 "crates/adtb/src/api/admitted.rs" = 1
 "crates/adtb/src/api/server/task.rs" = 1

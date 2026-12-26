@@ -30,9 +30,16 @@ pub fn every_case() -> bool {
 
 /// Sample the hits of the front end's memos in this process from now on under the nextest profile
 /// `deep`.
+///
+/// # Panics
+///
+/// Under `deep`, in a build without the `testing` feature.
 pub fn sample_memos() {
     if is("deep") {
+        #[cfg(feature = "testing")]
         adtb_lang::sampled::sample_hits();
+        #[cfg(not(feature = "testing"))]
+        panic!("adtb-testkit is built without `testing`, so no memo can be sampled");
     }
 }
 

@@ -21,4 +21,4 @@ workspace = true
 
 [dev-dependencies]
 adtb-heap-cap.workspace = true
-adtb-testkit.workspace = true
+adtb-testkit = { workspace = true, features = ["testing"] }

@@ -22,12 +22,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use adtb_script::{Entry, ReasonField, case_name};
+use adtb_testkit::script::{Entry, ReasonField, case_name};
 
 use crate::parity::{Export, Tally};
 use crate::{Compared, Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
-pub use adtb_script::shown;
+pub use adtb_testkit::script::shown;
 
 pub use child::{decode, encode};
 pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
@@ -291,7 +291,7 @@ fn walk(corpus: &Corpus, dir: &Path, files: &mut Vec<PathBuf>, problems: &mut Ve
                 .is_some_and(|n| names.contains(&n))
     };
     let skip = |path: &Path| scripts && at_root_in(&NOT_AREAS, path);
-    adtb_script::walk(dir, &skip, &mut |entry| match entry {
+    adtb_testkit::script::walk(dir, &skip, &mut |entry| match entry {
         Entry::Case(path) => files.push(path),
         Entry::Other(path) if scripts && !at_root_in(&NOT_SCRIPTS, &path) => {
             problems.push(Found::at(
@@ -676,7 +676,7 @@ fn conformance(
 /// `detail` of constructor `got`: the constructor and the value of each field it lists, or `None`
 /// when `detail` lacks one.
 fn restated(reason: &str, fields: &[ReasonField], got: &str, detail: &str) -> Option<Rewrite> {
-    let (_, values) = adtb_script::reason(detail)?;
+    let (_, values) = adtb_testkit::script::reason(detail)?;
     let listed = fields
         .iter()
         .map(|field| {
@@ -685,8 +685,8 @@ fn restated(reason: &str, fields: &[ReasonField], got: &str, detail: &str) -> Op
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Rewrite::Refusal {
-        want: adtb_script::reason_text(reason, fields),
-        got: adtb_script::reason_text(got, &listed),
+        want: adtb_testkit::script::reason_text(reason, fields),
+        got: adtb_testkit::script::reason_text(got, &listed),
     })
 }
 

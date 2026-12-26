@@ -366,7 +366,7 @@ mod wire;
 use std::time::Duration;
 
 use crate::runner::shown;
-use adtb_script::{Block, Unread};
+use adtb_testkit::script::{Block, Unread};
 
 /// A size of an open that `option` sets.
 #[derive(Clone, Copy, Debug)]
@@ -569,7 +569,7 @@ struct Step {
 
 /// Returns the blocks of the engine script `text`.
 pub(crate) fn blocks(text: &str) -> Result<Vec<Block>, Unread> {
-    adtb_script::blocks(text, read::starts, read::takes_rows)
+    adtb_testkit::script::blocks(text, &read::starts, &read::takes_rows)
 }
 
 pub use read::directive_words;

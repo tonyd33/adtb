@@ -17,7 +17,7 @@ adtb-heap-cap.workspace = true
 adtb-lang.workspace = true
 adtb-sim.workspace = true
 adtb-simkit.workspace = true
-adtb-testkit = { workspace = true, features = ["sim"] }
+adtb-testkit = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
