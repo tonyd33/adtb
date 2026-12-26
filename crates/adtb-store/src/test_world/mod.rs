@@ -1,5 +1,8 @@
 //! Hold the page size, file name and options of pager tests, and the component world they build.
 
+#[cfg(not(test))]
+mod instances;
+
 #[cfg(test)]
 pub use adtb_testkit::process::finished;
 

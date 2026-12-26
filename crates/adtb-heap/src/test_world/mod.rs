@@ -2,6 +2,8 @@
 
 pub mod fixture;
 pub mod history;
+#[cfg(not(test))]
+mod instances;
 pub mod recovery;
 pub mod rows;
 

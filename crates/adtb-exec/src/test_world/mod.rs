@@ -1,5 +1,8 @@
 //! Record what the scheduler's test calls did, and run a test body on the simulator.
 
+#[cfg(not(test))]
+mod instances;
+
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
