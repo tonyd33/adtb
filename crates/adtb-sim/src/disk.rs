@@ -1005,6 +1005,8 @@ mod sparse {
 
     const CHUNK: usize = 1 << 16;
 
+    static ZEROS: [u8; CHUNK] = [0; CHUNK];
+
     /// Invariants:
     /// - No byte of a chunk at or past `len` is nonzero.
     #[derive(Clone, Debug, Default)]
@@ -1020,7 +1022,7 @@ mod sparse {
                 chunks: BTreeMap::new(),
             };
             for (n, part) in bytes.chunks(CHUNK).enumerate() {
-                if part.iter().any(|&b| b != 0) {
+                if part != &ZEROS[..part.len()] {
                     let mut chunk = vec![0; CHUNK];
                     chunk[..part.len()].copy_from_slice(part);
                     s.chunks.insert(n, Arc::new(chunk));
@@ -1043,10 +1045,9 @@ mod sparse {
             while !rest.is_empty() {
                 let (n, within) = (at / CHUNK, at % CHUNK);
                 let take = rest.len().min(CHUNK - within);
-                let zeros = rest[..take].iter().all(|&b| b == 0);
                 if let Some(chunk) = self.chunks.get_mut(&n) {
                     Arc::make_mut(chunk)[within..within + take].copy_from_slice(&rest[..take]);
-                } else if !zeros {
+                } else if rest[..take] != ZEROS[..take] {
                     let mut chunk = vec![0; CHUNK];
                     chunk[within..within + take].copy_from_slice(&rest[..take]);
                     self.chunks.insert(n, Arc::new(chunk));
