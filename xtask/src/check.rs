@@ -418,7 +418,7 @@ pub(crate) fn stage(
     let threads = test_threads(threads);
     match stage {
         Stage::Clippy => clippy(workspace, name, own_target),
-        Stage::Lint => lint::run(&workspace.root, None, false),
+        Stage::Lint => lint::run(workspace, None, false),
         Stage::Build => test::build(workspace).and_then(|output| {
             std::io::stderr()
                 .write_all(&output)

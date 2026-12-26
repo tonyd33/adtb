@@ -224,7 +224,7 @@ fn main() -> ExitCode {
         ),
         Task::Watch { node, command } => nodes::watch(node, &command),
         Task::Lint { against, counts } => {
-            lint::run(&Workspace::find()?.root, against.as_deref(), counts)
+            lint::run(&Workspace::find()?, against.as_deref(), counts)
         }
         Task::Size { against, counts } => {
             size::run(&Workspace::find()?, against.as_deref(), counts)

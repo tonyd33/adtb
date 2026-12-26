@@ -158,6 +158,9 @@ pub(super) const STORAGE: &str = "adtb-sim::storage";
 
 pub(super) const DAMAGE: &str = "damage";
 
+/// The number of the lint, which voids the results it holds as well.
+pub(super) const LINT: u32 = 1;
+
 /// Returns the table, `tests` being the test binaries of the workspace, each with its member. Raise
 /// a node's number to void every record of it.
 pub(super) fn table(tests: Vec<(String, String)>) -> Table {
@@ -175,7 +178,11 @@ pub(super) fn table(tests: Vec<(String, String)>) -> Table {
         node(id, number, files.chain([links(member)]).collect())
     };
     let mut nodes = vec![
-        node("lint", 1, vec![path("crates"), path("lint"), path("xtask")]),
+        node(
+            "lint",
+            LINT,
+            vec![path("crates"), path("lint"), path("xtask")],
+        ),
         node(
             "docs",
             1,

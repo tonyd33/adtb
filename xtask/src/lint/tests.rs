@@ -7,7 +7,7 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("the fixture {} is read: {e}", path.display()))
 }
 
-fn rule(query: &str, rows: &[(&str, Kind)]) -> Rule {
+pub(super) fn rule(query: &str, rows: &[(&str, Kind)]) -> Rule {
     Rule {
         query: query.to_owned(),
         include: Vec::new(),
@@ -50,6 +50,16 @@ fn counts(entries: &[(&str, &str, u64)]) -> Counts {
             .insert(file.to_owned(), n);
     }
     counts
+}
+
+/// Add the values of `output`, tql's JSON, to `tally`, as a run that holds no result does.
+fn apply(
+    rule: &Rule,
+    known: &BTreeSet<&str>,
+    output: &[u8],
+    tally: &mut Tally,
+) -> Result<(), String> {
+    super::apply(rule, known, &results(output)?, tally)
 }
 
 fn applied(rule: &Rule, known: &[&str], name: &str) -> Result<Tally, String> {
@@ -169,7 +179,7 @@ fn an_unnamed_value_of_a_rule_with_several_rows_is_refused() {
     let engine = rule("engine.tql", &[("a", Kind::Ratchet), ("b", Kind::Ratchet)]);
     assert_eq!(
         applied(&engine, &["a", "b"], "engine.json"),
-        Err("crates/a/src/lib.rs: an unnamed value of a rule with several rows".to_owned())
+        Err("crates/a/src/b.rs: an unnamed value of a rule with several rows".to_owned())
     );
 }
 
@@ -688,7 +698,7 @@ fn a_module_a_gate_holds_its_file_and_every_file_below_it() {
     }
     let of = |pattern: &str, gate: gated::Gate| {
         let files = glob::files(&root, &[pattern.to_owned()], &[]).expect("the pattern matches");
-        gated::gated_files(&root, &files, gate)
+        gated::Sources::new(&root).gated_files(&files, gate)
     };
     let a = of("crates/a/**/*.rs", cfg::names_testing);
     let tested = of("crates/a/**/*.rs", cfg::gated);

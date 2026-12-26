@@ -12,6 +12,9 @@ module and headed with its name and the grammar, as `lint/Gates.tql` is. The run
   alias, a method on an inferred type or a call inside a macro escapes it;
   `capability-names.tql` catches the renames of the capability names. A query's header comment
   names each row and what it counts.
+- A query's result for a file is a function of the query, the modules under `lint/`, `tql` and that
+  file's path and text: the runner holds it until one of them changes. tql 0.4.0 has no way to read
+  another file; a version that has one needs such a query run whole.
 - A row a query emits that `rules.toml` does not declare is refused.
 - Each row declares its `kind`, `why` (the harm it stops, one sentence) and `fix` (what to write
   instead, naming the rewrites that do not count as a fix). `cargo xtask lint` prints both once

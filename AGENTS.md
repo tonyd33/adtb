@@ -78,6 +78,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   the check, with the same change times, their directories' too, so an edit undone meanwhile leaves none. A check holds `target/check.lock` to its end, and a second one in the target directory fails at once. It removes the record when the node starts, and runs a node with no record, one it cannot read or an input it
   cannot place. It prints which nodes it skips and why each other one runs. In `times.tsv` a skipped
   one has a row `skipped` with no cost, and a suite that skipped a binary is `partial`. Raise a node's number to void its records in every workspace.
+  The lint holds a result of each query for each file under `target/nodes/held`, with the hash of the file, of the query, of every module under `lint/` and of
+  `tql`, and runs a query only over the files it holds none for; the files a rule is about are found anew each time. A typed `cargo xtask lint` reads and
+  writes them too. A result that does not read, of a file that does not parse or of one written while the lint ran is not held, and `--all` removes them all first.
   A test that reads a file of the checkout outside the crates it links names it in its binary's row there:
   `xtask watch`, which starts each test binary, the lint, docs and tree-sitter stages and each step of the replay, fails it by the file's name when a
   process of it opens an undeclared file or a directory over one, and the build stage fails on a source or an input of a build script no linking node declares.
@@ -123,7 +126,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   the check says so once and leaves the column empty. The check prints the three of each stage as it ends and the whole
   log of each that failed, and fails when any stage fails.
 - `cargo xtask lint [--against REV] [--counts]`: run the TQL rules under `lint/` with `tql`,
-  which the dev shell puts on PATH. `lint/rules.toml` declares each query's file set and rows; a
+  which the dev shell puts on PATH and which sees no other variable. `lint/rules.toml` declares each query's file set and rows; a
   zero row prints each site as `FILE:LINE: ROW`, and a ratchet row fails when a file's count
   differs from its entry in `lint/allowlist.toml` (none counts as 0): the counts only fall.
   Each row declares `why`, the harm it stops, and `fix`, what to write instead; the lint prints

@@ -215,7 +215,10 @@ pub(super) struct Key {
 
 impl Snapshot {
     pub(super) fn take(workspace: &Workspace, table: &Table) -> Result<Self, String> {
-        let (files, written) = files(&workspace.root)?;
+        let Files {
+            hashes: files,
+            written,
+        } = files(&workspace.root)?;
         let mut snapshot = Self {
             root: workspace.root.clone(),
             target: workspace.target.clone(),
@@ -365,30 +368,21 @@ impl Snapshot {
     }
 }
 
-/// Returns the hash of each file git tracks or would track in the checkout at `root`, with whether
-/// it is executable, or why one has none, and the change times [`Snapshot`] holds. A file the
-/// checkout deleted is left out.
-fn files(root: &Path) -> Result<(Hashes, BTreeMap<PathBuf, String>), String> {
-    let git = |args: &[&str], paths: &[PathBuf]| {
-        let mut git = Command::new("git");
-        git.arg("-C").arg(root).args(args).args(paths);
-        step::output(STEP, &mut git)
-    };
-    let listed = git(
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-        &[],
-    )?;
-    let mut files = BTreeMap::new();
-    let mut modes = BTreeMap::new();
-    let mut written = BTreeMap::new();
-    for path in listed.split(|&byte| byte == 0) {
-        for over in Path::new(OsStr::from_bytes(path)).ancestors() {
+/// Files of a checkout as one moment has them.
+pub(super) struct Files {
+    /// The hash of each, with whether it is executable, or why it has none.
+    hashes: Hashes,
+    /// The change time of each and of each directory over one, read before the hashes.
+    written: BTreeMap<PathBuf, String>,
+}
+
+impl Files {
+    /// Read the files `paths` names from `root`. One that is gone is left out.
+    pub(super) fn read(root: &Path, paths: BTreeSet<PathBuf>) -> Result<Self, String> {
+        let mut hashes = Hashes::new();
+        let mut modes = Vec::new();
+        let mut written = BTreeMap::new();
+        for over in paths.iter().flat_map(|path| path.ancestors()) {
             if !written.contains_key(over)
                 && let Ok(found) = root.join(over).symlink_metadata()
             {
@@ -396,41 +390,75 @@ fn files(root: &Path) -> Result<(Hashes, BTreeMap<PathBuf, String>), String> {
                 written.insert(over.to_path_buf(), time);
             }
         }
-    }
-    for path in listed.split(|&byte| byte == 0).filter(|p| !p.is_empty()) {
-        let path = PathBuf::from(OsStr::from_bytes(path));
-        match root.join(&path).symlink_metadata() {
-            Ok(found) if found.is_file() => {
-                modes.insert(path, found.permissions().mode() & 0o100 != 0);
-            }
-            Ok(_) => {
-                let why = format!("{} is no regular file", path.display());
-                files.insert(path, Err(why));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                let why = format!("reading {}: {e}", path.display());
-                files.insert(path, Err(why));
+        for path in paths {
+            match root.join(&path).symlink_metadata() {
+                Ok(found) if found.is_file() => {
+                    modes.push((path, found.permissions().mode() & 0o100 != 0));
+                }
+                Ok(_) => {
+                    let why = format!("{} is no regular file", path.display());
+                    hashes.insert(path, Err(why));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    let why = format!("reading {}: {e}", path.display());
+                    hashes.insert(path, Err(why));
+                }
             }
         }
-    }
-    let modes: Vec<(PathBuf, bool)> = modes.into_iter().collect();
-    for some in modes.chunks(1000) {
-        let paths: Vec<PathBuf> = some.iter().map(|(path, _)| path.clone()).collect();
-        let hashed = git(&["hash-object", "--no-filters", "--"], &paths)?;
-        let hashed = String::from_utf8(hashed).map_err(|e| format!("git wrote no UTF-8: {e}"))?;
-        let hashed: Vec<&str> = hashed.lines().collect();
-        if hashed.len() != some.len() {
-            return Err(format!(
-                "git wrote {} hashes of {} files",
-                hashed.len(),
-                some.len()
-            ));
+        for some in modes.chunks(1000) {
+            let args = ["hash-object", "--no-filters", "--"].map(PathBuf::from);
+            let paths = some.iter().map(|(path, _)| path);
+            let hashed = git(root, args.iter().chain(paths))?;
+            let hashed =
+                String::from_utf8(hashed).map_err(|e| format!("git wrote no UTF-8: {e}"))?;
+            let hashed: Vec<&str> = hashed.lines().collect();
+            if hashed.len() != some.len() {
+                return Err(format!(
+                    "git wrote {} hashes of {} files",
+                    hashed.len(),
+                    some.len()
+                ));
+            }
+            for ((path, runs), hash) in some.iter().zip(hashed) {
+                let runs = if *runs { " and executable" } else { "" };
+                hashes.insert(path.clone(), Ok(format!("{hash}{runs}")));
+            }
         }
-        for ((path, runs), hash) in some.iter().zip(hashed) {
-            let runs = if *runs { " and executable" } else { "" };
-            files.insert(path.clone(), Ok(format!("{hash}{runs}")));
+        Ok(Self { hashes, written })
+    }
+
+    pub(super) fn paths(&self) -> BTreeSet<PathBuf> {
+        self.hashes.keys().cloned().collect()
+    }
+
+    /// Returns the hash of `file`, or why it has none.
+    pub(super) fn hash(&self, file: &Path) -> Result<&str, String> {
+        match self.hashes.get(file) {
+            Some(hash) => hash.as_deref().map_err(Clone::clone),
+            None => Err(format!("{} is not there", file.display())),
         }
     }
-    Ok((files, written))
+
+    /// Returns whether `file` is in `after` as it is here and neither it nor a directory over it
+    /// was written between the two.
+    pub(super) fn same(&self, after: &Self, file: &Path) -> bool {
+        self.hash(file)
+            .is_ok_and(|hash| after.hash(file) == Ok(hash))
+            && (file.ancestors()).all(|over| self.written.get(over) == after.written.get(over))
+    }
+}
+
+/// Returns each file git tracks or would track in the checkout at `root`.
+fn files(root: &Path) -> Result<Files, String> {
+    let args = "ls-files -z --cached --others --exclude-standard";
+    let listed = git(root, args.split(' '))?;
+    let paths = listed.split(|&byte| byte == 0).filter(|p| !p.is_empty());
+    let paths = paths.map(|path| PathBuf::from(OsStr::from_bytes(path)));
+    Files::read(root, paths.collect())
+}
+
+fn git(root: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Vec<u8>, String> {
+    let mut git = Command::new("git");
+    step::output(STEP, git.arg("-C").arg(root).args(args))
 }

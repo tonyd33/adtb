@@ -1,7 +1,9 @@
 //! The sources that modules a `cfg` gates hold.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use syn::ext::IdentExt;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta};
@@ -15,104 +17,117 @@ struct Declared {
     inline: Vec<String>,
     name: String,
     path: Option<String>,
-    /// Whether a gate sits on the declaration or an inline module around it.
-    gated: bool,
+    /// The attributes of the declaration and of the inline modules around it.
+    attrs: Vec<Rc<Vec<Attribute>>>,
 }
 
 /// A source with the modules it declares in files of their own.
 struct Parsed {
-    file: String,
-    gated: bool,
+    /// Its inner attributes.
+    attrs: Vec<Attribute>,
     declared: Vec<Declared>,
 }
 
-/// Returns the sources under `root` that a module `gate` gates holds: each source of `files` whose
-/// inner attributes `gate` holds of, the file of each module a source of `files` declares under
-/// attributes it holds of, and every file the module tree of such a source reaches.
-///
-/// Returns an error naming a source that does not parse or a module of a gated source whose file
-/// is not found.
-pub(super) fn gated_files(
-    root: &Path,
-    files: &BTreeSet<String>,
-    gate: Gate,
-) -> Result<BTreeSet<String>, String> {
-    let mut parsed = BTreeMap::new();
-    for file in files {
-        parsed.insert(file.clone(), parse(root, file, gate)?);
-    }
-    let path_targets: BTreeSet<PathBuf> = parsed
-        .values()
-        .flat_map(|p| {
-            p.declared
-                .iter()
-                .filter(|d| d.inline.is_empty())
-                .filter_map(|d| {
-                    d.path
-                        .as_ref()
-                        .map(|path| normal(&parent(&p.file).join(path)))
-                })
-        })
-        .collect();
-    let mut queue = Vec::new();
-    for p in parsed.values() {
-        if p.gated {
-            queue.push(p.file.clone());
-        }
-        for d in p.declared.iter().filter(|d| d.gated) {
-            queue.push(child(root, &p.file, d, &path_targets)?);
-        }
-    }
-    let mut gated = BTreeSet::new();
-    while let Some(file) = queue.pop() {
-        if !gated.insert(file.clone()) {
-            continue;
-        }
-        if !parsed.contains_key(&file) {
-            parsed.insert(file.clone(), parse(root, &file, gate)?);
-        }
-        for d in &parsed[&file].declared {
-            queue.push(child(root, &file, d, &path_targets)?);
-        }
-    }
-    Ok(gated)
+/// The sources under a root, each parsed once.
+pub(super) struct Sources<'a> {
+    root: &'a Path,
+    parsed: BTreeMap<String, Parsed>,
 }
 
-fn parse(root: &Path, file: &str, gate: Gate) -> Result<Parsed, String> {
+impl<'a> Sources<'a> {
+    pub(super) fn new(root: &'a Path) -> Self {
+        let parsed = BTreeMap::new();
+        Self { root, parsed }
+    }
+
+    /// Returns the sources under the root that a module `gate` gates holds: each source of `files`
+    /// whose inner attributes `gate` holds of, the file of each module a source of `files` declares
+    /// under attributes it holds of, and every file the module tree of such a source reaches.
+    ///
+    /// Returns an error naming a source that does not parse or a module of a gated source whose
+    /// file is not found.
+    pub(super) fn gated_files(
+        &mut self,
+        files: &BTreeSet<String>,
+        gate: Gate,
+    ) -> Result<BTreeSet<String>, String> {
+        let root = self.root;
+        let mut path_targets = BTreeSet::new();
+        for file in files {
+            let declared = self.parsed(file)?.declared.iter();
+            path_targets.extend(
+                (declared.filter(|d| d.inline.is_empty()))
+                    .filter_map(|d| Some(normal(&parent(file).join(d.path.as_ref()?)))),
+            );
+        }
+        let mut queue = Vec::new();
+        for file in files {
+            let p = self.parsed(file)?;
+            if gate(&p.attrs) {
+                queue.push(file.clone());
+            }
+            for d in p
+                .declared
+                .iter()
+                .filter(|d| d.attrs.iter().any(|a| gate(a)))
+            {
+                queue.push(child(root, file, d, &path_targets)?);
+            }
+        }
+        let mut gated = BTreeSet::new();
+        while let Some(file) = queue.pop() {
+            if !gated.insert(file.clone()) {
+                continue;
+            }
+            for d in &self.parsed(&file)?.declared {
+                queue.push(child(root, &file, d, &path_targets)?);
+            }
+        }
+        Ok(gated)
+    }
+
+    fn parsed(&mut self, file: &str) -> Result<&Parsed, String> {
+        match self.parsed.entry(file.to_owned()) {
+            Entry::Occupied(held) => Ok(held.into_mut()),
+            Entry::Vacant(free) => Ok(free.insert(parse(self.root, file)?)),
+        }
+    }
+}
+
+fn parse(root: &Path, file: &str) -> Result<Parsed, String> {
     let text =
         std::fs::read_to_string(root.join(file)).map_err(|e| format!("reading {file}: {e}"))?;
     let tree = syn::parse_file(&text).map_err(|e| format!("{file} does not parse: {e}"))?;
     let mut declared = Vec::new();
-    collect(&tree.items, &mut Vec::new(), false, gate, &mut declared);
+    collect(tree.items, &mut Vec::new(), &[], &mut declared);
     Ok(Parsed {
-        file: file.to_owned(),
-        gated: gate(&tree.attrs),
+        attrs: tree.attrs,
         declared,
     })
 }
 
 fn collect(
-    items: &[Item],
+    items: Vec<Item>,
     inline: &mut Vec<String>,
-    gated: bool,
-    gate: Gate,
+    around: &[Rc<Vec<Attribute>>],
     out: &mut Vec<Declared>,
 ) {
     for item in items {
         let Item::Mod(m) = item else { continue };
-        let gated = gated || gate(&m.attrs);
+        let path = path_attr(&m.attrs);
+        let attrs = [around, &[Rc::new(m.attrs)]].concat();
         let name = m.ident.unraw().to_string();
-        match &m.content {
+        match m.content {
             Some((_, items)) => {
                 inline.push(name);
-                collect(items, inline, gated, gate, out);
+                collect(items, inline, &attrs, out);
                 inline.pop();
             }
             None => out.push(Declared {
                 inline: inline.clone(),
                 name,
-                path: path_attr(&m.attrs),
-                gated,
+                path,
+                attrs,
             }),
         }
     }

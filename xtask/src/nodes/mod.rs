@@ -1,6 +1,7 @@
 //! The node table: which work of a check depends on which files, and the records by which a check
 //! skips the work that passed on the same inputs.
 
+mod held;
 mod inputs;
 mod table;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use std::process::Command;
 use crate::sets::{self, Source};
 use crate::step::say;
 use crate::workspace::Workspace;
+pub(crate) use held::Held;
 use inputs::{Key, Packages, Snapshot};
 use watch::Undeclared;
 
@@ -106,8 +108,8 @@ pub(crate) struct Nodes {
 impl Nodes {
     /// Decide which nodes run and print it with why, and remove the record of each that does.
     /// `commands` holds the command line of each node, the test binaries' under [`SUITE`], without
-    /// which it runs. With `all`, every node runs, unwatched and unrecorded where the kernel refuses
-    /// the watcher.
+    /// which it runs. With `all`, every node runs and no result of the lint is held, unwatched and
+    /// unrecorded where the kernel refuses the watcher.
     ///
     /// Preconditions:
     /// - No build of the check has started.
@@ -131,6 +133,9 @@ impl Nodes {
         all: bool,
     ) -> Result<Self, String> {
         let refused = if all { watch::refused() } else { None };
+        if all {
+            held::drop_all(workspace)?;
+        }
         let mut nodes = Self {
             table,
             commands,

@@ -532,7 +532,12 @@ fn a_node_is_skipped_only_on_the_whole_record_of_a_pass_on_the_same_key() {
 
     kept(&whole);
     let hold = Hold::take(&checkout.0).expect("no other check runs");
+    checkout.write("target/nodes/held/query", "");
     let all = Nodes::plan_of(one_node(1), &checkout.0, hold, BTreeMap::new(), true);
+    assert!(
+        !checkout.0.target.join("nodes/held/query").exists(),
+        "all was asked and a result of the lint is held"
+    );
     assert!(
         all.expect("the check is planned").runs("n"),
         "all was asked"

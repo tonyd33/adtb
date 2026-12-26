@@ -4,6 +4,9 @@ mod allowlist;
 mod gated;
 mod glob;
 #[cfg(test)]
+#[path = "tests/held.rs"]
+mod held_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +17,8 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::nodes::Held;
+use crate::workspace::Workspace;
 use crate::{cfg, ratchet, step};
 use allowlist::Counts;
 
@@ -22,6 +27,12 @@ pub(crate) const STEP: &str = "lint";
 const RULES: &str = "lint/rules.toml";
 
 const TQL_VERSION: &str = "0.4.0";
+
+/// The arguments of every query, before its workers, its file and the sources.
+const QUERY: [&str; 5] = ["query", "-g", "rust", "--format", "json"];
+
+/// The values a query gave for each file, by its path.
+type Results = BTreeMap<String, Vec<Value>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -110,12 +121,35 @@ struct Tally {
     counts: Counts,
 }
 
-/// Run every rule over the tree at `root`, and with `against`, check the allowlist against the
-/// one at that revision. With `counts`, print the allowlist for the tree instead.
-pub(crate) fn run(root: &Path, against: Option<&str>, counts: bool) -> Result<(), String> {
+/// Run every rule over the tree of `workspace`, each query over the files whose result its target
+/// directory does not hold, and with `against`, check the allowlist against the one at that
+/// revision. With `counts`, print the allowlist for the tree instead.
+pub(crate) fn run(
+    workspace: &Workspace,
+    against: Option<&str>,
+    counts: bool,
+) -> Result<(), String> {
+    let root = &workspace.root;
     check_version(root)?;
     let rules = rules(root)?;
-    let tally = tally(root, &rules)?;
+    let files = rule_files(root, &rules)?;
+    let mut held = match held(workspace, &rules, &files) {
+        Ok(held) => Some(held),
+        Err(why) => {
+            step::say(format_args!("{STEP}: runs every query whole: {why}"))?;
+            None
+        }
+    };
+    let tally = tally(root, &rules, &files, held.as_mut());
+    if let Some(held) = held {
+        let all: usize = files.iter().map(BTreeSet::len).sum();
+        step::say(format_args!(
+            "{STEP}: ran {} of {all} results, the others held",
+            held.added()
+        ))?;
+        held.keep()?;
+    }
+    let tally = tally?;
     if counts {
         return write_stdout(&allowlist::render(&tally.counts));
     }
@@ -269,40 +303,93 @@ fn report(rules: &[Rule], problems: &[Problem]) -> String {
     text
 }
 
-fn tally(root: &Path, rules: &[Rule]) -> Result<Tally, String> {
-    let workers = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut tally = Tally::default();
+fn name_of(index: usize, rule: &Rule) -> String {
+    format!("{STEP}: rule {index} ({})", rule.query)
+}
+
+/// Returns the files each of `rules` is about.
+fn rule_files(root: &Path, rules: &[Rule]) -> Result<Vec<BTreeSet<String>>, String> {
+    let mut sources = gated::Sources::new(root);
+    let mut all = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
-        let name = format!("rule {index} ({})", rule.query);
-        for (row, declared) in &rule.rows {
-            if declared.kind == Kind::Ratchet {
-                tally.counts.entry(row.clone()).or_default();
-            }
-        }
-        let mut files = glob::files(root, &rule.include, &rule.exclude)
-            .map_err(|e| format!("{STEP}: {name}: {e}"))?;
+        let failed = |e: String| format!("{}: {e}", name_of(index, rule));
+        let mut files = glob::files(root, &rule.include, &rule.exclude).map_err(failed)?;
         if let Some(within) = rule.within {
             let gate: gated::Gate = match within {
                 Within::Testing => cfg::names_testing,
                 Within::Shipped => cfg::gated,
             };
-            let gated = gated::gated_files(root, &files, gate)
-                .map_err(|e| format!("{STEP}: {name}: {e}"))?;
+            let gated = sources.gated_files(&files, gate).map_err(failed)?;
             files.retain(|file| gated.contains(file) == (within == Within::Testing));
         }
         if files.is_empty() {
-            return Err(format!(
-                "{STEP}: {name}: its include and exclude patterns leave no file"
-            ));
+            let why = "its include and exclude patterns leave no file";
+            return Err(failed(why.to_owned()));
         }
-        let output = query(root, &rule.query, &files, workers)
-            .map_err(|e| format!("{STEP}: {name}: {e}"))?;
+        all.push(files);
+    }
+    Ok(all)
+}
+
+/// Returns the results `workspace` holds of `rules`, each over its files in `files`.
+fn held(workspace: &Workspace, rules: &[Rule], files: &[BTreeSet<String>]) -> Result<Held, String> {
+    let queries = rules.iter().map(|rule| path_of(&rule.query)).collect();
+    let files = files.iter().flatten().cloned().collect();
+    Held::open(workspace, "tql", &QUERY, &queries, &files)
+}
+
+fn path_of(query: &str) -> String {
+    format!("lint/{query}")
+}
+
+/// Returns what `rules` find, each over its files in `files`, by the results `held` holds and, for
+/// the files it holds none of, by running the query and adding what it gives.
+fn tally(
+    root: &Path,
+    rules: &[Rule],
+    files: &[BTreeSet<String>],
+    mut held: Option<&mut Held>,
+) -> Result<Tally, String> {
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut tally = Tally::default();
+    for (index, (rule, files)) in rules.iter().zip(files).enumerate() {
+        let failed = |e: String| format!("{}: {e}", name_of(index, rule));
+        for (row, declared) in &rule.rows {
+            if declared.kind == Kind::Ratchet {
+                tally.counts.entry(row.clone()).or_default();
+            }
+        }
+        let path = path_of(&rule.query);
+        let mut found = Results::new();
+        if let Some(held) = &held {
+            let values = |file: &String| Some((file.clone(), held.values(&path, file)?));
+            found.extend(files.iter().filter_map(values));
+        }
+        let rest: BTreeSet<String> = (files.iter())
+            .filter(|file| !found.contains_key(*file))
+            .cloned()
+            .collect();
+        if !rest.is_empty() {
+            let output = query(root, &rule.query, &rest, workers).map_err(failed)?;
+            let ran = results(&output).map_err(failed)?;
+            if !ran.keys().eq(&rest) {
+                return Err(failed(
+                    "tql gave no result for a file it was given".to_owned(),
+                ));
+            }
+            if let Some(held) = &mut held {
+                for (file, values) in &ran {
+                    held.add(&path, file, values);
+                }
+            }
+            found.extend(ran);
+        }
         let known: BTreeSet<&str> = rules
             .iter()
             .filter(|other| other.query == rule.query)
             .flat_map(|other| other.rows.keys().map(String::as_str))
             .collect();
-        apply(rule, &known, &output, &mut tally).map_err(|e| format!("{STEP}: {name}: {e}"))?;
+        apply(rule, &known, &found, &mut tally).map_err(failed)?;
     }
     Ok(tally)
 }
@@ -316,16 +403,8 @@ fn query(
     workers: usize,
 ) -> Result<Vec<u8>, String> {
     let output = tql(root)
-        .args([
-            "query",
-            "-g",
-            "rust",
-            "-w",
-            &workers.to_string(),
-            "--format",
-            "json",
-            "-f",
-        ])
+        .args(QUERY)
+        .args(["-w", &workers.to_string(), "-f"])
         .arg(Path::new("lint").join(query))
         .args(files)
         .stderr(Stdio::inherit())
@@ -343,7 +422,11 @@ fn query(
 
 fn tql(root: &Path) -> Command {
     let mut tql = Command::new("tql");
-    tql.current_dir(root);
+    // A variable can name more directories tql looks for modules in.
+    tql.current_dir(root).env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        tql.env("PATH", path);
+    }
     tql
 }
 
@@ -372,19 +455,14 @@ fn check_version(root: &Path) -> Result<(), String> {
     }
 }
 
-/// Add the values of `output`, tql's JSON, to `tally` under the rows of `rule`. A value named by
-/// a row another rule of the same query declares is skipped.
-fn apply(
-    rule: &Rule,
-    known: &BTreeSet<&str>,
-    output: &[u8],
-    tally: &mut Tally,
-) -> Result<(), String> {
+/// Returns the values of each file in `output`, tql's JSON.
+fn results(output: &[u8]) -> Result<Results, String> {
     let output: Value =
         serde_json::from_slice(output).map_err(|e| format!("tql printed no JSON: {e}"))?;
     let results = output["results"]
         .as_array()
         .ok_or("tql printed no `results` array")?;
+    let mut found = Results::new();
     let mut unparsed = Vec::new();
     for result in results {
         let file = result["file"].as_str().ok_or("a result with no `file`")?;
@@ -401,6 +479,28 @@ fn apply(
         let values = result["values"]
             .as_array()
             .ok_or_else(|| format!("{file}: no `values` array"))?;
+        found.insert(file.to_owned(), values.clone());
+    }
+    if unparsed.is_empty() {
+        return Ok(found);
+    }
+    unparsed.sort();
+    Err(format!(
+        "tql cannot parse {} files:\n{}",
+        unparsed.len(),
+        unparsed.join("\n")
+    ))
+}
+
+/// Add `results` to `tally` under the rows of `rule`. A value named by a row another rule of the
+/// same query declares is skipped.
+fn apply(
+    rule: &Rule,
+    known: &BTreeSet<&str>,
+    results: &Results,
+    tally: &mut Tally,
+) -> Result<(), String> {
+    for (file, values) in results {
         for value in values {
             for (name, measure) in decode(value).map_err(|e| format!("{file}: {e}: {value}"))? {
                 let row = match name {
@@ -420,15 +520,7 @@ fn apply(
             }
         }
     }
-    if unparsed.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "tql cannot parse {} files:\n{}",
-            unparsed.len(),
-            unparsed.join("\n")
-        ))
-    }
+    Ok(())
 }
 
 fn record(kind: Kind, row: &str, file: &str, measure: Measure, tally: &mut Tally) {
