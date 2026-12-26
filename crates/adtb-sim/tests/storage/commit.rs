@@ -5,11 +5,11 @@ use adtb_testkit::process;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use crate::runtime::{OpKind, Runtime};
+use adtb::runtime::{OpKind, Runtime};
 use adtb_sim::{Config, Match, Sim, SimRuntime};
 
-use crate::test_world::api;
-use crate::test_world::open;
+use adtb_simkit::api;
+use adtb_simkit::open;
 use adtb_testkit::profile::assert_reached;
 use adtb_testkit::{crash, search};
 
@@ -30,20 +30,20 @@ const COMMIT_PAIRS: [&str; 3] = [
        insert rows { id: rows.key(31), name: "second-b" }"#,
 ];
 
-fn public_commit_db<R: Runtime>(rt: R) -> crate::Database<R> {
+fn public_commit_db<R: Runtime>(rt: R) -> adtb::Database<R> {
     let mut opts = open::options(1);
     opts.pool_bytes = Some(1024 * 1024);
-    open::open(&rt, "commit.adt", &crate::Log::new([COMMIT_SCHEMA]), &opts)
+    open::open(&rt, "commit.adt", &adtb::Log::new([COMMIT_SCHEMA]), &opts)
         .expect("the commit fixture opens")
 }
 
 fn commit_pair<R: Runtime>(
-    db: &crate::Database<R>,
+    db: &adtb::Database<R>,
     text: &str,
     before_commit: impl FnOnce(),
-) -> crate::Position {
-    let mut tx = db.begin(&crate::TxnOptions::default()).expect("begin");
-    tx.query_text(text, &[], &crate::TxnCallOptions::default())
+) -> adtb::Position {
+    let mut tx = db.begin(&adtb::TxnOptions::default()).expect("begin");
+    tx.query_text(text, &[], &adtb::TxnCallOptions::default())
         .expect("insert both rows");
     before_commit();
     tx.commit(None).expect("acknowledge both rows")
@@ -58,7 +58,7 @@ enum CommitStage {
 #[derive(Default)]
 struct PublicCommitSeen {
     attempted: usize,
-    acknowledged: Vec<crate::Position>,
+    acknowledged: Vec<adtb::Position>,
     /// The ops numbered when each commit was attempted, and when it returned.
     commits: Vec<(u64, Option<u64>)>,
 }
@@ -103,7 +103,7 @@ fn recovered_commit_prefix(files: search::Files, acknowledged: usize, attempted:
             .query_text(
                 "from r in rows select { id: r.id, name: r.name }",
                 &[],
-                &crate::CallOptions::default(),
+                &adtb::CallOptions::default(),
             )
             .expect("read recovered rows");
         assert_eq!(1, results.items.len(), "one recovered result at {at}");

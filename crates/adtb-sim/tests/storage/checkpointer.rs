@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::runtime::{Runtime, Threads};
+use adtb::runtime::{Runtime, Threads};
 use adtb_sim::{Config, Outcome, Sim};
 use adtb_sys::runtime::Faults;
 
@@ -14,10 +14,10 @@ add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
 ";
 
-fn commit_user<R: Runtime>(db: &crate::Database<R>, id: i64) {
+fn commit_user<R: Runtime>(db: &adtb::Database<R>, id: i64) {
     let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
-    let mut t = db.begin(&crate::TxnOptions::default()).unwrap();
-    t.query_text(&text, &[], &crate::TxnCallOptions::default())
+    let mut t = db.begin(&adtb::TxnOptions::default()).unwrap();
+    t.query_text(&text, &[], &adtb::TxnCallOptions::default())
         .unwrap();
     t.commit(None).unwrap();
 }
@@ -26,8 +26,8 @@ fn commit_user<R: Runtime>(db: &crate::Database<R>, id: i64) {
 /// crash.
 #[test]
 fn first_checkpoint_under_live_writers_keeps_every_acked_commit() {
-    use crate::test_world::open;
-    let log = || crate::Log::new([USERS]);
+    use adtb_simkit::open;
+    let log = || adtb::Log::new([USERS]);
     let file = "checkpointed.adt";
     for seed in adtb_testkit::profile::sweep(40..42) {
         let acked: Arc<Mutex<Vec<i64>>> = Arc::default();
@@ -86,12 +86,12 @@ fn first_checkpoint_under_live_writers_keeps_every_acked_commit() {
             "seed {seed}: no commit acknowledged after the first checkpoint"
         );
         adtb_testkit::process::run(&mut sim, |rt| {
-            let none = crate::OpenOptions {
+            let none = adtb::OpenOptions {
                 create: None,
                 ..open::options(2)
             };
             let db = open::open(&rt, file, &log(), &none).unwrap();
-            let rows = crate::test_world::api::query(&db, "from u in users select u.id");
+            let rows = adtb_simkit::api::query(&db, "from u in users select u.id");
             let rows: BTreeSet<i64> = rows
                 .iter()
                 .map(|r| {

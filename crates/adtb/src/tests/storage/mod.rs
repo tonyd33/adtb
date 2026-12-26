@@ -2,9 +2,7 @@
 //! the engine.
 
 mod archive;
-mod checkpointer;
 mod clog_lost;
-mod commit;
 mod commit_rows;
 mod ledger;
 mod ledger_closed;
