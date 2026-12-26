@@ -787,9 +787,13 @@ impl Window<'_> {
 
 /// Returns, for each holder of the rows `s` has still to ask and has picked fewer than `most`
 /// write-outs for, the first write-out of `plan` a fault of `fault` hits on a page of that
-/// holder, with the holder and the page's kind.
+/// holder, with the holder and the page's kind. A page unreadable once leaves the consumers' open a
+/// record only when it is one of `scraps`, so while that row is due a relation's page is one.
 fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Held, Kind, usize)> {
-    let due: BTreeSet<Held> = rows_due(fault, s)
+    let rows = rows_due(fault, s);
+    let recorded = fault == Fault::UnreadableOnce
+        && rows.contains(&(Class::Unread, Held::Relation, Phase::Opening));
+    let due: BTreeSet<Held> = rows
         .iter()
         .map(|r| r.1)
         .filter(|h| s.steer_tries.get(h).copied().unwrap_or(0) < most)
@@ -800,6 +804,9 @@ fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Hel
             continue;
         };
         let held = plan.placed(w.pid, usize::MAX).unwrap_or(world::FREE).0.0;
+        if recorded && held == Held::Relation && plan.owner(at) != Some(world::Rel::Scraps) {
+            continue;
+        }
         let injection = fault.injection();
         if due.contains(&held) && plan.fault(at, injection) == fault && plan.takes(at, injection) {
             out.entry(held).or_insert((kind, at));
