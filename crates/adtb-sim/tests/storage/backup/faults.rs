@@ -398,7 +398,7 @@ fn a_restore_crashed_anywhere() {
             let opened = process::run(&mut sim, |rt| {
                 Database::open_in(rt, COPY, &Log::new([APP]), &options()).map(Database::close)
             });
-            let Err(crate::OpenError::Corrupt { detail }) = opened else {
+            let Err(adtb::OpenError::Corrupt { detail }) = opened else {
                 panic!("event {at}: {opened:?}");
             };
             let foreign = "the log directory holds a log that no file here wrote";

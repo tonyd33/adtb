@@ -1,14 +1,29 @@
 //! Whole-file checks of a sound file while the threads of the database that checks it have work due:
 //! the proof of a backup, and `verify` over a file its process crashed on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use adtb_store::daemon::Role;
 
-use super::*;
+use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_testkit::profile::{assert_reached, share, sweep};
+use adtb_testkit::search::Files;
+use adtb_testkit::{common, process};
+
 use crate::api::verify::HELD_OFF;
+use crate::runtime::Threads;
+use crate::test_world::{api, open};
 use crate::testing::Knobs;
+use crate::{ArchiveTarget, Database, Log, OpenOptions, Proof, TxnOptions, prove_in};
+
+const FILE: &str = "backup.adt";
+const TARGET: &str = "bk";
+const APP: &str = r"module app
+add module app
+add type User = { id: Key users, name: Text }
+add relation users : User key id generate sequence
+";
 
 const SETTINGS: [&str; 3] = [
     "set setting ScrubInterval = { every: Some { value: 1s } }",
@@ -16,6 +31,31 @@ const SETTINGS: [&str; 3] = [
     "set setting TransactionLimit = { limit: Some { value: 1s } }",
 ];
 const SEEDS: std::ops::Range<u64> = 0..16;
+
+fn options() -> OpenOptions {
+    open::options(2)
+}
+
+fn no_create() -> OpenOptions {
+    OpenOptions {
+        create: None,
+        ..open::options(2)
+    }
+}
+
+fn insert_text(id: i64) -> String {
+    format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#)
+}
+
+fn insert(db: &Database<SimRuntime>, ids: std::ops::Range<i64>) {
+    for id in ids {
+        api::results(db, &insert_text(id));
+    }
+}
+
+fn archive() -> ArchiveTarget {
+    ArchiveTarget::path(TARGET).unwrap()
+}
 
 /// Returns a file with commits no block of the ledger seals, as a crash left it, and a backup of
 /// it.
@@ -27,7 +67,7 @@ fn owing_work() -> Files {
             api::results(&db, text);
         }
         insert(&db, 0..3);
-        backup_text(&db).unwrap();
+        api::results(&db, &format!("backup to \"{TARGET}\""));
         rt.crash_after(Duration::ZERO);
         loop {
             rt.yield_now();

@@ -1,3 +1,4 @@
+mod backup;
 mod crash_images;
 mod damage_search;
 mod directory_damage;
