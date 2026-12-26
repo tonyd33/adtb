@@ -2,6 +2,7 @@
 //! allocate them again, and to write every kind of page that holds data or evidence.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use super::world::{self, Op, Rel};
 
@@ -96,11 +97,19 @@ impl Shape {
 /// the log.
 pub(super) const STEERED: u64 = 1001;
 
+/// The seeds whose sequences recycle the log once the pool has evicted the pages of the LSN map
+/// an open made, by inserting more pages of large values than the pool holds.
+pub(super) const EVICTING: Range<u64> = 2001..2005;
+
 /// Returns the sequence of seed `seed`. One seed in three adds `tags` and drops it. A seed from
-/// [`STEERED`] on damages a page early, reopens, checkpoints, then recycles the log.
+/// [`STEERED`] on damages a page early, reopens, checkpoints, then recycles the log, and one of
+/// [`EVICTING`] recycles it after an eviction.
 pub(super) fn sequence(seed: u64) -> Vec<Op> {
     if seed < STEERED {
         return drawn(seed);
+    }
+    if EVICTING.contains(&seed) {
+        return evicting(seed);
     }
     let mut ops: Vec<Op> = drawn(seed)
         .into_iter()
@@ -119,6 +128,20 @@ pub(super) fn sequence(seed: u64) -> Vec<Op> {
     );
     ops.truncate(12);
     ops
+}
+
+fn evicting(seed: u64) -> Vec<Op> {
+    let mut d = Draw(seed);
+    let mut s = Shape::default();
+    vec![
+        s.insert(Rel::Users, 10 + d.below(50) as i64),
+        Op::Reopen,
+        Op::Checkpoint,
+        s.insert(Rel::Docs, 20 + d.below(5) as i64),
+        Op::Checkpoint,
+        Op::Recycle,
+        s.insert(Rel::Users, 1 + d.below(30) as i64),
+    ]
 }
 
 /// Returns the sequence the draws of seed `seed` make.

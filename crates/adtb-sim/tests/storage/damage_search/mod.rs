@@ -233,9 +233,13 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
         ) => {
             Some("a lost write of an earlier incarnation hits only a kind the engine's code frees")
         }
-        (_, Class::Damaged, Held::MarksPage | Held::DamageList | Held::LsnMap, Running) => Some(
+        (_, Class::Damaged, Held::MarksPage | Held::DamageList, Running) => Some(
             "the open reads this page into memory and maps a damaged copy of it, and no call \
              reads it from the device again",
+        ),
+        (Fault::LostCurrent, Class::Damaged, Held::LsnMap, Running) => Some(
+            "a map page is read from the device again only by a recycle's fold, and a recycle \
+             after the lost write makes it a write recycled past",
         ),
         (_, Class::Damaged, Held::CatalogRoot | Held::CatalogRows, Running) => Some(
             "gap: a call reads a catalog page from the device only after the pool evicts it, \
@@ -257,9 +261,6 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
             "the faulted run reads this page only while it opens, and the read that failed once \
              is not repeated by a consumer",
         ),
-        (Fault::UnreadableOnce, Class::Unread, Held::EngineRelation, Running) => {
-            Some("no operation of a sequence reads a relation of an engine module while it runs")
-        }
         (Fault::UnreadableOnce, Class::Unread, Held::LsnMap, Running) => Some(
             "the faulted run meets an LSN map page that fails once in a recycle's fold, which then \
              takes no checkpoint and fails no operation, or in an open, whose next call reads it \
@@ -827,7 +828,10 @@ fn search(fault: Fault, kinds: Vec<Kind>, tier: &Tier, concurrent: bool) -> Sear
             && s.walked >= tier.per_cell
     };
     let steered = generate::STEERED..generate::STEERED + tier.sequences;
-    let seeds: Vec<u64> = (1..=tier.sequences).chain(steered).collect();
+    let evicting = generate::EVICTING.filter(|_| tier.every_row && !concurrent);
+    let seeds: Vec<u64> = (evicting.chain(1..=tier.sequences))
+        .chain(steered)
+        .collect();
     let mut w = Window {
         seeds: pool::Seeds::new(&seeds, concurrent),
         planned: VecDeque::new(),
