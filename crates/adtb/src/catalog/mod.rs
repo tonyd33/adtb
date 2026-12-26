@@ -292,7 +292,7 @@ pub(crate) struct Catalog {
     ledger: Option<Ledger>,
     /// The grantee, privilege and target of each grant [`Catalog::replay_holding`] keeps dormant.
     held: BTreeSet<GrantOf>,
-    /// The catalog rows of the objects of `source`, once read.
+    /// The catalog rows of the objects of `source` but those every version holds alike, once read.
     objects: Arc<OnceLock<Rows>>,
 }
 
@@ -741,6 +741,7 @@ impl Catalog {
                         data: &data,
                         rewritten: &every,
                         old: &Rows::new(),
+                        new: next.every_object(),
                         operators: &[],
                     },
                 )
@@ -1091,7 +1092,8 @@ impl Catalog {
         }
     }
 
-    /// Returns the catalog rows of the objects of the catalog's version.
+    /// Returns the catalog rows of the objects of the catalog's version but those every version holds
+    /// alike.
     fn objects(&self) -> &Rows {
         self.objects
             .get_or_init(|| rows::objects(&self.compiled, &self.source, &self.texts))
@@ -1257,8 +1259,11 @@ struct Built<'a> {
     data: &'a Admitted,
     /// The ids of the relations whose heaps and indexes are made again.
     rewritten: &'a BTreeSet<CatRelId>,
-    /// The catalog rows of the catalog before the migration, by its relations.
+    /// The catalog rows of the objects before the migration, by the catalog's relations, but
+    /// those every version holds alike.
     old: &'a Rows,
+    /// The catalog rows of the objects of `next`, but those `old` leaves out for that reason.
+    new: &'a Rows,
     operators: &'a [oplog::OperatorRow],
 }
 
@@ -1331,7 +1336,17 @@ impl Checked {
         Ok(ENGINE.get_or_init(|| checked).clone())
     }
 
-    /// Returns the catalog rows of the objects of the version.
+    /// Returns the catalog rows of every object of the version, made once per process.
+    ///
+    /// Preconditions:
+    /// - It is what [`Checked::engine`] returns.
+    fn every_object(&self) -> &'static Rows {
+        static ROWS: OnceLock<Rows> = OnceLock::new();
+        ROWS.get_or_init(|| rows::every_object(&self.compiled, &self.source, &self.texts))
+    }
+
+    /// Returns the catalog rows of the objects of the version but those every version holds
+    /// alike.
     fn objects(&self) -> &Rows {
         self.objects
             .get_or_init(|| rows::objects(&self.compiled, &self.source, &self.texts))

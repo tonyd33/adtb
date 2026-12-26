@@ -344,6 +344,14 @@ impl CatalogIds {
         }
     }
 
+    /// Returns the ids of the objects outside the engine's modules.
+    pub fn declared(&self) -> CatalogIds {
+        CatalogIds {
+            engine: Arc::default(),
+            own: self.own.clone(),
+        }
+    }
+
     fn get<K: Ord, V: Copy>(&self, map: fn(&Layer) -> &BTreeMap<K, V>, key: &K) -> Option<V> {
         (map(&self.own)
             .get(key)

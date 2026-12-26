@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, CatRelId, ImpliedId, Rule, SetId, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{
+    CatIndexId, CatRelId, CatalogIds, FIRST_LOG_ID, ImpliedId, Rule, SetId, engine_ctor as k,
+    engine_rel,
+};
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
@@ -54,9 +58,10 @@ pub(crate) type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
 /// index element that is not a field path as `texts` holds it.
 #[cfg(test)]
 pub(crate) fn declared(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
-    let mut rows = objects(compiled, source, texts);
+    let mut rows = every_object(compiled, source, texts);
     let mut b = Builder {
         schema: compiled.committed(),
+        ids: compiled.committed().ids(),
         source,
         rows: Rows::new(),
     };
@@ -72,10 +77,37 @@ pub(crate) fn declared(compiled: &Compiled, source: &Source, texts: &ElementText
 ///
 /// Preconditions:
 /// - `compiled` is the check of `source`.
+pub(super) fn every_object(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
+    let ids = compiled.committed().ids();
+    objects_of(ids, &BTreeSet::new(), compiled, source, texts)
+}
+
+/// Returns the rows [`every_object`] returns but those every version holds alike: the rows of
+/// the engine's objects, and of each constructor of a sum a field of theirs holds.
+///
+/// Preconditions: as for [`every_object`].
 pub(super) fn objects(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
+    static ENGINE_SUMS: LazyLock<BTreeSet<TypeId>> = LazyLock::new(|| {
+        let engine = super::engine_declarations();
+        held_sums(engine, engine.ids())
+    });
+    let ids = compiled.committed().ids().declared();
+    objects_of(&ids, &ENGINE_SUMS, compiled, source, texts)
+}
+
+/// Returns the rows of the objects `ids` holds and of each constructor of a sum their fields
+/// hold but the sums `known`.
+fn objects_of(
+    ids: &CatalogIds,
+    known: &BTreeSet<TypeId>,
+    compiled: &Compiled,
+    source: &Source,
+    texts: &ElementTexts,
+) -> Rows {
     let schema = compiled.committed();
     let mut b = Builder {
         schema,
+        ids,
         source,
         rows: schema
             .ids()
@@ -93,7 +125,7 @@ pub(super) fn objects(compiled: &Compiled, source: &Source, texts: &ElementTexts
     b.defaults();
     b.computed();
     b.ctor_states();
-    b.value_states();
+    b.value_states(known);
     b.functions(compiled);
     b.rows
 }
@@ -134,6 +166,7 @@ pub(super) fn recorded(
     let rows = applied_hash(schema, source, hash, applied);
     let mut b = Builder {
         schema,
+        ids: schema.ids(),
         source,
         rows,
     };
@@ -165,6 +198,19 @@ pub(super) fn same_objects(
             .collect()
     };
     ids(before) == ids(after)
+}
+
+/// Leave of `stored`, rows of `r`, those of objects outside the engine's modules.
+///
+/// Preconditions:
+/// - `keeps_dropped(schema, r)`.
+pub(super) fn retain_declared(schema: &Schema, r: RelId, stored: &mut Vec<(u32, Vec<Value>)>) {
+    let at = dropped_at(schema, r)
+        .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
+    stored.retain(|(c, row)| match row[at[*c as usize].id] {
+        Value::I64(id) => u64::try_from(id).is_ok_and(|id| id >= FIRST_LOG_ID),
+        _ => panic!("a relation of objects is keyed by an `I64`"),
+    });
 }
 
 /// Returns the rows relation `r` of `schema` holds once migration `version` applies: `rows`, the
@@ -456,14 +502,23 @@ fn index_kind(def: &IndexDef) -> CatCtorId {
 /// indexes, the declared uniques and indexes, and the implied indexes, each element that is not a
 /// field path as `texts` holds it.
 pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, IndexSpec> {
+    indexes_of(schema, schema.ids(), texts)
+}
+
+/// Returns those of [`indexes`] whose ids `ids` holds.
+fn indexes_of(
+    schema: &Schema,
+    ids: &CatalogIds,
+    texts: &ElementTexts,
+) -> BTreeMap<CatIndexId, IndexSpec> {
     let mut out = BTreeMap::new();
-    for (r, id) in schema.ids().key_ids() {
+    for (r, id) in ids.key_ids() {
         out.insert(
             id,
             IndexSpec::key(schema, r, id, schema.relation(r).key.clone()),
         );
     }
-    for ((r, i), id) in schema.ids().index_ids() {
+    for ((r, i), id) in ids.index_ids() {
         let def = &schema.relation(r).indexes[i];
         let fields: Vec<String> = def
             .fields
@@ -487,7 +542,7 @@ pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatInde
         rel: r,
         field: f,
         id,
-    } in schema.ids().implied_ids()
+    } in ids.implied_ids()
     {
         let (ctor, field) = (f.ctor(), &schema.ty(f.def()).field_def(f).name);
         let ctors = ctor.map_or_else(|| all_ctors(schema, r), |c| vec![c]);
@@ -702,6 +757,8 @@ fn written_clause(
 
 struct Builder<'s> {
     schema: &'s Schema,
+    /// The ids of the objects whose rows it adds.
+    ids: &'s CatalogIds,
     source: &'s Source,
     rows: Rows,
 }
@@ -734,7 +791,7 @@ impl Builder<'_> {
 
     fn types(&mut self) {
         let codec = Codec::<TypeRow>::new(self.schema);
-        for (def, id) in self.schema.ids().type_ids() {
+        for (def, id) in self.ids.type_ids() {
             let td = self.schema.ty(def);
             let (ctor, head, own) = match &td.kind {
                 TypeDefKind::Sum { .. } => (
@@ -784,7 +841,7 @@ impl Builder<'_> {
 
     fn ctors(&mut self) {
         let codec = Codec::<ConstructorRow>::new(self.schema);
-        for (c, id) in self.schema.ids().ctor_ids() {
+        for (c, id) in self.ids.ctor_ids() {
             let (def, at) = (c.def(), c.index());
             let td = self.schema.ty(def);
             let name = match &td.kind {
@@ -830,7 +887,7 @@ impl Builder<'_> {
 
     fn fields(&mut self) {
         let codec = Codec::<FieldRow>::new(self.schema);
-        let mut held: Vec<_> = self.schema.ids().field_ids().collect();
+        let mut held: Vec<_> = self.ids.field_ids().collect();
         held.sort_by_key(|(f, _)| self.schema.field_order(*f));
         for (f, id) in held {
             let td = self.schema.ty(f.def());
@@ -907,7 +964,7 @@ impl Builder<'_> {
             .relation(engine_relation(self.schema, engine_rel::TYPES))
             .module;
         let mut rows = Vec::new();
-        for (r, id) in self.schema.ids().relation_ids() {
+        for (r, id) in self.ids.relation_ids() {
             let rel = self.schema.relation(r);
             let module = &self.schema.module(rel.module).name;
             let kind = match (rel.volatile, rel.module == catalog) {
@@ -947,7 +1004,7 @@ impl Builder<'_> {
 
     fn computed(&mut self) {
         let mut rows = Vec::new();
-        for ((r, i), id) in self.schema.ids().computed_ids() {
+        for ((r, i), id) in self.ids.computed_ids() {
             let (decl, text) = self.relation_decl(r);
             let (name, ty, expr) = decl
                 .clauses
@@ -986,7 +1043,7 @@ impl Builder<'_> {
     fn sets(&mut self) {
         let sets = Codec::<NamedSetRow>::new(self.schema);
         let members = Codec::<SetMemberRow>::new(self.schema);
-        for SetId { rel: r, name, id } in self.schema.ids().set_ids() {
+        for SetId { rel: r, name, id } in self.ids.set_ids() {
             let id = id.raw();
             let rel = key(held_id(self.schema.ids().relation_id(r)).raw());
             let fields = vec![
@@ -1047,7 +1104,7 @@ impl Builder<'_> {
 
     fn defaults(&mut self) {
         let mut rows = Vec::new();
-        for (r, id) in self.schema.ids().generated_ids() {
+        for (r, id) in self.ids.generated_ids() {
             let (decl, text) = self.relation_decl(r);
             let (field, generator) = decl
                 .clauses
@@ -1063,7 +1120,7 @@ impl Builder<'_> {
             let filled = held_id(filled.and_then(|f| self.schema.ids().field_id(f)));
             rows.push((id, r, filled.raw(), written));
         }
-        for ((r, f), id) in self.schema.ids().default_ids() {
+        for ((r, f), id) in self.ids.default_ids() {
             let text = self.source.file_text(self.schema.relation(r).file);
             let d = self
                 .schema
@@ -1108,7 +1165,7 @@ impl Builder<'_> {
             (id, module(c.module), c.name.clone(), text(c.file))
         });
         let mut all: Vec<_> = declared.chain(checks).collect();
-        let specs = indexes(schema, texts);
+        let specs = indexes_of(schema, self.ids, texts);
         let clause = |id: Option<CatIndexId>| {
             let id = held_id(id);
             specs
@@ -1148,21 +1205,23 @@ impl Builder<'_> {
     fn indexes(&mut self, texts: &ElementTexts) {
         let codec = Codec::<IndexRow>::new(self.schema);
         let ctors = Codec::<IndexCtorRow>::new(self.schema);
-        let relations = indexes(self.schema, texts).into_values().map(|spec| {
-            let def = self.schema.relation(spec.relation).elem_def;
-            let relation = held_id(self.schema.ids().relation_id(spec.relation));
-            let cs = spec
-                .ctors
-                .iter()
-                .map(|c| type_ctor_id(self.schema, def, *c));
-            IndexRowOf {
-                id: spec.id,
-                relation,
-                kind: spec.kind,
-                clause: spec.clause,
-                ctors: cs.collect(),
-            }
-        });
+        let relations = indexes_of(self.schema, self.ids, texts)
+            .into_values()
+            .map(|spec| {
+                let def = self.schema.relation(spec.relation).elem_def;
+                let relation = held_id(self.schema.ids().relation_id(spec.relation));
+                let cs = spec
+                    .ctors
+                    .iter()
+                    .map(|c| type_ctor_id(self.schema, def, *c));
+                IndexRowOf {
+                    id: spec.id,
+                    relation,
+                    kind: spec.kind,
+                    clause: spec.clause,
+                    ctors: cs.collect(),
+                }
+            });
         let rows: Vec<IndexRowOf> = relations.chain(view_indexes(self.schema, texts)).collect();
         for IndexRowOf {
             id,
@@ -1195,7 +1254,7 @@ impl Builder<'_> {
 
     fn ctor_states(&mut self) {
         let codec = Codec::<CtorStateRow>::new(self.schema);
-        for (r, id) in self.schema.ids().relation_ids() {
+        for (r, id) in self.ids.relation_ids() {
             let def = self.schema.relation(r).elem_def;
             for c in all_ctors(self.schema, r) {
                 let stage = self.stage(&codec, CTOR_STATE_STAGE, self.schema.stage(r, c));
@@ -1299,20 +1358,9 @@ impl Builder<'_> {
         }
     }
 
-    fn value_states(&mut self) {
-        let mut sums = BTreeSet::new();
-        for (def, _) in self.schema.ids().type_ids() {
-            let td = self.schema.ty(def);
-            let declared = td
-                .header()
-                .iter()
-                .chain(td.ctors().iter().flat_map(|c| &c.fields));
-            for f in declared {
-                field_sums(self.schema, &f.ty, &mut sums);
-            }
-        }
+    fn value_states(&mut self, known: &BTreeSet<TypeId>) {
         let codec = Codec::<ValueStateRow>::new(self.schema);
-        for def in sums {
+        for def in &held_sums(self.schema, self.ids) - known {
             for c in 0..self.schema.ty(def).ctors().len() as u32 {
                 let found = self.schema.ty(def).ctor_at(c);
                 let Some(id) = found.and_then(|c| self.schema.ids().ctor_id(c)) else {
@@ -1351,6 +1399,19 @@ fn tag<T: Decode>(codec: &Codec<T>, s: Sum, id: CatCtorId) -> Value {
 
 fn key(id: u64) -> Value {
     Value::I64(i64::try_from(id).expect("a catalog id fits 63 bits"))
+}
+
+/// Returns every declared sum a field of a type `ids` holds may hold at any depth.
+fn held_sums(schema: &Schema, ids: &CatalogIds) -> BTreeSet<TypeId> {
+    let mut sums = BTreeSet::new();
+    for (def, _) in ids.type_ids() {
+        let td = schema.ty(def);
+        let ctors = td.ctors().iter().flat_map(|c| &c.fields);
+        for f in td.header().iter().chain(ctors) {
+            field_sums(schema, &f.ty, &mut sums);
+        }
+    }
+    sums
 }
 
 /// Add to `out` every declared sum a value of `ty` may hold at any depth.

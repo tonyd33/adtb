@@ -425,6 +425,7 @@ impl Catalog {
             data: &data,
             rewritten,
             old: self.objects(),
+            new: next.objects(),
             operators: &operators,
         };
         let shared = duplicates(&b)?;
@@ -774,8 +775,8 @@ impl Catalog {
     }
 
     /// Write the catalog rows of `next`'s version as `m.x` over this catalog's: delete the stored
-    /// row with the key of each row `b.old` holds that the version does not, insert each other row
-    /// of the version, and insert the row of its migration. A relation of objects keyed by id
+    /// row with the key of each row `b.old` holds that `b.new` does not, insert each other row of
+    /// `b.new`, and insert the row of its migration. A relation of objects keyed by id
     /// keeps the stored row of each object the version lacks, `dropped` set to the version where
     /// it held none, and reads its stored rows only when the version adds or drops an object of
     /// it. Returns the hash the migration's row holds, `None` for an empty log.
@@ -792,7 +793,7 @@ impl Catalog {
             .map(|(r, rows)| (rel_id(self.schema(), *r), (*r, rows.as_slice())))
             .collect();
         let version = next.source.version();
-        for (&r, rows) in b.next.objects() {
+        for (&r, rows) in b.new {
             let rid = rel_id(next.schema(), r);
             let (was, before) = old.get(&rid).copied().unwrap_or((r, &[]));
             if before == rows.as_slice() {
@@ -802,7 +803,11 @@ impl Catalog {
             let keeps = rows::keeps_dropped(next.schema(), r);
             let (before, rows) = if keeps && !rows::same_objects(next.schema(), r, before, rows) {
                 stored = match old.get(&rid) {
-                    Some(_) => self.rows(&Snapshot::of(m), was)?,
+                    Some(_) => {
+                        let mut stored = self.rows(&Snapshot::of(m), was)?;
+                        rows::retain_declared(self.schema(), was, &mut stored);
+                        stored
+                    }
                     None => Vec::new(),
                 };
                 kept = rows::kept(next.schema(), r, rows, &stored, version);
