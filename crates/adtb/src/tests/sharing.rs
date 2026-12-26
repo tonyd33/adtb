@@ -16,7 +16,6 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_testkit::profile::every_case;
 
-use super::spend::ALLOCATIONS_PER_SPEND;
 use crate::delta::{AdmissionError, refusals};
 use crate::plan::{self, fixture};
 
@@ -237,6 +236,9 @@ fn constraint(text: &str) -> Option<String> {
         Err(e) => panic!("the witness breaks the checker: {e:?}"),
     }
 }
+
+/// The most allocations compiling a text makes per unit of its allowance, refused or not.
+const ALLOCATIONS_PER_SPEND: usize = 32;
 
 /// The most links the search tries of a witness, by which it must have been refused.
 const MOST_LINKS: usize = 24;

@@ -17,6 +17,7 @@ mod noise;
 mod plans;
 mod queue;
 mod scheduler;
+mod spend;
 mod ssi;
 mod stored_plans;
 mod system_writes;

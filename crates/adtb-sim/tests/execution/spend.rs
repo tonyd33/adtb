@@ -13,11 +13,11 @@ use adtb_lang::span::FileId;
 use adtb_sim::SimRuntime;
 use adtb_sys::os::{Backend, OsRuntime};
 
-use crate::test_world::open;
-use crate::{CreateOptions, Database, Error, Log, OpenOptions, Registration, RejectReason};
+use adtb::{CreateOptions, Database, Error, Log, OpenOptions, Registration, RejectReason};
+use adtb_simkit::open;
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
-pub(crate) const ALLOCATIONS_PER_SPEND: usize = 32;
+const ALLOCATIONS_PER_SPEND: usize = 32;
 
 /// The largest `n` the search tries of a witness the spend never refuses.
 const MOST: usize = 1 << 12;
@@ -40,7 +40,9 @@ fn schema(text: &str) -> (usize, Option<String>) {
 /// Returns the tokens of ad hoc `text` and the refusal of compiling it for a role holding no
 /// grant in `db` through the engine's gate, if any.
 fn adhoc(db: &Database<OsRuntime>, text: &str) -> (usize, Option<String>) {
-    let got = db.granted_lacking(text, EffectiveGrants::default());
+    let got = db
+        .testing()
+        .granted_lacking(text, EffectiveGrants::default());
     (limit::tokens(text), got.err().map(|e| e.to_string()))
 }
 
@@ -173,7 +175,7 @@ fn a_bundle_at_its_allowance_registers_alike_in_the_migrating_process_and_after_
     let _per_token = SPEND_PER_TOKEN.hold(0);
     let first = parse_migration(REPLAYED[0], Options::default()).ok();
     let source = Source::default().migrate(&first.expect("it parses"), REPLAYED[0]);
-    let hash = crate::version_hash(&source.expect("it applies")).expect("the log resolves");
+    let hash = adtb::version_hash(&source.expect("it applies")).expect("the log resolves");
     let hash = adtb_testkit::hex(&hash);
     let register = |db: &Database<SimRuntime>, name: &str, base: usize| {
         let bundle = Registration::bundle(format!(
