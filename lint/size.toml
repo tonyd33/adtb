@@ -50,11 +50,11 @@
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 9817
 "crates/adtb-shell" = 16453
-"crates/adtb-sim" = 421617
+"crates/adtb-sim" = 422251
 "crates/adtb-simkit" = 6286
 "crates/adtb-store" = 106218
 "crates/adtb-sys" = 19000
-"crates/adtb-testkit" = 162511
+"crates/adtb-testkit" = 162587
 "crates/adtb-tree-sitter" = 1241
 "xtask" = 13573
 
