@@ -1,5 +1,6 @@
 //! Ad hoc text of a role: charged against its own grants, and revealing nothing it cannot read.
 
+use super::server_files::finish;
 use adtb_simkit::open;
 use adtb_testkit::process::run;
 use adtb_testkit::refused_as;
@@ -7,13 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_ulong};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::task::{Wake, Waker};
 
-use adtb::runtime::{ThreadId, Threads};
 use adtb::testing::TEXT_BYTES;
 use adtb::{
-    CallOptions, Capability, Completion, Database, Error, Log, Observation, OpenOptions,
-    RejectReason, RoleSession, Task, TaskOptions, Value,
+    CallOptions, Capability, Database, Error, Log, OpenOptions, RejectReason, RoleSession, Task,
+    TaskOptions, Value,
 };
 use adtb_lang::limit::{BASE_SPEND, SPEND_PER_TOKEN};
 use adtb_lang::parse::{Options, parse_schema};
@@ -89,39 +88,6 @@ const ROLES: [&str; 17] = [
     "other",
     "cataloged",
 ];
-
-struct Unpark {
-    rt: SimRuntime,
-    thread: ThreadId,
-}
-
-impl Wake for Unpark {
-    fn wake(self: Arc<Self>) {
-        self.rt.unpark(self.thread);
-    }
-}
-
-fn finish(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<Vec<String>, Error> {
-    let waker = Waker::from(Arc::new(Unpark {
-        rt: rt.clone(),
-        thread: rt.current(),
-    }));
-    task.supply(usize::MAX);
-    let mut rows = Vec::new();
-    loop {
-        match task.observe(&waker) {
-            Observation::Pending => rt.park(),
-            Observation::Layout(_) => {}
-            Observation::Batch(b) => {
-                let batch = b.rows().expect("a task of values");
-                rows.extend(batch.iter().map(|v| format!("{v:?}")));
-            }
-            Observation::End => task.drained(),
-            Observation::Done(Completion::Failed(e)) => return Err(e),
-            Observation::Done(_) => return Ok(rows),
-        }
-    }
-}
 
 fn adhoc_at(rt: &SimRuntime, opts: &OpenOptions, log: &[&str]) -> Database<SimRuntime> {
     open::open(rt, "adhoc.adt", &Log::new(log.iter().copied()), opts).expect("the database opens")

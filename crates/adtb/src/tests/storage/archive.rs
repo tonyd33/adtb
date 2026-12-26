@@ -4,6 +4,8 @@
 //! exports the head digest and records it in an `Export` row, past whose block no archive
 //! reaches.
 
+use super::commit_rows::{audit_seqs, ledger};
+use super::ledger::insert;
 use adtb_testkit::hex;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -23,34 +25,6 @@ add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
 ";
-
-fn insert(db: &Database<SimRuntime>, id: u32) {
-    let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
-    let done = db.query_text(&text, &[], &CallOptions::default());
-    done.unwrap_or_else(|e| panic!("user {id} is inserted: {e:?}"));
-}
-
-/// Returns the descriptors of the ledger of `db` in position order and its seals in number order.
-fn ledger(db: &Database<SimRuntime>) -> (Vec<Descriptor>, Vec<Seal>) {
-    let w = db.tested_db();
-    let tx = w.begin_untracked().expect("an untracked read begins");
-    let mut seen = w.ledger_seen(&tx).expect("the ledger reads");
-    w.end_untracked(tx);
-    seen.descriptors.sort_by_key(|d| d.position);
-    seen.seals.sort_by_key(|s| s.number);
-    (seen.descriptors, seen.seals)
-}
-
-/// Returns the `seq` of each row of `catalog::audit` of `db`.
-fn seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
-    (api::query(db, "from a in catalog::audit select a.seq").iter())
-        .map(|r| {
-            let n = r.trim_start_matches("audit.key(").trim_end_matches(')');
-            n.parse()
-                .unwrap_or_else(|_| panic!("a key prints as audit.key(N): {r}"))
-        })
-        .collect()
-}
 
 fn archive(db: &Database<SimRuntime>, n: i64, path: &str) -> Result<Vec<String>, Error> {
     let text = format!(r#"archive audit through {n} to "{path}""#);
@@ -241,7 +215,7 @@ fn at_a_boundary(
     descriptors: &[Descriptor],
     seals: &[Seal],
 ) {
-    let before = seqs(db);
+    let before = audit_seqs(db);
     let rows = api::query(db, "from a in catalog::audit select a");
     let boundary = counted(descriptors, &seals[1]);
     let n = boundary.iter().flat_map(|d| d.seqs.clone()).max().unwrap();
@@ -257,7 +231,7 @@ fn at_a_boundary(
         closed.iter().all(|d| !after.contains(d)),
         "the descriptors of blocks 0 and 1 leave with them"
     );
-    let now = seqs(db);
+    let now = audit_seqs(db);
     let kept: BTreeSet<i64> = before.iter().copied().filter(|&s| s > n).collect();
     assert_eq!(kept, now.intersection(&before).copied().collect());
     assert_eq!(

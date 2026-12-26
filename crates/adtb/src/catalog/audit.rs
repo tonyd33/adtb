@@ -390,9 +390,7 @@ impl Catalog {
                 continue;
             }
             for (c, row) in self.rows(at, r)? {
-                let convs: Vec<_> = (exec::row(schema, r, c).iter())
-                    .map(|(_, t)| exec::conv(schema, t))
-                    .collect();
+                let convs = super::row_convs(schema, r, c);
                 let fields = exec::from_stored_row(&convs, &row)
                     .map_err(|e| classify("a migrated row", e, Broken::Converted))?;
                 out.push((r, Val::ctor(c, fields)));

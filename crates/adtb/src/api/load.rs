@@ -8,7 +8,7 @@ use adtb_lang::schema::{Schema, ValueDef};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
-use crate::catalog::saturated;
+use crate::catalog::{relation_name, saturated};
 use crate::exec::{self, Conv, Val, batch_type};
 use crate::runtime::Runtime;
 
@@ -344,7 +344,7 @@ fn staged(schema: &Schema, target: &str) -> Result<Staged, Error> {
         .map(|k| columns.iter().position(|c| c.name == *k))
         .collect::<Option<Vec<usize>>>()
         .ok_or_else(unknown)?;
-    let qualified = format!("{}::{}", schema.module(r.module).name, r.name);
+    let qualified = relation_name(schema, rel);
     Ok(Staged {
         rel,
         key,

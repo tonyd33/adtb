@@ -17,7 +17,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, ReadGuard, RwLock, WriteGuard};
 
-use crate::catalog::saturated;
+use crate::catalog::{relation_name, saturated};
 use crate::exec::ctors;
 use crate::exec::{self, Estimates, F64, Frequent, Sketch, Val};
 use crate::mvcc::{Hold, On, Scope};
@@ -440,7 +440,7 @@ impl<R: Runtime> Database<R> {
                 let ctor = (schema.ty(rel.elem_def).ctors().get(c.ctor as usize))
                     .map_or_else(String::new, |d| d.name.clone());
                 CtorMetrics {
-                    relation: format!("{}::{}", schema.module(rel.module).name, rel.name),
+                    relation: relation_name(schema, c.relation),
                     ctor,
                     live_rows: c.live_rows,
                     dead_versions: c.dead_versions,

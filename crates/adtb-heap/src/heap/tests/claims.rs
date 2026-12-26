@@ -1,20 +1,13 @@
+use super::unreserved::options;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 
 use super::super::{Error, FieldType, Heap, HeapNo, LargeStore, Undo, WriteTarget};
 use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Conflict, Xid};
 use crate::runtime::Threads;
-use adtb_store::storage::{Damage, FIRST_EDITABLE, Options, PageError, Pager, Pid, Shape};
+use adtb_store::storage::{Damage, FIRST_EDITABLE, PageError, Pager, Pid, Shape};
 
-fn options() -> Options {
-    Options {
-        page_size: 4096,
-        pool_frames: 32,
-        ..Options::new("claims.adt")
-    }
-}
-
-fn fields() -> Vec<FieldType> {
+pub(super) fn fields() -> Vec<FieldType> {
     vec![FieldType::Scalar(Scalar::I64)]
 }
 

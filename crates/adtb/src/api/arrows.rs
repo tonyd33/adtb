@@ -7,7 +7,8 @@ use crate::batch::{
     Batch, Batches, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind,
     write_ipc_batch, write_ipc_end, write_ipc_head,
 };
-use crate::exec::{Val, conv, from_stored, from_stored_row, to_stored};
+use crate::catalog::row_convs;
+use crate::exec::{Val, from_stored, from_stored_row, to_stored};
 use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
@@ -177,7 +178,7 @@ pub(crate) fn each_batch<E: From<IpcError>>(
 ) -> Result<(), E> {
     let file = file_schema(schema, rel, ctor);
     let fields = row(schema, rel, ctor);
-    let convs: Vec<_> = fields.iter().map(|(_, t)| conv(schema, t)).collect();
+    let convs = row_convs(schema, rel, ctor);
     let budget = Budget::new(row_budget(&file, len));
     let mut batches = Batches::new(src, len, &file, &budget)?;
     while let Some(b) = batches.next_batch()? {

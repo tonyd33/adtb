@@ -139,7 +139,7 @@ impl Catalog {
     ) -> Result<(), Error> {
         let id = i64::try_from(relation).expect("a catalog id fits 63 bits");
         let part = |r: &RootsRow| matches!(r, RootsRow::Kept { group: g, .. } if g == group);
-        let rows = rows.iter().map(roots::kept).collect();
-        keyed::put_part(pager, txns, &self.roots, w, &Key::Kept(id), part, rows)
+        let next = |_, _| rows.iter().map(roots::kept).collect();
+        keyed::put(pager, txns, &self.roots, w, &[Key::Kept(id)], part, next)
     }
 }

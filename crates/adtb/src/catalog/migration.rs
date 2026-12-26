@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::time::SystemTime;
 
 use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
@@ -13,7 +12,6 @@ use adtb_lang::textual::{self, Form, key_names};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
-use super::saturated;
 use crate::btree::Index;
 use crate::catalog::Judged;
 use crate::delta::Refusal;
@@ -34,13 +32,14 @@ use super::ids::{CatConstraintId, CatIndexId, stored, type_ctor_id};
 use super::indexed::{HeldIndex, Indexes};
 use super::readers::unique_ids;
 use super::roots::RootsRow;
+use super::rows::StoredRow;
 use super::steps::Stepped;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
     GrantOf, Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
     ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys,
-    indexes, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation, row_key,
-    row_type, rows, steps,
+    indexes, micros, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation,
+    row_key, row_type, rows, steps,
 };
 
 /// The catalog a migration leaves.
@@ -559,7 +558,7 @@ impl Catalog {
             if !reached {
                 continue;
             }
-            let rows: Vec<(u32, Vec<Value>)> = match data.get(&rid) {
+            let rows: Vec<StoredRow> = match data.get(&rid) {
                 Some(ctors) => ctors
                     .iter()
                     .flat_map(|(&cid, rows)| {
@@ -809,7 +808,7 @@ impl Catalog {
             let apart = rows::Before::of(schema, r, before, rows, version, stored)?;
             let before: Vec<_> = (apart.kept.into_iter()).chain(&apart.dropped).collect();
             let rows: Vec<_> = rows.iter().chain(&apart.marked).collect();
-            let had: HashSet<&(u32, Vec<Value>)> = before.iter().copied().collect();
+            let had: HashSet<&StoredRow> = before.iter().copied().collect();
             let fresh = rows.iter().copied().filter(|&row| !had.contains(row));
             let mut parts = Vec::new();
             for (c, rows) in by_ctor(fresh) {
@@ -825,7 +824,7 @@ impl Catalog {
             if before.is_empty() {
                 continue;
             }
-            let held: HashSet<&(u32, Vec<Value>)> = rows.into_iter().collect();
+            let held: HashSet<&StoredRow> = rows.into_iter().collect();
             for (c, rows) in by_ctor(before.into_iter().filter(|&row| !held.contains(row))) {
                 let at = key_fields(self.schema(), was, c);
                 let key = |row: &[Value]| at.iter().map(|&i| row[i].clone()).collect();
@@ -870,7 +869,7 @@ impl Catalog {
 
 /// Returns `rows` by constructor, each constructor's in order.
 fn by_ctor<'a>(
-    rows: impl IntoIterator<Item = &'a (u32, Vec<Value>)>,
+    rows: impl IntoIterator<Item = &'a StoredRow>,
 ) -> BTreeMap<u32, Vec<&'a Vec<Value>>> {
     let mut out: BTreeMap<u32, Vec<&Vec<Value>>> = BTreeMap::new();
     for (c, row) in rows {
@@ -1105,16 +1104,8 @@ fn recordable<'a>(
     if why.is_empty() { Ok(ops) } else { Err(why) }
 }
 
-/// Returns `t` in microseconds since 1970-01-01T00:00:00Z, saturating.
-fn micros(t: SystemTime) -> i64 {
-    match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => saturated(d.as_micros()),
-        Err(e) => i64::try_from(e.duration().as_micros()).map_or(i64::MIN, |n| -n),
-    }
-}
-
 /// A relation of the catalog before a migration, with the catalog rows it holds.
-type Held<'a> = (RelId, &'a [(u32, Vec<Value>)]);
+type Held<'a> = (RelId, &'a [StoredRow]);
 
 /// Returns the position of each key field of relation `r` of `schema` in a stored row of its
 /// constructor `c`, in key order.

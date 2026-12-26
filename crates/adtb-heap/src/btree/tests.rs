@@ -1,11 +1,12 @@
 use crate::test_world::crash_config;
+use crate::test_world::history::key_schema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
-use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
+use crate::key::{CtorId, Entry, Tid, Value};
 use crate::runtime::{Entropy, OpKind, Runtime, Threads};
 use crate::verify::Inventory;
 use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
@@ -257,15 +258,11 @@ fn tid(page: u64, slot: u16) -> Tid {
     Tid::new(page, slot).unwrap()
 }
 
-fn i64_schema() -> KeySchema {
-    KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)])
-}
-
 #[test]
 fn entries_order_by_key_then_constructor_then_tid() {
     with_pager(20, |rt, pager| {
         let ctors: BTreeSet<CtorId> = [0, 1, 239, 240, 70_000].map(CtorId::from_raw).into();
-        let index = Index::create(pager, OWNER, i64_schema(), ctors.clone()).unwrap();
+        let index = Index::create(pager, OWNER, key_schema(), ctors.clone()).unwrap();
         let ctor_list: Vec<CtorId> = ctors.iter().copied().collect();
         let mut model: BTreeSet<(i64, CtorId, Tid)> = BTreeSet::new();
         for _ in 0..4000 {
@@ -331,7 +328,7 @@ fn entries_order_by_key_then_constructor_then_tid() {
 fn an_entry_of_a_constructor_outside_the_set_is_refused() {
     with_pager(22, |_, pager| {
         let index =
-            Index::create(pager, OWNER, i64_schema(), [CtorId::from_raw(1)].into()).unwrap();
+            Index::create(pager, OWNER, key_schema(), [CtorId::from_raw(1)].into()).unwrap();
         index
             .insert(
                 pager,
@@ -606,13 +603,6 @@ fn split_entry(i: u32) -> Vec<u8> {
 
 const SPLIT_ENTRIES: u32 = 200;
 
-fn split_options() -> Options {
-    Options {
-        pool_frames: 5,
-        ..options(FRAMES)
-    }
-}
-
 /// Returns what `body` makes of the tree a crash leaves in `files`.
 ///
 /// The recovered tree must verify and hold only inserted entries; once
@@ -626,7 +616,7 @@ fn recover_and(
     let mut replay = Sim::with_files(at as u64, Config::default(), files);
     let mut found = 0;
     finished(&mut replay, |rt| {
-        let (pager, _) = Pager::open(rt, &split_options()).expect("reopen");
+        let (pager, _) = Pager::open(rt, &crash_options()).expect("reopen");
         let tree = BTree::open(root, OWNER);
         let entries = tree.verify(&pager).expect("verify the recovered tree");
         let all: Vec<Vec<u8>> = (0..SPLIT_ENTRIES).map(split_entry).collect();
@@ -676,13 +666,13 @@ fn record_splits() -> (Sim, Pid) {
     );
     let mut root = Pid::from_raw(0);
     finished(&mut sim, |rt| {
-        let pager = Pager::create(rt, &split_options()).expect("create");
+        let pager = Pager::create(rt, &crash_options()).expect("create");
         root = BTree::create(&pager, OWNER).expect("create tree").root();
         pager.flush_log();
     });
     sim.record();
     finished(&mut sim, |rt| {
-        let (pager, _) = Pager::open(rt.clone(), &split_options()).expect("open");
+        let (pager, _) = Pager::open(rt.clone(), &crash_options()).expect("open");
         let pager = Arc::new(pager);
         let done = Arc::new(AtomicBool::new(false));
         let forcer = {
@@ -735,7 +725,7 @@ fn an_index_keeps_the_entries_of_one_key_as_postings() {
             CtorId::from_raw(300),
         ]
         .into();
-        let index = Index::create(pager, OWNER, i64_schema(), ctors.clone()).unwrap();
+        let index = Index::create(pager, OWNER, key_schema(), ctors.clone()).unwrap();
         let ctor_list: Vec<CtorId> = ctors.iter().copied().collect();
         let mut model: BTreeSet<(i64, CtorId, Tid)> = BTreeSet::new();
         let to_entry = |(k, c, t): &(i64, CtorId, Tid)| Entry {
@@ -783,7 +773,7 @@ fn an_index_keeps_the_entries_of_one_key_as_postings() {
             shuffled.swap(i, below(rt, i + 1));
         }
         for e in shuffled {
-            let bytes = i64_schema().encode_entry(&to_entry(e)).unwrap();
+            let bytes = key_schema().encode_entry(&to_entry(e)).unwrap();
             assert_eq!(plain.insert(pager, &bytes), Ok(true));
         }
         let pages = index.tree().pages(pager).unwrap().len();

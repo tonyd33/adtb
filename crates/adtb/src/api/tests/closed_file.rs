@@ -56,7 +56,7 @@ fn a_created_file_holds_the_bundles_and_settings_its_open_takes_unread() {
         let options = adtb_store::storage::Options::new(open::FILE);
         let pager = adtb_store::storage::Pager::create(rt.clone(), &options).expect("the pager");
         let (catalog, txns, mut created) = Catalog::open(rt, &pager).expect("the catalog");
-        assert!(created.created(), "the open creates the catalog");
+        assert!(created.created, "the open creates the catalog");
         let state = |reading: &mut Reading| {
             deployed_state(&catalog, reading, &pager, &txns).expect("the state")
         };

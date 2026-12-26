@@ -29,7 +29,7 @@ pub(super) fn deployed_state<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
 ) -> Result<(bundle::Stored, Settings), OpenError> {
-    if pager.refused_whole() || reading.created() {
+    if pager.refused_whole() || reading.created {
         return Ok((bundle::Stored::default(), Settings::default()));
     }
     Ok((

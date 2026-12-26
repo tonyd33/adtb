@@ -69,7 +69,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Waker;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 use verify::HeldRows;
 
 use adtb_file::Disk;
@@ -82,7 +82,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
-use crate::catalog::{self, Catalog, GrantOf, saturated};
+use crate::catalog::{self, Catalog, GrantOf, micros};
 use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
@@ -1523,15 +1523,6 @@ impl<R: Runtime> Engine<R> {
                 "an asserted principal is a value of the schema's `Principal`",
             )),
         }
-    }
-}
-
-/// Returns `t` in microseconds since 1970-01-01T00:00:00Z.
-fn micros(t: SystemTime) -> i64 {
-    let micros = |d: Duration| saturated(d.as_micros());
-    match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => micros(d),
-        Err(e) => -micros(e.duration()),
     }
 }
 

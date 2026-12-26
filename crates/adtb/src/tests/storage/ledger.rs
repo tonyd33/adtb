@@ -21,7 +21,7 @@ add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
 ";
 
-fn insert(db: &Database<SimRuntime>, id: u32) {
+pub(super) fn insert(db: &Database<SimRuntime>, id: u32) {
     let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
     let done = db.query_text(&text, &[], &CallOptions::default());
     done.unwrap_or_else(|e| panic!("user {id} is inserted: {e:?}"));

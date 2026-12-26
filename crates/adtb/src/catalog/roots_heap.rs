@@ -33,26 +33,13 @@ pub(super) struct SeenRow {
 pub(crate) struct Reading {
     /// The rows of the latest commit, and [`Roots::written`] as they were read while no
     /// transaction ran.
-    seen: Option<(u64, Vec<SeenRow>)>,
-    /// Whether this open created the catalog.
-    created: bool,
+    pub(super) seen: Option<(u64, Vec<SeenRow>)>,
+    /// Whether this open created the catalog, whose rows are then those a create writes until the
+    /// open writes others.
+    pub(crate) created: bool,
 }
 
 impl Reading {
-    /// Returns the reading of a catalog this open created.
-    pub(super) fn of_created() -> Reading {
-        Reading {
-            seen: None,
-            created: true,
-        }
-    }
-
-    /// Returns whether this open created the catalog, whose rows are then those a create writes
-    /// until the open writes others.
-    pub(crate) fn created(&self) -> bool {
-        self.created
-    }
-
     /// Returns the rows of `roots` the latest commit holds.
     pub(super) fn rows<R: Runtime>(
         &mut self,
@@ -62,17 +49,16 @@ impl Reading {
     ) -> Result<&[SeenRow], Error> {
         let written = roots.1.load(Ordering::Relaxed);
         let held = self.seen.take().filter(|(at, _)| *at == written);
-        let (at, rows) = match held {
+        let held = match held {
             Some(held) => held,
             None => {
                 let settled = txns.running().is_empty();
                 let hold = txns.take(Scope::Heaps([ROOTS].into()))?;
-                let rows = roots.rows(pager, txns, &hold);
-                drop(hold);
-                (if settled { written } else { u64::MAX }, rows?)
+                let at = if settled { written } else { u64::MAX };
+                (at, roots.rows(pager, txns, &hold)?)
             }
         };
-        Ok(&self.seen.insert((at, rows)).1)
+        Ok(&self.seen.insert(held).1)
     }
 }
 

@@ -20,6 +20,9 @@ enum Put {
     Kept(&'static str, i64),
 }
 
+/// The bundle of the renewal each transaction latches first with its fact, which no other writes.
+const OWN: i64 = 100;
+
 /// What keyed storage holds: each family's owner, each bundle's latched renewal and the kept
 /// rows of relation 339 by group.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,7 +77,9 @@ fn read(catalog: &Catalog, pager: &Pager<SimRuntime>, txns: &Transactions<SimRun
     }
     Held {
         families: deployed.families,
-        expired: deployed.expired,
+        expired: (deployed.expired.into_iter())
+            .filter(|(bundle, _)| *bundle < OWN)
+            .collect(),
         kept,
     }
 }
@@ -143,11 +148,12 @@ fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
                     let x = r.begun.as_ref().expect("begun").xid();
                     let w = Writer::new(hold, x);
                     let written = match &puts[t] {
-                        Put::Fact(f) => {
-                            catalog
-                                .deployment()
-                                .insert(&pager, &txns, w, std::slice::from_ref(f))
-                        }
+                        Put::Fact(f) => catalog.deployment().insert(
+                            &pager,
+                            &txns,
+                            w,
+                            &[Fact::Expired(OWN + t as i64, 1), f.clone()],
+                        ),
                         Put::Kept(group, n) => catalog.replace_kept(
                             &pager,
                             &txns,

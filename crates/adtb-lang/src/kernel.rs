@@ -17,6 +17,7 @@ mod build;
 mod ends;
 #[path = "kernel_prim.rs"]
 mod prim_ty;
+pub(crate) use prim_ty::is_integer;
 #[path = "kernel_sets.rs"]
 mod sets;
 #[cfg(test)]

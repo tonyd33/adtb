@@ -20,7 +20,7 @@ use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
     type_ctor_id, type_ctor_index, type_def, type_id,
 };
-use super::{Broken, Error};
+use super::{Broken, Error, type_name};
 
 /// Returns what `maps`, the row maps of one step from schema `a` to schema `b`, give the rows of
 /// `data`, which are in `a`'s layout.
@@ -120,7 +120,7 @@ fn relations_of(a: &Schema, b: &Schema, def: TypeId) -> Vec<KeptRelation> {
 }
 
 /// The conversions of the fields of a row of constructor `c` of relation `r`.
-fn row_convs(schema: &Schema, r: RelId, c: u32) -> Vec<Conv> {
+pub(crate) fn row_convs(schema: &Schema, r: RelId, c: u32) -> Vec<Conv> {
     exec::row(schema, r, c)
         .iter()
         .map(|(_, t)| conv(schema, t))
@@ -143,8 +143,7 @@ fn field_named<'f>(fs: &'f [Field], name: &str) -> Result<&'f Field, Failed> {
 
 /// Returns how a refusal names the fill of `field` of type `def`, or its routing with no field.
 fn map_named(schema: &Schema, def: TypeId, field: Option<&str>) -> String {
-    let t = schema.ty(def);
-    let ty = format!("{}::{}", schema.module(t.module).name, t.name);
+    let ty = type_name(schema, def);
     match field {
         Some(f) => format!("the fill of `{ty}.{f}`"),
         None => format!("the routing of `{ty}`"),

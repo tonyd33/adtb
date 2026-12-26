@@ -31,8 +31,9 @@ fn pager(scratch: &Scratch) -> Pager<OsRuntime> {
 
 fn empty(pager: &Pager<OsRuntime>, fanout: u16) -> Space {
     let root = pager.allocate(1, PageKind::FreeSpaceMap, 7).unwrap();
-    let format = |p: &mut [&mut [u8]]| root_of(p[0], fanout, None);
-    pager.update(&[root], format).unwrap();
+    pager
+        .update(&[root], |p| root_of(p[0], fanout, None))
+        .unwrap();
     Space::open(7, root)
 }
 

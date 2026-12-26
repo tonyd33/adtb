@@ -2,7 +2,7 @@ use super::call::Callee;
 use super::expr::Operands;
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit};
-use crate::kernel::{FileFormat, Prim, StatedVersion, Transition};
+use crate::kernel::{FileFormat, Prim, StatedVersion, Transition, is_integer};
 
 impl Checker<'_> {
     fn arity<'e>(&self, name: &str, es: &'e [Expr], n: usize, span: Span) -> R<&'e [Expr]> {
@@ -80,10 +80,6 @@ impl Checker<'_> {
 
     fn is_decimal(ty: &Ty) -> bool {
         matches!(ty, Ty::Base(Base::Decimal(_)))
-    }
-
-    fn is_integer(ty: &Ty) -> bool {
-        matches!(ty, Ty::Base(Base::I8 | Base::I16 | Base::I32 | Base::I64))
     }
 
     fn wrong(&self, name: &str, tys: &[&Ty], span: Span) -> Diag {
@@ -384,7 +380,7 @@ impl Checker<'_> {
                 };
                 let mut tms = vec![x.tm];
                 match es {
-                    [_] if Self::is_integer(&x.ty) => {}
+                    [_] if is_integer(&x.ty) => {}
                     [_, r] if Self::is_decimal(&x.ty) || Self::is_float(&x.ty) => {
                         tms.push(
                             self.check(r, &Self::named_ty(self.schema.prelude().rounding()))?
@@ -423,7 +419,7 @@ impl Checker<'_> {
                 }
                 let mut tms = vec![xo.tm, self.check(s, &i64t)?.tm];
                 match r {
-                    None if Self::is_integer(&xo.ty) => {}
+                    None if is_integer(&xo.ty) => {}
                     Some(r) if Self::is_float(&xo.ty) => {
                         tms.push(
                             self.check(r, &Self::named_ty(self.schema.prelude().rounding()))?

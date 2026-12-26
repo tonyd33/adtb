@@ -213,7 +213,7 @@ fn commit_rows(db: &Database<SimRuntime>, users: &BTreeSet<i64>) -> BTreeMap<i64
 }
 
 /// Returns the `seq` of each row of `catalog::audit` of `db`.
-fn audit_seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
+pub(super) fn audit_seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
     (api::query(db, "from a in catalog::audit select a.seq").iter())
         .map(|r| {
             let n = r.trim_start_matches("audit.key(").trim_end_matches(')');
@@ -224,7 +224,7 @@ fn audit_seqs(db: &Database<SimRuntime>) -> BTreeSet<i64> {
 }
 
 /// Returns the descriptors of the ledger of `db` in position order and its seals in number order.
-fn ledger(db: &Database<SimRuntime>) -> (Vec<Descriptor>, Vec<Seal>) {
+pub(super) fn ledger(db: &Database<SimRuntime>) -> (Vec<Descriptor>, Vec<Seal>) {
     let w = db.tested_db();
     let tx = w.begin_untracked().expect("an untracked read begins");
     let mut seen = w.ledger_seen(&tx).expect("the ledger reads");

@@ -81,8 +81,9 @@ impl RootsRow {
     }
 }
 
-/// Make each of `keys` in turn hold the rows `next` returns, given its position and the rows it
-/// holds at the snapshot of `w` with the writes of `w` and those made for the keys before it.
+/// Make the rows of each of `keys` in turn that `part` holds those `next` returns, given its
+/// position and those it holds at the snapshot of `w` with the writes of `w` and those made for
+/// the keys before it. Leave its other rows as they are.
 ///
 /// Fail with a conflict when another transaction that is running, or that committed after the
 /// snapshot of `w`, wrote a row of one of `keys`.
@@ -92,19 +93,21 @@ pub(super) fn put<R: Runtime>(
     roots: &Roots,
     w: Writer<'_>,
     keys: &[Key],
-    mut next: impl FnMut(usize, &[RootsRow]) -> Vec<RootsRow>,
+    part: impl Fn(&RootsRow) -> bool,
+    mut next: impl FnMut(usize, Vec<RootsRow>) -> Vec<RootsRow>,
 ) -> Result<(), Error> {
     if keys.is_empty() {
         return Ok(());
     }
     let reader = txns.reader(pager, w.hold, Some(w.x));
-    let held = seen(pager, &reader, roots, w.x, keys)?;
+    let mut held = seen(pager, &reader, roots, w.x, keys)?;
+    held.retain(|(_, row)| part(row));
     let mut after: Vec<RootsRow> = held.iter().map(|(_, row)| row.clone()).collect();
     for (i, key) in keys.iter().enumerate() {
         let of: Vec<RootsRow> = after
             .extract_if(.., |r| r.key().as_ref() == Some(key))
             .collect();
-        after.extend(next(i, &of));
+        after.extend(next(i, of));
     }
     for (v, row) in &held {
         if after.contains(row) {
@@ -113,35 +116,6 @@ pub(super) fn put<R: Runtime>(
         roots.delete_version(pager, v, w.x)?;
     }
     let fresh = (after.into_iter()).filter(|r| !held.iter().any(|(_, h)| h == r));
-    roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
-    unrivalled(pager, &reader, roots, w.x, keys)
-}
-
-/// Make the rows of `key` that `part` holds `rows`, leaving its other rows as they are, given
-/// the rows it holds at the snapshot of `w` with the writes of `w`.
-///
-/// Fail with a conflict as [`put`] does.
-pub(super) fn put_part<R: Runtime>(
-    pager: &Pager<R>,
-    txns: &Transactions<R>,
-    roots: &Roots,
-    w: Writer<'_>,
-    key: &Key,
-    part: impl Fn(&RootsRow) -> bool,
-    rows: Vec<RootsRow>,
-) -> Result<(), Error> {
-    let reader = txns.reader(pager, w.hold, Some(w.x));
-    let keys = std::slice::from_ref(key);
-    let held = seen(pager, &reader, roots, w.x, keys)?;
-    let held: Vec<(Version, RootsRow)> = held.into_iter().filter(|(_, r)| part(r)).collect();
-    for (v, row) in &held {
-        if !rows.contains(row) {
-            roots.delete_version(pager, v, w.x)?;
-        }
-    }
-    let fresh = rows
-        .into_iter()
-        .filter(|r| !held.iter().any(|(_, h)| h == r));
     roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
     unrivalled(pager, &reader, roots, w.x, keys)
 }
@@ -185,8 +159,8 @@ fn seen<R: Runtime>(
     }
 }
 
-/// Fail with a conflict when a version of one of `keys` in `roots` was written by a transaction other
-/// than `x` that is running or committed after the snapshot of `reader`.
+/// Fail with a conflict when a version of one of `keys` in `roots` was written by a transaction
+/// other than `x` that is running or committed after the snapshot of `reader`.
 fn unrivalled<R: Runtime>(
     pager: &Pager<R>,
     reader: &Reader<Logged<R>>,

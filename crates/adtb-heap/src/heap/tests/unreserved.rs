@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::process;
 
-use super::super::{Error as HeapError, FieldType, Heap, Successor};
-use crate::key::{Scalar, Value};
+use super::super::{Error as HeapError, Heap, Successor};
+use super::claims::fields;
+use crate::key::Value;
 use crate::mvcc::{StatusError, Transactions, Xid};
 use adtb_store::storage::{Damage, Options, PageError, Pager, Pid, Shape};
 
@@ -14,11 +15,11 @@ const PAST: Xid = Xid::from_raw(1 << 40);
 
 const FRAME: Damage = Damage::Shape(Shape::Frame);
 
-fn options() -> Options {
+pub(super) fn options() -> Options {
     Options {
         page_size: 4096,
         pool_frames: 32,
-        ..Options::new("unreserved.adt")
+        ..Options::new("small.adt")
     }
 }
 
@@ -31,7 +32,7 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
     process::once(5, |rt| {
         let pager = Pager::create(rt.clone(), &options()).unwrap();
         let txns = Transactions::create(rt, &pager).unwrap();
-        let heap = Heap::create(&pager, 41, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
+        let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
         let begun = txns.begin(&pager).unwrap();
         let x = begun.xid();
         let dead = heap.insert(&pager, x, &[Value::I64(0)]).unwrap();
@@ -63,7 +64,7 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
 fn a_status_lookup_of_a_version_whose_header_changed_before_the_latch_reads_again() {
     process::once(7, |rt| {
         let pager = Pager::create(rt, &options()).unwrap();
-        let heap = Heap::create(&pager, 41, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
+        let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
         let tid = heap
             .insert(&pager, Xid::from_raw(1), &[Value::I64(1)])
             .unwrap();

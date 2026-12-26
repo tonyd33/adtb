@@ -54,6 +54,7 @@ mod tests;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Privilege, Source};
@@ -114,6 +115,7 @@ pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal, Sealed
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
+pub(crate) use moved::row_convs;
 #[cfg(test)]
 pub(crate) use operators::{MigrationOpRow, OpClauseRow};
 #[cfg(any(test, feature = "testing"))]
@@ -378,13 +380,22 @@ fn owner(index: CatIndexId) -> Option<u32> {
         .filter(|o| !(LARGE..HEAP_IDS_END).contains(o))
 }
 
-fn ctor_count(schema: &Schema, r: RelId) -> u32 {
+pub(crate) fn ctor_count(schema: &Schema, r: RelId) -> u32 {
     schema.ty(schema.relation(r).elem_def).ctors().len() as u32
+}
+
+/// Returns `t` in microseconds since 1970-01-01T00:00:00Z.
+pub(crate) fn micros(t: SystemTime) -> i64 {
+    let micros = |d: Duration| saturated(d.as_micros());
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => micros(d),
+        Err(e) => -micros(e.duration()),
+    }
 }
 
 /// Returns the constructor relations of `schema` that have catalog ids, by relation and
 /// constructor index.
-fn ctor_relations(schema: &Schema) -> Vec<(RelId, u32)> {
+pub(crate) fn ctor_relations(schema: &Schema) -> Vec<(RelId, u32)> {
     schema
         .ids()
         .relation_ids()
@@ -832,6 +843,10 @@ impl Catalog {
     pub(crate) fn load<R: Runtime>(rt: R, pager: &Pager<R>) -> Result<Loaded<R>, Error> {
         let pid = pager.catalog_root();
         let refused = || Error::from(Rot::MarkedNoCatalog);
+        let created = Reading {
+            seen: None,
+            created: true,
+        };
         if pid == Pid::NONE {
             if pager.opens_unwritten() {
                 return Err(refused());
@@ -840,7 +855,7 @@ impl Catalog {
                 pager.free(p)?;
             }
             let (catalog, txns) = Catalog::create(rt, pager)?;
-            return Ok((catalog, txns, Reading::of_created()));
+            return Ok((catalog, txns, created));
         }
         let (format, root) = pager.read_decoded(pid, |page| {
             if storage::kind(page) == PageKind::Catalog as u16 {
@@ -866,7 +881,7 @@ impl Catalog {
                 }
             }
             let catalog = Catalog::fill(pager, &txns, pid)?;
-            return Ok((catalog, txns, Reading::of_created()));
+            return Ok((catalog, txns, created));
         }
         let large = LargeStore::open(root.large.0, root.large.1);
         let (id, at) = root.roots;

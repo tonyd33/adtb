@@ -15,7 +15,7 @@ use crate::batch::IpcError;
 use crate::catalog::{
     self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, GrantOf, KeptRow,
     LedgerRead, Mark, OWNER_ROLE, Origin, Reading, Relation, RoleGrant, RoleRow, Rot, SettingRow,
-    ctor_fields, engine_relation, field, relation,
+    ctor_fields, engine_relation, field, relation, relation_name,
 };
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
@@ -1150,8 +1150,7 @@ fn fill<R: Runtime>(
         return Err(damaged(unexpected));
     }
     let read = |r: RelId| {
-        let rel = schema.relation(r);
-        let text = format!("{}::{}", schema.module(rel.module).name, rel.name);
+        let text = relation_name(schema, r);
         let rows = db
             .query_text(&text, &[], &CallOptions::default())?
             .items

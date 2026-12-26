@@ -49,7 +49,7 @@ use super::operators::{
 use super::{oplog, values};
 
 /// Rows of relations, each with its constructor index and as a heap of that constructor holds it.
-pub(crate) type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
+pub(crate) type Rows = BTreeMap<RelId, Vec<StoredRow>>;
 
 /// Returns the rows `catalog::` relations hold for the objects of the schema of `compiled`,
 /// built from `source`, that have catalog ids, with every relation of the schema present, each
@@ -162,17 +162,17 @@ pub(super) fn recorded(
 }
 
 /// A stored row of a relation: its constructor and its fields.
-type Row = (u32, Vec<Value>);
+pub(super) type StoredRow = (u32, Vec<Value>);
 
 /// The rows of a relation before a migration, those of the objects it drops apart.
 #[derive(Default)]
 pub(super) struct Before<'r> {
     /// The rows of the other objects.
-    pub(super) kept: Vec<&'r Row>,
+    pub(super) kept: Vec<&'r StoredRow>,
     /// The stored row of each object it drops.
-    pub(super) dropped: Vec<Row>,
+    pub(super) dropped: Vec<StoredRow>,
     /// Those rows with `dropped` set to the version where they held `None`.
-    pub(super) marked: Vec<Row>,
+    pub(super) marked: Vec<StoredRow>,
 }
 
 impl<'r> Before<'r> {
@@ -183,10 +183,10 @@ impl<'r> Before<'r> {
     pub(super) fn of<E>(
         schema: &Schema,
         r: RelId,
-        before: &'r [Row],
-        after: &[Row],
+        before: &'r [StoredRow],
+        after: &[StoredRow],
         version: u64,
-        stored: impl FnOnce() -> Result<Vec<Row>, E>,
+        stored: impl FnOnce() -> Result<Vec<StoredRow>, E>,
     ) -> Result<Before<'r>, E> {
         let mut out = Before {
             kept: before.iter().collect(),
@@ -195,7 +195,7 @@ impl<'r> Before<'r> {
         let Some(at) = dropped_at(schema, r) else {
             return Ok(out);
         };
-        let id = |(c, row): &Row| row[at[*c as usize].id].clone();
+        let id = |(c, row): &StoredRow| row[at[*c as usize].id].clone();
         let held: HashSet<Value> = after.iter().map(id).collect();
         let gone: HashSet<Value> = (before.iter().map(id))
             .filter(|id| !held.contains(id))
@@ -220,11 +220,7 @@ impl<'r> Before<'r> {
 /// Returns the rows of `rows`, stored rows of `r`, whose objects the version holds: for a
 /// relation that keeps the rows of dropped objects, those whose `dropped` is `None`.
 #[cfg(test)]
-pub(super) fn live(
-    schema: &Schema,
-    r: RelId,
-    rows: Vec<(u32, Vec<Value>)>,
-) -> Vec<(u32, Vec<Value>)> {
+pub(super) fn live(schema: &Schema, r: RelId, rows: Vec<StoredRow>) -> Vec<StoredRow> {
     let Some(at) = dropped_at(schema, r) else {
         return rows;
     };

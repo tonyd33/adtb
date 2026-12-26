@@ -8,10 +8,10 @@ use crate::mvcc::Lock;
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Pid};
 
-use super::Catalog;
 use super::ids::{ctor_id, stored};
 use super::indexed::HeldIndex;
 use super::root::{Changing, Root};
+use super::{Catalog, relation_name};
 
 impl Catalog {
     /// Returns the structures of the relations of the modules the engine declares when `engine`,
@@ -139,12 +139,7 @@ impl Catalog {
     }
 
     fn qualified(&self, r: RelId) -> String {
-        let relation = self.schema().relation(r);
-        format!(
-            "{}::{}",
-            self.schema().module(relation.module).name,
-            relation.name
-        )
+        relation_name(self.schema(), r)
     }
 
     fn heap_named(&self, id: u32) -> String {

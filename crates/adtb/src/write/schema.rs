@@ -3,13 +3,15 @@ use std::sync::{Arc, LazyLock};
 
 use adtb_lang::ids::{CatIndexId, Rule, Stored};
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, Schema, ctor};
+use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, ctor};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::catalog::{IndexKeys, IndexSpec, engine_declarations};
+use crate::catalog::{
+    IndexKeys, IndexSpec, ctor_relations, engine_declarations, relation_name, row_convs,
+};
 use crate::exec::ctors;
-use crate::exec::{Conv, Routes, Val, conv};
+use crate::exec::{Conv, Routes, Val};
 use crate::plan::{Catalog, HeapId, IndexDesc, IndexId};
 
 use super::{Broken, Error, Rot};
@@ -154,27 +156,15 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
         .collect()
 }
 
-/// How the fields of a stored row of each constructor relation convert.
 type Convs = BTreeMap<(RelId, u32), Arc<[Conv]>>;
 
-/// The conversions of the engine's own relations, which every schema holds alike.
+/// How the fields of a stored row of each constructor relation of the engine convert. Every schema
+/// holds these relations alike, by the same ids.
 static ENGINE: LazyLock<Convs> = LazyLock::new(|| {
     let schema = engine_declarations();
-    let mut out = Convs::new();
-    for (rel, _) in schema.ids().relation_ids() {
-        let cs = ctors(schema, &schema.relation(rel).elem).expect("a relation's element is a sum");
-        for (c, fields) in (0..).zip(cs) {
-            let convs = fields.iter().map(|(_, t)| conv(schema, t)).collect();
-            out.insert((rel, c), convs);
-        }
-    }
-    out
+    let of = |(r, c)| ((r, c), row_convs(schema, r, c).into());
+    ctor_relations(schema).into_iter().map(of).collect()
 });
-
-fn qualified(schema: &Schema, rel: RelId) -> String {
-    let r = schema.relation(rel);
-    format!("{}::{}", schema.module(r.module).name, r.name)
-}
 
 /// Returns what the engine derives from every relation variable `catalog` describes, whose
 /// declared indexes are `specs`, by index id.
@@ -199,10 +189,8 @@ pub(super) fn rels(
                 Ctor {
                     name: def.ctors()[c as usize].name.clone(),
                     heap: desc.heaps[&c],
-                    convs: match ENGINE.get(&(*rel, c)) {
-                        Some(convs) if schema.is_engine(*rel) => convs.clone(),
-                        _ => fields.iter().map(|(_, t)| conv(schema, t)).collect(),
-                    },
+                    convs: (ENGINE.get(&(*rel, c)).cloned())
+                        .unwrap_or_else(|| row_convs(schema, *rel, c).into()),
                     refs: refs(schema, *rel, c, &desc.indexes),
                     key_at: key
                         .iter()
@@ -254,13 +242,13 @@ pub(super) fn rels(
                 ),
             };
             let unique = if d.id == desc.key_index {
-                Some(format!("{}.key", qualified(schema, *rel)))
+                Some(format!("{}.key", relation_name(schema, *rel)))
             } else if let Some(u) = uniques.iter().find(|u| u.index == d.id) {
                 Some(u.name.clone())
             } else if !d.unique {
                 None
             } else if old_key {
-                Some(format!("{}.{clause}", qualified(schema, *rel)))
+                Some(format!("{}.{clause}", relation_name(schema, *rel)))
             } else {
                 return Err(Broken::UniqueUnnamed {
                     index: d.id.get(),
@@ -291,7 +279,7 @@ pub(super) fn rels(
             *rel,
             Rel {
                 id: *rel,
-                qualified: qualified(schema, *rel),
+                qualified: relation_name(schema, *rel),
                 name: r.name.clone(),
                 elem: r.elem.clone(),
                 ctors: ctor_list,

@@ -675,7 +675,7 @@ fn show_all(schema: &Schema, tys: &[&Ty]) -> String {
         .join(" and ")
 }
 
-fn is_integer(ty: &Ty) -> bool {
+pub(crate) fn is_integer(ty: &Ty) -> bool {
     matches!(ty, Ty::Base(Base::I8 | Base::I16 | Base::I32 | Base::I64))
 }
 

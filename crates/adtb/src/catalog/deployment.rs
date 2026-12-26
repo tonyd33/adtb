@@ -194,9 +194,14 @@ impl Deployment {
         let keys: Vec<Key> = rows
             .map(|r| r.key().expect("a deployment fact is keyed"))
             .collect();
-        keyed::put(pager, txns, &self.roots, w, &keys, |i, now| {
-            let f = &facts[i];
-            match f {
+        keyed::put(
+            pager,
+            txns,
+            &self.roots,
+            w,
+            &keys,
+            |_| true,
+            |i, now| match &facts[i] {
                 Fact::Expired(bundle, renewed) => {
                     let latest = now
                         .iter()
@@ -207,10 +212,10 @@ impl Deployment {
                         .fold(*renewed, i64::max);
                     vec![RootsRow::Deployment(Fact::Expired(*bundle, latest))]
                 }
-                Fact::Deployed | Fact::Family(..) | Fact::Registered(..) => {
+                f @ (Fact::Deployed | Fact::Family(..) | Fact::Registered(..)) => {
                     vec![RootsRow::Deployment(f.clone())]
                 }
-            }
-        })
+            },
+        )
     }
 }

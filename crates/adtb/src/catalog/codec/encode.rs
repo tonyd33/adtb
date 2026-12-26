@@ -6,12 +6,12 @@ use adtb_lang::ids::same_text;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
-use crate::exec::{Val, conv, from_stored_row};
+use crate::exec::{Val, from_stored_row};
 use crate::heap::FieldType;
 use crate::key::{Value, catalog};
 
-use super::super::Rot;
 use super::super::ids::{CatCtorId, ctor_id, engine_relation};
+use super::super::{Rot, relation_name, row_convs};
 use super::{
     Codec, Decode, Field, Fields, Kind, Listed, Nested, Payload, SettingRow, Shape, Sum, Table,
     Variant, coded, counted,
@@ -311,7 +311,7 @@ impl<T: Decode> Codec<T> {
     pub(crate) fn new(schema: &Schema) -> Codec<T> {
         let r = engine_relation(schema, coded::<T>().id());
         let rel = schema.relation(r);
-        let name = format!("{}::{}", schema.module(rel.module).name, rel.name);
+        let name = relation_name(schema, r);
         let declared = schema.ty(rel.elem_def).ctors();
         assert_eq!(
             T::CTORS.len(),
@@ -486,10 +486,7 @@ impl<T: Decode> Codec<T> {
     /// the executor reads it, or the executor's refusal of a field that is no stored value of its
     /// declared type.
     pub(crate) fn val(&self, schema: &Schema, c: u32, row: Vec<Value>) -> Result<Val, exec::Error> {
-        let convs: Vec<_> = exec::row(schema, self.relation, c)
-            .iter()
-            .map(|(_, t)| conv(schema, t))
-            .collect();
+        let convs = row_convs(schema, self.relation, c);
         Ok(Val::ctor(c, from_stored_row(&convs, &row)?))
     }
 

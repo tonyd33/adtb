@@ -19,7 +19,7 @@ use adtb_store::storage::{Holder, Phase};
 use super::ids::{ctor_id, stored};
 use super::indexed::HeldIndex;
 use super::root::Root;
-use super::{Broken, Catalog, Error, Ledger, roots};
+use super::{Broken, Catalog, Error, Ledger, relation_name, roots};
 
 /// Returns the holder of the pages of a heap or tree of relation `r`, named `object`.
 pub(crate) fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
@@ -40,49 +40,26 @@ fn marks(holder: &Holder, object: Quarantine) -> bool {
     matches!(holder, Holder::Relation { object: o, .. } if *o == object)
 }
 
-/// What a structure of a relation's sum keeps, for the name a client sees of it.
-#[derive(Clone, Debug)]
-pub(super) enum Keeps {
-    /// The rows of a constructor.
-    Ctor(RelId, u32),
-    /// The entries of the index this clause declares.
-    Index(RelId, String),
-    /// The history of the rows of a constructor.
-    PastCtor(RelId, u32),
-    /// The history of the entries of the key index.
-    PastKey(RelId),
-}
-
-impl Keeps {
-    /// Returns the name a client sees of the structure, its relation one of `schema`.
-    fn name(&self, schema: &Schema) -> String {
-        match self {
-            Keeps::Ctor(r, c) => ctor_named(schema, *r, *c),
-            Keeps::Index(r, clause) => format!("{} {clause}", qualified(schema, *r)),
-            Keeps::PastCtor(r, c) => format!("the history of {}", ctor_named(schema, *r, *c)),
-            Keeps::PastKey(r) => format!("the history key index of {}", qualified(schema, *r)),
-        }
-    }
-}
-
-/// A heap of a sum, with its holder and what it keeps.
+/// A heap of the rows or the history of a constructor of a relation, with its holder.
 #[derive(Clone, Debug)]
 struct ListedHeap {
     ctor: CtorId,
     holder: Holder,
     heap: Arc<Heap>,
-    keeps: Keeps,
+    of: (RelId, u32),
 }
 
-/// An index of a sum, with its holder and what it keeps.
+/// An index of a relation, with its holder.
 #[derive(Clone, Debug)]
 struct ListedIndex {
     holder: Holder,
     index: Index,
-    keeps: Keeps,
+    of: RelId,
+    /// The clause that declares it, `None` for the key index of the relation's history.
+    clause: Option<String>,
 }
 
-/// The heaps and indexes of one sum, each with its holder and what it keeps.
+/// The heaps and indexes of one sum, each with its holder.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Listed {
     heaps: Vec<ListedHeap>,
@@ -91,21 +68,28 @@ pub(super) struct Listed {
 
 impl Listed {
     /// Add `heap`, the heap of constructor `ctor`, held by `holder`.
-    pub(super) fn heap(&mut self, ctor: CtorId, holder: Holder, heap: Arc<Heap>, keeps: Keeps) {
+    pub(super) fn heap(&mut self, ctor: CtorId, holder: Holder, heap: Arc<Heap>, r: RelId, c: u32) {
         self.heaps.push(ListedHeap {
             ctor,
             holder,
             heap,
-            keeps,
+            of: (r, c),
         });
     }
 
     /// Add `index`, held by `holder`.
-    pub(super) fn index(&mut self, holder: Holder, index: Index, keeps: Keeps) {
+    pub(super) fn index(
+        &mut self,
+        holder: Holder,
+        index: Index,
+        of: RelId,
+        clause: Option<String>,
+    ) {
         self.indexes.push(ListedIndex {
             holder,
             index,
-            keeps,
+            of,
+            clause,
         });
     }
 }
@@ -156,16 +140,10 @@ enum Name {
     Outside(Owner),
 }
 
-/// Returns the name a client sees of relation `r`, qualified by its module.
-pub(super) fn qualified(schema: &Schema, r: RelId) -> String {
-    let relation = schema.relation(r);
-    format!("{}::{}", schema.module(relation.module).name, relation.name)
-}
-
 /// Returns the name a client sees of constructor `c` of relation `r`.
 pub(super) fn ctor_named(schema: &Schema, r: RelId, c: u32) -> String {
     let ctor = &schema.ty(schema.relation(r).elem_def).ctors()[c as usize].name;
-    format!("{}.{ctor}", qualified(schema, r))
+    format!("{}.{ctor}", relation_name(schema, r))
 }
 
 impl Catalog {
@@ -194,13 +172,11 @@ impl Catalog {
             let mut listed = Listed::default();
             for (&(_, c), h) in self.heaps.range((r, 0)..=(r, u32::MAX)) {
                 let holder = relation_holder(schema, r, Quarantine::Heap(h.id().get()));
-                let keeps = Keeps::Ctor(r, c);
-                listed.heap(stored(ctor_id(schema, r, c)), holder, h.clone(), keeps);
+                listed.heap(stored(ctor_id(schema, r, c)), holder, h.clone(), r, c);
             }
             for HeldIndex { spec, index, .. } in self.indexes.of(r) {
                 let holder = index_holder(schema, r, index.tree().owner());
-                let keeps = Keeps::Index(r, spec.clause.clone());
-                listed.index(holder, index.clone(), keeps);
+                listed.index(holder, index.clone(), r, Some(spec.clause.clone()));
             }
             out.sums.push(listed);
         }
@@ -217,7 +193,7 @@ impl Catalog {
             let [descriptors, seals] = ledger.heaps();
             for (heap, name) in [(descriptors, "descriptors"), (seals, "seals")] {
                 let holder = relation_holder(schema, audit, Quarantine::Heap(heap.id().get()));
-                let name = format!("the ledger's {name} of {}", qualified(schema, audit));
+                let name = format!("the ledger's {name} of {}", relation_name(schema, audit));
                 out.ledger.push(LedgerPart {
                     holder,
                     heap: heap.clone(),
@@ -305,13 +281,19 @@ impl Structures {
     /// structures [`Structures::inventory`] and [`Structures::holders`] walk; `None` when no
     /// entry holds it.
     pub(crate) fn name(&self, owner: Owner) -> Option<String> {
-        let named = |keeps: &Keeps| keeps.name(&self.schema);
+        let schema = &self.schema;
         let heap = |of: &dyn Fn(&Heap) -> bool| {
-            let ledger = || self.ledger.iter().find(|l| of(&l.heap));
-            (self.sums.iter().flat_map(|s| &s.heaps))
-                .find(|l| of(&l.heap))
-                .map(|l| named(&l.keeps))
-                .or_else(|| ledger().map(|l| l.name.clone()))
+            let held = |s: &Listed| s.heaps.iter().find(|l| of(&l.heap)).map(|l| l.of);
+            let at = self.sums.iter().position(|s| held(s).is_some());
+            let ledger = || Some(self.ledger.iter().find(|l| of(&l.heap))?.name.clone());
+            let Some(at) = at else { return ledger() };
+            let (r, c) = held(&self.sums[at])?;
+            let name = ctor_named(schema, r, c);
+            Some(if at < self.current {
+                name
+            } else {
+                format!("the history of {name}")
+            })
         };
         let indexes = || self.sums.iter().flat_map(|s| &s.indexes);
         let rows = self.rows.as_ref();
@@ -323,7 +305,13 @@ impl Structures {
             Owner::Heap(id) => heap(&|h| h.id() == id),
             Owner::Tree(id) => indexes()
                 .find(|l| l.index.tree().owner() == id)
-                .map(|l| named(&l.keeps))
+                .map(|l| {
+                    let relation = relation_name(schema, l.of);
+                    match &l.clause {
+                        Some(clause) => format!("{relation} {clause}"),
+                        None => format!("the history key index of {relation}"),
+                    }
+                })
                 .or_else(|| {
                     self.trees
                         .iter()

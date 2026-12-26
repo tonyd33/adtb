@@ -15,7 +15,7 @@ use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::catalog::{Read, Reader};
+use crate::catalog::{Read, Reader, ctor_count};
 
 /// The reads and writes of some terms over one schema: what checked terms read by inspection as
 /// written, and what normal forms write.
@@ -190,11 +190,6 @@ fn element(ty: &Ty) -> Option<&Ty> {
     } else {
         None
     }
-}
-
-fn ctor_count(schema: &Schema, r: RelId) -> u32 {
-    let n = schema.ty(schema.relation(r).elem_def).ctors().len();
-    u32::try_from(n).expect("a sum has fewer than 2^32 constructors")
 }
 
 fn same(a: &[u32], b: &[u32]) -> bool {

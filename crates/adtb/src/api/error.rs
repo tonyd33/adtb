@@ -8,7 +8,7 @@ use adtb_lang::span::{Diag, DiagKind};
 use adtb_lang::textual::{Form, PrintError, print};
 use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty};
 
-use crate::catalog::saturated;
+use crate::catalog::{relation_name, saturated};
 use crate::exec::{self, Exceeded, Val};
 use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
@@ -906,13 +906,13 @@ fn named(
         On::Heap(heap) => relation(heap).map(|(rel, ctor)| {
             let r = schema.relation(rel);
             let name = &schema.ty(r.elem_def).ctors()[ctor as usize].name;
-            format!("{}.{name}", qualified(schema, rel))
+            format!("{}.{name}", relation_name(schema, rel))
         }),
         On::Kept(id) => schema
             .ids()
             .relation_ids()
             .find(|(_, c)| i64::try_from(c.raw()) == Ok(id))
-            .map(|(rel, _)| qualified(schema, rel)),
+            .map(|(rel, _)| relation_name(schema, rel)),
         On::Deployment => None,
     }
 }
@@ -927,13 +927,13 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
         } => super::error_value::violated(schema, constraint, &row, report.into_iter().collect()),
         Rejection::KeyViolation { relation, key } => match print_key(schema, relation, &key) {
             Ok(key) => RejectReason::KeyViolation {
-                relation: qualified(schema, relation),
+                relation: relation_name(schema, relation),
                 key,
             },
             Err(e) => internal(Broken::UnprintableKey(e)),
         },
         Rejection::KeyChanged { relation } => RejectReason::KeyChanged {
-            relation: qualified(schema, relation),
+            relation: relation_name(schema, relation),
         },
         Rejection::NotOpen { ctor, stage } => RejectReason::NotOpen {
             ctor,
@@ -953,7 +953,7 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
             size,
             limit,
         } => RejectReason::KeyTooLarge {
-            relation: qualified(schema, relation),
+            relation: relation_name(schema, relation),
             ctor: schema.ty(schema.relation(relation).elem_def).ctors()[ctor as usize]
                 .name
                 .clone(),
@@ -967,7 +967,7 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
             size,
             limit,
         } => RejectReason::RowTooLarge {
-            relation: qualified(schema, relation),
+            relation: relation_name(schema, relation),
             ctor: schema.ty(schema.relation(relation).elem_def).ctors()[ctor as usize]
                 .name
                 .clone(),
@@ -975,11 +975,6 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
             limit: saturated(limit),
         },
     }
-}
-
-pub(super) fn qualified(schema: &Schema, rel: RelId) -> String {
-    let r = schema.relation(rel);
-    format!("{}::{}", schema.module(r.module).name, r.name)
 }
 
 fn print_key(schema: &Schema, rel: RelId, key: &Val) -> Result<String, PrintError> {

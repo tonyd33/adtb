@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use crate::btree::Index;
 use crate::heap::{FieldType, Flags, Heap, HeapNo, Successor, walk};
-use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
+use crate::key::{CtorId, Entry, Scalar, Tid, Value};
 use crate::mvcc::{Hold, Scope, Status, Transactions, Xid};
 use crate::runtime::{Entropy, Threads};
 use crate::storage::{PageError, Pager, Pid};
+use crate::test_world::history::key_schema;
 use crate::vacuum::{self, Phase, Progress, Sum, Vacuuming};
 use adtb_sim::{Config, Ledger, Outcome, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
@@ -58,10 +59,6 @@ fn make_row(heap: usize, key: i64, r: u64) -> Vec<Value> {
     }
 }
 
-fn schema() -> KeySchema {
-    KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)])
-}
-
 fn ctors() -> BTreeSet<CtorId> {
     BTreeSet::from([
         CtorId::from_raw(0),
@@ -86,7 +83,7 @@ impl Db {
         for h in 0..3 {
             s.heap(row_type(h), 4);
         }
-        s.index(schema(), ctors());
+        s.index(key_schema(), ctors());
         s.pager().flush_log();
         let layout = s.layout();
         (Db::of(s), layout)
