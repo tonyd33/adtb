@@ -146,7 +146,7 @@ impl TempRelId {
 /// The catalog ids of a schema's objects, by the handle of each in the schema.
 ///
 /// Every object of a user module has an id, and every object of an engine module its fixed id.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogIds {
     /// The fixed ids, which every schema built over the same engine modules shares.
     engine: Arc<Layer>,
@@ -154,63 +154,83 @@ pub struct CatalogIds {
     own: Layer,
 }
 
-impl PartialEq for CatalogIds {
-    fn eq(&self, other: &CatalogIds) -> bool {
-        let layers = |ids: &CatalogIds| [ids.engine.held.len(), ids.own.held.len()];
-        if self.engine == other.engine {
-            return self.own == other.own;
+/// Declare [`Layer`], ids of some objects of a schema: a map of each kind of object, by what its
+/// [`Slot`] holds.
+macro_rules! layer {
+    ($($(#[$doc:meta])* $map:ident: $slot:ident($($part:ident),+) as $key:ty => $id:ident,)*) => {
+        #[derive(Clone, Debug, Default, PartialEq, Eq)]
+        struct Layer {
+            $($(#[$doc])* $map: BTreeMap<$key, $id>,)*
+            /// The object holding each id of each space.
+            held: BTreeMap<Obj, Slot>,
         }
-        layers(self).iter().sum::<usize>() == layers(other).iter().sum()
-            && (self.engine.held.iter().chain(&self.own.held))
-                .all(|(obj, slot)| other.holder(obj.space, obj.id) == Some(slot))
-    }
+
+        impl Layer {
+            /// Give the object at `slot`, which has no id, the id whose stored form is `id`.
+            fn set(&mut self, slot: &Slot, id: u64) {
+                self.held.insert(slot.space().obj(id), slot.clone());
+                match slot.clone() {
+                    $(Slot::$slot($($part),+) => drop(self.$map.insert(($($part),+), $id(id))),)*
+                }
+            }
+
+            fn slot_id(&self, slot: &Slot) -> Option<u64> {
+                match slot.clone() {
+                    $(Slot::$slot($($part),+) => self.$map.get(&($($part),+)).map(|id| id.0),)*
+                }
+            }
+
+            fn forget(&mut self, slot: &Slot) {
+                let old = match slot.clone() {
+                    $(Slot::$slot($($part),+) => self.$map.remove(&($($part),+)).map(|id| id.0),)*
+                };
+                if let Some(old) = old {
+                    self.held.remove(&slot.space().obj(old));
+                }
+            }
+        }
+    };
 }
 
-impl Eq for CatalogIds {}
-
-/// Ids of some objects of a schema.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Layer {
-    types: BTreeMap<TypeId, CatTypeId>,
-    ctors: BTreeMap<CtorRef, CatCtorId>,
-    relations: BTreeMap<RelId, CatRelId>,
-    fields: BTreeMap<FieldRef, CatFieldId>,
-    sets: BTreeMap<(RelId, String), CatSetId>,
+layer! {
+    types: Type(t) as TypeId => CatTypeId,
+    ctors: Ctor(c) as CtorRef => CatCtorId,
+    relations: Relation(r) as RelId => CatRelId,
+    fields: Field(f) as FieldRef => CatFieldId,
+    sets: Set(r, name) as (RelId, String) => CatSetId,
     /// The index of each relation's key.
-    keys: BTreeMap<RelId, CatIndexId>,
+    keys: Key(r) as RelId => CatIndexId,
     /// Uniques and indexes, by relation and position among `RelationDef::indexes`.
-    indexes: BTreeMap<(RelId, usize), CatIndexId>,
+    indexes: Index(r, at) as (RelId, usize) => CatIndexId,
     /// The index each reference field implies, by relation and field.
-    implied: BTreeMap<(RelId, FieldRef), CatIndexId>,
+    implied: Implied(r, f) as (RelId, FieldRef) => CatIndexId,
     /// The default a key's `generate` gives.
-    generated: BTreeMap<RelId, CatDefaultId>,
+    generated: Generated(r) as RelId => CatDefaultId,
     /// Defaults, by relation and the field each fills.
-    defaults: BTreeMap<(RelId, FieldRef), CatDefaultId>,
+    defaults: Default(r, f) as (RelId, FieldRef) => CatDefaultId,
     /// Computed fields, by relation and position among `RelationDef::computed`.
-    computed: BTreeMap<(RelId, usize), CatComputedId>,
-    functions: BTreeMap<FnId, CatFunctionId>,
+    computed: Computed(r, at) as (RelId, usize) => CatComputedId,
+    functions: Function(f) as FnId => CatFunctionId,
     /// Aggregates, by position among `Schema::aggregates`.
-    aggregates: BTreeMap<usize, CatFunctionId>,
+    aggregates: Aggregate(at) as usize => CatFunctionId,
     /// Constraints, by position among `Schema::constraints`.
-    constraints: BTreeMap<usize, CatConstraintId>,
+    constraints: Constraint(at) as usize => CatConstraintId,
     /// Schema checks, by position among `Schema::checks`.
-    checks: BTreeMap<usize, CatConstraintId>,
+    checks: Check(at) as usize => CatConstraintId,
     /// The constraints the schema generates.
-    rules: BTreeMap<Rule, CatConstraintId>,
+    rules: Rule(r) as Rule => CatConstraintId,
     /// The relation variable of each stored view.
-    views: BTreeMap<FnId, CatRelId>,
+    views: View(f) as FnId => CatRelId,
     /// The key index of each stored view.
-    view_keys: BTreeMap<FnId, CatIndexId>,
+    view_keys: ViewKey(f) as FnId => CatIndexId,
     /// A stored view's uniques and indexes, by position among its clauses of those kinds.
-    view_indexes: BTreeMap<(FnId, usize), CatIndexId>,
+    view_indexes: ViewIndex(f, at) as (FnId, usize) => CatIndexId,
     /// The type of each stored view's rows, for a view whose element type is not a declared type.
-    view_types: BTreeMap<FnId, CatTypeId>,
+    view_types: ViewType(f) as FnId => CatTypeId,
     /// The one constructor of each stored view's row type.
-    view_ctors: BTreeMap<FnId, CatCtorId>,
+    view_ctors: ViewCtor(f) as FnId => CatCtorId,
     /// The fields of a stored view's row constructor, by view and name.
-    view_fields: BTreeMap<(FnId, String), CatFieldId>,
-    /// The object holding each id of each space.
-    held: BTreeMap<Obj, Slot>,
+    view_fields: ViewField(f, name) as (FnId, String) => CatFieldId,
 }
 
 /// An id space of catalog objects.
@@ -705,94 +725,6 @@ impl CatalogIds {
         self.own.forget(slot);
         if self.engine.slot_id(slot).is_some() {
             Arc::make_mut(&mut self.engine).forget(slot);
-        }
-    }
-}
-
-impl Layer {
-    /// Give the object at `slot`, which has no id, the id whose stored form is `id`.
-    fn set(&mut self, slot: &Slot, id: u64) {
-        self.held.insert(slot.space().obj(id), slot.clone());
-        match slot.clone() {
-            Slot::Type(t) => drop(self.types.insert(t, CatTypeId(id))),
-            Slot::Ctor(c) => drop(self.ctors.insert(c, CatCtorId(id))),
-            Slot::Relation(r) => drop(self.relations.insert(r, CatRelId(id))),
-            Slot::Field(f) => drop(self.fields.insert(f, CatFieldId(id))),
-            Slot::Set(r, s) => drop(self.sets.insert((r, s), CatSetId(id))),
-            Slot::Function(f) => drop(self.functions.insert(f, CatFunctionId(id))),
-            Slot::Key(r) => drop(self.keys.insert(r, CatIndexId(id))),
-            Slot::Index(r, i) => drop(self.indexes.insert((r, i), CatIndexId(id))),
-            Slot::Implied(r, f) => drop(self.implied.insert((r, f), CatIndexId(id))),
-            Slot::Generated(r) => drop(self.generated.insert(r, CatDefaultId(id))),
-            Slot::Default(r, f) => drop(self.defaults.insert((r, f), CatDefaultId(id))),
-            Slot::Computed(r, i) => drop(self.computed.insert((r, i), CatComputedId(id))),
-            Slot::Aggregate(i) => drop(self.aggregates.insert(i, CatFunctionId(id))),
-            Slot::Constraint(i) => drop(self.constraints.insert(i, CatConstraintId(id))),
-            Slot::Check(i) => drop(self.checks.insert(i, CatConstraintId(id))),
-            Slot::View(f) => drop(self.views.insert(f, CatRelId(id))),
-            Slot::ViewKey(f) => drop(self.view_keys.insert(f, CatIndexId(id))),
-            Slot::ViewIndex(f, i) => drop(self.view_indexes.insert((f, i), CatIndexId(id))),
-            Slot::ViewType(f) => drop(self.view_types.insert(f, CatTypeId(id))),
-            Slot::ViewCtor(f) => drop(self.view_ctors.insert(f, CatCtorId(id))),
-            Slot::ViewField(f, n) => drop(self.view_fields.insert((f, n), CatFieldId(id))),
-            Slot::Rule(r) => drop(self.rules.insert(r, CatConstraintId(id))),
-        }
-    }
-
-    fn slot_id(&self, slot: &Slot) -> Option<u64> {
-        match slot.clone() {
-            Slot::Type(t) => self.types.get(&t).map(|x| x.0),
-            Slot::Ctor(c) => self.ctors.get(&c).map(|x| x.0),
-            Slot::Relation(r) => self.relations.get(&r).map(|x| x.0),
-            Slot::Field(f) => self.fields.get(&f).map(|x| x.0),
-            Slot::Set(r, s) => self.sets.get(&(r, s)).map(|x| x.0),
-            Slot::Function(f) => self.functions.get(&f).map(|x| x.0),
-            Slot::Key(r) => self.keys.get(&r).map(|x| x.0),
-            Slot::Index(r, i) => self.indexes.get(&(r, i)).map(|x| x.0),
-            Slot::Implied(r, f) => self.implied.get(&(r, f)).map(|x| x.0),
-            Slot::Generated(r) => self.generated.get(&r).map(|x| x.0),
-            Slot::Default(r, f) => self.defaults.get(&(r, f)).map(|x| x.0),
-            Slot::Computed(r, i) => self.computed.get(&(r, i)).map(|x| x.0),
-            Slot::Aggregate(i) => self.aggregates.get(&i).map(|x| x.0),
-            Slot::Constraint(i) => self.constraints.get(&i).map(|x| x.0),
-            Slot::Check(i) => self.checks.get(&i).map(|x| x.0),
-            Slot::View(f) => self.views.get(&f).map(|x| x.0),
-            Slot::ViewKey(f) => self.view_keys.get(&f).map(|x| x.0),
-            Slot::ViewIndex(f, i) => self.view_indexes.get(&(f, i)).map(|x| x.0),
-            Slot::ViewType(f) => self.view_types.get(&f).map(|x| x.0),
-            Slot::ViewCtor(f) => self.view_ctors.get(&f).map(|x| x.0),
-            Slot::ViewField(f, n) => self.view_fields.get(&(f, n)).map(|x| x.0),
-            Slot::Rule(r) => self.rules.get(&r).map(|x| x.0),
-        }
-    }
-
-    fn forget(&mut self, slot: &Slot) {
-        let old = match slot.clone() {
-            Slot::Type(t) => self.types.remove(&t).map(u64::from),
-            Slot::Ctor(c) => self.ctors.remove(&c).map(u64::from),
-            Slot::Relation(r) => self.relations.remove(&r).map(u64::from),
-            Slot::Field(f) => self.fields.remove(&f).map(u64::from),
-            Slot::Set(r, s) => self.sets.remove(&(r, s)).map(u64::from),
-            Slot::Function(f) => self.functions.remove(&f).map(u64::from),
-            Slot::Key(r) => self.keys.remove(&r).map(u64::from),
-            Slot::Index(r, i) => self.indexes.remove(&(r, i)).map(u64::from),
-            Slot::Implied(r, f) => self.implied.remove(&(r, f)).map(u64::from),
-            Slot::Generated(r) => self.generated.remove(&r).map(u64::from),
-            Slot::Default(r, f) => self.defaults.remove(&(r, f)).map(u64::from),
-            Slot::Computed(r, i) => self.computed.remove(&(r, i)).map(u64::from),
-            Slot::Aggregate(i) => self.aggregates.remove(&i).map(u64::from),
-            Slot::Constraint(i) => self.constraints.remove(&i).map(u64::from),
-            Slot::Check(i) => self.checks.remove(&i).map(u64::from),
-            Slot::View(f) => self.views.remove(&f).map(u64::from),
-            Slot::ViewKey(f) => self.view_keys.remove(&f).map(u64::from),
-            Slot::ViewIndex(f, i) => self.view_indexes.remove(&(f, i)).map(u64::from),
-            Slot::ViewType(f) => self.view_types.remove(&f).map(u64::from),
-            Slot::ViewCtor(f) => self.view_ctors.remove(&f).map(u64::from),
-            Slot::ViewField(f, n) => self.view_fields.remove(&(f, n)).map(u64::from),
-            Slot::Rule(r) => self.rules.remove(&r).map(u64::from),
-        };
-        if let Some(old) = old {
-            self.held.remove(&slot.space().obj(old));
         }
     }
 }
