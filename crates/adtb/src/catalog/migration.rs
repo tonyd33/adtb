@@ -490,7 +490,8 @@ impl Catalog {
         data: &Data,
     ) -> Result<Vec<String>, Error> {
         let mut why = Vec::new();
-        for (r, rid) in a.ids().relation_ids() {
+        let ids = a.ids().declared();
+        for (r, rid) in ids.relation_ids() {
             let Some(rb) = relation(b, rid) else {
                 continue;
             };
@@ -516,7 +517,7 @@ impl Catalog {
                 }
             }
         }
-        for (ac, id) in a.ids().ctor_ids() {
+        for (ac, id) in ids.ctor_ids() {
             let (def, c) = (ac.def(), ac.index());
             let verb = match b.ids().ctor_of(id) {
                 Some(bc)

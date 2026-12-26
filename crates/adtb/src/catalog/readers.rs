@@ -232,7 +232,8 @@ struct Changes {
 impl Changes {
     /// Record what the step from `a` to `b` of operator `op` changes.
     fn add(&mut self, op: usize, a: &Schema, b: &Schema) {
-        for (r, rid) in b.ids().relation_ids() {
+        let ids = b.ids().declared();
+        for (r, rid) in ids.relation_ids() {
             let Some(was) = relation(a, rid) else {
                 continue;
             };
@@ -267,7 +268,7 @@ impl Changes {
                 }
             }
         }
-        for (bc, id) in b.ids().ctor_ids() {
+        for (bc, id) in ids.ctor_ids() {
             if let Some(ac) = a.ids().ctor_of(id)
                 && a.value_stage(ac.def(), ac.index()) != Stage::Enabled
                 && b.value_stage(bc.def(), bc.index()) == Stage::Enabled
