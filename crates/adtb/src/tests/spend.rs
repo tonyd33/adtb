@@ -3,15 +3,18 @@
 //! in allocations, and one compiled at 2n takes at most a stated factor of its work at n.
 
 use adtb_lang::check::check_schema;
-use adtb_lang::limit::{self, Spend};
+use adtb_lang::evolve::Source;
+use adtb_lang::limit::{self, BASE_SPEND, SPEND_PER_TOKEN, Spend};
 use adtb_lang::norm;
-use adtb_lang::parse::{Options, parse_schema};
+use adtb_lang::parse::{Options, parse_migration, parse_schema};
 use adtb_lang::permission::EffectiveGrants;
 use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
+use adtb_sim::SimRuntime;
 use adtb_sys::os::{Backend, OsRuntime};
 
-use crate::{CreateOptions, Database, Log, OpenOptions};
+use crate::test_world::open;
+use crate::{CreateOptions, Database, Error, Log, OpenOptions, Registration, RejectReason};
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
 pub(crate) const ALLOCATIONS_PER_SPEND: usize = 32;
@@ -147,4 +150,77 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A schema and the migration after it, whose result costs a check of its own.
+const REPLAYED: [&str; 2] = [
+    "module app
+add module app
+add type Note = { id: Key notes, n: I64 }
+add relation notes : Note key id generate sequence
+",
+    "module app
+define fn more (x: I64) -> I64 = x + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9
+add type Label = { id: Key labels, name: Text }
+add relation labels : Label key id generate sequence
+",
+];
+
+/// Contract: what a text may spend does not depend on whether the process running it applied the
+/// migrations its check resolves or read them from the log.
+#[test]
+fn a_bundle_at_its_allowance_registers_alike_in_the_migrating_process_and_after_a_reopen() {
+    let _per_token = SPEND_PER_TOKEN.hold(0);
+    let first = parse_migration(REPLAYED[0], Options::default()).ok();
+    let source = Source::default().migrate(&first.expect("it parses"), REPLAYED[0]);
+    let hash = crate::version_hash(&source.expect("it applies")).expect("the log resolves");
+    let hash = adtb_testkit::hex(&hash);
+    let register = |db: &Database<SimRuntime>, name: &str, base: usize| {
+        let bundle = Registration::bundle(format!(
+            "bundle {name}{base}-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n\
+             query all () -> Set I64 = from x in notes select x.n\n"
+        ))
+        .expect("the bundle parses");
+        let _base = BASE_SPEND.hold(base);
+        let authority = db.role_authority();
+        let owner = authority.session("owner").expect("the owner has a session");
+        authority.register(&owner, &bundle).map(drop)
+    };
+    adtb_testkit::process::once(1, |rt| {
+        let at_version = |file: &str, versions: usize| {
+            let log = Log::new(REPLAYED[..versions].iter().copied());
+            open::opened(&rt, file, &log, &open::options(1))
+        };
+        let migrated = |file: &str| {
+            at_version(file, 1).close().expect("the database closes");
+            at_version(file, 2)
+        };
+        let applied = migrated("applied.adt");
+        let (mut refused, mut least) = (0, BASE_SPEND.shipped());
+        while least - refused > 1 {
+            let mid = refused.midpoint(least);
+            match register(&applied, "sought", mid) {
+                Ok(()) => least = mid,
+                Err(_) => refused = mid,
+            }
+        }
+        migrated("reopened.adt")
+            .close()
+            .expect("the database closes");
+        let reopened = at_version("reopened.adt", 2);
+        let spent = Err(Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "query `all`: the text spends past this build's limits normalising it"
+                    .to_owned(),
+            },
+        });
+        for (process, db) in [("migrating", &applied), ("reopened", &reopened)] {
+            let got = [refused, least].map(|base| register(db, process, base));
+            assert_eq!(
+                [spent.clone(), Ok(())],
+                got,
+                "the {process} process at {least}"
+            );
+        }
+    });
 }

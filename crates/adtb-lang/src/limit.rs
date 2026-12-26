@@ -174,6 +174,13 @@ pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Run `f` with no spend installed: it charges the text this thread compiles nothing and is held to
+/// no allowance.
+pub(crate) fn uncharged<T>(f: impl FnOnce() -> T) -> T {
+    let _outer = Spend::installing(None);
+    f()
+}
+
 /// Run `f`, charging the text this thread compiles nothing for it. Returns what `f` charged.
 pub(crate) fn charged_by(f: impl FnOnce()) -> usize {
     let whole = usize::MAX;
