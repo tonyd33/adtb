@@ -41,9 +41,9 @@
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4578
 "crates/adtb-conformance" = 88390
-"crates/adtb-exec" = 24445
+"crates/adtb-exec" = 24529
 "crates/adtb-file" = 1517
-"crates/adtb-heap" = 64508
+"crates/adtb-heap" = 64628
 "crates/adtb-heap-cap" = 5086
 "crates/adtb-lang" = 89399
 "crates/adtb-reference" = 30714
@@ -53,7 +53,7 @@
 "crates/adtb-shell" = 16442
 "crates/adtb-sim" = 419321
 "crates/adtb-simkit" = 5479
-"crates/adtb-store" = 105972
+"crates/adtb-store" = 106218
 "crates/adtb-sys" = 18993
 "crates/adtb-testkit" = 160574
 "crates/adtb-tree-sitter" = 1237
