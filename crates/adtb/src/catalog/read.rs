@@ -9,9 +9,9 @@ use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::RelId;
 
 use crate::exec::Store;
-use crate::heap::{self, Heap};
+use crate::heap::{self, Heap, Version};
 use crate::key::Value;
-use crate::mvcc::{Hold, Scope, Transactions, Xid};
+use crate::mvcc::{Hold, Logged, Reader, Scope, Transactions, Writers, Xid};
 use crate::plan;
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Quarantine};
@@ -62,22 +62,41 @@ impl<'s, R: Runtime> Snapshot<'s, R> {
 
     /// Returns the rows of `heap` this snapshot sees, in heap order.
     fn visible(&self, heap: &Heap) -> Result<Vec<Vec<Value>>, PageError> {
-        let pager = self.pager;
-        let reader = self.txns.reader(pager, self.hold, self.own);
-        'scan: loop {
-            let mut versions = Vec::new();
-            heap.scan(pager, |v| versions.push(v))?;
-            let mut out = Vec::new();
-            for v in versions {
-                let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
-                    continue 'scan;
-                };
-                if seen.visible() {
-                    out.push(v.row);
+        let reader = self.txns.reader(self.pager, self.hold, self.own);
+        let seen = seen(self.pager, &reader, heap)?;
+        Ok(seen.into_iter().map(|v| v.row).collect())
+    }
+}
+
+/// Returns the versions of `heap` that `reader` sees, in heap order. Versions in turn of the same
+/// writers are looked up once: at one snapshot they are all seen or none is.
+pub(super) fn seen<R: Runtime>(
+    pager: &Pager<R>,
+    reader: &Reader<Logged<R>>,
+    heap: &Heap,
+) -> Result<Vec<Version>, PageError> {
+    'scan: loop {
+        let mut out = Vec::new();
+        let mut versions = Vec::new();
+        heap.scan(pager, |v| versions.push(v))?;
+        let mut last: Option<(Writers, bool)> = None;
+        for v in versions {
+            let writers = v.header.writers;
+            let visible = match last {
+                Some((of, visible)) if of == writers => visible,
+                _ => {
+                    let Some(seen) = v.looked_up(pager, reader.sees(&writers))? else {
+                        continue 'scan;
+                    };
+                    seen.visible()
                 }
+            };
+            last = Some((writers, visible));
+            if visible {
+                out.push(v);
             }
-            return Ok(out);
         }
+        return Ok(out);
     }
 }
 
@@ -152,25 +171,14 @@ impl Structures {
             {
                 return Err(self.refusal(Quarantine::Heap(h.id().get())));
             }
-            let doomed = 'scan: loop {
-                let mut versions = Vec::new();
-                h.scan(pager, |v| versions.push(v))?;
-                let mut doomed = Vec::new();
-                for v in versions {
-                    let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
-                        continue 'scan;
-                    };
-                    if !seen.visible() {
-                        continue;
-                    }
-                    if named(&v.row)
-                        .ok_or_else(|| rot("a row does not read as the ledger writes it"))?
-                    {
-                        doomed.push(v);
-                    }
+            let mut doomed = Vec::new();
+            for v in seen(pager, &reader, h)? {
+                if named(&v.row)
+                    .ok_or_else(|| rot("a row does not read as the ledger writes it"))?
+                {
+                    doomed.push(v);
                 }
-                break doomed;
-            };
+            }
             if doomed.len() != count {
                 return Err(rot("a row an archive removes is not in the ledger").into());
             }

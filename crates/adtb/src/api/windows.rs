@@ -11,7 +11,7 @@ use adtb_lang::schema::Schema;
 use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::lock::Lock;
 
-use crate::catalog::{KeptRow, Rot, engine_relation, saturated};
+use crate::catalog::{KeptRow, Reading, Rot, engine_relation, saturated};
 use crate::exec::Val;
 use crate::ranks;
 use crate::runtime::Runtime;
@@ -340,7 +340,7 @@ impl<R: Runtime> Windows<R> {
     /// Returns the windows the file holds, by start.
     fn kept_windows(&self) -> Result<BTreeMap<i64, Vec<WindowRow>>, crate::catalog::Error> {
         let v = &self.verifier;
-        let kept = v.catalog.kept(&v.pager, v.db.txns())?;
+        let kept = (v.catalog).kept(&mut Reading::default(), &v.pager, v.db.txns())?;
         windows_of(&kept, self.relation).map_err(|_| crate::catalog::Error::Corrupt(not_a_window()))
     }
 

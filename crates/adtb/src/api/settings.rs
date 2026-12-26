@@ -8,7 +8,9 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::catalog::{Catalog, Codec, NonNegative, SettingRow, engine_relation, saturated};
+use crate::catalog::{
+    Catalog, Codec, NonNegative, Reading, SettingRow, engine_relation, saturated,
+};
 use crate::exec::{F64, Val};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
@@ -18,17 +20,20 @@ use adtb_store::storage::Pager;
 use super::cause::Corruption;
 use super::{OpenError, bundle, corrupt};
 
-/// Returns the bundles and settings the file holds, none when the database is refused whole.
+/// Returns the bundles and settings the file holds: no bundle and each setting at its default when
+/// the database is refused whole, or when the open that made `reading` created the catalog and
+/// has written neither.
 pub(super) fn deployed_state<R: Runtime>(
     catalog: &Catalog,
+    reading: &mut Reading,
     pager: &Pager<R>,
     txns: &Transactions<R>,
 ) -> Result<(bundle::Stored, Settings), OpenError> {
-    if pager.refused_whole() {
+    if pager.refused_whole() || reading.created() {
         return Ok((bundle::Stored::default(), Settings::default()));
     }
     Ok((
-        bundle::stored(catalog, pager, txns)?,
+        bundle::stored(catalog, reading, pager, txns)?,
         Settings::stored(catalog, pager, txns)?,
     ))
 }

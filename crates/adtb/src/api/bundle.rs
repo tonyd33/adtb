@@ -16,7 +16,7 @@ use adtb_sys::lock::{Lock, LockGuard};
 use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{
-    self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin,
+    self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin, Reading,
     Relation, Rewrite, Rot, Sum, ctor_fields, field, nullary, payload, relation, saturated, sum,
 };
 use crate::exec::{self, F64, Val};
@@ -272,7 +272,7 @@ pub(super) struct CallRow {
 }
 
 /// The rows of `catalog::bundles` and `catalog::registered`, by bundle name.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Stored {
     pub(super) bundles: BTreeMap<String, Row>,
     /// The registered calls of each bundle, by bundle id, with their row ids.
@@ -718,6 +718,7 @@ fn unhex(h: &str) -> Vec<u8> {
 /// Returns the rows of `catalog::bundles` and `catalog::registered` the latest commit holds.
 pub(super) fn stored<R: Runtime>(
     catalog: &Catalog,
+    reading: &mut Reading,
     pager: &Pager<R>,
     txns: &Transactions<R>,
 ) -> Result<Stored, OpenError> {
@@ -734,7 +735,7 @@ pub(super) fn stored<R: Runtime>(
     for calls in out.calls.values_mut() {
         calls.sort_by_key(|(_, c)| c.ordinal);
     }
-    out.deployed = catalog.deployed(pager, txns).map_err(corrupt)?;
+    out.deployed = catalog.deployed(reading, pager, txns).map_err(corrupt)?;
     for row in out.bundles.values_mut() {
         row.latched = out.deployed.expired.get(&row.id) == Some(&row.renewed);
     }

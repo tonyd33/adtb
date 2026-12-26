@@ -107,7 +107,7 @@ fn with_catalog<T>(
     pager: &Pager<SimRuntime>,
     body: impl FnOnce(&Pager<SimRuntime>, &Catalog, &Transactions<SimRuntime>) -> T,
 ) -> T {
-    let (catalog, txns) = Catalog::load(rt.clone(), pager).expect("the catalog loads");
+    let (catalog, txns, _) = Catalog::load(rt.clone(), pager).expect("the catalog loads");
     body(pager, &catalog, &txns)
 }
 

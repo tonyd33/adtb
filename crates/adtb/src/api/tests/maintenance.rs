@@ -26,7 +26,7 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
             .unwrap(),
     )
     .unwrap();
-    let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
+    let (catalog, txns, _) = Catalog::open(rt, &pager).unwrap();
     deploy_fields(
         &catalog,
         &pager,
@@ -84,7 +84,7 @@ fn a_file_of_each_older_catalog_format_is_refused_at_open_naming_its_format() {
                 .unwrap(),
         )
         .unwrap();
-        let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
+        let (catalog, txns, _) = Catalog::open(rt, &pager).unwrap();
         let root = pager.catalog_root();
         let edit = storage::header_edit(format, PageKind::Catalog, 0, 0);
         pager

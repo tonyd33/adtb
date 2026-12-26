@@ -27,7 +27,7 @@ and the text of every migration.
 
 ```text
 Catalog::create(rt, &pager) -> Result<(Catalog, Transactions), Error>
-Catalog::open(rt, &pager)   -> Result<(Catalog, Transactions), Error>
+Catalog::open(rt, &pager)   -> Result<(Catalog, Transactions, Reading), Error>
 catalog.migrate(&pager, &txns, text) -> Result<(), Error>
 catalog.rows(&pager, &txns, &snapshot, relation) -> Result<[(ctor, row)], PageError>
 catalog.schema() -> Schema
@@ -118,6 +118,12 @@ Postconditions:
 - `open` finds every heap and index from the file header alone, and
   the schema by folding the stored migrations from the empty schema.
   Heap ids and index order keys are those stored, never computed again.
+- The `Reading` an `open` returns holds the rows of the roots heap as
+  the open read them, and whether the open created the catalog.
+  `deployed`, and the reads of the kept rows and of the history
+  structures, take it and read the heap again only after a write to it,
+  so a page of it damaged on the device after that read is met by the
+  next read of the page.
 - `open` fails with `Error::Corrupt` when a stored page or row does
   not read as the catalog writes it, and with `Error::Unaccepted`,
   naming the version, when a stored migration does not parse or apply
@@ -405,7 +411,7 @@ The roots heap holds, beside the catalog's own rows, the facts of
 deployment the engine's registration keeps:
 
 ```text
-catalog.deployed(&pager, &txns) -> Result<Deployed, Error>
+catalog.deployed(&mut reading, &pager, &txns) -> Result<Deployed, Error>
 catalog.deploy_with(&pager, &txns, &[Rewrite], &[Fact]) -> Result<(), Error>
 catalog.deployment().insert(&pager, xid, &[Fact]) -> Result<(), Error>
 Fact = Deployed | Family(family, role id) | Registered(bundle id, Mark)

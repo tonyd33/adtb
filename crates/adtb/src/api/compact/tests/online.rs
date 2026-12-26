@@ -11,6 +11,7 @@ use adtb_testkit::profile::{assert_reached, count};
 use adtb_testkit::{process, search};
 
 use crate::api::OUTPACED;
+use crate::catalog::Reading;
 use crate::runtime::{Clock, Io, Op, OpKind, Runtime, Threads};
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, Log, OpenOptions, Value};
@@ -715,8 +716,10 @@ fn facts(rt: &SimRuntime, file: &str) -> crate::catalog::Deployed {
         ..adtb_store::storage::Options::new(file)
     };
     let (pager, _) = adtb_store::storage::Pager::open(rt.clone(), &options).unwrap();
-    let (catalog, txns) = crate::catalog::Catalog::open(rt.clone(), &pager).unwrap();
-    let deployed = catalog.deployed(&pager, &txns).unwrap();
+    let (catalog, txns, _) = crate::catalog::Catalog::open(rt.clone(), &pager).unwrap();
+    let deployed = catalog
+        .deployed(&mut Reading::default(), &pager, &txns)
+        .unwrap();
     drop((catalog, txns));
     pager.close();
     deployed

@@ -16,8 +16,8 @@ use adtb_sys::worker::{HeldWait, OwnThread};
 use crate::catalog::Unchained;
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Denier, Field, Fields, IdField, KeptField, KeptRow,
-    MigrationRow, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field, listed,
-    relation, saturated,
+    MigrationRow, Reading, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field,
+    listed, relation, saturated,
 };
 use crate::exec::{F64, Val};
 use crate::key::{Value, hex_digits};
@@ -627,7 +627,8 @@ impl<R: Runtime> Verifier<R> {
             ctor: None,
             fields: vec![KeptField::Int(held.next_run), KeptField::Int(held.next_id)],
         };
-        let rows = self.catalog.kept(&self.pager, self.db.txns());
+        let mut reading = Reading::default();
+        let rows = (self.catalog).kept(&mut reading, &self.pager, self.db.txns());
         drop(held);
         let rows = rows?.into_iter();
         let rows =
@@ -642,7 +643,10 @@ impl<R: Runtime> Verifier<R> {
         let failed = |why: &dyn std::fmt::Display| {
             Error::invalid(format!("the kept rows of verify were not carried: {why}"))
         };
-        let held_now = (self.catalog.kept(&self.pager, self.db.txns())).map_err(|e| failed(&e))?;
+        let mut reading = Reading::default();
+        let held_now = (self.catalog)
+            .kept(&mut reading, &self.pager, self.db.txns())
+            .map_err(|e| failed(&e))?;
         let mut groups: BTreeMap<(u64, &str), Vec<KeptRow>> = BTreeMap::new();
         for r in &held_now {
             groups.insert((r.relation, r.group.as_str()), Vec::new());
@@ -1340,12 +1344,11 @@ pub(super) fn held_rows<R: Runtime>(
     txns: &Transactions<R>,
     schema: &Schema,
     options: &super::Sized<'_>,
-    clog_damaged: bool,
+    reading: Option<&mut Reading>,
 ) -> Result<HeldRows, OpenError> {
-    let kept = if clog_damaged {
-        Vec::new()
-    } else {
-        catalog.kept(pager, txns).map_err(corrupt)?
+    let kept = match reading {
+        Some(reading) => catalog.kept(reading, pager, txns).map_err(corrupt)?,
+        None => Vec::new(),
     };
     let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
     let windows = super::windows::Held::of(&kept, schema)?;

@@ -40,7 +40,7 @@ fn an_unreadable_catalog_root_leaves_a_damaged_page_unmapped() {
     let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
     let options = Options::new("unreadable.adt");
     let pager = Pager::create(rt.clone(), &options).unwrap();
-    let (_, txns) = Catalog::open(rt.clone(), &pager).unwrap();
+    let (_, txns, _) = Catalog::open(rt.clone(), &pager).unwrap();
     let damaged = txns.commit_log().root();
     drop(txns);
     pager.close();

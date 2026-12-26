@@ -142,7 +142,7 @@ fn catalog_at(rt: &SimRuntime) -> (Pager<SimRuntime>, Catalog, Transactions<SimR
         ..storage::Options::new("app.adt")
     };
     let (pager, _) = Pager::open(rt.clone(), &options).expect("the file reopens");
-    let (catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+    let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
     (pager, catalog, txns)
 }
 

@@ -188,7 +188,7 @@ fn write_rows(rt: &SimRuntime, rows: Vec<CatalogRow>) {
         ..storage::Options::new(FILE)
     };
     let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
-    let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
+    let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).unwrap();
     for (relation, ctor, fields) in rows {
         grants::deploy_fields(&catalog, &pager, &txns, relation, ctor, fields);
     }

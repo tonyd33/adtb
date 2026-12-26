@@ -120,7 +120,7 @@ pub(super) fn mark_failed_open_damage<R: Runtime>(rt: R, pager: &Pager<R>, openi
     pager.end_open_attempt(opening);
     let loaded = if pager.any_record_unmapped() {
         let loaded = Catalog::load(rt, pager).ok();
-        loaded.map(|(catalog, txns)| (catalog.structures(), txns))
+        loaded.map(|(catalog, txns, _)| (catalog.structures(), txns))
     } else {
         None
     };

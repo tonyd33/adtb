@@ -105,7 +105,7 @@ fn read_closed<R: Runtime>(
     if let Some(why) = pager.unarmed() {
         return Err(unarmed(why));
     }
-    let (catalog, txns) = Catalog::load(rt.clone(), pager).map_err(corrupt)?;
+    let (catalog, txns, _) = Catalog::load(rt.clone(), pager).map_err(corrupt)?;
     let compiled = catalog.checking();
     let schema = compiled.shared_schema().clone();
     let normal = migrate::normal(compiled)?;

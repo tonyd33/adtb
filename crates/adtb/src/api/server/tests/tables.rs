@@ -378,7 +378,7 @@ fn a_rebuild_does_not_overwrite_another_change_of_the_catalog() {
                 .unwrap(),
         )
         .unwrap();
-        let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
+        let (catalog, txns, _) = Catalog::open(rt, &pager).unwrap();
         let rebuild = catalog
             .begin_reindexing(&RebuildTurn::alone(), &pager, &txns)
             .unwrap()
@@ -428,7 +428,7 @@ fn opening_an_empty_legacy_roles_table_preserves_a_full_counter_page() {
                 .unwrap(),
         )
         .unwrap();
-        let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
+        let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).unwrap();
         let roles = Codec::<RoleRow>::new(catalog.schema());
         assert!(catalog.committed(&pager, &txns, &roles).unwrap().is_empty());
         let roles = roles.relation();
@@ -461,7 +461,7 @@ fn legacy_roles(rt: &SimRuntime, roles: &[(i64, &str)]) {
             .unwrap(),
     )
     .unwrap();
-    let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
+    let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).unwrap();
     let t = Tables::new(catalog.schema(), crate::api::TxnId::from_raw(1), None);
     let inserted = roles
         .iter()
@@ -535,7 +535,7 @@ fn a_nonempty_ownerless_roles_table_is_refused_and_releases_open_resources() {
                 .unwrap(),
         )
         .unwrap();
-        let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
+        let (catalog, txns, _) = Catalog::open(rt, &pager).unwrap();
         let roles = Codec::<RoleRow>::new(catalog.schema());
         assert_eq!(1, catalog.committed(&pager, &txns, &roles).unwrap().len());
         pager.close();

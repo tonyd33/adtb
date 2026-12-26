@@ -1121,7 +1121,7 @@ impl<R: Runtime> Engine<R> {
             findings,
             windows,
             volatile,
-        } = verify::held_rows(&catalog, &pager, &txns, &schema, options, true)?;
+        } = verify::held_rows(&catalog, &pager, &txns, &schema, options, None)?;
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
         let db = write::Database::new(
             rt.clone(),
@@ -1280,7 +1280,8 @@ impl<R: Runtime> Engine<R> {
         options: &Sized<'_>,
         unapplied: &mut Option<u64>,
     ) -> Result<Opened<R>, OpenError> {
-        let (mut catalog, txns) = Catalog::open(rt.clone(), &pager).map_err(corrupt)?;
+        let (mut catalog, txns, mut reading) =
+            Catalog::open(rt.clone(), &pager).map_err(corrupt)?;
         *unapplied = migrate::unapplied(&catalog, log);
         if let (Some(why), Some(_)) = (pager.unarmed(), *unapplied) {
             return Err(cause::unarmed(why));
@@ -1290,7 +1291,8 @@ impl<R: Runtime> Engine<R> {
         let writable = !pager.opens_unwritten();
         catalog.set_query_memory(options.query_memory().budget);
         diverged(&catalog, log)?;
-        let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
+        let (mut stored, settings) =
+            settings::deployed_state(&catalog, &mut reading, &pager, &txns)?;
         let opened = micros(pager.wall());
         let regs = &commanded(&options.registrations, &stored, opened, &settings)?;
         let hashes = opened_hashes(&catalog, regs)?;
@@ -1366,10 +1368,21 @@ impl<R: Runtime> Engine<R> {
             findings,
             windows,
             mut volatile,
-        } = verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged)?;
+        } = verify::held_rows(
+            &catalog,
+            &pager,
+            &txns,
+            &schema,
+            options,
+            (!clog_damaged).then_some(&mut reading),
+        )?;
         volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
         let retained = if writable {
-            Some(catalog.retained(&pager, &txns).map_err(corrupt)?)
+            Some(
+                catalog
+                    .retained(&mut reading, &pager, &txns)
+                    .map_err(corrupt)?,
+            )
         } else {
             None
         };

@@ -81,32 +81,40 @@ impl RootsRow {
     }
 }
 
-/// Make `key` hold the rows `next` returns, given the rows it holds at the snapshot of `w` with
-/// the writes of `w`.
+/// Make each of `keys` in turn hold the rows `next` returns, given its position and the rows it
+/// holds at the snapshot of `w` with the writes of `w` and those made for the keys before it.
 ///
 /// Fail with a conflict when another transaction that is running, or that committed after the
-/// snapshot of `w`, wrote a row of `key`.
+/// snapshot of `w`, wrote a row of one of `keys`.
 pub(super) fn put<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
     roots: &Roots,
     w: Writer<'_>,
-    key: &Key,
-    next: impl FnOnce(&[RootsRow]) -> Vec<RootsRow>,
+    keys: &[Key],
+    mut next: impl FnMut(usize, &[RootsRow]) -> Vec<RootsRow>,
 ) -> Result<(), Error> {
+    if keys.is_empty() {
+        return Ok(());
+    }
     let reader = txns.reader(pager, w.hold, Some(w.x));
-    let held = seen(pager, &reader, roots, w.x, key)?;
-    let now: Vec<RootsRow> = held.iter().map(|(_, row)| row.clone()).collect();
-    let after = next(&now);
+    let held = seen(pager, &reader, roots, w.x, keys)?;
+    let mut after: Vec<RootsRow> = held.iter().map(|(_, row)| row.clone()).collect();
+    for (i, key) in keys.iter().enumerate() {
+        let of: Vec<RootsRow> = after
+            .extract_if(.., |r| r.key().as_ref() == Some(key))
+            .collect();
+        after.extend(next(i, &of));
+    }
     for (v, row) in &held {
         if after.contains(row) {
             continue;
         }
         roots.delete_version(pager, v, w.x)?;
     }
-    let fresh = after.into_iter().filter(|r| !now.contains(r));
+    let fresh = (after.into_iter()).filter(|r| !held.iter().any(|(_, h)| h == r));
     roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
-    unrivalled(pager, &reader, roots, w.x, key)
+    unrivalled(pager, &reader, roots, w.x, keys)
 }
 
 /// Make the rows of `key` that `part` holds `rows`, leaving its other rows as they are, given
@@ -123,7 +131,8 @@ pub(super) fn put_part<R: Runtime>(
     rows: Vec<RootsRow>,
 ) -> Result<(), Error> {
     let reader = txns.reader(pager, w.hold, Some(w.x));
-    let held = seen(pager, &reader, roots, w.x, key)?;
+    let keys = std::slice::from_ref(key);
+    let held = seen(pager, &reader, roots, w.x, keys)?;
     let held: Vec<(Version, RootsRow)> = held.into_iter().filter(|(_, r)| part(r)).collect();
     for (v, row) in &held {
         if !rows.contains(row) {
@@ -134,10 +143,10 @@ pub(super) fn put_part<R: Runtime>(
         .into_iter()
         .filter(|r| !held.iter().any(|(_, h)| h == r));
     roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
-    unrivalled(pager, &reader, roots, w.x, key)
+    unrivalled(pager, &reader, roots, w.x, keys)
 }
 
-/// Returns each version of `key` in `roots` that `reader` sees, with its row. Fail with a
+/// Returns each version of one of `keys` in `roots` that `reader` sees, with its row. Fail with a
 /// conflict when a transaction other than `x` deletes one and is running or committed after
 /// the snapshot of `reader`.
 fn seen<R: Runtime>(
@@ -145,15 +154,15 @@ fn seen<R: Runtime>(
     reader: &Reader<Logged<R>>,
     roots: &Roots,
     x: Xid,
-    key: &Key,
+    keys: &[Key],
 ) -> Result<Vec<(Version, RootsRow)>, Error> {
     let heap = roots.id();
     'scan: loop {
         let mut out = Vec::new();
         for (v, row) in roots.versions(pager)? {
-            if row.key().as_ref() != Some(key) {
+            let Some(key) = row.key().filter(|k| keys.contains(k)) else {
                 continue;
-            }
+            };
             let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
                 continue 'scan;
             };
@@ -176,21 +185,21 @@ fn seen<R: Runtime>(
     }
 }
 
-/// Fail with a conflict when a version of `key` in `roots` was written by a transaction other
+/// Fail with a conflict when a version of one of `keys` in `roots` was written by a transaction other
 /// than `x` that is running or committed after the snapshot of `reader`.
 fn unrivalled<R: Runtime>(
     pager: &Pager<R>,
     reader: &Reader<Logged<R>>,
     roots: &Roots,
     x: Xid,
-    key: &Key,
+    keys: &[Key],
 ) -> Result<(), Error> {
     let heap = roots.id();
     'scan: loop {
         for (v, row) in roots.versions(pager)? {
-            if row.key().as_ref() != Some(key) {
+            let Some(key) = row.key().filter(|k| keys.contains(k)) else {
                 continue;
-            }
+            };
             let taken_back = v.flags.contains(Flags::TAKEN_BACK);
             let probed = reader.probe_unique(x, &v.header.writers, taken_back, heap);
             match v.looked_up(pager, probed)? {

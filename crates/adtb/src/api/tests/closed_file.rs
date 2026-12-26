@@ -5,6 +5,8 @@ use crate::test_world::open;
 use adtb_testkit::process::run;
 
 use crate::Log;
+use crate::api::settings::deployed_state;
+use crate::catalog::{Catalog, Reading};
 use adtb_sim::{Config, Sim, SimRuntime};
 
 use crate::test_world::open::options;
@@ -40,9 +42,27 @@ fn verified(rt: SimRuntime) -> (crate::verify::Report, bool) {
         ..adtb_store::storage::Options::new("app.adt")
     };
     let (pager, _) = adtb_store::storage::Pager::open(rt.clone(), &options).expect("the pager");
-    let (catalog, txns) = crate::catalog::Catalog::open(rt, &pager).expect("the catalog");
+    let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog");
     let report = adtb_heap::verify::verify(&pager, &catalog.structures().inventory(Some(&txns)));
     (report, catalog.sequences().is_some())
+}
+
+/// Contract: an open that created the catalog takes the bundles and settings it reads no row for
+/// to be those the file holds.
+#[test]
+fn a_created_file_holds_the_bundles_and_settings_its_open_takes_unread() {
+    let mut sim = Sim::new(12, Config::default());
+    let (taken, held) = run(&mut sim, |rt| {
+        let options = adtb_store::storage::Options::new(open::FILE);
+        let pager = adtb_store::storage::Pager::create(rt.clone(), &options).expect("the pager");
+        let (catalog, txns, mut created) = Catalog::open(rt, &pager).expect("the catalog");
+        assert!(created.created(), "the open creates the catalog");
+        let state = |reading: &mut Reading| {
+            deployed_state(&catalog, reading, &pager, &txns).expect("the state")
+        };
+        (state(&mut created), state(&mut Reading::default()))
+    });
+    assert_eq!(held, taken);
 }
 
 #[test]

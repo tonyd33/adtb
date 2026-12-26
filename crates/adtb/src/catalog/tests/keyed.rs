@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
+use crate::catalog::Reading;
 use crate::mvcc::{Begun, Cause, Hold, On, Scope, Transactions, Xid};
 use crate::test_world::options;
 use adtb_store::storage::Pager;
@@ -58,9 +59,14 @@ fn kept_row(group: &str, n: i64) -> KeptRow {
 
 /// Returns what `catalog` holds at the latest commit.
 fn read(catalog: &Catalog, pager: &Pager<SimRuntime>, txns: &Transactions<SimRuntime>) -> Held {
-    let deployed = catalog.deployed(pager, txns).expect("the facts read");
+    let deployed = catalog
+        .deployed(&mut Reading::default(), pager, txns)
+        .expect("the facts read");
     let mut kept: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    for r in catalog.kept(pager, txns).expect("the kept rows read") {
+    for r in catalog
+        .kept(&mut Reading::default(), pager, txns)
+        .expect("the kept rows read")
+    {
         let [KeptField::Int(n)] = r.fields[..] else {
             panic!("a kept row of the case holds one number: {r:?}");
         };

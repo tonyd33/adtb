@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::heap::{self, Heap, LargeStore, Version};
 use crate::key::{Tid, Value};
 
-use crate::mvcc::{Hold, Transactions, Xid};
+use crate::mvcc::{Hold, Scope, Transactions, Xid};
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Pid};
 
@@ -25,6 +25,55 @@ pub(super) struct SeenRow {
     pub(super) inserter: Xid,
     pub(super) tid: Tid,
     pub(super) row: RootsRow,
+}
+
+/// The rows of a catalog's roots heap as an open reads them: once, and again only after a write
+/// to the heap.
+#[derive(Default)]
+pub(crate) struct Reading {
+    /// The rows of the latest commit, and [`Roots::written`] as they were read while no
+    /// transaction ran.
+    seen: Option<(u64, Vec<SeenRow>)>,
+    /// Whether this open created the catalog.
+    created: bool,
+}
+
+impl Reading {
+    /// Returns the reading of a catalog this open created.
+    pub(super) fn of_created() -> Reading {
+        Reading {
+            seen: None,
+            created: true,
+        }
+    }
+
+    /// Returns whether this open created the catalog, whose rows are then those a create writes
+    /// until the open writes others.
+    pub(crate) fn created(&self) -> bool {
+        self.created
+    }
+
+    /// Returns the rows of `roots` the latest commit holds.
+    pub(super) fn rows<R: Runtime>(
+        &mut self,
+        roots: &Roots,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+    ) -> Result<&[SeenRow], Error> {
+        let written = roots.1.load(Ordering::Relaxed);
+        let held = self.seen.take().filter(|(at, _)| *at == written);
+        let (at, rows) = match held {
+            Some(held) => held,
+            None => {
+                let settled = txns.running().is_empty();
+                let hold = txns.take(Scope::Heaps([ROOTS].into()))?;
+                let rows = roots.rows(pager, txns, &hold);
+                drop(hold);
+                (if settled { written } else { u64::MAX }, rows?)
+            }
+        };
+        Ok(&self.seen.insert((at, rows)).1)
+    }
 }
 
 impl Roots {
@@ -87,34 +136,24 @@ impl Roots {
         self.0.owned_pages(pager)
     }
 
-    /// Returns each row the snapshot of `hold` sees, with the writes of `own` when it is a
-    /// transaction, with the transaction that wrote it and where it lies.
+    /// Returns each row the snapshot of `hold` sees, with the transaction that wrote it and where
+    /// it lies.
     pub(super) fn rows<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
         hold: &Hold,
-        own: Option<Xid>,
     ) -> Result<Vec<SeenRow>, Error> {
-        let reader = txns.reader(pager, hold, own);
-        'scan: loop {
-            let mut versions = Vec::new();
-            self.0.scan(pager, |v| versions.push(v))?;
-            let mut out = Vec::new();
-            for v in versions {
-                let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
-                    continue 'scan;
-                };
-                if seen.visible() {
-                    out.push(SeenRow {
-                        inserter: v.header.writers.inserter(),
-                        tid: v.tid,
-                        row: RootsRow::decode(&v.row)?,
-                    });
-                }
-            }
-            return Ok(out);
-        }
+        let reader = txns.reader(pager, hold, None);
+        (super::read::seen(pager, &reader, &self.0)?.iter())
+            .map(|v| {
+                Ok(SeenRow {
+                    inserter: v.header.writers.inserter(),
+                    tid: v.tid,
+                    row: RootsRow::decode(&v.row)?,
+                })
+            })
+            .collect()
     }
 
     /// Returns the rows of the latest state of a database whose commit log has `damage`.

@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use crate::mvcc::{Hold, Scope, Transactions};
+use crate::mvcc::{Hold, Transactions};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
-use super::keyed::{self, Writer};
+use super::keyed::{self, Key, Writer};
 use super::roots::RootsRow;
-use super::roots_heap::{Roots, SeenRow};
+use super::roots_heap::{Reading, Roots, SeenRow};
 use super::rot::Rot;
-use super::{Catalog, Error, ROOTS};
+use super::{Catalog, Error};
 
 /// Who registered a bundle: an open given it, or a role through the registration command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,36 @@ pub(crate) struct Deployment {
 }
 
 impl Deployed {
+    /// Returns the deployment facts among `rows`.
+    ///
+    /// Fail with [`Rot::Twice`] when two hold a fact of one key.
+    fn at(rows: &[SeenRow]) -> Result<Deployed, Error> {
+        let mut out = Deployed::default();
+        let mut keys = Vec::new();
+        for SeenRow { row, .. } in rows {
+            match row {
+                RootsRow::Deployment(f) => {
+                    let key = row.key();
+                    if keys.contains(&key) {
+                        return Err(Rot::Twice(row.what()).into());
+                    }
+                    keys.push(key);
+                    out.record(std::slice::from_ref(f));
+                }
+                RootsRow::HeapRoot { .. }
+                | RootsRow::IndexRoot { .. }
+                | RootsRow::OrderKey { .. }
+                | RootsRow::Migration { .. }
+                | RootsRow::HistoryHeap { .. }
+                | RootsRow::HistoryIndex { .. }
+                | RootsRow::Held { .. }
+                | RootsRow::Dormant { .. }
+                | RootsRow::Kept { .. } => {}
+            }
+        }
+        Ok(out)
+    }
+
     /// Hold `facts` as well, once they commit.
     pub(crate) fn record(&mut self, facts: &[Fact]) {
         for f in facts {
@@ -106,13 +136,11 @@ impl Catalog {
     /// Returns the deployment facts the latest commit holds.
     pub(crate) fn deployed<R: Runtime>(
         &self,
+        reading: &mut Reading,
         pager: &Pager<R>,
         txns: &Transactions<R>,
     ) -> Result<Deployed, Error> {
-        let hold = txns.take(Scope::Heaps([ROOTS].into()))?;
-        let out = self.deployment().at(pager, txns, &hold);
-        drop(hold);
-        out
+        Deployed::at(reading.rows(&self.roots, pager, txns)?)
     }
 
     /// Returns the writer of deployment facts.
@@ -141,30 +169,7 @@ impl Deployment {
         txns: &Transactions<R>,
         hold: &Hold,
     ) -> Result<Deployed, Error> {
-        let mut out = Deployed::default();
-        let mut keys = Vec::new();
-        for SeenRow { row, .. } in self.roots.rows(pager, txns, hold, None)? {
-            let key = row.key();
-            match row {
-                RootsRow::Deployment(f) => {
-                    if keys.contains(&key) {
-                        return Err(Rot::Twice(RootsRow::Deployment(f).what()).into());
-                    }
-                    keys.push(key);
-                    out.record(std::slice::from_ref(&f));
-                }
-                RootsRow::HeapRoot { .. }
-                | RootsRow::IndexRoot { .. }
-                | RootsRow::OrderKey { .. }
-                | RootsRow::Migration { .. }
-                | RootsRow::HistoryHeap { .. }
-                | RootsRow::HistoryIndex { .. }
-                | RootsRow::Held { .. }
-                | RootsRow::Dormant { .. }
-                | RootsRow::Kept { .. } => {}
-            }
-        }
-        Ok(out)
+        Deployed::at(&self.roots.rows(pager, txns, hold)?)
     }
 
     #[doc(hidden)]
@@ -185,10 +190,13 @@ impl Deployment {
         w: Writer<'_>,
         facts: &[Fact],
     ) -> Result<(), Error> {
-        for f in facts {
-            let row = RootsRow::Deployment(f.clone());
-            let key = row.key().expect("a deployment fact is keyed");
-            keyed::put(pager, txns, &self.roots, w, &key, |now| match f {
+        let rows = facts.iter().map(|f| RootsRow::Deployment(f.clone()));
+        let keys: Vec<Key> = rows
+            .map(|r| r.key().expect("a deployment fact is keyed"))
+            .collect();
+        keyed::put(pager, txns, &self.roots, w, &keys, |i, now| {
+            let f = &facts[i];
+            match f {
                 Fact::Expired(bundle, renewed) => {
                     let latest = now
                         .iter()
@@ -199,9 +207,10 @@ impl Deployment {
                         .fold(*renewed, i64::max);
                     vec![RootsRow::Deployment(Fact::Expired(*bundle, latest))]
                 }
-                Fact::Deployed | Fact::Family(..) | Fact::Registered(..) => vec![row],
-            })?;
-        }
-        Ok(())
+                Fact::Deployed | Fact::Family(..) | Fact::Registered(..) => {
+                    vec![RootsRow::Deployment(f.clone())]
+                }
+            }
+        })
     }
 }

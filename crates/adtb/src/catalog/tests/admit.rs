@@ -268,7 +268,8 @@ fn a_migration_writing_a_row_past_a_limit_is_refused_in_its_report_and_commits_n
             pager.close();
             let (pager, _) = Pager::open(rt.clone(), &options(256)).expect("the file opens");
             pager.steps().lower_value_limit(VALUE_LIMIT as u64);
-            let (mut catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+            let (mut catalog, txns, _) =
+                Catalog::open(rt.clone(), &pager).expect("the catalog opens");
             let before = state(&pager, &catalog, &txns);
             let (rel, ctor) = case.target;
             let expected = match case.expected {
@@ -295,7 +296,7 @@ fn a_migration_writing_a_row_past_a_limit_is_refused_in_its_report_and_commits_n
             pager.close();
             let (pager, _) = Pager::open(rt.clone(), &options(256)).expect("the file opens");
             pager.steps().lower_value_limit(VALUE_LIMIT as u64);
-            let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+            let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
             assert_eq!(
                 before,
                 state(&pager, &catalog, &txns),
@@ -327,7 +328,7 @@ fn a_migration_whose_text_passes_the_value_limit_is_refused_in_its_report() {
         pager.close();
         let (pager, _) = Pager::open(rt.clone(), &options(256)).expect("the file opens");
         pager.steps().lower_value_limit(VALUE_LIMIT as u64);
-        let (mut catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+        let (mut catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
         let version = catalog.source().version();
         let text = format!(
             "module app\n-- {}\nadd type W = W1 | W2\n",
@@ -344,7 +345,7 @@ fn a_migration_whose_text_passes_the_value_limit_is_refused_in_its_report() {
         );
         pager.close();
         let (pager, _) = Pager::open(rt.clone(), &options(256)).expect("the file opens");
-        let (catalog, _) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (catalog, _, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         assert_eq!(version, catalog.source().version());
         pager.close();
     });

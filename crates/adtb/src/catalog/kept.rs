@@ -1,18 +1,16 @@
 //! The rows of volatile relations kept in the file: rows of the roots heap, each naming its
 //! relation by catalog id and the group a writer replaces together.
 
-use std::collections::BTreeSet;
-
 use adtb_lang::ids::CatCtorId;
 
-use crate::mvcc::{Scope, Transactions};
+use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::keyed::{self, Key, Writer};
 use super::roots::{self, RootsRow};
-use super::roots_heap::SeenRow;
-use super::{Catalog, Error, ROOTS};
+use super::roots_heap::{Reading, SeenRow};
+use super::{Catalog, Error};
 
 /// The only encoding of a kept row's constructor and fields this engine reads.
 pub(super) const ROW_FORMAT: u64 = 2;
@@ -98,14 +96,12 @@ impl Catalog {
     /// Returns the kept rows of the latest commit.
     pub(crate) fn kept<R: Runtime>(
         &self,
+        reading: &mut Reading,
         pager: &Pager<R>,
         txns: &Transactions<R>,
     ) -> Result<Vec<KeptRow>, Error> {
-        let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = self.roots.rows(pager, txns, &hold, None);
-        drop(hold);
         let mut out = Vec::new();
-        for SeenRow { row, .. } in rows? {
+        for SeenRow { row, .. } in reading.rows(&self.roots, pager, txns)? {
             match row {
                 RootsRow::Kept {
                     relation,
@@ -113,7 +109,7 @@ impl Catalog {
                     ctor,
                     format,
                     row,
-                } => out.push(roots::kept_row(relation, &group, ctor, format, &row)?),
+                } => out.push(roots::kept_row(*relation, group, *ctor, *format, row)?),
                 RootsRow::HeapRoot { .. }
                 | RootsRow::IndexRoot { .. }
                 | RootsRow::OrderKey { .. }

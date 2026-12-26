@@ -86,7 +86,7 @@ fn version_after(seed: u64, files: std::collections::BTreeMap<String, Vec<u8>>) 
     let mut version = None;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &pager_options(FRAMES)).expect("reopen");
-        let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         assert_clean(&pager, &catalog, &txns);
         version = Some(catalog.source().version());
     });

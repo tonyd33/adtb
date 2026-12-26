@@ -143,6 +143,7 @@ use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, s
 use readers::{Judged, Pending, Readers};
 use root::Root;
 use roots::RootsRow;
+pub(crate) use roots_heap::Reading;
 use roots_heap::{Roots, SeenRow};
 use transaction::Change;
 
@@ -514,25 +515,25 @@ impl Named {
     }
 }
 
-/// Returns what the rows of `roots` that every committed transaction wrote name.
+/// Returns what the rows of `roots` that every committed transaction wrote name, and the reading
+/// that holds them, which holds none when the commit log is damaged.
 fn named<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
     roots: &Roots,
-) -> Result<Named, Error> {
-    let rows = if let Some(damage) = pager.whole_cause() {
-        roots.latest(pager, txns, damage)?
-    } else {
-        let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = roots.rows(pager, txns, &hold, None);
-        drop(hold);
-        rows?.into_iter().map(|SeenRow { row, .. }| row).collect()
-    };
+) -> Result<(Named, Reading), Error> {
     let mut out = Named::default();
-    for row in rows {
-        out.add(row)?;
+    let mut reading = Reading::default();
+    if let Some(damage) = pager.whole_cause() {
+        for row in roots.latest(pager, txns, damage)? {
+            out.add(row)?;
+        }
+    } else {
+        for SeenRow { row, .. } in reading.rows(roots, pager, txns)? {
+            out.add(row.clone())?;
+        }
     }
-    Ok(out)
+    Ok((out, reading))
 }
 
 /// A stored log, by version.
@@ -650,6 +651,9 @@ fn unfinished(report: &Report) -> Error {
         None => Rot::Unfinished(report.findings.clone()).into(),
     }
 }
+
+/// A catalog read from its file, its commit log, and the reading of its roots heap.
+type Loaded<R> = (Catalog, Transactions<R>, Reading);
 
 impl Catalog {
     /// Create the system and catalog relations of a new database in `pager`, fill them with the
@@ -776,7 +780,8 @@ impl Catalog {
     }
 
     /// Open the catalog the file header of a recovered `pager` names, and the commit log it
-    /// names, with every committed migration applied.
+    /// names, with every committed migration applied. Returns with them the reading of the roots
+    /// heap, for the open to go on from.
     ///
     /// A file whose create did not commit has every page but its commit log's and its root
     /// page freed, and its catalog created again; a file whose header names no catalog has
@@ -794,13 +799,10 @@ impl Catalog {
     /// unarmed, it frees and lowers nothing and tags no grant: a schema change stays on the root,
     /// and a file whose header names no catalog or whose create did not commit fails with
     /// [`Error::Corrupt`].
-    pub(crate) fn open<R: Runtime>(
-        rt: R,
-        pager: &Pager<R>,
-    ) -> Result<(Catalog, Transactions<R>), Error> {
-        let (mut catalog, txns) = Catalog::load(rt, pager)?;
+    pub(crate) fn open<R: Runtime>(rt: R, pager: &Pager<R>) -> Result<Loaded<R>, Error> {
+        let (mut catalog, txns, reading) = Catalog::load(rt, pager)?;
         if pager.opens_unwritten() {
-            return Ok((catalog, txns));
+            return Ok((catalog, txns, reading));
         }
         let changing = Root::read(&pager.read(catalog.root)?).changing();
         if changing != Changing::None {
@@ -821,15 +823,13 @@ impl Catalog {
             }
         }
         catalog.tag_grants(pager, &txns)?;
-        Ok((catalog, txns))
+        Ok((catalog, txns, reading))
     }
 
     /// Returns the catalog the file header names and its commit log, reading no row of a heap but
-    /// the roots heap's. Leaves what a crashed schema change allocated, and every grant untagged.
-    pub(crate) fn load<R: Runtime>(
-        rt: R,
-        pager: &Pager<R>,
-    ) -> Result<(Catalog, Transactions<R>), Error> {
+    /// the roots heap's, and the reading of that. Leaves what a crashed schema change allocated,
+    /// and every grant untagged.
+    pub(crate) fn load<R: Runtime>(rt: R, pager: &Pager<R>) -> Result<Loaded<R>, Error> {
         let pid = pager.catalog_root();
         let refused = || Error::from(Rot::MarkedNoCatalog);
         if pid == Pid::NONE {
@@ -839,7 +839,8 @@ impl Catalog {
             for p in pager.allocated()? {
                 pager.free(p)?;
             }
-            return Catalog::create(rt, pager);
+            let (catalog, txns) = Catalog::create(rt, pager)?;
+            return Ok((catalog, txns, Reading::of_created()));
         }
         let (format, root) = pager.read_decoded(pid, |page| {
             if storage::kind(page) == PageKind::Catalog as u16 {
@@ -865,12 +866,12 @@ impl Catalog {
                 }
             }
             let catalog = Catalog::fill(pager, &txns, pid)?;
-            return Ok((catalog, txns));
+            return Ok((catalog, txns, Reading::of_created()));
         }
         let large = LargeStore::open(root.large.0, root.large.1);
         let (id, at) = root.roots;
         let roots = Roots::open(pager, id, at, large)?;
-        let named = named(pager, &txns, &roots)?;
+        let (named, reading) = named(pager, &txns, &roots)?;
         let (source, compiled) = fold(&named.migrations, &named.dormant)?;
         let schema = compiled.committed();
         check_order_keys(schema, &named.keys)?;
@@ -960,7 +961,7 @@ impl Catalog {
             held: BTreeSet::new(),
             objects: Arc::default(),
         };
-        Ok((catalog, txns))
+        Ok((catalog, txns, reading))
     }
 
     /// Returns the catalog of a file whose own cannot be read: the engine's declarations with no

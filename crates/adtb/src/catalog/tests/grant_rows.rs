@@ -80,7 +80,7 @@ fn seen_after(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Seen {
     let mut got = None;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &pager_options(FRAMES)).expect("reopen");
-        let (mut catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (mut catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         let report = verify::verify_with(
             &pager,
             &catalog.structures().inventory(Some(&txns)),
@@ -267,7 +267,7 @@ fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() 
     let mut start = 0;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &pager_options(FRAMES)).expect("reopen");
-        let (mut catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+        let (mut catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
         assert_eq!(None, catalog.source().grants[0].row);
         start = rt.recorded();
         let dormant = catalog

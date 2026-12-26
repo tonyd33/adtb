@@ -11,7 +11,7 @@ use adtb_lang::types::RelId;
 use crate::btree::{BTree, Index};
 use crate::exec::StoredHeap;
 use crate::heap::{Heap, LargeStore, Slots};
-use crate::mvcc::{Past, Scope, Transactions, Xid};
+use crate::mvcc::{Past, Transactions, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use adtb_store::storage::{Pager, Pid, Quarantine};
@@ -20,7 +20,7 @@ use super::ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, rela
 use super::indexed::Indexes;
 use super::root::Root;
 use super::roots::RootsRow;
-use super::roots_heap::SeenRow;
+use super::roots_heap::{Reading, SeenRow};
 use super::rot::Rot;
 use super::structures::{Keeps, Listed, index_holder, relation_holder};
 use super::{Catalog, Error, Migrating, ROOTS};
@@ -312,6 +312,7 @@ impl Catalog {
     /// the latest commit holds them.
     pub(crate) fn retained<R: Runtime>(
         &self,
+        reading: &mut Reading,
         pager: &Pager<R>,
         txns: &Transactions<R>,
     ) -> Result<Retained, Error> {
@@ -339,7 +340,7 @@ impl Catalog {
             .iter()
             .map(|(&r, (index, _))| (IndexId::of(held_id(schema.ids().key_id(r))), index.clone()))
             .collect();
-        let (migrations, made) = self.migrations(pager, txns)?;
+        let (migrations, made) = migrations(reading.rows(&self.roots, pager, txns)?)?;
         let born = self
             .heaps
             .values()
@@ -358,61 +359,53 @@ impl Catalog {
             version: self.source.version(),
         })
     }
+}
 
-    /// Returns the transaction that applied each migration, by the version it made, and the
-    /// version whose migration named each heap, by heap id, from the roots rows the latest commit
-    /// holds: 0 for a heap the create named.
-    ///
-    /// Fail with damage when a heap is named by a transaction that applied no migration and is
-    /// not the create's: one transaction, earlier than every migration's.
-    fn migrations<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-    ) -> Result<Migrations, Error> {
-        let hold = txns.take(Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let rows = self.roots.rows(pager, txns, &hold, None);
-        drop(hold);
-        let rows = rows?;
-        let mut migrations = BTreeMap::new();
-        let mut named = Vec::new();
-        for SeenRow {
-            inserter: x,
-            tid,
-            row,
-        } in rows
-        {
-            match row {
-                RootsRow::Migration { version, .. } => {
-                    migrations.insert(version, (x, (Pid::of(tid), Slots::Versions(ROOTS))));
-                }
-                RootsRow::HeapRoot { heap, .. } => named.push((heap, x)),
-                RootsRow::IndexRoot { .. }
-                | RootsRow::OrderKey { .. }
-                | RootsRow::HistoryHeap { .. }
-                | RootsRow::HistoryIndex { .. }
-                | RootsRow::Held { .. }
-                | RootsRow::Dormant { .. }
-                | RootsRow::Deployment(_)
-                | RootsRow::Kept { .. } => {}
+/// Returns the transaction that applied each migration, by the version it made, and the version
+/// whose migration named each heap, by heap id, from `rows`, the roots rows the latest commit
+/// holds: 0 for a heap the create named.
+///
+/// Fail with damage when a heap is named by a transaction that applied no migration and is not
+/// the create's: one transaction, earlier than every migration's.
+fn migrations(rows: &[SeenRow]) -> Result<Migrations, Error> {
+    let mut migrations = BTreeMap::new();
+    let mut named = Vec::new();
+    for SeenRow {
+        inserter: x,
+        tid,
+        row,
+    } in rows
+    {
+        match row {
+            RootsRow::Migration { version, .. } => {
+                migrations.insert(*version, (*x, (Pid::of(*tid), Slots::Versions(ROOTS))));
             }
+            RootsRow::HeapRoot { heap, .. } => named.push((*heap, *x)),
+            RootsRow::IndexRoot { .. }
+            | RootsRow::OrderKey { .. }
+            | RootsRow::HistoryHeap { .. }
+            | RootsRow::HistoryIndex { .. }
+            | RootsRow::Held { .. }
+            | RootsRow::Dormant { .. }
+            | RootsRow::Deployment(_)
+            | RootsRow::Kept { .. } => {}
         }
-        let by_xid: BTreeMap<Xid, u64> = migrations.iter().map(|(v, (x, _))| (*x, *v)).collect();
-        let first = by_xid.keys().next().copied();
-        let mut created = None;
-        let mut made = BTreeMap::new();
-        for (heap, x) in named {
-            let version = match by_xid.get(&x) {
-                Some(v) => *v,
-                // The create's transaction names heaps before any migration commits.
-                None if created.is_none_or(|c| c == x) && first.is_none_or(|f| x < f) => {
-                    created = Some(x);
-                    0
-                }
-                None => return Err(Rot::Unborn(heap).into()),
-            };
-            made.insert(heap, version);
-        }
-        Ok((migrations, made))
     }
+    let by_xid: BTreeMap<Xid, u64> = migrations.iter().map(|(v, (x, _))| (*x, *v)).collect();
+    let first = by_xid.keys().next().copied();
+    let mut created = None;
+    let mut made = BTreeMap::new();
+    for (heap, x) in named {
+        let version = match by_xid.get(&x) {
+            Some(v) => *v,
+            // The create's transaction names heaps before any migration commits.
+            None if created.is_none_or(|c| c == x) && first.is_none_or(|f| x < f) => {
+                created = Some(x);
+                0
+            }
+            None => return Err(Rot::Unborn(heap).into()),
+        };
+        made.insert(heap, version);
+    }
+    Ok((migrations, made))
 }

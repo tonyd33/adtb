@@ -178,7 +178,7 @@ fn check_recovered(rt: SimRuntime) -> (bool, u64) {
 fn check_recovered_but(rt: SimRuntime, listed: Option<Pid>) -> (bool, u64) {
     let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
     let found = pager.catalog_root() != Pid::from_raw(0);
-    let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+    let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
     check_whole_but(&pager, &catalog, &txns, listed);
     (found, catalog.source().version())
 }
@@ -385,7 +385,7 @@ fn a_migration_after_a_crashed_one_applies() {
         let mut sim = Sim::with_files(seed, Config::default(), files);
         finished(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
-            let (mut catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+            let (mut catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
             if catalog.source().version() == 0 {
                 catalog
                     .migrate(&pager, &txns, RUNNING)
@@ -423,7 +423,7 @@ fn frees_a_migration(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (bool, Pid)
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
         let before = pager.allocated().expect("the bitmaps").len();
-        let (catalog, _) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (catalog, _, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         let after = pager.allocated().expect("the bitmaps").len();
         let constructors = rel(&catalog, "catalog", "constructors");
         let key = catalog.plan().relations()[&constructors].key_index;
@@ -500,7 +500,7 @@ fn recovered_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64,
             };
             (side, clog.reserved_tested())
         };
-        let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         check_whole(&pager, &catalog, &txns);
         out = (
             side,
@@ -716,7 +716,7 @@ fn naming_the_counters_over_a_crashed_naming_the_open_kept_leaves_its_page_to_th
     let mut kept = None;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
-        let (mut catalog, _txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (mut catalog, _txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         let before = Root::read(&pager.read(catalog.root()).expect("the root"));
         let named = catalog.counters(&pager).expect("the counters are named");
         let after = Root::read(&pager.read(catalog.root()).expect("the root"));
@@ -737,7 +737,7 @@ fn naming_the_counters_over_a_crashed_naming_the_open_kept_leaves_its_page_to_th
     let mut freed = None;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
-        let (catalog, _txns) = Catalog::open(rt, &pager).expect("the catalog opens");
+        let (catalog, _txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         let root = Root::read(&pager.read(catalog.root()).expect("the root"));
         let allocated = pager.allocated().expect("the bitmaps");
         freed = Some((

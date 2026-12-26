@@ -162,7 +162,7 @@ fn catalog_at(rt: &SimRuntime) -> (Pager<SimRuntime>, Catalog, Transactions<SimR
         ..storage::Options::new(FILE)
     };
     let (pager, _) = Pager::open(rt.clone(), &options).expect("the file reopens");
-    let (catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+    let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
     (pager, catalog, txns)
 }
 
@@ -242,7 +242,7 @@ fn unmended<T>(
         ..storage::Options::new(FILE)
     };
     let (pager, _) = Pager::open(rt.clone(), &options).expect("the file reopens");
-    let (catalog, txns) = Catalog::load(rt.clone(), &pager).expect("the catalog loads");
+    let (catalog, txns, _) = Catalog::load(rt.clone(), &pager).expect("the catalog loads");
     let depth = Depth::FULL;
     let report = verify::verify_with(&pager, &catalog.structures().inventory(Some(&txns)), depth);
     let left = changing(&pager);
@@ -956,17 +956,16 @@ const CASES: [&Case; 10] = [
 ];
 
 /// What each step of an open that reads a page after the last migration reads, by the structure
-/// it reads and the least runs of the reads of one page of it that hit each step reading it.
-const OPEN_STEPS: [(&str, &str, usize); 5] = [
-    ("the roles", "catalog::roles.Role", 1),
-    ("the deployed grants", "catalog::grants.RoleGrant", 1),
-    ("the decoy key", "catalog::decoy.Decoy", 1),
+/// it reads.
+const OPEN_STEPS: [(&str, &str); 5] = [
+    ("the roles", "catalog::roles.Role"),
+    ("the deployed grants", "catalog::grants.RoleGrant"),
+    ("the decoy key", "catalog::decoy.Decoy"),
     (
-        "the rows it holds in memory, then the versions the window retains",
+        "the rows it holds in memory and the versions the window retains",
         "the catalog's rows",
-        2,
     ),
-    ("the counters", "the catalog's root or counters page", 1),
+    ("the counters", "the catalog's root or counters page"),
 ];
 
 /// The structure whose reads belong to the start of the background work, once the open has its
@@ -1054,13 +1053,13 @@ fn fails_each_step(case: &Case) {
         "{name} with nothing failed"
     );
     assert_eq!(settled, clean.found, "{name} with nothing failed");
-    let mut hit: BTreeMap<&str, BTreeMap<Site, usize>> = BTreeMap::new();
+    let mut hit: BTreeSet<&str> = BTreeSet::new();
     for (site, n) in searched(&clean.runs) {
         if let Some(structure) = clean.read.get(&site) {
             if structure == AFTER_OPEN {
                 continue;
             }
-            *hit.entry(structure).or_default().entry(site).or_default() += 1;
+            hit.insert(structure);
         }
         let what = format!("{name}: run {n} of {site:?}");
         let got = (case.run)(Some((site, n)));
@@ -1101,11 +1100,10 @@ fn fails_each_step(case: &Case) {
         "{name}: a failed cleanup of a refused change kept its mark {kept_refused} times"
     );
     if case.steps.contains(&Step::Read) {
-        for (what, structure, reads) in OPEN_STEPS {
-            let most = hit.get(structure).and_then(|sites| sites.values().max());
+        for (what, structure) in OPEN_STEPS {
             assert!(
-                most >= Some(&reads),
-                "{name}: the open reads {what}: {structure} hit {most:?} times"
+                hit.contains(structure),
+                "{name}: the open reads {what}: no failed read was of {structure}"
             );
         }
     }

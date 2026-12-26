@@ -5,6 +5,7 @@ use adtb_lang::ids::CatCtorId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
+use crate::catalog::Reading;
 use crate::catalog::roots_heap::SeenRow;
 use crate::heap::Heap;
 use crate::key::{OrderKey, Value};
@@ -122,9 +123,22 @@ fn readers_of(seed: u64, row: &Value) -> Vec<(&'static str, Option<Error>)> {
             txns.commit(&pager, begun).expect("the commit").done();
         };
         commit(&txns);
-        out.push(("retained", catalog.retained(&pager, &txns).err()));
-        out.push(("kept", catalog.kept(&pager, &txns).err()));
-        out.push(("deployed", catalog.deployed(&pager, &txns).err()));
+        out.push((
+            "retained",
+            catalog
+                .retained(&mut Reading::default(), &pager, &txns)
+                .err(),
+        ));
+        out.push((
+            "kept",
+            catalog.kept(&mut Reading::default(), &pager, &txns).err(),
+        ));
+        out.push((
+            "deployed",
+            catalog
+                .deployed(&mut Reading::default(), &pager, &txns)
+                .err(),
+        ));
         let begun = txns.begin(&pager).expect("a transaction");
         let hold = txns.take(Scope::Every).expect("the hold");
         let w = super::super::Writer::new(&hold, begun.xid());
@@ -289,7 +303,7 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
             .expect("a snapshot");
         read = (catalog
             .roots
-            .rows(&pager, &txns, &hold, None)
+            .rows(&pager, &txns, &hold)
             .expect("the roots rows"))
         .into_iter()
         .map(|SeenRow { row, .. }| row)
@@ -314,7 +328,9 @@ fn born_after(seed: u64) -> (BTreeSet<u64>, Option<Error>) {
                 "module m\nadd module m\nadd type T = { id: I64 }\nadd relation ts : T key id\n",
             )
             .expect("the migration applies");
-        let retained = catalog.retained(&pager, &txns).expect("the history");
+        let retained = catalog
+            .retained(&mut Reading::default(), &pager, &txns)
+            .expect("the history");
         let versions = retained.born.values().copied().collect();
         let begun = txns.begin(&pager).expect("a transaction");
         let stray = RootsRow::HeapRoot {
@@ -333,7 +349,12 @@ fn born_after(seed: u64) -> (BTreeSet<u64>, Option<Error>) {
         )
         .expect("the row is written");
         txns.commit(&pager, begun).expect("the commit").done();
-        out = Some((versions, catalog.retained(&pager, &txns).err()));
+        out = Some((
+            versions,
+            catalog
+                .retained(&mut Reading::default(), &pager, &txns)
+                .err(),
+        ));
     });
     out.expect("the case ran")
 }
@@ -368,7 +389,12 @@ fn a_heap_no_roots_row_names_is_damage_to_the_history() {
             .expect("the row is deleted")
             .unchecked(&Abandoning(()));
         txns.commit(&pager, begun).expect("the commit").done();
-        out = Some((heap, catalog.retained(&pager, &txns).err()));
+        out = Some((
+            heap,
+            catalog
+                .retained(&mut Reading::default(), &pager, &txns)
+                .err(),
+        ));
     });
     let (heap, refused) = out.expect("the case ran");
     assert_eq!(Some(Error::Corrupt(Rot::Nameless(heap))), refused);
@@ -662,9 +688,9 @@ fn a_catalog_opens_over_a_kept_row_whose_fields_do_not_decode() {
                 pager.plant_damage(status, Damage::Checksum);
             }
             let opened = Catalog::open(rt, &pager);
-            let kept = opened.as_ref().map(|(catalog, txns)| {
+            let kept = opened.as_ref().map(|(catalog, txns, _)| {
                 (!damaged)
-                    .then(|| catalog.kept(&pager, txns).err())
+                    .then(|| catalog.kept(&mut Reading::default(), &pager, txns).err())
                     .flatten()
             });
             got.push((

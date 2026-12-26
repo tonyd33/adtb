@@ -18,7 +18,7 @@ use adtb_testkit::corpus::migration;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::load::{self, Files, Made, Running, Session, convert};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Reading};
 use crate::exec::{self, Budget, Scheduler};
 use crate::runtime::Runtime;
 use crate::write::{self, Recorded, Setup, Txn};
@@ -134,7 +134,7 @@ impl<R: Runtime> WritePath<R> {
         if let Some(limit) = value_limit {
             pager.steps().lower_value_limit(limit);
         }
-        let (catalog, txns) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
+        let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
         let compiled = match staged_by {
             Some(f) => load::staged_source(catalog.source(), f.schema())
                 .check()
@@ -177,7 +177,7 @@ impl<R: Runtime> WritePath<R> {
         let db = self.take_db();
         let retained = self
             .catalog
-            .retained(db.pager(), db.txns())
+            .retained(&mut Reading::default(), db.pager(), db.txns())
             .expect("the retained structures");
         self.db = Some(db.with_history(retained, window).expect("history is kept"));
         self

@@ -14,7 +14,7 @@ use adtb_lang::types::{RelId, Ty};
 use crate::batch::IpcError;
 use crate::catalog::{
     self, Codec, Ctor, Decode, Deployed, Dormant, Fact, Field, Fields, GrantKind, GrantOf, KeptRow,
-    LedgerRead, Mark, OWNER_ROLE, Origin, Relation, RoleGrant, RoleRow, Rot, SettingRow,
+    LedgerRead, Mark, OWNER_ROLE, Origin, Reading, Relation, RoleGrant, RoleRow, Rot, SettingRow,
     ctor_fields, engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
@@ -1037,7 +1037,12 @@ fn unopened(aside: &str, e: OpenError) -> Error {
 /// Check each bundle of `e` that an open registers again, a live bundle a role registered by the
 /// command, as the open does, writing nothing.
 fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
-    let (stored, s) = super::settings::deployed_state(&e.catalog, &e.pager, e.db.txns())?;
+    let (stored, s) = super::settings::deployed_state(
+        &e.catalog,
+        &mut Reading::default(),
+        &e.pager,
+        e.db.txns(),
+    )?;
     let now = e.clock();
     let regs = super::commanded(&[], &stored, now, &s)?;
     let over = registered::Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
