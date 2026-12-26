@@ -543,6 +543,12 @@ impl TypeDef {
 }
 
 impl Schema {
+    /// Returns whether relation `r` is the engine's own, one of an engine module, whose
+    /// declaration and ids every schema holds alike.
+    pub fn is_engine(&self, r: RelId) -> bool {
+        self.module(self.relation(r).module).engine
+    }
+
     /// Returns what the `in` scope `sel` of relation `rel` names, sorted; `None` without `in`.
     pub fn written_scope(
         &self,

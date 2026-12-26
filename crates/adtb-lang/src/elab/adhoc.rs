@@ -325,7 +325,7 @@ impl Checker<'_> {
         let schema_relation = |c: &Self, r: &RelationRef, what: &str| -> R<()> {
             let span = c.relation_ref(r)?;
             let rel = c.relation_named(&r.relation)?;
-            if c.schema.module(c.schema.relation(rel).module).engine {
+            if c.schema.is_engine(rel) {
                 Ok(())
             } else {
                 Err(operator(span, what))

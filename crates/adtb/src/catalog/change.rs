@@ -105,7 +105,7 @@ fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds)
 fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
     let mut out: BTreeMap<CatRelId, Shape> = BTreeMap::new();
     for (r, c) in ctor_relations(schema) {
-        if schema.relation(r).file.is_engine() {
+        if schema.is_engine(r) {
             continue;
         }
         let rid = rel_id(schema, r);

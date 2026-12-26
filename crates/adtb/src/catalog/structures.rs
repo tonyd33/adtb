@@ -25,7 +25,7 @@ use super::{Broken, Catalog, Error, Ledger, roots};
 pub(crate) fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
     Holder::Relation {
         object,
-        engine_module: schema.module(schema.relation(r).module).engine,
+        engine_module: schema.is_engine(r),
     }
 }
 

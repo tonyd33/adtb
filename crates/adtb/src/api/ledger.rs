@@ -212,7 +212,7 @@ pub(super) fn rows_hash<'v>(
     Ok(*h.finalize().as_bytes())
 }
 
-/// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.
+/// Returns each of `stored`, rows of `catalog::audit`, by `seq`.
 pub(super) fn by_seq(stored: &[Val]) -> BTreeMap<i64, &Val> {
     let (_, at) = AUDIT.place(COMMIT_HEAD.seq);
     (stored.iter())
@@ -226,7 +226,7 @@ pub(super) fn by_seq(stored: &[Val]) -> BTreeMap<i64, &Val> {
         .collect()
 }
 
-/// Returns the `Truncate` row of `stored`, rows of `catalog::audit` of `schema`, with the
+/// Returns the `Truncate` row of `stored`, rows of `catalog::audit`, with the
 /// greatest `seq`, as its `through` and `digest`.
 pub(super) fn last_truncate(stored: &[Val]) -> Option<(i64, &[u8])> {
     (truncates(stored)).max_by_key(|t| t.seq).map(
@@ -257,7 +257,7 @@ pub(super) fn position_of(v: &Val) -> Option<At> {
     })
 }
 
-/// Returns each `Truncate` row of `stored`, rows of `catalog::audit` of `schema`.
+/// Returns each `Truncate` row of `stored`, rows of `catalog::audit`.
 pub(super) fn truncates<'v>(stored: &'v [Val]) -> impl Iterator<Item = Truncated<'v>> {
     let codec = &*AUDIT;
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
@@ -283,7 +283,7 @@ pub(super) fn truncates<'v>(stored: &'v [Val]) -> impl Iterator<Item = Truncated
     })
 }
 
-/// Returns the `Export` row of `stored`, rows of `catalog::audit` of `schema`, with the greatest
+/// Returns the `Export` row of `stored`, rows of `catalog::audit`, with the greatest
 /// `seq`, as its `seq` and `digest`.
 pub(super) fn last_export(stored: &[Val]) -> Option<(i64, &[u8])> {
     let codec = &*AUDIT;
@@ -301,7 +301,7 @@ pub(super) fn last_export(stored: &[Val]) -> Option<(i64, &[u8])> {
 }
 
 /// Returns the head digest of the last block an archive removed, as the latest `Truncate` row
-/// of `stored`, rows of `catalog::audit` of `schema`, states it; `None` when no row states one.
+/// of `stored`, rows of `catalog::audit`, states it; `None` when no row states one.
 ///
 /// Fail with `Corrupt` when its digest is neither empty nor a head digest.
 fn anchor(stored: &[Val]) -> Result<Option<Digest>, write::Error> {

@@ -25,7 +25,7 @@ impl Source {
             since: 0,
         };
         for (r, rel) in schema.ids().relation_ids() {
-            if schema.module(schema.relation(r).module).engine {
+            if schema.is_engine(r) {
                 continue;
             }
             for c in stated_ctors(schema.ty(schema.relation(r).elem_def)) {

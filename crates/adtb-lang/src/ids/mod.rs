@@ -364,7 +364,8 @@ impl CatalogIds {
         }
     }
 
-    /// Returns the ids of the objects outside the engine's modules.
+    /// Returns the ids of the objects outside the engine's modules, a relation's when
+    /// [`crate::schema::Schema::is_engine`] is false of it.
     pub fn declared(&self) -> CatalogIds {
         CatalogIds {
             engine: Arc::default(),

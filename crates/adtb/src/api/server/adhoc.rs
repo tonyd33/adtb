@@ -109,7 +109,7 @@ impl Holds {
         let catalog = schema_relations(e.schema());
         let user = (0..e.schema().relations.len() as u32)
             .map(RelId)
-            .filter(|r| !e.schema().module(e.schema().relation(*r).module).engine)
+            .filter(|r| !e.schema().is_engine(*r))
             .collect();
         let schema = covers(catalog);
         let data = covers(user);

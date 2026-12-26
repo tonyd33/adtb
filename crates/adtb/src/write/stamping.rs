@@ -167,7 +167,7 @@ impl<R: Runtime> Database<R> {
     ) -> Result<Option<Placed>, Error> {
         let audit = AUDIT.relation();
         let s = &self.schema;
-        let user = |r: RelId| !s.module(s.relation(r).module).engine;
+        let user = |r: RelId| !s.is_engine(r);
         let stored = tx.written.borrow().wrote_any(user);
         let insert = match recorded {
             Recorded::By(insert) if stored => insert,

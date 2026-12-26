@@ -30,11 +30,10 @@ impl Catalog {
         engine: bool,
     ) -> Result<Vec<String>, PageError> {
         let schema: &Schema = self.schema();
-        let declared = |r| schema.module(schema.relation(r).module).engine;
-        let own = self.heaps.iter().filter(|((r, _), _)| declared(*r));
+        let own = self.heaps.iter().filter(|((r, _), _)| schema.is_engine(*r));
         let base = own
             .map(|(_, h)| h.id().get())
-            .chain(self.kept.ids(declared))
+            .chain(self.kept.ids(|r| schema.is_engine(r)))
             .max()
             .map_or(0, |top| top + 1);
         let changing = match Root::read(&pager.read(self.root)?).changing() {

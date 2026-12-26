@@ -6,7 +6,7 @@ use super::*;
 ///
 /// # Panics
 ///
-/// When a declaration but the prelude's own names `Principal`, which a schema may declare anew.
+/// When a built-in type or relation names `Principal`, which a schema may declare anew.
 pub(super) fn built_in_defs(
     files: &[(FileId, ast::SchemaFile)],
 ) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {

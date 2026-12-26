@@ -386,7 +386,7 @@ impl Catalog {
             let Some(r) = relation_of(schema, rid) else {
                 continue;
             };
-            if schema.module(schema.relation(r).module).engine {
+            if schema.is_engine(r) {
                 continue;
             }
             for (c, row) in self.rows(at, r)? {

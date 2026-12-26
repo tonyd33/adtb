@@ -210,7 +210,7 @@ fn expansion(schema: &Schema) -> Result<(), Error> {
     let mut why = Vec::new();
     for (r, c) in ctor_relations(schema) {
         let rel = schema.relation(r);
-        if schema.module(rel.module).engine {
+        if schema.is_engine(r) {
             continue;
         }
         let n = exec::ctor_nodes(schema, &exec::row(schema, r, c), true, &mut memo);

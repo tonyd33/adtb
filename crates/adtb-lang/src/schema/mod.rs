@@ -1297,7 +1297,7 @@ impl Schema {
         let r = self.relation(rel);
         match r.generate {
             Some(Generator::Sequence) => Some(Ty::Base(Base::I64)),
-            None if self.module(r.module).engine => Some(Ty::Base(Base::I64)),
+            None if self.is_engine(rel) => Some(Ty::Base(Base::I64)),
             Some(Generator::Uuidv7) => Some(Ty::Data {
                 def: self.prelude().uuid(),
                 args: Vec::new(),

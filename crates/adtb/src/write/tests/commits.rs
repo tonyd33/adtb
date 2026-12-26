@@ -125,7 +125,7 @@ fn prepare(w: &WritePath<SimRuntime>, s: &Step) -> Prepared {
 /// by the relation of `to` of the same module and name.
 fn rekeyed(rows: &Rows, to: &Schema, from: &Schema) -> Rows {
     rows.iter()
-        .filter(|((r, _), _)| !from.module(from.relation(*r).module).engine)
+        .filter(|((r, _), _)| !from.is_engine(*r))
         .map(|((r, c), vs)| {
             (
                 (adtb_testkit::load::relation_of(to, from, *r), *c),

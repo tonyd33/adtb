@@ -1178,11 +1178,7 @@ impl Catalog {
         pages.extend(self.sequences());
         pages.extend(self.roots.owned_pages(pager)?);
         for (&(r, _), heap) in &self.heaps {
-            if self
-                .schema()
-                .module(self.schema().relation(r).module)
-                .engine
-            {
+            if self.schema().is_engine(r) {
                 pages.extend(heap.owned_pages(pager)?);
             }
         }

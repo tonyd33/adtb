@@ -453,7 +453,7 @@ impl Resolving<'_> {
             .lookup_relation(&r.relation)
             .map_err(|e| vec![e.at(r.span)])?;
         let rd = schema.relation(rel);
-        if schema.module(rd.module).engine != self.system {
+        if schema.is_engine(rel) != self.system {
             let w = self.statement.word();
             let why = if self.system {
                 format!(
