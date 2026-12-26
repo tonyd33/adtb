@@ -1,5 +1,6 @@
 mod backup;
 mod checkpointer;
+mod clog_lost;
 mod commit;
 mod crash_images;
 mod damage_search;
