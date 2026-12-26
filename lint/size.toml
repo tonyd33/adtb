@@ -51,7 +51,7 @@
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 9817
 "crates/adtb-shell" = 16442
-"crates/adtb-sim" = 419328
+"crates/adtb-sim" = 419321
 "crates/adtb-simkit" = 5479
 "crates/adtb-store" = 105972
 "crates/adtb-sys" = 18993
