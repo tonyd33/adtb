@@ -7,7 +7,7 @@ use adtb_testkit::hex;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use adtb::runtime::{
@@ -52,15 +52,19 @@ const MAX_STREAMS: u32 = 3;
 const CREDIT: u64 = 16384;
 const WORKERS: usize = 2;
 
+/// Returns the version hash of [`LOG`], computed once in the process.
 fn version_hash() -> [u8; 32] {
-    let mut source = adtb_lang::evolve::Source::default();
-    for text in LOG {
-        let file = adtb_lang::parse::parse_migration(text, adtb_lang::parse::Options::default())
-            .ok()
-            .expect("the migration parses");
-        source = source.migrate(&file, text).expect("the migration applies");
-    }
-    adtb::version_hash(&source).expect("the log resolves")
+    static HASH: OnceLock<[u8; 32]> = OnceLock::new();
+    *HASH.get_or_init(|| {
+        let mut source = adtb_lang::evolve::Source::default();
+        for text in LOG {
+            let options = adtb_lang::parse::Options::default();
+            let file = (adtb_lang::parse::parse_migration(text, options).ok())
+                .expect("the migration parses");
+            source = source.migrate(&file, text).expect("the migration applies");
+        }
+        adtb::version_hash(&source).expect("the log resolves")
+    })
 }
 
 fn version() -> Version {
@@ -188,10 +192,12 @@ fn served_with(
             ),
         );
         if rows > 0 {
-            let inserts: Vec<String> = (0..rows)
-                .map(|i| format!("insert shop::customers {{ name: \"{}\" }}", name(i)))
-                .collect();
-            write(&db, &inserts.join("\n"));
+            let names: Vec<String> = (0..rows).map(|i| format!("{:?}", name(i))).collect();
+            let names = names.join(", ");
+            write(
+                &db,
+                &format!("insert shop::customers from (from n in [{names}] select {{ name: n }})"),
+            );
         }
         let db = prepare(&rt, db);
         rt.set_user(1000, "tester");
