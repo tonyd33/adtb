@@ -630,8 +630,8 @@ fn ids<R: Runtime>(db: &Database<R>, version: u8, out: &mut Ids) {
 #[derive(Debug)]
 pub(super) struct Ran {
     pub acked: Acked,
-    /// The writes of the run's log of writes and the write-outs submitted when each process
-    /// began.
+    /// The writes of the run's log of writes and the write-outs submitted when each process began
+    /// and before each open after its first.
     pub processes: Vec<(usize, u64)>,
     /// Whether a planned failure of a read of the data file or the log fired.
     pub read_failed: bool,
@@ -700,6 +700,7 @@ struct Runner<'a> {
     logged: OpLog,
     /// The length of `writes` when each operation began, with its index.
     during: Vec<(usize, usize)>,
+    processes: Vec<(usize, u64)>,
     acked: Acked,
     held: Vec<Holdings>,
     clog: Vec<(u64, u64)>,
@@ -781,8 +782,9 @@ impl Runner<'_> {
     /// during operation `during`.
     fn note_opening(&mut self, stands: usize, during: usize) {
         let whole = self.marks.contains(&Quarantine::Database);
-        self.opens
-            .push((self.writes.len() as u64, stands, during, whole));
+        let outs = self.writes.len() as u64;
+        self.opens.push((outs, stands, during, whole));
+        self.processes.push((self.logged.len(), outs));
     }
 
     /// Open the file with the log the run acknowledged and settle from its catalog whether the
@@ -1143,6 +1145,7 @@ pub(super) fn run(
         held: Vec::new(),
         clog: Vec::new(),
         opens: Vec::new(),
+        processes: Vec::new(),
         ids: Ids::default(),
         failed: BTreeMap::new(),
         pending: None,
@@ -1165,7 +1168,6 @@ pub(super) fn run(
     };
     let reads = sim.logged(on_data(Match::kind(OpKind::Read)));
     let mut starts = Vec::new();
-    let mut processes = Vec::new();
     let mut armed = false;
     let mut cut = None;
     crash::silence_fatal_panics();
@@ -1176,7 +1178,8 @@ pub(super) fn run(
         }
         let mut whole = false;
         starts.push(reads.len());
-        processes.push((logged.len(), runner.writes.len() as u64));
+        let outs = runner.writes.len() as u64;
+        runner.processes.push((logged.len(), outs));
         let outcome = crash::run_process(
             &mut sim,
             Box::new(|rt| {
@@ -1238,7 +1241,7 @@ pub(super) fn run(
         .collect();
     Ran {
         acked: runner.acked,
-        processes,
+        processes: runner.processes,
         read_failed,
         trace,
         held: runner.held,
